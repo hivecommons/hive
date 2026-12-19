@@ -65,10 +65,13 @@ type StageTrackerPerson struct {
 	// person in the block has a counted load, so a zero is a sourced zero and
 	// the hover shows it ("0 working") rather than dropping the stat.
 	Working int `json:"working"`
-	// Role is the agent role the person's live Clanker is admitted for, and
-	// Admitted says the hive admitted it through the grant gate. Both come
-	// from the live relay connections; a login with no live role keeps them
-	// empty/false rather than guessing one from the contribution history.
+	// Role is the agent role the person's live Clanker reports, and Admitted
+	// says the hive admitted it through the grant gate. Role may also come
+	// from an external presence row (a worker the dashboard can only see by
+	// heartbeat); Admitted is set only by a relay connection the hub admitted,
+	// so a display-only worker never reads as admitted. A login with no live
+	// role keeps them empty/false rather than guessing one from the
+	// contribution history.
 	Role     string `json:"role,omitempty"`
 	Admitted bool   `json:"admitted,omitempty"`
 }
@@ -219,7 +222,14 @@ func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) 
 		roles = map[string]FrontendClankerAgent{}
 		for _, run := range s.contributeHub.ClankerAgents(time.Now()) {
 			key := stageTrackerPeopleKey(run.Login)
-			if key != "" {
+			if key == "" {
+				continue
+			}
+			// A login can have both a relay row and an external presence row.
+			// The relay row carries the admission signal, so it wins: reading
+			// the external row instead would clear Admitted for a contributor
+			// whose relay really was admitted.
+			if prev, ok := roles[key]; !ok || (run.Transport == "relay" && prev.Transport != "relay") {
 				roles[key] = run
 			}
 		}
@@ -237,7 +247,10 @@ func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) 
 		p.Working = p.AllTime.Claims
 		if run, ok := roles[key]; ok {
 			p.Role = run.Role
-			p.Admitted = true
+			// Admitted is the relay admission signal only. An external
+			// presence row is display-only and carries no admission, so it
+			// must not make a presence-only worker read as admitted.
+			p.Admitted = run.Admitted
 		}
 		people[key] = p
 	}

@@ -1,1 +1,0 @@
-- Fresh roots can accept their first decomposition child when the claim attempt reports no holder or admission refusal. Genuine claim conflicts and earlier breakdowns report their actual cause, with open child numbers included when present ([#25188](https://github.com/hivecommons/hive/issues/25188)).

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // These tests are the positive control for the OFFLINE regression fix. #3743
@@ -336,7 +338,8 @@ func TestSendHeartbeat_FirstBeatTimeoutWithNoCacheStillReportsLiveness(t *testin
 	ResetHeartbeatStateForTest()
 
 	// Identity is known (published at startup) but NO collect has ever run.
-	PublishHeartbeatIdentity("fresh-hive", "org", "repo", []string{"repo", "other"}, "pod-1", "2026-01-01T00:00:00Z", "abc1234")
+	PublishHeartbeatIdentity("fresh-hive", "org", "repo", []string{"repo", "other"}, "pod-1", "2026-01-01T00:00:00Z", "abc1234",
+		config.HeartbeatForge{Kind: config.ForgeForgejo, BaseURL: "https://code.example.org", Login: "hive-bot", NoGitHubRepos: true})
 
 	var posts atomic.Int32
 	got := make(chan HeartbeatPayload, 8)
@@ -386,6 +389,16 @@ func TestSendHeartbeat_FirstBeatTimeoutWithNoCacheStillReportsLiveness(t *testin
 	}
 	if len(p.Repos) != 2 || p.Repos[0] != "repo" || p.Repos[1] != "other" {
 		t.Errorf("minimal beat carried repos %v, want [repo other]", p.Repos)
+	}
+	// The hub decides whether to deliver its cluster GitHub App identity from
+	// forge_kind + no_github_repos. A minimal beat without them reads as an
+	// older GitHub spoke, so the first beat after a restart pushed the App
+	// private key to a forge-only spoke (#25413).
+	if p.ForgeKind != config.ForgeForgejo || p.ForgeBaseURL != "https://code.example.org" || p.ForgeLogin != "hive-bot" {
+		t.Errorf("minimal beat carried forge (%q, %q, %q), want (forgejo, https://code.example.org, hive-bot)", p.ForgeKind, p.ForgeBaseURL, p.ForgeLogin)
+	}
+	if !p.NoGitHubRepos {
+		t.Error("minimal beat dropped no_github_repos — the hub would deliver the cluster GitHub App key to a forge-only spoke (#25413)")
 	}
 	att, ok := LastHeartbeatAttempt()
 	if !ok || att.Before(before) {
@@ -446,7 +459,7 @@ func TestSendHeartbeat_CachedPayloadPreferredOverMinimal(t *testing.T) {
 	t.Cleanup(ResetHeartbeatStateForTest)
 	ResetHeartbeatStateForTest()
 
-	PublishHeartbeatIdentity("hive", "org", "repo", []string{"repo"}, "pod-1", "2026-01-01T00:00:00Z", "abc1234")
+	PublishHeartbeatIdentity("hive", "org", "repo", []string{"repo"}, "pod-1", "2026-01-01T00:00:00Z", "abc1234", config.HeartbeatForge{Kind: config.ForgeGitHub})
 
 	got := make(chan HeartbeatPayload, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

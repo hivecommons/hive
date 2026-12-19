@@ -119,9 +119,10 @@ func (s *Server) requestArchitectDecompose(epic *beads.Bead) planning.DecomposeS
 // prompt — the same lock-safe SendKick path every other kick uses, never the
 // agent-launch mutex. It does NOT decompose synchronously (that would block the
 // HTTP handler on a live tmux agent); instead it returns the epic id so the UI
-// polls GET /api/plan/{epicID} and the architect fills the plan in by running
-// `bd decompose <epic> --plan <file>` from its own pane (the kick prompt tells
-// it to; hivecommons/hive#8010), surfaced via the existing plan-review gate.
+// polls GET /api/plan/{epicID} and the architect fills the plan in by writing
+// the plan file the daemon ingests ($BD_DIR/plans/<epic>.plan; the kick prompt
+// tells it to; hivecommons/hive#25156), surfaced via the existing plan-review
+// gate.
 func (s *Server) handlePlanFromIssue(w http.ResponseWriter, r *http.Request) {
 	// Deliberately NOT owner-gated (F16, TestF16PlanFromIssueStaysUngated):
 	// this mints a DRAFT epic whose children decompose.go withholds from

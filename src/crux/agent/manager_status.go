@@ -111,7 +111,7 @@ func (m *Manager) GetStatusFast(name string) (*crux.Process, error) {
 		agent, ok := m.agents[name]
 		if !ok {
 			m.mu.RUnlock()
-			return nil, fmt.Errorf("agent %s not found", name)
+			return nil, crux.AgentNotFoundError{Name: name}
 		}
 		snap := m.snapshotAgent(agent)
 		m.mu.RUnlock()
@@ -145,7 +145,7 @@ func (m *Manager) GetStatus(name string) (*crux.Process, error) {
 
 	agent, ok := m.agents[name]
 	if !ok {
-		return nil, fmt.Errorf("agent %s not found", name)
+		return nil, crux.AgentNotFoundError{Name: name}
 	}
 	snap := m.snapshotAgent(agent)
 	return &snap, nil

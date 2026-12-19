@@ -63,7 +63,7 @@ var stageTrackerSummaryKeys = []string{
 // absent on purpose.
 var stageTrackerDecisions = []string{
 	"approve", "direction", "close-superseded", "close-wontfix", "close-read",
-	"close-issue", "adopt", "adopt-now", "re-author", "reroute",
+	"close-issue", "adopt", "adopt-now", "re-author", "reroute", "release-queue",
 }
 
 var stageTrackerMergeDecisions = []string{"merge-now", "queue-merge"}
@@ -532,7 +532,7 @@ func (op itemBlockerOp) PreviewWithProvider(ctx context.Context, args map[string
 
 func (itemDecisionOp) Name() string { return WriteOpRepositoryItemDecision }
 func (itemDecisionOp) Description() string {
-	return "Answer one item's decision as the Activity monitor's Decide menu does, through POST /api/repos/{owner}/{repo}/items/{number}/decision: approve, direction (needs comment), close-superseded (optional superseded_by), close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, or reroute (optional to, default any). The merge answers (merge-now, queue-merge) are excluded."
+	return "Answer one item's decision as the Activity monitor's Decide menu does, through POST /api/repos/{owner}/{repo}/items/{number}/decision: approve, direction (needs comment), close-superseded (optional superseded_by), close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute (optional to, default any), or release-queue (pull requests only: puts the PR in the unclaimed fix queue; the author keeps the PR and their commits). The merge answers (merge-now, queue-merge) are excluded."
 }
 func (itemDecisionOp) InputSchema() map[string]any {
 	return itemSchema(map[string]any{
@@ -575,6 +575,9 @@ func (itemDecisionOp) PreviewWithProvider(ctx context.Context, args map[string]a
 	if decision == "close-issue" && kind != "issue" {
 		return WritePreview{}, fmt.Errorf("close-issue closes an issue; %s is a pull request", target)
 	}
+	if decision == "release-queue" && kind != "pr" {
+		return WritePreview{}, fmt.Errorf("release-queue releases a pull request to the fix queue; %s is an issue", target)
+	}
 	body := map[string]any{"decision": decision, "comment": comment, "type": kind}
 	var effect string
 	danger := false
@@ -613,6 +616,8 @@ func (itemDecisionOp) PreviewWithProvider(ctx context.Context, args map[string]a
 		}
 		body["to"] = to
 		effect = "Hands the item to another clanker (" + to + ")."
+	case "release-queue":
+		effect = "Puts the pull request in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR and their commits. Clears a pending adoption and a standing reroute. Refused while a fix dispatch is in flight on it."
 	}
 	details := map[string]any{"owner": owner, "repo": repo, "number": number, "decision": decision, "type": kind}
 	if danger {

@@ -35,6 +35,7 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 	type run struct {
 		conn                              *ContributorConnection
 		login, role, since, contributorID string
+		items                             []FrontendClankerAgentItem
 		admitted                          bool
 	}
 	var runs []run
@@ -62,11 +63,12 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		// survives that, so a demoted connection is a revoked Clanker, never an
 		// ordinary relay role holder, and must not be listed as one.
 		demoted := c.clankerAgentAdmitted && !c.clankerAgent
+		items := relayClankerItemsLocked(c)
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		runs = append(runs, run{conn: c, login: login, role: role, since: since, contributorID: contributorID, admitted: clanker})
+		runs = append(runs, run{conn: c, login: login, role: role, since: since, contributorID: contributorID, items: items, admitted: clanker})
 	}
 	h.mu.RUnlock()
 
@@ -84,8 +86,12 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 			Since:         r.since,
 			ContributorID: r.contributorID,
 			Admitted:      r.admitted,
+			Transport:     "relay",
+			Items:         r.items,
 		})
 	}
+	// Keep the relay-only view deterministic for callers that use it directly
+	// (ClankerDoctors), even though ClankerAgents re-sorts the merged rows.
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Role != out[j].Role {
 			return out[i].Role < out[j].Role
@@ -95,12 +101,70 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 	return out
 }
 
-// ClankerAgents reports the live Clanker-run agents, keyed by connection.
+// relayClankerItemsLocked renders the work a live connection holds right now.
+// The caller holds c.mu. The item list is display only: the assignment itself
+// stays in currentTask / fixTasks, and nothing reads this copy back as a claim.
+func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentItem {
+	if c == nil {
+		return nil
+	}
+	var items []FrontendClankerAgentItem
+	if t := c.currentTask; t != nil && strings.TrimSpace(t.Repo) != "" {
+		items = append(items, frontendClankerItem(t, "task"))
+	}
+	for _, t := range c.fixTasks {
+		if t != nil && strings.TrimSpace(t.Repo) != "" {
+			items = append(items, frontendClankerItem(t, "fix-pr"))
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Repo != items[j].Repo {
+			return items[i].Repo < items[j].Repo
+		}
+		return items[i].Number < items[j].Number
+	})
+	return items
+}
+
+func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAgentItem {
+	kind := strings.TrimSpace(t.Kind)
+	if kind == "" {
+		kind = fallbackKind
+	}
+	return FrontendClankerAgentItem{Repo: t.Repo, Number: t.Number, Kind: kind, State: "working"}
+}
+
+// ClankerAgents reports the live Clanker-run agents, keyed by connection, PLUS
+// the heartbeat-only external workers the dashboard cannot otherwise see. Both
+// are display rows; only the relay rows come from real connections.
+//
+// The separation is deliberate and load-bearing: externalWorkerAgents reads a
+// TTL store, never the connections map, so an external row can never hold a
+// lane claim, satisfy contributor-first coverage, keep a task alive, count
+// toward max_runners, or make liveness true. Transport names which is which.
 func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 	if h == nil {
 		return nil
 	}
-	return h.clankerAgentRuns(now)
+	out := h.clankerAgentRuns(now)
+	if h.server != nil {
+		out = append(out, h.server.externalWorkerAgents(now)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		if !strings.EqualFold(out[i].Login, out[j].Login) {
+			return strings.ToLower(out[i].Login) < strings.ToLower(out[j].Login)
+		}
+		// Relay rows first, then external rows, so a person's real connection
+		// is never pushed below a heartbeat.
+		if out[i].Transport != out[j].Transport {
+			return out[i].Transport == "relay"
+		}
+		return out[i].Instance < out[j].Instance
+	})
+	return out
 }
 
 // ClankerDoctors reports the hive doctors currently connected: live

@@ -200,17 +200,27 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	}
 }
 
-// clankerRunnerCounts reports the live Clanker runners per login and role, so
-// an operator can answer "how many is this contributor actually running"
-// without reading the contributor's laptop. It counts the same live rows the
-// agent status payload shows (ClankerAgents: fresh heartbeat and a grant the
+// clankerRunnerCounts reports the live relay Clanker runners per login and
+// role, so an operator can answer "how many is this contributor actually
+// running" without reading the contributor's laptop. It counts the relay rows
+// of the agent status payload (ClankerAgents: fresh heartbeat and a grant the
 // live config still allows), so the number here and the fleet view agree.
+//
+// External presence rows are excluded on purpose. They are a display
+// heartbeat, not a runner: counting them would make the role-trust card and
+// the governor's clanker_agent_runners report presence-only workers, and would
+// contradict the documented guarantee that presence never counts toward
+// max_runners. Admission is unaffected either way, because
+// clankerRunnerCapReason counts admitted relay connections only.
 func (s *Server) clankerRunnerCounts(now time.Time) map[string]map[string]int {
 	out := map[string]map[string]int{}
 	if s == nil || s.contributeHub == nil {
 		return out
 	}
 	for _, run := range s.contributeHub.ClankerAgents(now) {
+		if run.Transport == "external" {
+			continue
+		}
 		login := strings.ToLower(strings.TrimSpace(run.Login))
 		role := normalizeAgentRole(run.Role)
 		if login == "" || role == "" {

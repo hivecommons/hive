@@ -264,3 +264,28 @@ func TestReporterTrust_OldConfigRoundTrips(t *testing.T) {
 
 func clankerBoolPtr(v bool) *bool    { return &v }
 func clankerStrPtr(v string) *string { return &v }
+
+func TestClankerContributeURL(t *testing.T) {
+	c := &Config{}
+	if got := c.ClankerContributeURL(); got != "" {
+		t.Fatalf("no public origin: got %q, want empty", got)
+	}
+	if got := c.ClankerRequestedPolicyForRepo("org/a").ContributeURL; got != "" {
+		t.Fatalf("no public origin: policy ContributeURL = %q, want empty", got)
+	}
+	c.Hub.DashboardURL = "https://hub-assigned.example.test/"
+	if got, want := c.ClankerContributeURL(), "https://hub-assigned.example.test/contribute"; got != want {
+		t.Fatalf("hub.dashboard_url only: got %q, want %q", got, want)
+	}
+	c.Dashboard.PublicURL = " https://hive.example.test "
+	if got, want := c.ClankerContributeURL(), "https://hive.example.test/contribute"; got != want {
+		t.Fatalf("dashboard.public_url wins: got %q, want %q", got, want)
+	}
+	if got, want := c.ClankerRequestedPolicyForRepo("org/a").ContributeURL, "https://hive.example.test/contribute"; got != want {
+		t.Fatalf("policy ContributeURL = %q, want %q", got, want)
+	}
+	var nilCfg *Config
+	if got := nilCfg.ClankerContributeURL(); got != "" {
+		t.Fatalf("nil config: got %q, want empty", got)
+	}
+}

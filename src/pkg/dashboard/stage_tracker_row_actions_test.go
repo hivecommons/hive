@@ -1472,6 +1472,11 @@ const req = stageTrackerActionRequest(stageTrackerDecisionTarget(issue316), 'dec
 assert.strictEqual(req.url, '/api/repos/hivecommons/hotshot/items/317/decision');
 assert.deepStrictEqual(req.body, { decision: 'merge-now', comment: '', type: 'pr' });
 assert.deepStrictEqual(stageTrackerActionRequest(pr317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
+// Merge now carries the head the row showed, so the server can refuse a head
+// that moved since (hivecommons/hive#25431); queue-merge does not.
+const headed317 = { ...pr317, head: 'feedfacefeedfacefeedfacefeedfacefeedface' };
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:merge-now', {}).body, { decision: 'merge-now', comment: '', type: 'pr', head: 'feedfacefeedfacefeedfacefeedfacefeedface' });
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
 assert.strictEqual(STAGE_TRACKER_ACTING_CAPTIONS['decide:merge-now'], 'Merging…');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS.merged, 'merged');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS['queued-for-merge'], 'queued for merge — hive merges it on its next pass once CI is green');

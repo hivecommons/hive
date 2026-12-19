@@ -362,14 +362,17 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(badge, /tabindex="0" role="link"/);
   assert.match(badge, /data-keydown-action="ocNavigate" data-arg0="contributors-section"/);
   assert.match(indexHtml, /data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥/);
-  // One contributor per line: face, login, relay id, counts (2026-12).
-  // A row is nowrap so a login or a c- relay id can never break mid-token.
-  assert.match(indexHtml, /\.contributor-online-ids li \{ display: flex; align-items: center; flex-wrap: nowrap; gap: var\(--sp-1\); white-space: nowrap; \}/, 'one ID per line');
-  assert.match(indexHtml, /\.contributor-online-login, \.contributor-online-id \{ white-space: nowrap; \}/, 'login and relay id never wrap');
+  // One contributor per line: face, login, counts (2026-12). The relay id is
+  // title-only, never visible, so it has no row style any more.
+  // A row is nowrap so a login can never break mid-token.
+  assert.match(indexHtml, /\.contributor-online-ids li \{ display: flex; align-items: center; flex-wrap: nowrap; gap: var\(--sp-1\); white-space: nowrap; \}/, 'one contributor per line');
+  assert.match(indexHtml, /\.contributor-online-login \{ white-space: nowrap; \}/, 'login never wraps');
+  assert.doesNotMatch(indexHtml, /\.contributor-online-id\b/, 'the relay id has no visible row style');
   // The box grows to the roster's content instead of the shared 240px
-  // help-tooltip width, bounded by a readable minimum and the viewport.
+  // help-tooltip width, bounded by a readable minimum and the viewport. The
+  // floor is narrower than the old 22rem now that the id is gone.
   assert.match(indexHtml, /\.contributor-online-tooltip \{[^}]*width: max-content;/, 'sizes to content');
-  assert.match(indexHtml, /--contributor-online-tooltip-min-w: 22rem;/, 'sane minimum width');
+  assert.match(indexHtml, /--contributor-online-tooltip-min-w: 14rem;/, 'narrower content-sized minimum');
   assert.match(indexHtml, /min-width: min\(var\(--contributor-online-tooltip-min-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'minimum never exceeds the viewport');
   assert.match(indexHtml, /max-width: min\(var\(--contributor-online-tooltip-max-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'maximum bounded by the viewport');
   // Narrow / coarse-pointer fallback keyed on the form factor (data-ff, the
@@ -399,10 +402,12 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(h.portal().innerHTML, /contributor-online-login">@zed</);
   assert.doesNotMatch(h.portal().innerHTML, /@amy|@bob|clanker-/);
 
-  // The hover names the relay and the load: id inline with the login, then
-  // the two counts. A contributor with no reported number keeps just the id.
+  // The hover names the login and the load, never the relay id as text:
+  // avatar, @login and the two counts stay on the line. A contributor with
+  // no reported numbers keeps just the login (and the id in the title only).
   h.api.updateContributorBadge({ online: 2, registered: 4, online_logins: ['amy', 'bob'], id_by_login: { amy: 'c-aaa111', bob: 'c-bbb222' }, working_by_login: { amy: 2 }, completed_by_login: { amy: 9 } });
-  assert.match(h.portal().innerHTML, /contributor-online-id">c-aaa111</);
+  assert.doesNotMatch(h.portal().innerHTML, /c-aaa111|c-bbb222|class="contributor-online-id"/, 'relay ids are never visible text');
+  assert.match(h.portal().innerHTML, /contributor-online-login">@amy</);
   assert.match(h.portal().innerHTML, /contributor-online-counts">2 working · 9 completed</);
   assert.doesNotMatch(h.portal().innerHTML, /c-bbb222[\s\S]*working/, 'an unreported count is omitted, never rendered as zero');
 
