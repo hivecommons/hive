@@ -523,6 +523,11 @@ var (
 	// conventional-commit prefix) with a verb that grants or sets
 	// something, the only title shape that is an owner ask on a PR.
 	prOwnerGrantTitleRE = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:[\pL\pN]+(?:\([^)]*\))?!?:\s*)?(?:add|grant|set|rotate|provision|create|regenerate|renew|re-?scope|revoke)\b`)
+	// prOwnerSubjectRE: subjects that stay the owner's in a PR review
+	// question even without ask wording. Only the bare words token, secret
+	// and credential need prOwnerAskRE, because a code question names those
+	// in passing (hivecommons/hive#25414, #25422).
+	prOwnerSubjectRE = regexp.MustCompile(`(?i)\b(?:rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|rotat(?:e|ed|ing|ion)|PATs?|personal access tokens?|org(?:anization)? (?:membership|permissions?|admin|owner)|token scopes?|GITHUB_TOKEN|app installation|billing)\b`)
 	// prOwnerAskRE: a PR question or park reason that asks the owner to
 	// carry out a credential or permission action. A PR is a code change,
 	// so naming a token, secret or credential in its review question is not
@@ -635,6 +640,7 @@ func ownerMarker(in Input) bool {
 		// the title" note that named no token (#25414, #25422). A park reason
 		// is the lane's own classification, so it is still read directly.
 		return ownerMarkersRE.MatchString(strings.Join(in.Reasons, "\n")) ||
+			prOwnerSubjectRE.MatchString(in.Question) ||
 			prOwnerAskRE.MatchString(in.Question) && ownerMarkersRE.MatchString(in.Question) ||
 			prOwnerGrantTitleRE.MatchString(in.Title) && ownerMarkersRE.MatchString(in.Title)
 	}

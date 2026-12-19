@@ -110,3 +110,22 @@ func TestOwnerOnlyPRExplicitAskStillMatches(t *testing.T) {
 		}
 	}
 }
+
+// Only the bare words token, secret and credential need ask wording in a PR
+// question. Every other owner subject keeps the park: the auto-decide sweep
+// has no guard of its own for these.
+func TestOwnerOnlyPRQuestionOwnerSubjectsStayOwnerOnly(t *testing.T) {
+	t.Parallel()
+	for _, q := range []string{
+		"Is it OK to rotate the signing key?",
+		"Should the reader role's RBAC be widened to list every namespace?",
+		"May this PR change the repository settings?",
+		"Is a PAT acceptable here instead of the App?",
+		"Should branch protection be relaxed for this branch?",
+	} {
+		in := Input{Kind: KindPR, Number: 50, Title: "fix: release job", Question: q, CIGreen: true}
+		if d := Run(in); d.Rule != "owner-only" {
+			t.Errorf("question %q decided %q, want owner-only", q, d.Rule)
+		}
+	}
+}
