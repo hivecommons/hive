@@ -60,6 +60,13 @@
     .meetings-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
     .meetings-effective { font-size: var(--fs-xs); }
     .meetings-effective td { padding: 0 var(--sp-2) 0 0; vertical-align: top; }
+    /* Betty improvement is a section-card collapsible nested in the meetings
+       panel. The card tokens are set on #hive-dashboard-root, so this nested
+       card carries the two it uses, and its one-line collapsed summary wraps
+       on a narrow screen instead of running off the card. */
+    #meetings-improve-panel .dash-card { --dash-card-padding: var(--sp-4); --dash-card-header-gap: var(--sp-3); }
+    #meetings-improve-panel .dash-card-summary { white-space: normal; overflow-wrap: anywhere; }
+    .meetings-improve-empty { margin: 0; }
     @media (max-width: 720px) {
       .meetings-join-fields, .meetings-live, .meetings-settings-grid { grid-template-columns: 1fr; }
       .meetings-panel .row-chevron { min-height: 0; }

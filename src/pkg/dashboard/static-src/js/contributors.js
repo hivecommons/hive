@@ -142,6 +142,9 @@
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -229,6 +232,7 @@
           });
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);

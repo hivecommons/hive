@@ -553,6 +553,57 @@
     .oc-effect-badge.oc-effect-gates {
       color: var(--muted);
     }
+
+    .oc-nav-expandable { display: block; }
+    .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
+    .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
+    .oc-nav-disclosure {
+      flex: none; width: var(--sp-7); height: var(--sp-7);
+      padding: var(--sp-0); margin: 1px 8px 1px 0;
+      border: 1px solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: var(--muted);
+      font: inherit; line-height: 1; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .oc-nav-disclosure:hover { color: var(--text); background: var(--surface-2); }
+    .oc-nav-disclosure:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+    .oc-nav-disclosure-arrow { font-size: var(--fs-2xs); display: inline-block; transition: transform 0.15s; }
+    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: rotate(90deg); }
+    .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
+    .oc-nav-children.collapsed { display: none; }
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[hidden]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
+    .oc-nav-child {
+      display: flex; align-items: center; gap: var(--sp-3);
+      width: calc(100% - 16px); margin: 1px 8px;
+      padding: var(--sp-2) var(--oc-nav-item-pad-x) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
+      border: 0; border-radius: var(--r); background: transparent;
+      color: var(--muted); font: inherit; font-size: var(--fs-sm);
+      line-height: 1.35; text-align: left; cursor: pointer;
+    }
+    .oc-nav-child:hover { background: var(--bg); color: var(--text); }
+    .oc-nav-child:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+    .oc-nav-child-icon { flex: none; display: inline-flex; align-items: center; }
+    .oc-nav-child-avatar {
+      flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
+      width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-pill);
+      overflow: hidden; background: var(--line); color: var(--muted);
+      font-size: var(--fs-2xs); font-weight: 600;
+    }
+    .oc-nav-child-avatar > img { position: absolute; inset: 0; }
+    .oc-nav-child-initial { line-height: 1; }
+    .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+    .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .oc-nav-child-meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-nav-child-count { margin-left: auto; flex: none; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .oc-nav-children-viewall { color: var(--blue); }
+    .oc-nav-child-empty, .oc-nav-child-error {
+      padding: var(--sp-2) var(--oc-nav-item-pad-x) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
+      font-size: var(--fs-2xs); color: var(--muted);
+    }
+    .oc-nav-child-error { color: var(--red); }
     .oc-topbar {
       --topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;
       position: fixed; top: var(--sp-0); left: var(--sidebar-w); right: auto; min-height: var(--navbar-sticky-height);
@@ -6379,6 +6430,9 @@
     .meetings-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
     .meetings-effective { font-size: var(--fs-xs); }
     .meetings-effective td { padding: 0 var(--sp-2) 0 0; vertical-align: top; }
+    #meetings-improve-panel .dash-card { --dash-card-padding: var(--sp-4); --dash-card-header-gap: var(--sp-3); }
+    #meetings-improve-panel .dash-card-summary { white-space: normal; overflow-wrap: anywhere; }
+    .meetings-improve-empty { margin: 0; }
     @media (max-width: 720px) {
       .meetings-join-fields, .meetings-live, .meetings-settings-grid { grid-template-columns: 1fr; }
       .meetings-panel .row-chevron { min-height: 0; }
@@ -11200,11 +11254,41 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
-      <a class="oc-nav-item" data-section="inbox-section" data-action="ocNavigate" data-arg0="inbox-section"><span class="oc-nav-emoji">📥</span><span class="oc-nav-text">Inbox</span><span id="inbox-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
-      <a class="oc-nav-item" data-section="calendar-section" data-action="ocNavigate" data-arg0="calendar-section"><span class="oc-nav-emoji">📅</span><span class="oc-nav-text">Calendar</span><span id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
+      <!-- Expandable rows (#nav-expand): each row keeps its flat navigation
+           link and badge, and a disclosure button beside it reveals that
+           section's children. Children load lazily on first expand and
+           collapse on every fresh render; the expanded state is never
+           persisted. The body is filled by ocNavRenderChildren() in
+           sidebar.js. -->
+      <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="inbox-section" data-action="ocNavigate" data-arg0="inbox-section"><span class="oc-nav-emoji">📥</span><span class="oc-nav-text">Inbox</span><span id="inbox-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-inbox-section" role="group" aria-label="Inbox folders" hidden></div>
+      </div>
+      <div class="oc-nav-expandable" data-nav-expandable="calendar-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="calendar-section" data-action="ocNavigate" data-arg0="calendar-section"><span class="oc-nav-emoji">📅</span><span class="oc-nav-text">Calendar</span><span id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="calendar-section" data-nav-label="upcoming meetings" aria-expanded="false" aria-controls="oc-nav-children-calendar-section" aria-label="Show upcoming meetings" title="Show upcoming meetings"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-calendar-section" role="group" aria-label="Upcoming meetings" hidden></div>
+      </div>
       <a class="oc-nav-item" data-section="meetings-section" data-action="ocNavigate" data-arg0="meetings-section"><span class="oc-nav-emoji">🎙</span><span class="oc-nav-text">Meetings</span></a>
-      <a class="oc-nav-item" data-section="customers-section" data-action="ocNavigate" data-arg0="customers-section" hidden><span class="oc-nav-emoji">🪪</span><span class="oc-nav-text">Customers</span></a>
-      <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span><span class="oc-nav-live" role="status" aria-label="A jam session is running" hidden><span class="run-live-dot active" aria-hidden="true"></span>live</span></a>
+      <div class="oc-nav-expandable" data-nav-expandable="customers-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="customers-section" data-action="ocNavigate" data-arg0="customers-section" hidden><span class="oc-nav-emoji">🪪</span><span class="oc-nav-text">Customers</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="customers-section" data-nav-label="customers" aria-expanded="false" aria-controls="oc-nav-children-customers-section" aria-label="Show customers" title="Show customers"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-customers-section" role="group" aria-label="Customers" hidden></div>
+      </div>
+      <div class="oc-nav-expandable" data-nav-expandable="sessions-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span><span class="oc-nav-live" role="status" aria-label="A jam session is running" hidden><span class="run-live-dot active" aria-hidden="true"></span>live</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="sessions-section" data-nav-label="Inception sessions" aria-expanded="false" aria-controls="oc-nav-children-sessions-section" aria-label="Show Inception sessions" title="Show Inception sessions"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-sessions-section" role="group" aria-label="Inception sessions" hidden></div>
+      </div>
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
@@ -11259,8 +11343,20 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="oc-nav-group" id="resources-nav-group">
       <div class="oc-nav-label">Resources</div>
-      <a class="oc-nav-item" data-section="repos-section" data-action="ocNavigate" data-arg0="repos-section"><span class="oc-nav-emoji">📦</span><span class="oc-nav-text">Projects</span><span id="repos-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
-      <a class="oc-nav-item" data-section="contributors-section" data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥</span><span class="oc-nav-text">Contributors</span><span id="contributors-sidebar-badge" class="badge-count oc-nav-count contributor-online-trigger" tabindex="0" role="link" aria-label="Contributors" data-keydown-action="ocNavigate" data-arg0="contributors-section" data-zero hidden>0/0</span></a>
+      <div class="oc-nav-expandable" data-nav-expandable="repos-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="repos-section" data-action="ocNavigate" data-arg0="repos-section"><span class="oc-nav-emoji">📦</span><span class="oc-nav-text">Projects</span><span id="repos-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="repos-section" data-nav-label="projects" aria-expanded="false" aria-controls="oc-nav-children-repos-section" aria-label="Show projects" title="Show projects"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-repos-section" role="group" aria-label="Projects" hidden></div>
+      </div>
+      <div class="oc-nav-expandable" data-nav-expandable="contributors-section">
+        <div class="oc-nav-row">
+          <a class="oc-nav-item" data-section="contributors-section" data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥</span><span class="oc-nav-text">Contributors</span><span id="contributors-sidebar-badge" class="badge-count oc-nav-count contributor-online-trigger" tabindex="0" role="link" aria-label="Contributors" data-keydown-action="ocNavigate" data-arg0="contributors-section" data-zero hidden>0/0</span></a>
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="contributors-section" data-nav-label="contributors" aria-expanded="false" aria-controls="oc-nav-children-contributors-section" aria-label="Show contributors" title="Show contributors"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
+        </div>
+        <div class="oc-nav-children collapsed" id="oc-nav-children-contributors-section" role="group" aria-label="Contributors" hidden></div>
+      </div>
     </div>
     <div class="oc-nav-group" id="intelligence-nav-group">
       <div class="oc-nav-label">Intelligence</div>
@@ -20362,6 +20458,390 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Paint Drain mode's persisted state on first load.
     ocRefreshDrainState(true);
 
+    // ── Expandable sidebar rows ──────────────────────────────────────────
+    // Six left-menu rows carry a disclosure button that reveals that
+    // section's children: Inbox folders, upcoming meetings, customers,
+    // Inception session names, projects and contributors. Each row is
+    // collapsed on first render; the expanded state is deliberately not
+    // persisted (unlike the agent/doctor trees). Children are read from the
+    // state the section already keeps, so expanding adds no request until a
+    // section has never loaded, and then only that one section's own fetch.
+    var NAV_CHILD_LIMIT_DEFAULT = 8;
+    var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // One entry per expandable section: the load function fetches only when
+    // the renderer reports no data yet (null), never on page load.
+    var OC_NAV_CHILDREN = {
+      'inbox-section': {
+        load: function() { return fetchInbox(); },
+        render: function() { return ocNavInboxFoldersRows(); },
+      },
+      'calendar-section': {
+        load: function() { return fetchCalendar(); },
+        render: function() { return ocNavCalendarRows(); },
+      },
+      'customers-section': {
+        load: function() { return fetchCustomers(); },
+        render: function() { return ocNavCustomersRows(); },
+      },
+      'sessions-section': {
+        load: function() { return loadSessions(); },
+        render: function() { return ocNavSessionsRows(); },
+      },
+      'repos-section': {
+        load: function() { return ocNavLoadStatus(); },
+        render: function() { return ocNavProjectsRows(); },
+      },
+      'contributors-section': {
+        load: function() { return fetchContributors(); },
+        render: function() { return ocNavContributorsRows(); },
+      },
+    };
+    var _navChildrenState = {};
+
+    function ocNavChildrenEl(section) {
+      return document.getElementById('oc-nav-children-' + section);
+    }
+
+    function ocNavChildText(text) {
+      return '<span class="oc-nav-child-text">' + escapeHtml(String(text == null ? '' : text)) + '</span>';
+    }
+
+    function ocNavChildEmpty(text) {
+      return '<div class="oc-nav-child-empty" role="note">' + escapeHtml(text) + '</div>';
+    }
+
+    function ocNavChildErrorHtml(text) {
+      return '<div class="oc-nav-child-error" role="alert">' + escapeHtml(text || 'Could not load this list.') + '</div>';
+    }
+
+    function ocNavChildRow(action, arg, inner, title) {
+      return '<button type="button" class="oc-nav-child" data-ux-tier="intermediate" data-action="' + escapeHtml(action) +
+        '" data-arg0="' + escapeHtml(String(arg == null ? '' : arg)) + '"' +
+        (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' + inner + '</button>';
+    }
+
+    function ocNavViewAllRow(section, label) {
+      return '<button type="button" class="oc-nav-child oc-nav-children-viewall" data-ux-tier="intermediate" data-action="ocNavigate" data-arg0="' +
+        escapeHtml(section) + '">' + ocNavChildText(label) + '</button>';
+    }
+
+    // One child's lazy load + render, isolated. The loader runs only when
+    // the renderer says there is nothing in memory; a rejection or an empty
+    // result after a successful load writes a compact error into THIS
+    // section's body and returns false, so a sibling section is unaffected.
+    async function ocNavLoadSection(spec, write, markError) {
+      try {
+        let rows = spec.render();
+        if (rows === null) {
+          await spec.load();
+          rows = spec.render();
+        }
+        if (rows === null) {
+          markError('This list is unavailable right now.');
+          return false;
+        }
+        write(rows);
+        return true;
+      } catch (e) {
+        markError(String((e && e.message) || e || '') || 'Could not load this list.');
+        return false;
+      }
+    }
+
+    function ocNavApplyDisclosure(btn, panel, expanded) {
+      if (!btn || !panel) return;
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      panel.classList.toggle('collapsed', !expanded);
+      panel.hidden = !expanded;
+      var label = btn.getAttribute('data-nav-label') || 'more';
+      btn.setAttribute('aria-label', (expanded ? 'Hide ' : 'Show ') + label);
+      btn.title = (expanded ? 'Hide ' : 'Show ') + label;
+    }
+
+    function ocToggleNavSection(btn) {
+      if (!btn) return;
+      var section = btn.getAttribute('data-arg0') || '';
+      var panel = ocNavChildrenEl(section);
+      if (!panel) return;
+      var expanded = btn.getAttribute('aria-expanded') !== 'true';
+      ocNavApplyDisclosure(btn, panel, expanded);
+      if (expanded) {
+        ocNavStartChildrenRefresh();
+        ocNavRenderChildren(section);
+      }
+    }
+
+    async function ocNavRenderChildren(section) {
+      var panel = ocNavChildrenEl(section);
+      var spec = OC_NAV_CHILDREN[section];
+      if (!panel || !spec) return;
+      var state = _navChildrenState[section] || (_navChildrenState[section] = { error: '', loading: false });
+      if (state.loading) return;
+      state.loading = true;
+      state.error = '';
+      panel.innerHTML = ocNavChildEmpty('Loading…');
+      await ocNavLoadSection(spec, function(rows) {
+        panel.innerHTML = rows;
+        state.error = '';
+      }, function(message) {
+        state.error = message;
+        panel.innerHTML = ocNavChildErrorHtml(message);
+      });
+      state.loading = false;
+    }
+
+    // An open panel is rebuilt from memory whenever the caches behind it
+    // move (`_inboxCache`, `_calendarData`, `_cachedContributors`, ...), so
+    // its children track the same polls the row badges do instead of going
+    // stale until the next collapse/expand. Memory only: a section with
+    // nothing cached yet, or one still loading, is left alone, the panel is
+    // rewritten only when the markup actually changed, and a panel that
+    // holds the focused element is skipped so a keyboard user tabbing
+    // through the children is not dropped by a tick; the next tick after
+    // focus leaves catches it up.
+    function ocNavPanelHasFocus(panel) {
+      var active = typeof document !== 'undefined' ? document.activeElement : null;
+      return !!(active && panel && typeof panel.contains === 'function' && panel.contains(active));
+    }
+
+    function ocNavRefreshOpenChildren() {
+      Object.keys(OC_NAV_CHILDREN).forEach(function(section) {
+        var panel = ocNavChildrenEl(section);
+        if (!panel || panel.hidden) return;
+        var state = _navChildrenState[section];
+        if (!state || state.loading) return;
+        if (ocNavPanelHasFocus(panel)) return;
+        var rows;
+        try { rows = OC_NAV_CHILDREN[section].render(); } catch (e) { return; }
+        if (rows === null || rows === panel.innerHTML) return;
+        panel.innerHTML = rows;
+        state.error = '';
+      });
+    }
+    var OC_NAV_CHILDREN_REFRESH_MS = 15000;
+    // Registered through the shared helper so the tick pauses in hidden tabs
+    // and is tracked in DASHBOARD_INTERVALS like every other dashboard poll.
+    // Registration is deferred to the first expand: this file is concatenated
+    // ahead of history-sparklines.js, whose `const DASHBOARD_INTERVALS` is
+    // still in its temporal dead zone while this file's top level evaluates,
+    // and a tick is pointless until some panel is open anyway.
+    var _navChildrenRefreshStarted = false;
+    function ocNavStartChildrenRefresh() {
+      if (_navChildrenRefreshStarted || typeof dashboardSetInterval !== 'function') return;
+      _navChildrenRefreshStarted = true;
+      dashboardSetInterval('oc-nav-children', ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
+    }
+
+    function ocNavLoadStatus() {
+      if (window._lastStatus) return Promise.resolve();
+      return fetch('/api/status', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(data) { window._lastStatus = data; });
+    }
+
+    // Inbox: folders from GET /api/inbox, the same source the mailboxes rail
+    // uses. '' is the implicit Inbox row; custom folders follow; Archive and
+    // Trash appear only when the server's system_folders list says this
+    // viewer may see them.
+    function ocNavInboxFoldersRows() {
+      if (typeof _inboxCache === 'undefined' || !_inboxCache) return null;
+      if (!Array.isArray(_inboxCache.folders)) return null;
+      var counts = typeof inboxFolderCounts === 'function' ? inboxFolderCounts() : {};
+      var systems = _inboxCache.system_folders;
+      var visible = function(kind) {
+        return Array.isArray(systems) ? systems.some(function(f) { return f && f.kind === kind; }) : true;
+      };
+      var mailbox = {};
+      (_inboxCache.items || []).forEach(function(it) { var m = it.mailbox || ''; mailbox[m] = (mailbox[m] || 0) + 1; });
+      var rows = [];
+      var countText = function(c) {
+        if (!c || (!c.total && !c.unread)) return '';
+        return '<span class="oc-nav-child-count" aria-label="' + c.total + ' items' + (c.unread ? ', ' + c.unread + ' unread' : '') + '">' +
+          (c.unread ? c.unread + '/' : '') + c.total + '</span>';
+      };
+      var folderRow = function(id, icon, name, count) {
+        return ocNavChildRow('ocNavOpenInboxFolder', id,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(name) + count, name);
+      };
+      if (visible('root')) rows.push(folderRow('', '📥', 'Inbox', countText(counts[''])));
+      (_inboxCache.folders || []).forEach(function(f) {
+        rows.push(folderRow(f.id, '📁', f.name, countText(counts[f.id])));
+      });
+      var mailRow = function(view, icon, label) {
+        var n = mailbox[view] || 0;
+        return ocNavChildRow('ocNavOpenInboxMail', view,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(label) +
+          '<span class="oc-nav-child-count" aria-label="' + n + ' items">' + n + '</span>', label);
+      };
+      if (visible('archive')) rows.push(mailRow('archive', '📦', 'Archive'));
+      if (visible('trash')) rows.push(mailRow('trash', '🗑', 'Trash'));
+      if (!rows.length) return ocNavChildEmpty('No folders are visible to you.');
+      return rows.join('');
+    }
+
+    // Calendar: the server sorts upcoming by start; keep that order and cap.
+    function ocNavCalendarRows() {
+      if (typeof _calendarData === 'undefined' || !_calendarData) return null;
+      var upcoming = Array.isArray(_calendarData.upcoming) ? _calendarData.upcoming : [];
+      if (!upcoming.length) return ocNavChildEmpty('Nothing scheduled.');
+      var shown = upcoming.slice(0, NAV_CALENDAR_UPCOMING_CAP);
+      var rows = shown.map(function(e) {
+        var when = '';
+        if (typeof calendarFormatTime === 'function') when = calendarFormatTime(e.start);
+        else if (e.start) when = String(e.start);
+        var title = e.summary || e.title || 'Untitled meeting';
+        return ocNavChildRow('ocNavigate', 'calendar-section',
+          '<span class="oc-nav-child-when">' + escapeHtml(when) + '</span>' + ocNavChildText(title),
+          when + ' · ' + title);
+      });
+      if (upcoming.length > shown.length) rows.push(ocNavViewAllRow('calendar-section', 'View all upcoming meetings'));
+      return rows.join('');
+    }
+
+    // Customers: the same people list and avatar helper the Customers card
+    // uses. The id is in the hover and repeated as a muted meta line; a
+    // person without a confirmed GitHub login keeps the initials tile.
+    function ocNavCustomersRows() {
+      if (typeof _customersData === 'undefined' || !_customersData) return null;
+      var people = Array.isArray(_customersData.people) ? _customersData.people.slice() : [];
+      if (!people.length) return ocNavChildEmpty('No customers yet.');
+      people.sort(function(a, b) {
+        return String((a && a.name) || '').localeCompare(String((b && b.name) || ''));
+      });
+      var shown = people.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var id = String((p && p.id) || '');
+        var name = String((p && p.name) || id || 'Customer');
+        var login = typeof customersGithubLogin === 'function' ? customersGithubLogin(p) : '';
+        var avatar = typeof customersAvatarHtml === 'function' ? customersAvatarHtml(name, login, '', id) : '';
+        return ocNavChildRow('ocNavOpenCustomer', id,
+          avatar + ocNavChildText(name) +
+          (id ? '<span class="oc-nav-child-meta">' + escapeHtml(id) + '</span>' : ''),
+          name + (id ? ' · ' + id : ''));
+      });
+      if (people.length > shown.length) rows.push(ocNavViewAllRow('customers-section', 'View all customers'));
+      return rows.join('');
+    }
+
+    // Inception: session names, most recent first. The server returns them
+    // oldest first, so the sidebar sorts its own copy by created_at.
+    // `_sessionsData` starts as an empty record, so the "never loaded" case
+    // is read from `_sessionsLoaded`; without it the first expand would show
+    // the empty state and never run the fetch.
+    function ocNavSessionsRows() {
+      if (typeof _sessionsData === 'undefined' || !_sessionsData) return null;
+      if (typeof _sessionsLoaded !== 'undefined' && !_sessionsLoaded) return null;
+      var list = Array.isArray(_sessionsData.sessions) ? _sessionsData.sessions.filter(Boolean).slice() : [];
+      if (!list.length) return ocNavChildEmpty('No Inception sessions yet.');
+      list.sort(function(a, b) {
+        var ak = String(a.created_at || '');
+        var bk = String(b.created_at || '');
+        if (ak !== bk) return bk.localeCompare(ak);
+        return String(b.id || '').localeCompare(String(a.id || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(s) {
+        var name = String(s.name || s.id || 'Session');
+        return ocNavChildRow('ocNavOpenSession', String(s.id || ''), ocNavChildText(name), name);
+      });
+      if (list.length > shown.length) rows.push(ocNavViewAllRow('sessions-section', 'View all sessions'));
+      return rows.join('');
+    }
+
+    // Projects: owner/repo from the status payload the page already polls.
+    // Each entry is a FrontendRepo, whose handle is `full` (falling back to
+    // `name`), the same way the repo cards build theirs.
+    function ocNavProjectsRows() {
+      var repos = (window._lastStatus && Array.isArray(window._lastStatus.repos)) ? window._lastStatus.repos : null;
+      if (!repos) return null;
+      if (!repos.length) return ocNavChildEmpty('No projects yet.');
+      var shown = repos.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var full = String((p && (p.full || p.name)) || '');
+        if (!full) return '';
+        return ocNavChildRow('ocNavigate', 'repos-section', ocNavChildText(full), full);
+      });
+      if (repos.length > shown.length) rows.push(ocNavViewAllRow('repos-section', 'View all projects'));
+      return rows.join('');
+    }
+
+    // ocNavAvatarHtml is the nav-sized avatar: the initials tile sits behind
+    // the round image, so a failed load (hidden by the shared gh19 handler)
+    // leaves the initial rather than a broken image. It deliberately does not
+    // wrap the picture in a profile anchor: the whole line is a navigation
+    // button, and an anchor inside a button is neither valid nor clickable.
+    function ocNavAvatarHtml(login, avatarURL, name) {
+      var text = String(name || login || '?').trim();
+      var initial = (text.charAt(0) || '?').toUpperCase();
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
+      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
+        '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
+    }
+
+    // One contributor line: id, avatar and the card's own stats (working,
+    // completed, tier, role where the roster carries one).
+    function ocNavContributorStats(c) {
+      var working = c && c.active ? (Array.isArray(c.active_tasks) ? c.active_tasks.length : 1) : 0;
+      var parts = ['working ' + working, 'completed ' + (Number(c && c.total_tasks_completed) || 0)];
+      if (c && c.trust_tier) parts.push(String(c.trust_tier));
+      if (c && c.preferred_role) parts.push(String(c.preferred_role));
+      return parts.join(' · ');
+    }
+
+    // `_cachedContributors` starts as `[]`, so an unfilled roster is told
+    // apart from an empty one by `_contributorsLoaded`; otherwise the first
+    // expand would report "No contributors" without ever fetching.
+    function ocNavContributorsRows() {
+      if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
+      if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
+      var list = _cachedContributors.slice();
+      if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      list.sort(function(a, b) {
+        var ao = a && a.online ? 0 : 1;
+        var bo = b && b.online ? 0 : 1;
+        if (ao !== bo) return ao - bo;
+        return String((a && a.github_username) || '').localeCompare(String((b && b.github_username) || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(c) {
+        var login = String((c && c.github_username) || '');
+        var id = String((c && c.contributor_id) || login);
+        var stats = ocNavContributorStats(c);
+        var avatar = ocNavAvatarHtml(login, (c && c.avatar_url) || '', login);
+        return ocNavChildRow('ocNavigate', 'contributors-section',
+          avatar + ocNavChildText(id) +
+          '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
+          (login ? '@' + login + ' · ' : '') + id + ' · ' + stats);
+      });
+      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      return rows.join('');
+    }
+
+    // Child selection keeps the flat row's routing: the same section, then
+    // the child's context applied by the section's own selector.
+    function ocNavOpenInboxFolder(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxFolderSelect === 'function') inboxFolderSelect(id || '');
+    }
+
+    function ocNavOpenInboxMail(view) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxMailSelectView === 'function') inboxMailSelectView(view);
+    }
+
+    function ocNavOpenSession(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      if (id && typeof sessionsSelect === 'function') sessionsSelect(id);
+    }
+
+    function ocNavOpenCustomer(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('customers-section');
+      if (id && typeof customersOpen === 'function') {
+        var p = customersOpen(id);
+        if (p && typeof p.catch === 'function') p.catch(function() {});
+      }
+    }
     // ── Sidebar top-level nav groups: order, collapse and heading controls ──
     // Keyed by stable .oc-nav-group ids (#23546). Persisted in localStorage
     // (never in display mode) and carried in the dashboard layout snapshot
@@ -57924,8 +58404,11 @@ function burnAreaChart() {
 
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
+    // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
-      if (el.innerHTML !== html) el.innerHTML = html;
+      if (el.innerHTML === html) return false;
+      el.innerHTML = html;
+      return true;
     }
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
     let _nousCache = null;
@@ -67874,8 +68357,31 @@ function burnAreaChart() {
     // items it filed (with status) and the latest before/after
     // measurements. The loop only files evidence and a recommended fix; it
     // never edits Betty's prompts, config or knowledge.
+    // The block is a collapsible section built on the dashboard's section-card
+    // pattern (the left menu, Agents and Review cards use it): the same
+    // .dash-card-header / .section-header-toggle header, the same
+    // aria-expanded + aria-controls contract, and the shipped toggleSection()
+    // for the animation. It is called with persist:false, so this card never
+    // writes a hive-section-collapsed-* key: like the ClankeR agent roles
+    // block it starts collapsed on every load, and stays open only in memory
+    // across the panel's re-renders and polls.
+    const MEETINGS_IMPROVE_SECTION_ID = 'meetings-improve-panel';
+    const MEETINGS_IMPROVE_BODY_ID = 'meetings-improve-body';
+    const MEETINGS_IMPROVE_HEADER_ID = 'meetings-improve-header';
+    const MEETINGS_IMPROVE_SUMMARY_ID = 'meetings-improve-summary';
+    const MEETINGS_IMPROVE_MORE_ID = 'meetings-improve-more';
+    // Open candidates drawn per page while expanded. "Show more" adds another
+    // page, so a list that keeps growing never renders unbounded into the page.
+    const MEETINGS_IMPROVE_PAGE = 5;
+    // How long the section fold animation runs (sections.js
+    // SECTION_TRANSITION_MS); after it the body drops the inline max-height
+    // toggleSection() left so the DOM matches the rendered markup again.
+    const MEETINGS_IMPROVE_FOLD_MS = 200;
     let _meetingsImprove = null;
     let _meetingsImproveError = '';
+    // In memory only. Every page load starts collapsed and no key is written.
+    let _meetingsImproveOpen = false;
+    let _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
 
     function meetingsImproveRec(rec) {
       return (rec || '').replace(/-/g, ' ');
@@ -67913,29 +68419,178 @@ function burnAreaChart() {
         meetingsImproveMeasuredHtml(f.measurement) + '</li>';
     }
 
-    function renderMeetingsImprove() {
-      const host = document.getElementById('meetings-improve-panel');
-      if (!host) return;
-      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
-      if (_meetingsImproveError) {
-        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+    // meetingsImproveSummaryText is the one line the collapsed header keeps:
+    // how much work is waiting, what the loop has seen and done, and when it
+    // last ran. Every count is guarded, because an older hive may omit a field.
+    function meetingsImproveSummaryText(v) {
+      v = v || {};
+      const openCount = Array.isArray(v.open_candidates) ? v.open_candidates.length : 0;
+      const filedCount = Array.isArray(v.filed) ? v.filed.length : 0;
+      const measuredCount = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      const signals = Number(v.signal_count);
+      const when = v.last_run ? 'last pass ' + meetingsFormatTime(v.last_run) : 'no pass yet';
+      return openCount + ' open · ' + (Number.isFinite(signals) ? signals : 0) + ' signals · ' +
+        filedCount + ' filed · ' + measuredCount + ' measured · ' + when;
+    }
+
+    function meetingsImproveBodyHtml(v, shown) {
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const limit = Math.max(MEETINGS_IMPROVE_PAGE, Number(shown) || 0);
+      const visible = cands.slice(0, limit).map(meetingsImproveCandidateHtml).join('');
+      const remaining = cands.length - limit;
+      const more = remaining > 0
+        ? '<button type="button" class="hv-btn btn-ghost btn-sm" id="' + MEETINGS_IMPROVE_MORE_ID +
+          '" data-ux-tier="beginner" data-action="meetingsImproveShowMore" title="Show the next ' + MEETINGS_IMPROVE_PAGE +
+          ' open candidates">Show more (' + remaining + ' more)</button>'
+        : (cands.length > MEETINGS_IMPROVE_PAGE ? '<span class="muted-xs">Showing all ' + cands.length + '</span>' : '');
+      return '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (visible || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul>' + more + '</section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed.map(meetingsImproveFiledHtml).join('') || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div>';
+    }
+
+    // A failed pass stays visible even when the card is folded or empty.
+    function meetingsImproveLastErrorHtml(v) {
+      return v.last_error
+        ? '<p class="kc-error muted-xs" role="status">Betty improvement last pass failed: ' + escapeHtml(v.last_error) + '</p>'
+        : '';
+    }
+
+    // meetingsImproveCardHtml renders the collapsible card at a given state, so
+    // the markup ships in the state the section is in: no frame draws it
+    // expanded and then folds it a moment later.
+    function meetingsImproveCardHtml(v, open, shown) {
+      const collapsed = !open;
+      const bodyId = MEETINGS_IMPROVE_BODY_ID;
+      return '<div class="meetings-improve dash-card' + (collapsed ? ' collapsed' : '') + '">' + meetingsImproveLastErrorHtml(v) +
+        '<div class="dash-card-header section-header-toggle" id="' + MEETINGS_IMPROVE_HEADER_ID + '"' +
+        ' role="button" tabindex="0" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
+        ' aria-controls="' + bodyId + '" data-ux-tier="beginner"' +
+        ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-arg-types="e" data-keys="*"' +
+        ' title="Collapse or expand the Betty improvement details">' +
+        '<span class="section-chevron' + (collapsed ? ' collapsed' : '') + '" aria-hidden="true">▼</span>' +
+        '<span class="dash-card-title"><span class="dash-card-title-text">🐝 Betty improvement</span></span>' +
+        '<span class="dash-card-badges"></span><span class="dash-card-actions"></span>' +
+        '<span class="dash-card-summary" id="' + MEETINGS_IMPROVE_SUMMARY_ID + '">' + escapeHtml(meetingsImproveSummaryText(v)) + '</span>' +
+        '</div>' +
+        // The body ships byte-for-byte as the live DOM serialises it after
+        // meetingsImproveApplyOpenState() has drawn the same state: inert=""
+        // (a bare `inert` round-trips with the empty value) while folded and
+        // no style attribute in either state, because the inline max-height
+        // toggleSection() writes is cleared once its transition is over.
+        // That is what lets setIfChanged() skip a poll that changed nothing.
+        '<div class="dash-card-body section-body' + (collapsed ? ' collapsed' : '') + '" id="' + bodyId + '"' +
+        (collapsed ? ' inert=""' : '') + '>' +
+        meetingsImproveBodyHtml(v, shown) + '</div></div>';
+    }
+
+    // With no candidates, nothing filed and nothing measured there is nothing
+    // to expand: a compact line replaces the card rather than an empty region.
+    function meetingsImproveEmptyLineHtml(v) {
+      return meetingsImproveLastErrorHtml(v) + '<p class="muted-xs meetings-improve-empty">🐝 Betty improvement: no candidate above the evidence threshold yet · ' +
+        escapeHtml(meetingsImproveSummaryText(v)) + '</p>';
+    }
+
+    function meetingsImproveMarkup(v, err, open, shown) {
+      // The fetch/HTTP error is never inside the collapsible, so folding the
+      // section cannot hide it.
+      if (err) return '<p class="kc-error muted-xs" role="alert">Betty improvement: ' + escapeHtml(err) + '</p>';
+      if (!v) return '';
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const measured = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      if (!cands.length && !filed.length && !measured) return meetingsImproveEmptyLineHtml(v);
+      return meetingsImproveCardHtml(v, open, shown);
+    }
+
+    // meetingsImproveApplyOpenState draws the state into the card through the
+    // shipped toggleSection(), which owns the chevron, aria-expanded and the
+    // .dash-card.collapsed summary CSS. persist:false keeps it out of
+    // localStorage. `inert` keeps a folded body out of the tab order, which
+    // max-height and pointer-events alone do not.
+    function meetingsImproveApplyOpenState(animate) {
+      const body = document.getElementById(MEETINGS_IMPROVE_BODY_ID);
+      if (!body) return;
+      if (typeof toggleSection === 'function') {
+        toggleSection(MEETINGS_IMPROVE_SECTION_ID, { collapsed: !_meetingsImproveOpen, persist: false, animate: animate === true });
+      } else if (body.classList) {
+        body.classList.toggle('collapsed', !_meetingsImproveOpen);
+      }
+      const open = _meetingsImproveOpen;
+      if (open) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+      // toggleSection() leaves max-height inline either way: a px value
+      // during an animated fold or unfold, none once expanded. Neither is
+      // needed afterwards (.collapsed wins with !important and .section-body
+      // already resolves to max-height: none), so clearing it after the
+      // transition is invisible and keeps the next poll a no-op: the rendered
+      // markup carries no style attribute in either state.
+      const clearSectionStyle = () => {
+        if (_meetingsImproveOpen === open && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
+      };
+      if (animate === true) setTimeout(clearSectionStyle, MEETINGS_IMPROVE_FOLD_MS); else clearSectionStyle();
+    }
+
+    function meetingsImproveToggle() {
+      if (!_meetingsImproveOpen) {
+        // Re-opening starts at the first page again, so the fold always shows
+        // the top candidates rather than wherever a previous session stopped.
+        // The first page is redrawn under the still-folded card, so that is
+        // what unfolds; the header keeps focus across the redraw.
+        _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
+        if (renderMeetingsImprove()) {
+          const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+          if (header && typeof header.focus === 'function') header.focus();
+        }
+      }
+      _meetingsImproveOpen = !_meetingsImproveOpen;
+      meetingsImproveApplyOpenState(true);
+    }
+
+    // The header's keyboard contract, matching the other section headers:
+    // Enter and Space toggle, Escape folds an open section. Keys typed inside
+    // a nested control (the show-more button) never reach it.
+    function meetingsImproveSectionKey(ev) {
+      if (!ev) return;
+      const key = ev.key;
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar' && key !== 'Escape') return;
+      const header = this && this.nodeType === 1 ? this : null;
+      if (header && ev.target && ev.target !== header && ev.target.closest &&
+        ev.target.closest('button,a,input,select,textarea,[role="button"]')) return;
+      ev.preventDefault();
+      if (key === 'Escape') {
+        if (!_meetingsImproveOpen) return;
+        _meetingsImproveOpen = false;
+        meetingsImproveApplyOpenState(true);
         return;
       }
-      const v = _meetingsImprove;
-      if (!v) { host.innerHTML = ''; return; }
-      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
-      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
-      const measured = (v.measurements || []).length;
-      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
-      host.innerHTML = '<div class="meetings-improve">' +
-        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
-        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
-        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
-        '<div class="meetings-improve-cols">' +
-        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
-        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
-        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
-        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+      meetingsImproveToggle();
+    }
+
+    function meetingsImproveShowMore() {
+      _meetingsImproveShown += MEETINGS_IMPROVE_PAGE;
+      renderMeetingsImprove();
+      const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
+      const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    // renderMeetingsImprove draws the card and reports whether it wrote. A
+    // poll that changes nothing keeps the DOM (and any focus in it): the
+    // markup already ships in the current open state, so the open-state pass
+    // runs only after a real write, where it would otherwise leave inline
+    // style the markup never emits and make every later poll look changed.
+    function renderMeetingsImprove() {
+      const host = document.getElementById(MEETINGS_IMPROVE_SECTION_ID);
+      if (!host) return false;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return true; }
+      const html = meetingsImproveMarkup(_meetingsImprove, _meetingsImproveError, _meetingsImproveOpen, _meetingsImproveShown);
+      let wrote = true;
+      if (typeof setIfChanged === 'function') wrote = setIfChanged(host, html) !== false;
+      else host.innerHTML = html;
+      if (wrote) meetingsImproveApplyOpenState(false);
+      return wrote;
     }
 
     async function loadMeetingsImprove() {
@@ -72127,6 +72782,9 @@ function burnAreaChart() {
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -72214,6 +72872,7 @@ function burnAreaChart() {
           });
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);
@@ -104175,13 +104834,31 @@ function burnAreaChart() {
     // ── Review Gate → External review verdicts (review.external_verdicts) ──
     // The route by which a reviewer outside the hive records a verdict. The
     // block is owner-only and off by default; an empty grant list admits nobody
-    // even while it is on. The grant editor stages the whole block (enabled
-    // plus every grant) because the server replaces it whole on each PUT.
+    // even while it is on. The editor stages the whole block (enabled, the two
+    // admission limits and every grant) because the server replaces it whole
+    // on each PUT, so dropping a key would clear it.
+    //
+    // externalVerdictLimitNumber returns the whole number an admission-limit
+    // input holds, or null when it is empty (meaning "use the server default").
+    // A value that is not a number is passed through as typed so the server
+    // refuses it by field name rather than the editor silently substituting
+    // a different limit.
+    function externalVerdictLimitNumber(value) {
+      if (value === null || value === undefined || String(value).trim() === '') return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : String(value).trim();
+    }
+
     function externalVerdictsNormalized(value) {
       const ev = value || {};
       const grants = Array.isArray(ev.grants) ? ev.grants : [];
       return {
         enabled: ev.enabled === true,
+        // The admission limits are a backstop against a runaway client, not a
+        // budget. They belong to the block and travel with every edit, or a
+        // grant change would clear a raised limit.
+        reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
+        pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -104238,12 +104915,19 @@ function burnAreaChart() {
 
     function externalVerdictsFromDOM() {
       const sw = document.getElementById('rv-external-verdicts-switch');
+      const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
+      const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
         repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
       }));
-      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+      return externalVerdictsNormalized({
+        enabled: !!(sw && sw.classList.contains('on')),
+        reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
+        pr_limit_per_hour: prLimit ? prLimit.value : null,
+        grants
+      });
     }
 
     function externalVerdictsStage(next, opts) {
@@ -104294,6 +104978,14 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer may submit in an hour, across every PR. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
+            <input id="rv-external-verdicts-reviewer-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviewer_limit_per_hour == null ? '' : ev.reviewer_limit_per_hour))}" placeholder="30" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
+            <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
           </div>
           <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
@@ -114746,9 +115438,15 @@ function burnAreaChart() {
       // added or removed row is visible with the staged value.
       gh106: function (event, A) {
         const ev = externalVerdictsCurrent();
-        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+        externalVerdictsStage({
+          enabled: !ev.enabled,
+          grants: ev.grants,
+          reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          pr_limit_per_hour: ev.pr_limit_per_hour
+        }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh112: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
       gh108: function (event, A) {
         externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
       },
