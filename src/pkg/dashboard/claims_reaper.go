@@ -89,11 +89,28 @@ const (
 	claimIdleHolderGrace = 2 * time.Minute
 )
 
-// claimAbsenceRecord is one claim's absence history: the instant its CURRENT
-// revision was first seen with no live connection for its holder.
+// claimHolderState is the release predicate a claim's holder currently
+// satisfies. The two states carry different grace windows, so a record must
+// remember which one its clock measures: a holder that was absent and then
+// reconnects idle must not be judged against time it accumulated while absent.
+type claimHolderState int
+
+const (
+	// claimHolderAbsent: no live holder (or an agent the runtime reports gone).
+	claimHolderAbsent claimHolderState = iota
+	// claimHolderConnectedIdle: a fresh connection exists but is not working
+	// this item.
+	claimHolderConnectedIdle
+)
+
+// claimAbsenceRecord is one claim's history under the current predicate: the
+// instant its CURRENT revision was first seen in this state, and which state
+// that was. A change of state (absent <-> connected-idle) restarts the clock
+// so each grace window is measured in full from the transition.
 type claimAbsenceRecord struct {
 	since time.Time
 	claim claims.Claim
+	state claimHolderState
 }
 
 // claimLivenessReaperState is the reaper's in-memory memory of when a claim
@@ -385,22 +402,50 @@ func (h *ContributeWSHub) claimHolderConnected(c claims.Claim, now time.Time) bo
 	return false
 }
 
-// absentSince records c as having no live holder at now, or returns the
-// instant its current revision was first seen that way. A changed claim — a
-// renewal moved ExpiresAt, a takeover or PR hold replaced it — restarts the
-// clock, so a claim re-asserted inside the grace window is never released on
-// the strength of the older observation.
-func (h *ContributeWSHub) absentSince(key string, c claims.Claim, now time.Time) time.Time {
+// absentSince records c as being in state at now, or returns the instant its
+// current revision was first seen in that state. A changed claim — a renewal
+// moved ExpiresAt, a takeover or PR hold replaced it — restarts the clock, and
+// so does a change of state: a holder that reconnects idle after an absence,
+// or goes absent after sitting connected-idle, gets its full grace window from
+// the moment of the transition rather than inheriting time measured under the
+// other predicate.
+func (h *ContributeWSHub) absentSince(key string, c claims.Claim, state claimHolderState, now time.Time) time.Time {
 	h.reaperMu.Lock()
 	defer h.reaperMu.Unlock()
 	if h.absentClaims == nil {
 		h.absentClaims = make(map[string]claimAbsenceRecord)
 	}
-	if rec, ok := h.absentClaims[key]; ok && rec.claim == c {
+	if rec, ok := h.absentClaims[key]; ok && rec.claim == c && rec.state == state {
 		return rec.since
 	}
-	h.absentClaims[key] = claimAbsenceRecord{since: now, claim: c}
+	h.absentClaims[key] = claimAbsenceRecord{since: now, claim: c, state: state}
 	return now
+}
+
+// claimHolderObservation classifies c's holder for the reaper at now. skip is
+// true when the claim is being worked or its liveness cannot be judged, in
+// which case the caller leaves it alone. Otherwise state, wait and reason
+// describe the release predicate: connected-but-idle (short grace) or absent
+// (liveness grace), including an agent the runtime reports gone.
+//
+// The returned state is what absentSince keys the grace window on, so the two
+// callers (before the wait and again immediately before the release) agree on
+// which predicate the clock measures.
+func (h *ContributeWSHub) claimHolderObservation(c claims.Claim, now time.Time, grace time.Duration) (skip bool, state claimHolderState, wait time.Duration, reason string) {
+	if c.Kind == claims.KindAgent {
+		gone, known := h.claimHolderGone(c)
+		if !known || !gone {
+			return true, 0, 0, ""
+		}
+		return false, claimHolderAbsent, grace, claimReleaseReasonAgentGone
+	}
+	if h.claimHolderWorking(c, now) {
+		return true, 0, 0, ""
+	}
+	if h.claimHolderConnected(c, now) {
+		return false, claimHolderConnectedIdle, claimIdleHolderGrace, claimReleaseReasonHolderIdle
+	}
+	return false, claimHolderAbsent, grace, claimReleaseReasonHolderGone
 }
 
 // forgetAbsentClaimsExcept drops absence records for claims not in keep (nil
@@ -457,40 +502,28 @@ func (h *ContributeWSHub) reapStaleHolderClaims(now time.Time) int {
 		// the BROADER question: is anyone actually WORKING this item? A fresh
 		// connection whose currentTask is this item is; a connection that is
 		// merely logged in, busy elsewhere, or gone is not.
-		wait := grace
-		reason := claimReleaseReasonHolderGone
-		if c.Kind == claims.KindAgent {
-			gone, known := h.claimHolderGone(c)
-			if !known || !gone {
-				continue
-			}
-			reason = claimReleaseReasonAgentGone
-		} else {
-			if h.claimHolderWorking(c, now) {
-				continue
-			}
-			if h.claimHolderConnected(c, now) {
-				// Connected but not working THIS item: the short idle grace, and a
-				// reason that names the real condition.
-				wait = claimIdleHolderGrace
-				reason = claimReleaseReasonHolderIdle
-			}
+		skip, state, wait, reason := h.claimHolderObservation(c, now, grace)
+		if skip {
+			continue
 		}
 		key := claimAbsenceKey(c)
 		keep[key] = true
-		if now.Sub(h.absentSince(key, c, now)) < wait {
+		if now.Sub(h.absentSince(key, c, state, now)) < wait {
 			continue
 		}
 		// Re-check immediately before releasing: a relay that reconnected, an
 		// agent that just relaunched, or a worker that picked the item up during
 		// this tick must not lose the claim. A check that cannot answer this
-		// time also stops the release.
-		if c.Kind == claims.KindAgent {
-			gone, known := h.claimHolderGone(c)
-			if !known || !gone {
-				continue
-			}
-		} else if h.claimHolderWorking(c, now) {
+		// time also stops the release. If the holder moved between predicates
+		// (absent <-> connected-idle), its grace window belongs to the other
+		// state and restarts now: a worker that just reconnected idle must get
+		// a full idle grace, not the tail of the absence clock.
+		skip, stateNow, _, _ := h.claimHolderObservation(c, now, grace)
+		if skip {
+			continue
+		}
+		if stateNow != state {
+			h.absentSince(key, c, stateNow, now)
 			continue
 		}
 		// Mirror the disconnect path's lease bookkeeping: the lease stays

@@ -498,3 +498,118 @@ func TestClaimReaper_LeavesHumanClaimAlone(t *testing.T) {
 		t.Fatal("a human's live claim was released")
 	}
 }
+
+// A holder that was absent past the idle grace must not be released the
+// instant it reconnects connected-but-idle. The absence clock measures the
+// liveness predicate; reconnecting changes the predicate, so a fresh full idle
+// grace starts at the transition. Without the reset, the earlier absent-since
+// timestamp carried over and released a live worker immediately.
+func TestClaimReaper_ReconnectedIdleHolderGetsFreshIdleGrace(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	if grace <= claimIdleHolderGrace {
+		t.Fatalf("liveness grace %v must exceed the idle grace %v for this test", grace, claimIdleHolderGrace)
+	}
+	t0 := time.Now()
+	reaperSeedClaim(t, l, &t0, 24146, "c-worker#a", "worker", "a")
+
+	// Absent for longer than the idle grace. The liveness grace is longer, so
+	// the claim is still held at every observation.
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims on the first absence observation, want 0", n)
+	}
+	absent := t0.Add(claimIdleHolderGrace + time.Minute)
+	if n := hub.reapStaleHolderClaims(absent); n != 0 {
+		t.Fatalf("reaper released %d claims inside the liveness grace, want 0", n)
+	}
+
+	// Reconnect connected-but-idle at that instant.
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:  "a",
+		lastPong: absent,
+		// No currentTask: fresh but not working anything.
+	}
+	hub.mu.Lock()
+	hub.connections["conn-back"] = c
+	hub.mu.Unlock()
+	if n := hub.reapStaleHolderClaims(absent); n != 0 {
+		t.Fatalf("reaper released %d claims the instant the holder reconnected, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24146); !ok {
+		t.Fatal("a reconnected idle holder's claim was released on the old absence clock")
+	}
+
+	// Still connected and still not working: it goes only after a full idle
+	// grace measured from the reconnection.
+	almost := absent.Add(claimIdleHolderGrace - time.Second)
+	c.mu.Lock()
+	c.lastPong = almost
+	c.mu.Unlock()
+	if n := hub.reapStaleHolderClaims(almost); n != 0 {
+		t.Fatalf("reaper released %d claims inside the fresh idle grace, want 0", n)
+	}
+	due := absent.Add(claimIdleHolderGrace)
+	c.mu.Lock()
+	c.lastPong = due
+	c.mu.Unlock()
+	if n := hub.reapStaleHolderClaims(due); n != 1 {
+		t.Fatalf("reaper released %d claims after the fresh idle grace, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24146); ok {
+		t.Fatal("an item nobody was working survived the fresh idle grace")
+	}
+}
+
+// The reverse transition: a holder that sat connected-idle for a while and
+// then disappears must serve a full liveness grace from the disappearance, not
+// the tail of the idle clock it was on.
+func TestClaimReaper_HolderGoingAbsentGetsFreshLivenessGrace(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:  "a",
+		lastPong: t0,
+		// No currentTask: connected but idle.
+	}
+	hub.mu.Lock()
+	hub.connections["conn-idle-2"] = c
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 24147, identityOf(c), "worker", "a")
+
+	// Connected-idle: the clock starts at t0 under the idle grace.
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims on the first idle observation, want 0", n)
+	}
+	connectedFor := t0.Add(time.Minute)
+	c.mu.Lock()
+	c.lastPong = connectedFor
+	c.mu.Unlock()
+	if n := hub.reapStaleHolderClaims(connectedFor); n != 0 {
+		t.Fatalf("reaper released %d claims while the holder was still connected-idle, want 0", n)
+	}
+
+	// The holder now disappears. Without a clock reset the old t0 timestamp
+	// would release at t0+grace; with one it must survive until
+	// connectedFor+grace.
+	hub.mu.Lock()
+	delete(hub.connections, "conn-idle-2")
+	hub.mu.Unlock()
+	if n := hub.reapStaleHolderClaims(connectedFor); n != 0 {
+		t.Fatalf("reaper released %d claims at the transition to absent, want 0", n)
+	}
+	if n := hub.reapStaleHolderClaims(t0.Add(grace)); n != 0 {
+		t.Fatalf("reaper released %d claims before a full liveness grace from the disappearance, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24147); !ok {
+		t.Fatal("a claim was released on the old connected-idle clock")
+	}
+	if n := hub.reapStaleHolderClaims(connectedFor.Add(grace)); n != 1 {
+		t.Fatalf("reaper released %d claims after a full liveness grace from the disappearance, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24147); ok {
+		t.Fatal("an absent holder's claim survived a full liveness grace")
+	}
+}

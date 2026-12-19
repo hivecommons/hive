@@ -7489,7 +7489,7 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// releases use (claims_reaper.go), so the forge marker, labels and stage
 	// fact move and the issue is claimable on the next eval cycle.
 	if n := h.reapStaleHolderClaims(now); n > 0 {
-		h.logger.Info("[claims] stale claims released: the holder is gone (no live relay and no live agent)", "count", n)
+		h.logger.Info("[claims] stale claims released: absent holder, connected holder not working the item, or agent not running", "count", n)
 	}
 }
 
