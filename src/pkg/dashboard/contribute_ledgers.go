@@ -391,6 +391,12 @@ const (
 	// false-completion issues, so a rising count here for some backend is the
 	// operator's cue that that backend is not honouring the sentinel.
 	completionSignalChromeIdle = "chrome_idle"
+	// completionSignalHeadPushed — the relay saw the task's own checkout push a
+	// head (its branch's remote-tracking ref equals HEAD and moved past the
+	// task's baseline) and released the claim for CI/review without waiting
+	// for a verdict or idle chrome (hivecommons/hive#25060 follow-up). It is
+	// evidence of work even when no PR URL is visible yet.
+	completionSignalHeadPushed = "head_pushed"
 	// completionSignalUnknown — the field was absent (a relay predating #5376,
 	// or the headless path, which takes the CLI's exit code) or carried a
 	// value the hub does not recognise.
@@ -437,6 +443,11 @@ func isEvidenceLessCompletion(prURL, verdict, signal string) bool {
 	switch normalizeCompletionSignal(signal) {
 	case completionSignalChromeIdle, completionSignalVerdict:
 		return true
+	case completionSignalHeadPushed:
+		// The relay read a push out of the checkout itself. That is evidence
+		// of work even when the PR URL has not been resolved yet, so a
+		// head-pushed completion is never booked as evidence-less.
+		return false
 	}
 	return false
 }
@@ -451,10 +462,61 @@ func normalizeCompletionSignal(reported string) string {
 		return completionSignalVerdict
 	case completionSignalChromeIdle:
 		return completionSignalChromeIdle
+	case completionSignalHeadPushed:
+		return completionSignalHeadPushed
 	default:
 		return completionSignalUnknown
 	}
 }
+
+// Release reasons a relay reports with task_complete. Closed vocabulary: free
+// text never reaches the run record.
+const (
+	releaseReasonHeadPushed = "head_pushed"
+	releaseReasonNoHead     = "no_head"
+	// releaseReasonHeadUnknown is the honest third outcome: the turn ended and
+	// the forge could not be read, so the relay released anyway rather than
+	// retrying (or holding) on an unknown. It is recorded so an operator sees
+	// a detection failure instead of a silent success.
+	releaseReasonHeadUnknown = "head_unknown"
+)
+
+// normalizeReleaseReason maps a relay-reported release_reason onto the closed
+// vocabulary; anything else is unknown and stored empty.
+func normalizeReleaseReason(reported string) string {
+	switch strings.ToLower(strings.TrimSpace(reported)) {
+	case releaseReasonHeadPushed:
+		return releaseReasonHeadPushed
+	case releaseReasonNoHead:
+		return releaseReasonNoHead
+	case releaseReasonHeadUnknown:
+		return releaseReasonHeadUnknown
+	default:
+		return ""
+	}
+}
+
+// normalizeReportedHeadSHA accepts only a plain hex commit id (7-64 chars) and
+// lower-cases it. Anything else is dropped rather than stored as free text.
+func normalizeReportedHeadSHA(reported string) string {
+	sha := strings.ToLower(strings.TrimSpace(reported))
+	if len(sha) < minReportedHeadSHALen || len(sha) > maxReportedHeadSHALen {
+		return ""
+	}
+	for _, r := range sha {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return sha
+}
+
+// Bounds of a reported head SHA: git abbreviates to at least 7 hex characters
+// and a full SHA-256 object id is 64.
+const (
+	minReportedHeadSHALen = 7
+	maxReportedHeadSHALen = 64
+)
 
 // isSuppressedByNoWorkVerdict reports whether a live no_work_needed verdict
 // (#3987) withholds this issue from the contribute OFFER pool. It is consulted

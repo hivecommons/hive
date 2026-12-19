@@ -65,6 +65,54 @@
       return Object.keys(next).filter(k => next[k] === true && prev[k] === false).sort();
     }
 
+    // How far a merged fact may sit behind the previous observation and
+    // still count as a merge this tab may celebrate: the same one-minute
+    // future skew the server's ledger tolerates, so a clock a little ahead
+    // never swallows a real merge.
+    const STAGE_TRACKER_MERGE_EVENT_SKEW_MS = 60000;
+    // When this tab last read a payload (ms); 0 before the first one, which
+    // seeds the merge state silently rather than replaying history.
+    var _stageTrackerMergedSeenAt = 0;
+    // Pure: when the payload says a PR merged (ms), else 0. recently_merged
+    // (audit + ledger, any merger) and the ledger's recent list are the only
+    // facts that carry merged_at.
+    function stageTrackerMergedAtOf(d, key) {
+      const i = String(key || '').lastIndexOf('/pr#');
+      const n = i < 0 ? 0 : Number(String(key || '').slice(i + 4)) || 0;
+      const repo = String(key || '').slice(0, i).toLowerCase();
+      if (!n || !repo) return 0;
+      const short = repo.slice(repo.lastIndexOf('/') + 1);
+      const ledger = d && d.merged && Array.isArray(d.merged.recent) ? d.merged.recent : [];
+      for (const m of (d && Array.isArray(d.recently_merged) ? d.recently_merged : []).concat(ledger)) {
+        if (!m || Number(m.number) !== n) continue;
+        const r = String(m.repo || '').toLowerCase();
+        if (r !== repo && !(r.indexOf('/') < 0 && r === short)) continue;
+        const at = Date.parse(m.merged_at || '');
+        if (at > 0) return at;
+      }
+      return 0;
+    }
+    // Pure: the other half of a merge event. stageTrackerNewlyMerged reads a
+    // PR the tab watched at an open stage (false → true); this reads a PR
+    // that merged before the tab ever listed it open — opened and merged
+    // between two polls, filtered out of the items, or merged while the tab
+    // was away — which enters as undefined → true. Only a fact merged at or
+    // after the previous observation (less the clock skew) counts, so the
+    // ledger's seed and its history backfill, whose old merges jump the
+    // all-time total on a boot, never celebrate. No previous observation
+    // (the page's first payload) → none: the first render seeds silently.
+    function stageTrackerNewlyEnteredMerged(prev, next, d, sinceMs) {
+      if (!prev || !next || !(Number(sinceMs) > 0)) return [];
+      const out = [];
+      for (const k of Object.keys(next)) {
+        if (next[k] !== true || prev[k] === true || prev[k] === false) continue;
+        const at = stageTrackerMergedAtOf(d, k);
+        if (!(at > 0) || at < Number(sinceMs) - STAGE_TRACKER_MERGE_EVENT_SKEW_MS) continue;
+        out.push(k);
+      }
+      return out.sort();
+    }
+
     const STAGE_TRACKER_MERGE_SESSION_KEY = 'hive.tracker.merge-session.v1';
     // Shape of a stageTrackerPRKey() key as stored in the session record.
     const STAGE_TRACKER_MERGE_SESSION_PR_KEY_RE = /^.+\/pr#[1-9][0-9]*$/;
@@ -110,7 +158,17 @@
       _stageTrackerPRItems = stageTrackerPRItemsOf(d);
       Object.assign(_stageTrackerPRLast, _stageTrackerPRItems);
       const next = raw;
-      const fresh = stageTrackerNewlyMerged(_stageTrackerMergeState, next).filter(k => !_stageTrackerZapped[k]);
+      // One merge-event set for the toast, the bee, the count and the roll:
+      // a PR the tab watched open that merged, plus a PR that entered the
+      // server's merged set freshly (never seen open here). The odometer no
+      // longer rolls on a bare change of the server's all-time number: a
+      // ledger seed or backfill, a filtered repo, a re-sort or a re-read of
+      // the same list may raise it, and none of those is a merge this tab
+      // saw.
+      const fresh = stageTrackerNewlyMerged(_stageTrackerMergeState, next).filter(k => !_stageTrackerZapped[k])
+        .concat(stageTrackerNewlyEnteredMerged(_stageTrackerMergeState, next, d, _stageTrackerMergedSeenAt).filter(k => !_stageTrackerZapped[k]))
+        .sort();
+      _stageTrackerMergedSeenAt = nowMs;
       // A PR that left the board closed, not merged (recently_closed, the
       // closed twin of recently_merged): say so once, neutrally — no bee,
       // no count — instead of letting the row vanish in silence.
@@ -350,11 +408,9 @@
        rolled. Now the rightmost wheel, and every wheel right of the first
        changed one, spins a full turn (STAGE_TRACKER_ODOMETER_TURN) before
        settling, so even a +1 is a visible roll; the day/week line uses the
-       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS); and the
-       values last shown are kept in sessionStorage
-       (STAGE_TRACKER_MERGED_LAST_KEY) so a reload rolls up from them. The
-       glyph is drawn at --cue-flight-size (two type steps up) with a
-       theme-aware halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF centres it.
+       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS). The glyph is
+       drawn at --cue-flight-size (two type steps up) with a theme-aware
+       halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF centres it.
        Owner (2026-10-29, again): "where is my odometer look and feel?" —
        that PR sized the flying bee, not the pill's, and the roll was an
        overlay that existed for 900 ms over plain text. The counter is
@@ -367,9 +423,23 @@
        server had already raised rolled at once, and merges over the
        flight cap bumped under other bees. Now a glyph in the air holds
        the whole drum (stageTrackerMergedInFlight); the last landing draws
-       once, to the final numbers, and only then the roll (and the zap). */
+       once, to the final numbers, and only then the roll (and the zap).
+       Operator (2026-12-19): "i see the odometer spinning but no merge
+       toast/animation or increase in merge/hr. the mechanism that spins the
+       odometer looks like it is not tied with the merge toast, bee
+       animation, and merge/hr counter". The drum rolled on any rise of the
+       server's number (stageTrackerMergedCountDraw drew all_time + local −
+       holdback on every payload), while the toast, the bee and the zap
+       needed a merge event. The two came apart whenever the number rose
+       without one: a ledger seed or history backfill (old merges, so the
+       trailing-window velocity never moved with them), a filtered repo, or
+       a PR that entered the server's recent list without this tab ever
+       listing it open. Now stageTrackerNoteMerges builds one merge-event
+       set — false → true from the rows, plus a fresh undefined → true from
+       the server's merged list (stageTrackerNewlyEnteredMerged) — and only
+       that set, or a bee's landing, may roll; every other change is set at
+       rest. A page load sets the drum and celebrates nothing. */
     const STAGE_TRACKER_CELEBRATE_KEY = 'hive.tracker.celebrate';
-    const STAGE_TRACKER_MERGED_LAST_KEY = 'hive.tracker.merged.last';
     const STAGE_TRACKER_CELEBRATE_GLYPH_KEY = 'hive.tracker.celebrate_glyph';
     const STAGE_TRACKER_CELEBRATE_GLYPHS = { bee: '🐝', plus1: '+1' };
     const STAGE_TRACKER_CELEBRATE_GLYPH_DEFAULT = 'bee';
@@ -498,9 +568,14 @@
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
       // Velocity is the server's, never this tab's guesses: the ledger's
-      // trailing-window rate. null hides it (an older hive's payload);
-      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
-      // without implying more precision than a 60-minute window has.
+      // trailing-window rate, from the same `merged` block, the same poll
+      // and the same ledger clock as all_time — not a second poll. It only
+      // counts merges inside the trailing window, so a seed/backfill of old
+      // merges never moves it; because the odometer now rolls on merge
+      // events only, the two can no longer disagree about a merge. null
+      // hides it (an older hive's payload); a genuine 0 shows "0.0/hr". One
+      // decimal keeps a quiet hive honest without implying more precision
+      // than a 60-minute window has.
       const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
@@ -657,11 +732,14 @@
     var _stageTrackerCelebratePending = {};
     // Stateful: fold one payload into the state and redraw the chip. The
     // count only bumps (pop + zap) through stageTrackerCelebrateTick; a
-    // plain reload draws the server's number without a flourish.
+    // plain reload draws the server's number without a flourish. fresh is
+    // the payload's merge-event set: when it is non-empty (and the
+    // celebration is off, so nothing is pending) this draw is the one that
+    // may roll the drum.
     function stageTrackerMergedSync(d, fresh, nowMs) {
       Object.assign(_stageTrackerPRTitle, stageTrackerPRTitles(d));
       _stageTrackerMerged = stageTrackerMergedNext(_stageTrackerMerged, d, fresh, nowMs, _stageTrackerCelebratePending);
-      stageTrackerMergedCountDraw(false);
+      stageTrackerMergedCountDraw(false, Array.isArray(fresh) && fresh.length > 0);
     }
     // The node is cached on the function itself (not a module var) so a
     // lifted copy of it (tests) is self-contained; a detached chip stays
@@ -752,9 +830,11 @@
     // passes and the class ham-odo-roll; the strip slides for `ms`
     // (STAGE_TRACKER_ODOMETER_MS unless given), then settles to its final
     // cell. Instant (drawn at rest) on the first write, under reduced
-    // motion, and when the plan says nothing rolls. Returns whether a roll
-    // started.
-    function stageTrackerOdometerSet(el, text, ms) {
+    // motion, when the plan says nothing rolls, and when the caller says
+    // this change is not a merge (allowRoll === false: the number is still
+    // the server's, so it is set at rest rather than spun). Returns whether
+    // a roll started.
+    function stageTrackerOdometerSet(el, text, ms, allowRoll) {
       if (!el) return false;
       text = String(text);
       ms = Number(ms) > 0 ? Number(ms) : STAGE_TRACKER_ODOMETER_MS;
@@ -764,7 +844,7 @@
       el.setAttribute('role', 'img');
       el.setAttribute('aria-label', text);
       if (el._odoTimer) { clearTimeout(el._odoTimer); el._odoTimer = 0; }
-      const plan = prev == null || stageTrackerReducedMotion() ? null : stageTrackerOdometerPlan(prev, text);
+      const plan = prev == null || allowRoll === false || stageTrackerReducedMotion() ? null : stageTrackerOdometerPlan(prev, text);
       const wrap = stageTrackerOdometerDraw(el, plan || stageTrackerOdometerRest(text));
       wrap.style.setProperty('--odo-ms', ms + 'ms');
       el.classList.remove('ham-odo-rolling');
@@ -806,32 +886,6 @@
       }
       return wrap;
     }
-    // Stateful: seed an element that has not been written yet with the
-    // value it showed last time (so the first real write rolls up from
-    // it). Only a value the new text would roll from is taken; anything
-    // else leaves the first write instant. Returns whether it seeded.
-    function stageTrackerOdometerSeed(el, last, next) {
-      if (!el || last == null || el.getAttribute('data-odo-value') != null) return false;
-      if (!stageTrackerOdometerPlan(String(last), String(next))) return false;
-      el.setAttribute('data-odo-value', String(last));
-      el.setAttribute('role', 'img');
-      el.setAttribute('aria-label', String(last));
-      stageTrackerOdometerDraw(el, stageTrackerOdometerRest(String(last)));
-      return true;
-    }
-    // Pure: the chip's remembered values ({ n, sub }) from a sessionStorage
-    // string, or null when absent or malformed.
-    function stageTrackerMergedLastParse(raw) {
-      if (!raw) return null;
-      try { const v = JSON.parse(raw); if (v && typeof v === 'object' && /^\d+$/.test(String(v.n)) && typeof v.sub === 'string') return { n: String(v.n), sub: v.sub }; } catch {}
-      return null;
-    }
-    function stageTrackerMergedLastLoad() {
-      try { return stageTrackerMergedLastParse(sessionStorage.getItem(STAGE_TRACKER_MERGED_LAST_KEY)); } catch { return null; }
-    }
-    function stageTrackerMergedLastSave(n, sub) {
-      try { sessionStorage.setItem(STAGE_TRACKER_MERGED_LAST_KEY, JSON.stringify({ n: String(n), sub: String(sub) })); } catch {}
-    }
     // Stateful: whether a celebration glyph is in the air or about to be
     // (stageTrackerCelebrateMerges staggers the launches; a merge is
     // pending from the payload that brought it). The drum and the zap
@@ -841,7 +895,7 @@
     // longer masks a known merge, #15808: the glyph is pending from the
     // payload that brings the merged fact.)
     function stageTrackerMergedInFlight() { return _stageTrackerFlights > 0 || Object.keys(_stageTrackerCelebratePending).length > 0; }
-    function stageTrackerMergedCountDraw(tick) {
+    function stageTrackerMergedCountDraw(tick, mergeEvent) {
       const chip = stageTrackerMergedChip();
       const now = Date.now();
       const txt = stageTrackerMergedText(_stageTrackerMerged, now, stageTrackerMergedHoldback(_stageTrackerMerged, _stageTrackerCelebratePending));
@@ -851,23 +905,30 @@
       const shown = _stageTrackerMergedShown;
       if (!chip) return;
       const n = chip.querySelector('.ham-merged-n'), sub = chip.querySelector('.ham-merged-sub');
-      // First draw of this page: roll up from what the tab showed before
-      // the reload, when that is behind the number we have now.
+      // First draw of this page: set at rest, never rolled — a page load
+      // discovers the whole merged history at once, and a spin there said
+      // "a merge just happened" when nothing had.
       const first = !n || n.getAttribute('data-odo-value') == null;
-      if (n && first) {
-        const last = stageTrackerMergedLastLoad();
-        if (last) { stageTrackerOdometerSeed(n, last.n, shown); stageTrackerOdometerSeed(sub, last.sub, txt.sub); }
-      }
       // A glyph in the air owns the drum (issue 15568): neither number
       // moves under a flight — not the day/week line, not a total the
       // server already raised, not a merge over the flight cap. The last
       // landing (stageTrackerCelebrateTick) draws once, to the final
       // values, so the bee lands and then the drum rolls.
       const hold = !first && stageTrackerMergedInFlight();
+      // A spin means a merge: only a landing (the bee's tick) or a payload
+      // that delivered a merge event may roll the drum. Any other change of
+      // the displayed number — a ledger seed or history backfill (old
+      // merges whose total jumps on a boot), a repo whose rows are filtered
+      // out, a re-sort, pagination, or a poll that re-reads the same list —
+      // is set at rest. That keeps the odometer on the toast, the bee and
+      // the merges-per-hour figure, which all ride the same payload and
+      // the same clock: the velocity only counts merges inside the trailing
+      // window, so a backfill moves the total and never the rate, which is
+      // how the two came apart.
+      const roll = !!tick || mergeEvent === true;
       if (!hold) {
-        stageTrackerOdometerSet(n, shown);
-        stageTrackerOdometerSet(sub, txt.sub, STAGE_TRACKER_ODOMETER_SUB_MS);
-        if (shown > 0) stageTrackerMergedLastSave(shown, txt.sub);
+        stageTrackerOdometerSet(n, shown, undefined, roll && !first);
+        stageTrackerOdometerSet(sub, txt.sub, STAGE_TRACKER_ODOMETER_SUB_MS, roll && !first);
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;

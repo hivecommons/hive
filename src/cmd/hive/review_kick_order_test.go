@@ -181,6 +181,51 @@ func TestKickLaneFairnessPutsGovernorFirstAfterConsecutiveDisplacement(t *testin
 	}
 }
 
+// hivecommons/hive#25441: while the agent's lane is busy the guard is
+// re-checked every eval pass with nothing delivered; it must WARN once per
+// displacement episode, not once per pass, and warn again in a new episode.
+func TestKickLaneFairnessWarnsOncePerDisplacementEpisode(t *testing.T) {
+	gov := scheduler.KickMessage{Agent: "scanner", Message: "issues"}
+	fix := scheduler.KickMessage{Agent: "scanner", Message: "[review-fix:acme/x#9]"}
+	byMessage := map[string]review.DispatchKick{
+		reviewKickKey(fix): {Kind: "fix", Agent: "scanner", PRRef: "acme/x#9"},
+	}
+	f := newKickLaneFairness()
+	displace := func() {
+		for i := 0; i < governorKickDisplacementLimit; i++ {
+			if f.WarnOnce("scanner") {
+				t.Fatalf("warned before the displacement limit (displaced=%d)", f.Displaced("scanner"))
+			}
+			ordered := orderReviewFixKicksFirst([]scheduler.KickMessage{gov, fix}, byMessage, f.GovernorFirst)
+			f.ObserveCycle(ordered, []scheduler.KickMessage{fix}, byMessage)
+		}
+	}
+	displace()
+	if !f.WarnOnce("scanner") {
+		t.Fatal("first pass at the limit did not warn")
+	}
+	// Busy lane: nothing delivered for several passes; the count stays at the limit.
+	for pass := 0; pass < 5; pass++ {
+		f.ObserveCycle([]scheduler.KickMessage{gov, fix}, nil, byMessage)
+		if f.WarnOnce("scanner") {
+			t.Fatalf("pass %d warned again in the same episode", pass)
+		}
+		if !f.GovernorFirst("scanner") {
+			t.Fatalf("pass %d: governor no longer first while still undelivered", pass)
+		}
+	}
+	// The governor kick is delivered: the episode ends.
+	f.ObserveCycle([]scheduler.KickMessage{gov, fix}, []scheduler.KickMessage{gov}, byMessage)
+	if f.WarnOnce("scanner") {
+		t.Fatal("warned after the governor kick was delivered")
+	}
+	// A new episode warns once again.
+	displace()
+	if !f.WarnOnce("scanner") {
+		t.Fatal("a new displacement episode did not warn")
+	}
+}
+
 // Another agent's displacement is its own; a cycle with no governor kick for
 // the agent, or one where the governor kick failed outright rather than
 // being deferred behind a delivered fix, does not count.
