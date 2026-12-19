@@ -68,6 +68,13 @@ func TestForkRehomeBlockerTextNamesTheUpdate(t *testing.T) {
 			notWant: []string{"gh pr update-branch", ".github/workflows"},
 		},
 		{
+			name:    "a takeover guard is named instead of the secrets rule",
+			obs:     forkUpdateObs("check-failing:unit"),
+			block:   forkUpdateBlock{TakeoverGuard: "a hold or `hive-pause/<id>` pause is on this PR"},
+			want:    []string{"the one guard holding that is that a hold or `hive-pause/<id>` pause is on this PR", "**Ask (maintainer):** clear that guard"},
+			notWant: []string{"trusted CI", "secrets"},
+		},
+		{
 			name:  "nothing read keeps the general ask",
 			obs:   forkUpdateObs("check-failing:unit"),
 			block: forkUpdateBlock{},
