@@ -166,9 +166,10 @@
       if (!inboxPrivacyCanEdit()) return '';
       return '<button type="button" class="hv-btn btn-secondary btn-sm inbox-hidden-from-you" data-action="inboxHiddenFromYouOpen" data-ux-tier="beginner" title="Items and folders whose privacy leaves you out" aria-label="Hidden from you">Hidden from you</button>';
     }
-    function inboxHiddenFromYouHtml(entries) {
-      if (!Array.isArray(entries) || !entries.length) return '<p class="muted-note m-0">Nothing is hidden from you.</p>';
-      return '<ul class="inbox-hidden-list">' + entries.map(e => {
+    function inboxHiddenFromYouHtml(entries, partial) {
+      const note = partial ? '<p class="muted-note">Some inbox sources could not be read, so this list may be incomplete.</p>' : '';
+      if (!Array.isArray(entries) || !entries.length) return note + '<p class="muted-note m-0">' + (partial ? 'No hidden entries found.' : 'Nothing is hidden from you.') + '</p>';
+      return note + '<ul class="inbox-hidden-list">' + entries.map(e => {
         const label = escapeHtml(e.name || (e.kind === 'folder' ? e.folder_id : e.item_id) || 'unnamed');
         const btn = e.kind === 'folder'
           ? '<button type="button" class="hv-btn btn-sm" data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.folder_id) + '" data-arg1="' + escapeHtml(e.name || '') + '" data-arg-types="s,s">Change privacy</button>'
@@ -182,7 +183,7 @@
         const r = await fetch('/api/inbox/privacy/hidden');
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
-        kbShowModal('Hidden from you', inboxHiddenFromYouHtml(data.entries), { width: '460px' });
+        kbShowModal('Hidden from you', inboxHiddenFromYouHtml(data.entries, data.partial), { width: '460px' });
       } catch (e) {
         showToast('Could not list hidden entries: ' + e.message, 'error');
       }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -663,5 +664,47 @@ func TestInboxPrivacyHiddenOwnerOnlyAndEmptyWhenListed(t *testing.T) {
 	}
 	if code, _ := hiddenAs(t, s, config.RoleReadWrite, "bole"); code != http.StatusForbidden {
 		t.Fatalf("read-writer hidden = %d, want 403", code)
+	}
+}
+
+type failingInboxSource struct{ typ string }
+
+func (f failingInboxSource) Type() string { return f.typ }
+func (f failingInboxSource) List(context.Context) ([]inbox.Item, error) {
+	return nil, errors.New("source down")
+}
+func (f failingInboxSource) Fetch(context.Context, inbox.Item) (inbox.Content, error) {
+	return inbox.Content{}, errors.New("source down")
+}
+
+// When a source fails the hidden list must not pass for complete: a partial
+// read is flagged, and a read that yields nothing is an error.
+func TestInboxPrivacyHiddenReportsSourceFailure(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	svc := s.deps.Inbox
+	base := t.TempDir()
+	dir := filepath.Join(base, "connectors", "personal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plaud-plaud-rec-1.md"), []byte(inboxTestFact), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	good := &inbox.FactSource{ConnectorsDir: filepath.Join(base, "connectors"), SourceType: "plaud"}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	svc.SetSources([]inbox.Source{good, failingInboxSource{typ: "zoom"}})
+	code, resp := hiddenAs(t, s, config.RoleOwner, "ana")
+	if code != http.StatusOK || !resp.Partial || len(resp.Entries) != 1 {
+		t.Fatalf("partial read: code=%d partial=%v entries=%d", code, resp.Partial, len(resp.Entries))
+	}
+
+	svc.SetSources([]inbox.Source{failingInboxSource{typ: "zoom"}})
+	if code, _ := hiddenAs(t, s, config.RoleOwner, "ana"); code != http.StatusServiceUnavailable {
+		t.Fatalf("total failure = %d, want 503", code)
 	}
 }

@@ -21,6 +21,9 @@ type InboxHiddenEntry struct {
 // InboxHiddenResponse is GET /api/inbox/privacy/hidden.
 type InboxHiddenResponse struct {
 	Entries []InboxHiddenEntry `json:"entries"`
+	// Partial is true when an inbox source failed, so the list of hidden
+	// items may be incomplete (hidden folders are always complete).
+	Partial bool `json:"partial,omitempty"`
 }
 
 // handleInboxPrivacyHidden (owner only) lists the folders and items whose own
@@ -64,7 +67,16 @@ func (s *Server) handleInboxPrivacyHidden(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
 	defer cancel()
-	items, _ := svc.Items(ctx)
+	items, err := svc.Items(ctx)
+	if err != nil {
+		if len(items) == 0 {
+			// Nothing could be read: say so rather than return a list that
+			// looks complete.
+			jsonError(w, "inbox sources unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		out.Partial = true
+	}
 	for _, it := range items {
 		p := fs.Privacy.ItemPrivacy(it.Key())
 		if p.Private && !viewer.CanSeeItem(p) {
