@@ -719,6 +719,15 @@
     .ham-plan-fact[data-state="blocks"] .ham-plan-fact-mark { color: var(--status-error); }
     .ham-plan-fact-label { color: var(--text); font-weight: var(--fw-semibold); margin-right: var(--sp-2); }
     .ham-plan-rule .ham-plan-label { margin-right: var(--sp-2); }
+    /* Who has been on this (2026-12): every actor the hive can prove touched
+       this item (Clankers, resident agents, pipeline identities), newest first, one face each. A face is either the avatar or an
+       initials tile, both at the same fixed size, so the row never reflows when
+       one of them swaps in. Tokens only. */
+    .ham-plan-actors-block { margin-top: var(--sp-4); }
+    .ham-plan-actors { list-style: none; display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-2) 0 0; padding: 0; }
+    .ham-plan-actor { display: flex; align-items: center; gap: var(--sp-1); }
+    .ham-plan-actor-initials { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: 0 0 auto; border-radius: var(--r-pill); background: var(--line); color: var(--text); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+    .ham-plan-actor-role { color: var(--muted); font-size: var(--fs-2xs); }
     .ham-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .ham-plan-rationale { color: var(--muted); }
     .ham-plan-rails { font-size: var(--fs-xs); color: var(--text-faint); }

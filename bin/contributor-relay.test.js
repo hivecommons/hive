@@ -3714,15 +3714,25 @@ function authEffortSource(relay) {
 }
 
 // A copilot session-state fixture: <root>/<id>/events.jsonl with the given
-// events, newest mtime so the relay reads this session.
+// events, as a session this relay launched: the first line is a session.start
+// naming process.cwd(), and the mtime is after the relay's start (#25225).
 function makeCopilotFixture(events) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-effort-'));
   const sessDir = path.join(root, 'sess-1');
   fs.mkdirSync(sessDir, { recursive: true });
-  fs.writeFileSync(path.join(sessDir, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
-  return { root, eventsFile: path.join(sessDir, 'events.jsonl') };
+  const evs = events.slice();
+  if (evs.length && evs[0] && evs[0].type === 'session.start') {
+    evs[0] = { ...evs[0], data: { ...(evs[0].data || {}), context: { cwd: process.cwd() } } };
+  } else {
+    evs.unshift({ type: 'session.start', data: { sessionId: 'sess-1', context: { cwd: process.cwd() } } });
+  }
+  const eventsFile = path.join(sessDir, 'events.jsonl');
+  fs.writeFileSync(eventsFile, evs.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(eventsFile, later, later);
+  return { root, eventsFile };
 }
 
 const COPILOT_USAGE_RECORD = (effort) => ({ type: 'session.usage_record', data: { usage: { reasoningEffort: effort } } });
@@ -6242,6 +6252,7 @@ test('#13456 reasoning: the relay drains the spool into rows with identity, toke
     assert.ok(!JSON.stringify(state).includes('ghs_activitysecret') && !JSON.stringify(state).includes('SECRET PROMPT'), 'the shim state carries no token or prompt');
     const at = Date.now();
     fs.writeFileSync(path.join(sessions, 's1', 'events.jsonl'), [
+      JSON.stringify({ type: 'session.start', timestamp: new Date(at - 4000).toISOString(), data: { sessionId: 's1', context: { cwd: process.cwd() } } }),
       JSON.stringify({ type: 'user.message', timestamp: new Date(at - 3000).toISOString(), data: { content: 'SECRET PROMPT TEXT' } }),
       JSON.stringify({ type: 'assistant.message', timestamp: new Date(at - 2000).toISOString(), data: { content: 'Pushing the fix branch before opening the PR.', toolRequests: [{ toolCallId: 'call_1', arguments: { command: 'git push origin fix' } }] } }),
     ].join('\n') + '\n');
@@ -9759,9 +9770,11 @@ test('#4117: copilot model is detected from the newest events.jsonl', () => {
   const sessDir = path.join(root, 'session-state', 'sess-1');
   fs.mkdirSync(sessDir, { recursive: true });
   fs.writeFileSync(path.join(sessDir, 'events.jsonl'), [
-    JSON.stringify({ type: 'session.start', data: { sessionId: 'sess-1', selectedModel: 'gpt-5.4' } }),
+    JSON.stringify({ type: 'session.start', data: { sessionId: 'sess-1', selectedModel: 'gpt-5.4', context: { cwd: process.cwd() } } }),
     JSON.stringify({ type: 'tool.complete', data: { model: 'gpt-5.6-luna' } }),
   ].join('\n') + '\n');
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(path.join(sessDir, 'events.jsonl'), later, later);
   const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: path.join(root, 'session-state') } });
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'gpt-5.6-luna',
@@ -9770,6 +9783,85 @@ test('#4117: copilot model is detected from the newest events.jsonl', () => {
     teardown(relay);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #25225: every reader of the copilot session reads a session this relay
+// launched, never the newest Copilot CLI session anywhere on the machine.
+function writeCopilotSession(root, id, events, mtime) {
+  const dir = path.join(root, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'events.jsonl');
+  fs.writeFileSync(file, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  fs.utimesSync(file, mtime, mtime);
+  return file;
+}
+
+function copilotOwnAndUnrelated() {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-own-'));
+  const own = writeCopilotSession(root, 'own', [
+    { type: 'session.start', data: { sessionId: 'own', selectedModel: 'copilot-task-model-a', context: { cwd: process.cwd() } } },
+    { type: 'session.usage_record', data: { usage: { reasoningEffort: 'high' } } },
+  ], new Date(Date.now() + 60000));
+  const unrelated = writeCopilotSession(root, 'other', [
+    { type: 'session.start', data: { sessionId: 'other', selectedModel: 'copilot-other-model-b', context: { cwd: '/home/someone-else/project' } } },
+    { type: 'session.usage_record', data: { usage: { reasoningEffort: 'low' } } },
+  ], new Date(Date.now() + 120000));
+  return { root, own, unrelated };
+}
+
+test('#25225: copilot model, effort and audit transcript come from the relay\'s own session, not a newer unrelated one', () => {
+  const fx = copilotOwnAndUnrelated();
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), [fx.own]);
+    assert.strictEqual(relay.detectCopilotModel(), 'copilot-task-model-a');
+    assert.strictEqual(relay.refreshDetectedModel(), 'copilot-task-model-a');
+    assert.strictEqual(relay.observedCopilotEffort(), 'high');
+    assert.strictEqual(relay.auditTranscriptFile(), fx.own);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25225: only an unrelated newer copilot session reports no model, effort or transcript', () => {
+  const fx = copilotOwnAndUnrelated();
+  fs.rmSync(path.dirname(fx.own), { recursive: true, force: true });
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+    assert.strictEqual(relay.observedCopilotEffort(), '');
+    assert.strictEqual(relay.auditTranscriptFile(), null);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25225: a copilot session in the relay\'s directory written before the relay started is not the relay\'s', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-old-'));
+  writeCopilotSession(root, 'old', [
+    { type: 'session.start', data: { sessionId: 'old', selectedModel: 'copilot-old-model', context: { cwd: process.cwd() } } },
+  ], new Date(Date.now() - 3600000));
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#25225: a copilot session whose first line is not session.start is not the relay\'s', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-nostart-'));
+  const file = writeCopilotSession(root, 'nostart', [
+    { type: 'tool.complete', data: { model: 'copilot-stray-model' } },
+  ], new Date(Date.now() + 60000));
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: root } });
+  try {
+    assert.strictEqual(relay.copilotSessionCwd(file), '');
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('#4117: bob model is detected from the last message of the newest chat recording', () => {

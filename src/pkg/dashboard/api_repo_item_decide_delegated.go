@@ -160,6 +160,9 @@ type delegatedDecisionJobs struct {
 	// plans is the preview's short-lived plan cache
 	// (api_repo_item_decide_delegated_plan.go).
 	plans delegatedPlanCache
+	// actors is the preview's "who has been on this" projection cache
+	// (delegated_actors.go), shorter-lived than plans.
+	actors delegatedActorsCache
 }
 
 func delegatedJobKey(repo string, number int) string {
@@ -367,6 +370,7 @@ func (s *Server) handleRepoItemDecideDelegated(w http.ResponseWriter, r *http.Re
 	if started {
 		// The decision is being recorded: a cached preview would hide it.
 		s.delegatedJobs.plans.forget(repoFull, number)
+		s.delegatedJobs.actors.forget(repoFull, number)
 	}
 	if !started {
 		w.WriteHeader(http.StatusConflict)
