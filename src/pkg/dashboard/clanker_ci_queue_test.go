@@ -476,3 +476,40 @@ func TestCIQueueHeldPRsOffered(t *testing.T) {
 		t.Fatalf("claim of held PR = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
+
+// TestCIQueueForkExclusion pins the pushability fence: a fork head whose
+// maintainer edits are off (only the author and the fork's owner can push) is
+// never offered, while the same fork PR with maintainer edits on stays in the
+// lane because a claimant's login can push the fix (#7386).
+func TestCIQueueForkExclusion(t *testing.T) {
+	now := time.Now()
+	lockedFork := ciQueueRedPR(1, now.Add(-3*time.Hour))
+	lockedFork.FromFork = true
+	lockedFork.MaintainerCanModify = false
+	openFork := ciQueueRedPR(2, now.Add(-2*time.Hour))
+	openFork.FromFork = true
+	openFork.MaintainerCanModify = true
+
+	s := ciQueueTestServer(t, lockedFork, openFork, ciQueueRedPR(3, now.Add(-time.Hour)))
+
+	resp := ciQueueList(t, s, "alice")
+	if resp.Total != 2 || len(resp.Items) != 2 {
+		t.Fatalf("items = %+v, want the maintainer-editable fork and the same-repo PR only", resp.Items)
+	}
+	for _, item := range resp.Items {
+		if item.Number == 1 {
+			t.Fatalf("locked fork PR #1 must be absent from the lane: %+v", item)
+		}
+	}
+	if resp.Items[0].Number != 2 || resp.Items[1].Number != 3 {
+		t.Fatalf("lane = [%d, %d], want fork #2 then same-repo #3, newest first", resp.Items[0].Number, resp.Items[1].Number)
+	}
+
+	// The locked fork is also refused at claim time: the claim-time re-check
+	// runs the same selection, so it cannot be handed out by number.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 1})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("claim of locked fork = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}

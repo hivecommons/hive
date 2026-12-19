@@ -173,12 +173,18 @@ func clankerCIDispatchState() review.DispatchState {
 // the ONE selection used by both the listing and the claim-time re-check, so a
 // PR that turns green between them leaves both.
 func (s *Server) clankerCIQueueCandidates() []clankerCIQueueCandidate {
-	out := []clankerCIQueueCandidate{}
 	if s == nil {
-		return out
+		return []clankerCIQueueCandidate{}
 	}
-	actionable := s.lastActionableForPRModels()
-	if actionable == nil {
+	return s.clankerCIQueueCandidatesFrom(s.lastActionableForPRModels())
+}
+
+// clankerCIQueueCandidatesFrom is the same selection over one snapshot the
+// caller already read, so a listing that renders the snapshot meta and the
+// items from the same read cannot straddle an enumeration swap.
+func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult) []clankerCIQueueCandidate {
+	out := []clankerCIQueueCandidate{}
+	if s == nil || actionable == nil {
 		return out
 	}
 	org := ""
@@ -304,10 +310,14 @@ func clankerCISnapshotMeta(actionable *ghpkg.ActionableResult) clankerLaneSnapsh
 func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, int, clankerLaneSnapshotMeta) {
 	items := []clankerRoleWorkItem{}
 	meta := clankerLaneSnapshotMeta{}
+	cands := []clankerCIQueueCandidate{}
 	if s != nil {
-		meta = clankerCISnapshotMeta(s.lastActionableForPRModels())
+		// One snapshot read feeds both the meta and the items, so the two
+		// cannot report different enumerations.
+		actionable := s.lastActionableForPRModels()
+		meta = clankerCISnapshotMeta(actionable)
+		cands = s.clankerCIQueueCandidatesFrom(actionable)
 	}
-	cands := s.clankerCIQueueCandidates()
 	claims := s.clankerLaneClaims()
 	for _, c := range cands {
 		if len(items) >= limit {
