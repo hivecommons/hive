@@ -133,6 +133,9 @@ func TestSweepSentinelFindingOnNewHeadKeepsLabel(t *testing.T) {
 	if !strings.Contains(body, SentinelMarker+" "+headScopeNew) || !strings.Contains(body, sentinelAlertHeading) || strings.Contains(body, SentinelMarker+" "+headScopeOld) {
 		t.Fatalf("the alert must be rewritten for the current head:\n%s", body)
 	}
+	if !strings.Contains(body, sentinelContentPrefix) {
+		t.Fatalf("the labelled-head rewrite must carry the flagged-content digest:\n%s", body)
+	}
 
 	// An unlabelled PR with a finding on its new head gets the label.
 	f2 := headScopeFixture("Makefile", headScopeBot, "Bot", headScopeLabelAt)
