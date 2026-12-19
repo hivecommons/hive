@@ -20210,6 +20210,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return order.map(function(key) { return byKey[key]; });
     }
 
+    // The live roster reaches the menu through two channels: the status render
+    // and the fast agent-status frame assign window._lastClankerAgents /
+    // window._lastDoctors, and a full status snapshot (window._lastStatus)
+    // carries the same server-stamped lists. Prefer the explicit assignment,
+    // because an empty list there is the server saying "none" and stale rows
+    // must clear; fall back to the snapshot only when nothing assigned it, so
+    // the section still fills from a status payload the fast stream never
+    // reached (hivecommons/hive#25349).
+    function _sidebarClankerAgents() {
+      if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
+    }
+
+    function _sidebarDoctors() {
+      if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -20217,8 +20237,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // "All agents (n)": the live count beside the collapsible agent list.
       // A doctor is listed in its own section below, so it is not repeated
       // among the Clanker-run agent rows.
-      const doctorKeys = new Set((window._lastDoctors || []).map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
-      const clankerAgents = (Array.isArray(window._lastClankerAgents) ? window._lastClankerAgents : [])
+      const doctorKeys = new Set(_sidebarDoctors().map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
+      const clankerAgents = _sidebarClankerAgents()
         .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
       const count = document.getElementById('oc-agent-tree-count');
       if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
@@ -20402,7 +20422,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function ocUpdateSidebarDoctors() {
       const tree = document.getElementById('oc-doctor-tree');
       if (!tree) return;
-      const doctors = Array.isArray(window._lastDoctors) ? window._lastDoctors : [];
+      const doctors = _sidebarDoctors();
       const count = document.getElementById('oc-doctor-tree-count');
       if (count) count.textContent = '(' + doctors.length + ')';
       const toggle = document.getElementById('oc-doctor-tree-toggle');

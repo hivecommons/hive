@@ -4451,10 +4451,11 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
-// redundant because a full status frame just went out. The full status frames
-// carry neither doctors nor Clanker-run agents, and the sidebar reads both only
-// from agent-status, so a frame that lists any of them, or whose set changed
-// since the last frame sent (a doctor that disconnected), is never skipped.
+// redundant because a full status frame just went out. The sidebar now also
+// reads both lists from the full status payload (see statusForDashboard), so a
+// skip here can no longer empty the section; a frame that still lists any of
+// them, or whose set changed since the last frame sent (a doctor that
+// disconnected), is never skipped, so the fast path keeps its liveness role.
 func agentStatusSkippedAfterFull(recentFull bool, p *AgentStatusPayload, runnersChanged bool) bool {
 	if !recentFull {
 		return false
