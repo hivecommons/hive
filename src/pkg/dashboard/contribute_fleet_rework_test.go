@@ -285,9 +285,21 @@ func TestOpsClankerRowRendersCapacityAndRework(t *testing.T) {
 			t.Errorf("operations page missing %q", want)
 		}
 	}
+	// The pointer title is a page-level var clankerPendingReworkLine reads;
+	// take the real line so the assertion below checks the shipped text.
+	titleStart := strings.Index(body, "var CLANKER_REWORK_POINTER_TITLE=")
+	if titleStart < 0 {
+		t.Fatal("operations page does not define CLANKER_REWORK_POINTER_TITLE")
+	}
+	titleEnd := strings.Index(body[titleStart:], "\n")
+	if titleEnd < 0 {
+		t.Fatal("unterminated CLANKER_REWORK_POINTER_TITLE declaration")
+	}
+	titleVar := body[titleStart : titleStart+titleEnd]
 	script := `
 const assert = require('node:assert/strict');
-var ccDeferredClankers = null, ccKnownClankers = {}, adminEnabled = false, ccOpenPanes = {}, CLANKER_REWORK_INLINE_MAX = 3;
+var ccDeferredClankers = null, ccKnownClankers = {}, adminEnabled = false, ccOpenPanes = {};
+` + titleVar + `
 const fleet = { querySelector() { return null; }, set innerHTML(v) { this.html = v; } };
 const document = { getElementById(id) { return id === 'clanker-list' ? fleet : {}; } };
 function ccUpdateArmy() {}

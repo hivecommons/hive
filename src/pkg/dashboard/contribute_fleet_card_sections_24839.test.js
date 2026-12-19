@@ -36,6 +36,15 @@ function extractEsc() {
   return source.slice(start, end + marker.length) + '\n';
 }
 
+// A top-level var the card helpers read (one line in the source).
+function extractVar(name) {
+  const start = source.indexOf('var ' + name + '=');
+  assert.ok(start >= 0, name + ' not found');
+  const end = source.indexOf('\n', start);
+  assert.ok(end > start, name + ' end not found');
+  return source.slice(start, end + 1);
+}
+
 // clankerCardHTML reads the page globals the inline render code read; the vm
 // context stands in for them. ccKnownClankers empty = nobody is "new".
 const context = {
@@ -47,6 +56,7 @@ const context = {
 
 vm.runInNewContext(
   extractEsc() +
+    extractVar('CLANKER_REWORK_POINTER_TITLE') +
     [
       // card render, in call order
       'clankerCardHTML', 'clankerBodySections',
