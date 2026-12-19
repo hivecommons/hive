@@ -1,1 +1,0 @@
-- A fork pull request whose work an owner rerouted to another clanker is no longer parked again for a decision 25 minutes after that clanker pushes just because the original author is offline; it now waits for the normal returned-to-contributor dwell ([#25387](https://github.com/hivecommons/hive/issues/25387)).
