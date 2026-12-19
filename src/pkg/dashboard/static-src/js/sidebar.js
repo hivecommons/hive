@@ -625,6 +625,39 @@
     // for a face does not change the row height.
     const OC_NAV_AVATAR_PX = 18;
 
+    // One Clanker row per PERSON + ROLE. A contributor running several relay
+    // instances of the same role is one line with a "×N" suffix, not N
+    // identical lines. Grouping is presentational only: the "All agents (n)"
+    // count still sums the represented entries the way it always has, which
+    // is by instance (agents.length + clankerAgents.length).
+    function _clankerGroupKey(a) {
+      // Missing fields are folded with String(), so a malformed entry groups
+      // with its malformed peers instead of throwing during a render.
+      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+    }
+
+    // A relay's connection time, for "oldest first" hover ordering. A missing
+    // or unparseable `since` sorts last, so an older payload without it keeps
+    // the order the server sent.
+    function _clankerSinceMs(a) {
+      const t = Date.parse(String((a && a.since) || ''));
+      return isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+    }
+
+    // Groups in first-appearance order; each group keeps its pairs of
+    // instances so the caller can sort and describe them without the relay
+    // information being lost.
+    function _clankerRowGroups(list) {
+      const order = [];
+      const byKey = {};
+      (Array.isArray(list) ? list : []).forEach(function(a) {
+        const key = _clankerGroupKey(a);
+        if (!byKey[key]) { byKey[key] = []; order.push(key); }
+        byKey[key].push(a);
+      });
+      return order.map(function(key) { return byKey[key]; });
+    }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -663,29 +696,54 @@
         }
       }
 
-      // Clanker-run agents are their own rows, keyed by connection (role plus
-      // the person running it), never a relabel of the hive's in-process
-      // agent of that role. An in-hive agent row therefore stays unmarked.
+      // Clanker-run agents are their own rows, keyed by person and role, never
+      // a relabel of the hive's in-process agent of that role. One row per
+      // person+role: several relay instances of the same role collapse into a
+      // single line with a "×N" suffix, and the hover names every relay id,
+      // oldest first, so the individual instances are still identifiable.
+      // A grouped row is not an activation target: like every Clanker row it
+      // carries no data-action or click handler (`.oc-clanker-agent` is
+      // cursor:default), so collapsing N rows never widens a row action to
+      // all N instances. A future action must pick the first member
+      // explicitly, not fan out.
       if (clankerAgents.length) {
         html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
-          clankerAgents.map(function(a) {
-            const login = String((a && a.login) || '');
-            const role = String((a && a.role) || '');
+          _clankerRowGroups(clankerAgents).map(function(group) {
+            const first = group[0] || {};
+            const login = String((first && first.login) || '');
+            const role = String((first && first.role) || '');
+            const n = group.length;
             // The contributor id is a relay identity (c-<hex>) with no avatar
             // of its own; the face is drawn from the login, and the id rides
-            // the hover so the operator can tie the row to its relay.
-            const cid = String((a && a.contributorId) || '');
+            // the hover so the operator can tie the row to its relay. A group
+            // has many ids, so it carries none of its own: the hover lists
+            // them instead.
+            const cid = n === 1 ? String((first && first.contributorId) || '') : '';
             // The shared actor card when it is on the page; the row's own
-            // sentence otherwise. A run is admitted unless the server said not.
-            const admitted = !(a && a.admitted === false);
+            // sentence otherwise. A run is admitted unless the server said not;
+            // for a group, any ordinary relay claim makes the caveat apply.
+            const unadmitted = group.filter(function(m) { return m && m.admitted === false; }).length;
+            const admitted = unadmitted === 0;
             const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
               ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
               : null;
             const cardText = cardActor ? actorCardText(cardActor) : '';
-            const tip = cardText
-              ? cardText + (admitted ? '' : '\nan ordinary relay role claim, not a granted agent')
+            const caveat = admitted
+              ? ''
+              : (n > 1 && unadmitted < n
+                ? '\n' + unadmitted + ' of ' + n + ' runs are an ordinary relay role claim, not a granted agent'
+                : '\nan ordinary relay role claim, not a granted agent');
+            let tip = cardText
+              ? cardText + caveat
               : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
                 (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+            if (n > 1) {
+              // Oldest first: the payload arrives in server order, so the
+              // connection time (not the array position) orders the ids.
+              const ids = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+                .map(function(m) { return String((m && m.contributorId) || '') || '(relay id unavailable)'; });
+              tip += '\n' + n + ' relay instances, oldest first: ' + ids.join(', ');
+            }
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
@@ -693,9 +751,12 @@
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
-              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') + ' title="' + esc(tip) + '">' +
+              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
+              (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
+              ' title="' + esc(tip) + '">' +
               face +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
           }).join('') + '</div>';
       }
