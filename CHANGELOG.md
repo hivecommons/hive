@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.327.1)
+
+### Fixed
+
+- Close-on-merge no longer closes an issue just because the merged PR's branch is named after it, a claim-ledger row links the two or a covered-by-PR comment does, when the PR text closes a different issue (recorded as `closes_other_issue`); #25114 was closed this way by a PR that only closed #25115 ([#25335](https://github.com/hivecommons/hive/issues/25335)).
+
 ## 2026-12-19 (v6.327.0)
 
 ### Added
