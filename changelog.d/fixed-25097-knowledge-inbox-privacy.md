@@ -1,0 +1,1 @@
+- Knowledge layer, fact, entry and vault-facts routes now apply the Inbox per-item privacy check, so a private item's transcript can no longer be read through them by someone not on its access list ([#25097](https://github.com/hivecommons/hive/issues/25097)).

@@ -575,3 +575,74 @@ func TestInboxPrivacyOwnerCanRecoverHiddenEntry(t *testing.T) {
 		t.Fatal("the owner still cannot see the folder after reverting its privacy")
 	}
 }
+
+// A private item's Knowledge fact carries its transcript, so every Knowledge
+// read route, not only the list, export and search, must withhold it from a
+// caller who cannot see the item (#25097).
+func TestInboxPrivacyKnowledgeReadRoutesHidePrivateFact(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.Dashboard.AuthorizedUsers = []string{"ana:owner", "bole:read-write"}
+	api := knowledge.NewKnowledgeAPI(nil, knowledge.KnowledgeConfig{Enabled: true}, s.logger)
+	dir := t.TempDir()
+	writeVaultFact(t, dir, "secret-memo", "Secret memo")
+	writeVaultFact(t, dir, "unrelated", "Unrelated")
+	if err := api.ConnectVault(dir, "privacy"); err != nil {
+		t.Fatal(err)
+	}
+	deps.Knowledge = api
+	src := &inboxAudioSource{items: []inbox.Item{{Source: "plaud", ID: "rec-1", FactSlug: "secret-memo"}}}
+	deps.Inbox = inbox.NewService(config.InboxConfig{Sources: []string{"plaud"}}, inbox.NewStore(""), []inbox.Source{src}, nil, nil)
+	deps.Inbox.EnableFolders(inbox.NewFolderStore(filepath.Join(t.TempDir(), "folders.json")))
+
+	single := []string{"/api/knowledge/all/secret-memo", "/api/knowledge/entry/secret-memo"}
+	vaultFacts := func() []knowledge.Fact {
+		t.Helper()
+		rec := inboxReq(s, http.MethodGet, "/api/knowledge/vaults/privacy/facts", nil, config.RoleReadWrite, "bole")
+		var facts []knowledge.Fact
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &facts) != nil {
+			t.Fatalf("vault facts = %d %s", rec.Code, rec.Body)
+		}
+		return facts
+	}
+	hasSlug := func(facts []knowledge.Fact, slug string) bool {
+		for _, f := range facts {
+			if f.Slug == slug {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Before the item is private, bole reads the fact on every route.
+	for _, path := range single {
+		if rec := inboxReq(s, http.MethodGet, path, nil, config.RoleReadWrite, "bole"); rec.Code != http.StatusOK {
+			t.Fatalf("%s before privacy = %d %s, want 200", path, rec.Code, rec.Body)
+		}
+	}
+	if !hasSlug(vaultFacts(), "secret-memo") {
+		t.Fatal("vault facts omit the fact before the item is private")
+	}
+
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"ana"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for _, path := range single {
+		if rec := inboxReq(s, http.MethodGet, path, nil, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+			t.Fatalf("%s for a private item = %d %s, want 404", path, rec.Code, rec.Body)
+		}
+	}
+	facts := vaultFacts()
+	if hasSlug(facts, "secret-memo") {
+		t.Fatal("vault facts expose the private item's fact to an unlisted read-writer")
+	}
+	if !hasSlug(facts, "unrelated") {
+		t.Fatal("vault facts dropped an unrelated fact")
+	}
+	// The listed owner still reads it.
+	if rec := inboxReq(s, http.MethodGet, "/api/knowledge/entry/secret-memo", nil, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("owner entry = %d %s, want 200", rec.Code, rec.Body)
+	}
+}

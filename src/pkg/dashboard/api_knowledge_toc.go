@@ -129,6 +129,10 @@ func (s *Server) handleKnowledgeEntry(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "knowledge entry not found", http.StatusNotFound)
 		return
 	}
+	if len(s.filterHiddenInboxFacts(r, []knowledge.Fact{*fact})) == 0 {
+		jsonError(w, "knowledge entry not found", http.StatusNotFound)
+		return
+	}
 	state := fact.EffectiveState()
 	fact.State = state
 	jsonResponse(w, map[string]interface{}{
