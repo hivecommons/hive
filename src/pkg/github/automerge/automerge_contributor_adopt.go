@@ -3222,8 +3222,14 @@ func suppressedStageMove(body, label string, d writeback.Decision) string {
 }
 
 // adoptionCIPending reports whether the lane saw CI still running on the
-// head: a fix may be in flight, so the head is not stale yet.
+// head: a fix may be in flight, so the head is not stale yet. A required
+// check with no result on the head (required-check-missing:<check>) is not
+// running: the 074 dwell runs for it, so a check that never reports hands
+// the PR to a person instead of hiding it at 074.
 func adoptionCIPending(obs stageObservation) bool {
+	if strings.HasPrefix(obs.LaneReason, "required-check-missing:") {
+		return false
+	}
 	return classifyCIReason(obs.LaneReason) == ciReasonPending
 }
 
