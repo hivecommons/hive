@@ -1023,6 +1023,27 @@ func TestAdoptionStaleWaitsForFixerQueue(t *testing.T) {
 	}
 }
 
+// projectbluefin/utah-packages#1409: an adopted head whose lane reason is a
+// required check that never reported sat at 074 for eight days with nobody
+// asked. A missing check is not a running one: the 074 clock runs.
+func TestAdoptionStaleRunsTheClockForARequiredCheckThatNeverReported(t *testing.T) {
+	policy := adoptPolicy()
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	rec := stagelabels.Record{AdoptedHead: "aaa", AdoptMode: stagelabels.AdoptModeInPlace, AdoptedAt: start, AdoptedHeadAt: start}
+	missing := stageObservation{HeadSHA: "aaa", Reason: "required-check-missing:Canary", LaneReason: "required-check-missing:Canary"}
+	running := stageObservation{HeadSHA: "aaa", Reason: "check-pending", LaneReason: "check-pending"}
+
+	if adoptionStale(missing, rec, policy, start.Add(adoptedDwell-time.Minute)) {
+		t.Fatal("a missing required check went stale before the 074 dwell")
+	}
+	if !adoptionStale(missing, rec, policy, start.Add(adoptedDwell)) {
+		t.Fatal("a missing required check still pauses the 074 clock at the dwell")
+	}
+	if adoptionStale(running, rec, policy, start.Add(10*adoptedDwell)) {
+		t.Fatal("running CI no longer pauses the 074 clock")
+	}
+}
+
 // The same head on an external contributor's fork keeps the existing
 // behaviour: the App-signed commit is squash-unsafe under mallory's name,
 // so the adoption re-homes onto hive/adopt-7 at once
