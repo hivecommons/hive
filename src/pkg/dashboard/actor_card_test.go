@@ -110,9 +110,9 @@ func TestActorCardSurfacesWiring(t *testing.T) {
 		// Issue ref face.
 		"const card = actorCardForLogin(actor.login, {",
 		// All agents rows.
-		"actorCardForLogin(login, { kind: 'clanker', role, admitted: true })",
+		"actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))",
 		// Contributor hover.
-		"const actor = typeof actorCardForLogin === 'function' ? actorCardForLogin(login) : null;",
+		"const actor = typeof actorCardForLogin === 'function'\n        ? actorCardForLogin(login, Object.assign({},",
 		// The builder itself.
 		"function actorCardText(a)",
 		"function actorCardAttach(html, a)",
