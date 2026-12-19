@@ -320,6 +320,17 @@ func stageTrackerDirectionAsked(it StageTrackerItem) (string, bool) {
 	return "the author agent", true
 }
 
+// stageTrackerAdoptionCannotTake reports a fork head the adoption engine
+// declined (fork-rehome-refused): neither the adoption clock nor Adopt now
+// takes it over (stageTrackerAdoption), so "adopt due to no response" is
+// not an option on that row.
+func stageTrackerAdoptionCannotTake(it StageTrackerItem) bool {
+	if it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused {
+		return true
+	}
+	return strings.HasSuffix(strings.TrimSpace(it.Reason), ":"+stagelabels.AdoptBlockedForkRehomeRefused)
+}
+
 // stageTrackerDecidedDirection projects a recorded "ask the author to fix CI"
 // direction: deferred while the author lane has not pushed a new commit, and
 // adoptable once the author-silence window elapses. A new commit means the ask
@@ -349,6 +360,15 @@ func stageTrackerDecidedDirection(it StageTrackerItem, d *StageTrackerDecided, a
 		d.Effect = decidedEffectDeferred
 		d.Word = "Asked author"
 		d.Text = "Asked at " + when + " · waiting " + formatSinceWords(waited) + " · no author lane carries it"
+	case silence > 0 && waited >= silence && stageTrackerAdoptionCannotTake(it):
+		// The ask is spent and adoption cannot take this fork head: the
+		// row keeps its park and its question instead of offering an
+		// adoption that never runs.
+		d.Effect = decidedEffectTimedOut
+		d.Word, d.Acting = "Asked author", ""
+		d.Text = "Asked " + asked + " at " + when + " · no new commit after " + formatSinceWords(waited) + " · the hive cannot adopt this fork head, still yours to decide"
+		d.Title = d.Text
+		return d
 	case silence > 0 && waited >= silence:
 		d.Effect = decidedEffectAdoptable
 		d.Word = "Adoptable"

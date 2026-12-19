@@ -37600,6 +37600,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const here = (Array.isArray(it.linked_prs) ? it.linked_prs : []).filter(lp => lp && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(it.number)) && stageTrackerLinkedPROpen(lp, it));
           return here.length === 1 && carries(here[0]) ? stageTrackerLinkedPRItem(it, here[0]) : it;
         }).filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+      } else if (id === 'decide:release-filed-for-help') {
+        // "Let <filer> work on this" acts on the item whose decision card
+        // offers it, the same item the row's lead button is drawn from
+        // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
+        // 010 with no decision target, so the generic decide:* mapping
+        // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
       } else if (id.indexOf('decide:') === 0) {
         // A row decides its parked PR when it has one (the issue's stage is
         // only mirrored from it); dedupe when the PR row is selected too.

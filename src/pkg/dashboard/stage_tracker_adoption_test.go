@@ -723,3 +723,49 @@ func TestStageTrackerAutoAdoptionExampleCaptions(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#25445: buzzsaw#136 asked "@x has been offline for 6h"
+// while @x's relay was online and taking fix tasks for that PR. The
+// author-is-person adoption payload never read presence.
+func TestStageTrackerAdoptionAuthorPersonReadsPresence(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 26, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, onlinePresence)
+	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-6*time.Hour))
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	a := it.Adoption
+	if a == nil || a.BlockedBy != stagelabels.AdoptBlockedAuthorPerson {
+		t.Fatalf("adoption = %+v, want blocked_by author-is-person", a)
+	}
+	if !a.AuthorOnline || !a.AuthorRegistered {
+		t.Fatalf("author_online=%v author_registered=%v, want true/true", a.AuthorOnline, a.AuthorRegistered)
+	}
+	if a.Nudges != 2 {
+		t.Fatalf("nudges = %d, want 2", a.Nudges)
+	}
+	if a.Text != "author-owned — @"+it.Author+" remains the owner; human availability is unknown" {
+		t.Fatalf("text = %q", a.Text)
+	}
+	d := it.DecisionNeeded
+	if d == nil {
+		t.Fatalf("no decision_needed: %+v", it)
+	}
+	if strings.Contains(d.Question, "offline") {
+		t.Fatalf("question says offline for an online author: %q", d.Question)
+	}
+	if !strings.Contains(d.Question, "@"+it.Author+" is online but has not answered 2 nudges") {
+		t.Fatalf("question = %q", d.Question)
+	}
+}
+
+// The offline case keeps its wording: hours counted from the later of the
+// block and the last heartbeat.
+func TestStageTrackerAdoptionAuthorPersonOfflineKeepsHours(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 26, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-3*time.Hour)))
+	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-6*time.Hour))
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	d := it.DecisionNeeded
+	if d == nil || !strings.Contains(d.Question, "@"+it.Author+" has been offline for 3h") {
+		t.Fatalf("decision = %+v, want \"@<author> has been offline for 3h\"", d)
+	}
+}

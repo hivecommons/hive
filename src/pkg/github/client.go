@@ -1881,6 +1881,67 @@ func (p PullRequest) OnlyNonRequiredChecksFailing() bool {
 	return f != nil && f.RequiredChecksKnown && f.RequiredChecksAllReported && len(f.FailingRequiredChecks) == 0
 }
 
+// HasFailingGatingCheck reports that the head is DEFINITELY red: at least one
+// check has completed in failure/action_required and that check is one the
+// merge policy actually gates on. It is the predicate the review lane uses to
+// send a head to rework instead of spending a reviewer on it.
+//
+// It differs from HasFailingRequiredCheck in two ways, both deliberate:
+//
+//   - A check the merge policy ignores by name never makes the head red:
+//     Playwright, coverage reporting, the "(report only)" dupl job and the
+//     other advisory checks isIgnorableCICheck lists. Those carry
+//     continue-on-error or a report-only contract, so GitHub shows them red
+//     while nothing about them blocks a merge (#25259: `dupl (report only)`
+//     alone classified #25259 and #25332 as failing CI).
+//   - A known-empty required set means nothing is required, so a failure
+//     outside it is not gating. HasFailingRequiredCheck fails closed there
+//     (RequiredChecksAllReported is false for an empty set), which is right
+//     for "can this merge" but wrong for "is this head red".
+//
+// When the required set is unknown it still inspects the failing names rather
+// than failing closed on everything, so an unprotected branch with a real
+// failing test run still reads red.
+func (p PullRequest) HasFailingGatingCheck() bool {
+	return len(p.FailingGatingChecks()) > 0
+}
+
+// FailingGatingChecks names the completed failing checks that make the head
+// definitely red (HasFailingGatingCheck). Empty means the head is not red for
+// review purposes, whether because nothing failed, because every failure is a
+// non-required or ignorable check, or because the checks are still running.
+// The names are what the review queue and the dispatch log show beside
+// "rework-required".
+func (p PullRequest) FailingGatingChecks() []string {
+	if !p.HasFailingCheck() {
+		return nil
+	}
+	// A known required set is authoritative: its failures are the gate, and
+	// an ignorable name inside it still never gates.
+	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
+		return nonIgnorableChecks(f.FailingRequiredChecks)
+	}
+	// The required set is unknown, or known and fully reported with nothing
+	// required failing: filter the observed failures by name.
+	if p.OnlyNonRequiredChecksFailing() {
+		return nil
+	}
+	return nonIgnorableChecks(p.FailingChecks)
+}
+
+// nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
+// and returns the rest. It returns nil (not an empty slice) when none remain,
+// so callers can use len() as the predicate.
+func nonIgnorableChecks(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if !isIgnorableCICheck(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Mergeable is a tri-state mergeability verdict for a pull request.
 type Mergeable string
 
