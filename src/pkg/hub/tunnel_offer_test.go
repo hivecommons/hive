@@ -14,6 +14,10 @@ import (
 
 func TestTunnelRelayOffer(t *testing.T) {
 	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hub.example.com")
+	origUsers := saasUsersDir
+	saasUsersDir = t.TempDir() + "/users"
+	t.Cleanup(func() { saasUsersDir = origUsers })
+	defer helperSetupAuthUser(t, "ghp_tunnel_offer", "alice")()
 	s := newHubServerForTest(t)
 	const id = "byo-alice--home"
 	h := RegistryEntry{ID: id, HiveType: SelfServiceHiveType, DashboardURL: "http://10.0.0.1:3001", Online: true, IsPublic: true, LastHeartbeat: time.Now().Format(time.RFC3339)}
@@ -61,7 +65,12 @@ func TestTunnelRelayOffer(t *testing.T) {
 	saveSaaSUser(&SaaSUser{GitHubUsername: "alice", Hives: map[string]string{id: "owner"}})
 	s.registry.Hives[0].Owner = "alice"
 	rec := httptest.NewRecorder()
-	s.handleMyHives(rec, reqWithUser(http.MethodGet, "/api/saas/my-hives", "", "alice"))
+	req := httptest.NewRequest(http.MethodGet, "/api/saas/my-hives", nil)
+	req.Header.Set("Authorization", "Bearer ghp_tunnel_offer")
+	s.handleMyHives(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("my-hives status = %d, body %s", rec.Code, rec.Body.String())
+	}
 	var mine struct {
 		Hives []struct {
 			ID                  string `json:"id"`
