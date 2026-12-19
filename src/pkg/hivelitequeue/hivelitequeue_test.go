@@ -374,7 +374,10 @@ func TestHeartbeatSubmitReleaseResumeTheLease(t *testing.T) {
 	if claimedUntil.IsZero() || time.Until(claimedUntil) > ClaimTTL {
 		t.Fatalf("claim expiry = %v", claimedUntil)
 	}
-	time.Sleep(5 * time.Millisecond)
+	// Backdate the deadline so the heartbeat's refresh is observable without
+	// waiting on the wall clock (both Claim and Heartbeat stamp now+ClaimTTL).
+	stale := claimedUntil.Add(-time.Minute)
+	lease.ExpiresAt = stale
 	if err := c.Heartbeat(ctx, lease, "still on it"); err != nil {
 		t.Fatal(err)
 	}
@@ -384,8 +387,8 @@ func TestHeartbeatSubmitReleaseResumeTheLease(t *testing.T) {
 	if !lite.leased(a) {
 		t.Fatal("heartbeat lost the lease")
 	}
-	if !lease.ExpiresAt.After(claimedUntil) {
-		t.Fatalf("heartbeat left ExpiresAt at the claim-time deadline %v", lease.ExpiresAt)
+	if !lease.ExpiresAt.After(stale) {
+		t.Fatalf("heartbeat left ExpiresAt at the stale deadline %v", lease.ExpiresAt)
 	}
 
 	if err := c.Submit(ctx, lease, "https://github.com/tuna-os/school/pull/99", "did the thing"); err != nil {
