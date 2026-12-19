@@ -1,1 +1,0 @@
-- Repeated startup `review fixer config` warnings now stay in local logs instead of filing an unclassified fleet self-report. Operators can still see the configuration gap and the `review.fixer_agent` remedy in the logs and `hive doctor` ([#25231](https://github.com/hivecommons/hive/issues/25231)).
