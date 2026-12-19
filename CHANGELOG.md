@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.323.1)
+
+### Fixed
+
+- The hourly coverage monitor (`coverage-hourly.yml`) kept measuring `v5` after `v6` became the default branch, so it filed [#25272](https://github.com/hivecommons/hive/issues/25272) for a work-budget ack flake that `v6` had already fixed. It now measures `v6`, and the quality report (`quality-report.yml`, `quality-report.py`) publishes from and queries `v6` to match, so coverage-drop issues and the README badges reflect the branch operators actually ship from ([#25274](https://github.com/hivecommons/hive/pull/25274)).
+- The Hive Doctors sidebar list (and Clanker-run agents) now appears on a busy hive: the fast agent-status frame that carries them is no longer skipped right after every full status frame, and a change in that set is always sent, so a doctor that connects or disconnects shows up within one poll instead of only after agent activity (#25349).
+
 ## 2026-12-19 (v6.323.0)
 
 ### Added
