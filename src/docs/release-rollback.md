@@ -10,12 +10,16 @@ releases](releases.md) (which tags are immutable), and the Podman
 mechanics on a standalone host) into one procedure.
 
 The rule the whole page rests on: **a rollback is verified by digest, never by
-tag.** Every moving tag (`stable`, `candidate`, `edge`, `<branch>-latest`) can
+tag.** Every moving tag (`stable`, `latest`, `candidate`, `edge`, `<branch>-latest`) can
 be re-pointed at any time, and a container runtime that already holds a tag
 does not necessarily re-pull it, so "the image string says `stable`" proves
 nothing about what a pod is running. A `sha256:` manifest digest names exactly
 one build, and a runtime that pulled by digest either runs that build or
 fails loudly.
+
+`latest` moves with `stable` in the same promotion call, so a rollback that
+re-points only `stable` leaves `latest` on the reverted-from digest; re-point
+both, and verify each by digest.
 
 ## What you can roll back to
 

@@ -1,0 +1,1 @@
+- Stable promotion now also moves the `:latest` tag of the hive, hive-contributor and hive-hub images together with `:stable`; `v5` merges still write `:latest` until a v5-side change lands, and `hive-mx:latest` is unchanged ([#25245](https://github.com/hivecommons/hive/issues/25245), [#25244](https://github.com/hivecommons/hive/issues/25244)).

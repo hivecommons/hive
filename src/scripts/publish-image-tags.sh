@@ -20,7 +20,7 @@ run_number=$5
 release_branch=$6
 include_latest=$7
 # CHANNELS: comma-separated release-channel tags this branch's builds own.
-# Channel ownership is per-branch: v5 owns stable+candidate (+ :latest), the
+# Channel ownership is per-branch: v5 owns stable+candidate (+ :latest, which v6 promote-stable.sh also moves with :stable, #25245), the
 # v6 line owns edge, v4 owns none — without the split, one release line can silently re-point another
 # line's channel tags minutes after any deliberate promotion.
 # No default: a lane that owns no channel passes '' explicitly (v4).
