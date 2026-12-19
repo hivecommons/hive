@@ -205,12 +205,7 @@ func (r *Runtime) snapshot(name string, fast bool) (*crux.Process, error) {
 	}
 	var snap api.Snapshot
 	if err := r.call(http.MethodGet, path, nil, &snap); err != nil {
-		var se *api.StatusError
-		if errors.As(err, &se) && se.Status == http.StatusNotFound && se.Body.Code == api.CodeNotFound {
-			// Carry the not-defined verdict over the wire as the sentinel.
-			return nil, crux.AgentNotFoundError{Name: name}
-		}
-		return nil, err
+		return nil, agentNotFoundOr(name, err)
 	}
 	return decodeSnapshot(snap)
 }

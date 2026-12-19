@@ -119,7 +119,7 @@ func (f *fakeRuntime) GetStatus(name string) (*crux.Process, error) {
 	defer f.mu.Unlock()
 	p, ok := f.procs[name]
 	if !ok {
-		return nil, fmt.Errorf("agent %s not found", name)
+		return nil, crux.AgentNotFoundError{Name: name}
 	}
 	return clone(p), nil
 }
