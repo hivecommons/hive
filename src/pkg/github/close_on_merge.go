@@ -627,6 +627,31 @@ func closeOnMergePRRefsIssue(pr *gh.PullRequest, prRepo, issueRepo string, issue
 	return false
 }
 
+// closeOnMergePRClosesOtherIssue reports whether the PR text closes at least
+// one issue with a GitHub closing keyword ("Closes #N") and none of them is
+// issueRepo#issue. Such a PR has said what it closes, so a weaker claim on
+// issue (a branch named after it, a ledger claim or a comment link) must not
+// close it too (#25114 was closed by #25141, branch scanner/fix-25114, body
+// "Closes #25115 ... Related: #25114 (not closed by this PR)").
+func closeOnMergePRClosesOtherIssue(pr *gh.PullRequest, prRepo, issueRepo string, issue int) bool {
+	if pr == nil || issue <= 0 {
+		return false
+	}
+	refs := GitHubClosingRefs(pr.GetTitle()+"\n"+pr.GetBody(), prRepo)
+	if len(refs) == 0 {
+		return false
+	}
+	if !strings.EqualFold(prRepo, issueRepo) {
+		return true
+	}
+	for _, n := range refs {
+		if n == issue {
+			return false
+		}
+	}
+	return true
+}
+
 // prLeavesIssueOpen is the closing-keyword decision the issue's coverage
 // comment states ("partial/non-closing work … Hive will not add a closing
 // keyword", EnsureIssueStagePRLink): the PR text names no closing keyword for
@@ -728,6 +753,14 @@ func (c *Client) closeIssueForMergedPRClaimWithIssue(ctx context.Context, issueR
 			opts.Logger.Info("close-on-merge: PR used non-closing Refs for its claimed issue; leaving it open",
 				"repo", issueRepo, "issue", issueNumber, "pr", pr.GetNumber(), "author", author, "reason", "refs_only")
 		}
+	}
+	if !closeOnMergePRHasClosingKeyword(pr, prRepo, refRepo, issueNumber) && closeOnMergePRClosesOtherIssue(pr, prRepo, refRepo, issueNumber) {
+		res.Action, res.Reason = CloseOnMergeSkipped, "closes_other_issue"
+		if opts.Logger != nil {
+			opts.Logger.Info("close-on-merge: PR closes a different issue and does not close this one; leaving it open",
+				"repo", issueRepo, "issue", issueNumber, "pr", pr.GetNumber(), "author", author, "reason", "closes_other_issue")
+		}
+		return res
 	}
 	owner, repoName := c.splitRepo(issueRepo)
 	if issue == nil {
