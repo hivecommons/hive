@@ -56,9 +56,10 @@ func TestClaimReaper_LeavesClaimWithLiveHolderAlone(t *testing.T) {
 	grace := hub.claimLivenessGrace()
 	t0 := time.Now()
 	c := &ContributorConnection{
-		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
-		session:  "a",
-		lastPong: t0,
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		lastPong:    t0,
+		currentTask: &WSTaskAssign{TaskID: "t-live", Repo: "myorg/repo1", Number: 24141},
 	}
 	hub.mu.Lock()
 	hub.connections["conn-a"] = c
@@ -374,5 +375,106 @@ func TestClaimReaper_LeavesForeignHiveAgentClaimAlone(t *testing.T) {
 	}
 	if _, ok := l.Lookup("myorg/repo1", own.Issue); ok {
 		t.Fatal("this hive's dead-agent claim survived the grace")
+	}
+}
+
+// Rule B (hivecommons/hive#25060 follow-up): a claim whose holder is CONNECTED
+// but is not working the item is still an orphan. #25357 only handles a holder
+// with no connection at all, so a relay that sat connected and idle held the
+// item for hours. The short idle grace releases it.
+func TestClaimReaper_ReleasesClaimHeldByConnectedButIdleHolder(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	t0 := time.Now()
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:  "a",
+		lastPong: t0,
+		// No currentTask: the connection is fresh but is not working anything.
+	}
+	hub.mu.Lock()
+	hub.connections["conn-idle"] = c
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 24142, identityOf(c), "worker", "a")
+
+	if n := hub.reapStaleHolderClaims(t0.Add(claimIdleHolderGrace - time.Second)); n != 0 {
+		t.Fatalf("reaper released %d claims inside the idle grace, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24142); !ok {
+		t.Fatal("a connected-but-idle holder's claim was released before its grace")
+	}
+	if n := hub.reapStaleHolderClaims(t0.Add(claimIdleHolderGrace)); n != 1 {
+		t.Fatalf("reaper released %d claims after the idle grace, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24142); ok {
+		t.Fatal("a connected holder that was not working the item kept the claim")
+	}
+}
+
+// A holder that IS working the item (fresh connection, currentTask == item)
+// keeps it however long the reaper runs.
+func TestClaimReaper_LeavesClaimBeingWorkedByConnectedHolder(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	t0 := time.Now()
+	c := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		lastPong:    t0,
+		currentTask: &WSTaskAssign{TaskID: "t-working", Repo: "myorg/repo1", Number: 24143},
+	}
+	hub.mu.Lock()
+	hub.connections["conn-working"] = c
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 24143, identityOf(c), "worker", "a")
+
+	for _, at := range []time.Time{t0, t0.Add(claimIdleHolderGrace), t0.Add(10 * claimIdleHolderGrace)} {
+		c.mu.Lock()
+		c.lastPong = at
+		c.mu.Unlock()
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims for a holder working the item at %v", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24143); !ok {
+		t.Fatal("a claim being worked was released")
+	}
+}
+
+// A connection that is busy with a DIFFERENT item is not working this one, so
+// the claim is an orphan after the idle grace.
+func TestClaimReaper_ReleasesClaimWhenConnectedHolderWorksAnotherItem(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	t0 := time.Now()
+	c := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "a",
+		lastPong:    t0,
+		currentTask: &WSTaskAssign{TaskID: "t-other", Repo: "myorg/repo1", Number: 99},
+	}
+	hub.mu.Lock()
+	hub.connections["conn-other"] = c
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 24144, identityOf(c), "worker", "a")
+
+	if n := hub.reapStaleHolderClaims(t0.Add(claimIdleHolderGrace)); n != 1 {
+		t.Fatalf("reaper released %d claims, want 1 for the item nobody was working", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24144); ok {
+		t.Fatal("an item the connected holder was not working kept its claim")
+	}
+}
+
+// A human's live claim is theirs until they release it or its TTL lapses; the
+// reaper never treats it as an orphan.
+func TestClaimReaper_LeavesHumanClaimAlone(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	t0 := time.Now()
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 24145, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if n := hub.reapStaleHolderClaims(t0.Add(50 * claimIdleHolderGrace)); n != 0 {
+		t.Fatalf("reaper released %d human claims, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24145); !ok {
+		t.Fatal("a human's live claim was released")
 	}
 }
