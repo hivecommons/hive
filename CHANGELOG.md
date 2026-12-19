@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.339.1)
+
+### Fixed
+
+- An adopted copy of a pull request now keeps a closing line that ends in punctuation, such as `Fixes #123.`, so the issue stays covered by the copy and closes when it merges ([#25537](https://github.com/hivecommons/hive/issues/25537)).
+
+## 2026-12-19 (v6.339.0)
+
+### Added
+
+- The All agents section now lists every Clanker instance behind a person+role row: expanding the row shows each live instance (a relay connection, numbered `c-<id>-N`, or an external presence worker), the items it is working on right now (repo#number, title and a link built from the task's own forge), and an explicit idle marker when it holds nothing, so an operator can see subagent fan-out instead of a bare ×N count. (#25419)
+- A reviewer on a Forgejo (or Gitea) hive can anchor findings to a file and line ([#25490](https://github.com/hivecommons/hive/issues/25490)). The relay pins inline threads to the head fetched at post time, tries once with sanitized findings folded into the summary after a create-review 422 validation refusal, rejects comments emptied by sanitization, and retains the own-pull verdict downgrade.
+
+### Fixed
+
+- Claim-derived state is now derived, not sticky: on a hive with claims on, a `hive/claimed-by-human` label with no live claim in the ledger (and no live marker claim) is removed each cycle, an assignee the ledger does not back no longer withholds the issue from the Ready-work queue, and an out-of-cycle stage fact can no longer put a stage back on an item the reconciler just revised (hivecommons/hive#24141, #24407, #24445, #25068, #25097).
+
+## 2026-12-19 (v6.338.4)
+
+### Changed
+
+- Clankers now take the whole unclaimed set — actionable issues, CI-red PRs and review-failed PRs — in one order (end-user and highest-priority issues first, then oldest), and a relay releases at the end of its turn with a recorded head verdict (`pushed <old> -> <new>`, `no head produced`, or `head unknown`) instead of holding the item until a verdict or idle polls; a claim held by a connected relay that is not working the item is released after a short grace. Fan-out-capable relays may hold several items, bounded by `max_runners` ([#25060](https://github.com/hivecommons/hive/issues/25060)).
+
+### Fixed
+
+- The "governor kick goes first" fairness guard now logs its warning once per agent per displacement episode instead of on every eval pass while the agent is busy, so a working guard no longer files an `unclassified_error_repeated` self-report ([#25441](https://github.com/hivecommons/hive/issues/25441)).
+
 ## 2026-12-19 (v6.338.3)
 
 ### Fixed

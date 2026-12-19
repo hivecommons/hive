@@ -62,7 +62,8 @@ const (
 // superseding PR closes the same issues. A non-closing `Refs #N` line
 // travels too (hivecommons/hive#14471): it is the original's link to its
 // issue, and the claim ledger reads it as the superseder covering that issue.
-var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*(?:fixes|closes|resolves|refs)\s+(?:[\w.-]+/[\w.-]+)?#\d+\s*$`)
+// Sentence punctuation after the number is dropped (hivecommons/hive#25537).
+var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*((?:fixes|closes|resolves|refs)\s+(?:[\w.-]+/[\w.-]+)?#\d+)[.,;:!]*\s*$`)
 
 var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+/[\w.-]+)?#(\d+)\s*$`)
 
@@ -408,8 +409,8 @@ func adoptionCloses(body string) []string {
 		seen[strings.ToLower(line)] = true
 		out = append(out, line)
 	}
-	for _, m := range adoptClosesPattern.FindAllString(body, -1) {
-		add(m)
+	for _, m := range adoptClosesPattern.FindAllStringSubmatch(body, -1) {
+		add(m[1])
 	}
 	for _, m := range adoptRefsNotePattern.FindAllStringSubmatch(body, -1) {
 		if len(m) == 2 {

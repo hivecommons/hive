@@ -3081,6 +3081,22 @@ func TestAdoptionClosesCarriesRefsWithTrailingText(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25537: GitHub closes the issue on `Fixes #25285.`, so
+// the adopted copy must carry that line too.
+func TestAdoptionClosesCarriesClosingLineWithTrailingPunctuation(t *testing.T) {
+	for body, want := range map[string][]string{
+		"## Verification\n\n- routes present\n\nFixes #25285.\n": {"Fixes #25285"},
+		"Closes #23098.\r\n":                   {"Closes #23098"},
+		"Resolves acme/other#3;":               {"Resolves acme/other#3"},
+		"Fixes #12.\nFixes #12\n":              {"Fixes #12"},
+		"not closes #9 here.\nFixes #9 later.": nil,
+	} {
+		if got := adoptionCloses(body); !slices.Equal(got, want) {
+			t.Errorf("adoptionCloses(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
 // A workflow-path refusal note GitHub answered with a 500 is posted on the
 // next sweep: the refusing path does not run again for the head, so the
 // held escalation retries it, once.
