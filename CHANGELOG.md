@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.317.0)
+
+### Added
+
+- The left menu now shows who a Clanker is and how much they are carrying. "All agents" lists every live relay that holds an agent role, not only the ones admitted through the grant gate, each with the contributor's GitHub avatar and their relay id and admission state on hover, so a reviewer or scanner running on someone's laptop no longer disappears from the list. The Contributors hover now puts each online contributor's relay id beside their login with two counts, items in hand right now and total completed, so an operator can see load and history without leaving the page. The counts ride the existing contributor pool status, and an unreported count is left out rather than shown as zero.
+
+### Changed
+
+- Two small left-menu and contributor-card corrections. An empty Hive Doctors section no longer prints "none connected" under its `(0)` count: the count already says it is empty, and the line is gone on first render and after a live update empties the list, so it cannot flash back in. The contributor card's `ClankeR agent roles` list is now a collapsed-by-default disclosure whose summary reads `N granted of M`, calling out any grant that is saved but not permitted yet, instead of opening a checkbox per role on every card. It opens on click or keyboard, and stays open across the re-render a grant or revoke triggers so an edit is not interrupted; the expanded list is unchanged, guidance lines included.
+
 ## 2026-12-18 (v6.316.0)
 
 ### Added
