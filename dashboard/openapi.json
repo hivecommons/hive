@@ -27222,6 +27222,57 @@
         }
       }
     },
+    "/api/v1/contributor/me/leaderboard-opt-out": {
+      "put": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Set or clear the caller's leaderboard opt-out",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it can only change the caller's own standing. Body `{\"opt_out\": <boolean>}` (required; anything else is a 400). The response echoes the stored state, and the caller's cached stats document is dropped so the next stats read reflects the change.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "opt_out"
+                ],
+                "properties": {
+                  "opt_out": {
+                    "type": "boolean",
+                    "description": "True keeps the contributor off the public leaderboard and makes the stats endpoint answer leaderboard: null; false lists them again."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored opt-out state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "leaderboard_opt_out": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is not JSON with an opt_out boolean"
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
     "/api/v1/contributor/me/waiting": {
       "get": {
         "tags": [
