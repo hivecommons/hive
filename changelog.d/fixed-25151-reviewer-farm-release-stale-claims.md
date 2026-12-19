@@ -1,0 +1,1 @@
+- A restarting reviewer-farm worker now releases the claims left under its worker ID before reading the queue, so an old claim no longer prevents it from taking the only available PR.

@@ -145,15 +145,18 @@ func (s *Server) handlePRFollowPost(w http.ResponseWriter, r *http.Request) {
 		prNotificationsError(w, err)
 		return
 	}
-	status := "unwatched"
+	status := rowActionUnwatched
 	if res.Watching {
-		status = "watched"
+		status = rowActionWatched
 	}
+	// result is the shared row-action shape the Activity monitor's toast
+	// renders; status stays for clients that predate it (#25219).
 	jsonResponse(w, map[string]any{
 		"status":   status,
 		"watching": res.Watching,
 		"pr":       res.PR,
 		"repo":     res.Repo,
 		"number":   res.Number,
+		"result":   rowActionFollowResult(res),
 	})
 }

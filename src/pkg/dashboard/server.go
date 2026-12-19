@@ -1279,6 +1279,15 @@ type FrontendClankerAgent struct {
 	Login string `json:"login"`
 	Role  string `json:"role"`
 	Since string `json:"since,omitempty"`
+	// ContributorID is the relay identity (c-<hex>) behind the row, so the
+	// left menu can name the person it belongs to on hover without a second
+	// lookup. Empty when the profile carries no id.
+	ContributorID string `json:"contributorId,omitempty"`
+	// Admitted reports whether the connection cleared the Clanker admission
+	// gate (a grant for this role). A contributor relay holding a role
+	// through the ordinary delegatable-role path is still a runner on
+	// someone's laptop, so it is listed too, with Admitted false.
+	Admitted bool `json:"admitted"`
 }
 
 type FrontendAgent struct {

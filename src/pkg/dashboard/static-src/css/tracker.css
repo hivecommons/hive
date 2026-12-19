@@ -406,6 +406,9 @@
        the muted warning tone. "@zoe pushed abc1234 · 2m" links to the commit. */
     .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
+    /* The viewer's own watch on a PR (hivecommons/hive#25219): a quiet
+       informational badge beside the stage chip, never a nudge. */
+    .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
     /* "end user": the issue's author is a person the hive classifies as an
        end user (customers `end-user` tag), and the row is ordered ahead of

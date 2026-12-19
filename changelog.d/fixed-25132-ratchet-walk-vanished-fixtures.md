@@ -1,1 +1,0 @@
-- Source ratchets in `src/internal/testutil` now skip dot-directories and ignore entries deleted mid-walk, so lane tests removing their `.lane-fixture-*` directories no longer cause spurious CI failures ([#25132](https://github.com/hivecommons/hive/issues/25132)).

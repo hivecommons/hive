@@ -1,1 +1,0 @@
-- Where the self-authorization hold is off (ACMM L6, or a repository override), the hive now admits unacknowledged strategist and outreach proposals to the work queue; before, they were filtered from every lane yet never shown as the operator's turn, so a proposal its filing lane could not finish sat untouched (#25240).

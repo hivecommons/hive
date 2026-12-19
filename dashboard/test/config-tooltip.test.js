@@ -164,7 +164,8 @@ function harness() {
     'let _configTooltipOpenTimer = 0;',
     'let _configTooltipCloseTimer = 0;',
     ...HELPER_FUNCTIONS.map(extractFunction),
-    ...['esc', 'sidebarPairBadgeText', 'setSidebarPairBadge', 'contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge'].map(extractFunction),
+    ...['esc', 'sidebarPairBadgeText', 'setSidebarPairBadge', 'contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge', 'ghAvatarURL', 'avatarImg', 'contributorsOnlineRow'].map(extractFunction),
+    extractConst('CONTRIBUTORS_ONLINE_AVATAR_PX'),
     extractConst('NAV_COUNT_CUE_MS'),
     'const _navCountDeltas = new Map();',
     extractFunction('navCountDelta'),
@@ -361,7 +362,8 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(badge, /tabindex="0" role="link"/);
   assert.match(badge, /data-keydown-action="ocNavigate" data-arg0="contributors-section"/);
   assert.match(indexHtml, /data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥/);
-  assert.match(indexHtml, /\.contributor-online-ids li \{ display: block; \}/, 'one ID per line');
+  // One contributor per line: face, login, relay id, counts (2026-12).
+  assert.match(indexHtml, /\.contributor-online-ids li \{ display: flex; align-items: center; gap: var\(--sp-1\); \}/, 'one ID per line');
 
   const h = harness();
   const pill = new FakeElement('span', 'badge-count oc-nav-count contributor-online-trigger');
@@ -373,13 +375,22 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(pill.getAttribute('aria-label'), /2 online · 4 registered/);
   h.fire('document', 'focusin', pill);
   assert.equal(h.isOpen(), true);
-  assert.match(h.portal().innerHTML, /<li>@amy<\/li><li>@bob<\/li>/);
+  // Each row carries the contributor's face and login; the relay-side
+  // online_ids are still never shown as if they were logins.
+  assert.match(h.portal().innerHTML, /<li><img src="https:\/\/avatars\.githubusercontent\.com\/amy\?s=32"[^>]*><span class="contributor-online-login">@amy<\/span><\/li><li><img src="https:\/\/avatars\.githubusercontent\.com\/bob\?s=32"[^>]*><span class="contributor-online-login">@bob<\/span><\/li>/);
   assert.doesNotMatch(h.portal().innerHTML, /clanker-a|clanker-b|ClankeR/);
 
   h.api.updateContributorBadge({ online: 1, registered: 4, online_ids: ['clanker-reconnected'], online_logins: ['zed'] });
   assert.equal(pill.textContent, '1/4');
-  assert.match(h.portal().innerHTML, /<li>@zed<\/li>/);
+  assert.match(h.portal().innerHTML, /contributor-online-login">@zed</);
   assert.doesNotMatch(h.portal().innerHTML, /@amy|@bob|clanker-/);
+
+  // The hover names the relay and the load: id inline with the login, then
+  // the two counts. A contributor with no reported number keeps just the id.
+  h.api.updateContributorBadge({ online: 2, registered: 4, online_logins: ['amy', 'bob'], id_by_login: { amy: 'c-aaa111', bob: 'c-bbb222' }, working_by_login: { amy: 2 }, completed_by_login: { amy: 9 } });
+  assert.match(h.portal().innerHTML, /contributor-online-id">c-aaa111</);
+  assert.match(h.portal().innerHTML, /contributor-online-counts">2 working · 9 completed</);
+  assert.doesNotMatch(h.portal().innerHTML, /c-bbb222[\s\S]*working/, 'an unreported count is omitted, never rendered as zero');
 
   h.api.updateContributorBadge({ online: 0, registered: 4, online_ids: [], online_logins: [] });
   assert.equal(pill.textContent, '0/4');
@@ -395,10 +406,15 @@ test('Contributors tooltip targets the count pill and supports focus without cha
 
 test('Contributors tooltip escapes usernames and distinguishes unavailable names from nobody online', () => {
   const context = {};
-  vm.runInNewContext(['esc', 'contributorsOnlineTitle', 'contributorsOnlineTooltip'].map(extractFunction).join('\n'), context);
+  vm.runInNewContext([
+    extractConst('CONTRIBUTORS_ONLINE_AVATAR_PX'),
+    ...['esc', 'ghAvatarURL', 'avatarImg', 'contributorsOnlineRow', 'contributorsOnlineTitle', 'contributorsOnlineTooltip'].map(extractFunction),
+  ].join('\n'), context);
   const html = context.contributorsOnlineTooltip({ online: 1, registered: 2, online_logins: ['<img src=x onerror="bad">&'] });
-  assert.match(html, /<li>@&lt;img src=x onerror=&quot;bad&quot;&gt;&amp;<\/li>/);
-  assert.doesNotMatch(html, /<img/);
+  // The hostile login is escaped text inside the row's own link name, and the
+  // one real <img> is the avatar the dashboard built, never the injected tag.
+  assert.match(html, /<span class="contributor-online-login">@&lt;img src=x onerror=&quot;bad&quot;&gt;&amp;<\/span>/);
+  assert.strictEqual((html.match(/<img/g) || []).length, 1, html);
   for (const pool of [{ online: 1, registered: 2 }, { online: 1, online_logins: [] }, { online: 1, online_logins: [''] }, { online: 0, online_logins: ['amy'] }]) {
     const tip = context.contributorsOnlineTooltip(pool);
     assert.match(tip, /Online contributor names unavailable/);

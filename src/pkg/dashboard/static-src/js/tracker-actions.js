@@ -47,6 +47,9 @@
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
+      // This operator's own PR notices (#25219); the entry's label flips
+      // with the watch state.
+      watch: 'Watch', unwatch: 'Unwatch',
       'claim:release': 'Release claim',
       open: 'Open on GitHub', copy: 'Copy link',
       // A PR at 090 renders its diff for the person who merges it
@@ -261,6 +264,9 @@
       const role = window._hiveRole || 'read';
       const owner = dashboardRoleAtLeast(role, 'owner');
       const user = !!window._hiveUser || owner;
+      // The viewer's PR watches load once, after the first paint that knows
+      // who is looking (#25219); the load re-renders when it answers.
+      if (typeof stageTrackerLoadWatches === 'function') stageTrackerLoadWatches(false);
       if (typeof ensureRepoHoldPermission === 'function') ensureRepoHoldPermission(repo);
       const canHold = owner || (typeof repoHoldPermissionKnown === 'function' && repoHoldPermissionKnown(repo)) ? true : (user ? null : false);
       return { user, canHold, canHuman: user && dashboardRoleAtLeast(role, 'merger'), owner, login: String(window._hiveUser || ''), governor };
@@ -545,6 +551,103 @@
       const after = pr ? ' The merge gate then stops holding ' + stageTrackerRefOf(it) + ' for it on its next pass.' : ' ' + filer + ' may claim it on its next pass.';
       return { title: 'Let ' + filer + ' work on this', message: 'Remove the filed-for-help marker from ' + issue + ' as ' + who + '? ' + filer + ' filed it without --claim, which kept ' + filer + ' off it. A note naming you is posted on the issue.' + after, confirmLabel: 'Let ' + filer + ' work on it' };
     }
+    /* ---- The viewer's own PR watches (hivecommons/hive#25219) ------------
+       A watch is per operator, so it never rides the shared
+       /api/stage-tracker body: the SPA loads GET /api/pr-follow once for
+       this viewer, keeps the canonical "owner/repo#number" keys in a Set,
+       and refreshes it whenever the SSE `stage-tracker` frame carries a new
+       seq. null means "not loaded yet" and reads as not watched; the POST's
+       answer flips the row at once. */
+    let _stageTrackerWatches = null;
+    let _stageTrackerWatchesLoading = false;
+    let _stageTrackerWatchesTried = false;
+    let _stageTrackerWatchesSeq = -1;
+    // Pure: the canonical key a watch uses ("owner/repo#number", lower-case);
+    // '' for anything that is not a PR with a repo and number.
+    function stageTrackerWatchKey(item) {
+      const repo = String(item && item.repo || '').trim().toLowerCase();
+      const number = Number(item && item.number) || 0;
+      return repo && number > 0 ? repo + '#' + number : '';
+    }
+    // Pure: does this viewer watch the item? Only the caller's own list is
+    // ever loaded, so another operator's watch can never show here. An issue
+    // shares its number with no PR: only a PR row can be watched.
+    function stageTrackerWatched(item) {
+      if (!item || item.kind !== 'pr') return false;
+      const key = stageTrackerWatchKey(item);
+      return !!key && !!_stageTrackerWatches && _stageTrackerWatches.has(key);
+    }
+    function stageTrackerSetWatched(item, watching) {
+      const key = stageTrackerWatchKey(item);
+      if (!key) return;
+      if (!_stageTrackerWatches) _stageTrackerWatches = new Set();
+      if (watching) _stageTrackerWatches.add(key); else _stageTrackerWatches.delete(key);
+    }
+    // Load (or refresh) this viewer's watches. A first attempt is made once
+    // auth has answered; `force` is the SSE refresh and the click that just
+    // changed one. A failed read is not retried on every render — the next
+    // stage-tracker seq, or the operator's own click, tries again.
+    async function stageTrackerLoadWatches(force) {
+      if (_stageTrackerWatchesLoading) return;
+      if (!force && _stageTrackerWatchesTried) return;
+      if (stageTrackerAuthPending()) return;
+      _stageTrackerWatchesLoading = true;
+      _stageTrackerWatchesTried = true;
+      try {
+        const r = await fetch('/api/pr-follow');
+        if (!r.ok) { if (!_stageTrackerWatches) _stageTrackerWatches = new Set(); return; }
+        const data = await r.json().catch(() => null);
+        const list = data && Array.isArray(data.watches) ? data.watches : null;
+        if (!list) return;
+        _stageTrackerWatches = new Set(list.map(w => String(w || '').trim().toLowerCase()).filter(Boolean));
+        if (typeof renderStageTracker === 'function' && _stageTracker) renderStageTracker(_stageTracker);
+      } catch (e) {
+        // Keep the previous set: a dropped connection is not "no watches".
+      } finally {
+        _stageTrackerWatchesLoading = false;
+      }
+    }
+    // Pure: the seq an SSE `stage-tracker` frame names (-1 when it names
+    // none, so a malformed frame still triggers one refresh).
+    function stageTrackerWatchFrameSeq(e) {
+      try { const seq = Number((JSON.parse((e && e.data) || '{}') || {}).seq); return Number.isFinite(seq) ? seq : -1; } catch (err) { return -1; }
+    }
+    // The SSE hook: a newly published stage tracker means the hive may have
+    // changed this viewer's list elsewhere (another tab, the MCP), so refetch
+    // it. The same seq is a no-op.
+    function stageTrackerRefreshWatches(e) {
+      const seq = stageTrackerWatchFrameSeq(e);
+      if (seq >= 0 && seq === _stageTrackerWatchesSeq) return;
+      _stageTrackerWatchesSeq = seq;
+      stageTrackerLoadWatches(true);
+    }
+    // Pure: the Watch / Unwatch entry (hivecommons/hive#25219). The route is
+    // read-write and above, so a read-only viewer never sees it; while auth
+    // is still loading it renders optimistically like every other gated
+    // action and the repaint settles it. Only PRs carry a watch.
+    function stageTrackerWatchAction(item, ctx) {
+      if (!ctx || !ctx.user || !item || item.kind !== 'pr') return null;
+      if (!ctx.authPending) {
+        const role = typeof window !== 'undefined' ? String(window._hiveRole || '') : '';
+        const atLeast = typeof dashboardRoleAtLeast === 'function'
+          ? dashboardRoleAtLeast(role, 'read-write')
+          : (role === 'read-write' || role === 'merger' || role === 'owner');
+        if (!atLeast) return null;
+      }
+      const watching = stageTrackerWatched(item);
+      return watching
+        ? { id: 'unwatch', label: 'Unwatch', hint: 'stop the notices for this PR', enabled: true, why: '' }
+        : { id: 'watch', label: 'Watch', hint: 'notify me when this PR changes', enabled: true, why: '' };
+    }
+    // Pure: the eye badge beside a row's chips on a PR this viewer watches.
+    // Its hover says how to stop, since the action lives in ⋯.
+    function stageTrackerWatchBadgeHtml(item) {
+      if (!stageTrackerWatched(item)) return '';
+      const ref = stageTrackerRefOf(item);
+      const tip = 'You watch ' + ref + ': Hive sends you its enabled PR notices for it until it merges or closes. Unwatch it from the row\'s ⋯ menu.';
+      const eye = typeof stageIconHtml === 'function' ? stageIconHtml('eye', 'ham-ico') : '';
+      return `<span class="ham-badge ham-watch-eye" role="img" title="${esc(tip)}" aria-label="${esc('Watching ' + ref)}">${eye}<span>watching</span></span>`;
+    }
     // Pure: where a PR's diff is reviewed on GitHub — the pull page's Files
     // tab when the row carries a pull URL, else the URL itself ('' when the
     // row has none). The 090 row's "Review on GitHub" target.
@@ -640,6 +743,11 @@
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });
+      // Watch / Unwatch sits beside Hold: both are this operator's own
+      // toggles on this item (#25219). It is hidden, never greyed, from a
+      // reader, because the follow route is read-write and above.
+      const watch = stageTrackerWatchAction(item, ctx);
+      if (watch) out.push(watch);
       // A SHA-held issue (needs-sha) offers the override next to the hold
       // actions: Waive SHA requirement, then Restore once it is waived
       // (hivecommons/hive#18866). Same roles as releasing a hold.
@@ -1692,6 +1800,10 @@
       switch (id) {
         case 'hold': return { url: '/api/repos/' + seg + '/items/' + n + '/hold', body: { held: true, type } };
         case 'release': return { url: '/api/repos/' + seg + '/items/' + n + '/hold', body: { held: false, type, head: item.head || '' } };
+        // This operator's own follow list (#25219): the route takes the PR
+        // as repo+number and records watch / unwatch in the ledger.
+        case 'watch': return item.kind !== 'pr' ? null : { url: '/api/pr-follow', body: { repo: item.repo, number: n, watching: true } };
+        case 'unwatch': return item.kind !== 'pr' ? null : { url: '/api/pr-follow', body: { repo: item.repo, number: n, watching: false } };
         case 'sha-waive': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/sha-waiver', body: { waived: true } };
         case 'sha-restore': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/sha-waiver', body: { waived: false } };
         case 'retry': return { url: '/api/repos/rescan', body: {}, once: true };
@@ -1927,6 +2039,12 @@
           if (id === 'accept-triage') stageTrackerPatchItem(it, stageTrackerTriageAccepted);
           const result = stageTrackerResultOf(id, it, data);
           results.push({ item: it, ok: true, data, result });
+          // A follow is this viewer's own state, not the item's: flip it and
+          // repaint so the eye badge and the ⋯ entry agree at once (#25219).
+          if (result.action === 'watched' || result.action === 'unwatched') {
+            stageTrackerSetWatched(it, result.action === 'watched');
+            if (typeof renderStageTracker === 'function' && _stageTracker) renderStageTracker(_stageTracker);
+          }
           // No change → nothing to wait for; otherwise the row keeps
           // acting until the tracker reports the target's new state.
           // An approval is recorded the moment the server answers; the
@@ -1934,7 +2052,7 @@
           // the tracker's to show, so "Approving…" must not linger beside
           // the ✓ waiting for it (#15103).
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
-          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'dispatched') stageTrackerClearPending(pend);
+          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched') stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));
             // Closed / merged: the terminal caption stays on the chevron
@@ -2794,7 +2912,7 @@
     function stageTrackerMergeBannerMs() { return stageTrackerToastMs('info') * STAGE_TRACKER_MERGE_BANNER_FACTOR; }
     const STAGE_TRACKER_ACTING_MAX_MS = 180000;
     const STAGE_TRACKER_ACTING_CAPTIONS = {
-      'hold': 'Holding…', 'release': 'Releasing hold…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
+      'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
       'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…',
@@ -2804,7 +2922,7 @@
     const STAGE_TRACKER_ACTION_WORDS = {
       adopted: 'adopted', approved: 'approved', dispatched: 'sent to its agent', recommended: 'recommendation only', closed: 'closed', directed: 'direction recorded', refused: 'refused', 'decided-each': 'decided per PR',
       merged: 'merged', 'queued-for-merge': 'queued for merge — hive merges it on its next pass once CI is green', [STAGE_TRACKER_ACTION_REBASE_QUEUED]: 'rebase queued, merge to follow',
-      held: 'held', released: 'hold released', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
+      held: 'held', released: 'hold released', watched: 'watching', unwatched: 'no longer watching', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
       [STAGE_TRACKER_ACTION_NO_EFFECT]: 'no effect yet', 'released-to-filer': 'released to its filer',
     };
     // Once the server has answered, a terminal action's caption says so
@@ -2817,7 +2935,7 @@
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a
