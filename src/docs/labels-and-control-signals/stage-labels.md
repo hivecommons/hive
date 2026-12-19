@@ -62,9 +62,12 @@ record, which the issue reconciler reads like any other claim marker, so the
 reconciler derives the same `020` the queue wrote instead of replacing it. The
 `at=` and `until=` fields are load-bearing: `at=` is restamped on every
 heartbeat and bounds the claim's lifetime to the TTL from its last write, and a
-record copied without them reads as lapsed.
+record copied without them reads as lapsed. The queue honours `hive:claim` and
+contributor markers only in comments by the hive's App bot, as the reconciler
+does; a marker from any other account is ignored.
+
 The hub's label writes are also journaled against the item's `updated_at`
-from that read: the mutation journal otherwise treats "remove `stage/020`
+from the reconcile's fresh re-read (`Enforce`, above): the mutation journal otherwise treats "remove `stage/020`
 from #N" as applied forever, so a label another writer put back could never
 come off again — the reconciler kept logging the remove while GitHub kept
 the label (hivecommons/hive#12443).
@@ -182,7 +185,7 @@ stateDiagram-v2
     s020 --> s018: claim released or lapsed with no PR on a proposal (not a regression)
     s030 --> s018: PR request failed / start mark lapsed with no PR on a proposal
     s040 --> s018: covering PR merged with Refs (hive/partially-addressed; progress, not a regression) or closed unmerged on a proposal
-    s020 --> s045: claim lapses on a parked issue
+    s020 --> s045: claim lapses on a parked issue; report_blocked(needs-decision) on a fresh claim
     s030 --> s045: report_blocked(needs-decision) parks an in-progress issue
     s045 --> s010: eligible /hive approve or /hive decision (ordinary un-park; needs-human lifts for every applier; hold remains)
     s045 --> s015: park label removed by hand on an untriaged issue (approved-direction itself counts as triage, so /hive approve lands on 010)
@@ -2173,7 +2176,8 @@ comment and the dashboard claim detail (`@login` next to the claim).
 | Claim | Marker | Label |
 |---|---|---|
 | A person — dashboard, `/claim`, hivectl, or a Copilot CLI / Claude Code / Codex session acting on their behalf | `kind=human who=<login>` | `hive/claimed-by-human` |
-| A relay contributor or external bot | `kind=contributor` / `kind=external`, `who=<sponsor>/<name>` | `hive/claimed-by-human` |
+| A relay contributor or external bot | `kind=contributor` / `kind=external`, `who=<login>` | `hive/claimed-by-human` |
+| An external agent claiming through the contributor MCP queue | `kind=contributor`, `who=<sponsor>/<name>` | `hive/claimed-by-human` |
 | A hive agent with no human principal | `kind=agent who=<agent>` | `hive/claimed-by-<agent>` (e.g. `hive/claimed-by-scanner`) |
 
 **A person outranks a contributor, ledger entry or not.** The ledger ranks

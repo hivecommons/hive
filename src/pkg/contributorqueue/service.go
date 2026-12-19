@@ -19,7 +19,9 @@ const (
 	// one writer. The count is this process's memory, so it is a
 	// per-writer limit: the trust layer (#25287) owns the cross-writer cap.
 	DefaultClaimCap = 3
-	// MaxTTL caps what a claim_task call may ask for.
+	// MaxTTL is the hard ceiling on a claim_task request; the service TTL
+	// (Options.TTL) caps it further, because that is how long every ledger
+	// reader keeps a claim live.
 	MaxTTL = 2 * time.Hour
 )
 
@@ -102,6 +104,10 @@ type Store interface {
 // Agent is the caller's identity as the enrollment layer established it:
 // `<sponsor>/<name>`, its trust tier, and the caps and repositories that
 // tier grants. A zero ClaimCap takes the service default.
+//
+// Tier, ClaimCap and Repos are privileges the package trusts as given: the
+// caller must build an Agent server-side from the enrollment record, never
+// decode one (or any of those fields) from a client request.
 type Agent struct {
 	ID       string   `json:"id"`
 	Tier     string   `json:"tier,omitempty"`
@@ -262,12 +268,18 @@ func checkAgent(agent Agent, repo string) error {
 // under an external claim that expired while no writer was running (that
 // claim is expired first). A retry by the same agent returns a copy of the
 // existing claim without writing. ttl <= 0 takes the service TTL; larger
-// than MaxTTL is clamped.
+// than the service TTL (or MaxTTL) is clamped.
 func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Duration) (*Claim, error) {
 	if err := checkAgent(agent, ref.Repo); err != nil {
 		return nil, err
 	}
 	if ttl <= 0 {
+		ttl = s.opts.TTL
+	}
+	// Every ledger reader bounds a marker to the record's start plus the
+	// service TTL, so a longer claim would read as dead before the expiry
+	// it was given: clamp the request to what the readers will honour.
+	if ttl > s.opts.TTL {
 		ttl = s.opts.TTL
 	}
 	if ttl > MaxTTL {
@@ -442,7 +454,7 @@ func ledgerComment(is Issue, id int64) string {
 // the ledger, not this writer's memory, decides who holds it, so a newer
 // hive claim a person left on the issue ends the agent's hold here too. A
 // claim this writer remembers keeps its hive-lite record; one it does not
-// is rebuilt from the ledger.
+// is rebuilt from the ledger. Caller holds mu.
 func (s *Service) live(ctx context.Context, agent string, ref Ref, now time.Time) (*Claim, *Issue, error) {
 	is, err := s.store.Issue(ctx, ref)
 	if err != nil {

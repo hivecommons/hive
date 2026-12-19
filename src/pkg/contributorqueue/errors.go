@@ -59,8 +59,8 @@ const (
 
 var tierRank = map[string]int{TierNewcomer: 0, TierContributor: 1, TierMaintainerSponsored: 2}
 
-// tierAllows reports whether an agent of tier have may take an item that
-// requires tier need.
+// tierAllows reports whether an agent's tier (have) satisfies the tier an
+// item requires (need).
 // An unknown required tier is refused rather than read as the lowest.
 func tierAllows(have, need string) bool {
 	want, ok := tierRank[need]

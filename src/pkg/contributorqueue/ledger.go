@@ -163,8 +163,8 @@ func ledgerStarted(body string) (time.Time, bool) {
 
 // holder returns who holds the issue at now: whichever is newer of the
 // newest live contributor-claim marker the relay wrote and the latest live
-// hive claim (issueclaim.Latest over the issue body and every comment without
-// a contributor marker), else an assignee, who parks the issue for as long as
+// hive claim (issueclaim.Latest over the App-authored comments without a
+// contributor marker), else an assignee, who parks the issue for as long as
 // the assignment stands. ledgerID is the comment carrying the contributor
 // marker, when the holder is an external agent.
 //
@@ -206,15 +206,20 @@ func holder(is Issue, ttl time.Duration, ledgerAuthor string, now time.Time) (wh
 		}
 	}
 	// Hive claims outside the contributor ledger, with the comment index
-	// each sits at (-1 for the issue body).
-	bodies := []string{is.Body}
-	pos := []int{-1}
+	// each sits at. Only comments by the hive's App bot (ledgerAuthor) are
+	// read, as the hive's own claim reader does: every legitimate hive:claim
+	// is App-authored, so one from any other account is a forgery that must
+	// neither hold an issue nor displace a live claim. The issue body is
+	// not read for the same reason (its author is whoever filed it). The
+	// relay's own ledger comment is excluded: its embedded record is read
+	// through the marker above, and counting it twice would let it outrank
+	// a person's claim.
+	var bodies []string
+	var pos []int
 	for i, c := range is.Comments {
-		// Every ledger-shaped comment is excluded. The relay's own has its
-		// embedded hive:claim record read through the marker above, and
-		// counting it twice would let it outrank a person's claim. One from
-		// anyone else is a forgery: its copied hive:claim record must not
-		// hold the issue as a hive claim either.
+		if !trustedLedgerComment(c, ledgerAuthor) {
+			continue
+		}
 		if _, _, found := ParseMarker(c.Body); found {
 			continue
 		}

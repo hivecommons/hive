@@ -609,7 +609,7 @@ func TestClaimRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The hive's own claim marker holds the issue too.
-	st.issues[Ref{repo, 6}].Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody(muse.ID, t0.Add(-time.Minute), t0.Add(time.Hour))}}
+	st.issues[Ref{repo, 6}].Comments = []Comment{{ID: 1, Author: relayLogin, Body: issueclaim.CommentBody(muse.ID, t0.Add(-time.Minute), t0.Add(time.Hour))}}
 	if _, err := s.Claim(ctx, muse, Ref{repo, 6}, 0); !errors.As(err, new(*ErrClaimed)) {
 		t.Errorf("hive:claim with the same identity err = %v", err)
 	}
@@ -617,7 +617,7 @@ func TestClaimRefusals(t *testing.T) {
 
 	// The TTL is clamped, and the cap counts live claims.
 	c, err := s.Claim(ctx, muse, Ref{repo, 6}, 10*time.Hour)
-	if err != nil || !c.ExpiresAt.Equal(t0.Add(MaxTTL)) {
+	if err != nil || !c.ExpiresAt.Equal(t0.Add(s.opts.TTL)) {
 		t.Fatalf("clamped claim = %+v err=%v", c, err)
 	}
 	mustClaim(t, s, muse, Ref{repo, 7})
@@ -1104,7 +1104,7 @@ func TestSubmitRefusesAnotherReposIssueLink(t *testing.T) {
 func TestHolderRanksClaimsByStartNotCommentPosition(t *testing.T) {
 	person := issueclaim.CommentBody("kellyaa", t0.Add(time.Minute), t0.Add(time.Hour))
 	is := Issue{Comments: []Comment{
-		{ID: 1, Body: person},
+		{ID: 1, Author: relayLogin, Body: person},
 		{ID: 2, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")},
 	}}
 	if who, _, ok := holder(is, time.Hour, relayLogin, t0.Add(2*time.Minute)); !ok || who != "kellyaa" {
@@ -1143,7 +1143,7 @@ func TestContributorExpiryIsClampedToTheRecordTTL(t *testing.T) {
 func TestForgedMarkerDoesNotMaskAHiveClaim(t *testing.T) {
 	forged := Comment{ID: 2, Author: "mallory", Body: ledgerBody("mallory/x", t0, t0.Add(time.Hour), statusClaimed, "")}
 	is := Issue{Comments: []Comment{
-		{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0, t0.Add(time.Hour))},
+		{ID: 1, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", t0, t0.Add(time.Hour))},
 		forged,
 	}}
 	if who, _, ok := holder(is, time.Hour, relayLogin, t0.Add(time.Minute)); !ok || who != "kellyaa" {
@@ -1167,4 +1167,39 @@ func TestClaimIgnoresForgedMarkerInRaceCheck(t *testing.T) {
 	if _, err := s.Claim(context.Background(), muse, ref, 0); err != nil {
 		t.Fatalf("claim blocked by a forged marker: %v", err)
 	}
+}
+
+// A bare hive:claim marker from any other account is a forgery: it must
+// neither hold an issue nor displace the relay's live claim.
+func TestForgedBareHiveClaimIsIgnored(t *testing.T) {
+	forgedBody := issueclaim.CommentBody("evil/x", t0.Add(time.Hour), t0.Add(4000*time.Hour))
+	forged := Comment{ID: 5, Author: "mallory", Body: forgedBody}
+	free := Issue{Body: forgedBody, Comments: []Comment{forged}}
+	if who, _, ok := holder(free, DefaultTTL, relayLogin, t0.Add(2*time.Hour)); ok {
+		t.Fatalf("forged hive:claim held an issue as %q", who)
+	}
+	held := Issue{Comments: []Comment{
+		{ID: 1, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")},
+		forged,
+	}}
+	if who, id, ok := holder(held, DefaultTTL, relayLogin, t0.Add(time.Minute)); !ok || who != "x/y" || id != 1 {
+		t.Fatalf("forged hive:claim displaced the relay's claim: %q %d %v", who, id, ok)
+	}
+}
+
+// A long claim request is clamped to the service TTL, so the returned expiry
+// and the marker's liveness agree.
+func TestClaimTTLAgreesWithHolderClamp(t *testing.T) {
+	st := newStore(actionable(1))
+	s, ck := newService(st, Options{})
+	ref := Ref{repo, 1}
+	c, err := s.Claim(context.Background(), muse, ref, MaxTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is, _ := st.Issue(context.Background(), ref)
+	if who, _, ok := holder(is, s.opts.TTL, relayLogin, c.ExpiresAt.Add(-time.Second)); !ok || who != muse.ID {
+		t.Fatalf("claim dead before its returned expiry %v: %q %v", c.ExpiresAt, who, ok)
+	}
+	_ = ck
 }
