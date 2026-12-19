@@ -918,6 +918,12 @@ type HeartbeatPayload struct {
 	// else project.ai_author), shown on the hub where a GitHub hive shows
 	// AIAuthorEffective. Display-only; empty when not configured.
 	ForgeLogin string `json:"forge_login,omitempty"`
+	// NoGitHubRepos is true when every repo of the hive is on a forge other
+	// than GitHub (config.AllReposOffGitHub). The hub then never delivers its
+	// cluster's standing GitHub App identity to this spoke: ForgeKind names
+	// only the primary repo, so a mixed hive still gets it (#25413). Omitted
+	// (false) on GitHub and mixed hives and on older spokes.
+	NoGitHubRepos bool `json:"no_github_repos,omitempty"`
 	// ForgeUnreachable is true when the spoke's last forge probe (the
 	// github_auth token check in Health) timed out or failed at the transport
 	// layer: GitHubHost cannot be reached from the pod. The probe runs under
