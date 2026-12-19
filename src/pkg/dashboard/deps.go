@@ -128,10 +128,11 @@ type Dependencies struct {
 	// programs against the crux.Runtime surface, not *agent.Manager; tests that
 	// need manager-only seams unwrap it with agentManager.
 	AgentMgr crux.Runtime
-	// AgentLiveness reports whether a hive agent is running RIGHT NOW, for the
-	// claim liveness reaper (claims_reaper.go). A KindAgent claim names its
-	// agent in HolderID and has no socket behind it, so the only proof its
-	// holder still exists is its process. Nil falls back to
+	// AgentLiveness reports whether a hive agent still EXISTS as a claim holder,
+	// for the claim liveness reaper (claims_reaper.go). It is not "running
+	// right now": an agent idle between kicks or paused by an operator is
+	// alive and must report true, or its claim is released. A KindAgent claim
+	// names its agent in HolderID and has no socket behind it. Nil falls back to
 	// AgentMgr.GetStatusFast; with neither, agent claims are left to their own
 	// TTL (unknown is not a verdict), which is also the safe default for a
 	// hive that runs no agent runtime.

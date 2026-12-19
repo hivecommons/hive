@@ -45,8 +45,9 @@ type ClaimsConfig struct {
 	// 1s–60s) plus dial, TLS, auth and the lease resume, so a relay that
 	// merely blipped is never reaped. 0 → DefaultClaimLivenessGrace (5m);
 	// negative turns the reaper off. Human and PR-held claims are never
-	// reaped; an agent claim is released once that agent's process has
-	// not been running for the window.
+	// reaped; an agent claim is released once the agent runtime no longer
+	// knows that agent (or reports it stopped or failed) for the window.
+	// Running, idle-between-kicks and paused agents keep their claim.
 	LivenessGraceS int `yaml:"liveness_grace_s,omitempty" json:"liveness_grace_s,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.
 	// Nil defaults to on when claims are enabled.

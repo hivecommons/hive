@@ -84,7 +84,7 @@ func New(controlURL, harnessURL, apiToken string, names ...string) (*Runtime, er
 func (r *Runtime) lookup(name string) (*agent, error) {
 	a := r.agents[name]
 	if a == nil {
-		return nil, fmt.Errorf("unknown moca agent %q", name)
+		return nil, crux.AgentNotFoundError{Name: name}
 	}
 	return a, nil
 }

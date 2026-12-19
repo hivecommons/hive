@@ -243,7 +243,14 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	} else {
 		p, err = s.Runtime.GetStatus(name)
 	}
-	if err != nil || p == nil {
+	switch {
+	case err != nil && !errors.Is(err, crux.ErrAgentNotFound):
+		// A lookup that could not answer (a busy manager lock) says nothing
+		// about the agent; keep it distinct from "not defined" so a client
+		// never reads it as gone (hivecommons/hive#25097).
+		s.writeError(w, http.StatusServiceUnavailable, api.CodeUnavailable, fmt.Sprintf("agent %q status unavailable: %v", name, err))
+		return
+	case err != nil || p == nil:
 		s.writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("agent %q not found", name))
 		return
 	}
