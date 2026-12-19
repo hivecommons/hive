@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,8 @@ type prowQueueRecorder struct {
 	statuses []map[string]string
 	comments int
 	bodies   []string
+	// labels records the label names each AddLabels call carried, in order.
+	labels []string
 	// commentDelay stalls the comment list/create handlers, standing in for
 	// a slow API while the caller's deadline runs out.
 	commentDelay time.Duration
@@ -38,12 +41,18 @@ func prowQueueServer(t *testing.T, label string, statusCode int, rec *prowQueueR
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7":
 			json.NewEncoder(w).Encode(map[string]any{"head": map[string]string{"sha": "0123456789abcdef"}})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+label:
-			json.NewEncoder(w).Encode(map[string]any{"name": label})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/labels/"):
+			json.NewEncoder(w).Encode(map[string]any{"name": strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/labels/")})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]any{"id": 1, "state": "APPROVED"})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
+			// go-github sends the label names as a bare JSON array.
+			var names []string
+			if err := json.NewDecoder(r.Body).Decode(&names); err != nil {
+				t.Fatalf("decode label request: %v", err)
+			}
+			rec.labels = append(rec.labels, names...)
 			json.NewEncoder(w).Encode([]map[string]any{{"name": label}})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/statuses/0123456789abcdef":
 			var req map[string]string
@@ -104,7 +113,29 @@ func TestQueuePRAutoMergeBindsProwLgtm(t *testing.T) {
 			if rec.comments != 0 {
 				t.Fatalf("comments = %d, want 0", rec.comments)
 			}
+			// Tide needs both labels: applying only lgtm left the PR at
+			// stage/080 unable to merge (hivecommons/hive#25338).
+			if !slices.Contains(rec.labels, "lgtm") || !slices.Contains(rec.labels, prowApprovedLabel) {
+				t.Fatalf("labels applied = %v, want lgtm and approved", rec.labels)
+			}
 		})
+	}
+}
+
+// TestQueuePRAutoMergeNonProwLabelSkipsApproved: only the Prow `lgtm` label
+// implies Tide. A repo that configures another merge label keeps exactly one
+// label, so the hive never writes Prow's `approved` marker elsewhere.
+func TestQueuePRAutoMergeNonProwLabelSkipsApproved(t *testing.T) {
+	rec := &prowQueueRecorder{}
+	api := prowQueueServer(t, "hive/auto-merge", http.StatusCreated, rec)
+	defer api.Close()
+	c := NewClient("token", "acme", []string{"widget"}, nil, api.URL)
+	c.SetAutoMergeLabel("hive/auto-merge")
+	if err := c.QueuePRAutoMerge(context.Background(), "acme/widget", 7, "alice"); err != nil {
+		t.Fatalf("QueuePRAutoMerge returned error: %v", err)
+	}
+	if slices.Contains(rec.labels, prowApprovedLabel) {
+		t.Fatalf("labels applied = %v, want no approved on a non-Prow label", rec.labels)
 	}
 }
 

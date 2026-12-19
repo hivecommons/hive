@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -61,6 +62,32 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 		out.MissingRequired = summarizeRequiredChecks(statuses, runs, required).Missing
 	}
 	return out, nil
+}
+
+// PRRedChecks names the red gating checks on a PR's current head. A merge
+// decision reads it before it records any approval: a queue-merge on a head
+// whose CI is already failing must refuse and name the check instead of
+// claiming the item is queued (hivecommons/hive#25338). Pending checks are
+// not red: the merge queue is allowed to wait for them. Merge-metadata
+// contexts (tide, DCO, …) never count as red.
+func (c *Client) PRRedChecks(ctx context.Context, repo string, number int) ([]string, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:merge_decision_red_checks"), owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	head := pr.GetHead().GetSHA()
+	if head == "" {
+		return nil, fmt.Errorf("reading PR %s#%d: head SHA is unknown", repo, number)
+	}
+	summary, err := SummarizeCommitChecks(WithRESTCaller(ctx, "hive:merge_decision_red_checks"), c.client, owner, name, head)
+	if err != nil {
+		return nil, err
+	}
+	return summary.Red, nil
 }
 
 // fetchCommitChecks reads every combined-status context and check run on sha.

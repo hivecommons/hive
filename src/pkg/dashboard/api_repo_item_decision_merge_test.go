@@ -81,11 +81,37 @@ func TestRepoItemDecisionQueueMergeApprovesForTheSweep(t *testing.T) {
 	if !strings.Contains(mock.reviews[0]["body"].(string), "Approved from the Hive dashboard by @writer") {
 		t.Fatalf("approval must carry the dashboard note: %v", mock.reviews[0]["body"])
 	}
-	if len(mock.added) != 1 || mock.added[0] != srv.deps.GHClient.AutoMergeLabel() {
-		t.Fatalf("labels added = %v", mock.added)
+	// Tide needs lgtm AND approved: applying only the auto-merge label left
+	// the PR at stage/080 with tide pending forever (#25338).
+	if len(mock.added) != 2 || !slices.Contains(mock.added, srv.deps.GHClient.AutoMergeLabel()) || !slices.Contains(mock.added, prowApprovedLabelForTest) {
+		t.Fatalf("labels added = %v, want the auto-merge label and approved", mock.added)
 	}
 	if actions := decisionAuditActions(srv); len(actions) == 0 || actions[0] != auditRepoItemDecisionQueue {
 		t.Fatalf("audit = %v", actions)
+	}
+}
+
+// prowApprovedLabelForTest mirrors github.prowApprovedLabel: Prow's approve
+// plugin label Tide requires beside lgtm.
+const prowApprovedLabelForTest = "approved"
+
+// TestRepoItemDecisionQueueMergeRefusesRedHead: a queue-merge on a head whose
+// CI is already failing records and labels nothing, answers 409 and names the
+// red check. The row must not claim the item is queued when the queue could
+// never merge it (#25338).
+func TestRepoItemDecisionQueueMergeRefusesRedHead(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prRedCI: true, prLabels: []string{"stage/080-awaiting-merge-admission"}}
+	srv := newRepoItemDecisionServer(t, mock)
+
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"queue-merge","type":"pr"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("queue-merge on a red head: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "ci/test") || !strings.Contains(w.Body.String(), "not queue") {
+		t.Fatalf("refusal must name the red check and that nothing was queued: %s", w.Body.String())
+	}
+	if len(mock.reviews) != 0 || len(mock.comments) != 0 || len(mock.added) != 0 || len(mock.merges) != 0 {
+		t.Fatalf("nothing may be posted, labelled or merged: reviews=%v comments=%q added=%v merges=%v", mock.reviews, mock.comments, mock.added, mock.merges)
 	}
 }
 
@@ -132,8 +158,8 @@ func TestRepoItemDecisionQueueMergeOnHivePRRecordsApprovalWithoutReview(t *testi
 	if queueNote != 1 || lgtm != 1 || approve != 1 {
 		t.Fatalf("comments = %q, want the queue note plus /lgtm and /approve", mock.comments)
 	}
-	if len(mock.added) != 1 || mock.added[0] != srv.deps.GHClient.AutoMergeLabel() {
-		t.Fatalf("labels added = %v", mock.added)
+	if len(mock.added) != 2 || !slices.Contains(mock.added, srv.deps.GHClient.AutoMergeLabel()) || !slices.Contains(mock.added, prowApprovedLabelForTest) {
+		t.Fatalf("labels added = %v, want the auto-merge label and approved", mock.added)
 	}
 	if actions := decisionAuditActions(srv); len(actions) == 0 || actions[0] != auditRepoItemDecisionQueue {
 		t.Fatalf("audit = %v", actions)

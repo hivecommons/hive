@@ -4368,6 +4368,11 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
 		return res, fmt.Errorf("ensuring %s label: %w", label, err)
 	}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+		}
+	}
 	body := fmt.Sprintf("Approved by @%s for Hive auto-merge on green CI.", queuedBy)
 	if note = strings.TrimSpace(note); note != "" {
 		body += "\n\n" + note
@@ -4420,8 +4425,21 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		}
 		c.info("auto-merge queue: the PR is the hive's own, approval left as a comment instead of a review", "repo", full, "pr", number, "queued_by", queuedBy, "head", headSHA)
 	}
-	if err := c.AddLabels(ctx, full, number, []string{label}); err != nil {
-		return res, fmt.Errorf("adding %s label: %w", label, err)
+	// Tide needs both `lgtm` and `approved` on the head. The queue used to
+	// apply only the configured merge label (`lgtm` on a Prow repo) and bind
+	// the prow/lgtm status, so a queue-merge decision left Tide pending
+	// "Needs approved, lgtm labels" forever: the row claimed it was queued
+	// for merge and nothing could merge it (hivecommons/hive#25338). The
+	// operator's decision is an approval, so the App records the approve
+	// plugin's `approved` label beside `lgtm` for the head it was made on.
+	// Prow removes the label when the head moves, so this never outlives the
+	// reviewed head.
+	labels := []string{label}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		labels = append(labels, prowApprovedLabel)
+	}
+	if err := c.AddLabels(ctx, full, number, labels); err != nil {
+		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
 	}
 	if strings.EqualFold(label, prowLgtmLabel) {
 		if err := c.bindProwLgtm(ctx, owner, repoName, number, headSHA, queuedBy); err != nil {

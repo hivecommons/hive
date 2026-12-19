@@ -749,6 +749,21 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 			jsonError(w, humanMergePathQueueRefusal(number, matches), http.StatusConflict)
 			return
 		}
+		// Queueing a head whose CI is already failing would record an
+		// approval and put the row in the merge band on the strength of
+		// checks that cannot pass without a fix. Refuse before anything is
+		// admitted, labelled or posted, and name the red checks
+		// (hivecommons/hive#25338). Pending checks are fine: the queue waits
+		// for them.
+		red, err := gh.PRRedChecks(ctx, repoFull, number)
+		if err != nil {
+			jsonError(w, "reading the pull request's checks: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		if len(red) > 0 {
+			jsonError(w, queueMergeRedRefusal(number, red), http.StatusConflict)
+			return
+		}
 	}
 	// Merge-now merges at once, so it re-reads the pull request fresh and
 	// refuses unless the head is the one the operator saw and, for a plain
@@ -917,6 +932,13 @@ func (s *Server) pullRequestHumanMergePathMatches(ctx context.Context, repoFull 
 // will not merge itself.
 func humanMergePathQueueRefusal(number int, matches []string) string {
 	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge PR… (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
+}
+
+// queueMergeRedRefusal is the 409 queue-merge answers on a head whose CI is
+// already failing. The red checks are named so the operator knows what to fix
+// before queueing again; nothing is recorded or labelled.
+func queueMergeRedRefusal(number int, red []string) string {
+	return fmt.Sprintf("the hive did not queue #%d: %s red on the current head (%s), so the merge queue could not merge it; fix or re-run the check and queue again", number, pluralVerb(len(red), "a check is", "checks are"), strings.Join(red, ", "))
 }
 
 // sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing
