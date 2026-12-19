@@ -1,1 +1,0 @@
-- A fix dispatch nobody is working no longer holds a PR's rework: the stage tracker and the takeover gates now read only live dispatches (a live lease, or one handed out inside the 60-second acceptance window), so an expired or never-leased dispatch can no longer disable Adopt now, Reroute and Release for hours on an author who is offline. Fixes hivecommons/hive#25168.
