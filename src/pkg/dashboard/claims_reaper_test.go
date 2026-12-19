@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/claims"
 )
 
@@ -22,14 +24,14 @@ func TestClaimReaper_ReleasesClaimWithNoLiveHolderAfterGrace(t *testing.T) {
 	t0 := time.Now()
 	reaperSeedClaim(t, l, &t0, 24445, "c-worker#a", "worker", "a")
 
-	if n := hub.reapStaleContributorClaims(t0); n != 0 {
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
 		t.Fatalf("reaper released %d claims inside the grace window, want 0", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 24445); !ok {
 		t.Fatal("claim was released before the grace window elapsed")
 	}
 
-	if n := hub.reapStaleContributorClaims(t0.Add(grace)); n != 1 {
+	if n := hub.reapStaleHolderClaims(t0.Add(grace)); n != 1 {
 		t.Fatalf("reaper released %d claims after the grace window, want 1", n)
 	}
 	if c, ok := l.Lookup("myorg/repo1", 24445); ok {
@@ -42,7 +44,7 @@ func TestClaimReaper_ReleasesClaimWithNoLiveHolderAfterGrace(t *testing.T) {
 	}
 
 	// Idempotent: running again releases nothing and panics on nothing.
-	if n := hub.reapStaleContributorClaims(t0.Add(2 * grace)); n != 0 {
+	if n := hub.reapStaleHolderClaims(t0.Add(2 * grace)); n != 0 {
 		t.Fatalf("second reaper pass released %d claims, want 0", n)
 	}
 }
@@ -64,7 +66,7 @@ func TestClaimReaper_LeavesClaimWithLiveHolderAlone(t *testing.T) {
 	reaperSeedClaim(t, l, &t0, 24141, identityOf(c), "worker", "a")
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(10 * grace)} {
-		if n := hub.reapStaleContributorClaims(at); n != 0 {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d claims with a live holder at %v, want 0", n, at)
 		}
 	}
@@ -91,7 +93,7 @@ func TestClaimReaper_LeavesClaimHeldOnALiveConnectionUnderAnotherSession(t *test
 	hub.mu.Unlock()
 	reaperSeedClaim(t, l, &t0, 5, "c-worker#a", "worker", "a")
 
-	if n := hub.reapStaleContributorClaims(t0.Add(2 * grace)); n != 0 {
+	if n := hub.reapStaleHolderClaims(t0.Add(2 * grace)); n != 0 {
 		t.Fatalf("reaper released %d claims held on a live connection, want 0", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 5); !ok {
@@ -116,7 +118,7 @@ func TestClaimReaper_DoesNotReleaseClaimReassertedInsideTheGraceWindow(t *testin
 	}
 	firstObserved := clock
 
-	if n := hub.reapStaleContributorClaims(firstObserved); n != 0 {
+	if n := hub.reapStaleHolderClaims(firstObserved); n != 0 {
 		t.Fatalf("reaper released %d claims on first observation, want 0", n)
 	}
 
@@ -133,7 +135,7 @@ func TestClaimReaper_DoesNotReleaseClaimReassertedInsideTheGraceWindow(t *testin
 
 	// The window since the FIRST observation has now elapsed, but only one
 	// minute has passed since the re-assertion: the claim must survive.
-	if n := hub.reapStaleContributorClaims(firstObserved.Add(grace + time.Minute)); n != 0 {
+	if n := hub.reapStaleHolderClaims(firstObserved.Add(grace + time.Minute)); n != 0 {
 		t.Fatalf("reaper released %d re-asserted claims, want 0", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 25250); !ok {
@@ -142,7 +144,7 @@ func TestClaimReaper_DoesNotReleaseClaimReassertedInsideTheGraceWindow(t *testin
 
 	// Once the re-asserted revision itself has been absent for the window,
 	// it goes.
-	if n := hub.reapStaleContributorClaims(firstObserved.Add(2*grace + 2*time.Minute)); n != 1 {
+	if n := hub.reapStaleHolderClaims(firstObserved.Add(2*grace + 2*time.Minute)); n != 1 {
 		t.Fatalf("reaper released %d claims after the re-asserted revision's window, want 1", n)
 	}
 	if _, ok := l.Lookup("myorg/repo1", 25250); ok {
@@ -162,7 +164,7 @@ func TestClaimReaper_LeavesPRHeldClaimAlone(t *testing.T) {
 		t.Fatal("seed PR hold")
 	}
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
-		if n := hub.reapStaleContributorClaims(at); n != 0 {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d PR-held claims at %v, want 0", n, at)
 		}
 	}
@@ -186,7 +188,7 @@ func TestClaimReaper_NeverReleasesHumanOrUnattributedClaims(t *testing.T) {
 	}
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
-		if n := hub.reapStaleContributorClaims(at); n != 0 {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d human/unattributed claims at %v, want 0", n, at)
 		}
 	}
@@ -211,10 +213,10 @@ func TestClaimReaper_ReleasesAgentClaimWhenTheAgentIsNotRunning(t *testing.T) {
 	s.deps.AgentLiveness = func(name string) bool { return false }
 	c := reaperSeedAgentClaim(t, l, &t0, 25097, "scanner-3")
 
-	if n := hub.reapStaleContributorClaims(t0); n != 0 {
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
 		t.Fatalf("reaper released %d agent claims inside the grace window, want 0", n)
 	}
-	if n := hub.reapStaleContributorClaims(t0.Add(grace)); n != 1 {
+	if n := hub.reapStaleHolderClaims(t0.Add(grace)); n != 1 {
 		t.Fatalf("reaper released %d dead-agent claims after the grace, want 1", n)
 	}
 	if got, ok := l.Lookup("myorg/repo1", 25097); ok {
@@ -235,7 +237,7 @@ func TestClaimReaper_LeavesRunningAgentsClaimAlone(t *testing.T) {
 	reaperSeedAgentClaim(t, l, &t0, 25098, "scanner-2")
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(10 * grace)} {
-		if n := hub.reapStaleContributorClaims(at); n != 0 {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d claims of a running agent at %v, want 0", n, at)
 		}
 	}
@@ -255,7 +257,7 @@ func TestClaimReaper_LeavesAgentClaimsWhenLivenessIsUnknown(t *testing.T) {
 	reaperSeedAgentClaim(t, l, &t0, 25099, "scanner-3")
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
-		if n := hub.reapStaleContributorClaims(at); n != 0 {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d agent claims with no liveness source at %v, want 0", n, at)
 		}
 	}
@@ -291,4 +293,86 @@ func reaperSeedClaim(t *testing.T, l *claims.Ledger, now *time.Time, issue int, 
 		t.Fatalf("seed claim #%d: outcome=%v err=%v", issue, res.Outcome, err)
 	}
 	return res.Claim
+}
+
+// fakeAgentStatus is the one-method status reader claimAgentRunningFrom needs.
+type fakeAgentStatus struct {
+	proc *crux.Process
+	err  error
+}
+
+func (f fakeAgentStatus) GetStatusFast(string) (*crux.Process, error) { return f.proc, f.err }
+
+// Every runtime state is classified deliberately. A sandboxed agent has no
+// process between kicks and sits in StateIdle; a paused agent is one an
+// operator parked. Both are live holders, so reaping them would release the
+// claim of an agent that is still there every time a kick ended — the opposite
+// error from a claim outliving its holder.
+func TestClaimReaper_AgentStateLiveness(t *testing.T) {
+	for _, tc := range []struct {
+		state crux.ProcessState
+		alive bool
+	}{
+		{crux.StateRunning, true},
+		{crux.StateIdle, true},
+		{crux.StatePaused, true},
+		{crux.StateStopped, false},
+		{crux.StateFailed, false},
+	} {
+		alive, known := claimAgentRunningFrom(fakeAgentStatus{proc: &crux.Process{State: tc.state}}, "scanner")
+		if !known || alive != tc.alive {
+			t.Errorf("state %q: alive=%v known=%v, want alive=%v known=true", tc.state, alive, known, tc.alive)
+		}
+	}
+
+	// The runtime positively says the agent is not defined: gone, an answer.
+	alive, known := claimAgentRunningFrom(fakeAgentStatus{err: crux.AgentNotFoundError{Name: "scanner-3"}}, "scanner-3")
+	if !known || alive {
+		t.Fatalf("not-found lookup: alive=%v known=%v, want alive=false known=true", alive, known)
+	}
+
+	// A lookup that could not answer says nothing about the agent: unknown,
+	// which the reaper must not read as gone (a relaunch storm holds the
+	// manager lock and would otherwise reap live agents).
+	if _, known := claimAgentRunningFrom(fakeAgentStatus{err: errors.New("agent scanner status unavailable: manager busy")}, "scanner"); known {
+		t.Fatal("a busy manager lookup was read as a verdict")
+	}
+	if _, known := claimAgentRunningFrom(nil, "scanner"); known {
+		t.Fatal("a nil status reader was read as a verdict")
+	}
+}
+
+// A claim recorded by another hive must never be released here: this hive's
+// runtime would answer "not found" for that hive's agent, and the claim is not
+// this hive's to release.
+func TestClaimReaper_LeavesForeignHiveAgentClaimAlone(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	s.deps.AgentLiveness = func(string) bool { return false }
+	s.deps.Config.HiveID = "this-hive"
+
+	l.SetHive("other-hive")
+	foreign := reaperSeedAgentClaim(t, l, &t0, 25100, "scanner-3")
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
+			t.Fatalf("reaper released %d foreign-hive claims at %v, want 0", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 25100); !ok {
+		t.Fatalf("foreign-hive claim %s was released", foreign.Key())
+	}
+
+	// Same shape, stamped by this hive: released once the grace elapses.
+	l.SetHive("this-hive")
+	own := reaperSeedAgentClaim(t, l, &t0, 25101, "scanner-3")
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims inside the window, want 0", n)
+	}
+	if n := hub.reapStaleHolderClaims(t0.Add(grace)); n != 1 {
+		t.Fatalf("reaper released %d of this hive's dead-agent claims after the grace, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", own.Issue); ok {
+		t.Fatal("this hive's dead-agent claim survived the grace")
+	}
 }
