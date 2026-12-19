@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -144,6 +145,24 @@ func (s *Server) handleReposRescanStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) runReposRescan(user string) {
+	// This runs in a bare goroutine: a panic (a nil dep, a bad enumeration
+	// payload) would take down the whole dashboard and leave repoRescanInFlight
+	// stuck true, so every later rescan would answer "in-progress" forever.
+	// Recover, record the attempt as failed and always release the flag.
+	defer func() {
+		if rec := recover(); rec != nil {
+			if s.logger != nil {
+				s.logger.Error("manual repository rescan panicked", "panic", fmt.Sprint(rec))
+			}
+			s.repoRescanMu.Lock()
+			s.repoRescanLast.Status = "failed"
+			s.repoRescanLast.Error = "repository rescan failed unexpectedly"
+			s.repoRescanLast.Result = nil
+			s.repoRescanInFlight = false
+			s.repoRescanMu.Unlock()
+		}
+	}()
+
 	// Bounded, and deliberately NOT derived from r.Context(): a browser tab
 	// closed mid-scan would otherwise cancel the enumeration after the API
 	// calls had already been spent, leaving the cards stale and the budget

@@ -283,3 +283,26 @@ func TestHandleReposRescan_ForgeError(t *testing.T) {
 		t.Fatal("a failed scan armed the debounce; the retry would be refused")
 	}
 }
+
+func TestHandleReposRescan_PanicReleasesInFlight(t *testing.T) {
+	s := rescanTestServer(func(context.Context) (*ghpkg.ActionableResult, error) {
+		panic("enumeration exploded")
+	})
+	w, _ := postRescan(t, s)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", w.Code)
+	}
+	if got := waitRescan(t, s); got.Status != "failed" || got.Error == "" {
+		t.Fatalf("panic result = %+v, want failed with an error", got)
+	}
+	s.repoRescanMu.Lock()
+	inFlight := s.repoRescanInFlight
+	armed := !s.repoRescanAt.IsZero()
+	s.repoRescanMu.Unlock()
+	if inFlight {
+		t.Fatal("a panicking scan left repoRescanInFlight stuck true")
+	}
+	if armed {
+		t.Fatal("a panicking scan armed the debounce; the retry would be refused")
+	}
+}
