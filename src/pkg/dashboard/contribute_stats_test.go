@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -205,4 +206,120 @@ func TestContributorStatsCacheSixtySeconds(t *testing.T) {
 	if n := tasks(); n != 2 {
 		t.Fatalf("read after the window = %d, want 2", n)
 	}
+}
+
+func putLeaderboardOptOut(t *testing.T, s *Server, authorization, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/contributor/me/leaderboard-opt-out", strings.NewReader(body))
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+// The setter is the missing half of #25051 (#25179): a contributor with a
+// registration token can flip their own opt-out, the profile keeps it, and
+// the very next stats read answers leaderboard: null without waiting out the
+// 60 s cache.
+func TestContributorLeaderboardOptOutSetter(t *testing.T) {
+	setupContributeEnv(t)
+	s := NewServer(0, slog.Default())
+	s.registerContributeRoutes()
+	me, token := createContributorProfile("optme")
+	me.TasksCompleted = 3
+	if err := saveContributorProfile(me); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := createContributorProfile("optother")
+	other.TasksCompleted = 1
+	if err := saveContributorProfile(other); err != nil {
+		t.Fatal(err)
+	}
+	revoked, revokedToken := createContributorProfile("optrevoked")
+	revoked.TrustTier = contributorTierRevoked
+	if err := saveContributorProfile(revoked); err != nil {
+		t.Fatal(err)
+	}
+
+	// Warm the stats cache while listed, so the later null proves the setter
+	// invalidated it rather than that it was never populated.
+	rec := getContributorStats(t, s, "Bearer "+token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats status %d: %s", rec.Code, rec.Body.String())
+	}
+	var warm contributorStats
+	if err := json.Unmarshal(rec.Body.Bytes(), &warm); err != nil {
+		t.Fatal(err)
+	}
+	if warm.Leaderboard == nil {
+		t.Fatal("precondition: a listed contributor must have a leaderboard position")
+	}
+
+	for _, tc := range []struct {
+		name, auth, body string
+		wantCode         int
+	}{
+		{"no header", "", `{"opt_out":true}`, http.StatusUnauthorized},
+		{"bad token", "Bearer nope", `{"opt_out":true}`, http.StatusUnauthorized},
+		{"revoked contributor", "Bearer " + revokedToken, `{"opt_out":true}`, http.StatusUnauthorized},
+		{"missing opt_out", "Bearer " + token, `{}`, http.StatusBadRequest},
+		{"non-boolean opt_out", "Bearer " + token, `{"opt_out":"yes"}`, http.StatusBadRequest},
+		{"invalid JSON", "Bearer " + token, `not json`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := putLeaderboardOptOut(t, s, tc.auth, tc.body)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+		})
+	}
+	// None of the rejected calls above may have flipped the field.
+	if stored := findContributor(me.GitHubUsername); stored == nil || stored.LeaderboardOptOut {
+		t.Fatal("a rejected request must not change the stored opt-out")
+	}
+
+	t.Run("opt out", func(t *testing.T) {
+		rec := putLeaderboardOptOut(t, s, "Bearer "+token, `{"opt_out":true}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		var echo struct {
+			LeaderboardOptOut bool `json:"leaderboard_opt_out"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &echo); err != nil || !echo.LeaderboardOptOut {
+			t.Fatalf("echo = %s", rec.Body.String())
+		}
+		if stored := findContributor(me.GitHubUsername); stored == nil || !stored.LeaderboardOptOut {
+			t.Fatal("the profile must keep the opt-out")
+		}
+		stats := getContributorStats(t, s, "Bearer "+token)
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(stats.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if string(raw["leaderboard"]) != "null" {
+			t.Fatalf("leaderboard = %s, want null immediately after opting out (cache invalidated)", raw["leaderboard"])
+		}
+	})
+
+	t.Run("opt back in", func(t *testing.T) {
+		rec := putLeaderboardOptOut(t, s, "Bearer "+token, `{"opt_out":false}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		if stored := findContributor(me.GitHubUsername); stored == nil || stored.LeaderboardOptOut {
+			t.Fatal("the profile must clear the opt-out")
+		}
+		stats := getContributorStats(t, s, "Bearer "+token)
+		var got contributorStats
+		if err := json.Unmarshal(stats.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Leaderboard == nil || !got.Leaderboard.OptedIn {
+			t.Fatalf("leaderboard = %+v, want the listed position back", got.Leaderboard)
+		}
+	})
 }
