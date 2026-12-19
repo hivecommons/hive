@@ -110,6 +110,11 @@ const (
 	ReviewQueueCIPending = "pending"
 	ReviewQueueCIRed     = "red"
 
+	// ReviewQueueStateReworkRequired is ReviewQueueEntry.ReviewState for a
+	// head whose gating CI is red: the review swarm skips it and the fix
+	// lane owns it until a green head exists.
+	ReviewQueueStateReworkRequired = "rework-required"
+
 	reviewCIStatusSuccess = "success"
 	reviewCIStatusFailure = "failure"
 
@@ -117,6 +122,16 @@ const (
 	reviewCIRankPending = 1
 	reviewCIRankRed     = 2
 )
+
+// reviewQueueReworkReason is the per-item reason line for a red gating head.
+// It names the failing checks so a reader can tell what the rework lane has
+// to fix, and says plainly that no reviewer is coming until the head is green.
+func reviewQueueReworkReason(checks []string) string {
+	if len(checks) == 0 {
+		return ReviewQueueStateReworkRequired + ": a gating check is red; review waits for a green head"
+	}
+	return ReviewQueueStateReworkRequired + ": " + strings.Join(checks, ", ") + "; review waits for a green head"
+}
 
 func reviewCIState(pr PullRequest) string {
 	switch pr.CIStatus {
@@ -180,6 +195,14 @@ type ReviewQueueEntry struct {
 	ConfidenceScore *int   `json:"confidence_score,omitempty"`
 	ConfidenceBand  string `json:"confidence_band"`
 	CIState         string `json:"ci_state"`
+	// ReviewState says whether the head is in the review lane at all.
+	// ReviewQueueStateReworkRequired means a gating check is red, so the
+	// review swarm leaves the head to the rework/fix lane and spends no
+	// reviewer on it; the head re-enters the queue by itself at the next
+	// green head (review-swarm.md, "Red heads go to rework, not review").
+	// Empty means the head is reviewable (green, pending, or red only on
+	// checks the merge policy ignores).
+	ReviewState string `json:"review_state,omitempty"`
 	// PendingSince is when the review swarm first dispatched a still-pending
 	// review for the PR's CURRENT head, so an unreviewed PR reads as "review
 	// dispatched Xm ago, no verdict" rather than merely not reviewed. Zero
@@ -449,6 +472,12 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		CIState:      reviewCIState(pr),
 		Stage:        reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
 	}
+	// A definitely red head is not waiting on a reviewer: it is waiting on
+	// the rework lane. Say which checks put it there.
+	if gating := pr.FailingGatingChecks(); len(gating) > 0 {
+		e.ReviewState = ReviewQueueStateReworkRequired
+		e.Reasons = append(e.Reasons, reviewQueueReworkReason(gating))
+	}
 	if !pr.CreatedAt.IsZero() && now.After(pr.CreatedAt) {
 		e.AgeHours = int(now.Sub(pr.CreatedAt).Hours())
 	}
@@ -521,7 +550,11 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		e.Reasons = append(e.Reasons, "CI green")
 	case ReviewQueueCIRed:
 		if len(pr.FailingChecks) > 0 {
-			e.Reasons = append(e.Reasons, "CI red: "+strings.Join(pr.FailingChecks, ", "))
+			reason := "CI red: " + strings.Join(pr.FailingChecks, ", ")
+			if !pr.HasFailingGatingCheck() {
+				reason += " (advisory; not gating)"
+			}
+			e.Reasons = append(e.Reasons, reason)
 		} else {
 			e.Reasons = append(e.Reasons, "CI red")
 		}
