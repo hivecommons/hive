@@ -927,6 +927,12 @@ type forkUpdateBlock struct {
 	// carry it into the fork, which GitHub refuses from the App whatever
 	// the App is granted on the base repository (projectbluefin/utah#1001).
 	WorkflowFile string
+	// TakeoverGuard names the guard that, besides the fork's own limits,
+	// stopped the hive's takeover onto hive/adopt-<n> (a hold or pause, a
+	// sentinel alert, a reviewer hand-off, a fork-guarded check, or the head's
+	// own workflow-file change), or "". When set the general ask names it
+	// instead of the categorical secrets rule.
+	TakeoverGuard string
 }
 
 // forkUpdateBlockFor reads forkUpdateBlock for a fork PR. It runs only when
@@ -943,7 +949,31 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 	if file, err := c.baseSyncWorkflowFile(ctx, obs); err == nil {
 		block.WorkflowFile = file
 	}
+	block.TakeoverGuard = c.forkTakeoverGuardName(ctx, obs)
 	return block
+}
+
+// forkTakeoverGuardName names the first guard of forkRehomeSupersedeEligible
+// that holds the takeover of this fork head, for the maintainer note. It
+// reads the same predicates and returns "" when none of the named guards
+// holds (the fork's own limits are then the blocker).
+func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
+	if fence, err := c.adoptionDiffRefusal(ctx, obs); err == nil && fence == contributorLaneReasonWorkflowPath {
+		return "this head's own diff changes workflow or action files, which the hive never publishes from a fork"
+	}
+	switch {
+	case c.isHeld(obs.Labels):
+		return "a hold or `hive-pause/<id>` pause is on this PR"
+	case adoptionBlocked(obs.Labels) != "":
+		return "a label on this PR blocks adoption"
+	case c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert:
+		return "a sentinel alert is open on this head"
+	case verdictNeedsHuman(obs.Detail):
+		return "a reviewer handed this head to a person"
+	case adoptionForkGuardOnly(obs):
+		return "checks that only the fork guard (or an optional check) holds red are failing"
+	}
+	return ""
 }
 
 // forkRehomeBlockerText is the maintainer ask for a fork PR the hive cannot
@@ -991,6 +1021,10 @@ func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) strin
 	case block.NoMaintainerEdits:
 		return fmt.Sprintf("this PR comes from a fork (`%s`) that does not allow edits by maintainers, so the hive cannot push to its branch. Moving its commits to `%s%d` in this repository would run code no maintainer has reviewed with the repository's trusted CI (secrets, write tokens, no fork guards), so the hive did not. "+
 			"**Ask (maintainer):** ask %s to turn on \"Allow edits by maintainers\" (the hive can then finish it on the fork) or to push the fix themselves; if it should not wait, review the change and bring it into the repository yourself, otherwise close it.", fork, adoptBranchPrefix, obs.Number, author)
+	}
+	if block.TakeoverGuard != "" {
+		return fmt.Sprintf("this PR comes from a fork (`%s`) and the hive cannot finish it on the fork's own branch. The hive would otherwise take it over onto `%s%d`; the one guard holding that is that %s. "+
+			"**Ask (maintainer):** clear that guard (remove the hold or pause, resolve the alert or hand-off, or fix the head) and the hive takes it over; or review the change and bring it into the repository yourself, otherwise close it.", nonEmpty(obs.HeadRepo, "unknown"), adoptBranchPrefix, obs.Number, block.TakeoverGuard)
 	}
 	return fmt.Sprintf("this PR comes from a fork (`%s`) and the hive cannot finish it on the fork's own branch. Moving its commits to `%s%d` in this repository would run code no maintainer has reviewed with the repository's trusted CI (secrets, write tokens, no fork guards), so the hive did not. "+
 		"**Ask (maintainer):** review the change; if it should land, bring it into the repository yourself or follow the repository's process for fork pull requests, otherwise close it.", nonEmpty(obs.HeadRepo, "unknown"), adoptBranchPrefix, obs.Number)
@@ -1356,9 +1390,9 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// The diff fence is recorded with the refusal: it travels with any
 		// later takeover, and the 085 row reads it to keep the human route
 		// for a head whose own diff publishes a workflow change.
-		if fence != "" {
-			store.NoteAdoptDiffFence(key, fence)
-		}
+		// Recorded even when empty: a clean head clears the fence an earlier
+		// head of the same record tripped.
+		store.NoteAdoptDiffFence(key, fence)
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not adopting a fork PR the hive cannot finish on the fork's own branch; it stays with its author", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason, "in_place_allowed", policy.AdoptInPlace, "can_push", canPushInPlace, "dco_rehome", dcoRehome)
 		return 0, nil
@@ -2564,7 +2598,7 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 //   - adoption must be on for this hive (policy.Adoption);
 //   - the diff must not publish a workflow / action change (the App has no
 //     `workflows` permission, and a copy is published upstream), and the
-//     file evidence must be readable. The verdict is returned so the caller
+//     file evidence must be readable. The fence is returned so the caller
 //     can record it: the copy must carry the fence and the 085 row reads it;
 //   - the fork must allow maintainer edits (the author let the hive carry
 //     the head; a locked fork keeps its human route);
@@ -2575,28 +2609,33 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 // The author's turn is the caller's: escalateUnadoptableFork asks this only
 // once the head has waited out its dwell or its relay is away, so an author
 // still able to push keeps the PR.
-func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (string, bool) {
+//
+// judged is false when the fence could not read this head (it moved, or its
+// file evidence is unreadable): the returned fence is then meaningless and
+// the caller records nothing. When judged is true the fence is the head's
+// own verdict, "" for a clean diff, and the caller records it either way so
+// a clean head clears the fence an earlier head tripped.
+func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (fence string, judged, eligible bool) {
 	if !policy.Adoption || !adoptionFromFork(obs) || obs.HeadSHA == "" {
-		return "", false
+		return "", false, false
 	}
 	fence, err := c.adoptionDiffRefusal(ctx, obs)
 	if err != nil || adoptionFenceDefers(fence) {
-		// The fence could not judge this head: nothing is recorded for it.
-		return "", false
+		return "", false, false
 	}
 	if fence == contributorLaneReasonWorkflowPath {
-		return fence, false
+		return fence, true, false
 	}
 	if adoptionBlocked(obs.Labels) != "" || c.isHeld(obs.Labels) || c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert {
-		return fence, false
+		return fence, true, false
 	}
 	if verdictNeedsHuman(obs.Detail) || adoptionForkGuardOnly(obs) {
-		return fence, false
+		return fence, true, false
 	}
 	if !c.forkAllowsMaintainerEdits(ctx, obs) {
-		return fence, false
+		return fence, true, false
 	}
-	return fence, true
+	return fence, true, true
 }
 
 // forkSupersedeAllowed is the one gate supersedeAdoptedPR reads before it
@@ -2608,7 +2647,7 @@ func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObser
 // sentinel alert, a pause or a lock between the two reads is still refused.
 func (c *Engine) forkSupersedeAllowed(ctx context.Context, obs stageObservation, policy StageLabelPolicy, reason string) bool {
 	if reason == AdoptReasonForkRefusedRehome {
-		_, ok := c.forkRehomeSupersedeEligible(ctx, obs, policy)
+		_, _, ok := c.forkRehomeSupersedeEligible(ctx, obs, policy)
 		return ok
 	}
 	return operatorAdoptRequest(reason) && c.forkAllowsMaintainerEdits(ctx, obs)
@@ -3569,9 +3608,8 @@ func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.S
 			n, err := c.postAdoptionEscalationNote(ctx, store, key, obs, adoptionWorkflowRefusedReason, AdoptionWorkflowRefusedComment(obs), "stage labels: workflow-path refusal note failed")
 			return esc, n, err
 		}
-		if fence != "" {
-			store.NoteAdoptDiffFence(key, fence)
-		}
+		// Recorded even when empty, so a clean head clears an earlier head's fence.
+		store.NoteAdoptDiffFence(key, fence)
 		c.info("stage labels: in-place adoption cannot be finished on the contributor branch; superseding", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "reason", reason, "lane_reason", obs.Reason, "squash_unsafe_hive", obs.Detail.DCOSquashUnsafeHive)
 		// Record the attempt first, as every adoption path does: one
 		// re-home per head whatever the API says.
@@ -3651,8 +3689,8 @@ func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.S
 // replay conflict that recorded its own refusal): that clears the attempt
 // and is not a failed copy.
 func (c *Engine) supersedeRefusedFork(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, rec stagelabels.Record, now time.Time) (adoptionEscape, bool, int, error) {
-	fence, eligible := c.forkRehomeSupersedeEligible(ctx, obs, policy)
-	if fence != "" {
+	fence, judged, eligible := c.forkRehomeSupersedeEligible(ctx, obs, policy)
+	if judged {
 		// Record the fence for both outcomes. On an eligible head it must
 		// travel with the copy (AdoptionPRBody writes CarriedFenceMarker and
 		// carriedFenceGate then refuses the hive's own merge); on an

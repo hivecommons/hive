@@ -46,7 +46,7 @@ automatically onto `hive/adopt-<n>` through `supersedeAdoptedPR` after the
 `072` dwell (or once its author's relay is away past the adoption clock),
 and only while every guard holds: an editable fork, a PR diff that
 publishes no `.github/workflows/` change, no sentinel alert, hold (including
-`hive-pause/<id>`) or reviewer hand-off to a person, and any test-deleting
+`hive-pause/<id>`) or reviewer hand-off to a person (or a red check only the fork guard explains), and any test-deleting
 diff fence carried so the merge stays a person's. The trade-off is
 deliberate (owner decision, hivecommons/hive#25415): the same-repository copy
 runs the fork's code with repository secrets, and the recorded diff fence plus
