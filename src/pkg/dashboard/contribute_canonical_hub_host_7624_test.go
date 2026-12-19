@@ -82,8 +82,11 @@ func TestContributeJustfileReachesOnlyTheCanonicalHubHost(t *testing.T) {
 
 	joined := strings.Join(code, "\n")
 	for _, want := range []string{
-		`"https://` + canonicalHubHost + `/api/saas/my-hives"`,
-		`"https://` + canonicalHubHost + `/api/registry"`,
+		// The registry calls go through _REGISTRY_ORIGIN, whose default must
+		// stay the canonical host so an unset HIVE_REGISTRY_ORIGIN reaches it.
+		`_REGISTRY_ORIGIN="${HIVE_REGISTRY_ORIGIN:-https://` + canonicalHubHost + `}"`,
+		`"${_REGISTRY_ORIGIN}/api/saas/my-hives"`,
+		`"${_REGISTRY_ORIGIN}/api/registry"`,
 		`wss://${SELECTED}.` + canonicalHubHost + `/contribute`,
 	} {
 		if !strings.Contains(joined, want) {

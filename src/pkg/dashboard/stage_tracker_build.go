@@ -556,6 +556,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
+		it.WorkflowPath = stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)

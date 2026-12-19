@@ -2039,6 +2039,7 @@
     body.light-mode .ham-merged-count .ham-merged-n .ham-odo-col { color: var(--text); }
     body.light-mode .ham-merged-count .ham-merged-n .ham-odo { --ham-odo-track: color-mix(in srgb, var(--panel) 96%, black); }
     .ham-merged-pop { position: absolute; right: var(--sp-2); top: calc(var(--full-size) - var(--sp-1)); width: 52rem; max-width: min(calc(100vw - 2rem), calc(100% - 2 * var(--sp-2))); max-height: 60vh; overflow: auto; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); background: var(--panel-strong); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); z-index: var(--z-cue-flight); }
+    .dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }
     .ham-merged-pop-head { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-weight: var(--fw-semibold); }
     .ham-merged-pop-head .ham-merged-pop-sum { color: var(--text-faint); font-weight: var(--fw-medium); }
     .ham-merged-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -2122,6 +2123,9 @@
     .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
+    .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
@@ -2394,7 +2398,7 @@
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
       .ham-decision-acts { gap: var(--sp-4); }
       .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
-      #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
+      #activity-monitor-section .ham-star, #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
       .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
       .ham-menu-sheet .ham-menu-head { display: none; }
       .ham-menu-sheet .ham-menu-item { min-height: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); white-space: normal; overflow-wrap: anywhere; }
@@ -5215,6 +5219,11 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+    .clanker-grant-running { color: var(--muted); }
+    .clanker-grant-cap-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); }
+    .config-field input[type="number"].clanker-grant-cap,
+    .config-field .clanker-runner-cap input[type="number"] { width: 4.5rem; min-width: 0; padding: 0 var(--sp-1); font-size: var(--fs-2xs); }
+    .clanker-runner-cap { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); }
 
     .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -25359,7 +25368,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SHARED_COLLAPSED_KEY = 'hive.tracker.shared.collapsed';
     var _stageTrackerSharedCollapsed = {};
     function stageTrackerDefaultFilter() {
-      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
+      return { kind: 'all', repo: '', q: '', labels: [], needsHuman: false, onHold: false, starred: false, waitingOnYou: false, yourTurn: false, yourTurnKind: 'all', attentionFirst: true, age: 'any', author: 'any', filedBy: '', attention: false, acted: 'any', sort: 'furthest', col: '', dir: 'desc', size: STAGE_TRACKER_DEFAULT_PAGE_SIZE, page: 1 };
     }
     var _stageTrackerFilter = stageTrackerDefaultFilter();
     // Type-to-filter text of the "all labels" dialog (not persisted).
@@ -31571,6 +31580,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.labels = Array.isArray(f.labels) ? f.labels.filter(l => typeof l === 'string' && l).map(l => l.toLowerCase()) : [];
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
+      f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
@@ -31597,7 +31607,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -31607,7 +31617,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -31644,6 +31654,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // needsHuman needs no branch here: stageTrackerNormalizeFilter
       // migrates it to waitingOnYou, which the line above already applies.
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
+      if (f.starred && !stageTrackerItemStarred(item, ctx && ctx.starred)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
       if (f.acted !== 'any' && !stageTrackerActedMatches(item, f.acted, Number(ctx.nowMs) || Date.now())) return false;
@@ -31781,6 +31792,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var _hamNotesBusy = new Set();
 
     function hamNotesKey(repo, number) { return String(repo || '').toLowerCase() + '#' + (Number(number) || 0); }
+    // ★ stars (per-user, server-side): the set of lowercase owner/repo#N keys.
+    var _hamStars = new Set();
+    var _hamStarsLoaded = false;
+    var _hamStarsPending = Promise.resolve();
+    function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
+    // Pure: is this item starred in `stars` (a Set)?
+    function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
+    // Pure: starred rows first, each group keeping its order (stable).
+    function stageTrackerPinStarred(rows, stars) {
+      if (!stars || !stars.size) return rows;
+      const top = [], rest = [];
+      (rows || []).forEach(r => (stageTrackerItemStarred(r, stars) ? top : rest).push(r));
+      return top.concat(rest);
+    }
+    function hamStarsLoad() {
+      if (!window._hiveUser || _hamStarsLoaded) return;
+      _hamStarsLoaded = true;
+      _hamStarsPending = _hamStarsPending.then(async () => {
+        try {
+          const r = await fetch('/api/stars');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const d = await r.json();
+          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          renderStageTracker();
+        } catch (e) { _hamStarsLoaded = false; /* the next poll retries */ }
+      });
+    }
+    function hamStarToggle(e, btn) {
+      const row = btn && btn.closest ? btn.closest('[data-ham-star-key]') : null;
+      const key = row ? row.getAttribute('data-ham-star-key') : '';
+      if (!key) return;
+      _hamStarsPending = _hamStarsPending.then(async () => {
+        const was = _hamStars.has(key);
+        if (was) _hamStars.delete(key); else _hamStars.add(key);
+        try {
+          renderStageTracker();
+          const r = await fetch('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+          const d = await r.json();
+          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+        } catch (err) {
+          if (was) _hamStars.add(key); else _hamStars.delete(key);
+          if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
+        }
+        renderStageTracker();
+      }).catch(err => console.error('Could not render stars:', err));
+    }
+
     function hamNotesPanelId(key) { return 'ham-notes-' + String(key || '').replace(/[^a-z0-9]+/gi, '-'); }
     // Pure: a /api/notes list → { 'owner/repo#n': [notes, oldest first] }.
     function hamNotesIndex(notes) {
@@ -32064,7 +32123,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
     // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
     // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, yourTurnCount) {
+    function stageTrackerLabelFacets(items, f, yourTurnCount, stars) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -32078,7 +32137,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
       const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
+      const starred = { count: stars ? items.filter(it => it && !it.nested_under && stageTrackerItemStarred(it, stars)).length : 0, on: f.starred };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, starred, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -32445,11 +32505,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
+        case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
         // The dialog's Clear button counts the Your turn and On hold chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
-        case 'labelsClear': f.labels = []; f.onHold = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
+        case 'labelsClear': f.labels = []; f.onHold = false; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -32636,6 +32697,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = (oh.on ? 'Remove the On hold filter. ' : '') + STAGE_TRACKER_ON_HOLD_TIP;
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
+    function stageTrackerStarredChipHtml(st) {
+      if (!st || (!st.count && !st.on)) return '';
+      const tip = (st.on ? 'Remove the Starred filter. ' : '') + 'Only the rows you starred with ☆ at the left of a row.';
+      return `<button type="button" class="ham-chip ham-starred-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
+    }
     function stageTrackerLabelsHtml(facets) {
       // The Your turn and On hold facets are standing controls (objects
       // even at zero, like the needsHuman facet before them), so this row
@@ -32645,6 +32711,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return stageTrackerYourTurnChipHtml(facets.yourTurn)
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerOnHoldChipHtml(facets.onHold)
+        + stageTrackerStarredChipHtml(facets.starred)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
@@ -33574,17 +33641,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
+      ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
       const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
+      // Starred rows lead the list without narrowing filters or grouping.
+      // Shared-PR contiguity still keeps secondary rows with their primary.
+      const pinStars = !stageTrackerFilterActive(f) && _stageTrackerGroup !== 'repo' && _stageTrackerGroup !== 'contributor' && !(typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv());
+      const preparedPinned = pinStars ? stageTrackerPinStarred(prepared, _hamStars) : prepared;
       // Shared-PR groups last, so a secondary issue always sits right after
       // its primary whatever the lead sort or train put between them; the
       // groups a viewer folded leave their secondaries out of the list.
       // Guarded: test harnesses lift renderStageTracker without tracker-words-core.
       const sharing = typeof stageTrackerSharedPRContiguous === 'function';
-      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(prepared, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
-      const ordered = sharing ? stageTrackerSharedPRContiguous(prepared, stages, _stageTrackerSharedCollapsed) : prepared;
-      const foldedShared = prepared.length - ordered.length;
+      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
+      const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, _stageTrackerSharedCollapsed) : preparedPinned;
+      const foldedShared = preparedPinned.length - ordered.length;
       // A TV display (display=1&density=tv) shows the rows that fit the
       // screen, ungrouped, with "+N more" in place of the pager.
       const tv = typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv();
@@ -33651,7 +33723,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
@@ -33774,6 +33846,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
         if (!_stageTrackerSig && !_stageTrackerEtag) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerApplyUrlFilter();
+        if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
           // A 304 carries no body, so take generated_at/source from the headers or the "updated" chip goes amber on a quiet hive.
@@ -33832,7 +33905,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. The author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone and no sentinel alert) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, an open sentinel alert, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
       "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
@@ -34087,9 +34160,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: the gutter controls of a row. Selection state is never written
     // here (the reconcile keys rows on their HTML); stageTrackerApplySelection
     // sets aria-checked / .ham-selected on the live node.
+    // The star state is baked in so the reconcile rebuilds only that row.
     function stageTrackerRowToolsHtml(item) {
       const ref = stageTrackerRefOf(item);
-      return `<span class="ham-row-tools"><button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
+      const starKey = ref.toLowerCase();
+      const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
+      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
     // the anchor over the rows' current order (Cmd/Ctrl+Shift keeps what was
@@ -53315,10 +53392,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       { value: 'default', label: 'Default' },
     ];
     // Google Antigravity exposes an account-aware catalog through `agy models`.
-    // This is the first-paint / failed-probe fallback, captured from agy 1.5.30
+    // This is the first-paint / failed-probe fallback, captured from agy 1.6.1
     // in the CLI's own order. Keep in sync with agyStaticModels
     // in cli_models_agy.go.
     const AGY_CLI_MODELS = [
+      { value: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+      { value: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
+      { value: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+      { value: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
       { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
       { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
       { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
@@ -53332,7 +53413,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       { value: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
       { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
       { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
-      { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
       { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
       { value: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
       { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },
@@ -73375,6 +73455,11 @@ function burnAreaChart() {
     // however many grants the hive has.
     let _clankerAgent = null;
     let _clankerGrantsByLogin = new Map();
+    // Per (login, role) runner cap from the server's grant_limits, and the
+    // live runner count from its runners block. Both are nested Maps so a card
+    // reads its own numbers without scanning the hive's whole grant list.
+    let _clankerGrantLimits = new Map();
+    let _clankerRunners = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -73447,12 +73532,16 @@ function burnAreaChart() {
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
         _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
         _clankerGrantsByLogin = new Map();
+        _clankerGrantLimits = new Map();
+        _clankerRunners = new Map();
         if (_clankerAgent) {
           const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
           Object.keys(grants).forEach(login => {
             const roles = Array.isArray(grants[login]) ? grants[login] : [];
             _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
           });
+          _clankerGrantLimits = contributorClankerNumberMap(_clankerAgent.grant_limits, true);
+          _clankerRunners = contributorClankerNumberMap(_clankerAgent.runners, false);
         }
         _cachedContributors = data.contributors;
         _contributorsLoaded = true;
@@ -73691,6 +73780,37 @@ function burnAreaChart() {
       return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
     }
 
+    // contributorClankerNumberMap flattens the server's login -> role -> number
+    // blocks (grant_limits, runners) into nested Maps. positiveOnly drops the
+    // zero entries grant_limits omits anyway, so "no entry" reads as the
+    // documented default: no cap.
+    function contributorClankerNumberMap(block, positiveOnly) {
+      const out = new Map();
+      if (!block || typeof block !== 'object') return out;
+      Object.keys(block).forEach(login => {
+        const perRole = block[login];
+        if (!perRole || typeof perRole !== 'object') return;
+        const roles = new Map();
+        Object.keys(perRole).forEach(role => {
+          const n = Math.max(0, Math.floor(Number(perRole[role]) || 0));
+          if (positiveOnly && n === 0) return;
+          roles.set(String(role).toLowerCase(), n);
+        });
+        if (roles.size) out.set(String(login).toLowerCase(), roles);
+      });
+      return out;
+    }
+
+    function contributorClankerLimit(login, role) {
+      const roles = _clankerGrantLimits.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
+    function contributorClankerRunning(login, role) {
+      const roles = _clankerRunners.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
     function contributorClankerSection(c, login) {
       if (!login || !contributorCanGrantClankerRole()) return '';
       const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
@@ -73722,6 +73842,18 @@ function burnAreaChart() {
           note = 'may run this role in a ClankeR';
         }
         const inputId = esc(contributorClankerInputID(login, role));
+        const limit = contributorClankerLimit(login, role);
+        const running = contributorClankerRunning(login, role);
+        // The cap control exists only for a granted role: a cap on an
+        // ungranted role would be inert, and the server drops such a grant
+        // anyway. Blank means no cap, the default.
+        const capControl = isGranted
+          ? '<span class="clanker-runner-cap">max ' +
+            '<input type="number" min="0" step="1" data-ux-tier="advanced" value="' + (limit > 0 ? limit : '') + '"' +
+            ' placeholder="no cap" aria-label="Maximum runners of ' + roleEsc + ' for ' + esc(login) + '"' +
+            ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
+            ' runners, running ' + running + '</span>'
+          : '';
         return '<div class="clanker-role-option contrib-clanker-row">' +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
@@ -73730,6 +73862,7 @@ function burnAreaChart() {
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          capControl +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()
@@ -73770,18 +73903,24 @@ function burnAreaChart() {
     // contributorClankerWrite PUTs the whole grant list through the settings
     // endpoint (there is no third endpoint). The list is rebuilt from the
     // server's flattened map, so a save never drops another identity's grant.
-    async function contributorClankerWrite(login, role, granted) {
+    async function contributorClankerWrite(login, role, granted, maxRunners) {
       login = String(login || '').trim().toLowerCase();
       role = String(role || '').trim().toLowerCase();
       if (!login || !role || !_clankerAgent) return;
+      // A cap edit keeps the grant; a toggle keeps whatever cap it had. An
+      // undefined maxRunners means "unchanged", so 0 is a real value here.
+      const nextLimit = maxRunners === undefined ? contributorClankerLimit(login, role) : Math.max(0, Math.floor(Number(maxRunners) || 0));
       const grants = [];
       _clankerGrantsByLogin.forEach((roles, otherLogin) => {
         roles.forEach(r => {
           if (otherLogin === login && r === role) return;
-          grants.push({ login: otherLogin, role: r });
+          const limit = contributorClankerLimit(otherLogin, r);
+          grants.push(limit > 0 ? { login: otherLogin, role: r, max_runners: limit } : { login: otherLogin, role: r });
         });
       });
-      if (granted) grants.push({ login: login, role: role });
+      if (granted) {
+        grants.push(nextLimit > 0 ? { login: login, role: role, max_runners: nextLimit } : { login: login, role: role });
+      }
       grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
       try {
         const res = await fetch('/api/config/governor/hub', {
@@ -73797,6 +73936,9 @@ function burnAreaChart() {
         const roles = _clankerGrantsByLogin.get(login) || new Set();
         if (granted) roles.add(role); else roles.delete(role);
         if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        const limits = _clankerGrantLimits.get(login) || new Map();
+        if (granted && nextLimit > 0) limits.set(role, nextLimit); else limits.delete(role);
+        if (limits.size) _clankerGrantLimits.set(login, limits); else _clankerGrantLimits.delete(login);
         renderContributors(_cachedContributors);
         restoreContributorClankerFocus(login, role);
       } catch (e) {
@@ -73806,6 +73948,12 @@ function burnAreaChart() {
 
     function setContributorClankerGrant(login, role, granted) {
       contributorClankerWrite(login, role, granted === true);
+    }
+
+    // setContributorClankerMaxRunners saves the cap for one granted role. 0 or
+    // an empty input clears it back to "no cap".
+    function setContributorClankerMaxRunners(login, role, raw) {
+      contributorClankerWrite(login, role, true, Math.max(0, Math.floor(Number(raw) || 0)));
     }
 
     function removeContributorClankerGrant(login, role) {
@@ -91733,6 +91881,14 @@ function burnAreaChart() {
       const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
       const clankerAvailable = (hub.clanker_agent_roles_available || []);
+      // Live runners per login and role, so a grant's cap can be read next to
+      // what it is currently admitting.
+      const clankerRunners = (hub.clanker_agent_runners && typeof hub.clanker_agent_runners === 'object') ? hub.clanker_agent_runners : {};
+      const clankerRunning = function(login, role) {
+        const perRole = clankerRunners[String(login || '').toLowerCase()];
+        if (!perRole || typeof perRole !== 'object') return 0;
+        return Math.max(0, Math.floor(Number(perRole[String(role || '').toLowerCase()]) || 0));
+      };
       // Which roles have work a ClankeR can actually be handed (a review or
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
@@ -91861,7 +92017,7 @@ function burnAreaChart() {
 
         <div class="config-field">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
-          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role"></span>
+          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
@@ -91886,11 +92042,16 @@ function burnAreaChart() {
             : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
                 const login = esc(String((g && g.login) || ''));
                 const role = esc(String((g && g.role) || ''));
-                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+                const cap = Math.max(0, Math.floor(Number((g && g.max_runners) || 0)));
+                const running = clankerRunning(login, role);
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role +
+                  ' <span class="clanker-grant-running">running ' + running + '</span>' +
+                  ' <label class="clanker-grant-cap-label">max <input class="clanker-grant-cap" type="number" min="0" step="1" value="' + (cap > 0 ? cap : '') + '" placeholder="no cap" data-ux-tier="advanced" data-change-action="setClankerAgentGrantMaxRunners" data-arg0="' + login + '" data-arg1="' + role + '" data-arg-types="s,s,N" aria-label="Maximum runners for ' + login + ' as ' + role + '"></label>' +
+                  ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
               }).join('') + '</div>'}
           ${clankerRoles.length === 0
             ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
-            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><input class="clanker-grant-cap" type="number" min="0" step="1" id="hub-clanker-grant-max" placeholder="max runners" aria-label="Maximum concurrent runners for this grant; blank means no cap"><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">
@@ -92339,8 +92500,10 @@ function burnAreaChart() {
       var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
       var loginEl = document.getElementById('hub-clanker-grant-login');
       var roleEl = document.getElementById('hub-clanker-grant-role');
+      var maxEl = document.getElementById('hub-clanker-grant-max');
       var login = String((loginEl && loginEl.value) || '').trim().toLowerCase();
       var role = String((roleEl && roleEl.value) || '').trim().toLowerCase();
+      var maxRunners = Math.max(0, Math.floor(Number((maxEl && maxEl.value) || 0) || 0));
       if (!login || !role) return;
       var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       if (roles.indexOf(role) === -1) return;
@@ -92349,7 +92512,7 @@ function burnAreaChart() {
         return String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role;
       });
       if (!exists) {
-        grants.push({ login: login, role: role });
+        grants.push(maxRunners > 0 ? { login: login, role: role, max_runners: maxRunners } : { login: login, role: role });
         grants.sort(function(a, b) {
           if (a.role !== b.role) return a.role < b.role ? -1 : 1;
           return a.login < b.login ? -1 : (a.login > b.login ? 1 : 0);
@@ -92358,6 +92521,25 @@ function burnAreaChart() {
         markDirty('hub', 'clanker_agent_grants', grants);
       }
       if (loginEl) loginEl.value = '';
+      if (maxEl) maxEl.value = '';
+      renderConfigTab('Hub');
+    }
+
+    // setClankerAgentGrantMaxRunners saves one grant's runner cap. 0 or a
+    // blank input removes the cap, which is the documented default.
+    function setClankerAgentGrantMaxRunners(login, role, raw) {
+      var hub = (_configState.data && _configState.data.hub) || {};
+      login = String(login || '').toLowerCase();
+      role = String(role || '').toLowerCase();
+      var maxRunners = Math.max(0, Math.floor(Number(raw) || 0));
+      var grants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants.map(function(g) {
+        if (String((g && g.login) || '').toLowerCase() !== login || String((g && g.role) || '').toLowerCase() !== role) return g;
+        var next = { login: g.login, role: g.role };
+        if (maxRunners > 0) next.max_runners = maxRunners;
+        return next;
+      }) : [];
+      hub.clanker_agent_grants = grants;
+      markDirty('hub', 'clanker_agent_grants', grants);
       renderConfigTab('Hub');
     }
 

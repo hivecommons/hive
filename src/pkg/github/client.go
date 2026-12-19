@@ -58,6 +58,8 @@ type Client struct {
 	blockedOwnerReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
+	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
+	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
 	// issueFolds counts agent findings the issue-request watcher folded into
 	// an open twin since process start (IssueFoldCount, #24287).
 	issueFolds atomic.Int64

@@ -120,6 +120,9 @@ func (s *Server) handleRepoItemAdoptNow(ctx context.Context, w http.ResponseWrit
 		return
 	}
 	store.NoteAdoptionForced(key, user, now)
+	if comment != "" {
+		store.NoteAdoptionForcedInstructions(key, comment)
+	}
 	if err := gh.CreateIssueComment(ctx, repoFull, number, renderRepoItemAdoptNowComment(user, comment)); err != nil {
 		store.ClearAdoptionForced(key)
 		jsonError(w, "posting adoption note: "+err.Error(), http.StatusBadGateway)

@@ -2198,6 +2198,46 @@ func TestForkEscalationNoteRetriedAndHeld(t *testing.T) {
 	}
 }
 
+func TestForkEscalationWaitsForDwellAfterReroute(t *testing.T) {
+	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+	want := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
+	key := stageKey("acme", "widget", 7)
+	run := func(t *testing.T, reroute bool) {
+		p := adoptPolicy()
+		p.AdoptInPlace = true
+		h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+		defer done()
+		h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+		h.adopt.allowMaintainerEdits(7, false)
+
+		h.observe(forkPR(7, "aaa"), "conflicting")
+		if reroute {
+			h.e.stageStoreOrShared().NoteReroute(key, "aaa", "target", "owner", want, h.clock.at)
+		}
+		h.clock.advance(30 * time.Minute)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		h.clock.advance(5 * time.Minute)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		parked := rec.Stage == stagelabels.NeedsDecision && rec.Reason == want
+		if reroute {
+			if rec.Stage == stagelabels.NeedsDecision || rec.AdoptionEscalated("aaa") || len(stalledComments(h.api)) != 0 {
+				t.Fatalf("rerouted PR parked early: %+v", rec)
+			}
+		} else if !parked {
+			t.Fatalf("control not parked early: %+v", rec)
+		}
+		h.clock.advance(24 * time.Hour)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		rec, _ = h.e.stageStoreOrShared().Get(key)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != want {
+			t.Fatalf("end of dwell did not park: %+v", rec)
+		}
+	}
+	t.Run("rerouted", func(t *testing.T) { run(t, true) })
+	t.Run("control, no reroute", func(t *testing.T) { run(t, false) })
+}
+
 // An explicit owner-delegated adoption still goes through the supersede
 // path, which refuses a fork and parks it for a maintainer: the request is
 // one attempt, so it must be recorded, not declined like the timed path.

@@ -211,9 +211,13 @@ func TestCovH_ContributeReissueToken(t *testing.T) {
 		t.Fatalf("reissue no-auth: expected 401, got %d", rec.Code)
 	}
 
-	// A Bearer token still fails validation offline (no GitHub) → 401.
+	// A Bearer token GitHub rejects → 401. The check is pointed at a mock
+	// answering 401: an unreachable GitHub is reported as 503, not as a bad
+	// credential (github_token_validate.go).
+	ghMock, _ := tokenCheckMock(t, http.StatusUnauthorized, nil, "")
+	s.deps.Config.GitHub.OAuthAPIURLOverride = ghMock.URL
 	req = httptest.NewRequest(http.MethodPost, "/api/contribute/reissue-token", nil)
-	req.Header.Set("Authorization", "Bearer ghp_faketoken")
+	req.Header.Set("Authorization", "Bearer ghp_faketoken_covh_reissue")
 	rec = httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

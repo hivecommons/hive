@@ -20,13 +20,16 @@
 #   reviewer-claim.sh list
 #
 # Environment:
+#   HIVE_LANE_CLAIM_STATE     state directory, for a caller that shares this
+#                             ledger but is not the reviewer farm (the scanner
+#                             worker's lane). Takes precedence when set.
 #   HIVE_REVIEWER_FARM_STATE  state directory (default ~/.local/state/hive/reviewer-farm)
 #
 # Output: `claim` prints the claim directory and exits 0 on success, exits 1
 # when another worker already holds it. `held` exits 0 when held, 1 otherwise.
 set -euo pipefail
 
-STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
+STATE="${HIVE_LANE_CLAIM_STATE:-${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}}"
 CLAIMS="$STATE/claims"
 mkdir -p "$CLAIMS"
 

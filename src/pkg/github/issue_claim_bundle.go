@@ -102,9 +102,12 @@ func (c *Client) claimBundleRoot(ctx context.Context, req IssueRequest, bundle C
 		return skip("root refused: " + reason)
 	}
 	if err := c.claimIssueForAgent(ctx, req.Repo, bundle.Root, req.Agent, nowFn); err != nil {
-		var held *claimHeldError
+		var held *IssueClaimRefusalError
 		if errors.As(err, &held) {
-			return skip("root claimed by " + held.holder)
+			if held.Holder != "" {
+				return skip("root claimed by " + held.Holder)
+			}
+			return skip("root claim refused: " + held.Error())
 		}
 		return false, err
 	}

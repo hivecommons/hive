@@ -1091,7 +1091,7 @@ Read the numbers with care: the cohorts are not randomised. The reviewer reaches
 
 | Field | Meaning |
 |---|---|
-| `headroom_pct` | Lowest remaining provider quota with a reading; `null` when no provider has one. A failed probe is no reading. |
+| `headroom_pct` | Lowest remaining quota with a reading among the providers the reviewer lane spends: each enabled review-capable agent's launch backend (the runtime override when set), its `review_models` pool backends, the `review.bot_author_model` backend and `review.perspective_models` backend pins, mapped to providers as `/api/providers/headroom` maps them ([#25260](https://github.com/hivecommons/hive/issues/25260)). Other providers never hold the floor. `null` when none of them has a reading, never `0`. A failed probe is no reading; a stale last-good reading kept through a transient failure (rate limit, timeout, unclassified) still counts, but one whose probe failed for a credential or configuration cause (`no_credentials`, `not_installed`, `api_key_login`, `unrecognized_schema`, `usage_unavailable`) never does. |
 | `headroom_floor_pct` | `10` (`autoscale.MinProviderHeadroomPct`). Below it new reviews are held, logged as `provider headroom 7% < 10%`. |
 | `throttled`, `throttle_reason` | True with `provider-headroom` under the floor, or `provider-budget` while the inference budget latch is set. Reason is empty otherwise. |
 | `total_reviewer_slots` | `review.max_parallel_reviews` (default 5). |

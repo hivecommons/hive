@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // Adopt now (hivecommons/hive#15038): the operator's forced mark on the
@@ -162,5 +163,83 @@ func TestAdoptNowTakesOverOwnerAuthoredPR(t *testing.T) {
 	// after the forced adoption is recorded.
 	if !containsLabel(h.api.removed, "adoption/supersede") {
 		t.Fatalf("request label kept after the forced adoption was consumed: removed=%v", h.api.removed)
+	}
+}
+
+// hivecommons/hive#25391: the operator's Adopt now comment names what the
+// hive's copy must fix. It is recorded on the copy's head as a person's
+// change request — the record a dashboard direction writes — so the copy is
+// held for its author agent instead of merging the original commits
+// unchanged.
+func TestAdoptNowCarriesInstructionsToCopy(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, maintainerPolicyWith(config.AdoptionMaintainerPolicyNever))
+	defer done()
+	requests := review.NewHumanChangeRequests("")
+	h.e.humanChangeRequests = requests
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
+	h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+	key := stageKey("acme", "widget", 7)
+	labels := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+
+	h.api.reset()
+	h.clock.advance(5 * time.Minute)
+	h.observe(adoptPR(7, "aaa", labels...), "check-failing:unit")
+	if len(h.adopt.pulls) != 0 || len(adoptionComments(h.api)) != 0 {
+		t.Fatalf("control: adopted without the forced mark: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
+	}
+
+	store := h.e.stageStoreOrShared()
+	store.NoteAdoptionForced(key, "clubanderson", h.clock.now())
+	store.NoteAdoptionForcedInstructions(key, "fix the widening check")
+	h.api.reset()
+	h.clock.advance(time.Second)
+	h.observe(adoptPR(7, "aaa", append(labels, "adoption/supersede")...), "check-failing:unit")
+	if len(h.adopt.pulls) != 1 {
+		t.Fatalf("Adopt now did not supersede: pulls=%v added=%v", h.adopt.pulls, h.api.added)
+	}
+
+	rec, _ := store.Get(key)
+	req, ok := requests.Newest("acme/widget", rec.AdoptedBy)
+	if !ok || req.Body != "fix the widening check" || req.Actor != "clubanderson" || req.IsApproval() ||
+		req.Source != review.HumanChangeRequestSourceDecision || req.SourceID != 7 || req.HeadSHA == "" {
+		t.Fatalf("instructions not carried to copy #%d: %+v ok=%v", rec.AdoptedBy, req, ok)
+	}
+}
+
+// An Adopt now with no comment records nothing: the copy is not held by an
+// empty change request.
+func TestAdoptNowWithoutInstructionsRecordsNothing(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, maintainerPolicyWith(config.AdoptionMaintainerPolicyNever))
+	defer done()
+	requests := review.NewHumanChangeRequests("")
+	h.e.humanChangeRequests = requests
+	h.adopt.permissions = map[string]string{"mallory": "admin"}
+	h.adopt.allowMaintainerEdits(7, true)
+	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
+	h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+	key := stageKey("acme", "widget", 7)
+	labels := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+
+	h.api.reset()
+	h.clock.advance(5 * time.Minute)
+	h.observe(adoptPR(7, "aaa", labels...), "check-failing:unit")
+	if len(h.adopt.pulls) != 0 || len(adoptionComments(h.api)) != 0 {
+		t.Fatalf("control: adopted without the forced mark: pulls=%d comments=%v", len(h.adopt.pulls), h.api.comments)
+	}
+
+	store := h.e.stageStoreOrShared()
+	store.NoteAdoptionForced(key, "clubanderson", h.clock.now())
+	h.api.reset()
+	h.clock.advance(time.Second)
+	h.observe(adoptPR(7, "aaa", append(labels, "adoption/supersede")...), "check-failing:unit")
+	if len(h.adopt.pulls) != 1 {
+		t.Fatalf("Adopt now did not supersede: pulls=%v added=%v", h.adopt.pulls, h.api.added)
+	}
+
+	rec, _ := store.Get(key)
+	if _, ok := requests.Newest("acme/widget", rec.AdoptedBy); ok {
+		t.Fatalf("a change request was recorded on copy #%d without an Adopt now comment", rec.AdoptedBy)
 	}
 }
