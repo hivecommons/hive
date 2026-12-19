@@ -12,6 +12,14 @@ import (
 // the dashboard never presents an ingest time as a recording time.
 const DateSourceIngest = "ingest"
 
+// hasOwnRecordedAt reports whether it.RecordedAt is the source's own recording
+// time. Durable renderers (a dibs idea, a spek seed file) state a "Recorded"
+// time only when this holds, so an ingest stamp never reads as the moment the
+// item was recorded.
+func hasOwnRecordedAt(it Item) bool {
+	return !it.RecordedAt.IsZero() && it.DateSource != DateSourceIngest
+}
+
 // firstSeenDates is the last link of the date resolution chain: it dates
 // every item that reached a list without a timestamp of its own with the
 // first time this hive listed it, and guarantees the invariant the dashboard

@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,5 +249,29 @@ func TestPlaudSourceDatesUndatedByFirstSeen(t *testing.T) {
 	}
 	if !third[0].RecordedAt.Equal(first[0].RecordedAt) {
 		t.Fatalf("the ingest date was lost while the recording was absent: %v then %v", first[0].RecordedAt, third[0].RecordedAt)
+	}
+}
+
+// TestDurableRenderersOmitIngestRecordedAt pins that a dibs idea and a spek
+// seed file state a "Recorded" time only for the source's own date: an
+// ingest stamp from the date resolver is not a recording time.
+func TestDurableRenderersOmitIngestRecordedAt(t *testing.T) {
+	at := time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
+	own := Item{Source: "plaud", ID: "rec-1", RecordedAt: at}
+	ingest := own
+	ingest.DateSource = DateSourceIngest
+	c := Content{Summary: "sum", Provenance: "plaud://recordings/rec-1"}
+
+	if out := DibsBody(own, c); !strings.Contains(out, "_Recorded: 2026-11-15T09:00:00Z_") {
+		t.Errorf("dibs body drops the source's own date:\n%s", out)
+	}
+	if out := DibsBody(ingest, c); strings.Contains(out, "Recorded:") {
+		t.Errorf("dibs body presents an ingest stamp as the recording time:\n%s", out)
+	}
+	if out := string(RenderSessionFile(own, c, SessionFileOptions{})); !strings.Contains(out, "- Recorded: ") {
+		t.Errorf("session file drops the source's own date:\n%s", out)
+	}
+	if out := string(RenderSessionFile(ingest, c, SessionFileOptions{})); strings.Contains(out, "- Recorded: ") {
+		t.Errorf("session file presents an ingest stamp as the recording time:\n%s", out)
 	}
 }
