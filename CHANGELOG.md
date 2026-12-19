@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.331.0)
+
+### Added
+
+- Reviewer Clankers can read a pull request from the hive instead of from GitHub: `GET /api/contribute/pr-read` returns the PR's head SHA, title, author, base, changed files with their patch hunks and the head's check summary, served through the hive's own App credential behind the same reviewer gate and repository grant as the review queue, cached per PR for 60 seconds and dropped by a webhook delivery for that PR. `bin/hive-pr-read.sh` is the off-pod caller and the reviewer policy now makes it the default read, so a review turn no longer spends dozens of `gh pr view`, `gh pr diff` and `gh pr checks` calls on the shared GitHub budget.
+- A GitHub rate-limit window no longer takes the whole fleet down: token validation now caches failures as well as successes, keyed by token hash. A rate-limited check (403 with `x-ratelimit-remaining: 0`) is remembered for 60 seconds and refused with HTTP 429 and `Retry-After` naming the rate limit, instead of being flattened into "invalid identity" so a worker discards a good credential; a genuine 401 is cached for 5 minutes, and a successful validation for 15 minutes instead of 5.
+
+### Fixed
+
+- `GET /api/review/capacity` and the review queue's capacity block now take their provider-headroom guard from the providers the reviewer lane's own backends spend (each review-capable agent's launch backend, its `review_models` pool backends, the `review.bot_author_model` backend and `review.perspective_models` pins, resolved the same way as `/api/providers/headroom`), instead of the lowest reading across every provider. A near-empty Copilot premium-request quota (provider `github`) when no reviewer runs on copilot, or a provider whose probe failed for lack of credentials, no longer throttles reviews while the reviewers' own provider is healthy, and the lane reads headroom as unknown rather than 0 when no reviewer provider can be measured (hivecommons/hive#25260).
+
 ## 2026-12-19 (v6.330.0)
 
 ### Added
