@@ -1396,9 +1396,14 @@ func runEvalCycle(
 	// the governor kick owns the agent and the fix kick times out every
 	// cycle (hivecommons/hive#13100).
 	for _, agent := range pendingKickAgentsFromMessages(messages) {
-		if governorKickFairness.GovernorFirst(agent) {
-			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle",
-				"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit)
+		if !governorKickFairness.GovernorFirst(agent) {
+			continue
+		}
+		attrs := []any{"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit}
+		if governorKickFairness.WarnOnce(agent) {
+			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle", attrs...)
+		} else {
+			logger.Debug("governor kick still goes first: waiting for the agent's lane", attrs...)
 		}
 	}
 	messages = orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst)
