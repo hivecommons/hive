@@ -326,6 +326,32 @@ func resolveCachedClaim(entry issueClaimCacheEntry, issue *Issue, ttl time.Durat
 	return issueclaim.Claim{}, false, nil
 }
 
+// HasLiveIssueClaim reports whether the hub's issue-claim ledger — the one
+// GET /api/claims lists — holds a live claim on repo#number at now.
+//
+// installed is false when the client has no claim ledger, and the live result
+// is then meaningless: a caller must not read it as "no claim" but as "this
+// hive cannot tell". A hive with claims turned off runs exactly as it did
+// before the ledger.
+func (c *Client) HasLiveIssueClaim(repo string, number int, now time.Time) (live, installed bool) {
+	if c == nil || c.issueClaimLedger == nil {
+		return false, false
+	}
+	if number <= 0 {
+		return false, true
+	}
+	owner, name := c.splitRepo(repo)
+	// The ledger is keyed by the spelling its writer used — the bare repo name
+	// or the owner-qualified one — so try both, as ledgerClaim does.
+	if _, held := c.ledgerClaimFor(owner, name, number, now); held {
+		return true, true
+	}
+	if claim, ok := c.issueClaimLedger(name, number); ok && claim.Live(now) {
+		return true, true
+	}
+	return false, true
+}
+
 // LiveClaim returns the claim carried on the issue if it is still live at
 // now. It is the one reader every consumer of the ClaimedBy/ClaimExpiresAt
 // pair should use, so "live" has a single definition.
