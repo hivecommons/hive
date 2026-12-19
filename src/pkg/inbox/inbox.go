@@ -56,8 +56,13 @@ type Item struct {
 	// transcript yet (for Plaud: the recording was never transcribed).
 	Pending    bool      `json:"pending,omitempty"`
 	RecordedAt time.Time `json:"recorded_at,omitempty"`
-	DurationMS int64     `json:"duration_ms,omitempty"`
-	Tags       []string  `json:"tags,omitempty"`
+	// DateSource is set to DateSourceIngest when RecordedAt is not the
+	// source's own date but the time this hive ingested the item (see
+	// dates.go). Empty means RecordedAt is the item's own recording date.
+	// Every listed item has a date, so a viewer never sees an undated row.
+	DateSource string   `json:"date_source,omitempty"`
+	DurationMS int64    `json:"duration_ms,omitempty"`
+	Tags       []string `json:"tags,omitempty"`
 	// FactSlug / FactPath / Layer locate the Knowledge fact backing the item.
 	FactSlug string `json:"fact_slug"`
 	FactPath string `json:"fact_path,omitempty"`
