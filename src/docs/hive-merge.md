@@ -2627,7 +2627,9 @@ at info) and settles the claim. An issue labelled `hive/partially-addressed`
 is likewise left open (`partially_addressed_no_closing_keyword`) unless the
 merged PR names it with `Fixes`/`Closes`/`Resolves`. The same weaker-signal
 rule applies when the merged PR closes a different issue: a PR whose text
-says `Closes #N` for another issue does not close an issue it is linked to
+claims to close another issue with a closing keyword (`Closes #N`, prose
+such as `Fixes the crash in #N`, or a cross-repo `Closes owner/repo#N`) and
+names no closing keyword for this one does not close an issue it is linked to
 only by its branch name, a claim-ledger row or a covered-by-PR comment; the
 sweep records `closes_other_issue` (logged at info) and settles the claim
 (#25114 was closed this way by a PR that only closed #25115,
