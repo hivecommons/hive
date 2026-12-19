@@ -113,8 +113,8 @@ test('hidden-from-you list: one Change privacy button per entry, wired to the ex
     { kind: 'folder', folder_id: 'fld-1', name: 'Specs' },
   ]);
   assert.equal((out.match(/Change privacy/g) || []).length, 2, out);
-  assert.match(out, /data-action="inboxItemPrivacyOpen" data-arg0="plaud" data-arg1="rec-1"/);
-  assert.match(out, /data-action="inboxFolderPrivacyOpen" data-arg0="fld-1" data-arg1="Specs"/);
+  assert.match(out, /data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="plaud" data-arg1="rec-1"/);
+  assert.match(out, /data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="fld-1" data-arg1="Specs"/);
 });
 
 test('hidden-from-you list: names are escaped', () => {

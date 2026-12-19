@@ -171,8 +171,8 @@
       return '<ul class="inbox-hidden-list">' + entries.map(e => {
         const label = escapeHtml(e.name || (e.kind === 'folder' ? e.folder_id : e.item_id) || 'unnamed');
         const btn = e.kind === 'folder'
-          ? '<button type="button" class="hv-btn btn-sm" data-action="inboxFolderPrivacyOpen" data-arg0="' + escapeHtml(e.folder_id) + '" data-arg1="' + escapeHtml(e.name || '') + '" data-arg-types="s,s">Change privacy</button>'
-          : '<button type="button" class="hv-btn btn-sm" data-action="inboxItemPrivacyOpen" data-arg0="' + escapeHtml(e.source) + '" data-arg1="' + escapeHtml(e.item_id) + '" data-arg-types="s,s">Change privacy</button>';
+          ? '<button type="button" class="hv-btn btn-sm" data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.folder_id) + '" data-arg1="' + escapeHtml(e.name || '') + '" data-arg-types="s,s">Change privacy</button>'
+          : '<button type="button" class="hv-btn btn-sm" data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.source) + '" data-arg1="' + escapeHtml(e.item_id) + '" data-arg-types="s,s">Change privacy</button>';
         return '<li class="inbox-hidden-entry">' + (e.kind === 'folder' ? '📁 ' : '') + label + ' ' + btn + '</li>';
       }).join('') + '</ul>';
     }
