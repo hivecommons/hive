@@ -69,6 +69,8 @@ type MyHiveEntry struct {
 	CanStartScheduledUpgrade bool   `json:"canStartScheduledUpgrade,omitempty"`
 	CanRescheduleUpgrade     bool   `json:"canRescheduleUpgrade,omitempty"`
 	UpgradeRescheduledAt     string `json:"upgradeRescheduledAt,omitempty"`
+	UpgradePausedUntil       string `json:"upgradePausedUntil,omitempty"`
+	UpgradePausedBy          string `json:"upgradePausedBy,omitempty"`
 	// UpgradeState is the derived upgrade state machine for this hive
 	// (scheduled / draining / pulling / rolling / verifying / done / missed)
 	// with the drain countdown and the agents holding it; UpgradeHistory is
@@ -1121,6 +1123,10 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			result[i].CanStartScheduledUpgrade = decision.FireDate != "" && result[i].UpgradeState.State == spoke.UpgradeStateDelayed
 			if moved != nil {
 				result[i].UpgradeRescheduledAt = moved.At.UTC().Format(time.RFC3339)
+			}
+			if p := sh.AutoUpgradePause; p.active(journeyNow) {
+				result[i].UpgradePausedUntil = p.Until.UTC().Format(time.RFC3339)
+				result[i].UpgradePausedBy = p.By
 			}
 		}
 		if _, ok := s.upgradeInterrupts.pending(result[i].ID, journeyNow); ok && result[i].Upgrading {
