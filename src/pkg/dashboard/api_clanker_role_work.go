@@ -659,36 +659,52 @@ func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
 	if s == nil {
 		return "", false
 	}
-	lane := resolveClankerLane(s.laneConfig(), role)
-	if lane.Kind == clankerLaneReviewQueue {
-		snapshot, err := s.reviewQueueSnapshot(time.Now())
-		if err != nil {
-			return "", false
-		}
-		want := normalizeClankerLaneRepo(repo)
-		for _, entry := range snapshot.Queue {
-			have := normalizeClankerLaneRepo(entry.Repo)
-			if entry.Number == number && (have == want || strings.HasSuffix(have, "/"+want)) {
-				return entry.Repo, true
-			}
-		}
+	switch resolveClankerLane(s.laneConfig(), role).Kind {
+	case clankerLaneReviewQueue:
+		return s.claimInReviewQueueLane(repo, number)
+	case clankerLaneCIQueue:
+		return s.claimInCIQueueLane(repo, number)
+	}
+	return s.claimInIssueLane(role, repo, number)
+}
+
+// laneRepoMatches reports whether a lane item's repo spelling names the
+// wanted repository, short or qualified.
+func laneRepoMatches(have, want string) bool {
+	have = normalizeClankerLaneRepo(have)
+	return have == want || strings.HasSuffix(have, "/"+want)
+}
+
+func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) {
+	snapshot, err := s.reviewQueueSnapshot(time.Now())
+	if err != nil {
 		return "", false
 	}
-	if lane.Kind == clankerLaneCIQueue {
-		// Re-read the lane at CLAIM time from the snapshot the last
-		// enumeration stored (not a live forge read). A PR whose newer
-		// enumeration shows it green is no longer a candidate, so the claim
-		// is refused rather than handed out; inside one enumeration cycle
-		// the PR is still claimable, which the role doc states.
-		want := normalizeClankerLaneRepo(repo)
-		for _, c := range s.clankerCIQueueCandidates() {
-			have := normalizeClankerLaneRepo(c.repo)
-			if c.pr.Number == number && (have == want || strings.HasSuffix(have, "/"+want)) {
-				return c.repo, true
-			}
+	want := normalizeClankerLaneRepo(repo)
+	for _, entry := range snapshot.Queue {
+		if entry.Number == number && laneRepoMatches(entry.Repo, want) {
+			return entry.Repo, true
 		}
-		return "", false
 	}
+	return "", false
+}
+
+// claimInCIQueueLane re-reads the lane at CLAIM time from the snapshot the
+// last enumeration stored (not a live forge read). A PR whose newer
+// enumeration shows it green is no longer a candidate, so the claim is
+// refused rather than handed out; inside one enumeration cycle the PR is
+// still claimable, which the role doc states.
+func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
+	want := normalizeClankerLaneRepo(repo)
+	for _, c := range s.clankerCIQueueCandidates() {
+		if c.pr.Number == number && laneRepoMatches(c.repo, want) {
+			return c.repo, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
