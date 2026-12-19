@@ -35829,7 +35829,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let msg = label + ': ' + (id === 'decide:delegate' || id === 'decide:delegate-all' ? stageTrackerDelegateTally(results) : ok + '/' + n + ' done');
       if (id === 'accept-triage' && n > 1) msg = 'Accepted ' + ok + (fails.length ? ' of ' + n : '') + ' issue' + (ok === 1 && !fails.length ? '' : 's');
       const debounced = results.some(r => r.ok && r.data && (r.data.status === 'debounced' || r.data.status === 'in-progress'));
-      if (debounced) msg += ' (a rescan was already running — the next one is queued by the hive)';
+      if (debounced) msg += ' (a rescan is running or recently finished; results appear on refresh)';
       if (fails.length) {
         msg += '. Failed: ' + fails.slice(0, STAGE_TRACKER_MENU_FAIL_LINES).map(r => stageTrackerRefOf(r.item) + ' — ' + r.error).join('; ');
         if (fails.length > STAGE_TRACKER_MENU_FAIL_LINES) msg += '; +' + (fails.length - STAGE_TRACKER_MENU_FAIL_LINES) + ' more';
@@ -35972,6 +35972,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             data = await r.json().catch(() => ({}));
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
+          // The hive-wide rescan answers 202 and runs in the background: wait
+          // for it to settle so a scan that fails after the 202 is a failure here too.
+          if (id === 'retry' && typeof reposRescanSettle === 'function') data = await reposRescanSettle(data, {});
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
           if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');
@@ -52492,6 +52495,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // budget, and a debounced reply means "already this fresh" — it is
     // reported as such, never as a failure. The scan is read-only: it
     // re-enumerates issues and PRs and does NOT kick any agent.
+    // The rescan runs in the background (POST answers 202), so completion is
+    // read from GET. Polls until the scan leaves 'in-progress', bounded so a
+    // stuck server flag cannot become an endless request loop, and throws for
+    // anything but a finished scan: a failure, or an 'idle' answer (the hive
+    // restarted mid-scan and forgot it) that must not read as 'scanned 0'.
+    const REPOS_RESCAN_POLL_MS = 1000;
+    const REPOS_RESCAN_POLL_MAX = 120;
+    async function reposRescanSettle(first, headers) {
+      let d = first || {};
+      for (let i = 0; d.status === 'in-progress'; i++) {
+        if (i >= REPOS_RESCAN_POLL_MAX) throw new Error('the scan is still running - check back shortly');
+        await new Promise(resolve => setTimeout(resolve, REPOS_RESCAN_POLL_MS));
+        const status = await fetch('/api/repos/rescan', { headers: headers || {} });
+        if (!status.ok) throw new Error('HTTP ' + status.status);
+        d = await status.json();
+      }
+      if (d.status === 'failed') throw new Error(d.error || 'Scan failed');
+      if (d.status === 'idle') throw new Error('the scan was interrupted - run it again');
+      return d;
+    }
+
     async function reposForceRescan() {
       const btn = document.getElementById('repos-rescan-btn');
       if (btn && btn.disabled) return;
@@ -52505,13 +52529,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           showToast('Project rescan failed: ' + (d.error || ('HTTP ' + r.status)), 'error');
           return;
         }
+        d = await reposRescanSettle(d, _inceptionAuthHeaders());
         // The server republishes the status snapshot as part of the scan, so
         // re-fetch it here rather than waiting for the next poll to repaint.
         await refreshStatus();
         if (d.status === 'debounced') {
           showToast('Projects are already up to date - next scan in ' + (d.retry_after_s || 0) + 's', 'info');
-        } else if (d.status === 'in-progress') {
-          showToast('A project scan is already running', 'info');
         } else {
           const n = d.repos || 0;
           showToast('Scanned ' + n + ' project' + (n === 1 ? '' : 's') + ' - ' + (d.issues || 0) + ' issues, ' + (d.prs || 0) + ' PRs', 'success');

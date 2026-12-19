@@ -37,38 +37,51 @@ func (s evalCycleSource) String() string {
 
 // cachedSnapshotFor returns the snapshot a cycle of the given source plans
 // from (a copy, so webhook patches landing meanwhile are not lost), or nil
-// when the cycle must enumerate: an enumerate source, or no snapshot yet.
+// when the cycle must enumerate: an enumerate source, no snapshot, or a wholly stale snapshot.
 func cachedSnapshotFor(source evalCycleSource, last *atomic.Pointer[github.ActionableResult]) *github.ActionableResult {
 	if source != evalSourceCached || last == nil {
 		return nil
 	}
-	return last.Load().Clone()
+	snapshot := last.Load()
+	if snapshot.AllStale() {
+		return nil
+	}
+	return snapshot.Clone()
 }
 
 // keepLastGoodAfterFailedEnumerate is the reconcile pass's failure rule:
 // the snapshot the governor already holds (including any webhook patches)
 // stays published, marked stale for every repo, until a later pass
 // succeeds. Returns the kept snapshot, nil when there was none.
-func keepLastGoodAfterFailedEnumerate(last *atomic.Pointer[github.ActionableResult], logger *slog.Logger) *github.ActionableResult {
+//
+// attemptStarted is when the failed enumeration began. A snapshot generated
+// after it was published by a concurrent pass that succeeded while this one
+// was failing; that newer copy is returned untouched rather than being
+// overwritten with a stale-marked older view.
+func keepLastGoodAfterFailedEnumerate(last *atomic.Pointer[github.ActionableResult], logger *slog.Logger, attemptStarted time.Time) *github.ActionableResult {
 	if last == nil {
 		return nil
 	}
-	prev := last.Load()
-	if prev == nil {
-		return nil
+	for {
+		prev := last.Load()
+		if prev == nil || prev.GeneratedAt.After(attemptStarted) {
+			return prev
+		}
+		if prev.AllStale() {
+			return prev
+		}
+		next := prev.Clone()
+		next.MarkAllStale()
+		if !last.CompareAndSwap(prev, next) {
+			continue
+		}
+		if logger != nil {
+			logger.Warn("GitHub enumeration failed; keeping last-good snapshot (marked stale) until the next reconcile pass",
+				"snapshot_age", time.Since(next.GeneratedAt).Round(time.Second).String(),
+				"issues", next.Issues.Count, "prs", next.PRs.Count, "repos", len(next.StaleRepos))
+		}
+		return next
 	}
-	if prev.Stale() && len(prev.StaleRepos) == len(prev.TotalByRepo) {
-		return prev
-	}
-	next := prev.Clone()
-	next.MarkAllStale()
-	last.Store(next)
-	if logger != nil {
-		logger.Warn("GitHub enumeration failed; keeping last-good snapshot (marked stale) until the next reconcile pass",
-			"snapshot_age", time.Since(next.GeneratedAt).Round(time.Second).String(),
-			"issues", next.Issues.Count, "prs", next.PRs.Count, "repos", len(next.StaleRepos))
-	}
-	return next
 }
 
 // cachedSnapshotSkippedStep is reported alongside the API-budget step names

@@ -360,8 +360,10 @@ type Server struct {
 	// Operator-initiated repository rescan (POST /api/repos/rescan). The
 	// mutex guards all three: repoRescanInFlight collapses concurrent
 	// presses onto one GitHub sweep, repoRescanAt is the debounce clock, and
-	// repoRescanLast is the counts a debounced/in-flight caller is answered
-	// with so the UI never has to render an empty result.
+	// repoRescanLast is the latest attempt: the GET endpoint's answer (status
+	// rescanned, or failed with an Error and zero counts), and the counts a
+	// debounced/in-flight caller is answered with so the UI never has to
+	// render an empty result.
 	repoRescanMu       sync.Mutex
 	repoRescanInFlight bool
 	repoRescanAt       time.Time
