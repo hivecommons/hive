@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.327.2)
+
+### Changed
+
+- Clanker lane claims now expire on a configurable, much shorter clock (`hub.clanker_lane_claim_ttl_s`, default 60s, floor 15s) instead of a hardcoded 30 minutes, and the lane answer reports `claim_ttl_s` so a worker renews at a third of the live value. The lane claim is the only thing hiding an item from every other worker, so a Clanker that died without releasing used to strand its items for half an hour.
+
 ## 2026-12-19 (v6.327.1)
 
 ### Fixed
