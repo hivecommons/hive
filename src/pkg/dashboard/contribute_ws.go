@@ -3481,7 +3481,16 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.clankerAgentAdmitted = false
 			c.clankerAgentByOwner = false
 		}
+		login := ""
+		if c.profile != nil {
+			login = c.profile.GitHubUsername
+		}
 		c.mu.Unlock()
+		// Clearing Acting as → reviewer cancels a review it already
+		// offered: the result path re-checks the grants, not the assignment.
+		if effectiveRole != clankerReviewRole {
+			h.abandonClankerReviewsForLogin(login, "owner changed the acting role away from reviewer")
+		}
 		label := effectiveRole
 		if label == "" {
 			label = "general work"
@@ -3840,6 +3849,13 @@ func (s *wsSession) releaseOnDisconnect() {
 		h.mu.Lock()
 		delete(h.connections, s.connID)
 		h.mu.Unlock()
+		// A ClankeR review holds no issue lease, so the release below never
+		// reaches it; release its offer if this relay session does not come
+		// back (hivecommons/hive#25133).
+		s.contributor.mu.Lock()
+		reviewIdentity := identityOf(s.contributor)
+		s.contributor.mu.Unlock()
+		h.releaseClankerReviewsAfterDisconnect(reviewIdentity)
 
 		// #5322: a socket that dies WITHOUT a close frame (an L7 proxy cutting
 		// the tunnel — the 1006 flap #5090/#5310 measured) leaves this read
@@ -5171,6 +5187,17 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"role", s.contributor.role,
 	)
 	var task *WSMessage
+	// A relay never asks for ordinary work while it runs a review (it skips
+	// requestWork with a task in hand), so a full `ready` from the session an
+	// offer was made to means that relay no longer has the review: it
+	// restarted or lost it. Release the offer now rather than fencing the PR
+	// and this login until the offer TTL (hivecommons/hive#25133).
+	if !msg.FixOnly {
+		s.contributor.mu.Lock()
+		readyIdentity := identityOf(s.contributor)
+		s.contributor.mu.Unlock()
+		h.abandonClankerReviewsOnReady(readyIdentity, time.Now())
+	}
 	// A review in flight is work: its no_matching_work answer must not start
 	// an idle run that RoleCoverage would read as an empty queue.
 	reviewing := h.clankerReviewInFlight(s.contributor, time.Now())

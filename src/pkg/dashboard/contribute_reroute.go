@@ -79,7 +79,14 @@ func (h *ContributeWSHub) RerouteCandidates(now time.Time, exclude string) []Rer
 		}
 		busy += len(c.fixTasks)
 		capable := relaySupportsFixPR(c)
+		reviewer := c.clankerAgent && normalizeAgentRole(c.role) == clankerReviewRole
 		c.mu.Unlock()
+		// dispatchFixesHeld never hands a fix to an owner-assigned reviewer or
+		// a relay running a review (hivecommons/hive#25133), so a reroute or
+		// nudge naming one would report "queued" for work that never leaves.
+		if capable && (reviewer || h.clankerReviewInFlight(c, now)) {
+			capable = false
+		}
 		if login == "" || strings.EqualFold(login, exclude) || pong.IsZero() || now.Sub(pong) > window {
 			continue
 		}

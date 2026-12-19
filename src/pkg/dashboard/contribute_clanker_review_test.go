@@ -392,3 +392,101 @@ func TestClankerReviewUnknownOfferDoesNotConsumeLiveOffer(t *testing.T) {
 		t.Fatal("unknown result released a live claim")
 	}
 }
+
+// Clearing Acting as → reviewer cancels the review already offered, so its
+// result cannot post after the assignment is gone.
+func TestClearingReviewerAssignmentReleasesLiveOffer(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	c := session.contributor
+	c.clankerAgentByOwner = true
+	h.connections["alice"] = c
+	h.SetAssignedAgentRole("c-alice", "none", nil)
+	if _, ok := h.clankerReviewOffers[msg.TaskID]; ok {
+		t.Fatal("offer survived clearing the reviewer assignment")
+	}
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
+		t.Fatal("claim survived clearing the reviewer assignment")
+	}
+	h.clankerReviewSubmit = func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		t.Error("result posted after the reviewer assignment was cleared")
+		return ghpkg.ExternalVerdictResult{}, nil
+	}
+	session.handleClankerReviewResult(msg)
+}
+
+// A relay running a review never asks for ordinary work, so a full ready
+// from the session the offer was made to releases it (relay restart).
+func TestClankerReviewReadyFromSameSessionReleasesOffer(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	identity := identityOf(session.contributor)
+	if n := h.abandonClankerReviewsOnReady(identity, time.Now()); n != 0 {
+		t.Fatal("a ready crossing a fresh offer released it")
+	}
+	if n := h.abandonClankerReviewsOnReady("c-alice#other", time.Now().Add(time.Hour)); n != 0 {
+		t.Fatal("another relay session released this session's offer")
+	}
+	if n := h.abandonClankerReviewsOnReady(identity, time.Now().Add(clankerReviewReadyGrace+time.Second)); n != 1 {
+		t.Fatal("ready from the restarted session did not release its offer")
+	}
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
+		t.Fatal("claim retained")
+	}
+	// Released without a cooldown: the same head is offered again.
+	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != clankerReviewAssignType {
+		t.Fatalf("released head not re-offered: %+v", next)
+	}
+}
+
+// A relay that drops and does not come back releases its review after the
+// disconnect grace, not after the 30-minute offer TTL.
+func TestClankerReviewReleasedWhenRelayDoesNotReconnect(t *testing.T) {
+	old := clankerReviewDisconnectGrace
+	clankerReviewDisconnectGrace = 10 * time.Millisecond
+	t.Cleanup(func() { clankerReviewDisconnectGrace = old })
+	h, session, msg := reviewResultFixture(t)
+	identity := identityOf(session.contributor)
+	h.mu.Lock()
+	h.connections["alice"] = session.contributor
+	h.mu.Unlock()
+	h.releaseClankerReviewsAfterDisconnect(identity)
+	time.Sleep(50 * time.Millisecond)
+	if !h.clankerReviewInFlight(session.contributor, time.Now()) {
+		t.Fatal("offer released while its relay session is still connected")
+	}
+	h.mu.Lock()
+	delete(h.connections, "alice")
+	h.mu.Unlock()
+	h.releaseClankerReviewsAfterDisconnect(identity)
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		_, held := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number)
+		return !held && !h.clankerReviewInFlight(session.contributor, time.Now())
+	}, "offer not released after the relay stayed away")
+}
+
+// Fix dispatch skips reviewer relays, so reroute and nudge must not offer
+// one as a target either.
+func TestRerouteCandidatesSkipReviewerRelays(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	c.role, c.clankerAgent = "reviewer", true
+	for _, cand := range hub.RerouteCandidates(time.Now(), "") {
+		if cand.Login == "alice" {
+			t.Fatalf("reviewer relay listed as a reroute target: %+v", cand)
+		}
+	}
+	c.role, c.clankerAgent = "", false
+	holdReviewOffer(hub, "alice")
+	for _, cand := range hub.RerouteCandidates(time.Now(), "") {
+		if cand.Login == "alice" {
+			t.Fatalf("relay running a review listed as a reroute target: %+v", cand)
+		}
+	}
+	hub.releaseClankerReviewOffer("crv-held", "alice", 0)
+	found := false
+	for _, cand := range hub.RerouteCandidates(time.Now(), "") {
+		found = found || cand.Login == "alice"
+	}
+	if !found {
+		t.Fatal("ordinary fix-capable relay missing from reroute candidates")
+	}
+}

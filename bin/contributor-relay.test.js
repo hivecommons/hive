@@ -24830,6 +24830,36 @@ test('clanker review: clanker_review_assign is declined while a real task is act
   } finally { teardown(relay); }
 });
 
+test('clanker review: a disabled or non-active hub gets no review', () => {
+  const relay = loadRelay({ env: MULTI_HUB_ENV });
+  const log = console.log; console.log = () => {};
+  try {
+    const { hubs, sentA, sentB } = attachHubSinks(relay);
+    // hubs[0] is the active polling slot; hubs[1] is subscribed but idle.
+    reviewAssign(relay, hubs[1]);
+    assert.equal(sentB.find(m => m.type === 'task_declined').reason, 'review_hub_not_active');
+    hubs[0].disabled = true;
+    reviewAssign(relay, hubs[0]);
+    assert.equal(sentA.filter(m => m.type === 'task_declined').pop().reason, 'review_hub_disabled');
+    assert.equal(relay.getCurrentTask(), null);
+    assert.ok(!sentA.some(m => m.type === 'task_accepted') && !sentB.some(m => m.type === 'task_accepted'));
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('clanker review: shutting down mid-review hands the offer back to the hub', () => {
+  const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
+  try {
+    reviewAssign(relay, relay.getHubs()[0]);
+    assert.equal(relay.getCurrentTask().kind, 'clanker-review');
+    relay.cleanup();
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'no task_declined on shutdown');
+    assert.equal(declined.task_id, 'crv-0123456789abcdef');
+    assert.equal(declined.reason, 'review_relay_shutting_down');
+    assert.equal(relay.getCurrentTask(), null);
+  } finally { teardown(relay); }
+});
+
 test('clanker review: the review agent environment excludes GitHub and relay credentials', () => {
   const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40),
     execFileResult: { defer: true } });
