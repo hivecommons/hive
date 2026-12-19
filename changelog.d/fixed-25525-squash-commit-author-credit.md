@@ -1,0 +1,1 @@
+- Squash merges made by the hive now credit everyone who wrote a commit on the branch with a `Co-authored-by` line, so a contributor whose commits were adopted into someone else's PR keeps credit for the landed change ([#25525](https://github.com/hivecommons/hive/issues/25525)).

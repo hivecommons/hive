@@ -196,7 +196,7 @@ func (m *MergeCreditor) Prepare(ctx context.Context, owner, repo string, pr *gh.
 		}
 		credit.Added = uncreditedAuthors(commits, authors)
 		if len(credit.Added) > 0 {
-			credit.CommitMessage = squashCreditMessage(commits, credit.Added)
+			credit.CommitMessage = withCommitAuthors(commits, pr.GetUser().GetLogin(), squashCreditMessage(commits, credit.Added))
 		}
 	}
 	return credit

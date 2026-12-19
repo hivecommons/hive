@@ -53,6 +53,13 @@ var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by:\s*(\S.*?)\s*$`)
 // repo requires DCO (requiresDCO, for base and head); elsewhere the message
 // goes out as built, as it did before #18203.
 func (m *MergeCreditor) SquashSignoff(ctx context.Context, owner, repo string, number int, base, head, method, message string) (string, error) {
+	return m.SquashSignoffFor(ctx, owner, repo, number, "", base, head, method, message)
+}
+
+// SquashSignoffFor is SquashSignoff for a PR whose author is known. When it
+// reads the branch commits it also credits their other human authors
+// (withCommitAuthors); with prAuthor "" it credits nobody.
+func (m *MergeCreditor) SquashSignoffFor(ctx context.Context, owner, repo string, number int, prAuthor, base, head, method, message string) (string, error) {
 	if m == nil || m.gh == nil || number <= 0 {
 		return message, nil
 	}
@@ -70,6 +77,9 @@ func (m *MergeCreditor) SquashSignoff(ctx context.Context, owner, repo string, n
 		return message, nil
 	}
 	out, err := squashSignoffMessage(commits, message)
+	if err == nil {
+		return withCommitAuthors(commits, prAuthor, out), nil
+	}
 	if !errors.Is(err, ErrSquashUnsigned) {
 		return out, err
 	}
