@@ -631,13 +631,23 @@ func (c *Engine) stageReconciler(store *stagelabels.Store) (stageengine.Reconcil
 // the superseding PR — not on the next sweep, when the Activity Monitor
 // would have shown "Needs human decision" on it in the meantime
 // (hivecommons/hive#14975 → #14980, #14947 → #14977). A hold label or
-// sentinel alert keeps the park (YieldsToAdoptionFor).
+// sentinel alert keeps the park (YieldsToAdoptionFor), and so does a
+// supersede that opened nothing: it records an attempt, not a copy.
 func (c *Engine) restageAfterAdoption(ctx context.Context, reconciler stageengine.Reconciler, store *stagelabels.Store, p prStagePending) error {
 	rec, ok := store.Get(p.key)
 	if !ok || reconciler == nil || p.facts.PR == nil || p.facts.PR.Pass == nil || !rec.AdoptionLive(p.obs.HeadSHA) || p.adoptionYielded {
 		return nil
 	}
 	if p.want.Stage == stagelabels.AdoptedByHive || !p.want.Stage.YieldsToAdoptionFor(p.facts.PR.Pass.Route) {
+		return nil
+	}
+	if !rec.AdoptedInPlace() && rec.AdoptedBy == 0 {
+		// A supersede that opened nothing is an attempt, not an adoption:
+		// the record keeps the mark so the head is tried once, but there is
+		// no copy to own the work, so re-deriving here would claim 074 on a
+		// head the hive could not move. The stall path's 085 park (its
+		// supersede-failed:<reason>) stands instead, as it does for a
+		// base-repository re-home that failed the same way.
 		return nil
 	}
 	facts := p.facts
@@ -1413,10 +1423,13 @@ const (
 	stageReasonDecisionAnswered     = stageengine.StageReasonDecisionAnswered
 )
 
-func classifyCIReason(reason string) ciReasonKind      { return stageengine.ClassifyCIReason(reason) }
-func normalizeStageDetail(d stageDetail) stageDetail   { return stageengine.NormalizeStageDetail(d) }
-func verdictBlocks(d stageDetail) bool                 { return stageengine.VerdictBlocks(d) }
-func verdictNeedsHuman(d stageDetail) bool             { return stageengine.VerdictNeedsHuman(d) }
+func classifyCIReason(reason string) ciReasonKind    { return stageengine.ClassifyCIReason(reason) }
+func normalizeStageDetail(d stageDetail) stageDetail { return stageengine.NormalizeStageDetail(d) }
+func verdictBlocks(d stageDetail) bool               { return stageengine.VerdictBlocks(d) }
+func verdictNeedsHuman(d stageDetail) bool           { return stageengine.VerdictNeedsHuman(d) }
+func trustedHumanChangeRequested(d stageDetail, head string) bool {
+	return stageengine.TrustedHumanChangeRequested(d, head)
+}
 func fixingStage(o stageObservation) stagelabels.Stage { return stageengine.FixingStage(o) }
 func classifyStage(o stageObservation) stageVerdict    { return stageengine.ClassifyStage(o) }
 func preserveNormalizedFixingStage(prev stagelabels.Record, hadPrev bool, obs stageObservation, verdict stageVerdict) (stageVerdict, bool) {
@@ -2066,9 +2079,16 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					prevRec, _ = store.Get(key)
 				}
 			}
-			if hadPrev && verdict.Stage == stagelabels.ReturnedToContributor && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.ForkRehomeRefused(obs.HeadSHA) {
-				// A fork PR the hive declined to adopt waits with its
-				// author for the 072 dwell, then goes to a person.
+			forkStalled := hadPrev && prevRec.AdoptionEscalated(obs.HeadSHA) &&
+				prevRec.AdoptEscalatedReason == stagelabels.LaneReasonAdoptionStalledPrefix+adoptStallForkRehomeRefused
+			if hadPrev && !prevRec.AdoptionLive(obs.HeadSHA) && prevRec.ForkRehomeRefused(obs.HeadSHA) &&
+				(verdict.Stage == stagelabels.ReturnedToContributor || forkStalled) {
+				// A fork PR the hive declined to adopt waits with its author
+				// for the 072 dwell, then goes to a person - unless the hive
+				// can move it itself (escalateUnadoptableFork supersedes it).
+				// A head already parked on the refusal is re-evaluated every
+				// pass too, so a PR escalated before this takeover existed
+				// leaves 085 without a person touching it.
 				esc, n, err := c.escalateUnadoptableFork(ctx, store, key, obs, policy, now)
 				result.Comments += n
 				if err != nil && firstErr == nil {
@@ -2079,6 +2099,14 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					verdict.Rank = stageRankOwned
 					obs.Reason = esc.Reason
 					pass.ForkEscalationReason = esc.Reason
+				} else if esc.Adopted {
+					// The hive took the refused fork over: its copy is live,
+					// so the original is the hive's own work (074), not a
+					// person's. No person is asked for the head.
+					verdict.Stage = stagelabels.AdoptedByHive
+					verdict.Rank = stageRankOwned
+					pass.AdoptionLive = true
+					prevRec, _ = store.Get(key)
 				} else if esc.Released {
 					prevRec, _ = store.Get(key)
 				}

@@ -95,14 +95,17 @@ func TestForkRehomeBlockerTextNamesTheUpdate(t *testing.T) {
 
 // A fork PR the hive declined to adopt because the base changed a workflow
 // file parks after the 072 dwell with the update as the one action, not the
-// general "bring it in or close it" ask.
+// general "bring it in or close it" ask. The fork allows no maintainer
+// edits, so the hive cannot take it over either: an editable fork in this
+// exact shape is superseded onto a hive branch instead (the copy is in this
+// repository, where the base merge is possible).
 func TestForkNotAdoptedForBaseWorkflowChangeNamesUpdateBranch(t *testing.T) {
 	p := adoptPolicy()
 	p.AdoptInPlace = true
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
 	defer done()
 	h.sink.presence = &ContributorPresence{Registered: true, Online: false}
-	h.adopt.allowMaintainerEdits(7, true)
+	h.adopt.allowMaintainerEdits(7, false)
 	h.adopt.compareFiles = []string{"README.md", forkUpdateWorkflowFile}
 	key := stageKey("acme", "widget", 7)
 	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
@@ -128,7 +131,7 @@ func TestForkNotAdoptedForBaseWorkflowChangeNamesUpdateBranch(t *testing.T) {
 		"reason=" + want,
 		"`v5` has changed `" + forkUpdateWorkflowFile + "` since this branch was cut",
 		"not installed on the fork",
-		"bring the branch up to date with `v5` yourself (**Update branch** on this PR, or `gh pr update-branch 7 -R acme/widget`), or ask @mallory to.",
+		"the fork does not allow edits by maintainers, so ask @mallory to bring the branch up to date with `v5` (**Update branch** on this PR, or `gh pr update-branch 7 -R acme/widget`)",
 	} {
 		if !strings.Contains(notes[0], s) {
 			t.Fatalf("note missing %q:\n%s", s, notes[0])

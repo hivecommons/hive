@@ -201,8 +201,22 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Question = "The hive adopted this PR, but the commit it pushed to fix CI undoes most of the PR's own change, so the hive will not merge it. Wait for what the PR depends on, revert the hive's commit, give direction, or close it?"
 	case lower == stagelabels.LaneReasonAdoptionCopyFailed:
 		d.Question = "The hive's copy of this PR (#" + strconv.Itoa(it.AdoptedBy) + ") failed, so this PR was reopened. Ask the hive to supersede it again, give direction, or close it?"
+	case adoptionStalled && adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused && forkRehomeSupersedeInReach(it, held):
+		// The refusal was terminal only while nobody could move the fork's
+		// branch. With the author gone and every guard clear, the hive takes
+		// the work over itself (a base-repo branch and its own PR), so the
+		// row must not ask a person to do what the hive now does.
+		d.AskedBy = decisionAskedByLane
+		d.Question = "The hive could not finish this fork PR on the branch its author pushed, so it is taking the work over: a hive PR on a base branch carries the author's commits and the fix, and this one closes as superseded. Give direction for that work, or close it?"
 	case adoptionStalled:
 		d.Question = "The hive took this PR over but could not move it (" + decisionPlainReason(adoptionLane) + "). Give direction, or close it?"
+		if adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused {
+			// A guard the tracker row can see keeps the head a person's: the
+			// fork allows no maintainer edits, the head publishes a workflow
+			// change, a sentinel alert stands, or a step the App is not
+			// permitted to take is open.
+			d.Blocker = forkRehomeStillHumanBlocker(it, held)
+		}
 	case runsHeld:
 		// GitHub holds the head's workflow runs and the hive's approval
 		// policy did not approve them: a person reviews the change and
@@ -403,6 +417,45 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Options = decisionLeadWithCloseSuperseded(d.Options, verdict.RedundantOf)
 	}
 	return d
+}
+
+// forkRehomeSupersedeInReach reports a fork-rehome-refused park the hive can
+// now move itself: the same guards the adoption engine re-reads before it
+// supersedes (forkRehomeSupersedeEligible), as far as the tracker row knows
+// them. A row that cannot see the fork facts keeps the human route, and so
+// does an adopted row: an adoption the hive already holds has its own
+// re-home path, and the automatic fork takeover runs from the un-adopted
+// fork park only.
+func forkRehomeSupersedeInReach(it StageTrackerItem, held bool) bool {
+	if held || it.Kind != "pr" || it.Adopted || !it.FromFork || !it.MaintainerCanModify {
+		return false
+	}
+	if it.WorkflowPath || it.SentinelAlert || it.UnauthorizedStep != "" {
+		return false
+	}
+	return true
+}
+
+// forkRehomeStillHumanBlocker names the guard that keeps a
+// fork-rehome-refused head a person's, so the row says what the hive cannot
+// do instead of asking for a decision it can now take itself. "" when no
+// guard the row can see stands.
+func forkRehomeStillHumanBlocker(it StageTrackerItem, held bool) string {
+	switch {
+	case held:
+		return "The item is on hold; the hive does not take it over until a person releases the hold."
+	case !it.FromFork:
+		return "The hive cannot read this fork head's facts, so it will not carry the author's commits into its own branch."
+	case !it.MaintainerCanModify:
+		return "The fork does not allow maintainer edits, so the hive cannot carry the author's head into its own branch."
+	case it.WorkflowPath:
+		return "The change edits .github/workflows/, which the hive's App cannot publish upstream, so it cannot supersede this head."
+	case it.SentinelAlert:
+		return "A sentinel alert is open on this head: resolve it and have a maintainer clear its label first."
+	case it.UnauthorizedStep != "":
+		return "A step the hive's App is not permitted to take is needed here, so a person does it on GitHub."
+	}
+	return ""
 }
 
 // decisionRefusedCheckWords names the check of a required-check refusal,
