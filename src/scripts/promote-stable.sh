@@ -457,23 +457,16 @@ collect_required_workflows() {
 # unreachable registry as a missing or stale tag would move a channel on state
 # we could not verify.
 digest_or_missing() {
-  local ref=$1 out digest
-  if ! out=$(inspect_raw --format '{{.Manifest.Digest}}' "$ref" 2>&1); then
-    if is_missing_manifest_error <<<"$out"; then
-      return 0
-    fi
-    echo "$out" >&2
-    return 1
+  local ref=$1 out
+  if out=$(manifest_digest "$ref" 2>&1); then
+    echo "$out"
+    return 0
   fi
-  digest=$out
-  if ! [[ $digest == sha256:* ]]; then
-    digest=$(sed -n 's/^Digest:[[:space:]]*//p' <<<"$out" | head -n 1)
+  if is_missing_manifest_error <<<"$out"; then
+    return 0
   fi
-  if ! [[ $digest == sha256:* ]]; then
-    echo "could not read a manifest digest from ${ref}: ${out}" >&2
-    return 1
-  fi
-  echo "$digest"
+  echo "${out:-could not read a manifest digest from ${ref}}" >&2
+  return 1
 }
 
 # reconcile_latest_from_stable re-points :latest at the digest :stable already

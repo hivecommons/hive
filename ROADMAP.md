@@ -73,11 +73,13 @@ tags only.
 
 ## v5 — Current Stable Line
 
-v5 is the supported stable line (GitHub's default branch is now `v6`): since the
+v5 was the supported stable line (GitHub's default branch is now `v6`): from the
 2026-09-21 cut-over ([#7721](https://github.com/hivecommons/hive/issues/7721)
-Phases 1–3, releases v5.0.0–v5.2.0), every green merge to `v5` retags
-`candidate` and `latest`, and `stable` advances by digest through the
-soak-gated promotion workflow. Structural changes were gated by public
+Phases 1–3, releases v5.0.0–v5.2.0) until the #23260 re-cut, every green merge
+to `v5` retagged `candidate` and `latest`, and `stable` advanced by digest
+through the soak-gated promotion workflow. Since the re-cut `v6` owns
+`candidate`, the promotion workflow moves `stable` and `latest` together, and
+`v5` only still writes `latest` until a v5-side change lands (#25245). Structural changes were gated by public
 `[v5 RFC]` issues during development. Accepted workstreams:
 
 - **Reviewer lane.** A dedicated agent role with authority to adjudicate

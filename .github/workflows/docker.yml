@@ -164,8 +164,9 @@ jobs:
           # HEAD): without it here the '**' trigger above still BUILDS v5 as a CI
           # gate, but never PUSHES, so v5-latest would never exist on GHCR. This
           # Channel ownership (#7721 Phase 2): v7 publishes edge, v6 publishes candidate
-          # (stable moves only via promote-stable.yml after soak), v5 keeps :latest
-          # only, older lines are maintenance and publish no channel — see the
+          # (stable moves only via promote-stable.yml after soak, which also
+          # moves and reconciles :latest with :stable, #25245), v5 still writes
+          # :latest until a v5-side change lands, older lines are maintenance and publish no channel — see the
           # RELEASE_BRANCH/CHANNELS args on each publish step below.
           LONG_LIVED: "v5 mk dd v6 v7"
           EVENT: ${{ github.event_name }}

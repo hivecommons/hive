@@ -237,10 +237,13 @@ source <(sed -n '/^inspect_raw()/,/^}/p' "$promoter")
 # shellcheck source=/dev/null
 source <(sed -n '/^is_missing_manifest_error()/,/^}/p' "$promoter")
 # shellcheck source=/dev/null
+source <(sed -n '/^manifest_digest()/,/^}/p' "$promoter")
+# shellcheck source=/dev/null
 source <(sed -n '/^digest_or_missing()/,/^}/p' "$promoter")
 # shellcheck source=/dev/null
 source <(sed -n '/^reconcile_latest_from_stable()/,/^}/p' "$promoter")
-bool() { [[ ${1:-} == true || ${1:-} == 1 || ${1:-} == yes ]]; }
+# shellcheck source=/dev/null
+source <(sed -n '/^bool()/p' "$promoter")
 STABLE_CHANNEL_DEFAULT=stable
 LATEST_CHANNEL_DEFAULT=latest
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
