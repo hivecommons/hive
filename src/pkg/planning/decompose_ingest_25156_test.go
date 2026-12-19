@@ -310,6 +310,42 @@ func TestIngestPendingPlans_WaitsForPlanFileToSettle(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25168 review: the settle wait must be visible, and a file
+// dated ahead of the daemon's clock must not be deferred forever. A small
+// skew waits like any fresh file and says so; a skew the daemon cannot age
+// past is read as settled.
+func TestIngestPendingPlans_FutureMtimeSettlesAndIsReported(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 7)
+	path := writeFreshPlanFile(t, store, epic.ID, ingestTestPlan)
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 0 || len(res.Deferred) != 1 || res.Deferred[0].EpicID != epic.ID || !strings.Contains(res.Deferred[0].Reason, "settle") {
+		t.Fatalf("fresh file: result = %+v, want one settling deferral naming the epic", res)
+	}
+
+	ahead := decomposeNow().Add(PlanFileFutureSkewTolerance / 2)
+	if err := os.Chtimes(path, ahead, ahead); err != nil {
+		t.Fatal(err)
+	}
+	res = IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 0 || len(res.Deferred) != 1 || !strings.Contains(res.Deferred[0].Reason, "ahead of the daemon clock") {
+		t.Fatalf("slightly future file: result = %+v, want a deferral naming the clock skew", res)
+	}
+
+	ahead = decomposeNow().Add(2 * PlanFileFutureSkewTolerance)
+	if err := os.Chtimes(path, ahead, ahead); err != nil {
+		t.Fatal(err)
+	}
+	res = IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 1 || len(res.Deferred) != 0 {
+		t.Fatalf("far-future file: result = %+v, want one ingest", res)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want 2", n)
+	}
+}
+
 // hivecommons/hive#25168 finding 1: the architect writes the file, the daemon
 // ingests it, then the architect runs `bd decompose` on its own copy. The
 // second materialization must refuse, not double the children or reset

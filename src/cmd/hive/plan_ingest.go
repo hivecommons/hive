@@ -3,6 +3,7 @@ package main
 import (
 	"log/slog"
 	"sort"
+	"strconv"
 
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -46,7 +47,7 @@ func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard
 		}
 		for _, r := range res.Rejected {
 			if dashSrv != nil {
-				dashSrv.AuditLog("planning", "plan_ingest_rejected", "epic="+r.EpicID+" store="+name+" reason="+r.Reason, planning.ArchitectAgentName)
+				dashSrv.AuditLog("planning", "plan_ingest_rejected", "epic="+r.EpicID+" store="+name+" reason="+strconv.Quote(r.Reason), planning.ArchitectAgentName)
 			}
 			logger.Warn("plan-ingest: architect plan file rejected", "epic", r.EpicID, "store", name, "reason", r.Reason)
 		}

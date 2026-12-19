@@ -216,6 +216,7 @@ func BuildPrompt(epic *beads.Bead) string {
 		b.WriteString(PlanFilePrompt(epic.ID))
 		b.WriteString("\n")
 		b.WriteString("     Write it to a temporary name in the same directory first, then `mv` it to that path, so it appears complete in one step.\n")
+		b.WriteString("     `$BD_DIR` is the beads directory your `bd` CLI uses. If it is not set in your environment, run `bd decompose " + epic.ID + " --plan <file>` on your plan file instead; Hive cannot find a file written anywhere else.\n")
 		b.WriteString("     Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off.\n")
 		b.WriteString("     Until the file exists, the plan does not exist.\n")
 	}

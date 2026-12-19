@@ -459,8 +459,7 @@ func (s *Store) UpdateIf(id string, fn func(b *Bead) error) error {
 	return s.update(id, fn)
 }
 
-// update is Update with a guard: fn may return an error to abort the write,
-// and it sees the bead after the cross-process refresh, under the lock.
+// update implements Update and UpdateIf.
 func (s *Store) update(id string, fn func(b *Bead) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
