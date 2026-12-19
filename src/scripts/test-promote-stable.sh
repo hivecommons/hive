@@ -165,8 +165,8 @@ else
 fi
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=200 \
   "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null
-grep -q -- '-t ghcr.io/hivecommons/hive:stable ghcr.io/hivecommons/hive@sha256:candidate' "$capture" \
-  && pass "publish-stable retags stable by digest when generation advances" \
+grep -q -- '-t ghcr.io/hivecommons/hive:latest -t ghcr.io/hivecommons/hive:stable ghcr.io/hivecommons/hive@sha256:candidate' "$capture" \
+  && pass "publish-stable retags stable and latest by digest when generation advances" \
   || bad "publish-stable did not retag stable by digest on a forward generation"
 rm -f "$capture"
 if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_STABLE_FAILURE=1 \

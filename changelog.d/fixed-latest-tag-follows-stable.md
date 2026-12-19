@@ -1,0 +1,1 @@
+- The `:latest` tag of the hive, hive-contributor and hive-hub images now follows `:stable` (the soaked v6 build) instead of the v5 line, so pulling `:latest` no longer returns an older v5 image.

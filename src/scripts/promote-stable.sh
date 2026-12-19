@@ -467,10 +467,13 @@ publish_stable_from_source() {
     return 0
   fi
   if bool "$dry_run"; then
-    echo "DRY-RUN: would promote ${stable_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
+    echo "DRY-RUN: would promote ${stable_ref} (and ${image}:latest) to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
   else
     echo "Promoting ${stable_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
-    docker buildx imagetools create -t "$stable_ref" "$source_ref"
+    # :latest follows :stable (#25245) so it never points at a v5 build or an
+    # unsoaked candidate. Same digest, same monotonic guard, one create call.
+    # `stable` stays last before the source so the argument order is stable.
+    docker buildx imagetools create -t "${image}:latest" -t "$stable_ref" "$source_ref"
   fi
 }
 

@@ -51,7 +51,8 @@ semver tags:
 - Channels are independent of tags. `candidate` and `stable` are owned by
   `v6` (`stable` by digest via `promote-stable.yml`, which only runs for a
   `v6` build, `head_branch == 'v6'`); `edge` still publishes from `v6` too,
-  alongside `v6-latest`. `latest` is still published by `v5`, and `v5`'s
+  alongside `v6-latest`. `latest` now follows `stable` (it is moved by
+  `promote-stable.yml` in the same digest promotion, #25245), and `v5`'s
   `docker.yml` may keep publishing `candidate` until #23194 merges. A
   `v6.x.y` tag is an additional immutable retag of the same digest. See [release-channels.md](release-channels.md)
   and the [digest-verifiable rollback](release-rollback.md) runbook.
@@ -203,7 +204,7 @@ errors loudly) rather than a silent pick — remove all but one.
 | Tag | Written by | Moves? |
 |---|---|---|
 | `candidate` | `docker.yml`, every merge to `v6` (`v5` may still retag it until #23194 merges) | Yes - moving pointer |
-| `latest` | `docker.yml`, every merge to `v5` | Yes - moving pointer |
+| `latest` | `promote-stable.yml`, moved together with `stable` | Yes - moving pointer |
 | `edge` | `docker.yml`, every merge to `v6` | Yes — moving pointer |
 | `stable` | `promote-stable.yml`, digest promotion of the newest `v6` build that crossed the 24-hour line after the [stable soak gate](stable-soak-policy.md), while the hub stable auto-promotion toggle is playing | Yes - moving pointer |
 | `<branch>-latest` (`v5-latest`, `v6-latest`, `v7-latest`; `v4-latest` is historical) | `docker.yml`, every merge to that branch | Yes - moving pointers |
