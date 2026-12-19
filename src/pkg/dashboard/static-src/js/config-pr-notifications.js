@@ -46,6 +46,9 @@
     const PRN_RECENT_SINCE = '7d';
     const PRN_RECENT_LIMIT = 50;
     const PRN_NO_FILTERS_HINT = 'No filters = only PRs I watch.';
+    // Shown by every role-gated block until /api/role settles. Guessing 'read'
+    // here would tell an owner "Read-write role required" (#25307).
+    const PRN_ROLE_PENDING_HINT = 'Checking your role…';
     const PRN_SENT_ACTION = 'notify_pr_sent';
     const PRN_SUPPRESSED_ACTION = 'notify_pr_suppressed';
 
@@ -58,6 +61,12 @@
     function prnRoleAtLeast(tier) {
       return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', tier);
     }
+
+    // prnRoleKnown is true once /api/role answered, or gave up trying: the
+    // settled flag covers both, and a role that is already set is known even
+    // before the flag lands. Until then every gate below stays neutral instead
+    // of falling back to 'read' (#25307).
+    function prnRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
 
     function prnChannelLabel(kind) {
       const hit = PRN_CHANNELS.find(c => c[0] === kind);
@@ -421,21 +430,51 @@
         </div>`).join('');
     }
 
+    // ── Role-gated shells ──
+    //
+    // Each block renders from the settled role alone. While the role is still
+    // unknown they show PRN_ROLE_PENDING_HINT rather than the read-only form,
+    // and prnOnRoleReady re-renders them the moment hiveRoleSettled fires
+    // (#25307). The loaded payloads live in _prn, so a re-render never loses
+    // what the server already answered.
+
+    function prnPendingHtml() {
+      return '<div class="config-help prn-role-pending">' + PRN_ROLE_PENDING_HINT + '</div>';
+    }
+
+    function prnOwnerShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnOwnerBlockHtml(_prn.owner, prnRoleAtLeast('owner'));
+    }
+
+    function prnMineShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnMineBlockHtml(_prn.prefs, prnRoleAtLeast('read-write'));
+    }
+
+    function prnWatchedShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnWatchedBlockHtml(_prn.watches, prnRoleAtLeast('read-write'));
+    }
+
+    function prnRecentShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnRecentBlockHtml(_prn.recent, prnRoleAtLeast('read-write'));
+    }
+
     // renderPRNotificationsPanel is the shell renderGovNotifications appends.
     // It renders synchronously from the role alone; prnInitPanel fills the
     // blocks from their endpoints once the tab is in the DOM.
     function renderPRNotificationsPanel() {
-      const owner = prnRoleAtLeast('owner');
-      const canWrite = prnRoleAtLeast('read-write');
       return `
         <div class="config-subgroup">Operator PR notices ${settingHelpMark('settings', 'notifications', 'Operator PR notices', `Turn on notices about pull request progress, choose per event which channels and which PRs notify you, and review what was sent or suppressed and why. Every send and every suppression is recorded in the audit log as notify_pr_sent or notify_pr_suppressed.`)}</div>
         <div class="config-help">A notice is sent to one operator when a PR they watch (or a PR that matches their filters) merges, closes, is sent back, stalls, needs a decision or is ready to merge.</div>
-        <div id="prn-owner-block">${prnOwnerBlockHtml(null, owner)}</div>
-        <div id="prn-mine-block">${prnMineBlockHtml(null, canWrite)}</div>
+        <div id="prn-owner-block">${prnOwnerShellHtml()}</div>
+        <div id="prn-mine-block">${prnMineShellHtml()}</div>
         <div class="config-subgroup">Watched PRs</div>
-        <div id="prn-watched-block">${prnWatchedBlockHtml(null, canWrite)}</div>
+        <div id="prn-watched-block">${prnWatchedShellHtml()}</div>
         <div class="config-subgroup">Recent PR notices</div>
-        <div id="prn-recent-block">${prnRecentBlockHtml(null, canWrite)}</div>`;
+        <div id="prn-recent-block">${prnRecentShellHtml()}</div>`;
     }
 
     // ── Loaders and actions ──
@@ -498,8 +537,29 @@
       }
     }
 
-    // prnInitPanel runs after the Notifications tab renders its shell.
+    function prnRenderGatedBlocks() {
+      prnSetHtml('prn-owner-block', prnOwnerShellHtml());
+      prnSetHtml('prn-mine-block', prnMineShellHtml());
+      prnSetHtml('prn-watched-block', prnWatchedShellHtml());
+      prnSetHtml('prn-recent-block', prnRecentShellHtml());
+    }
+
+    // prnOnRoleReady re-renders the gated blocks and runs the loaders once the
+    // role settles. It is registered once, at load, so a tab opened before
+    // /api/role answers updates by itself instead of staying read-only until
+    // Settings is reopened (#25307).
+    function prnOnRoleReady() {
+      if (typeof document === 'undefined' || !document.getElementById('prn-owner-block')) return;
+      prnInitPanel();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(prnOnRoleReady);
+
+    // prnInitPanel runs after the Notifications tab renders its shell. It
+    // renders the neutral state first; the loaders only run once the role is
+    // known, since every gate below would otherwise fall back to 'read'.
     function prnInitPanel() {
+      prnRenderGatedBlocks();
+      if (!prnRoleKnown()) return;
       prnLoadOwner();
       prnLoadPrefs();
       prnLoadWatches();
