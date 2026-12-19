@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.326.0)
+
+### Added
+
+- Contributor relays with Git 2.31 or newer can use a hive-lent key to push signed rework commits to the existing PR branch without replacing the contributor's normal credentials. The push command refuses workflow-file changes, never force-pushes, and reports a refusal to the hive only when GitHub itself refused the push, so a network failure or timeout asks the agent to retry and the hive keeps lending the PR ([#25022](https://github.com/hivecommons/hive/issues/25022)).
+
+### Fixed
+
+- Governor wakes retry stale repository enumerations and can dispatch last-good work after a hive-wide enumeration failure (the open-PR and issue-claim guards still apply to it), with a dashboard alert for repeated freshness blackouts. Manual repository rescans now return immediately and report completion asynchronously, including from the stage tracker's retry action; a panic in the background scan is recovered and reported as failed instead of leaving the Rescan button stuck ([#25195](https://github.com/hivecommons/hive/issues/25195), [#25315](https://github.com/hivecommons/hive/pull/25315)).
+
 ## 2026-12-19 (v6.325.1)
 
 ### Fixed
