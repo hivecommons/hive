@@ -675,8 +675,17 @@
             // of its own; the face is drawn from the login, and the id rides
             // the hover so the operator can tie the row to its relay.
             const cid = String((a && a.contributorId) || '');
-            const tip = role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-              (a && a.admitted === false ? ' - an ordinary relay role claim, not a granted agent' : '');
+            // The shared actor card when it is on the page; the row's own
+            // sentence otherwise. A run is admitted unless the server said not.
+            const admitted = !(a && a.admitted === false);
+            const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
+              ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
+              : null;
+            const cardText = cardActor ? actorCardText(cardActor) : '';
+            const tip = cardText
+              ? cardText + (admitted ? '' : '\nan ordinary relay role claim, not a granted agent')
+              : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
