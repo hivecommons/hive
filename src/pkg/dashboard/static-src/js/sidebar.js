@@ -897,7 +897,7 @@
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-action="ocToggleClankerInstances"' +
+              ' data-ux-tier="intermediate" data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
