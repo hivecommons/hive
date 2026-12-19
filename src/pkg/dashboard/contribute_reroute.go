@@ -59,6 +59,9 @@ func (h *ContributeWSHub) RerouteCandidates(now time.Time, exclude string) []Rer
 	window := h.presenceWindow()
 	sched := h.fixQueue()
 	byLogin := map[string]*RerouteCandidate{}
+	// Snapshot live review offers before taking h.mu: claimClankerReview holds
+	// clankerReviewMu while it takes h.mu, so nesting the other way deadlocks.
+	inFlight := h.activeClankerReviewTasks(now)
 	h.mu.RLock()
 	for _, c := range h.connections {
 		c.mu.Lock()
@@ -84,7 +87,7 @@ func (h *ContributeWSHub) RerouteCandidates(now time.Time, exclude string) []Rer
 		// dispatchFixesHeld never hands a fix to an owner-assigned reviewer or
 		// a relay running a review (hivecommons/hive#25133), so a reroute or
 		// nudge naming one would report "queued" for work that never leaves.
-		if capable && (reviewer || h.clankerReviewInFlight(c, now)) {
+		if capable && (reviewer || inFlight[strings.ToLower(login)] != nil) {
 			capable = false
 		}
 		if login == "" || strings.EqualFold(login, exclude) || pong.IsZero() || now.Sub(pong) > window {
