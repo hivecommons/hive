@@ -217,9 +217,15 @@
       // added or removed row is visible with the staged value.
       gh106: function (event, A) {
         const ev = externalVerdictsCurrent();
-        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+        externalVerdictsStage({
+          enabled: !ev.enabled,
+          grants: ev.grants,
+          reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          pr_limit_per_hour: ev.pr_limit_per_hour
+        }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh112: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
       gh108: function (event, A) {
         externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
       },
