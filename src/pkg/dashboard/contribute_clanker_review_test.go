@@ -162,6 +162,9 @@ func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
 	if msg.Type != clankerReviewAssignType || msg.Number != 1 || msg.HeadSHA != reviewEntry(1).HeadSHA || msg.BaseBranch != "release/v4" || !strings.Contains(msg.Prompt, "git diff refs/hive/review-base...HEAD") {
 		t.Fatalf("offer: %+v", msg)
 	}
+	if msg.URL != "https://github.com/myorg/repo1/pull/1" || msg.Forge != "github" || msg.Host != "github.com" {
+		t.Fatalf("offer identity: url=%q forge=%q host=%q", msg.URL, msg.Forge, msg.Host)
+	}
 	if claim, ok := s.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok || claim.Holder != "alice" {
 		t.Fatalf("claim: %+v", claim)
 	}
