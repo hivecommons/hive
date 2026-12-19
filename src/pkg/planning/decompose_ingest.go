@@ -224,17 +224,22 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	// the label trigger and stuck view) see the epic again. Its writer died
 	// before MarkDecomposed (which clears the claim and stamps decomposed_at
 	// in one write), so any child it created is a fragment of the plan, not
-	// the plan: roll those back so the whole plan is materialized again
-	// rather than the fragment being adopted as the decomposition. A writer
-	// that takes over the stale claim before this pass rolls the fragment
-	// back itself (decomposeFromOutput), so neither path adopts it.
+	// the plan: ReclaimStaleDecomposeClaim rolls those back while it holds the
+	// claim, so the whole plan is materialized again rather than the fragment
+	// being adopted as the decomposition. A writer that takes over the stale
+	// claim before this pass (decomposeFromOutput) runs the same takeover, so
+	// neither path adopts it. A rollback that cannot be persisted leaves the
+	// abandoned claim in place for the next pass, and says so.
 	for _, id := range sortedKeys(staleClaims) {
 		ok, err := ReclaimStaleDecomposeClaim(store, id)
-		if err != nil || !ok {
+		if err != nil {
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "reclaiming abandoned claim: " + err.Error()})
+			continue
+		}
+		if !ok {
 			continue
 		}
 		if hasChildren[id] {
-			rollbackAbandonedClaimChildren(store, id, staleClaims[id])
 			hasChildren[id] = hasPlanChildren(store, id)
 		}
 		pending = append(pending, id)
@@ -310,18 +315,25 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 			// Record the reason before moving the file aside: the file is the
 			// only other copy of what went wrong. When the move fails the file
 			// stays for the next pass, so skip a reason write that would only
-			// rewrite the same value every cycle.
+			// rewrite the same value every cycle. The rejection is reported
+			// (and audited) when its reason is first recorded or when the
+			// file is moved aside, so a failed move neither hides it nor
+			// re-audits it every cycle.
+			recorded := false
 			if epic.Meta(MetaDecomposeFailedReason) != reason {
 				if serr := store.SetMetadata(id, MetaDecomposeFailedReason, reason); serr != nil {
 					res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "recording rejection: " + serr.Error()})
 					continue
 				}
+				recorded = true
 			}
-			if rerr := dir.rename(name, name+planRejectedSuffix); rerr != nil {
+			rerr := dir.rename(name, name+planRejectedSuffix)
+			if recorded || rerr == nil {
+				res.Rejected = append(res.Rejected, PlanIngestRejection{EpicID: id, Reason: reason})
+			}
+			if rerr != nil {
 				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "moving rejected plan aside: " + rerr.Error()})
-				continue
 			}
-			res.Rejected = append(res.Rejected, PlanIngestRejection{EpicID: id, Reason: reason})
 		case errors.Is(err, errMarkDecomposedFailed):
 			// The children exist but the marker write failed: keep the
 			// file, so a restart that reclaims the claim and rolls the
@@ -357,11 +369,13 @@ func (res *PlanIngestResult) alreadyDecomposed(store *beads.Store, dir *planDir,
 // "claimed:<RFC3339>" value): the fragment a writer that died mid-way through
 // materializeTasks left behind. Children that predate the claim were not
 // built by that writer and are kept. An unparseable claim time rolls nothing
-// back: without it the fragment cannot be told apart from older children.
-func rollbackAbandonedClaimChildren(store *beads.Store, epicID, claimValue string) {
+// back: without it the fragment cannot be told apart from older children. It
+// returns the first error persisting a rollback; callers go through
+// rollbackAbandonedClaim, which undoes the takeover on that error.
+func rollbackAbandonedClaimChildren(store *beads.Store, epicID, claimValue string) error {
 	claimedAt, err := time.Parse(time.RFC3339, strings.TrimPrefix(claimValue, decomposeClaimPrefix))
 	if err != nil {
-		return
+		return nil
 	}
 	fragment := &Result{}
 	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
@@ -369,8 +383,13 @@ func rollbackAbandonedClaimChildren(store *beads.Store, epicID, claimValue strin
 			fragment.Children = append(fragment.Children, b)
 		}
 	})
-	rollbackPlanChildren(store, epicID, fragment)
+	return rollbackFragment(store, epicID, fragment)
 }
+
+// rollbackFragment is rollbackPlanChildren for an abandoned claim's fragment.
+// Tests replace it to stand in for a persist that fails, which cannot be
+// provoked from outside the store without also failing the claim write.
+var rollbackFragment = rollbackPlanChildren
 
 func sortedKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))

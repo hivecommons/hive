@@ -202,6 +202,35 @@ func TestIngestPendingPlans_PlanNeverArrivesFailsWithReason(t *testing.T) {
 	}
 }
 
+// A rejected plan whose move to .rejected fails is still reported (and so
+// audited) as rejected the cycle its reason is recorded, and deferred for the
+// move; the next cycle neither rewrites the reason nor reports it again.
+func TestIngestPendingPlans_RejectedPlanMoveFailureStillReported(t *testing.T) {
+	store := newStore(t)
+	withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
+	epic := pendingIssueEpic(t, store, 45)
+	path := writePlanFile(t, store, epic.ID, "no task lines here.\n")
+	// A directory in the way makes the rename onto .rejected fail.
+	if err := os.Mkdir(path+planRejectedSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+planRejectedSuffix, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Rejected) != 1 || res.Rejected[0].EpicID != epic.ID {
+		t.Fatalf("rejected = %+v, want the epic reported once", res.Rejected)
+	}
+	if len(res.Deferred) != 1 || !strings.Contains(res.Deferred[0].Reason, "moving rejected plan aside") {
+		t.Fatalf("deferred = %+v, want the failed move", res.Deferred)
+	}
+	again := IngestPendingPlans(store, Options{})
+	if len(again.Rejected) != 0 || len(again.Deferred) != 1 {
+		t.Fatalf("second pass = %+v, want only the move deferred again", again)
+	}
+}
+
 func TestIngestPendingPlans_UnparseablePlanRecordsReason(t *testing.T) {
 	store := newStore(t)
 	now := withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
@@ -582,6 +611,70 @@ func TestDecomposeFromOutput_StaleClaimTakeoverRollsBackFragment(t *testing.T) {
 	}
 	if got := reload(t, store, epic.ID); DecomposePending(got) || !Decomposed(got) {
 		t.Fatalf("epic: pending=%q decomposed_at=%q, want cleared and stamped", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+}
+
+// A takeover whose fragment rollback cannot be persisted must not build the
+// plan on top of a fragment that may still be attached on disk: it returns
+// the error and puts the abandoned claim back, so the epic stays stale and
+// the next reclaimer retries from the same claim time.
+func TestDecomposeFromOutput_StaleClaimRollbackFailureRestoresClaim(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 43)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	abandoned := reload(t, store, epic.ID).Meta(MetaDecomposePending)
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+
+	orig := rollbackFragment
+	rollbackFragment = func(*beads.Store, string, *Result) error { return errors.New("disk full") }
+	t.Cleanup(func() { rollbackFragment = orig })
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{}); !errors.Is(err, errAbandonedRollbackFailed) {
+		t.Fatalf("DecomposeFromOutput with a failed rollback = %v, want errAbandonedRollbackFailed", err)
+	}
+	if kids := childrenOf(store, epic.ID); len(kids) != 1 || kids[0].ID != fragment.ID {
+		t.Fatalf("children = %v, want only the untouched fragment (nothing built on top)", kids)
+	}
+	if got := reload(t, store, epic.ID).Meta(MetaDecomposePending); got != abandoned {
+		t.Fatalf("decompose_pending = %q, want the abandoned claim %q restored", got, abandoned)
+	}
+
+	// The ingest's reclaim hits the same failure and says so.
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Deferred) != 1 || res.Deferred[0].EpicID != epic.ID || !strings.Contains(res.Deferred[0].Reason, "reclaiming abandoned claim") {
+		t.Fatalf("ingest = %+v, want the epic deferred with the reclaim failure", res)
+	}
+	if len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("ingest adopted the fragment: %+v", res)
+	}
+}
+
+// The exported claim honours the takeover itself: a caller of ClaimDecompose
+// that takes over a stale claim never sees the dead writer's fragment.
+func TestClaimDecompose_StaleTakeoverRollsBackFragment(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 44)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose over a stale claim: %v", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 0 {
+		t.Fatalf("children after takeover = %d, want the fragment rolled back", n)
+	}
+	if gone := reload(t, store, fragment.ID); gone.Status != beads.StatusClosed || gone.Meta(MetaRolledBackFrom) != epic.ID {
+		t.Fatalf("fragment child: status=%s rolled_back_from=%q, want closed and tagged", gone.Status, gone.Meta(MetaRolledBackFrom))
 	}
 }
 
