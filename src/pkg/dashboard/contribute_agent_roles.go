@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/crux/agentsmd"
@@ -171,21 +172,48 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 }
 
 // clankerRunnerCount counts the live Clanker-run connections for login and
-// role, never including self: a runner already admitted must keep passing its
-// own heartbeat while it is inside the cap. Only admitted connections
-// (clankerAgent set) count, so an ordinary relay for the same login and role
-// is not charged against a Clanker grant.
+// role that rank ahead of self in the max_runners order. Only admitted
+// connections (clankerAgent set) count, so an ordinary relay for the same
+// login and role is not charged against a Clanker grant.
+//
+// The order is (roleSince, connID): a runner that has held the role longer
+// ranks ahead, and the random connID breaks a tie deterministically. A self
+// that is already in the registry (the heartbeat re-check and
+// RevalidateClankerAgents) therefore counts only the runners admitted before
+// it, so when an operator lowers the cap below the live count the oldest
+// `limit` runners keep passing and only the newer ones are refused, instead
+// of every runner counting all the others and the whole set closing. A self
+// that is not registered (the auth probe, a connection being registered, the
+// role-trust preflight) has no rank yet and counts every live runner, which
+// is the launch-time question: may one more start?
 func (h *ContributeWSHub) clankerRunnerCount(login, role string, self *ContributorConnection) int {
 	if h == nil {
 		return 0
 	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.clankerRunnerCountLocked(login, role, self)
+}
+
+// clankerRunnerCountLocked is clankerRunnerCount with h.mu already held by
+// the caller, for the registration step that counts and registers under the
+// one write lock.
+func (h *ContributeWSHub) clankerRunnerCountLocked(login, role string, self *ContributorConnection) int {
 	login = strings.ToLower(strings.TrimSpace(login))
 	role = normalizeAgentRole(role)
 	if login == "" || role == "" {
 		return 0
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	ranked := false
+	var selfSince time.Time
+	selfID := ""
+	if self != nil && h.connections[self.connID] == self {
+		self.mu.Lock()
+		ranked = self.clankerAgent
+		selfSince = self.roleSince
+		selfID = self.connID
+		self.mu.Unlock()
+	}
 	n := 0
 	for _, c := range h.connections {
 		if c == nil || c == self {
@@ -194,25 +222,37 @@ func (h *ContributeWSHub) clankerRunnerCount(login, role string, self *Contribut
 		c.mu.Lock()
 		clanker := c.clankerAgent
 		cRole := normalizeAgentRole(c.role)
+		cSince := c.roleSince
 		cLogin := ""
 		if c.profile != nil {
 			cLogin = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
 		}
 		c.mu.Unlock()
-		if clanker && cRole == role && cLogin == login {
-			n++
+		if !clanker || cRole != role || cLogin != login {
+			continue
 		}
+		if ranked && !runnerRanksBefore(cSince, c.connID, selfSince, selfID) {
+			continue
+		}
+		n++
 	}
 	return n
 }
 
+// runnerRanksBefore reports whether runner a took its role before runner b in
+// the max_runners order: earlier roleSince first, connID as the tie-break.
+func runnerRanksBefore(aSince time.Time, aID string, bSince time.Time, bID string) bool {
+	if !aSince.Equal(bSince) {
+		return aSince.Before(bSince)
+	}
+	return aID < bID
+}
+
 // clankerRunnerCapReason refuses a Clanker runner when its login already has
-// as many live runners of this role as its hub.clanker_agent_grants entry
-// permits, and returns "" while there is room or no cap is set. self is the
-// connection being admitted or re-checked and is never counted against
-// itself. A connection that is not in the registry (the role-trust preflight,
-// which builds a throwaway hub with no connections) sees every live runner,
-// so the preflight answers the launch-time question: may one more start?
+// as many live runners of this role ranked ahead of it as its
+// hub.clanker_agent_grants entry permits, and returns "" while there is room
+// or no cap is set. self is the connection being admitted or re-checked; see
+// clankerRunnerCount for how it is ranked against the live runners.
 func (h *ContributeWSHub) clankerRunnerCapReason(login, role string, self *ContributorConnection) string {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return ""
@@ -221,7 +261,24 @@ func (h *ContributeWSHub) clankerRunnerCapReason(login, role string, self *Contr
 	if limit <= 0 {
 		return ""
 	}
-	running := h.clankerRunnerCount(login, role, self)
+	return clankerRunnerCapMessage(login, role, limit, h.clankerRunnerCount(login, role, self))
+}
+
+// clankerRunnerCapReasonLocked is clankerRunnerCapReason for a caller that
+// already holds h.mu, so a connection can be counted and registered under the
+// one lock and two runners admitted at once cannot both see room.
+func (h *ContributeWSHub) clankerRunnerCapReasonLocked(login, role string, self *ContributorConnection) string {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return ""
+	}
+	limit := h.server.deps.Config.Hub.ClankerAgentGrantMaxRunners(login, role)
+	if limit <= 0 {
+		return ""
+	}
+	return clankerRunnerCapMessage(login, role, limit, h.clankerRunnerCountLocked(login, role, self))
+}
+
+func clankerRunnerCapMessage(login, role string, limit, running int) string {
 	if running < limit {
 		return ""
 	}

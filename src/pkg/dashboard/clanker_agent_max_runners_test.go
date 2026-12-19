@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -110,5 +111,73 @@ func TestClankerRunnerCapExcludesTheRunnerItself(t *testing.T) {
 		t.Fatal("a runner over a lowered cap kept passing its heartbeat")
 	} else if !strings.Contains(reason, "max_runners") {
 		t.Fatalf("heartbeat refusal %q does not name the limit", reason)
+	}
+}
+
+// TestClankerRunnerCapLoweredKeepsTheOldestRunners: with three live runners
+// and the cap lowered to two, the re-validation must refuse exactly the newest
+// runner. Before the runners were ranked, each counted the other two against
+// the limit of two and all three were closed, leaving none.
+func TestClankerRunnerCapLoweredKeepsTheOldestRunners(t *testing.T) {
+	hub, s := cappedScannerHub(t, 3)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	oldest := registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	oldest.roleSince = base
+	middle := registerClankerRunner(hub, "alice-2", "alice", "scanner")
+	middle.roleSince = base.Add(time.Minute)
+	newest := registerClankerRunner(hub, "alice-3", "alice", "scanner")
+	newest.roleSince = base.Add(2 * time.Minute)
+	for _, c := range []*ContributorConnection{oldest, middle, newest} {
+		if ok, reason := hub.clankerAgentStillAllowed(c); !ok {
+			t.Fatalf("runner %s inside a cap of 3 was refused: %s", c.connID, reason)
+		}
+	}
+
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{
+		{Login: "alice", Role: "scanner", MaxRunners: 2},
+	}
+	hub.RevalidateClankerAgents()
+
+	for _, c := range []*ContributorConnection{oldest, middle} {
+		c.mu.Lock()
+		kept := c.clankerAgent
+		c.mu.Unlock()
+		if !kept {
+			t.Fatalf("runner %s, one of the oldest two, was revoked when the cap dropped to 2", c.connID)
+		}
+	}
+	newest.mu.Lock()
+	kept := newest.clankerAgent
+	newest.mu.Unlock()
+	if kept {
+		t.Fatal("the newest runner kept its grant when the cap dropped to 2")
+	}
+	// The two survivors keep passing their own heartbeats at the lowered cap.
+	for _, c := range []*ContributorConnection{oldest, middle} {
+		if ok, reason := hub.clankerAgentStillAllowed(c); !ok {
+			t.Fatalf("surviving runner %s failed its heartbeat at the lowered cap: %s", c.connID, reason)
+		}
+	}
+	// A fourth runner is still refused: the two survivors fill the cap.
+	if ok, _ := clankerClaim(hub, "alice", "trusted", "scanner"); ok {
+		t.Fatal("a new runner was admitted while two live runners fill a cap of 2")
+	}
+}
+
+// TestClankerRunnerCapLoweredTieBreaksOnConnID: runners that took their role
+// at the same instant are ordered by connection id, so the outcome is still
+// deterministic rather than depending on map iteration.
+func TestClankerRunnerCapLoweredTieBreaksOnConnID(t *testing.T) {
+	hub, _ := cappedScannerHub(t, 1)
+	same := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := registerClankerRunner(hub, "alice-a", "alice", "scanner")
+	first.roleSince = same
+	second := registerClankerRunner(hub, "alice-b", "alice", "scanner")
+	second.roleSince = same
+	if ok, reason := hub.clankerAgentStillAllowed(first); !ok {
+		t.Fatalf("the lower connection id lost the tie-break: %s", reason)
+	}
+	if ok, _ := hub.clankerAgentStillAllowed(second); ok {
+		t.Fatal("both tied runners passed at a cap of 1")
 	}
 }

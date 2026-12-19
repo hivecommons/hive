@@ -169,7 +169,10 @@ The hive enforces the cap where a runner is admitted or re-admitted: the
 relay's role claim at connect, task selection, a live role change, and the
 heartbeat re-check. A runner over the cap is refused with a reason that names
 `max_runners` and the limit. A runner already inside the cap is never counted
-against itself, so its own heartbeat keeps passing. The role-work HTTP claim
+against itself, so its own heartbeat keeps passing. Runners are ranked by how
+long they have held the role, so lowering the cap below the live count keeps
+the oldest `max_runners` runners and refuses only the newer ones; the whole
+set is never closed at once. The role-work HTTP claim
 surface applies the same number to how many claims one login may hold at once,
 and refuses a new claim at the cap.
 
