@@ -30,7 +30,8 @@
 # Usage:
 #   scanner-worker.sh run [--once]   run the loop in the foreground
 #   scanner-worker.sh start [--force]
-#   scanner-worker.sh stop
+#   scanner-worker.sh stop           abort any turn in progress, release the
+#                                    claim and stop the worker durably
 #   scanner-worker.sh status
 #   scanner-worker.sh gate
 #   scanner-worker.sh lane           print the lane the hive currently offers
@@ -88,6 +89,10 @@ WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
 WORKER_ID="$(printf '%s' "$WORKER_ID" | tr -c 'A-Za-z0-9._-' '_')"
 STOP_MARKER="$STATE/stopped"
 PID_FILE="$STATE/worker.pid"
+# The renewer and the agent child are recorded too, so `stop` can finish them
+# off if the worker itself had to be killed before its cleanup ran.
+RENEW_PID_FILE="$STATE/renewer.pid"
+AGENT_PID_FILE="$STATE/agent.pid"
 LOG_DIR="$STATE/logs"
 LOG_FILE="$LOG_DIR/worker.log"
 HELD_SEEN_FILE="$STATE/held-seen"
@@ -108,6 +113,7 @@ POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
 CURRENT_REPO=""
 CURRENT_NUMBER=""
 RENEW_PID=""
+AGENT_PID=""
 # http runs inside $(...) for every caller, so a shell variable it sets would
 # die with the subshell. The response code is written to a per-process file
 # instead, which the parent (and the renew subshell) can read back.
@@ -298,15 +304,45 @@ PROMPT
 }
 
 run_agent() {
-  local prompt="$1"
+  local prompt="$1" rc=0
   # The token is for the worker's own gate, lane and claim calls. Never hand it
   # to the agent.
+  #
+  # The agent runs as a background job that the worker waits on, not in the
+  # foreground: bash defers a trapped signal until a foreground command ends,
+  # so a `stop` during a long turn would otherwise sit unhandled until the
+  # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
+  # returns as soon as TERM arrives, and the trap kills the agent, kills the
+  # renewer and releases the claim.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt"
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
     env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt"
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
   fi
+  AGENT_PID=$!
+  printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
+  wait "$AGENT_PID" || rc=$?
+  AGENT_PID=""
+  rm -f "$AGENT_PID_FILE" 2>/dev/null || true
+  return "$rc"
+}
+
+# stop_agent ends a turn that is still running: TERM first, then KILL if it
+# has not gone after a short grace period.
+stop_agent() {
+  if [[ -n "${AGENT_PID:-}" ]]; then
+    kill -TERM "$AGENT_PID" 2>/dev/null || true
+    local i
+    for ((i = 1; i <= 20; i++)); do
+      kill -0 "$AGENT_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$AGENT_PID" 2>/dev/null || true
+    wait "$AGENT_PID" 2>/dev/null || true
+    AGENT_PID=""
+  fi
+  rm -f "$AGENT_PID_FILE" 2>/dev/null || true
 }
 
 release_claim() {
@@ -328,10 +364,14 @@ release_claim() {
 }
 
 start_renewer() {
-  local repo="$1" number="$2" body
+  local repo="$1" number="$2" body parent=$$
   body="$(claim_body "$repo" "$number")"
   (
     while sleep "$RENEW_SEC"; do
+      # The renewer is its own process and is not taken down with the worker.
+      # If the worker is gone (killed before its cleanup ran), stop here
+      # rather than holding the issue for the fleet until someone clears it.
+      kill -0 "$parent" 2>/dev/null || exit 0
       # Refresh the local claim and the hive claim together. If the hive no
       # longer recognizes the claim (pruned, or taken over), stop renewing
       # rather than fighting the lane.
@@ -346,6 +386,7 @@ start_renewer() {
     done
   ) &
   RENEW_PID=$!
+  printf '%s\n' "$RENEW_PID" >"$RENEW_PID_FILE" 2>/dev/null || true
 }
 
 stop_renewer() {
@@ -354,19 +395,25 @@ stop_renewer() {
     wait "$RENEW_PID" 2>/dev/null || true
     RENEW_PID=""
   fi
+  rm -f "$RENEW_PID_FILE" 2>/dev/null || true
 }
 
 cleanup_worker() {
   stop_renewer
+  stop_agent
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     release_claim "$CURRENT_REPO" "$CURRENT_NUMBER" abandoned
   fi
   rm -f "${PID_FILE:-}" "$HTTP_CODE_FILE" 2>/dev/null || true
 }
 
-# A signal must actually stop the loop. Releasing the claim without exiting
-# would leave a worker running after `stop`.
+# A signal must actually stop the loop, and it aborts a turn in progress: a
+# stopped worker must not keep holding the claim. Releasing the claim without
+# exiting would leave a worker running after `stop`.
 on_worker_signal() {
+  if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
+    log "stopping during the turn for $CURRENT_REPO#$CURRENT_NUMBER; aborting the agent and releasing the claim"
+  fi
   cleanup_worker
   exit 143
 }
@@ -595,9 +642,12 @@ stop_worker() {
   local pid
   pid="$(read_pid)"
   if pid_alive "$pid"; then
+    # TERM aborts a turn in progress: the worker kills its agent child and
+    # renewer and releases the claim before it exits. Give that cleanup
+    # (one or two HTTP calls) room before escalating.
     kill -TERM "$pid" 2>/dev/null || true
     local i
-    for ((i = 1; i <= 50; i++)); do
+    for ((i = 1; i <= 150; i++)); do
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.1
     done
@@ -609,6 +659,24 @@ stop_worker() {
     echo "scanner-worker: no live worker pid in $PID_FILE"
   fi
   rm -f "$PID_FILE"
+  # A worker that was killed before its cleanup ran leaves its renewer and
+  # agent child behind, and the renewer would keep the claim alive. Finish
+  # them from the pids the worker recorded.
+  local f child
+  for f in "$RENEW_PID_FILE" "$AGENT_PID_FILE"; do
+    [[ -r "$f" ]] || continue
+    child="$(tr -d '\r\n' <"$f" 2>/dev/null || true)"
+    if [[ "$child" =~ ^[0-9]+$ ]] && kill -0 "$child" 2>/dev/null; then
+      kill -TERM "$child" 2>/dev/null || true
+      for ((i = 1; i <= 20; i++)); do
+        kill -0 "$child" 2>/dev/null || break
+        sleep 0.1
+      done
+      kill -KILL "$child" 2>/dev/null || true
+      echo "scanner-worker: stopped leftover $(basename "${f%.pid}") pid $child"
+    fi
+    rm -f "$f"
+  done
   # Tidy a surviving tmux session only after the process it held is gone; the
   # pid, not this name, decided whether anything was running.
   local sess="scanner-worker-$WORKER_ID"

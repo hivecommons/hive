@@ -26,6 +26,10 @@ export HIVE_SCANNER_CONFIG=/dev/null
 export HIVE_SCANNER_POLL_SEC=1
 export HIVE_SCANNER_CLAIM_TTL=1800
 export HIVE_SCANNER_TOKEN=test-token
+# `stop` tidies a tmux session by name; keep that away from any server the
+# caller is running.
+export TMUX_TMPDIR="$tmp/tmux"
+mkdir -p "$TMUX_TMPDIR"
 
 pass=0
 fail=0
@@ -151,7 +155,12 @@ stub_agent="$tmp/stub/agent.sh"
 cat >"$stub_agent" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$1" | sed -n 's/^Issue: \(.*\)$/\1/p' >>"$INVOCATIONS"
-[[ -n "${STUB_SLEEP:-}" ]] && sleep "$STUB_SLEEP"
+if [[ -n "${STUB_SLEEP:-}" ]]; then
+  # Sleep as a child the stub can take down when the worker aborts the turn.
+  sleep "$STUB_SLEEP" &
+  trap 'kill $! 2>/dev/null; exit 143' TERM
+  wait $!
+fi
 exit "${STUB_RC:-0}"
 STUB
 chmod +x "$stub_agent"
@@ -401,6 +410,71 @@ if [[ "$invocations" == "1" ]]; then
   ok "two instances on one identity work the item exactly once"
 else
   bad "two instances invoked the agent $invocations times, want 1"
+fi
+
+# ── 9. stop during a turn aborts it, kills the renewer, releases the claim ──
+state="$(instance case9)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":51,"claim_key":"k51"}
+]}
+JSON
+STUB_SLEEP=60 HIVE_SCANNER_RENEW_SEC=1 \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case9/ledger" \
+  "$WORKER" run >"$tmp/case9/out.log" 2>&1 &
+worker9=$!
+# Wait until the turn is under way and the claim has been renewed at least
+# once, so the stop lands mid-turn with a live renewer.
+for _ in $(seq 1 100); do
+  (( $(count_requests POST 'renew') >= 1 )) && [[ -s "$state/agent.pid" && -s "$state/renewer.pid" ]] && break
+  sleep 0.1
+done
+agent9="$(cat "$state/agent.pid" 2>/dev/null || true)"
+renewer9="$(cat "$state/renewer.pid" 2>/dev/null || true)"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case9/ledger" \
+  "$WORKER" stop >"$tmp/case9/stop.log" 2>&1 || true
+rc9=0
+wait "$worker9" 2>/dev/null || rc9=$?
+if [[ "$rc9" == "143" ]]; then
+  ok "stop during a turn ends the worker through its TERM handler (rc=143)"
+else
+  bad "stop during a turn ended the worker with rc=$rc9, want 143"
+fi
+if [[ -n "$agent9" ]] && ! kill -0 "$agent9" 2>/dev/null; then
+  ok "stop during a turn aborts the agent child"
+else
+  bad "the agent child (pid '${agent9:-none}') survived stop"
+fi
+if [[ -n "$renewer9" ]] && ! kill -0 "$renewer9" 2>/dev/null; then
+  ok "stop during a turn ends the renewer"
+else
+  bad "the renewer (pid '${renewer9:-none}') survived stop"
+fi
+if [[ "$(count_requests POST 'acme/widget.*51.*abandoned')" == "1" ]]; then
+  ok "stop during a turn releases the hive claim with outcome=abandoned"
+else
+  bad "stop during a turn did not release the hive claim"
+fi
+if HIVE_SCANNER_LEDGER="$tmp/case9/ledger" "$CLAIM" list | grep -q 'acme_widget_51'; then
+  bad "stop during a turn left the local claim behind"
+else
+  ok "stop during a turn releases the local claim"
+fi
+# With RENEW_SEC=1 a surviving renewer would post at least twice in this window.
+renewals_at_stop="$(count_requests POST 'renew')"
+sleep 2.5
+renewals_after="$(count_requests POST 'renew')"
+if [[ "$renewals_after" == "$renewals_at_stop" ]]; then
+  ok "no renew request arrives after stop ($renewals_at_stop before, $renewals_after after a 2.5s window)"
+else
+  bad "the claim kept being renewed after stop ($renewals_at_stop before, $renewals_after after)"
+fi
+if grep -q 'stopping during the turn for acme/widget#51' "$state/logs/worker.log"; then
+  ok "stop during a turn is logged as an aborted turn"
+else
+  bad "the aborted turn was not logged"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
