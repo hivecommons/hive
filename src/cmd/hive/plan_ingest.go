@@ -28,6 +28,12 @@ func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard
 			continue
 		}
 		res := planning.IngestPendingPlans(store, planning.Options{})
+		if res.DirErr != nil {
+			logger.Warn("plan-ingest: plan directory unusable; architect plans in this store cannot be ingested", "store", name, "error", res.DirErr)
+		}
+		for _, d := range res.Deferred {
+			logger.Warn("plan-ingest: plan file left for a later pass", "epic", d.EpicID, "store", name, "reason", d.Reason)
+		}
 		for _, id := range res.Ingested {
 			if dashSrv != nil {
 				dashSrv.AuditLog("planning", "plan_ingested", "epic="+id+" store="+name, planning.ArchitectAgentName)
@@ -50,6 +56,10 @@ func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard
 		total.Ingested = append(total.Ingested, res.Ingested...)
 		total.AlreadyDecomposed = append(total.AlreadyDecomposed, res.AlreadyDecomposed...)
 		total.Rejected = append(total.Rejected, res.Rejected...)
+		total.Deferred = append(total.Deferred, res.Deferred...)
+		if total.DirErr == nil {
+			total.DirErr = res.DirErr
+		}
 	}
 	return total
 }

@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/hivecommons/hive/pkg/beads"
 )
 
@@ -45,12 +47,14 @@ const (
 // window moot for a compliant architect.
 const PlanFileSettleAfter = 30 * time.Second
 
-// errPlanFileSettling is returned by readPlanFile for a file modified less than
+// errPlanFileSettling is returned by planDir.readPlan for a file modified less than
 // PlanFileSettleAfter ago; the ingest leaves it for a later cycle.
 var errPlanFileSettling = errors.New("plan file still being written")
 
-// planFileNow is the clock the settle check reads; tests override it.
-var planFileNow = time.Now
+// errPlanFileInvalid wraps every planDir.readPlan error that is the file's own
+// fault (not a regular file, too large, empty). Those reject the plan; any
+// other read error (EIO, EACCES) leaves it for a later pass.
+var errPlanFileInvalid = errors.New("invalid plan file")
 
 // PlanFilePrompt is the plan-file path as the architect is told it: relative
 // to its BD_DIR, which is the directory of the store that holds the epic.
@@ -59,13 +63,40 @@ func PlanFilePrompt(epicID string) string {
 }
 
 // PlanFilePath is where IngestPendingPlans looks for epicID's plan in store.
-// It returns "" when the store has no directory.
+// It returns "" when the store has no directory or epicID cannot name a file
+// inside plans/ (see planFileName).
 func PlanFilePath(store *beads.Store, epicID string) string {
 	dir := store.Dir()
-	if dir == "" || epicID == "" {
+	name := planFileName(epicID)
+	if dir == "" || name == "" {
 		return ""
 	}
-	return filepath.Join(dir, PlanFileDirName, epicID+planFileExt)
+	return filepath.Join(dir, PlanFileDirName, name)
+}
+
+// planFileName is epicID's plan file name inside plans/, or "" when epicID is
+// not a plain ID. Bead IDs are not validated when a store is loaded, so an ID
+// carrying a path separator or other bytes would otherwise let a planted bead
+// point the daemon's read and rename outside plans/.
+func planFileName(epicID string) string {
+	if epicID == "" || len(epicID) > 128 || epicID == "." || epicID == ".." {
+		return ""
+	}
+	for _, r := range epicID {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return ""
+		}
+	}
+	return epicID + planFileExt
+}
+
+// PlanIngestDeferral is a pending epic whose plan file was found but left in
+// place for a later pass, with the reason.
+type PlanIngestDeferral struct {
+	EpicID string
+	Reason string
 }
 
 // PlanIngestResult summarizes one IngestPendingPlans pass. Each slice holds
@@ -74,14 +105,26 @@ type PlanIngestResult struct {
 	// Ingested epics had a plan file that produced children this pass.
 	Ingested []string
 	// AlreadyDecomposed epics were still marked pending but already had
-	// children (a CLI run whose marker clear failed); the marker is cleared and
-	// no children are added.
+	// children (a CLI run whose marker clear failed), or another writer
+	// finished decomposing them during this pass; the marker is cleared and no
+	// children are added. No plan file is needed for this.
 	AlreadyDecomposed []string
-	// Rejected epics had a plan file that could not be turned into children.
+	// Rejected epics had a plan file that could not be turned into children
+	// because of the plan itself (no tasks, not a regular file, too large).
 	// The reason is recorded on the epic and the file is moved aside so the
 	// next cycle does not retry it; the re-kick throttle and attempt cap decide
 	// what happens next.
 	Rejected []string
+	// Deferred epics had a plan file that was left in place for a later pass:
+	// another writer holds the materialization claim right now, or a store
+	// write failed (disk full, read-only beads.json). The plan is not blamed.
+	Deferred []PlanIngestDeferral
+	// DirErr is set when the plans/ directory could not be created, opened
+	// safely (for example it is a symlink: nothing is ingested from the store
+	// this pass) or given its group mode (the pass still runs). Without it an
+	// operator would only see the attempt cap's "no plan arrived" and blame
+	// the model.
+	DirErr error
 }
 
 // IngestPendingPlans materializes every pending epic in store whose plan file
@@ -93,6 +136,11 @@ type PlanIngestResult struct {
 // `bd decompose` racing this pass for the same epic leaves exactly one child
 // set. Epics still in the design gate are skipped. opts is passed to
 // DecomposeFromOutput.
+//
+// plans/ sits in an agent-writable store directory, so every file operation
+// goes through one O_NOFOLLOW directory descriptor: a symlink planted as
+// plans/ or as a plan file is refused, and the inode that is checked is the
+// one that is read.
 func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	var res PlanIngestResult
 	if store == nil || store.Dir() == "" {
@@ -101,20 +149,22 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 
 	// Create the plan directory so the architect (another UID in the shared
 	// node group) can write into it and the daemon can move ingested files
-	// aside. Same mode and setgid rule as the store directory itself. It is
-	// created even when nothing is pending yet: the eval cycle ingests before
-	// it mints and kicks, so a store's first kick must find it in place.
-	planDir := filepath.Join(store.Dir(), PlanFileDirName)
-	if err := os.MkdirAll(planDir, 0o770); err == nil {
-		_ = os.Chmod(planDir, 0o770|os.ModeSetgid)
+	// aside. It is created even when nothing is pending yet: the eval cycle
+	// ingests before it mints and kicks, so a store's first kick must find it
+	// in place.
+	dir, err := openPlanDir(filepath.Join(store.Dir(), PlanFileDirName))
+	res.DirErr = err
+	if dir == nil {
+		return res
 	}
+	defer dir.Close()
 
 	var pending, staleClaims []string
 	hasChildren := map[string]bool{}
 	now := decomposeNow()
 	// ReadEach holds the read lock: collect IDs only, act after it returns.
 	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
-		if parent := b.Meta(MetaParentEpic); parent != "" && b.Meta(MetaOriginBead) == "" {
+		if parent := planChildEpic(b); parent != "" {
 			hasChildren[parent] = true
 		}
 		if b.Type != beads.TypeEpic || DesignGated(b) {
@@ -135,79 +185,164 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		}
 	}
 
-	if len(pending) == 0 {
-		return res
-	}
-
 	for _, id := range pending {
-		path := PlanFilePath(store, id)
-		output, err := readPlanFile(path)
+		name := planFileName(id)
+		if name == "" {
+			continue
+		}
+		// Children already exist (a CLI run whose marker clear failed): the
+		// repair is clearing the marker, which needs no plan file.
+		if hasChildren[id] {
+			if err := ClearDecomposePending(store, id); err != nil {
+				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "clearing decompose_pending: " + err.Error()})
+				continue
+			}
+			_ = dir.rename(name, name+planIngestedSuffix)
+			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+			continue
+		}
+		output, err := dir.readPlan(name, now)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errPlanFileSettling) {
+			continue
+		}
+		if err != nil && !errors.Is(err, errPlanFileInvalid) {
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "reading plan file: " + err.Error()})
 			continue
 		}
 		epic, getErr := store.Get(id)
 		if getErr != nil {
 			continue
 		}
-		if hasChildren[id] {
-			_ = ClearDecomposePending(store, id)
-			_ = os.Rename(path, path+planIngestedSuffix)
-			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
-			continue
-		}
 		if err == nil {
 			_, err = DecomposeFromOutput(store, epic, output, opts)
 		}
-		if errors.Is(err, ErrDecomposeNotPending) || errors.Is(err, ErrAlreadyDecomposed) {
-			// Another writer (a `bd decompose` run) got there between the
-			// snapshot above and the claim. Its children are the plan; keep
-			// the file for audit rather than rejecting it.
-			_ = os.Rename(path, path+planIngestedSuffix)
+		switch {
+		case err == nil:
+			_ = dir.rename(name, name+planIngestedSuffix)
+			res.Ingested = append(res.Ingested, id)
+		case errors.Is(err, ErrAlreadyDecomposed):
+			// The claim found children the snapshot missed: same repair as
+			// the hasChildren case above.
+			if cerr := ClearDecomposePending(store, id); cerr != nil {
+				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "clearing decompose_pending: " + cerr.Error()})
+				continue
+			}
+			_ = dir.rename(name, name+planIngestedSuffix)
 			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
-			continue
-		}
-		if err != nil {
-			reason := fmt.Sprintf("plan file %s rejected: %v", filepath.Base(path), err)
-			_ = store.SetMetadata(id, MetaDecomposeFailedReason, reason)
-			_ = os.Rename(path, path+planRejectedSuffix)
+		case errors.Is(err, ErrDecomposeNotPending):
+			// Another writer (a `bd decompose` run) got there between the
+			// snapshot above and the claim. Only when it has finished (the
+			// marker is gone) are its children the plan. While its claim is
+			// live it may still fail and hand the epic back to pending, so
+			// the file stays for that case.
+			if fresh, gerr := store.Get(id); gerr == nil && fresh.Meta(MetaDecomposePending) == "" {
+				_ = dir.rename(name, name+planIngestedSuffix)
+				res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+				continue
+			}
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "another writer is materializing this epic"})
+		case errors.Is(err, errPlanFileInvalid), errors.Is(err, ErrPlanNoTasks):
+			reason := fmt.Sprintf("plan file %s rejected: %v", name, err)
+			// Record the reason before moving the file aside: the file is the
+			// only other copy of what went wrong.
+			if serr := store.SetMetadata(id, MetaDecomposeFailedReason, reason); serr != nil {
+				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "recording rejection: " + serr.Error()})
+				continue
+			}
+			_ = dir.rename(name, name+planRejectedSuffix)
 			res.Rejected = append(res.Rejected, id)
-			continue
+		default:
+			// A store write failed part-way (DecomposeFromOutput released its
+			// claim): the plan is not at fault, so it stays for the next pass.
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: err.Error()})
 		}
-		_ = os.Rename(path, path+planIngestedSuffix)
-		res.Ingested = append(res.Ingested, id)
 	}
 	return res
 }
 
-// readPlanFile reads a plan file, refusing anything but a regular file (a
-// symlink could otherwise point the daemon at a file the architect cannot
-// read itself), anything larger than maxPlanFileBytes, and (with
-// errPlanFileSettling) anything modified within PlanFileSettleAfter.
-func readPlanFile(path string) (string, error) {
-	info, err := os.Lstat(path)
+// planDir is an open, symlink-free handle on a store's plans/ directory.
+type planDir struct {
+	f *os.File
+}
+
+// openPlanDir creates path if missing and opens it with O_NOFOLLOW, so a
+// symlink planted in its place (the store directory is agent-writable) is
+// refused rather than followed. The permission fix-up runs on the descriptor:
+// a path-based chmod would follow a symlink and re-permission whatever it
+// points at. Mode and setgid match the store directory itself. When only the
+// mode fix-up fails it returns the open directory together with the error.
+func openPlanDir(path string) (*planDir, error) {
+	// MkdirAll leaves an existing entry alone; whether it is a real
+	// directory is decided by the O_NOFOLLOW open below.
+	if err := os.MkdirAll(path, 0o770); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("creating plan directory %s: %w", path, err)
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("opening plan directory %s (a symlink or non-directory is refused): %w", path, err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("stat plan directory %s: %w", path, err)
+	}
+	if want := os.ModeDir | os.ModeSetgid | 0o770; info.Mode()&(os.ModeDir|os.ModeSetgid|os.ModePerm) != want {
+		if err := f.Chmod(os.ModeSetgid | 0o770); err != nil {
+			// Not fatal: the directory is safe to use, the architect may
+			// just be unable to write into it. Reported, not swallowed.
+			return &planDir{f: f}, fmt.Errorf("setting mode on plan directory %s: %w", path, err)
+		}
+	}
+	return &planDir{f: f}, nil
+}
+
+func (d *planDir) Close() error { return d.f.Close() }
+
+func (d *planDir) fd() int { return int(d.f.Fd()) }
+
+// rename moves a plan file aside within plans/.
+func (d *planDir) rename(from, to string) error {
+	return unix.Renameat(d.fd(), from, d.fd(), to)
+}
+
+// readPlan reads plans/<name>. The file is opened O_NOFOLLOW|O_NONBLOCK and
+// every check runs on the opened descriptor, so a symlink (which could point
+// the daemon at a file the architect cannot read itself) or a FIFO is refused,
+// and the size and settle checks apply to the inode actually read. A file
+// modified within PlanFileSettleAfter of now returns errPlanFileSettling.
+// Errors that are the file's own fault wrap errPlanFileInvalid.
+func (d *planDir) readPlan(name string, now time.Time) (string, error) {
+	fd, err := unix.Openat(d.fd(), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ELOOP) {
+		return "", fmt.Errorf("%w: not a regular file", errPlanFileInvalid)
+	}
+	if err != nil {
+		return "", &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("not a regular file")
+		return "", fmt.Errorf("%w: not a regular file", errPlanFileInvalid)
 	}
-	if planFileNow().Sub(info.ModTime()) < PlanFileSettleAfter {
+	if now.Sub(info.ModTime()) < PlanFileSettleAfter {
 		return "", errPlanFileSettling
 	}
-	if info.Size() > maxPlanFileBytes {
-		return "", fmt.Errorf("larger than %d bytes", maxPlanFileBytes)
-	}
-	f, err := os.Open(path)
+	// Read one byte past the cap so a file that grew after the stat is
+	// refused rather than silently truncated.
+	data, err := io.ReadAll(io.LimitReader(f, maxPlanFileBytes+1))
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxPlanFileBytes))
-	if err != nil {
-		return "", err
+	if info.Size() > maxPlanFileBytes || len(data) > maxPlanFileBytes {
+		return "", fmt.Errorf("%w: larger than %d bytes", errPlanFileInvalid, maxPlanFileBytes)
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return "", fmt.Errorf("empty plan")
+		return "", fmt.Errorf("%w: empty plan", errPlanFileInvalid)
 	}
 	return string(data), nil
 }
