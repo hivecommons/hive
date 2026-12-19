@@ -3746,6 +3746,8 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskResumed(msg)
 		case "task_release":
 			s.handleTaskRelease(msg)
+		case "rework_accept":
+			s.handleReworkAccept(msg)
 		case "task_park":
 			s.handleTaskPark(msg)
 		case "task_unpark":

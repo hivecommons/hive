@@ -299,3 +299,52 @@ func TestReworkCall_AutomaticUpkeepIsNotAcceptance(t *testing.T) {
 		t.Fatalf("released=%d, want 1: a renewal by upkeep must not save the claim", released)
 	}
 }
+
+// A connected contributor's only claim writes are hub upkeep, so it accepts a
+// call with the relay frame; the frame counts only for the claim's holder.
+func TestReworkCall_RelayFrameAcceptsForTheHolderOnly(t *testing.T) {
+	hub, _, l := reworkPolicyHub(t, stagelabels.ReturnedToContributor, "contributor-lane:changes-requested")
+	t0 := time.Now()
+	if offered, _ := hub.sweepReworkOffers(t0); offered != 1 {
+		t.Fatalf("offered=%d, want 1", offered)
+	}
+	if hub.acceptReworkForHolder("c-other#z", "myorg/repo1", 100) {
+		t.Fatal("a non-holder accepted the call")
+	}
+	// Upkeep alone is not an acceptance.
+	hub.renewClaimForLease("c-worker#a", "myorg/repo1", 100)
+	if v := hub.reworkOffersForView(t0); len(v) != 1 || v[0].Accepted {
+		t.Fatalf("upkeep accepted the call: %+v", v)
+	}
+	if !hub.acceptReworkForHolder("c-worker#a", "myorg/repo1", 100) {
+		t.Fatal("the holder's rework_accept was not accepted")
+	}
+	if _, released := hub.sweepReworkOffers(t0.Add(61 * time.Second)); released != 0 {
+		t.Fatalf("released=%d after relay acceptance, want 0", released)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 100); !ok {
+		t.Fatal("accepted claim was released")
+	}
+}
+
+// A previous holder's acceptance must not exempt a new holder: the changed-hands
+// check runs before the Accepted check.
+func TestReworkCall_AcceptedOfferDoesNotExemptNewHolder(t *testing.T) {
+	hub, _, l := reworkPolicyHub(t, stagelabels.ReturnedToContributor, "contributor-lane:changes-requested")
+	t0 := time.Now()
+	hub.sweepReworkOffers(t0)
+	if !hub.acceptReworkForHolder("c-worker#a", "myorg/repo1", 100) {
+		t.Fatal("accept failed")
+	}
+	l.ReleaseByHolderID("c-worker#a", claims.ReasonCoveringPRDone, claims.Key("myorg/repo1", 100))
+	seedPRHeldContributorClaim(t, l, 100, "c-worker#b", "worker", "b", "myorg/repo1", 200)
+	if offered, _ := hub.sweepReworkOffers(t0.Add(time.Second)); offered != 0 {
+		t.Fatalf("stale offer pass offered=%d, want 0 (offer dropped)", offered)
+	}
+	if offered, _ := hub.sweepReworkOffers(t0.Add(2 * time.Second)); offered != 1 {
+		t.Fatalf("new holder offered=%d, want a fresh call", offered)
+	}
+	if v := hub.reworkOffersForView(t0.Add(2 * time.Second)); len(v) != 1 || v[0].Accepted || v[0].HolderID != "c-worker#b" {
+		t.Fatalf("view=%+v, want a fresh unaccepted call for the new holder", v)
+	}
+}

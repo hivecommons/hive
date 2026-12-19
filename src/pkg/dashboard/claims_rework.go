@@ -30,7 +30,8 @@ package dashboard
 // re-claiming the item goes through claims.Ledger.Claim, which fires the
 // ledger's OnClaimed hook (InstallClaimHooks). noteReworkAccepted is appended to
 // that same hook, so the "renew", "re-claim" and relay claim-on-start paths all
-// count without a new wire mechanism. The hub's own automatic upkeep is NOT an
+// count. A connected contributor, whose only claim writes are hub upkeep, takes
+// the call with the relay frame "rework_accept" (handleReworkAccept). The hub's own automatic upkeep is NOT an
 // acceptance: the lease renewal that rides every progress, park and pause
 // message (renewClaimForLease) and the PR-held sweep's HoldForPR re-hold both
 // reach OnClaimed as OutcomeRenewed, so they run under
@@ -236,6 +237,55 @@ func (h *ContributeWSHub) acceptReworkOffer(key string, c claims.Claim) (prKey, 
 	}
 	offer.Accepted = true
 	return offer.PRKey, offer.Reason, true
+}
+
+// handleReworkAccept is the connected contributor's explicit acceptance of an
+// open rework call (relay frame "rework_accept", repo + number, defaulting to
+// the connection's current task). Hub upkeep is not an acceptance and a human's
+// POST /api/claims is a takeover, so without this frame a relay holder had no
+// way to take the call and every call ended in a release. The frame only counts
+// for a claim this connection holds; anything else is ignored.
+func (s *wsSession) handleReworkAccept(msg WSMessage) {
+	h, c := s.h, s.contributor
+	if h == nil || c == nil {
+		return
+	}
+	repo, number := msg.Repo, msg.Number
+	if repo == "" || number <= 0 {
+		c.mu.Lock()
+		if t := c.currentTask; t != nil {
+			repo, number = t.Repo, t.Number
+		}
+		c.mu.Unlock()
+	}
+	if repo == "" || number <= 0 {
+		return
+	}
+	accepted := h.acceptReworkForHolder(identityOf(c), repo, number)
+	if c.ws != nil {
+		_ = c.send(WSMessage{Type: "rework_accepted", Seq: msg.Seq, Repo: repo, Number: number,
+			Stage: map[bool]string{true: "accepted", false: "no_open_call"}[accepted]})
+	}
+}
+
+// acceptReworkForHolder accepts the open call on repo#number when the ledger's
+// claim there is held by identity.
+func (h *ContributeWSHub) acceptReworkForHolder(identity, repo string, number int) bool {
+	l := h.claimsLedger()
+	if l == nil || identity == "" {
+		return false
+	}
+	c, ok := l.LookupKey(claims.Key(repo, number))
+	if !ok || c.HolderID != identity {
+		return false
+	}
+	prKey, reason, ok := h.acceptReworkOffer(c.Key(), c)
+	if !ok {
+		return false
+	}
+	h.logger.Info("[claims] rework call accepted: holder confirmed over the relay",
+		"issue", c.Key(), "holder", c.Holder, "kind", c.Kind, "pr", prKey, "reason", reason)
+	return true
 }
 
 // withoutReworkAcceptance runs fn, a hub-initiated claim write (lease upkeep or
