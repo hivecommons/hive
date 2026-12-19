@@ -497,9 +497,9 @@ test('the reading pane reserves its slot before anything is selected', () => {
   assert.match(open, /class="inbox-mail[^"]*has-reading/);
   assert.match(open, /class="inbox-mail[^"]*has-reading-pane/);
   // The layout rules that make the slot real are part of the page.
-  assert.ok(html.includes('.inbox-mail.has-reading-pane .inbox-reading { grid-column: 3; grid-row: 2; }'), 'the empty state is placed in the reading column');
-  assert.ok(html.includes('.inbox-mail.no-rail.has-reading-pane .inbox-reading { grid-column: 2; }'), 'and in the right column without a rail');
-  assert.ok(html.includes('.inbox-mail.has-reading-pane { grid-template-columns: 200px'), 'the pane column is reserved');
+  assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }'), 'the empty state is placed in the reading column');
+  assert.ok(html.includes('.inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }'), 'and in the right column without a rail');
+  assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px'), 'the pane column is reserved');
 });
 
 // A renamed Plaud item with no source time is dated by the hive's ingest
