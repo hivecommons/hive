@@ -130,9 +130,12 @@ func TestActorCardSurfacesWiring(t *testing.T) {
 // with no live role and no profile keeps those fields empty, so the card omits
 // them instead of inventing a role or a tier.
 func TestEnrichStageTrackerPeopleSourcesIdentityFacts(t *testing.T) {
-	hub, s := clankerTestHub(t)
+	_, s := clankerTestHub(t)
 	s.deps.Config.Hub.ClankerAgentRoles = []string{"reviewer"}
 	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+	// enrich reads the hub the server serves tracker builds from, which
+	// RegisterAPI installs; the helper's own hub is a standalone one.
+	hub := s.contributeHub
 	now := time.Now()
 	hub.mu.Lock()
 	hub.connections["c-alice"] = &ContributorConnection{

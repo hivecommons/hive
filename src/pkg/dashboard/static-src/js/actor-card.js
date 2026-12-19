@@ -15,7 +15,7 @@
        - The STABLE ID of the identity being shown always leads the second
          position, because that is what ties a face to a relay.
        The card is a string only; attaching it to markup is actorCardAttach, so
-       an <img> face and an <svg> glyph get it the one correct way each. */
+       an image face and an SVG glyph get it the one correct way each. */
 
     // Kinds the card knows how to describe; anything else is treated as a
     // plain identity (login only), never guessed.
@@ -132,9 +132,10 @@
       return lines.filter(Boolean).join('\n');
     }
 
-    // Attach the card to either kind of face: an <img> carries it as its own
-    // title attribute (it cannot hold an SVG <title>), an <svg> glyph as a
-    // <title> child. One hover either way, and no second title is left behind.
+    // Attach the card to either kind of face: an image carries it as its own
+    // title attribute (an image cannot hold a title element), an SVG glyph as
+    // that element's title child. One hover either way, and no second title is
+    // left behind.
     function actorCardAttach(html, a) {
       const card = actorCardText(a);
       if (!card || !html) return html || '';
@@ -143,7 +144,12 @@
         if (/\stitle="/.test(s)) return s.replace(/^(<img\b[^>]*?\s)title="[^"]*"/, (m, head) => head + 'title="' + esc(card) + '"');
         return s.replace(/^<img\b/, '<img title="' + esc(card) + '"');
       }
-      return s.replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
+      // A glyph: the caller hands this an SVG element, whose opening tag is the
+      // first tag in the string, so the card goes in as its title child.
+      if (s.charAt(0) !== '<') return s;
+      const open = s.indexOf('>');
+      if (open < 0) return s;
+      return s.slice(0, open + 1) + '<title>' + esc(card) + '</title>' + s.slice(open + 1);
     }
 
     // Resolve one login against the tracker's People block (the identity facts
