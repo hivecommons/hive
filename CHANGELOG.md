@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.323.2)
+
+### Changed
+
+- The left menu's All agents section now draws one line per person and role for ClankeR-run agents: a contributor running several relay instances of the same role (for example seven `scanner` connections) sees a single row with a `×N` suffix instead of N identical rows, and the row's hover lists every `c-` relay id oldest first so the individual instances stay identifiable. A single instance keeps the existing row unchanged, and the section's "(n)" count still counts instances, not rows.
+
+### Fixed
+
+- A stage-072 PR that briefly leaves 072 and comes back on the same head no longer gets a fresh rework requeue budget: the hub now keeps the 15-minute spacing and the three-requeue cap per head across stage flaps ([#25169](https://github.com/hivecommons/hive/issues/25169)).
+
 ## 2026-12-19 (v6.323.1)
 
 ### Fixed
