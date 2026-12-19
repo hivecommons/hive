@@ -299,9 +299,30 @@ func TestForgeRelayPostsInlineReviewComments(t *testing.T) {
 	}
 }
 
-// A line the forge refuses to anchor (a stale head among them) does not lose
-// the finding: the review is resubmitted once with every comment folded
-// into the summary body, the same fallback the GitHub watcher applies.
+func TestForgeRelayRejectsInlineCommentEmptiedBySanitization(t *testing.T) {
+	t.Setenv("HIVE_AGENT_AI_ATTRIBUTION_FILTER", "")
+	h := newVerdictHarness(t)
+	fake := &fakeForgejoReviewAPI{}
+	relayOnFakeForgejoReviews(t, fake)
+	req := relayInlineCommentRequest()
+	req.Comments[1].Body = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+	path := writeRelayRequest(t, h.relay.reviewDir, "r.json", req)
+	h.relay.scanOnce(context.Background())
+
+	var rr github.ReviewResponse
+	readRelayResult(t, path, &rr)
+	if rr.OK || !strings.Contains(rr.Error, "inline comment 1 requires a body after sanitization") {
+		t.Fatalf("resp = %+v, want a permanent shape error", rr)
+	}
+	assertExists(t, path, false)
+	assertExists(t, path+".bad", true)
+	if len(fake.posts) != 0 {
+		t.Fatalf("posted %d reviews, want none", len(fake.posts))
+	}
+}
+
+// A create-review 422 can indicate an invalid line anchor. Retry once
+// with every comment folded into the summary body, as on GitHub.
 func TestForgeRelayFoldsInlineCommentsOnAnchorRefusal(t *testing.T) {
 	h := newVerdictHarness(t)
 	fake := &fakeForgejoReviewAPI{refusals: []string{"the comment position is not part of the diff"}}
@@ -317,8 +338,8 @@ func TestForgeRelayFoldsInlineCommentsOnAnchorRefusal(t *testing.T) {
 	if !rr.OK || rr.Error != "" {
 		t.Fatalf("resp = %+v, want OK after the fold retry", rr)
 	}
-	if !strings.Contains(rr.Note, "folded") {
-		t.Errorf("note = %q, want the fold explained", rr.Note)
+	if !strings.Contains(rr.Note, "folded") || !strings.Contains(rr.Note, "HTTP 422") {
+		t.Errorf("note = %q, want the fold and validation failure explained", rr.Note)
 	}
 	if len(fake.posts) != 2 {
 		t.Fatalf("posted %d reviews, want the refused one and the folded retry", len(fake.posts))

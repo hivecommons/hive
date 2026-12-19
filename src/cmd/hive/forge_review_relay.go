@@ -219,6 +219,27 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 		// is wrong by construction, on any forge (#8067).
 		shapeErr = github.RedactedQuoteRefusal(req.Body)
 	}
+	sanitize := func(text string) string {
+		return github.NeutralizeSlashCommands(prosefilter.StripAgentAttribution(prosefilter.Sanitize(text)))
+	}
+	// Keep the sanitized bodies for both the threaded review and a folded
+	// retry. Reject a comment whose entire body was removed by the filter
+	// before admission or any forge calls.
+	var sanitizedComments []github.ReviewInlineComment
+	var inline []forge.ReviewInlineComment
+	if shapeErr == "" {
+		sanitizedComments = slices.Clone(req.Comments)
+		for i := range sanitizedComments {
+			rc := &sanitizedComments[i]
+			rc.Body = sanitize(rc.Body)
+			if strings.TrimSpace(rc.Body) == "" {
+				shapeErr = fmt.Sprintf("inline comment %d requires a body after sanitization", i)
+				break
+			}
+			// Gitea has no range comments, so anchor on the last line.
+			inline = append(inline, forge.ReviewInlineComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: rc.Body})
+		}
+	}
 	if shapeErr == "" && strings.TrimSpace(req.Report) != "" {
 		// The report is recorded with the review, so it must validate before
 		// anything is posted, exactly as record_verdict demands.
@@ -312,23 +333,7 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 			apiEvent, state, _ = github.ReviewEventToAPI("comment")
 		}
 	}
-	sanitize := func(text string) string {
-		return github.NeutralizeSlashCommands(prosefilter.StripAgentAttribution(prosefilter.Sanitize(text)))
-	}
 	body := sanitize(req.Body)
-	// Inline comments ride the one review call as line-anchored threads
-	// (hivecommons/hive#25490), sanitized like the body: the adapter pins
-	// them to the head it reads, so a line the diff cannot anchor fails
-	// visibly, and a refusal is retried below with every comment folded
-	// into the body - the same fold the GitHub watcher applies. The Gitea
-	// family has no range comments, so a range anchors on its last line.
-	sanitizedComments := slices.Clone(req.Comments)
-	var inline []forge.ReviewInlineComment
-	for i := range sanitizedComments {
-		rc := &sanitizedComments[i]
-		rc.Body = sanitize(rc.Body)
-		inline = append(inline, forge.ReviewInlineComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: rc.Body})
-	}
 	if downgradeNote != "" {
 		// A comment the forge will accept: a downgraded approve may have had
 		// no body of its own.
@@ -384,7 +389,7 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 			}
 			// The relay opens and reviews as the same user. If the forge
 			// refuses its verdict on its own PR (#15666), post a comment.
-			if event != forge.ReviewEventComment && forgeOwnReviewRefusal(err) {
+			if event != forge.ReviewEventComment && forge.IsOwnReviewRefusal(err) {
 				body = github.ContributorCommentBody(body)
 				event = forge.ReviewEventComment
 				_, state, _ = github.ReviewEventToAPI("comment")
@@ -394,15 +399,16 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 				downgradeNote += apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
 				continue
 			}
-			// A refused line anchor folds every sanitized comment into the
-			// summary, retaining its original location (including ranges).
-			if len(inline) > 0 && forge.IsInlineAnchorRefusal(err) {
+			// A create-review validation failure may be due to an invalid
+			// line anchor. Try once without threads, retaining every
+			// sanitized finding and its original location in the summary.
+			if len(inline) > 0 && forge.IsReviewValidationRefusal(err) {
 				body = github.FoldInlineComments(body, sanitizedComments)
 				inline = nil
 				if downgradeNote != "" {
 					downgradeNote += "\n"
 				}
-				downgradeNote += "inline comments folded into the review body: the forge refused a line anchor"
+				downgradeNote += "inline comments folded into the review body after the forge rejected the review with HTTP 422"
 				continue
 			}
 			break
@@ -434,20 +440,6 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	writeRelayResult(path, github.ReviewResponse{OK: true, Number: req.Number, State: state, ThreadID: threadID, Note: downgradeNote, At: r.stamp()})
 	r.settle(path, "", false)
 	r.logger.Info("forge request relay: review posted", "agent", req.Agent, "repo", req.Repo, "number", req.Number, "state", state)
-}
-
-// forgeOwnReviewRefusal reports whether err is the forge's refusal to let
-// the requesting account approve or request changes on its own pull request
-// (Gitea and Forgejo answer 422 "approve your own pull is not allowed" and
-// "reject your own pull is not allowed"). The relay opens and reviews change
-// requests as the same user, so this is the forge's counterpart of the 422
-// GitHub gives the App on its own pull requests.
-func forgeOwnReviewRefusal(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "approve your own pull") || strings.Contains(msg, "reject your own pull")
 }
 
 // forgeReviewThreadBelongsToHive reports whether commentID names a review
