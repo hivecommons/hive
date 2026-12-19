@@ -34,6 +34,19 @@ type ClaimsConfig struct {
 	ContributorTTLS int `yaml:"contributor_ttl_s,omitempty" json:"contributor_ttl_s,omitempty"`
 	// MaxTTLS caps requested ranked-claim lifetimes. 0 uses the package default.
 	MaxTTLS int `yaml:"max_ttl_s,omitempty" json:"max_ttl_s,omitempty"`
+	// LivenessGraceS is how long, in seconds, a relay contributor's issue
+	// claim may stand with NO live contributor connection for its holder
+	// before the hub's claim liveness reaper releases it. The disconnect
+	// release needs the connection it is tearing down, so a relay that is
+	// killed without one — the process dies, the spoke or hub restarts —
+	// would otherwise leave the issue parked as "Claimed · @x's clanker"
+	// until the claim's own TTL. The window must outlast the relay's
+	// reconnect backoff (BASE_RECONNECT_DELAY_MS .. MAX_RECONNECT_DELAY_MS,
+	// 1s–60s) plus dial, TLS, auth and the lease resume, so a relay that
+	// merely blipped is never reaped. 0 → DefaultClaimLivenessGrace (5m);
+	// negative turns the reaper off. Human and agent claims are never
+	// reaped.
+	LivenessGraceS int `yaml:"liveness_grace_s,omitempty" json:"liveness_grace_s,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.
 	// Nil defaults to on when claims are enabled.
 	Comment *bool `yaml:"comment,omitempty" json:"comment,omitempty"`
@@ -110,6 +123,16 @@ const (
 // DefaultContributorGrace is the contributor_grace_s default.
 const DefaultContributorGrace = 15 * time.Minute
 
+// DefaultClaimLivenessGrace is the liveness_grace_s default: five minutes.
+// The window is a hold, not a timeout to tune against work. It only has to
+// outlast the relay's reconnect backoff (1s–60s) plus dial, TLS, auth and the
+// lease resume, with margin for one blip inside another, so a reconnect can
+// never race a release that was decided while the socket was down. It is
+// deliberately far shorter than the 30-minute contributor claim/lease TTL:
+// the whole point is to free an issue long before an abandoned claim lapses,
+// while still never touching a holder that is merely reconnecting.
+const DefaultClaimLivenessGrace = 5 * time.Minute
+
 // EffectiveContributorGrace returns contributor_grace_s with the default
 // applied; 0 means the grace is off.
 func (c ClaimsConfig) EffectiveContributorGrace() time.Duration {
@@ -120,6 +143,18 @@ func (c ClaimsConfig) EffectiveContributorGrace() time.Duration {
 		return DefaultContributorGrace
 	}
 	return time.Duration(c.ContributorGraceS) * time.Second
+}
+
+// EffectiveLivenessGrace returns liveness_grace_s with the default applied;
+// 0 means the claim liveness reaper is off.
+func (c ClaimsConfig) EffectiveLivenessGrace() time.Duration {
+	switch {
+	case c.LivenessGraceS < 0:
+		return 0
+	case c.LivenessGraceS == 0:
+		return DefaultClaimLivenessGrace
+	}
+	return time.Duration(c.LivenessGraceS) * time.Second
 }
 
 // EffectiveContributorFlap returns the contributor flap cool-off settings
