@@ -79,7 +79,12 @@ store. The plan review panel shows the reason at once; the plan list badge
 shows it once the epic is marked stuck. A store write that fails during the
 ingest is not blamed on the plan: the children built before the failure are
 detached and closed, the file stays in place and the next pass retries the
-whole plan. `plans/` and the plan files are opened without following
+whole plan. If only the final write fails (clearing `decompose_pending` after
+the children exist), the children stand and the file also stays in place: a
+daemon restart before that write reaches disk reads the epic as an abandoned
+claim, rolls the children back and rebuilds them from the file; otherwise the
+file is simply left behind, and you can delete it once the plan shows in
+review. `plans/` and the plan files are opened without following
 symlinks. A symlinked `plans/`, or a `plans/` whose mode the daemon cannot
 enforce, is refused for the whole store: the refusal is logged and nothing in
 that store is ingested that pass. A symlinked plan file fails only its own
@@ -93,8 +98,12 @@ the children. A claim older than `planning.DecomposeClaimStaleAfter` (its
 writer died mid-way) is handed back to pending on the next ingest pass, so the
 epic is not left stuck. Any children that writer created after taking the
 claim are a fragment of the plan, so they are detached and closed and the
-whole plan is materialized again; children older than the claim are kept. The ingest pass also creates `plans/` before the first
-kick. The prompt no longer asks the architect to run `bd decompose`; operators
+whole plan is materialized again; children older than the claim are kept.
+While a claim is held the epic still counts as queued in the plan list and on
+the PLANNING tile, and the auto-approve sweep leaves its draft alone; once the
+claim is stale the epic shows as stuck, so an epic whose claim was abandoned
+while planning is disallowed (and the ingest does not run) is still visible.
+The ingest pass also creates `plans/` before the first kick. The prompt no longer asks the architect to run `bd decompose`; operators
 can still run it on a plan file to materialize the children immediately, and
 once the daemon has ingested an epic a later `bd decompose` of it is refused
 (`decomposed_at` stays on the epic) rather than building a second child set.
@@ -177,9 +186,9 @@ in the **⧉ Plan** toast, and on the governor **PLANNING** tile:
 
 You paused it deliberately; this message makes sure you know that is *why*
 nothing is happening, and points you at the fix. Resume the architect (or let its
-cadence fire) and it picks up every queued plan on the next cycle, clears the
-`decompose_pending` marker as it materializes children, and the normal
-plan-review flow takes over.
+cadence fire) and it writes a plan file for every queued plan on its next
+cycle; the daemon's ingest then materializes the children and clears the
+`decompose_pending` marker, and the normal plan-review flow takes over.
 
 Everything here drives the architect through the same out-of-band kick path the
 governor already uses (`SendKick` / `IsPaused`); it never touches the
@@ -271,7 +280,7 @@ modal uses, compressed to fit next to the issue number:
 | `✎` | design / design_review | design queued or posted, waiting for approval |
 | `✎⚠` | design_stuck | design revisions exhausted — needs a human |
 | `⧗` | queued | accepted, waiting for the architect to break it into tasks |
-| `⚠` | stuck | the architect exhausted its attempts, or its last kick is over 12h old (`DecomposeStuckAfter`) with nothing built — click to retry |
+| `⚠` | stuck | the architect exhausted its attempts, its last kick is over 12h old (`DecomposeStuckAfter`) with nothing built, or a materialization claim was abandoned (older than `DecomposeClaimStaleAfter`) — click to retry |
 | `● N` | review | N tasks drafted, waiting for your approval |
 | `▶ d/N` | executing | approved; d of N tasks done |
 | `✓ N` | done | approved and every task closed |
@@ -299,7 +308,8 @@ The governor's **PLANNING** metric summarizes plan state across all bead stores:
 - **review** — drafts awaiting human approval,
 - **queued** — issue-sourced epics not yet built by the architect
   (`decompose_pending`),
-- **⚠N** — plans stuck after the architect's attempt budget ran out,
+- **⚠N** — plans stuck: the architect's attempt budget ran out, its plan file
+  was rejected, or a materialization was abandoned mid-way,
 - and a **⏸** marker plus a warning tooltip when queued work is blocked on a
   paused architect.
 

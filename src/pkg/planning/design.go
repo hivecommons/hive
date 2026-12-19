@@ -452,7 +452,7 @@ func AutoApproveDraftsExcept(store *beads.Store, skip func(epic *beads.Bead) boo
 		if b.Type != beads.TypeEpic || b.Meta(MetaPlanStatus) != PlanStatusDraft {
 			continue
 		}
-		if DecomposePending(b) || DesignGated(b) {
+		if DecomposeQueued(b) || DesignGated(b) {
 			continue
 		}
 		if skip != nil && skip(b) {
