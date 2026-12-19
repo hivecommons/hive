@@ -75,7 +75,7 @@ project:
 #       clanker_requested_approved_users:             # optional; matched on the account ID
 #         - id: 1234567
 #           login: someone
-#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}, {contribute_url}; max 4000 bytes
 #       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
 #   repo_policies:
 #     - repo: owner/name

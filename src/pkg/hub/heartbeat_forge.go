@@ -7,16 +7,20 @@ import (
 )
 
 // Sanitizers for the spoke-reported forge of a hive's primary repo
-// (HeartbeatPayload.ForgeKind/ForgeBaseURL/ForgeLogin, hivecommons/hive#20181).
+// (HeartbeatPayload.ForgeKind/ForgeBaseURL/ForgeLogin, hivecommons/hive#20181,
+// with NoGitHubRepos alongside them, hivecommons/hive#25413).
 //
 // A Forgejo-only spoke has an empty github block, so its github_host is the
 // github.com default and, before these fields, the hub drew it as a GitHub
 // hive linked to a github.com repo that does not exist. The dashboard now
 // builds the Location pill, the repo link and the "as:" line from these
-// values whenever the kind is not GitHub. Nothing on the hub routes or
-// authenticates a hive by them. The one classification is the LFX Insights
-// derivation (affiliation_lfx_projects.go), which counts a heartbeat-only
-// hive as public GitHub only when the kind says github.
+// values whenever the kind is not GitHub. Nothing on the hub routes a hive by
+// them, but they are no longer display-only. sanitizeHeartbeatForgeKind
+// together with NoGitHubRepos gates credential delivery: forgeOnlyHive
+// (cluster_app_key.go) withholds the cluster's standing GitHub App identity
+// from a spoke that manages no GitHub repo. The other classification is the
+// LFX Insights derivation (affiliation_lfx_projects.go), which counts a
+// heartbeat-only hive as public GitHub only when the kind says github.
 
 // sanitizeHeartbeatForgeKind keeps a known forge kind, lower-cased, and drops
 // anything else. An unknown kind is dropped rather than recorded so the row

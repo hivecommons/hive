@@ -33,6 +33,21 @@ type PRMergeState struct {
 	CIRed bool
 	// RedChecks names them.
 	RedChecks []string
+	// CITotal is how many gating checks and statuses were read on HeadSHA
+	// (SummarizeCommitChecks' Total: merge-metadata contexts and ignorable
+	// advisory checks excluded, DCO excluded because the DCO app reports on
+	// every commit whether or not a workflow ran). Zero with CIKnown true is
+	// a head nothing gating ran on; merge-now refuses it rather than reading
+	// that silence as green.
+	CITotal int
+	// CIPending counts the checks and statuses on HeadSHA still running
+	// (SummarizeCommitChecks' Pending plus a DCO context that has not
+	// concluded). The dashboard's merge-now refuses while it is above zero.
+	CIPending int
+	// CIKnown is true when the checks on HeadSHA were read. It is false when
+	// the PR is not open, has no head, or the read failed; merge-now fails
+	// closed on false.
+	CIKnown bool
 }
 
 // NeedsRebase reports a head GitHub will not merge as it stands: behind
@@ -101,9 +116,27 @@ func (c *Client) GetPRMergeState(ctx context.Context, repo string, number int) (
 		st.WorkflowPushPaths = slices.Compact(st.WorkflowPushPaths)
 	}
 	if strings.EqualFold(st.State, "open") && st.HeadSHA != "" {
-		if sum, err := SummarizeCommitChecks(ctx, c.client, owner, repoName, st.HeadSHA); err == nil && len(sum.Red) > 0 {
-			st.CIRed = true
-			st.RedChecks = sum.Red
+		if sum, err := SummarizeCommitChecks(ctx, c.client, owner, repoName, st.HeadSHA); err == nil {
+			st.CIKnown = true
+			st.CITotal = sum.Total
+			st.CIPending = sum.Pending
+			st.RedChecks = slices.Clone(sum.Red)
+			// The DCO context is reported apart from the CI counts, but it
+			// still gates the merge: a red sign-off refuses and a pending one
+			// waits, like any other check (hivecommons/hive#25431). It does
+			// not add to CITotal: the DCO app reports on every commit, so it
+			// is no evidence that a workflow ran.
+			switch {
+			case sum.DCO < 0:
+				st.CIRed = true
+				st.RedChecks = append(st.RedChecks, "DCO")
+			case sum.DCOPending:
+				st.CIPending++
+			}
+			if len(st.RedChecks) > 0 {
+				st.CIRed = true
+				slices.Sort(st.RedChecks)
+			}
 		}
 	}
 	return st, nil
