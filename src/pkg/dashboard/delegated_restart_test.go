@@ -133,13 +133,66 @@ func TestDelegatedStatusKeepsLastResultAfterEviction(t *testing.T) {
 		t.Fatalf("decode: %v (%s)", err, rr.Body.String())
 	}
 	if job.ID != id || job.Status != delegatedJobStatusDone || !job.FromLedger || job.Decision == nil ||
-		job.Decision.Verdict != delegatedecision.VerdictApprove || job.Decision.Rule != "green-ci" {
+		job.Decision.Verdict != delegatedecision.VerdictApprove || job.Decision.Rule != "green-ci" || job.Decision.KeepsPark {
 		t.Fatalf("job = %+v, want done approve (green-ci) from the ledger", job)
 	}
 
 	// An item with no let-hive-decide on record is still a 404.
 	if rr := getDelegatedStatusDirect(t, s, "o", "r", 99); rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown item: code=%d", rr.Code)
+	}
+}
+
+// A recommend-only decision read back from the ledger still reports that it
+// kept the park, and points at the posted recommendation.
+func TestDelegatedStatusFromLedgerKeepsRecommendOnlyPark(t *testing.T) {
+	s := &Server{operatorActionStore: newOperatorActionStore("")}
+	const repo, number = "o/r", 7
+	key := delegatedJobKey(repo, number)
+	now := time.Now()
+	id := key + "@" + strconv.FormatInt(now.UnixNano(), 36)
+	if err := s.operatorActions().Record(repo, number, OperatorAction{Action: operatorActionLetHiveDecide, Actor: "alice", At: now.UTC(), Outcome: operatorActionOutcomePending, JobID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.delegatedJobs.start(key, &delegatedDecisionJob{ID: id, Repo: repo, Number: number, Type: "pr", Status: delegatedJobStatusRunning, Requester: "alice", StartedAt: now}, now); !ok {
+		t.Fatal("job did not start")
+	}
+	s.delegatedJobs.finish(key, func(j *delegatedDecisionJob) {
+		j.Status = delegatedJobStatusDone
+		j.Decision = &delegatedecision.Decision{Verdict: delegatedecision.VerdictRecommendOnly, Rule: "hive-policy", Text: "hive recommends: x; owner to confirm", Rationale: "r", KeepsPark: true}
+	})
+	s.settleDelegatedJob(key, repo, number)
+
+	later := time.Now().Add(delegatedDecisionJobTTL + time.Minute)
+	if _, ok := s.delegatedJobs.start(delegatedJobKey(repo, 8), &delegatedDecisionJob{ID: "o/r#8@y", Status: delegatedJobStatusRunning, StartedAt: later}, later); !ok {
+		t.Fatal("second job did not start")
+	}
+
+	rr := getDelegatedStatusDirect(t, s, "o", "r", number)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status after eviction: code=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var job delegatedDecisionJob
+	if err := json.Unmarshal(rr.Body.Bytes(), &job); err != nil {
+		t.Fatalf("decode: %v (%s)", err, rr.Body.String())
+	}
+	if !job.FromLedger || job.Decision == nil || job.Decision.Verdict != delegatedecision.VerdictRecommendOnly || job.Decision.Rule != "hive-policy" {
+		t.Fatalf("job = %+v, want recommend-only (hive-policy) from the ledger", job)
+	}
+	if !job.Decision.KeepsPark {
+		t.Fatalf("KeepsPark = false, want true (the ledger detail says kept for the owner): %+v", job)
+	}
+	var sawKept, sawReadBack bool
+	for _, n := range job.Notes {
+		if n == "hive decided: recommend-only (hive-policy) — kept for the owner" {
+			sawKept = true
+		}
+		if strings.Contains(n, "read back from the ledger") {
+			sawReadBack = true
+		}
+	}
+	if !sawKept || !sawReadBack {
+		t.Fatalf("notes = %q, want the kept-for-owner note and the read-back note", job.Notes)
 	}
 }
 
