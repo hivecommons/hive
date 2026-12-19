@@ -581,12 +581,22 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 const evalAssignType = "eval_assign"
 
 // selectTaskOrEval is selectTask with the eval queue as the lowest priority
-// (hivecommons/hive#22339). Production selection always runs first; an eval
+// (hivecommons/hive#22339). Two ClankeR review cases short-circuit it
+// (hivecommons/hive#25133): a login with a review offer in flight gets
+// no_matching_work, and an admitted reviewer connection is offered only
+// review-queue work, never production or eval tasks. Otherwise production
+// selection always runs first; an eval
 // entry is considered only when it found nothing for this connection — no
 // fix task, no admissible issue (no_matching_work or queue_empty) — and every
 // other answer, including a production task and every operator or policy
 // refusal, is returned unchanged.
 func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
+	if h.clankerReviewInFlight(c, time.Now()) {
+		return h.taskUnavailable(taskUnavailableNoMatchingWork)
+	}
+	if h.isClankerReviewer(c) {
+		return h.offerClankerReviewTask(c, time.Now())
+	}
 	selectProduction := h.evalSelectProduction
 	if selectProduction == nil {
 		selectProduction = h.selectTask

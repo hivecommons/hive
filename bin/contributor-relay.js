@@ -416,6 +416,8 @@ const EVAL_STATE_FILE = process.env.HIVE_EVAL_STATE_FILE || path.join(CONTRIBUTO
 // Bounded eval diff: the relay caps what it sends (the hub bounds again on
 // receipt). Same order as the hub's cap.
 const EVAL_DIFF_MAX_BYTES = 256 * 1024;
+// Largest review verdict or comment artifact the relay reads back from the child.
+const REVIEW_ARTIFACT_MAX_BYTES = 64 * 1024;
 // The repo test command an eval run tries on the patched tree. Explicit
 // override first; else a best-effort detection from the checkout's manifests
 // (package.json scripts.test, go.mod, Makefile); else none (the hub's scoring
@@ -826,6 +828,13 @@ const MAX_TASK_DURATION_MS = 1800000;
 // runtime, not about the agent's work, so it is reported as an `environment`
 // failure (see the failCurrentTask contract).
 const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE_MS) || 4 * 60 * 60 * 1000;
+// A ClankeR review must report before the hub's 30-minute task watchdog, so the
+// review child is killed at this ceiling. The hub retakes the review lane claim
+// when the result lands, so this no longer depends on the claim lifetime.
+const REVIEW_DEADLINE_MS = Number(process.env.HIVE_REVIEW_DEADLINE_MS) || 25 * 60 * 1000;
+// Bounds for the review's scratch-clone git calls and its logged output tail.
+const REVIEW_GIT_TIMEOUT_MS = 120 * 1000;
+const REVIEW_DIAGNOSTIC_TAIL_BYTES = 4096;
 
 // Hard ceiling on a single headless one-shot invocation (kubestellar/hive#2538).
 // The interactive path has no pane to scrape for progress on the headless path,
@@ -4924,7 +4933,7 @@ function scheduleReadyRetry(hub, trigger, delayMs = TASK_UNAVAILABLE_RETRY_MS) {
 // synchronous finish has returned, which already spent about 3 s of that, so
 // 5 s keeps the whole shutdown inside the 10 s; a healthy socket drains in
 // milliseconds, so the deadline only matters for a wedged one.
-const SHUTDOWN_HELD_FRAMES = new Set(['task_complete', 'task_failed']);
+const SHUTDOWN_HELD_FRAMES = new Set(['task_complete', 'task_failed', 'clanker_review_result']);
 const SHUTDOWN_FLUSH_DEADLINE_MS = Number(process.env.HIVE_RELAY_SHUTDOWN_FLUSH_MS) || 5000;
 let shuttingDown = false;
 const unflushedHeldFrames = new Set();
@@ -6421,6 +6430,7 @@ function detectCapabilities() {
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
     relay_capabilities: RELAY_CAPABILITIES.slice(),
   };
+  if (clankerReviewSupportsBackend()) caps.relay_capabilities.push('clanker_review_v1');
   if (relaySupportsParallelFixes()) {
     caps.relay_capabilities.push('parallel_sessions');
     caps.max_parallel_fixes = FIX_PR_MAX_PARALLEL;
@@ -9474,21 +9484,23 @@ function buildLaunchCommand() {
 // aider drive an interactive TUI), so headless mode refuses them LOUDLY at
 // task time rather than silently stalling. Extending this table is how a
 // future PR adds a backend once its headless invocation is verified.
+// reviewCredentials names documented model-login variables that a ClankeR
+// review child may inherit. GitHub and relay credentials are never listed.
 const HEADLESS_BACKENDS = {
   // Use the canonical Crux adapter for capability checks, isolated auth/state,
   // NDJSON results and cancellation. The task is sent on stdin, not argv.
   cline: { flag: [] },
   // claude -p "<prompt>" — print mode: runs the prompt non-interactively and
   // exits. Same perm flags as the interactive launch (bypass permissions).
-  claude: { flag: '-p' },
+  claude: { flag: '-p', reviewCredentials: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] },
   // litellm is the claude binary pointed at a LiteLLM proxy, so the same
   // print-mode invocation applies.
-  litellm: { flag: '-p' },
+  litellm: { flag: '-p', reviewCredentials: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] },
   // fakeclaude is the fake-hub fixture's stand-in CLI (bin/fakehub/fake-claude,
   // #24541): claude-shaped `-p <prompt>` one-shot, no credential, no quota.
   // Selected with the backend setting like any real CLI so a client test
   // drives THIS relay and a real container, only swapping the AI for a script.
-  fakeclaude: { flag: '-p' },
+  fakeclaude: { flag: '-p', reviewCredentials: [] },
   // copilot -p "<prompt>" — non-interactive programmatic mode.
   copilot: { flag: '-p' },
   // codex exec "<prompt>" — Codex's non-interactive execution sub-command.
@@ -9496,7 +9508,7 @@ const HEADLESS_BACKENDS = {
   // git repository ("Not inside a trusted directory..."), and the task
   // workspace root is exactly that — the agent clones INTO it as its first
   // act. Verified live against codex 0.146.0 via bin/test_backend_smoke.sh.
-  codex: { flag: ['exec', '--skip-git-repo-check'] },
+  codex: { flag: ['exec', '--skip-git-repo-check'], reviewCredentials: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
   // goose run --no-session -t "<prompt>" — goose's one-shot sub-command. The
   // bare `goose` binary drives the interactive TUI, but `goose run` is a
   // documented non-interactive entry point (#2828): `-t` takes the prompt as
@@ -9549,7 +9561,7 @@ const HEADLESS_BACKENDS = {
   // --approval-mode never exec "<prompt>"` prints the root help, exits 0, and
   // never runs the task — a no-op that would look like a passing run. Verified
   // against 1.0.3: flags must follow `exec`.
-  muse: { flag: 'exec', flagsAfterCommand: true },
+  muse: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['META_API_KEY'] },
   // openhands --headless -t "<prompt>" — the OpenHands CLI's documented
   // non-interactive entry point ("openhands --headless -t ..."; argparse
   // rejects --headless without -t/-f with exit 2, so a mis-built argv fails
@@ -9560,7 +9572,7 @@ const HEADLESS_BACKENDS = {
   // classifyTmuxPane() lists below), like opencode/kilo/muse. OpenHands has
   // no --model flag — the model is LLM_MODEL in the environment, which
   // headlessChildEnv() derives from AGENT_MODEL (see NO_MODEL_FLAG_BACKENDS).
-  openhands: { flag: ['--headless', '-t'] },
+  openhands: { flag: ['--headless', '-t'], reviewCredentials: ['LLM_API_KEY'] },
   // qwen: Qwen Code 0.30.0 treats a positional prompt as one-shot by
   // default ("Defaults to one-shot; use -i/--prompt-interactive for
   // interactive", qwen --help), so no one-shot token precedes the prompt:
@@ -9569,12 +9581,12 @@ const HEADLESS_BACKENDS = {
   // exits 1 listing the accepted choices, and a run with no credential
   // selected fails before any task work. Headless-only: hive has no
   // interactive-tmux wiring for qwen, so it joins HEADLESS_ONLY_BACKENDS.
-  qwen: { flag: [] },
+  qwen: { flag: [], reviewCredentials: ['OPENAI_API_KEY', 'DASHSCOPE_API_KEY', 'QWEN_API_KEY'] },
   // crush: Crush's documented one-shot sub-command (crush v1.0.0 run
   // --help). `run` owns -m/--model and -y/--yolo, so flagsAfterCommand
   // puts perm and model flags after it. Headless-only: hive has no
   // interactive-tmux wiring for crush, so it joins HEADLESS_ONLY_BACKENDS.
-  crush: { flag: 'run', flagsAfterCommand: true },
+  crush: { flag: 'run', flagsAfterCommand: true, reviewCredentials: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'] },
   // droid exec: Factory Droid's non-interactive sub-command ("Run
   // non-interactively (for scripts/automation)", droid exec --help).
   // --model and --auto exist only on exec, validated against @factory/cli
@@ -9583,27 +9595,27 @@ const HEADLESS_BACKENDS = {
   // --skip-permissions-unsafe are mutually exclusive; hive wires only
   // --auto high and never the skip flag. Headless-only: it joins
   // HEADLESS_ONLY_BACKENDS.
-  droid: { flag: 'exec', flagsAfterCommand: true },
+  droid: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['FACTORY_API_KEY'] },
   // codewhale exec: Codewhale's non-interactive prompt ("Run a
   // non-interactive prompt"). exec --auto is the unattended flag
   // (automatic approvals and Full Access, no shell sandbox); an invalid
   // boolean value exits 2 (verified against codewhale 0.10.5). The valued
   // --permission-mode flag behaves the same way. flagsAfterCommand because
   // exec owns --model/--auto parsing. Headless-only.
-  codewhale: { flag: 'exec', flagsAfterCommand: true },
+  codewhale: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY'] },
   // kiro-cli chat: the one-shot shape is chat with INPUT positional. The
   // engine is pinned to v3 in the spec tokens because selection is
   // stateful (v2 when --no-interactive is present alone in some flows, v3
   // with --trust-all-tools); pinning keeps every run reproducible.
   // --trust-all-tools is the unattended flag (invalid boolean value exits
   // 2, verified against kiro-cli 3.10.2). Binary is kiro-cli, backend kiro.
-  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true },
+  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true, reviewCredentials: ['KIRO_API_KEY'] },
   // grok -p: Grok Build's single-turn headless mode ("-p/--single:
   // single-turn, prints response to stdout, exits", bundled user guide).
   // --permission-mode bypassPermissions is the unattended flag and rejects
   // invalid values with exit 2 (verified against grok 1.0.112).
   // Headless-only: no interactive-tmux wiring for grok.
-  grok: { flag: '-p' },
+  grok: { flag: '-p', reviewCredentials: ['XAI_API_KEY'] },
   // hermes -z: Hermes Agent's one-shot mode ("send a single prompt and
   // print ONLY the final response text... Intended for scripts/pipes",
   // hermes --help). Approvals are auto-bypassed in -z by design; --yolo is
@@ -9611,7 +9623,7 @@ const HEADLESS_BACKENDS = {
   // (verified against hermes-agent 0.19.0). The prompt is the value of -z,
   // which the generic argv builder appends last. Headless-only: hive has
   // no interactive-tmux wiring for hermes.
-  hermes: { flag: '-z' },
+  hermes: { flag: '-z', reviewCredentials: ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'] },
   // openclaw agent exec: OpenClaw's isolated headless turn ("Run one
   // isolated headless embedded agent turn", openclaw agent exec --help).
   // The unattended posture is the per-run --config-override overlay
@@ -9633,6 +9645,17 @@ const HEADLESS_BACKENDS = {
 // one-shot invocation. Used to fail fast at startup and per task.
 function headlessSupportsBackend() {
   return Object.prototype.hasOwnProperty.call(HEADLESS_BACKENDS, BACKEND);
+}
+
+// clankerReviewSupportsBackend reports whether this relay can run a ClankeR
+// review (clanker_review_v1). The review child strips every credential-shaped
+// variable and points GH_CONFIG_DIR at an empty directory, then restores only
+// the backend's reviewCredentials. A backend that declares none (copilot's
+// GitHub credential, an OAuth-only login, a Crux-isolated adapter) has no
+// verified auth path inside that sandbox, so it would accept every offer and
+// fail at model auth; it does not advertise review support.
+function clankerReviewSupportsBackend() {
+  return headlessSupportsBackend() && Array.isArray(HEADLESS_BACKENDS[BACKEND].reviewCredentials);
 }
 
 // buildHeadlessArgv turns a task prompt into the argv for a one-shot,
@@ -10998,6 +11021,242 @@ function failEvalTask(hub, task, scratchRoot, reason, violation, startedAt) {
 // cleanupEvalScratch removes the scratch clone. Best-effort.
 function cleanupEvalScratch(scratchRoot) {
   try { fs.rmSync(scratchRoot, { recursive: true, force: true }); } catch (_) { /* OS will clean /tmp */ }
+}
+
+// Build the review child's environment: an empty staged HOME, no stored
+// GitHub CLI login and no inherited git credential helpers.
+function clankerReviewEnv(scratchRoot) {
+  const env = evalChildEnv(path.join(scratchRoot, 'shim'));
+  for (const key of Object.keys(env)) {
+    // A review reads untrusted PR content. Keep the relay's own credentials
+    // out of the subprocess even when the provider login is needed.
+    if (key.startsWith('GIT_CONFIG_') || /^HIVE_.*(TOKEN|SECRET|KEY)/.test(key) || /(?:^|_)(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIALS?|AUTH)(?:_|$)/i.test(key)) {
+      delete env[key];
+    }
+  }
+  delete env.SSH_AUTH_SOCK;
+  delete env.GIT_SSH_COMMAND;
+  // Model auth for a review is env-only (HEADLESS_BACKENDS reviewCredentials),
+  // so the child never needs the real HOME. Stage an empty one: the relay's
+  // contributor.env, ~/.claude, ~/.netrc and other login files stay out of the
+  // default lookup paths of an agent that reads untrusted PR content.
+  const home = path.join(scratchRoot, 'home');
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  env.HOME = home;
+  env.USERPROFILE = home;
+  for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+    'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HIVE_CONTRIBUTOR_CONFIG_DIR', 'HIVE_CONTRIBUTOR_ENV']) {
+    delete env[key];
+  }
+  env.GH_CONFIG_DIR = path.join(scratchRoot, 'gh-config');
+  env.GH_PROMPT_DISABLED = '1';
+  env.GIT_CONFIG_GLOBAL = '/dev/null';
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_TERMINAL_PROMPT = '0';
+  return env;
+}
+
+// Prepare a public, credential-free checkout at the exact offered PR head.
+function prepareClankerReviewWorktree(task, scratchRoot) {
+  if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(task.repo) ||
+      !Number.isSafeInteger(task.number) || task.number < 1 ||
+      !/^[a-f0-9]{40}$/i.test(task.head_sha) ||
+      typeof task.base_branch !== 'string' || !task.base_branch) {
+    throw new Error('invalid review repository, number, head or base');
+  }
+  const dir = path.join(scratchRoot, 'review-checkout');
+  // The git subprocess needs neither the provider login nor any ~/.netrc.
+  const env = clankerReviewEnv(scratchRoot);
+  const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: REVIEW_GIT_TIMEOUT_MS });
+  const baseRef = `refs/heads/${task.base_branch}`;
+  run(['check-ref-format', baseRef]);
+  run(['clone', '--quiet', '--filter=blob:none', '--no-checkout', '--single-branch',
+    '--branch', task.base_branch, `https://github.com/${task.repo}.git`, dir]);
+  run(['-C', dir, 'fetch', '--quiet', 'origin', `${baseRef}:refs/hive/review-base`]);
+  run(['-C', dir, 'fetch', '--quiet', 'origin', `refs/pull/${task.number}/head:refs/hive/review-head`]);
+  if (run(['-C', dir, 'rev-parse', 'refs/hive/review-head']).trim() !== task.head_sha) throw new Error('head mismatch');
+  run(['-C', dir, 'checkout', '--quiet', '--detach', task.head_sha]);
+  if (run(['-C', dir, 'rev-parse', 'HEAD']).trim() !== task.head_sha) throw new Error('head mismatch');
+  run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-review://invalid']);
+  const hooks = path.join(dir, '.git', 'hooks');
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.writeFileSync(path.join(hooks, 'pre-push'), '#!/bin/sh\necho "hive review sandbox: git push refused" >&2\nexit 1\n', { mode: 0o755 });
+  return { dir };
+}
+
+// clankerReviewProxySecrets lists the credentials embedded in proxy URLs of
+// the relay's environment (http://user:pass@proxy). The review child keeps the
+// proxy variables so it can reach the network, so the same values must be
+// redacted from anything it posts: the name-based env strip cannot see them.
+function clankerReviewProxySecrets() {
+  const out = [];
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!/^(?:https?|all|ftp|no)_proxy$/i.test(key) || !value) continue;
+    for (const url of String(value).split(',')) {
+      const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@]+)@/i.exec(url.trim());
+      if (!m) continue;
+      out.push(url.trim(), m[1]);
+      const colon = m[1].indexOf(':');
+      if (colon >= 0 && colon < m[1].length - 1) out.push(m[1].slice(colon + 1));
+    }
+  }
+  return out.filter(v => v.length >= 4);
+}
+
+// clankerReviewRelaySecrets lists the relay's own registration tokens: the
+// live hub tokens, the environment and the contributor.env file. The review
+// child runs with a staged empty HOME (clankerReviewEnv), but a permissive
+// agent could still open that file by absolute path; any of these values in a
+// review artifact is redacted before the artifact is sent (defence in depth).
+function clankerReviewRelaySecrets() {
+  const values = new Set();
+  const add = raw => String(raw || '').split(',').map(v => v.trim()).filter(v => v.length >= 8).forEach(v => values.add(v));
+  for (const hub of hubs) add(hub.regToken);
+  add(process.env.HIVE_REGISTRATION_TOKEN);
+  try { add(parseContributorEnvFile(CONTRIBUTOR_ENV_FILE).HIVE_REGISTRATION_TOKEN); } catch (_) { /* no file */ }
+  return [...values];
+}
+
+// Run a single review through the same credential-stripped, one-shot agent
+// path as eval. The only artifacts sent are the verdict and review comment.
+function runClankerReviewTask(task, hub) {
+  const startedAt = Date.now();
+  let scratchRoot;
+  let settled = false;
+  let timeout;
+  let child;
+  let verdictFile;
+  let commentFile;
+  const providerCredentials = (HEADLESS_BACKENDS[BACKEND]?.reviewCredentials || [])
+    .filter(key => process.env[key])
+    .map(key => [key, process.env[key]]);
+  const redactValues = [...providerCredentials.map(([, value]) => value), ...clankerReviewRelaySecrets(), ...clankerReviewProxySecrets()]
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  function redactReviewText(text) {
+    for (const value of redactValues) {
+      text = text.split(value).join('[REDACTED]');
+    }
+    return redactTokens(text);
+  }
+  function readReviewFile(file) {
+    if (!file) return '';
+    const maxBytes = REVIEW_ARTIFACT_MAX_BYTES;
+    let fd;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    } catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw e;
+    }
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('review artifact must be a regular file');
+      if (stat.size > maxBytes) throw new Error(`review artifact exceeds ${REVIEW_ARTIFACT_MAX_BYTES} bytes`);
+      const buf = Buffer.alloc(maxBytes + 1);
+      let used = 0;
+      while (used < buf.length) {
+        const n = fs.readSync(fd, buf, used, buf.length - used, null);
+        if (n === 0) break;
+        used += n;
+      }
+      if (used > maxBytes) throw new Error(`review artifact exceeds ${REVIEW_ARTIFACT_MAX_BYTES} bytes`);
+      return redactReviewText(buf.subarray(0, used).toString('utf8'));
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  function finish(reason) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    if (evalChild === child) evalChild = null;
+    if (!currentTask || currentTask.task_id !== task.task_id) {
+      if (scratchRoot) cleanupEvalScratch(scratchRoot);
+      return;
+    }
+    let verdictText = '';
+    let commentText = '';
+    try {
+      verdictText = readReviewFile(verdictFile);
+      commentText = readReviewFile(commentFile);
+    } catch (e) {
+      verdictText = '';
+      commentText = '';
+      reason ||= `cannot read review files: ${e.message}`;
+    }
+    if (!verdictText.trim()) reason ||= 'review verdict file missing';
+    const frame = {
+      type: 'clanker_review_result', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen,
+      repo: task.repo, number: task.number, head_sha: task.head_sha,
+      result: reason ? 'failed' : 'completed', reason: reason ? redactReviewText(reason) : undefined,
+      review_report: verdictText || undefined, review_body: commentText || undefined,
+      ...effectiveSelectionFields(),
+    };
+    // The hub has a single-frame limit (64 KiB by default). Never truncate
+    // structured verdict JSON into a malformed report or disconnect the relay.
+    if (utf8Bytes(JSON.stringify(frame)) > hubFrameBytes(hub)) {
+      frame.result = 'failed';
+      frame.reason = 'review result exceeds the hub frame limit';
+      delete frame.review_report;
+      delete frame.review_body;
+    }
+    try {
+      sendTo(hub, frame);
+    } finally {
+      if (scratchRoot) cleanupEvalScratch(scratchRoot);
+      currentTask = null;
+      currentTaskStartedAt = null;
+      writeRelayStatus();
+      releaseQuotaPoolReservation();
+      taskAssignedAt = 0;
+    }
+    if (!STANDBY_MODE) requestWork(hubs[activeHubIndex] || hub, 'clanker_review_result');
+  }
+  try {
+    if (!headlessSupportsBackend()) throw new Error('review requires a one-shot backend');
+    if (!/^crv-[a-f0-9]{16}$/.test(task.task_id)) throw new Error('invalid review task ID');
+    scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `review-${task.task_id}-`));
+    const shimDir = path.join(scratchRoot, 'shim');
+    writeEvalGhShim(shimDir);
+    const worktree = prepareClankerReviewWorktree(task, scratchRoot);
+    verdictFile = path.join(scratchRoot, 'hive-review-verdict.json');
+    commentFile = path.join(scratchRoot, 'hive-review-comment.md');
+    const prompt = `${task.prompt}\n\nThe checkout is at ${worktree.dir}. Write the verdict JSON to ${verdictFile} and the comment to ${commentFile}.`;
+    const built = buildHeadlessArgv(prompt);
+    const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
+    let timedOut = false;
+    // The one-shot model needs its own login, including documented API-key
+    // modes. Never restore relay credentials or pass model keys to git.
+    const env = { ...clankerReviewEnv(scratchRoot), ...Object.fromEntries(providerCredentials) };
+    child = spawn(built.bin, built.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env });
+    evalChild = child;
+    // Leave time to report the result before the hub's 30-minute watchdog.
+    timeout = setTimeout(() => {
+      timedOut = true;
+      if (!child.killed) child.kill('SIGKILL');
+    }, Math.max(1, Math.min(HEADLESS_TASK_TIMEOUT_MS, REVIEW_DEADLINE_MS - (Date.now() - startedAt))));
+    if (timeout.unref) timeout.unref();
+    if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
+    if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(built.input);
+    }
+    child.on('error', e => finish(`review CLI failed: ${e.message}`));
+    child.on('close', (code, signal) => {
+      const reason = timedOut ? 'review CLI timed out' :
+        (code !== 0 || signal) ? `review CLI exited with ${signal || code}` : '';
+      if (reason && !settled) {
+        // Keep diagnostics local, bounded and scrubbed before logging them.
+        const tail = redactReviewText(output.text()).trim().slice(-REVIEW_DIAGNOSTIC_TAIL_BYTES);
+        if (tail) console.error(`ClankeR ${reason}; output tail:\n${tail}`);
+      }
+      finish(reason);
+    });
+  } catch (e) {
+    finish(`cannot run review: ${e.message}`);
+  }
 }
 
 // The in-flight eval child, so revoke/shutdown can kill it.
@@ -17237,7 +17496,11 @@ function handleMessage(data, hub) {
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
       // was before — it was never going to resume anything either way.
-      if (currentTask && isLocalOnlyTask(currentTask) && hub === currentTaskHub()) {
+      if (currentTask && currentTask.kind === 'clanker-review' && hub === currentTaskHub()) {
+        // Review offers are tracked by login and task ID, without task leases.
+        // The running review sends its own result instead of resuming a lease.
+        console.log('Reconnected during a ClankeR review; waiting for its result');
+      } else if (currentTask && isLocalOnlyTask(currentTask) && hub === currentTaskHub()) {
         // #5715: nothing to resume. The hub never leased this task, so a resume
         // can only be answered with a revoke — and the old message named
         // `${repo}#0`, an issue number that does not exist, which is the tell
@@ -17314,6 +17577,9 @@ function handleMessage(data, hub) {
       break;
 
     case 'auth_failed':
+      if (currentTask && currentTask.kind === 'clanker-review' && currentTaskHub() === hub && evalChild && !evalChild.killed) {
+        evalChild.kill('SIGKILL');
+      }
       console.error(`Authentication with ${hub.url} failed: ${sanitizeHubText(msg.reason)}`);
       for (const line of modelRejectionLines(msg)) console.error(line);
       // A bad token for ONE hub must not take down a working connection to
@@ -17363,6 +17629,55 @@ function handleMessage(data, hub) {
         console.log(`Standby state from ${hub.url}: ${summary}`);
       }
       break;
+
+    case 'clanker_review_assign': {
+      hub.noWorkStreak = 0;
+      hub.noWorkReason = null;
+      hub.noWorkState = null;
+      allEmptyAnnounced = null;
+      hub.noWorkCountsSaid = false;
+      setQueueState(null);
+      hub.readyOutstanding = false;
+      if (refuseOutOfScopeAssignment(hub, msg)) break;
+      let reason;
+      let quotaDecision = null;
+      // The same per-hub controls task_assign honours: a hive the contributor
+      // disabled, one whose intake the operator stopped (hivectl relay
+      // intake), or one that is not the active polling slot gets no review,
+      // so it cannot make this relay clone a repository and spend the model
+      // credential on it (hivecommons/hive#25133).
+      if (hub.disabled) reason = 'review_hub_disabled';
+      else if (hubIntakeStopped(hub)) reason = 'review_intake_stopped';
+      else if (shuttingDown) reason = 'review_relay_shutting_down';
+      else if (hub !== hubs[activeHubIndex]) reason = 'review_hub_not_active';
+      else if (batch.enabled()) reason = 'review_batch_bounded';
+      else if (currentTask || activeFixWorkerFor(msg)) reason = 'review_while_task_active';
+      else if (quotaHoldActive() || loginHoldActive()) reason = 'review_local_hold';
+      else {
+        quotaDecision = evaluateContributorQuota(msg, undefined, { hub });
+        if (!quotaDecision.admit) reason = 'review_local_hold';
+      }
+      if (reason) {
+        console.log(`Declining ClankeR review ${msg.task_id} for ${msg.repo}#${msg.number}: ${reason}`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason });
+        break;
+      }
+      invalidateAllReadyRetries('task assigned');
+      // The same admission bookkeeping task_assign does: a continue-once
+      // override authorized this one admission, and the pool reservation keeps
+      // a peer relay from double-booking the shared reserve.
+      if (quotaDecision.override === 'continue_once') consumeQuotaOverrideOnce();
+      reserveQuotaPool();
+      currentTask = msg;
+      Object.defineProperty(currentTask, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
+      currentTaskStartedAt = new Date().toISOString();
+      taskAssignedAt = Date.now();
+      writeRelayStatus();
+      activeHubIndex = hubs.indexOf(hub);
+      sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      runClankerReviewTask(msg, hub);
+      break;
+    }
 
     case 'eval_assign': {
       // #22316/#22339: eval work arrives as its own eval_assign frame, never
@@ -18194,7 +18509,19 @@ function cleanup() {
   // The hub is deliberately NOT messaged here: the socket drop already books
   // the release through the disconnect handler's cooldown path (#5097).
   dropAllParkedTasks('the relay is shutting down');
-  if (currentTask) {
+  if (currentTask && currentTask.kind === 'clanker-review') {
+    // A review holds no lease the socket drop would release, so hand the
+    // offer back now; otherwise the hub fences the PR and this login until
+    // its disconnect grace runs out (hivecommons/hive#25133). Best effort:
+    // the socket may already be gone.
+    const reviewHub = currentTaskHub();
+    try {
+      if (reviewHub) sendTo(reviewHub, { type: 'task_declined', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, reason: 'review_relay_shutting_down' });
+    } catch (_) { /* socket already closed */ }
+    currentTask = null;
+    if (evalChild && !evalChild.killed) evalChild.kill('SIGKILL');
+    releaseQuotaPoolReservation();
+  } else if (currentTask) {
     stopAgentForTaskExit({ reason: 'relay shutdown', noRelaunch: true });
     // A local shutdown is a terminal attempt, recorded like a revocation.
     recordCancelledActivity(currentTask);
