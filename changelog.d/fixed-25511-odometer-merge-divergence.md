@@ -1,0 +1,1 @@
+- dashboard: roll the Merged odometer only on a real merge (#25511)
