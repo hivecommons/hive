@@ -1401,7 +1401,7 @@ func runEvalCycle(
 				"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit)
 		}
 	}
-	messages = orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst)
+	messages = orderStarvedReviewKicksFirst(orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst), reviewKickByMessage, reviewLaneFairness.ReviewFirst)
 	// Freshness bound before a kick (#13375): a ref older than
 	// github.DecisionFreshnessBound in a cache-served or last-good snapshot
 	// is confirmed with one targeted GET; during a hive-wide stale snapshot
@@ -2082,7 +2082,7 @@ func runEvalCycle(
 	if deferredAdvisoryPost != nil {
 		deferredAdvisoryPost()
 	}
-	governorKickFairness.ObserveCycle(messages, deliveredKicks, reviewKickByMessage)
+	observeKickLanes(messages, deliveredKicks, reviewKickByMessage)
 	persistReviewDispatchState(reviewPlan, deliveredReviewKicks, logger)
 
 	// A review gate holding green heads on a subsystem that cannot clear them
