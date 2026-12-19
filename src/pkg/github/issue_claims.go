@@ -370,6 +370,11 @@ func (c *Client) orphanAssigneeClaim(repo string, number int, claim issueclaim.C
 	if c == nil || number <= 0 || claim.Source != issueclaim.SourceAssignee {
 		return false
 	}
+	// Claims off at runtime: the ledger is frozen and an assignment is the only
+	// claim signal, so it keeps claiming exactly as before.
+	if enabled, _ := c.issueClaimsSetting(); !enabled {
+		return false
+	}
 	live, installed := c.HasLiveIssueClaim(repo, number, now)
 	if !installed || live {
 		return false

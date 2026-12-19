@@ -77,6 +77,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerClaimRemovesLabel(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	enableClaims(c, time.Hour)
 	c.SetMutationBoundary(replayTestBoundary(t))
 	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
 	var buf bytes.Buffer

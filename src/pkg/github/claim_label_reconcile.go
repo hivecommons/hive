@@ -103,7 +103,7 @@ func (c *Client) reconcileStaleHumanClaimLabel(ctx context.Context, in IssueStag
 		}
 		return false
 	}
-	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated: uses the stage labeler
+	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated - uses the stage labeler
 		if logger != nil {
 			logger.Warn("claimed-by label: removing the stale claim label failed", "repo", in.Repo, "issue", in.Number, "error", err)
 		}
