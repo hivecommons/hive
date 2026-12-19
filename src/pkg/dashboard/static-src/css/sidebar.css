@@ -388,9 +388,16 @@
     .oc-nav-expandable { display: block; }
     .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
+    /* Chevron first, matching the Agents and Hive Doctors tree rows
+       (operator, 2026-12): the disclosure keeps its 20px hit target, sits in
+       the same left gutter, and uses the same gap to the icon. The item drops
+       its own left padding so the icon follows the chevron rather than being
+       indented twice. */
+    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
+    .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
     .oc-nav-disclosure {
       flex: none; width: var(--sp-7); height: var(--sp-7);
-      padding: var(--sp-0); margin: 1px 8px 1px 0;
+      padding: var(--sp-0); margin: 1px 0;
       border: 1px solid transparent; border-radius: var(--r-sm);
       background: transparent; color: var(--muted);
       font: inherit; line-height: 1; cursor: pointer;

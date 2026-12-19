@@ -1196,9 +1196,14 @@
         var name = String((p && p.name) || id || 'Customer');
         var login = typeof customersGithubLogin === 'function' ? customersGithubLogin(p) : '';
         var avatar = typeof customersAvatarHtml === 'function' ? customersAvatarHtml(name, login, '', id) : '';
+        // What kind of customer this is, not their internal id: the same
+        // confirmed tag pills the section list uses. A customer with no tag
+        // gets no pill at all rather than a fabricated one; the id stays in
+        // the hover for debugging.
+        var pills = typeof customersTagPills === 'function' ? customersTagPills(p) : '';
         return ocNavChildRow('ocNavOpenCustomer', id,
           avatar + ocNavChildText(name) +
-          (id ? '<span class="oc-nav-child-meta">' + escapeHtml(id) + '</span>' : ''),
+          (pills ? '<span class="oc-nav-child-meta oc-nav-child-pills">' + pills + '</span>' : ''),
           name + (id ? ' · ' + id : ''));
       });
       if (people.length > shown.length) rows.push(ocNavViewAllRow('customers-section', 'View all customers'));
@@ -1288,13 +1293,17 @@
       var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
       var rows = shown.map(function(c) {
         var login = String((c && c.github_username) || '');
-        var id = String((c && c.contributor_id) || login);
+        var id = String((c && c.contributor_id) || '');
         var stats = ocNavContributorStats(c);
         var avatar = ocNavAvatarHtml(login, (c && c.avatar_url) || '', login);
+        // The login is the name a person reads; the relay id is a debugging
+        // key, so it rides the hover only. A profile with no login still shows
+        // its id rather than an empty row.
+        var label = login ? '@' + login : (id || 'unknown');
         return ocNavChildRow('ocNavigate', 'contributors-section',
-          avatar + ocNavChildText(id) +
+          avatar + ocNavChildText(label) +
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
-          (login ? '@' + login + ' · ' : '') + id + ' · ' + stats);
+          label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
       if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
