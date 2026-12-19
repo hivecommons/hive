@@ -383,8 +383,8 @@ func plaudFileRecordedAt(f plaudFile) time.Time {
 	return t
 }
 
-// plaudRecordedAtSources name where a recording's time came from, in the
-// fact's attr_recorded_at_source. "name" is the weakest: Plaud never titled
+// The plaudRecordedAt* values name where a recording's time came from, in
+// the fact's attr_recorded_at_source. "name" is the weakest: Plaud never titled
 // the note anything but the moment it was recorded, so a rename upstream
 // erases the signal and the fact keeps the date it already had.
 const (
