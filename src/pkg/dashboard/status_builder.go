@@ -340,6 +340,10 @@ type AgentStatusPayload struct {
 	// keyed by connection so the hive's own agent of the same role is never
 	// relabelled. Server-derived; the broadcast paths stamp it.
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// UnregisteredClankerRoles lists granted Clanker roles no live relay and
+	// no fresh presence heartbeat covers (see Server.unregisteredClankerRoles).
+	// Server-derived like ClankerAgents; display only.
+	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected. It is
 	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
 	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
@@ -2959,7 +2963,7 @@ func buildPlanningAt(stores map[string]*beads.Store, architectPaused bool, acmmL
 			}
 			// Phase 4: an issue-sourced epic still marked decompose_pending is
 			// queued for the architect (children not yet materialized).
-			if planning.DecomposePending(b) {
+			if planning.DecomposeQueued(b) {
 				if planning.DecomposeStuck(b) {
 					fp.StuckDecompose++
 				} else {

@@ -19315,7 +19315,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (awaiting > 0) planTitle = `${awaiting} plan(s) awaiting human review — decomposed epic children are withheld until approved`;
             if (paused) planTitle = `⏸ Architect is paused — ${pending} queued plan(s) won't be built until you resume the architect agent.`;
             else if (pending > 0) planTitle = `${pending} plan(s) queued for the architect to decompose`;
-            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect was asked ${stuck === 1 ? 'for it' : 'for them'} repeatedly and produced no task list. Open the plan view and click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
+            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect produced no task list after repeated asks, its plan file was rejected, or a materialization was abandoned mid-way. Open the plan view for the recorded reason, then click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
             // Empty-state discoverability hint when there is no planning activity.
             // Below ACMM L5 the architect that decomposes epics has no cadence, so
             // planning is unavailable — say so instead of pointing at a button we hide.
@@ -20208,7 +20208,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function _clankerGroupKey(a) {
       // Missing fields are folded with String(), so a malformed entry groups
       // with its malformed peers instead of throwing during a render.
-      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      const base = String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      // An external (heartbeat) runner is one row PER INSTANCE so the items it
+      // is working on stay attached to the worker that reported them. Relay
+      // rows keep the historical per-person+role grouping.
+      if (a && a.transport === 'external') {
+        return base + ':external:' + String(a.instance || '');
+      }
+      return base;
+    }
+
+    // One line per active item a group of runners reports. Empty when nobody
+    // reported any, so a row with no known work says nothing rather than "0".
+    function _clankerItemsText(group) {
+      const seen = {};
+      const parts = [];
+      (Array.isArray(group) ? group : []).forEach(function(m) {
+        ((m && m.items) || []).forEach(function(it) {
+          if (!it || !it.repo) return;
+          const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
+          if (seen[key]) return;
+          seen[key] = true;
+          const kind = String(it.kind || '');
+          parts.push(String(it.repo) + '#' + String(it.number || '') + (kind ? ' (' + kind + ')' : ''));
+        });
+      });
+      return parts.length ? 'working on: ' + parts.join(', ') : '';
+    }
+
+    function _sidebarUnregisteredClankerRoles() {
+      if (Array.isArray(window._lastUnregisteredClankerRoles)) return window._lastUnregisteredClankerRoles;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.unregisteredClankerRoles) ? status.unregisteredClankerRoles : [];
     }
 
     // A relay's connection time, for "oldest first" hover ordering. A missing
@@ -20314,6 +20345,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // has many ids, so it carries none of its own: the hover lists
             // them instead.
             const cid = n === 1 ? String((first && first.contributorId) || '') : '';
+            // A row that arrived through the presence heartbeat, not a relay
+            // socket. It is display only; the badge says so.
+            const external = String((first && first.transport) || '') === 'external';
+            const instance = external ? String((first && first.instance) || '') : '';
+            const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
             // for a group, any ordinary relay claim makes the caveat apply.
@@ -20330,8 +20366,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
-              : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-                (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+              : (external
+                ? role + ' is running as an external worker for ' + login +
+                  (instance ? ' (instance ' + instance + ')' : '') +
+                  ' - presence heartbeat only, display only'
+                : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                  (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (itemsText) tip += '\n' + itemsText;
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids.
@@ -20345,14 +20386,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            const badge = external
+              ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
+              : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
+              (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+              badge + '</div>';
+          }).join('') + '</div>';
+      }
+
+      // Granted Clanker roles nobody is running: the invariant the operator
+      // asked for is that nothing a Clanker may run is silently invisible.
+      // These rows are WARNINGS, not agents: they carry no login, no count,
+      // and never add to "All agents (n)".
+      const unregistered = _sidebarUnregisteredClankerRoles();
+      if (unregistered.length) {
+        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+          unregistered.map(function(u) {
+            const role = String((u && u.role) || '');
+            const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
+            const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
+            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
+            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
@@ -34680,6 +34745,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // which issue loses its marker, who may then claim it, and that a note
     // naming the operator is posted there.
     function stageTrackerFiledForHelpReleaseConfirm(items, who) {
+      const list = (items || []).filter(Boolean);
+      if (list.length > 1) {
+        // Bulk (hivecommons/hive#25437): one line per issue and its filer;
+        // a PR row names the issue it is held for.
+        const names = list.map(it => {
+          const filer = String(it.filed_for_help || 'its filer');
+          return it.kind === 'pr' ? (it.repo || '') + '#' + (Number(it.filed_for_help_issue) || 0) + ' (' + filer + ', holding ' + stageTrackerRefOf(it) + ')' : stageTrackerRefOf(it) + ' (' + filer + ')';
+        }).join(', ');
+        return { title: 'Let filers work on these (' + list.length + ')', message: 'Remove the filed-for-help marker from ' + names + ' as ' + who + '? Each filer filed its issue without --claim, which kept it off that issue. A note naming you is posted on each issue. Each filer may claim its issue on its next pass, and the merge gate stops holding each listed PR on its next pass.', confirmLabel: 'Let filers work on these' };
+      }
       const it = (items || [])[0] || {};
       const filer = String(it.filed_for_help || 'its filer');
       const pr = it.kind === 'pr';
@@ -35159,6 +35234,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // and the menu when the whole selection is triage, as on one row.
       const triage = stageTrackerSelectionTriage(items, per);
       if (triage) { if (triage.lead) out.unshift(triage); else out.push(triage); }
+      // "Let filers work on these (N)" (hivecommons/hive#25437, #24141 P2):
+      // offered only when every selected row offers its own "Let <filer> work
+      // on this"; enabled only when each of those is enabled (the first
+      // reason otherwise). Each row is released by its own request, as on one row.
+      if (items.length && per.every(p => p.flat['decide:release-filed-for-help'])) {
+        out.push(Object.assign({ id: 'decide:release-filed-for-help', label: 'Let filers work on these (' + items.length + ')', hint: 'per issue' }, judge('decide:release-filed-for-help')));
+      }
       for (const id of STAGE_TRACKER_SEL_ACTIONS) out.push(Object.assign({ id, label: STAGE_TRACKER_ACTION_LABELS[id] + (id === 'needs-human' ? '…' : id === 'copy' ? 's' : '') }, judge(id)));
       return out;
     }
@@ -37600,6 +37682,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const here = (Array.isArray(it.linked_prs) ? it.linked_prs : []).filter(lp => lp && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(it.number)) && stageTrackerLinkedPROpen(lp, it));
           return here.length === 1 && carries(here[0]) ? stageTrackerLinkedPRItem(it, here[0]) : it;
         }).filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+      } else if (id === 'decide:release-filed-for-help') {
+        // "Let <filer> work on this" acts on the item whose decision card
+        // offers it, the same item the row's lead button is drawn from
+        // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
+        // 010 with no decision target, so the generic decide:* mapping
+        // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
       } else if (id.indexOf('decide:') === 0) {
         // A row decides its parked PR when it has one (the issue's stage is
         // only mirrored from it); dedupe when the PR row is selected too.
@@ -75088,6 +75180,7 @@ function burnAreaChart() {
       // does not send them must clear stale rows, not keep them.
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
+      window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
@@ -81697,7 +81790,7 @@ function burnAreaChart() {
       if (p.designStatus === 'needs_human') return '<span class="text-danger">✎ design stuck — revisions exhausted</span>';
       if (p.designStatus === 'requested') return '<span class="text-warn">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular — Spec checkpoint' : 'design posted') + ' — awaiting approval</span>';
       if (p.designStatus === 'queued') return '<span class="text-info">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular queued' : 'design queued') + '</span>';
-      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — architect produced no plan; click Plan on the issue to retry</span>';
+      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — ' + escapeHtml(p.decomposeFailedReason || 'architect produced no plan') + '; click Plan on the issue to retry</span>';
       if (p.pendingDecompose) return '<span class="text-info">⧗ queued for architect' + (p.decomposeAttempts > 1 ? ' (attempt ' + p.decomposeAttempts + ')' : '') + '</span>';
       if (p.planStatus === 'draft') return '<span class="text-warn">● awaiting your review</span>';
       if (p.planStatus === 'approved') return '<span class="text-success">✓ approved</span>';
@@ -81763,8 +81856,8 @@ function burnAreaChart() {
             <div style="display:flex;gap:var(--sp-3);align-items:center;white-space:nowrap">${controls}</div>
           </div>`;
         }).join('') || (plan.decomposeFailed
-            ? '<p class="muted-note text-danger">⚠ Stuck — the architect was asked ' + escapeHtml(String(plan.decomposeAttempts || '')) + ' times and never ran <code>bd decompose</code> for this epic. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
-            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will hand the task list back with <code>bd decompose</code>. Check back once the PLANNING tile stops counting it as queued.</p>');
+            ? '<p class="muted-note text-danger">⚠ Stuck — ' + escapeHtml(plan.decomposeFailedReason || ('the architect was asked ' + String(plan.decomposeAttempts || '') + ' times and produced no plan')) + '. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
+            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will write the task list to a plan file that Hive ingests on its next cycle.' + (plan.decomposeFailedReason ? ' Last attempt: ' + escapeHtml(plan.decomposeFailedReason) + '.' : '') + ' Check back once the PLANNING tile stops counting it as queued.</p>');
         const designBlocking = plan.designStatus && plan.designStatus !== 'approved';
         const gate = designBlocking
           ? ''
@@ -85652,6 +85745,7 @@ function burnAreaChart() {
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
+          window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];
@@ -96093,14 +96187,14 @@ function burnAreaChart() {
             </div>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
+            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-close-preview" class="fs-xs"></pre>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
+            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>

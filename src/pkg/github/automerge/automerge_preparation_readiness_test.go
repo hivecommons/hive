@@ -250,6 +250,145 @@ func TestPreparationCannotYieldOnUnsafeOrMissingEvidence(t *testing.T) {
 	}
 }
 
+// setPreparationChangedFiles pins the changed paths the fixture's files API
+// returns for one PR, keeping its ChangedFiles count consistent so
+// preparationFiles accepts the list as complete.
+func setPreparationChangedFiles(api *preparationAPI, number int, paths ...string) {
+	api.files[number] = make([]*gh.CommitFile, 0, len(paths))
+	for _, path := range paths {
+		api.files[number] = append(api.files[number], &gh.CommitFile{Filename: gh.Ptr(path)})
+	}
+	api.prs[number].ChangedFiles = gh.Ptr(len(paths))
+}
+
+// TestDocsOnlyPathClassification pins which paths count as documentary. The
+// list must stay narrow: anything a build, lint, or test can read is not
+// documentary, even when it looks like prose.
+func TestDocsOnlyPathClassification(t *testing.T) {
+	for _, path := range []string{
+		"src/docs/contributor-relay.md",
+		"docs/README.md",
+		"changelog.d/25500.md",
+		"README.md",
+		"CHANGELOG.md",
+		"ADOPTERS.md",
+		"ROADMAP.md",
+		"RELEASES.md",
+	} {
+		if !isDocsOnlyPath(path) {
+			t.Errorf("isDocsOnlyPath(%q) = false, want true", path)
+		}
+	}
+	for _, path := range []string{
+		"",
+		"docs",
+		"src/docs/",
+		"docs/../secrets.md",
+		"src/pkg/docs.go",
+		"src/pkg/github/automerge/automerge.go",
+		"Justfile",
+		"Makefile",
+		".github/workflows/ci.yml",
+		"scripts/release.sh",
+		"cmd/README.md",
+		"go.mod",
+		"config/hive.yaml",
+		"src/docsx/notes.md",
+	} {
+		if isDocsOnlyPath(path) {
+			t.Errorf("isDocsOnlyPath(%q) = true, want false", path)
+		}
+	}
+}
+
+// TestPreparationIndependenceIgnoresSharedDocumentaryPaths pins the bypass:
+// a ready successor that overlaps a known-not-ready front only on
+// documentation paths is independent and may pass, while any overlap on a
+// path that can affect a build or test still holds it. Disjoint PRs behave as
+// before.
+func TestPreparationIndependenceIgnoresSharedDocumentaryPaths(t *testing.T) {
+	cases := []struct {
+		name      string
+		front     []string
+		successor []string
+		wantPass  bool
+	}{
+		{
+			name:      "successor sharing only src/docs page passes",
+			front:     []string{"src/docs/contributor-relay.md", "file1.go"},
+			successor: []string{"src/docs/contributor-relay.md", "file2.go"},
+			wantPass:  true,
+		},
+		{
+			name:      "successor sharing only root docs passes",
+			front:     []string{"README.md", "changelog.d/25500.md", "file1.go"},
+			successor: []string{"README.md", "changelog.d/25500.md", "file2.go"},
+			wantPass:  true,
+		},
+		{
+			name:      "shared go file still holds",
+			front:     []string{"src/docs/contributor-relay.md", "file1.go"},
+			successor: []string{"src/docs/contributor-relay.md", "file1.go"},
+			wantPass:  false,
+		},
+		{
+			name:      "shared Justfile still holds",
+			front:     []string{"Justfile"},
+			successor: []string{"Justfile"},
+			wantPass:  false,
+		},
+		{
+			name:      "shared workflow still holds",
+			front:     []string{".github/workflows/ci.yml"},
+			successor: []string{".github/workflows/ci.yml"},
+			wantPass:  false,
+		},
+		{
+			name:      "disjoint paths behave as before",
+			front:     []string{"file1.go"},
+			successor: []string{"file2.go"},
+			wantPass:  true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api, c, _ := readinessFixture(t, false)
+			setPreparationChangedFiles(api, 1, tc.front...)
+			setPreparationChangedFiles(api, 2, tc.successor...)
+			got := c.preparationMayPass(context.Background(), "acme", "widget", "main", api.prs[2], api.prs[1], stageLaneSelf, stageLaneSelf)
+			if got != tc.wantPass {
+				t.Fatalf("preparationMayPass = %v, want %v", got, tc.wantPass)
+			}
+		})
+	}
+}
+
+// TestPreparationSharedDocsDoNotReleaseReadyOwner pins that the documentary
+// bypass changes nothing about the owner hold: a green, reviewed owner still
+// keeps an otherwise ready successor - even a documentation-only overlap -
+// queued, and the single owner is not replaced.
+func TestPreparationSharedDocsDoNotReleaseReadyOwner(t *testing.T) {
+	api, c, _ := readinessFixture(t, false)
+	setPreparationChangedFiles(api, 1, "src/docs/contributor-relay.md", "file1.go")
+	setPreparationChangedFiles(api, 2, "src/docs/contributor-relay.md", "file2.go")
+	api.pending["refreshed1"] = false // the owner is green and reviewed
+	api.behind["head2"] = 0           // the successor is already current
+	ev, reason, stop, err := preparationGate(c, 2, "main", "head2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stop || reason != preparationQueued(1) || ev.BranchUpdated {
+		t.Fatalf("documentation overlap released a ready owner: %+v %q stop=%v", ev, reason, stop)
+	}
+	if api.updates[2] != 0 || api.merges[2] != 0 {
+		t.Fatalf("gate mutated the held successor: updates=%v merges=%v", api.updates, api.merges)
+	}
+	st, err := c.preparationStore().ownerSnapshot(preparationKey("acme", "widget", "main"))
+	if err != nil || st.Owner.Number != 1 {
+		t.Fatalf("owner replaced by a documentation overlap: %+v %v", st, err)
+	}
+}
+
 func TestPreparationSweepAndRelayShareDestinationGuard(t *testing.T) {
 	api, c, url := readinessFixture(t, false)
 	_, release, err := hgithub.AcquireDestinationMerge(context.Background(), "", "acme/widget", "main")

@@ -37,8 +37,9 @@ the other two.
 > covered on this page — they are the planning-intelligence lane. Plan review and
 > the stall-replan lane run automatically (replan is on by default); decomposition
 > is gated at ACMM **L5+**, because the architect that decomposes epics has no
-> cadence below L5, and its final step — turning the architect's plan into child
-> beads — currently runs through the `bd decompose` CLI rather than automatically.
+> cadence below L5. Its final step — turning the architect's plan into child
+> beads — runs in the daemon: each eval cycle ingests the plan file the architect
+> wrote for a pending epic (`bd decompose` still does the same on demand).
 > See [`planning-intelligence.md`](planning-intelligence.md) and
 > [ADR-0006](adr/0006-planning-intelligence.md).
 

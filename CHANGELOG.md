@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.337.5)
+
+### Fixed
+
+- A pull request the merge step can never merge on its own (one stacked on another author's pull request branch, or one with no changed files that the hive did not open) now parks at `stage/085-needs-decision` with a question naming what a person must do, instead of sitting at `stage/080-awaiting-merge-admission` listed as "Will merge on its own" ([#25433](https://github.com/hivecommons/hive/issues/25433)).
+- **Base preparation**: a ready successor no longer queues behind an unready front merely because both PRs touch the same documentation path. Independence still requires strict disjointness for source, scripts, workflows, build files, generated assets, and config, and the one-owner hold is unchanged ([#25498](https://github.com/hivecommons/hive/issues/25498)).
+
+## 2026-12-19 (v6.337.4)
+
+### Fixed
+
+- The review swarm no longer spends reviewer slots on a head whose gating CI has failed: a definitely red head goes to the rework/fix lane, is reported as `rework-required: <failing checks>` in the review queue and in one log line per cycle, and re-enters the queue on its next green head. Non-required and `continue-on-error` checks such as `dupl (report only)` no longer count as red, and the dashboard's blocked band uses the same predicate, so a verdict recorded against a red head cannot park a PR whose merge path is otherwise clear ([#25168](https://github.com/hivecommons/hive/issues/25168), [#25422](https://github.com/hivecommons/hive/issues/25422)).
+- Fix-pr tasks now count only workflow runs queued in the last 24 hours when deciding whether the runner queue is too busy to re-run CI, so runs GitHub leaves stuck in "queued" no longer make every contributor fix stop "waiting on runners" (#25505).
+
+## 2026-12-19 (v6.337.3)
+
+### Fixed
+
+- A relay running the `litellm` backend (Claude Code pointed at a LiteLLM proxy) now classifies its pane as the Claude Code UI it actually draws, instead of falling through to the generic shell branch: readiness no longer reads a `$` shell prompt as a ready CLI, and a finished turn is recognised as complete rather than staying busy forever. A timed-out tmux session probe is also no longer mistaken for a dead session, so a loaded machine cannot send the relay into a recreate/`duplicate session` loop while holding a task ([#24851](https://github.com/hivecommons/hive/issues/24851)).
+- After "Let hive decide" gives a direction on a fork PR the hive cannot adopt (`fork-rehome-refused`), the Activity Monitor no longer shows "adopt due to no response" on `070-fixing` once the author stays silent; the row keeps its decision park and says the hive cannot adopt this fork head ([#25440](https://github.com/hivecommons/hive/issues/25440)).
+- The activity monitor no longer asks whether to take over a PR because its author "has been offline for Nh" while that author's relay is online: a PR whose adoption is blocked because its author is a person now reads the author's live presence and nudge count, so the question says "is online but has not answered N nudges" when they are connected ([#25445](https://github.com/hivecommons/hive/issues/25445)).
+
+## 2026-12-19 (v6.337.2)
+
+### Fixed
+
+- **Let \<filer\> work on this** on a stuck filed-for-help issue row in the activity monitor now releases the issue; it used to answer "nothing to act on" and send no request, so the only way to release such an issue was the hive-wide setting ([#25435](https://github.com/hivecommons/hive/issues/25435)).
+
+## 2026-12-19 (v6.337.1)
+
+### Fixed
+
+- A fix dispatch nobody is working no longer holds a PR's rework: the stage tracker and the takeover gates now read only live dispatches (a live lease, or one handed out inside the 60-second acceptance window), so an expired or never-leased dispatch can no longer disable Adopt now, Reroute and Release for hours on an author who is offline. Fixes hivecommons/hive#25168.
+- An issue the Activity Monitor shows as claimed from its claim record, while its labels still say `stage/010-actionable`, now reads "Claimed; work is about to start" instead of "Triaged and eligible; waiting for the scanner to pick it up" ([#25443](https://github.com/hivecommons/hive/issues/25443)).
+- Fleet work no longer shows a hive agent "fixing PR" on a pull request for hours after the fix request went stale; fix requests older than two hours, or with no dispatch time, are left out, as the Activity monitor already does (#25451).
+- On Kubernetes boot, the entrypoint now logs one WARN listing the config keys (never values) where the merged config differs from the ConfigMap seed, and the stale comment that said the ConfigMap owns `acmm_level` is corrected ([#25479](https://github.com/hivecommons/hive/issues/25479)).
+- Hive's daemon now ingests the architect's decomposition plan itself: the architect writes it to `$BD_DIR/plans/<epic>.plan` and the next eval cycle creates the child beads and clears `decompose_pending`, so a plan no longer stalls when the model skips `bd decompose`. A plan that cannot be parsed, or no plan within the attempt cap, records `decompose_failed_reason` on the epic and in the plan review panel (hivecommons/hive#25156).
+
+## 2026-12-19 (v6.337.0)
+
+### Added
+
+- The notices the hive posts when it closes or parks a pull request from an unapproved author now link this hive's contributor page, through a new `{contribute_url}` notice placeholder (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`). A line that carries the placeholder is left out when the hive has no public address. (#25480)
+
+### Fixed
+
+- The safety net that parks an issue the hive answered without a pull request now tells the write-back gate who filed the issue, so the hive's own issues are parked without an opt-in label, and a park the gate refuses is logged once with the reason instead of leaving the issue at `stage/010-actionable` with no explanation (#25455).
+- Forgejo close-on-merge now logs the "hive's own user lacks write" warning once per repo, login and permission state instead of on every sweep (#25478).
+- Quota detection now recognizes Anthropic's "reached your specified workspace API usage limits" refusal and OpenAI's "Your API project has reached its spend limit" CLI error, so both latch the quota hold instead of repeating failed runs (#25477).
+
+## 2026-12-19 (v6.336.1)
+
+### Fixed
+
+- An adopted pull request whose required check never reports on the adopted head is now handed to a person after the `074-adopted-by-hive` dwell, instead of staying at 074 with nobody asked because the missing check counted as CI still running ([#25434](https://github.com/hivecommons/hive/issues/25434)).
+
+## 2026-12-19 (v6.336.0)
+
+### Added
+
+- Contributor MCP hive-lite queue adapter (`pkg/hivelitequeue`): the spoke queue on reef and school is read from `hive-lite/actionable` the way hive-lite offers it (hold, needs-human, claimed-stage and claimed-by labels, live claim markers and assignees excluded, `stage/010-actionable` drift reported), and a claim is a lease taken through hive-lite's own relay protocol so its workers never double-claim the item; heartbeat, submit (the PR is reported to hive-lite, which adopts it into its review and merge lanes), release and fail resume that lease per call, and the `hive-lite/actionable` label is never touched ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
+### Fixed
+
+- "Merge PR…" (merge now as maintainer) in the activity monitor now re-checks the pull request when you click it: it merges nothing and says why when the head changed since the row was drawn (the rebase-then-merge path included), when no CI checks reported on the head, when a check on it - the DCO sign-off included - is still running or failed, or when its checks could not be read, instead of leaving that to branch protection alone. ([#25431](https://github.com/hivecommons/hive/issues/25431))
+
 ## 2026-12-19 (v6.335.2)
 
 ### Fixed

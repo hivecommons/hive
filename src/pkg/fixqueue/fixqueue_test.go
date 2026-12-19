@@ -957,3 +957,108 @@ func TestLeaseProgressSinceArm(t *testing.T) {
 		t.Fatal("unknown dispatch must read as no progress")
 	}
 }
+
+// hivecommons/hive#25168: InFlight is the raw scheduler view and keeps a
+// dispatch forever when nothing settles it (ReleaseExpiredLeases has no
+// caller). LiveInFlight is the honest view the takeover gates need: a
+// dispatch is being worked only while its lease is live, or inside the
+// acceptance window after it was handed out if no relay leased it.
+func TestLiveInFlightDropsDeadDispatches(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	cap := Capacity{Parallel: true, Max: 3}
+	for i := 1; i <= 3; i++ {
+		s.Enqueue("", red(i, time.Duration(i)*time.Hour, c))
+	}
+	d1 := s.DispatchAtBoundary("any", cap)
+	d2 := s.DispatchAtBoundary("any", cap)
+	d3 := s.DispatchAtBoundary("any", cap)
+	if d1 == nil || d2 == nil || d3 == nil {
+		t.Fatal("three dispatches expected")
+	}
+	// d1: leased and renewed (live). d2: leased, lease never renewed (dies).
+	// d3: handed out, never leased (dies with the acceptance window).
+	s.SetLease("", d1.ID, "carol", "relay-1", DefaultLeaseTTL)
+	s.SetLease("", d2.ID, "carol", "relay-2", DefaultLeaseTTL)
+
+	// Inside the acceptance window an unleased dispatch still counts: the
+	// relay may be about to take it.
+	c.advance(30 * time.Second)
+	live := s.LiveInFlight(c.at, 60*time.Second)
+	if len(live) != 3 {
+		t.Fatalf("inside the window all three are live: got %d", len(live))
+	}
+
+	// Past the window d3 was never taken; d2's lease is still valid.
+	c.advance(45 * time.Second) // 75s after dispatch
+	live = s.LiveInFlight(c.at, 60*time.Second)
+	if ids := dispatchIDs(live); !containsID(ids, d1.ID) || !containsID(ids, d2.ID) || containsID(ids, d3.ID) {
+		t.Fatalf("past the acceptance window only the leased dispatches are live: got %v", ids)
+	}
+
+	// Past the lease TTL every dispatch is dead — that is the #25168 shape:
+	// handed out at 10:51, nothing leased, nothing pushed.
+	c.advance(DefaultLeaseTTL + time.Minute)
+	if live := s.LiveInFlight(c.at, 60*time.Second); len(live) != 0 {
+		t.Fatalf("expired leases must not read as live: got %d", len(live))
+	}
+	// The raw view still reports them, which is the bug this guards.
+	if raw := s.InFlight(""); len(raw) != 3 {
+		t.Fatalf("raw InFlight is unchanged (3), got %d", len(raw))
+	}
+}
+
+// A released lease is not work in progress even while its dispatch is young.
+func TestLiveInFlightDropsReleasedLease(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("", red(1, time.Hour, c))
+	d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 1})
+	if d == nil {
+		t.Fatal("dispatch expected")
+	}
+	s.SetLease("", d.ID, "dave", "relay-1", DefaultLeaseTTL)
+	if live := s.LiveInFlight(c.at, 60*time.Second); len(live) != 1 {
+		t.Fatalf("a fresh lease is live: got %d", len(live))
+	}
+	s.ReleaseLease("", d.ID, "relay-finished", "scheduler")
+	if live := s.LiveInFlight(c.at, 60*time.Second); len(live) != 0 {
+		t.Fatalf("a released lease must not read as live: got %d", len(live))
+	}
+}
+
+// A non-positive grace falls back to DefaultLeaseTTL rather than reinstating
+// the forever hold.
+func TestLiveInFlightNonPositiveGraceFallsBack(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("", red(1, time.Hour, c))
+	if d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 1}); d == nil {
+		t.Fatal("dispatch expected")
+	}
+	c.advance(DefaultLeaseTTL - time.Minute)
+	if live := s.LiveInFlight(c.at, 0); len(live) != 1 {
+		t.Fatalf("inside the fallback window the dispatch is live: got %d", len(live))
+	}
+	c.advance(2 * time.Minute)
+	if live := s.LiveInFlight(c.at, -time.Second); len(live) != 0 {
+		t.Fatalf("past the fallback window the dispatch is dead: got %d", len(live))
+	}
+}
+
+func dispatchIDs(ds []Dispatch) []string {
+	out := make([]string, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
+func containsID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}

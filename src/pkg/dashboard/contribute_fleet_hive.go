@@ -146,8 +146,16 @@ func fleetHiveWork(status *StatusPayload, ds review.DispatchState, stageOf func(
 			add(a, p.Repo, p.Number, FleetActivityReviewing, p.Dispatched, p.ReviewModel)
 		}
 	}
-	// Fixes the planner dispatched after a changes-requested verdict.
+	// Fixes the planner dispatched after a changes-requested verdict. A fix
+	// past review.DefaultPendingFixTTL, or with no or a future dispatch time,
+	// is not shown: the planner keeps it until the PR closes, long after the
+	// agent moved on (the same check as stage_tracker_activity.go and
+	// stage_tracker_remediation.go; hivecommons/hive#25451).
+	now := time.Now()
 	for _, f := range ds.Fixes {
+		if f.Dispatched.IsZero() || f.Dispatched.After(now) || now.Sub(f.Dispatched) > review.DefaultPendingFixTTL {
+			continue
+		}
 		if a := working(f.Agent); a != nil {
 			add(a, f.Repo, f.Number, FleetActivityRework, f.Dispatched, "")
 		}
