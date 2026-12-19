@@ -63456,6 +63456,205 @@
           }
         }
       }
+    },
+    "/api/contribute/pr-read": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Single pull request read for an off-pod Clanker reviewer",
+        "description": "Returns one pull request as a reviewer needs it: metadata, changed files with their patch hunks and the head's check summary, served through the hive's own GitHub App credential so a review turn does not spend the shared GitHub budget on `gh pr view`, `gh pr diff` and `gh pr checks`. Same gate as GET /api/contribute/review-queue (verified GitHub identity, configured reviewer role, explicit Clanker reviewer grant and trust floor), plus the repository must be inside the caller's reviewer grant. Answers are cached briefly per PR; the optional head is a hint, never a filter: when the PR has moved past it the current head is returned with head_mismatch set.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Repository slug, owner/name."
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Pull request number."
+          },
+          {
+            "name": "head",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Head SHA the caller was assigned; echoed as requested_head_sha, with head_mismatch set when the PR has moved past it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pull request, its changed files and head check summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "author": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "base": {
+                      "type": "string"
+                    },
+                    "base_sha": {
+                      "type": "string"
+                    },
+                    "head_sha": {
+                      "type": "string"
+                    },
+                    "draft": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "filename": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "additions": {
+                            "type": "integer"
+                          },
+                          "deletions": {
+                            "type": "integer"
+                          },
+                          "changes": {
+                            "type": "integer"
+                          },
+                          "patch": {
+                            "type": "string"
+                          },
+                          "patch_missing": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "files_truncated": {
+                      "type": "boolean"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "passed": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "type": "integer"
+                        },
+                        "skipped": {
+                          "type": "integer"
+                        },
+                        "combined_state": {
+                          "type": "string"
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "conclusion": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "requested_head_sha": {
+                      "type": "string"
+                    },
+                    "head_mismatch": {
+                      "type": "boolean"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string",
+                      "description": "cache or fresh"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed repo or number"
+          },
+          "401": {
+            "description": "Verified GitHub identity required"
+          },
+          "403": {
+            "description": "Clanker reviewer role refused, or repository outside the reviewer grant"
+          },
+          "404": {
+            "description": "Pull request not found, or not visible to the hive's App"
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's identity check; Retry-After set"
+          },
+          "502": {
+            "description": "GitHub could not be read"
+          },
+          "503": {
+            "description": "No GitHub client on this hive, or GitHub unreachable for the identity check; Retry-After set"
+          }
+        }
+      }
     }
   },
   "components": {
