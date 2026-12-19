@@ -1,1 +1,0 @@
-- The dashboard reports when GitHub refuses a filed-for-help release and posts a correction. The release note names a ready branch only when the handoff comes from a verified Hive account (#24893).
