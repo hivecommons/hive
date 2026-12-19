@@ -1,1 +1,0 @@
-- **Base preparation**: a ready successor no longer queues behind an unready front merely because both PRs touch the same documentation path. Independence still requires strict disjointness for source, scripts, workflows, build files, generated assets, and config, and the one-owner hold is unchanged ([#25498](https://github.com/hivecommons/hive/issues/25498)).
