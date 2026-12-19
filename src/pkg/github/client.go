@@ -338,6 +338,9 @@ type Client struct {
 	// carries no live marker: the 🔒 comment is budgeted and can be
 	// suppressed, and a claim the ledger holds must still read as a claim.
 	issueClaimLedger func(repo string, number int) (issueclaim.Claim, bool)
+	// issueClaimLedgerReady reports whether a ledger really backs
+	// issueClaimLedger (SetIssueClaimLedgerReady); nil means it always does.
+	issueClaimLedgerReady func() bool
 	// prClaimLookup resolves the duplicate-PR claim ledger's record for an
 	// issue (SetPRClaimLookup). An out-of-cycle fact on an issue the ledger
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
@@ -427,6 +430,12 @@ type Client struct {
 	// change rather than once per enumeration. Guarded by issueClaimMu.
 	issueClaimCache map[string]issueClaimCacheEntry
 	issueClaimMu    sync.Mutex
+	// stageRevisions remembers the stage the issue reconciler wrote per item,
+	// so an out-of-cycle stage fact derived from an overtaken snapshot cannot
+	// put a stage back in the same cycle (stage_revision.go,
+	// hivecommons/hive#25097). Guarded by stageRevisionMu.
+	stageRevisions  map[string]stageRevisionStamp
+	stageRevisionMu sync.Mutex
 	// personComments remembers the newest person comment read for a
 	// reporter_triage issue at a given updated_at (issue_person_comment.go).
 	personComments issuePersonComments
