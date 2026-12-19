@@ -11,6 +11,49 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.339.0)
+
+### Added
+
+- The All agents section now lists every Clanker instance behind a person+role row: expanding the row shows each live instance (a relay connection, numbered `c-<id>-N`, or an external presence worker), the items it is working on right now (repo#number, title and a link built from the task's own forge), and an explicit idle marker when it holds nothing, so an operator can see subagent fan-out instead of a bare ×N count. (#25419)
+- A reviewer on a Forgejo (or Gitea) hive can anchor findings to a file and line ([#25490](https://github.com/hivecommons/hive/issues/25490)). The relay pins inline threads to the head fetched at post time, tries once with sanitized findings folded into the summary after a create-review 422 validation refusal, rejects comments emptied by sanitization, and retains the own-pull verdict downgrade.
+
+### Fixed
+
+- Claim-derived state is now derived, not sticky: on a hive with claims on, a `hive/claimed-by-human` label with no live claim in the ledger (and no live marker claim) is removed each cycle, an assignee the ledger does not back no longer withholds the issue from the Ready-work queue, and an out-of-cycle stage fact can no longer put a stage back on an item the reconciler just revised (hivecommons/hive#24141, #24407, #24445, #25068, #25097).
+
+## 2026-12-19 (v6.338.4)
+
+### Changed
+
+- Clankers now take the whole unclaimed set — actionable issues, CI-red PRs and review-failed PRs — in one order (end-user and highest-priority issues first, then oldest), and a relay releases at the end of its turn with a recorded head verdict (`pushed <old> -> <new>`, `no head produced`, or `head unknown`) instead of holding the item until a verdict or idle polls; a claim held by a connected relay that is not working the item is released after a short grace. Fan-out-capable relays may hold several items, bounded by `max_runners` ([#25060](https://github.com/hivecommons/hive/issues/25060)).
+
+### Fixed
+
+- The "governor kick goes first" fairness guard now logs its warning once per agent per displacement episode instead of on every eval pass while the agent is busy, so a working guard no longer files an `unclassified_error_repeated` self-report ([#25441](https://github.com/hivecommons/hive/issues/25441)).
+
+## 2026-12-19 (v6.338.3)
+
+### Fixed
+
+- The Activity Monitor's Merged odometer now rolls only on a merge this hive actually saw: the merge toast, the bee, the count and the roll share one event set, so a ledger seed, a history backfill, a re-sort, a pagination change or a page load sets the number at rest instead of spinning it while the merges-per-hour figure stays put (hivecommons/hive#25511). A merge the tab never saw open — opened and merged between two polls, or merged while the tab was away — now flies the bee and rolls the drum too, where it was silently absorbed into the all-time count before, so merge toasts can appear a little more often.
+
+## 2026-12-19 (v6.338.2)
+
+### Fixed
+
+- The `inference backend auth failure` warning now carries a `cause` field with the gateway's 401 body (one line, bounded, key and secrets redacted), so a fleet selfreport names why the key was refused, such as a LiteLLM gateway expecting an `sk-` virtual key, without a live pod inspection ([#25523](https://github.com/hivecommons/hive/issues/25523)).
+- Bob agents with command deny rules no longer log `bob restrictions: chmod failed` on every relaunch: when the agent UID already owns its restricted settings file and it already carries the group-writable mode, the hive's EPERM from chmod is treated as nothing to repair ([#25524](https://github.com/hivecommons/hive/issues/25524)).
+
+## 2026-12-19 (v6.338.1)
+
+### Fixed
+
+- The claim liveness reaper now also releases a hive agent's issue claim once the agent runtime has reported that agent stopped, failed or no longer defined for `governor.claims.liveness_grace_s`, so an issue claimed by a replica that was scaled in or killed (like `scanner-3`) is freed instead of parked until the agent TTL, while a running, idle or paused agent, a live relay and a human keep their claims; the same verdict now also delivers on sidecar-mode hives, whose snapshot route answers 503 — not 404 — when the runtime cannot answer, so a busy manager is never read as "agent gone"; the reaper also logs once whether it is enabled or config-disabled, and claim times are recorded in UTC so `/api/claims` no longer shows a live claim's `expires_at` in the host's local offset (read as expired hours early) ([#25097](https://github.com/hivecommons/hive/issues/25097), [#25133](https://github.com/hivecommons/hive/issues/25133)).
+- The automatic takeover of a fork PR the hive declined to re-home now carries any diff fence it trips into the superseding PR, so a head that deletes tests still needs a person to merge it, and a deliberate `hold`, configured hold label or `hive-pause/<id>` pause stops the takeover instead of being silently overridden. A takeover that opens nothing is recorded as `supersede-failed` at once, and the dashboard's adoption chip no longer promises a fork head stays with its author (hivecommons/hive#25366).
+- On a repository with hive auto-merge off, a trusted bot's pull request whose review verdict is advisory (`auto_merge.trusted_bot_skip_review`) now shows `stage/090-ready-for-human-merge` once reviewed, instead of staying at `stage/050-review-pending` "waiting for a verdict" for ever ([#25439](https://github.com/hivecommons/hive/issues/25439)).
+- A reviewer's planned review kick is no longer deferred behind its own queue kick on every cycle: after two displaced cycles the review kick goes first once, so PRs stop waiting for hours on one missing perspective ([#25521](https://github.com/hivecommons/hive/issues/25521)).
+
 ## 2026-12-19 (v6.338.0)
 
 ### Added

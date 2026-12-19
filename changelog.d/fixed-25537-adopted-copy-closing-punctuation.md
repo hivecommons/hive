@@ -1,0 +1,1 @@
+- An adopted copy of a pull request now keeps a closing line that ends in punctuation, such as `Fixes #123.`, so the issue stays covered by the copy and closes when it merges ([#25537](https://github.com/hivecommons/hive/issues/25537)).

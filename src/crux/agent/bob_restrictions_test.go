@@ -203,6 +203,45 @@ func TestApplyBobCommandDenialsSettingsAgentWritable(t *testing.T) {
 	assertMode("relaunch over a 0644 file")
 }
 
+// A file the agent UID owns cannot be chmodded by the hive; when it already
+// carries the mode the launch must not warn (#25524), and when it does not
+// the error still surfaces.
+func TestEnsureBobRestrictionFileModeToleratesOwnedFile(t *testing.T) {
+	orig := bobChmod
+	t.Cleanup(func() { bobChmod = orig })
+	bobChmod = func(name string, _ os.FileMode) error {
+		return &fs.PathError{Op: "chmod", Path: name, Err: syscall.EPERM}
+	}
+	dir := t.TempDir()
+
+	ok := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(ok, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ok, config.BobSettingsFileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureBobRestrictionFileMode(ok); err != nil {
+		t.Errorf("file already at %o: got %v, want nil", config.BobSettingsFileMode, err)
+	}
+
+	narrow := filepath.Join(dir, bobRestrictedMarker)
+	if err := os.WriteFile(narrow, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(narrow, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureBobRestrictionFileMode(narrow); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("file at 0644: got %v, want EPERM", err)
+	}
+
+	bobChmod = func(string, os.FileMode) error { return errors.New("boom") }
+	if err := ensureBobRestrictionFileMode(ok); err == nil || err.Error() != "boom" {
+		t.Errorf("non-permission error: got %v, want boom", err)
+	}
+}
+
 func TestWriteBobRestrictionFileReplacesReadOnlyFile(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses file permissions")

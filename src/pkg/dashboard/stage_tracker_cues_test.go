@@ -316,7 +316,6 @@ func stageTrackerCelebrateJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_ODOMETER_SUB_MS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ODOMETER_TURN"),
 		jsConstLine(t, html, "STAGE_TRACKER_CELEBRATE_GLYPH_HALF"),
-		jsConstLine(t, html, "STAGE_TRACKER_MERGED_LAST_KEY"),
 		jsConstLine(t, html, "STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS"),
 		jsConstLine(t, html, "STAGE_TRACKER_CELEBRATE_EXIT_PAD"),
 		jsConstLine(t, html, "STAGE_TRACKER_MERGE_BANNER_MS"),
@@ -348,10 +347,6 @@ func stageTrackerCelebrateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerOdometerRest"),
 		jsFunc(t, html, "stageTrackerOdometerSet"),
 		jsFunc(t, html, "stageTrackerOdometerDraw"),
-		jsFunc(t, html, "stageTrackerOdometerSeed"),
-		jsFunc(t, html, "stageTrackerMergedLastParse"),
-		jsFunc(t, html, "stageTrackerMergedLastLoad"),
-		jsFunc(t, html, "stageTrackerMergedLastSave"),
 		jsFunc(t, html, "stageTrackerMergedInFlight"),
 		jsFunc(t, html, "stageTrackerMergedCountDraw"),
 		jsConstLine(t, html, "STAGE_TRACKER_POP_SHEET_QUERY"),
@@ -414,6 +409,10 @@ func stageTrackerCelebrateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerMergeState"),
 		jsFunc(t, html, "stageTrackerCarryOpen"),
 		jsFunc(t, html, "stageTrackerNewlyMerged"),
+		jsConstLine(t, html, "STAGE_TRACKER_MERGE_EVENT_SKEW_MS"),
+		"var _stageTrackerMergedSeenAt = 0;",
+		jsFunc(t, html, "stageTrackerMergedAtOf"),
+		jsFunc(t, html, "stageTrackerNewlyEnteredMerged"),
 		jsFunc(t, html, "stageTrackerRowPRKeys"),
 		jsFunc(t, html, "stageTrackerPRHosts"),
 		jsFunc(t, html, "stageTrackerItemKey"),
@@ -826,17 +825,6 @@ const odo2 = el('span'); stageTrackerOdometerSet(odo2, '1 today');
 assert.deepStrictEqual(drum(odo2).children.map(c => c.className), ['ham-odo-col', 'ham-odo-static']); assert.strictEqual(drum(odo2).children[1].textContent, ' today');
 stageTrackerOdometerSet(odo2, '2 today', STAGE_TRACKER_ODOMETER_SUB_MS);
 assert.strictEqual(drum(odo2).style.props['--odo-ms'], STAGE_TRACKER_ODOMETER_SUB_MS + 'ms'); assert.strictEqual(rolling(odo2).length, 1); tick(STAGE_TRACKER_ODOMETER_SUB_MS + 100); assert.strictEqual(rolling(odo2).length, 0);
-// The session seed: an unwritten element takes the value it showed last
-// time only when the new value would roll from it, and draws it at rest.
-const odo3 = el('span');
-assert.strictEqual(stageTrackerOdometerSeed(odo3, '9471', 9472), true); assert.strictEqual(odoText(odo3), '9471'); assert.deepStrictEqual(shown(odo3), ['9', '4', '7', '1']);
-assert.strictEqual(stageTrackerOdometerSet(odo3, 9472), true, 'the first real write rolls up from the seed');
-assert.strictEqual(stageTrackerOdometerSeed(odo3, '1', 2), false, 'a written element is never re-seeded');
-const odo4 = el('span');
-assert.strictEqual(stageTrackerOdometerSeed(odo4, '9480', 9472), false, 'a seed ahead of the value is dropped'); assert.strictEqual(odoText(odo4), null);
-assert.strictEqual(stageTrackerOdometerSeed(odo4, null, 9472), false, 'no seed');
-assert.deepStrictEqual(stageTrackerMergedLastParse('{"n":"9471","sub":"73 today · 886 this week"}'), { n: '9471', sub: '73 today · 886 this week' });
-assert.strictEqual(stageTrackerMergedLastParse('{"n":"x"}'), null); assert.strictEqual(stageTrackerMergedLastParse('nope'), null); assert.strictEqual(stageTrackerMergedLastParse(''), null);
 // Through the chip: the landing rolls both numbers; a redraw with the same
 // values does not restart the roll.
 panel.appendChild(row('o/r/pr#1'));
@@ -849,14 +837,14 @@ stageTrackerMergedCountDraw(false);
 assert.strictEqual(rolling(n).length, 1, 'a redraw mid-roll keeps the roll');
 tick(STAGE_TRACKER_ODOMETER_MS + 100);
 assert.strictEqual(rolling(n).length, 0); assert.strictEqual(rolling(sub).length, 0); assert.deepStrictEqual(shown(n), ['1']);
-assert.deepStrictEqual(stageTrackerMergedLastParse(session[STAGE_TRACKER_MERGED_LAST_KEY]), { n: '1', sub: '1 today · 1 this week' }, 'the values shown are remembered for the next load');
-// A fresh page (new chip, remembered values behind the server's) rolls up
-// from them on its first draw instead of just appearing.
-session[STAGE_TRACKER_MERGED_LAST_KEY] = JSON.stringify({ n: '0', sub: '0 today · 0 this week' });
+// A fresh page (new chip) sets the drum to the server's numbers instead of
+// rolling up to them: the merge that raised them happened while this tab
+// was not looking, and a page-load spin read as a merge (operator,
+// 2026-12-19).
 const chip2 = el('button', { id: 'activity-monitor-merged' }); const n2 = el('span'); n2.classList.add('ham-merged-n'); const sub2 = el('span'); sub2.classList.add('ham-merged-sub'); chip2.appendChild(n2); chip2.appendChild(sub2);
 chip.remove(); body.appendChild(chip2); byId['activity-monitor-merged'] = chip2; stageTrackerMergedChip.node = null;
 stageTrackerMergedCountDraw(false);
-assert.strictEqual(odoText(n2), '1'); assert.strictEqual(rolling(n2).length, 1, 'first draw rolls up from the remembered value'); assert.strictEqual(rolling(sub2).length, 2);
+assert.strictEqual(odoText(n2), '1'); assert.strictEqual(rolling(n2).length, 0, 'a page load never rolls'); assert.strictEqual(rolling(sub2).length, 0);
 tick(STAGE_TRACKER_ODOMETER_MS + 100); assert.strictEqual(rolling(n2).length, 0);
 `)
 }
@@ -878,7 +866,9 @@ const cols = e => drum(e).children.filter(c => c.classList.contains('ham-odo-col
 const rolling = e => cols(e).filter(c => c.classList.contains('ham-odo-roll'));
 const srv = (all, today, week, ...recent) => ({ all_time: all, today, total_7d: week, total_30d: week, recent: recent.map(x => ({ repo: 'o/r', number: x, merged_at: new Date(clock).toISOString() })) });
 // First render: the server's numbers, drawn at rest — no bee, no roll.
-stageTrackerNoteMerges({ items: [{ repo: 'o/r', kind: 'pr', number: 1, stage: 50 }], merged: srv(9127, 3, 40) });
+// The ledger's recent list (#2) is seeded here too: a page load reads the
+// merged set once, and a later poll that merely repeats it is not a merge.
+stageTrackerNoteMerges({ items: [{ repo: 'o/r', kind: 'pr', number: 1, stage: 50 }], merged: srv(9127, 3, 40, 2) });
 assert.strictEqual(odoText(n), '9127'); assert.strictEqual(rolling(n).length, 0, 'first draw: set directly'); assert.strictEqual(odoText(sub), '3 today · 40 this week'); assert.strictEqual(rolling(sub).length, 0);
 // #1 merges; the same payload carries the server's raised numbers.
 panel.appendChild(row('o/r/pr#1'));
@@ -888,9 +878,11 @@ assert.strictEqual(flights().length, 1, 'the bee is in the air');
 assert.strictEqual(odoText(n), '9127', 'the total waits for it'); assert.strictEqual(rolling(n).length, 0);
 assert.strictEqual(odoText(sub), '3 today · 40 this week', 'so does the day/week line (it used to roll here)'); assert.strictEqual(rolling(sub).length, 0);
 assert.deepStrictEqual(zaps, []);
-// A poll mid-flight: the server counted a merge elsewhere too. Still nothing moves.
+// A poll mid-flight: the server's total rose with no merge event behind it
+// (a ledger seed or a merge outside the list — a new ident here would be a
+// merge event now and would celebrate). Still nothing moves.
 tick(STAGE_TRACKER_CELEBRATE_FLY_MS / 2);
-stageTrackerNoteMerges({ items: [], merged: srv(9129, 5, 42, 1, 2) });
+stageTrackerNoteMerges({ items: [], merged: srv(9129, 5, 42, 1) });
 assert.strictEqual(odoText(n), '9127', 'a raised server total does not roll under the bee'); assert.strictEqual(rolling(n).length, 0); assert.strictEqual(rolling(sub).length, 0);
 assert.ok(chip.title.startsWith('Merged: 9128 all time'), 'the tooltip may already know: ' + chip.title);
 // The bee lands (animationend): one roll, to the final numbers, and the zap.

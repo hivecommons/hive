@@ -5,7 +5,30 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/crux/logscrub"
 )
+
+// inferenceAuthCauseMax bounds the gateway's 401 body carried on the
+// "inference backend auth failure" log line.
+const inferenceAuthCauseMax = 200
+
+// inferenceAuthLogCause returns the gateway's 401 body for the auth-failure
+// log line, so the reason ("LiteLLM Virtual Key expected ... expected to start
+// with 'sk-'", "Invalid proxy server token passed") reaches the fleet report
+// instead of only the status (hivecommons/hive#25523, #22677). The presented
+// key is removed before truncation, whitespace is collapsed to one line, and
+// the result passes through logscrub, so a gateway that echoes the token
+// cannot leak it.
+func inferenceAuthLogCause(apiKey string, body []byte) string {
+	s := string(body)
+	if k := strings.TrimSpace(apiKey); k != "" {
+		s = strings.ReplaceAll(s, k, "[redacted]")
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	s = truncateBytes([]byte(s), inferenceAuthCauseMax)
+	return logscrub.ScrubString(s)
+}
 
 // Inference-backend AUTH health signal.
 //
