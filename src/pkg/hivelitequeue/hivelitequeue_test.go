@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -414,5 +415,207 @@ func TestSubmitRejectsNonHTTPSURL(t *testing.T) {
 	}
 	if err := c.Heartbeat(context.Background(), nil, ""); err == nil {
 		t.Fatal("heartbeat without a lease succeeded")
+	}
+}
+
+func TestErrorsAndRefRender(t *testing.T) {
+	a, b := Ref{"tuna-os/school", 41}, Ref{"tuna-os/school", 42}
+	cases := map[error]string{
+		&ErrNoWork{Reason: "no_matching_work"}:           "no work to lease: no_matching_work",
+		&ErrNotOffered{Wanted: a, Offered: b}:            "offered tuna-os/school#42, not tuna-os/school#41",
+		&ErrAuth{Reason: "Invalid registration token"}:   "refused the registration token: Invalid registration token",
+		&ErrLeaseLost{TaskID: "hl_1", Reason: "expired"}: "no longer holds lease hl_1: expired",
+	}
+	for err, want := range cases {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%T.Error() = %q, want it to contain %q", err, err.Error(), want)
+		}
+	}
+	if a.String() != "tuna-os/school#41" || !(Ref{}).IsZero() || a.IsZero() || (Ref{Number: 1}).IsZero() {
+		t.Errorf("Ref render/zero: %q %v %v", a.String(), (Ref{}).IsZero(), a.IsZero())
+	}
+}
+
+func TestConnectRequiresURLAndToken(t *testing.T) {
+	for _, c := range []*Client{{}, {URL: "ws://127.0.0.1:1/x"}, {RegistrationToken: "t"}} {
+		if _, err := c.Claim(context.Background(), Ref{}); err == nil || !strings.Contains(err.Error(), "required") {
+			t.Errorf("Claim with %+v err = %v, want a required-field error", c, err)
+		}
+	}
+}
+
+func TestDialFailuresNameTheEndpoint(t *testing.T) {
+	// A plain HTTP 404 is a failed handshake with a response: the status is
+	// in the error so an operator sees the endpoint is not the relay.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	t.Cleanup(srv.Close)
+	c := &Client{URL: "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/contribute/ws", RegistrationToken: "t", Timeout: 2 * time.Second}
+	_, err := c.Claim(context.Background(), Ref{})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 404") || !strings.Contains(err.Error(), c.URL) {
+		t.Fatalf("404 dial err = %v", err)
+	}
+	// A refused connection has no response.
+	c = &Client{URL: "ws://127.0.0.1:1/x", RegistrationToken: "t", Timeout: 2 * time.Second}
+	err = c.Heartbeat(context.Background(), &Lease{TaskID: "hl_1"}, "")
+	if err == nil || !strings.Contains(err.Error(), "dial ws://127.0.0.1:1/x") || strings.Contains(err.Error(), "HTTP") {
+		t.Fatalf("refused dial err = %v", err)
+	}
+}
+
+// scripted is a relay endpoint that completes the auth handshake and then
+// hands the connection to script, so a test can send exactly the frames it
+// wants the client to meet. authOK false fails the handshake instead.
+func scripted(t *testing.T, script func(conn *websocket.Conn)) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(frame{Type: frameAuthChallenge, Seq: 1, Nonce: "n"})
+		var m frame
+		if conn.ReadJSON(&m) != nil || m.Type != frameAuthResponse {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: frameAuthOK, ContributorID: "c1", TrustTier: "contributor", HiveName: "school"})
+		script(conn)
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{URL: "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/contribute/ws", RegistrationToken: "t", Timeout: 5 * time.Second}
+}
+
+// readType reads frames until one of type typ arrives or the connection ends.
+func readType(conn *websocket.Conn, typ string) (frame, bool) {
+	for {
+		var m frame
+		if conn.ReadJSON(&m) != nil {
+			return frame{}, false
+		}
+		if m.Type == typ {
+			return m, true
+		}
+	}
+}
+
+func TestReadOneAnswersPingsSkipsTokensAndRefusesStrays(t *testing.T) {
+	var gotPong atomic.Bool
+	c := scripted(t, func(conn *websocket.Conn) {
+		if _, ok := readType(conn, frameReady); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: framePing})
+		if _, ok := readType(conn, framePong); ok {
+			gotPong.Store(true)
+		}
+		_ = conn.WriteJSON(frame{Type: frameTokenRefresh, GitHubToken: "early"})
+		_ = conn.WriteJSON(frame{Type: "task_cancel"})
+		readType(conn, "never")
+	})
+	_, err := c.Claim(context.Background(), Ref{})
+	if !errors.Is(err, ErrProtocol) || !strings.Contains(err.Error(), "task_cancel while waiting for task_assign|task_unavailable") {
+		t.Fatalf("stray frame err = %v", err)
+	}
+	if !gotPong.Load() {
+		t.Fatal("client did not answer the ping before the stray frame")
+	}
+}
+
+func TestReadOneSurfacesRevokeAndLateAuthFailure(t *testing.T) {
+	c := scripted(t, func(conn *websocket.Conn) {
+		if _, ok := readType(conn, frameReady); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: frameTaskRevoke, TaskID: "hl_9", Reason: "lease expired"})
+		readType(conn, "never")
+	})
+	var lost *ErrLeaseLost
+	if _, err := c.Claim(context.Background(), Ref{}); !errors.As(err, &lost) || lost.TaskID != "hl_9" || lost.Reason != "lease expired" {
+		t.Fatalf("revoke while waiting err = %v", err)
+	}
+
+	c = scripted(t, func(conn *websocket.Conn) {
+		if _, ok := readType(conn, frameReady); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: frameAuthFailed, Reason: "token revoked"})
+		readType(conn, "never")
+	})
+	var auth *ErrAuth
+	if _, err := c.Claim(context.Background(), Ref{}); !errors.As(err, &auth) || auth.Reason != "token revoked" {
+		t.Fatalf("late auth_failed err = %v", err)
+	}
+}
+
+func TestReadOneReportsAClosedConnection(t *testing.T) {
+	// The relay hangs up before auth_challenge.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{URL: "ws" + strings.TrimPrefix(srv.URL, "http") + "/x", RegistrationToken: "t", Timeout: 2 * time.Second}
+	if _, err := c.Claim(context.Background(), Ref{}); err == nil || !strings.Contains(err.Error(), "waiting for auth_challenge") {
+		t.Fatalf("closed before challenge err = %v", err)
+	}
+	// The relay hangs up after the task is accepted, before the pong.
+	c = scripted(t, func(conn *websocket.Conn) {
+		if _, ok := readType(conn, frameReady); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: frameTaskAssign, TaskID: "hl_1", TaskGen: 1, Repo: "tuna-os/school", Number: 1})
+		readType(conn, framePing)
+	})
+	if _, err := c.Claim(context.Background(), Ref{}); err == nil || !strings.Contains(err.Error(), "waiting for pong") {
+		t.Fatalf("closed before pong err = %v", err)
+	}
+}
+
+func TestBarrierRecordsTokenAndAnswersPings(t *testing.T) {
+	var gotPong atomic.Bool
+	c := scripted(t, func(conn *websocket.Conn) {
+		if _, ok := readType(conn, frameReady); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: frameTaskAssign, TaskID: "hl_1", TaskGen: 1, Repo: "tuna-os/school", Number: 1})
+		if _, ok := readType(conn, framePing); !ok {
+			return
+		}
+		_ = conn.WriteJSON(frame{Type: framePing})
+		if _, ok := readType(conn, framePong); ok {
+			gotPong.Store(true)
+		}
+		// An empty token is ignored; a token with an unparsable expiry is
+		// kept with a zero expiry rather than dropped.
+		_ = conn.WriteJSON(frame{Type: frameTokenRefresh, GitHubToken: ""})
+		_ = conn.WriteJSON(frame{Type: frameTokenRefresh, GitHubToken: "ghs_a", TokenExpiresAt: "soon"})
+		_ = conn.WriteJSON(frame{Type: frameTokenRefresh, GitHubToken: "ghs_b", TokenExpiresAt: now.Add(time.Hour).Format(time.RFC3339)})
+		_ = conn.WriteJSON(frame{Type: framePong})
+		readType(conn, "never")
+	})
+	// A caller deadline is honoured in place of Timeout.
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(5*time.Second))
+	defer cancel()
+	lease, err := c.Claim(ctx, Ref{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gotPong.Load() {
+		t.Fatal("client did not answer the ping inside the barrier")
+	}
+	if lease.GitHubToken != "ghs_b" || !lease.TokenExpiresAt.Equal(now.Add(time.Hour)) {
+		t.Fatalf("lease token = %q expires %v", lease.GitHubToken, lease.TokenExpiresAt)
+	}
+}
+
+func TestDefaultTimeoutAppliesWithoutOne(t *testing.T) {
+	lite := newFakeLite(Ref{"tuna-os/school", 1})
+	c := startFake(t, lite)
+	c.Timeout = 0
+	if _, err := c.Claim(context.Background(), Ref{}); err != nil {
+		t.Fatal(err)
 	}
 }
