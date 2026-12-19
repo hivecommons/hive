@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.340.0)
+
+### Added
+
+- Contributors can now set their own leaderboard opt-out: `PUT /api/v1/contributor/me/leaderboard-opt-out` (registration-token authenticated, body `{"opt_out": <boolean>}`) and `hivectl hives optout <name>` (`--opt-in` to reverse) store the `leaderboard_opt_out` profile field, drop the caller's cached stats, and print fresh stats so an opted-out contributor sees `leaderboard: null` in `hivectl hives stats` ([#25179](https://github.com/hivecommons/hive/issues/25179)).
+
 ## 2026-12-19 (v6.339.2)
 
 ### Fixed
