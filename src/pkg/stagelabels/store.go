@@ -2197,6 +2197,23 @@ func (s *Store) MarkForkRehomeRefused(key, head string) {
 	s.dirty = true
 }
 
+// ClearForkRehomeRefused lifts the fork-re-home refusal: the hive has
+// stopped declining the head and is taking it over through the ordinary
+// supersede path, so the refusal no longer describes what the engine will
+// do with it. A failed takeover is then recorded as supersede-failed, the
+// same as any other supersede that opened nothing.
+func (s *Store) ClearForkRehomeRefused(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.ForkRehomeRefusedHead == "" {
+		return
+	}
+	r.ForkRehomeRefusedHead = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
 // AuthorReplied reports whether the hive held head's automatic adoption
 // because the author replied on the PR after the nudge.
 func (r Record) AuthorReplied(head string) bool {
