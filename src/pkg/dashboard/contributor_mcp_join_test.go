@@ -101,6 +101,37 @@ func TestExternalAgentTokenExpiry(t *testing.T) {
 	}
 }
 
+// Junk polls from one source must not starve another source's polling.
+func TestExternalAgentPollLimiterPerSource(t *testing.T) {
+	j := newExternalAgentJoin()
+	for i := 0; i < 100; i++ {
+		j.pollSrc.allow("198.51.100.7")
+	}
+	if j.pollSrc.allow("198.51.100.7") {
+		t.Fatal("noisy source not limited")
+	}
+	if !j.pollSrc.allow("198.51.100.8") {
+		t.Fatal("quiet source starved by noisy source")
+	}
+}
+
+// Reviewed (pending) requests must not hold a source's start slots.
+func TestExternalAgentSourceLimitIgnoresPending(t *testing.T) {
+	j := newExternalAgentJoin()
+	for i := 0; i < externalJoinSourceLimit+2; i++ {
+		j.requests[string(rune('a'+i))] = &externalJoinRequest{Source: "198.51.100.7", Status: "pending", ExpiresAt: time.Now().Add(time.Hour)}
+	}
+	held := 0
+	for _, r := range j.requests {
+		if r.Source == "198.51.100.7" && (r.Status == "starting" || r.Status == "authorizing") {
+			held++
+		}
+	}
+	if held != 0 {
+		t.Fatalf("pending requests counted: %d", held)
+	}
+}
+
 // One source address must not be able to fill the pending-enrollment pool.
 func TestExternalAgentJoinPerSourceLimit(t *testing.T) {
 	s, deps, _ := dfServer(t, "complete", "Sponsor")

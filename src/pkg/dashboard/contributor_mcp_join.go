@@ -16,11 +16,18 @@ import (
 const (
 	externalJoinReviewTTL = 24 * time.Hour
 	externalAgentTokenTTL = time.Hour
-	// externalJoinLimit is the global backstop on pending enrollments;
-	// externalJoinSourceLimit caps how many of those one source address may
-	// hold, so a single caller cannot exhaust the pool for everyone else.
+	// externalJoinLimit is the global backstop on enrollments;
+	// externalJoinSourceLimit caps how many unfinished device-flow starts one
+	// source address may hold. Only starting/authorizing requests count: they
+	// are anonymous and live at most 15 minutes, whereas pending reviews (24h)
+	// and issued tokens (1h) belong to an already verified sponsor and must not
+	// occupy a source's slots. The source is the connection's remote address;
+	// forwarding headers are never trusted, so behind a reverse proxy the cap
+	// applies to the proxy address as a whole. The route is meant for direct
+	// tailnet access.
 	externalJoinLimit       = 256
 	externalJoinSourceLimit = 4
+	externalJoinMaxSources  = 4096
 )
 
 var externalAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
@@ -37,8 +44,9 @@ type externalJoinRequest struct {
 	Identity   string    `json:"identity"`
 	Status     string    `json:"status"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	Source     string    `json:"source"`
+	StartedAt  time.Time `json:"started_at"`
 	agent      string
-	source     string
 	secret     [32]byte
 	deviceCode string
 	interval   time.Duration
@@ -52,15 +60,44 @@ type externalJoinRequest struct {
 type externalAgentJoin struct {
 	mu       sync.Mutex
 	requests map[string]*externalJoinRequest
-	starts   *rate.Limiter
-	polls    *rate.Limiter
+	starts   *rate.Limiter // global backstop, applied after the per-source limiter
+	startSrc *sourceLimiters
+	pollSrc  *sourceLimiters // unauthenticated poll and whoami traffic, per source
+}
+
+// sourceLimiters keeps one token bucket per source address so one caller
+// cannot drain the budget of the others.
+type sourceLimiters struct {
+	mu    sync.Mutex
+	m     map[string]*rate.Limiter
+	limit rate.Limit
+	burst int
+}
+
+func newSourceLimiters(limit rate.Limit, burst int) *sourceLimiters {
+	return &sourceLimiters{m: make(map[string]*rate.Limiter), limit: limit, burst: burst}
+}
+
+func (s *sourceLimiters) allow(source string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.m) >= externalJoinMaxSources {
+		s.m = make(map[string]*rate.Limiter)
+	}
+	l, ok := s.m[source]
+	if !ok {
+		l = rate.NewLimiter(s.limit, s.burst)
+		s.m[source] = l
+	}
+	return l.Allow()
 }
 
 func newExternalAgentJoin() *externalAgentJoin {
 	return &externalAgentJoin{
 		requests: make(map[string]*externalJoinRequest),
-		starts:   rate.NewLimiter(rate.Every(time.Second), 5),
-		polls:    rate.NewLimiter(10, 20),
+		starts:   rate.NewLimiter(rate.Every(100*time.Millisecond), 50),
+		startSrc: newSourceLimiters(rate.Every(time.Second), 5),
+		pollSrc:  newSourceLimiters(5, 20),
 	}
 }
 
@@ -113,7 +150,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		if !enabled(w) {
 			return
 		}
-		if !j.starts.Allow() {
+		if !j.startSrc.allow(clientAddress(r)) || !j.starts.Allow() {
 			jsonError(w, "join rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
@@ -140,7 +177,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		source := clientAddress(r)
 		held := 0
 		for _, other := range j.requests {
-			if other.source == source {
+			if other.Source == source && (other.Status == "starting" || other.Status == "authorizing") {
 				held++
 			}
 		}
@@ -154,7 +191,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 			jsonError(w, "enrollment capacity reached", http.StatusTooManyRequests)
 			return
 		}
-		req := &externalJoinRequest{ID: id, agent: body.Agent, source: source, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(time.Minute)}
+		req := &externalJoinRequest{ID: id, agent: body.Agent, Source: source, StartedAt: now, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(time.Minute)}
 		j.requests[id] = req
 		j.mu.Unlock()
 		gh := s.deps.Config.GitHub
@@ -177,7 +214,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		if !enabled(w) {
 			return
 		}
-		if !j.polls.Allow() {
+		if !j.pollSrc.allow(clientAddress(r)) {
 			jsonError(w, "poll rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
@@ -243,6 +280,15 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		}
 		req.polling = false
 		if err != nil {
+			if status == "" {
+				// Transport or parse failure reaching GitHub: the device code is
+				// still unspent, so keep the enrollment and let the agent retry.
+				req.nextPoll = time.Now().Add(req.interval)
+				jsonError(w, "GitHub temporarily unavailable, retry", http.StatusBadGateway)
+				return
+			}
+			// GitHub rejected the flow (denied/expired) or the code was spent and
+			// the identity lookup failed; the enrollment cannot continue.
 			delete(j.requests, body.ID)
 			jsonError(w, "GitHub authorization failed", http.StatusUnauthorized)
 			return
@@ -271,14 +317,14 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		req.deviceCode = ""
 		req.Status = "pending"
 		req.ExpiresAt = time.Now().Add(externalJoinReviewTTL)
-		s.audit.Log(user.Login, "external_agent_join", req.Identity, "")
+		s.audit.Log(user.Login, "external_agent_join", req.Identity, "source="+req.Source+" started="+req.StartedAt.UTC().Format(time.RFC3339))
 		jsonResponse(w, map[string]string{"status": req.Status, "identity": req.Identity})
 	})
 	s.mux.HandleFunc("GET /api/contribute/mcp/whoami", func(w http.ResponseWriter, r *http.Request) {
 		if !enabled(w) {
 			return
 		}
-		if !j.polls.Allow() {
+		if !j.pollSrc.allow(clientAddress(r)) {
 			jsonError(w, "rate limit exceeded", http.StatusTooManyRequests)
 			return
 		}
@@ -332,7 +378,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 			jsonError(w, "invalid decision", http.StatusBadRequest)
 			return
 		}
-		s.auditFromRequest(r, "external_agent_"+r.PathValue("decision"), req.Identity, "")
+		s.auditFromRequest(r, "external_agent_"+r.PathValue("decision"), req.Identity, "source="+req.Source+" started="+req.StartedAt.UTC().Format(time.RFC3339))
 		jsonResponse(w, req)
 	})
 }
