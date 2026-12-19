@@ -2214,20 +2214,21 @@ func TestForkEscalationWaitsForDwellAfterReroute(t *testing.T) {
 		if reroute {
 			h.e.stageStoreOrShared().NoteReroute(key, "aaa", "target", "owner", want, h.clock.at)
 		}
-		h.observe(forkPR(7, "bbb"), "conflicting")
 		h.clock.advance(30 * time.Minute)
-		h.observe(forkPR(7, "bbb", returned...), "conflicting")
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		h.clock.advance(5 * time.Minute)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
 		rec, _ := h.e.stageStoreOrShared().Get(key)
 		parked := rec.Stage == stagelabels.NeedsDecision && rec.Reason == want
 		if reroute {
-			if rec.Stage == stagelabels.NeedsDecision || rec.AdoptionEscalated("bbb") || len(stalledComments(h.api)) != 0 {
+			if rec.Stage == stagelabels.NeedsDecision || rec.AdoptionEscalated("aaa") || len(stalledComments(h.api)) != 0 {
 				t.Fatalf("rerouted PR parked early: %+v", rec)
 			}
 		} else if !parked {
 			t.Fatalf("control not parked early: %+v", rec)
 		}
 		h.clock.advance(24 * time.Hour)
-		h.observe(forkPR(7, "bbb", returned...), "conflicting")
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
 		rec, _ = h.e.stageStoreOrShared().Get(key)
 		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != want {
 			t.Fatalf("end of dwell did not park: %+v", rec)
