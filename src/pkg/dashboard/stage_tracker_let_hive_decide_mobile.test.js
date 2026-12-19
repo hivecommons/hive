@@ -43,12 +43,13 @@ function constLine(source, name) {
 const PLAN_CONSTS = [
   'STAGE_TRACKER_PLAN_BUTTON_DELEGATE', 'STAGE_TRACKER_PLAN_BUTTON_MERGE', 'STAGE_TRACKER_PLAN_MERGE_ACTIONS',
   'STAGE_TRACKER_PLAN_TITLE', 'STAGE_TRACKER_PLAN_EYEBROW', 'STAGE_TRACKER_PLAN_NEXT_MAX', 'STAGE_TRACKER_PLAN_TITLE_MAX',
-  'STAGE_TRACKER_PLAN_RAILS', 'STAGE_TRACKER_PLAN_MERGE_WHY', 'STAGE_TRACKER_PLAN_SKELETON_LINES', 'STAGE_TRACKER_PLAN_RETRY',
+  'STAGE_TRACKER_PLAN_ACTOR_PX', 'STAGE_TRACKER_PLAN_RAILS', 'STAGE_TRACKER_PLAN_MERGE_WHY', 'STAGE_TRACKER_PLAN_SKELETON_LINES', 'STAGE_TRACKER_PLAN_RETRY',
   'STAGE_TRACKER_PLAN_BUTTONS_OPEN', 'STAGE_TRACKER_PLAN_NO_PREVIEW_NO_DECISION', 'STAGE_TRACKER_SHEET_QUERY',
 ];
 const PLAN_FUNCS = [
   'stageTrackerIsPhoneSheet', 'stageTrackerPlanSentence', 'stageTrackerPlanTruncate', 'stageTrackerDelegatePlanView',
-  'stageTrackerDelegatePlanHtml', 'stageTrackerDelegatePlanMergeAction', 'stageTrackerDelegatePlanOffersMerge',
+  'stageTrackerPlanClankers', 'stageTrackerPlanActorFacts', 'stageTrackerPlanActorTitle', 'stageTrackerPlanActorFace',
+  'stageTrackerPlanClankersHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerDelegatePlanMergeAction', 'stageTrackerDelegatePlanOffersMerge',
   'stageTrackerDelegatePlanMergeLabel', 'stageTrackerDelegatePlanMergeable', 'stageTrackerDelegatePlanMergeReason',
   'stageTrackerDelegatePlanSkeletonContent', 'stageTrackerDelegatePlanSkeletonHtml', 'stageTrackerDelegatePlanHiveLabel',
   'stageTrackerDelegatePlanFailureLines', 'stageTrackerDelegatePlanRetryable', 'stageTrackerDelegatePlanErrorContent',
