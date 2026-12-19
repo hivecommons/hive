@@ -23700,6 +23700,17 @@ test('tls-mismatch: the altname error is recognised by code or by message, nothi
   } finally { teardown(relay); }
 });
 
+test('relay status retains the spoke tunnel prefix', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    for (const suffix of ['/contribute', '/api/contribute/ws']) {
+      const url = relay.contributeStatusURL({ sourceURL: 'wss://hub.example.org/h/byo-alice--home' + suffix });
+      assert.strictEqual(url.href, 'https://hub.example.org/h/byo-alice--home/api/contribute/status');
+    }
+    assert.strictEqual(relay.contributeStatusURL({ sourceURL: 'wss://spoke.example.org/contribute' }).href, 'https://spoke.example.org/api/contribute/status');
+  } finally { teardown(relay); }
+});
+
 test('tls-mismatch: hub registry lookup is only for hosted hives, and resolves by id or vanity label to a different host', () => {
   const relay = loadRelay({ backend: 'claude' });
   try {
