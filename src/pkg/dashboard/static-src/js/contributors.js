@@ -992,10 +992,12 @@
         logins.map(row).join('') + '</ul>';
     }
 
-    // One online contributor in the left menu's hover: face, login, relay id,
-    // then the two numbers the operator asked for - what they are working on
-    // right now and how much they have completed. The counts come from the
-    // pool status map (api_contribute.go), so no extra request is made.
+    // One online contributor in the left menu's hover: face, login, then the
+    // two numbers the operator asked for - what they are working on right now
+    // and how much they have completed. The relay id is a debugging key, not
+    // something to read in the row, so it stays in the actor-card title only.
+    // The counts come from the pool status map (api_contribute.go), so no
+    // extra request is made.
     //
     // A count the server does not report is omitted rather than rendered as
     // 0: "unknown" and "none" are different answers, and a contributor who
@@ -1032,7 +1034,6 @@
       const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
       return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
-        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
         '</li>';
     }

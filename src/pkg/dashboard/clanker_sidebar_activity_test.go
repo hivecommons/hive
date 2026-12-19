@@ -38,8 +38,9 @@ func TestClankerAgentRowCarriesContributor(t *testing.T) {
 }
 
 // TestContributorsOnlineRowJS executes the left menu's contributor hover row
-// against the shipped page: face, login, relay id and the two counts, with a
-// missing count omitted rather than shown as zero.
+// against the shipped page: face, login and the two counts, with a missing
+// count omitted rather than shown as zero. The relay id is a title-only
+// debugging key, never visible text in the row.
 func TestContributorsOnlineRowJS(t *testing.T) {
 	html := indexHTML(t)
 	script := strings.Join([]string{
@@ -60,7 +61,7 @@ const alice = contributorsOnlineRow('alice', pool);
 assert.ok(alice.includes('<img'), 'the row carries a face: ' + alice);
 assert.ok(alice.includes('avatars.githubusercontent.com/alice?s=32'), alice);
 assert.ok(alice.includes('@alice'), alice);
-assert.ok(alice.includes('c-aaaa1111'), 'the relay id is inline with the login: ' + alice);
+assert.ok(!alice.includes('c-aaaa1111'), 'the relay id is title-only, never visible text: ' + alice);
 assert.ok(alice.includes('3 working'), alice);
 assert.ok(alice.includes('42 completed'), alice);
 
@@ -93,7 +94,7 @@ func TestClankerSidebarWiring(t *testing.T) {
 		"(cid ? ' (' + cid + ')' : '')",
 		"an ordinary relay role claim, not a granted agent",
 		"const OC_NAV_AVATAR_PX = 18;",
-		// Contributor hover: counts beside the id.
+		// Contributor hover: counts beside the login.
 		"contributorsOnlineRow(login, pool)",
 		"const CONTRIBUTORS_ONLINE_AVATAR_PX = 16;",
 		"pickInt('working_by_login')",
