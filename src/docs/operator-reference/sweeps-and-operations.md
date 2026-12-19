@@ -283,7 +283,7 @@ on Operations → Connected contributor agents: the relay's parallel capacity
 on the card's setup line (`max parallel N · spawn|preempt`, or *not
 advertised*), one item per in-flight task in the card's "Now" block tagged
 **NEW** / **REWORK** with its full title and its stage in words, and a
-*⚠ N PRs waiting for rework* headline, with why it is held on a muted line
+*⚠ N pull requests waiting for fixes → Rework queue* line (a count and a pointer to the Rework queue card; the PRs are not listed on the contributor card), with why it is held on a muted line
 below, when the contributor has
 `stage/072` PRs the hub has not handed them (`parallel_capacity`,
 `in_flight[]`, `fix_queue_depth`, `pending_rework` on `/api/contribute/fleet`;

@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.338.0)
+
+### Added
+
+- The Activity monitor's selection bar and bulk ⋯ menu offer **Let filers work on these (N)** when every selected row offers **Let \<agent\> work on this**: one confirm lists each issue and its filer, then each row is released by its own request ([#25437](https://github.com/hivecommons/hive/issues/25437)).
+- External Clanker runners that never open a contributor relay socket can now announce themselves, and the items they are working on, through `POST /api/contribute/worker-presence`; the left menu's All agents view lists them with a `transport: "external"` marker and a TTL-bounded row, `bin/reviewer-farm.sh` heartbeats automatically, and `GET /api/contribute/worker-presence` names granted roles with no registered runner. A stored row is re-checked against the live role, grant and trust tier on every render, so a revoked worker disappears at once rather than at TTL expiry; an omitted `items` list refreshes the lease without wiping the work (an empty array still clears it), and per-announcement item count, repo length and total rendered items are bounded. The GET requires the same server-verified identity as the POST. Presence is display only: it never counts as a live relay, a lane claim, a runner for `max_runners` or liveness.
+
+### Changed
+
+- **Operations: a contributor card no longer lists the PRs waiting for fixes** ([#25450](https://github.com/hivecommons/hive/issues/25450)). The list was the hive's one shared fix queue printed on every contributor's card, so the same PR showed under several people and read as theirs. The card now shows a count and a pointer, "⚠ N pull requests waiting for fixes → Rework queue", and the button scrolls to the Rework queue card, which lists each PR once with who owes the fix and who is working on it. `pending_rework_prs` on `/api/contribute/fleet` is unchanged.
+
+## 2026-12-19 (v6.337.5)
+
+### Fixed
+
+- A pull request the merge step can never merge on its own (one stacked on another author's pull request branch, or one with no changed files that the hive did not open) now parks at `stage/085-needs-decision` with a question naming what a person must do, instead of sitting at `stage/080-awaiting-merge-admission` listed as "Will merge on its own" ([#25433](https://github.com/hivecommons/hive/issues/25433)).
+- **Base preparation**: a ready successor no longer queues behind an unready front merely because both PRs touch the same documentation path. Independence still requires strict disjointness for source, scripts, workflows, build files, generated assets, and config, and the one-owner hold is unchanged ([#25498](https://github.com/hivecommons/hive/issues/25498)).
+
+## 2026-12-19 (v6.337.4)
+
+### Fixed
+
+- The review swarm no longer spends reviewer slots on a head whose gating CI has failed: a definitely red head goes to the rework/fix lane, is reported as `rework-required: <failing checks>` in the review queue and in one log line per cycle, and re-enters the queue on its next green head. Non-required and `continue-on-error` checks such as `dupl (report only)` no longer count as red, and the dashboard's blocked band uses the same predicate, so a verdict recorded against a red head cannot park a PR whose merge path is otherwise clear ([#25168](https://github.com/hivecommons/hive/issues/25168), [#25422](https://github.com/hivecommons/hive/issues/25422)).
+- Fix-pr tasks now count only workflow runs queued in the last 24 hours when deciding whether the runner queue is too busy to re-run CI, so runs GitHub leaves stuck in "queued" no longer make every contributor fix stop "waiting on runners" (#25505).
+
 ## 2026-12-19 (v6.337.3)
 
 ### Fixed

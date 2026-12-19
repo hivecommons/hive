@@ -101,17 +101,6 @@ func (s *Server) registerFamilies(mux *http.ServeMux) {
 	}
 }
 
-// resolve resolves the {name} path value and reports whether the runtime
-// holds that agent; when it does not, a 404 has been written.
-func (s *Server) resolve(w http.ResponseWriter, r *http.Request) (string, bool) {
-	name := s.Runtime.ResolveAgent(r.PathValue("name"))
-	if p, err := s.Runtime.GetStatusFast(name); err != nil || p == nil {
-		s.writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("agent %q not found", name))
-		return name, false
-	}
-	return name, true
-}
-
 // readOptionalJSON is readJSON for routes whose body may be empty.
 func (s *Server) readOptionalJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if r.Body == nil || r.ContentLength == 0 {
@@ -242,6 +231,15 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		p, err = s.Runtime.GetStatusFast(name)
 	} else {
 		p, err = s.Runtime.GetStatus(name)
+	}
+	if err != nil && !errors.Is(err, crux.ErrAgentNotFound) {
+		// A busy manager lock or a failed read answered nothing. This is a
+		// 503, not a 404: a remote caller must be able to tell "no such
+		// agent" from "could not answer" — the claim liveness reaper reads
+		// exactly that distinction (hivecommons/hive#25424), and reading a
+		// transient failure as "gone" would release a live agent's claim.
+		s.writeError(w, http.StatusServiceUnavailable, api.CodeUnavailable, "snapshot "+name+": "+err.Error())
+		return
 	}
 	if err != nil || p == nil {
 		s.writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("agent %q not found", name))
