@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -242,13 +243,29 @@ func (s *Server) handleContributorLeaderboardOptOut(w http.ResponseWriter, r *ht
 		jsonError(w, "body must be JSON with an opt_out boolean", http.StatusBadRequest)
 		return
 	}
-	p.LeaderboardOptOut = *body.OptOut
-	if err := saveContributorProfile(p); err != nil {
+	// The write goes through updateContributorProfile (#24150): it reloads the
+	// current on-disk profile, applies this single-field change and saves, all
+	// under contributorSaveMu. Saving the auth-time copy whole instead would
+	// carry a stale Version, so a concurrent profile save (a WS stats write, a
+	// token touch) between auth and save would fail the CAS and answer 500 for
+	// a valid request.
+	updated, err := updateContributorProfile(p.GitHubUsername, func(cur *ContributorProfile) bool {
+		cur.LeaderboardOptOut = *body.OptOut
+		return true
+	})
+	switch {
+	case os.IsNotExist(err):
+		jsonError(w, "profile not found", http.StatusNotFound)
+		return
+	case err != nil:
 		s.logger.Error("failed to save contributor leaderboard opt-out", "username", p.GitHubUsername, "error", err)
 		jsonError(w, "could not save leaderboard opt-out", http.StatusInternalServerError)
+		return
+	case updated == nil:
+		jsonError(w, "profile not found", http.StatusNotFound)
 		return
 	}
 	s.invalidateContributorStats(p.GitHubUsername)
 	s.logger.Info("contributor leaderboard opt-out set", "username", p.GitHubUsername, "opt_out", *body.OptOut)
-	jsonResponse(w, map[string]any{"leaderboard_opt_out": p.LeaderboardOptOut})
+	jsonResponse(w, map[string]any{"leaderboard_opt_out": updated.LeaderboardOptOut})
 }

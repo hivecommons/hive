@@ -322,4 +322,28 @@ func TestContributorLeaderboardOptOutSetter(t *testing.T) {
 			t.Fatalf("leaderboard = %+v, want the listed position back", got.Leaderboard)
 		}
 	})
+
+	// The setter is a read-modify-write through updateContributorProfile
+	// (#24150), never a whole-profile save of the auth-time copy: a profile
+	// write that lands while the caller is around (here a stats-style
+	// TasksCompleted bump) must survive the opt-out, and the PUT must answer
+	// 200 rather than a version-conflict 500.
+	t.Run("concurrent profile write is preserved", func(t *testing.T) {
+		fresh, err := loadContributorProfile(me.GitHubUsername)
+		if err != nil || fresh == nil {
+			t.Fatal(err)
+		}
+		fresh.TasksCompleted = 7
+		if err := saveContributorProfile(fresh); err != nil {
+			t.Fatal(err)
+		}
+		rec := putLeaderboardOptOut(t, s, "Bearer "+token, `{"opt_out":true}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d, want 200 after a concurrent version bump: %s", rec.Code, rec.Body.String())
+		}
+		stored := findContributor(me.GitHubUsername)
+		if stored == nil || !stored.LeaderboardOptOut || stored.TasksCompleted != 7 {
+			t.Fatalf("stored = %+v, want the opt-out plus the concurrent TasksCompleted=7", stored)
+		}
+	})
 }
