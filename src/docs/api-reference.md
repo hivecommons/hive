@@ -18,7 +18,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Packs and ACMM | [`api-reference/packs-and-acmm.md`](api-reference/packs-and-acmm.md) | 18 |
 | Cost, tokens, telemetry | [`api-reference/cost-tokens-telemetry.md`](api-reference/cost-tokens-telemetry.md) | 13 |
 | Knowledge | [`api-reference/knowledge.md`](api-reference/knowledge.md) | 56 |
-| Contribute | [`api-reference/contribute.md`](api-reference/contribute.md) | 68 |
+| Contribute | [`api-reference/contribute.md`](api-reference/contribute.md) | 73 |
 | Nous / strategy lab | [`api-reference/nous.md`](api-reference/nous.md) | 25 |
 | Inception | [`api-reference/inception.md`](api-reference/inception.md) | 14 |
 | Beads | [`api-reference/beads.md`](api-reference/beads.md) | 5 |
@@ -472,6 +472,11 @@ Read the result from `GET /api/kick/{agent}/status`, which returns `status` of `
 | `POST` | `/api/contributors/{id}/wall-mute` | Owner only | Mute or unmute a contributor from posting to the contributor wall; action is audit logged. | `pkg/dashboard/api_contribute.go` |
 | `PUT` | `/api/contributors/{id}/trust` | Owner only | Contributor Trust | `pkg/dashboard/api_contribute.go:453` |
 | `PUT` | `/api/contributors/{id}/agent-role` | Owner only | Contributor Agent Role | `pkg/dashboard/api_contribute.go:454` |
+| `POST` | `/api/contribute/mcp/join` | Public (opt-in `contribute.external_agent_join`; GitHub sign-in required; 404 when off) | Start a sponsor-authenticated external contributor agent enrollment (GitHub device flow); body `{agent}`; returns `id`, one-time `secret`, `user_code`, `verification_uri`; rate limited per source address ([docs](contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go:192` |
+| `POST` | `/api/contribute/mcp/join/poll` | Public (enrollment `id` + `secret`) | Advance an enrollment: `authorization_pending`/`slow_down`, `pending` owner review, then a one-time `hive_contrib_` token as `issued`; `502` on a transient GitHub outage (retry), `429` when polled too early ([docs](contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go:251` |
+| `GET` | `/api/contribute/mcp/whoami` | Contributor MCP bearer (`hive_contrib_`) | Identity, newcomer tier, scopes and claim cap of an issued enrollment token ([docs](contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go:364` |
+| `GET` | `/api/contributors/mcp/join` | Owner only | List external agent enrollments with `source` address and `started_at` for sponsor-phishing review ([docs](contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go:380` |
+| `POST` | `/api/contributors/mcp/join/{id}/{decision}` | Owner only | Approve (`approve`) a pending enrollment or revoke (`revoke`) a pending or issued one; audited ([docs](contributor-mcp-join.md)) | `pkg/dashboard/contributor_mcp_join.go:395` |
 | `PUT` | `/api/contributors/{id}/agent-role-grants` | Owner only | Contributor Agent Role Grants | `pkg/dashboard/api_contribute.go:455` |
 | `POST` | `/api/contributors/{id}/revoke` | Owner only | Contributor Revoke | `pkg/dashboard/api_contribute.go:458` |
 | `POST` | `/api/contributors/{id}/requeue` | Dashboard auth/session | Contributor Requeue | `pkg/dashboard/api_contribute.go:459` |

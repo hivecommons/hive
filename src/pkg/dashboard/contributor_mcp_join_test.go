@@ -121,14 +121,49 @@ func TestExternalAgentSourceLimitIgnoresPending(t *testing.T) {
 	for i := 0; i < externalJoinSourceLimit+2; i++ {
 		j.requests[string(rune('a'+i))] = &externalJoinRequest{Source: "198.51.100.7", Status: "pending", ExpiresAt: time.Now().Add(time.Hour)}
 	}
-	held := 0
-	for _, r := range j.requests {
-		if r.Source == "198.51.100.7" && (r.Status == "starting" || r.Status == "authorizing") {
-			held++
-		}
-	}
-	if held != 0 {
+	if held := j.heldStarts("198.51.100.7"); held != 0 {
 		t.Fatalf("pending requests counted: %d", held)
+	}
+	j.requests["s"] = &externalJoinRequest{Source: "198.51.100.7", Status: "starting"}
+	j.requests["a"] = &externalJoinRequest{Source: "198.51.100.7", Status: "authorizing"}
+	j.requests["o"] = &externalJoinRequest{Source: "198.51.100.8", Status: "authorizing"}
+	if held := j.heldStarts("198.51.100.7"); held != 2 {
+		t.Fatalf("held starts: got %d want 2", held)
+	}
+}
+
+// A transport failure reaching GitHub keeps the enrollment so the agent can retry.
+func TestExternalAgentPollTransientGitHubOutageKeepsEnrollment(t *testing.T) {
+	s, deps, _ := dfServer(t, "complete", "Sponsor")
+	deps.Config.Contribute.ExternalAgentJoin = true
+	do := func(path, body string) (int, map[string]any) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	code, start := do("/api/contribute/mcp/join", `{"agent":"muse"}`)
+	if code != 200 {
+		t.Fatalf("start: %d", code)
+	}
+	id := start["id"].(string)
+	body, _ := json.Marshal(map[string]string{"id": id, "secret": start["secret"].(string)})
+	j := s.externalAgentJoin
+	j.mu.Lock()
+	j.requests[id].nextPoll = time.Now().Add(-time.Second)
+	j.mu.Unlock()
+	deps.Config.GitHub.OAuthBaseURLOverride = "http://127.0.0.1:1" // connection refused
+	deps.Config.GitHub.OAuthAPIURLOverride = "http://127.0.0.1:1"
+	if code, _ := do("/api/contribute/mcp/join/poll", string(body)); code != 502 {
+		t.Fatalf("outage poll: got %d want 502", code)
+	}
+	j.mu.Lock()
+	req := j.requests[id]
+	j.mu.Unlock()
+	if req == nil || req.Status != "authorizing" || req.polling {
+		t.Fatalf("enrollment not kept intact after outage: %+v", req)
 	}
 }
 

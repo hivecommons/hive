@@ -3,8 +3,10 @@ package dashboard
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +30,29 @@ const (
 	externalJoinLimit       = 256
 	externalJoinSourceLimit = 4
 	externalJoinMaxSources  = 4096
+
+	// Limiter and flow timing policy; contributor-mcp-join.md documents these.
+	externalJoinStartInterval = 100 * time.Millisecond // global start backstop refill
+	externalJoinStartBurst    = 50
+	externalJoinSrcStartEvery = time.Second // per-source start refill
+	externalJoinSrcStartBurst = 5
+	externalJoinSrcPollRate   = rate.Limit(5) // per-source poll and whoami, per second
+	externalJoinSrcPollBurst  = 20
+	externalJoinStartingTTL   = time.Minute      // a start must reach GitHub within this
+	externalJoinFlowMaxTTL    = 15 * time.Minute // cap on GitHub's device-code lifetime
+	externalJoinMinInterval   = 5                // seconds; floor on the poll interval
+	externalJoinSlowDownBump  = 5 * time.Second
+
+	scopeContributorClaim  = "contributor:claim"
+	scopeContributorSubmit = "contributor:submit"
+	// externalAgentTier and externalAgentMaxClaims are the fixed credential
+	// policy for every enrolled agent until #25286 adds per-scope state.
+	externalAgentTier      = "newcomer"
+	externalAgentMaxClaims = 1
 )
+
+// externalAgentScopes lists every scope an issued token carries.
+var externalAgentScopes = []string{scopeContributorClaim, scopeContributorSubmit}
 
 var externalAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
 
@@ -95,10 +119,22 @@ func (s *sourceLimiters) allow(source string) bool {
 func newExternalAgentJoin() *externalAgentJoin {
 	return &externalAgentJoin{
 		requests: make(map[string]*externalJoinRequest),
-		starts:   rate.NewLimiter(rate.Every(100*time.Millisecond), 50),
-		startSrc: newSourceLimiters(rate.Every(time.Second), 5),
-		pollSrc:  newSourceLimiters(5, 20),
+		starts:   rate.NewLimiter(rate.Every(externalJoinStartInterval), externalJoinStartBurst),
+		startSrc: newSourceLimiters(rate.Every(externalJoinSrcStartEvery), externalJoinSrcStartBurst),
+		pollSrc:  newSourceLimiters(externalJoinSrcPollRate, externalJoinSrcPollBurst),
 	}
+}
+
+// heldStarts counts the unfinished device-flow starts a source holds. The
+// caller holds j.mu.
+func (j *externalAgentJoin) heldStarts(source string) int {
+	held := 0
+	for _, other := range j.requests {
+		if other.Source == source && (other.Status == "starting" || other.Status == "authorizing") {
+			held++
+		}
+	}
+	return held
 }
 
 func (j *externalAgentJoin) prune(now time.Time) {
@@ -112,7 +148,7 @@ func (j *externalAgentJoin) prune(now time.Time) {
 // authenticate is the scoped credential check for contributor MCP operations.
 // A token is only valid for an approved identity and the specified scope.
 func (j *externalAgentJoin) authenticate(token, scope string, now time.Time) (externalAgentIdentity, bool) {
-	if token == "" || (scope != "contributor:claim" && scope != "contributor:submit") {
+	if token == "" || (scope != scopeContributorClaim && scope != scopeContributorSubmit) {
 		return externalAgentIdentity{}, false
 	}
 	digest := sha256.Sum256([]byte(token))
@@ -121,7 +157,7 @@ func (j *externalAgentJoin) authenticate(token, scope string, now time.Time) (ex
 	j.prune(now)
 	for _, req := range j.requests {
 		if req.Status == "issued" && subtle.ConstantTimeCompare(req.tokenHash[:], digest[:]) == 1 {
-			return externalAgentIdentity{Identity: req.Identity, Tier: "newcomer", Scopes: []string{"contributor:claim", "contributor:submit"}, MaxClaims: 1}, true
+			return externalAgentIdentity{Identity: req.Identity, Tier: externalAgentTier, Scopes: slices.Clone(externalAgentScopes), MaxClaims: externalAgentMaxClaims}, true
 		}
 	}
 	return externalAgentIdentity{}, false
@@ -133,6 +169,13 @@ func (s *Server) authenticateExternalAgent(token, scope string) (externalAgentId
 		return externalAgentIdentity{}, false
 	}
 	return s.externalAgentJoin.authenticate(token, scope, time.Now())
+}
+
+func (s *Server) externalJoinLogger() *slog.Logger {
+	if s != nil && s.logger != nil {
+		return s.logger
+	}
+	return slog.Default()
 }
 
 func (s *Server) registerExternalAgentJoinRoutes() {
@@ -175,13 +218,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		j.mu.Lock()
 		j.prune(now)
 		source := clientAddress(r)
-		held := 0
-		for _, other := range j.requests {
-			if other.Source == source && (other.Status == "starting" || other.Status == "authorizing") {
-				held++
-			}
-		}
-		if held >= externalJoinSourceLimit {
+		if j.heldStarts(source) >= externalJoinSourceLimit {
 			j.mu.Unlock()
 			jsonError(w, "too many pending enrollments from this address", http.StatusTooManyRequests)
 			return
@@ -191,7 +228,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 			jsonError(w, "enrollment capacity reached", http.StatusTooManyRequests)
 			return
 		}
-		req := &externalJoinRequest{ID: id, agent: body.Agent, Source: source, StartedAt: now, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(time.Minute)}
+		req := &externalJoinRequest{ID: id, agent: body.Agent, Source: source, StartedAt: now, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(externalJoinStartingTTL)}
 		j.requests[id] = req
 		j.mu.Unlock()
 		gh := s.deps.Config.GitHub
@@ -200,13 +237,14 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		defer j.mu.Unlock()
 		if err != nil || state == nil || state.DeviceCode == "" || state.ExpiresIn <= 0 || j.requests[id] != req {
 			delete(j.requests, id)
+			s.externalJoinLogger().Warn("external agent join: GitHub device flow start failed", "error", err, "source", source)
 			jsonError(w, "GitHub device flow unavailable", http.StatusBadGateway)
 			return
 		}
 		req.deviceCode = state.DeviceCode
-		req.interval = time.Duration(max(5, state.Interval)) * time.Second
+		req.interval = time.Duration(max(externalJoinMinInterval, state.Interval)) * time.Second
 		req.nextPoll = time.Now().Add(req.interval)
-		req.ExpiresAt = time.Now().Add(min(time.Duration(state.ExpiresIn)*time.Second, 15*time.Minute))
+		req.ExpiresAt = time.Now().Add(min(time.Duration(state.ExpiresIn)*time.Second, externalJoinFlowMaxTTL))
 		req.Status = "authorizing"
 		jsonResponse(w, map[string]any{"id": id, "secret": secret, "user_code": state.UserCode, "verification_uri": state.VerificationURI, "expires_at": req.ExpiresAt, "interval": int(req.interval.Seconds())})
 	})
@@ -284,17 +322,19 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 				// Transport or parse failure reaching GitHub: the device code is
 				// still unspent, so keep the enrollment and let the agent retry.
 				req.nextPoll = time.Now().Add(req.interval)
+				s.externalJoinLogger().Warn("external agent join: GitHub poll unavailable", "error", err, "source", req.Source)
 				jsonError(w, "GitHub temporarily unavailable, retry", http.StatusBadGateway)
 				return
 			}
 			// GitHub rejected the flow (denied/expired) or the code was spent and
 			// the identity lookup failed; the enrollment cannot continue.
 			delete(j.requests, body.ID)
+			s.externalJoinLogger().Warn("external agent join: GitHub authorization failed", "error", err, "status", status, "source", req.Source)
 			jsonError(w, "GitHub authorization failed", http.StatusUnauthorized)
 			return
 		}
 		if status == "slow_down" {
-			req.interval += 5 * time.Second
+			req.interval += externalJoinSlowDownBump
 		}
 		req.nextPoll = time.Now().Add(req.interval)
 		if status == "authorization_pending" || status == "slow_down" {
@@ -303,6 +343,7 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		}
 		if user == nil || !externalAgentName.MatchString(strings.ToLower(user.Login)) {
 			delete(j.requests, body.ID)
+			s.externalJoinLogger().Warn("external agent join: GitHub identity unusable", "source", req.Source)
 			jsonError(w, "GitHub identity unavailable", http.StatusUnauthorized)
 			return
 		}

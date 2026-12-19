@@ -24459,9 +24459,7 @@
                         "authorization_pending",
                         "slow_down",
                         "pending",
-                        "approved",
-                        "issued",
-                        "revoked"
+                        "issued"
                       ]
                     },
                     "identity": {
@@ -24493,6 +24491,12 @@
           },
           "429": {
             "description": "Rate limit exceeded or poll too early"
+          },
+          "500": {
+            "description": "Could not issue the credential"
+          },
+          "502": {
+            "description": "GitHub temporarily unavailable; the enrollment is kept, retry at the same interval"
           }
         }
       }
