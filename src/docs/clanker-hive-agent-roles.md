@@ -357,7 +357,10 @@ has queued but not yet kicked its own fix for is offered with
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
 `ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
-agent and are not served by this surface. Operator guidance on how many CI
+agent and are not served by this surface: a relay that connects over the
+contribute websocket with `role: ci-maintainer` is refused issue work with
+`agent_role_no_work_lane` and a message naming this route, rather than being
+handed CI-labelled issues by keyword. Operator guidance on how many CI
 Clankers to run at once is in [Pointing a ClankeR at CI
 work](contributor-relay.md#pointing-a-clanker-at-ci-work).
 
