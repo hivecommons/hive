@@ -143,9 +143,8 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 // spends: every enabled review-capable agent's effective backend from the
 // runtime route snapshot (the per-agent override the launcher uses, not just
 // the saved config), every backend in that agent's review_models pool, the
-// review.bot_author_model backend, and every review.perspective_models
-// backend pin, each
-// resolved by the same rotation.UsageProviderForBackend the
+// bot-author-model backend, and every perspective-model pin, each resolved by
+// the same rotation.UsageProviderForBackend the
 // /api/providers/headroom gauge groups agents with. Sorted and de-duplicated;
 // empty when no reviewer backend resolves to a provider, which reads as
 // unknown headroom rather than "nothing left".
@@ -176,14 +175,15 @@ func (s *Server) reviewerUsageProviders(routes map[string]agentRoute) []string {
 			}
 		}
 	}
-	// review.bot_author_model may name its own backend (`copilot/<model>`):
-	// a review of a bot-authored PR spends that backend's provider.
+	// The review bot-author-model setting may name its own backend
+	// (`copilot/<model>`): a review of a bot-authored PR spends that
+	// backend's provider.
 	if b, _ := cfg.Review.BotAuthorModelRef(); b != "" {
 		backends[b] = true
 	}
 	// A perspective pinned to its own backend spends that backend's provider,
-	// not the reviewer agent's (review.perspective_models, and the
-	// review.final_review pin EffectivePerspectiveModels folds in).
+	// not the reviewer agent's (the perspective-model pins, and the
+	// final-review pin EffectivePerspectiveModels folds in).
 	for _, entry := range cfg.Review.EffectivePerspectiveModels() {
 		if b := strings.TrimSpace(entry.Backend); b != "" {
 			backends[b] = true

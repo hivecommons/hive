@@ -111,6 +111,16 @@ func TestReviewCapacityHeadroomReadsReviewerProvidersOnly(t *testing.T) {
 			wantPct: ptr(98.0),
 		},
 		{
+			// github is the Copilot premium-request quota, an inference
+			// quota: when a reviewer backend can run on copilot it belongs in
+			// the set and a nearly spent plan must still throttle the lane.
+			name:         "a reviewer that can run on copilot still throttles on a 2% premium quota",
+			in:           reviewCapacityInput{Headroom: live, ReviewerProviders: []string{"anthropic", "github"}},
+			wantPct:      ptr(2.0),
+			wantThrottle: true,
+			wantReason:   autoscale.GuardProviderHeadroom,
+		},
+		{
 			name:         "a genuinely low reviewer provider still throttles",
 			in:           reviewCapacityInput{Headroom: rotation.HeadroomResponse{Providers: []rotation.Headroom{reading("anthropic", 5)}}, ReviewerProviders: []string{"anthropic"}},
 			wantPct:      ptr(5.0),
@@ -200,8 +210,15 @@ func TestReviewerUsageProvidersFollowsReviewerBackends(t *testing.T) {
 	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic,github" {
 		t.Fatalf("reviewer providers with a copilot review_models pool = %v, want [anthropic github]", got)
 	}
+	// A pool entry that names no backend adds nothing.
+	cfg.Agents["reviewer"] = config.AgentConfig{Backend: "claude", Enabled: true, ReviewModels: config.ReviewModelsConfig{
+		Pool: []config.ReviewModelPoolEntry{{Model: "gpt-6"}},
+	}}
+	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic" {
+		t.Fatalf("reviewer providers with a backend-less pool entry = %v, want [anthropic]", got)
+	}
 
-	// review.bot_author_model may pin its own backend.
+	// The review bot-author-model setting may pin its own backend.
 	cfg.Agents["reviewer"] = config.AgentConfig{Backend: "claude", Enabled: true}
 	cfg.Review.BotAuthorModel = "codex/gpt-6-luna"
 	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic,openai" {
