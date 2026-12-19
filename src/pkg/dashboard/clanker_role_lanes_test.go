@@ -560,3 +560,48 @@ func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
 		t.Fatalf("claim_ttl_s = %d, want the configured 45", resp.ClaimTTLS)
 	}
 }
+
+// TestClankerLaneServerStoreFollowsLiveConfigTTL pins the wiring the server
+// relies on: the store the SERVER builds applies hub.clanker_lane_claim_ttl_s,
+// and because hive.yaml is hot-reloaded in place, an edited value reaches the
+// next claim and the lane answer together. A TTL frozen at first use would let
+// the advertised number drift from the applied one, and a worker renewing on
+// the advertised cadence would lose its claim to a second worker.
+func TestClankerLaneServerStoreFollowsLiveConfigTTL(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	store := s.clankerLaneClaims()
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 1, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 45*time.Second {
+		t.Fatalf("server store claim lifetime = %v, want the configured 45s", got)
+	}
+
+	// Simulate a hot reload: the same config pointer, a new value.
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 120
+	claim, status, _ = store.Claim("scanner", "myorg/repo1", 2, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("second claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 120*time.Second {
+		t.Fatalf("after reload claim lifetime = %v, want 120s", got)
+	}
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 120 {
+		t.Fatalf("claim_ttl_s = %d, want the reloaded 120 the store applies", resp.ClaimTTLS)
+	}
+}

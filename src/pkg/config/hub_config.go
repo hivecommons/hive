@@ -467,8 +467,9 @@ type HubConfig struct {
 	// short (see DefaultClankerLaneClaimTTLS) because renewal is one cheap
 	// HTTP call and a dead holder is the failure worth bounding. A relay
 	// renews at a third of this value, so nothing is lost to a single slow
-	// request. Zero means the default; the loader refuses anything below
-	// MinClankerLaneClaimTTLS.
+	// request. Zero means the default; the loader raises anything below
+	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
+	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
