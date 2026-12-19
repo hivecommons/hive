@@ -43,14 +43,14 @@ var ErrAlreadyDecomposed = errors.New("planning: epic already has plan children"
 // returns, so a caller never has to know a takeover happened. When that
 // rollback fails the abandoned claim is put back and the error returned.
 func ClaimDecompose(store *beads.Store, epicID string) error {
-	claimed, abandoned, err := claimDecomposeIfPending(store, epicID)
+	claimed, takeover, err := claimDecomposeIfPending(store, epicID)
 	if err != nil {
 		return err
 	}
 	if !claimed {
 		return ErrDecomposeNotPending
 	}
-	return rollbackAbandonedClaim(store, epicID, abandoned)
+	return rollbackAbandonedClaim(store, epicID, takeover)
 }
 
 // errDecomposeNotRequested aborts the claim update for an epic that carries no
@@ -63,34 +63,53 @@ var errDecomposeNotRequested = errors.New("planning: epic was not requested for 
 // with the original claim time.
 var errAbandonedRollbackFailed = errors.New("planning: rolling back an abandoned decompose claim's fragment failed")
 
-// claimDecomposeIfPending is ClaimDecompose for a caller that does not know
-// whether the epic was requested: it decides from the refreshed on-disk marker
-// under the store lock, never from the caller's snapshot. It returns
-// claimed=true when the marker was "true" (or a stale claim) and is now this
-// writer's claim; claimed=false with a nil error when the epic carries no
-// marker, so there is nothing to claim; and ErrDecomposeNotPending when
-// another writer holds a live claim.
-//
-// abandoned is the stale claim value this writer took over, or "" when it
-// claimed a plain-pending epic. A caller that took over an abandoned claim must
-// call rollbackAbandonedClaim before materializing, or the dead writer's
-// fragment would be adopted as the plan.
-func claimDecomposeIfPending(store *beads.Store, epicID string) (claimed bool, abandoned string, err error) {
-	return claimDecompose(store, epicID, false)
+// claimTakeover records what a claim replaced: abandoned is the stale claim
+// value taken over ("" when the epic was plain "true"-pending), and held is
+// the claim value this writer wrote. Follow-up writes compare the marker with
+// held, so they never overwrite a claim another writer took after this one.
+type claimTakeover struct {
+	abandoned string
+	held      string
 }
 
-// claimDecompose is claimDecomposeIfPending; with staleOnly a plain "true"
-// marker is left alone (ErrDecomposeNotPending) and only an abandoned claim is
-// taken over.
-func claimDecompose(store *beads.Store, epicID string, staleOnly bool) (claimed bool, abandoned string, err error) {
+// claimScope says which markers claimDecompose may take: a plain "true"
+// marker or an abandoned claim (claimPendingOrStale), or an abandoned claim
+// only (claimStaleOnly, the reclaim).
+type claimScope bool
+
+const (
+	claimPendingOrStale claimScope = false
+	claimStaleOnly      claimScope = true
+)
+
+// claimDecomposeIfPending takes the materialization claim for a caller that
+// does not know whether the epic was requested: it decides from the refreshed
+// on-disk marker under the store lock, never from the caller's snapshot. It
+// returns claimed=true when the marker was "true" (or a stale claim) and is
+// now this writer's claim; claimed=false with a nil error when the epic
+// carries no marker, so there is nothing to claim; and ErrDecomposeNotPending
+// when another writer holds a live claim. Unlike ClaimDecompose it does not
+// roll back a dead writer's fragment: a caller that took over an abandoned
+// claim (takeover.abandoned != "") must call rollbackAbandonedClaim before
+// materializing, or the fragment would be adopted as the plan.
+func claimDecomposeIfPending(store *beads.Store, epicID string) (claimed bool, takeover claimTakeover, err error) {
+	return claimDecompose(store, epicID, claimPendingOrStale)
+}
+
+// claimDecompose is claimDecomposeIfPending; with claimStaleOnly a plain
+// "true" marker is left alone (ErrDecomposeNotPending) and only an abandoned
+// claim is taken over.
+func claimDecompose(store *beads.Store, epicID string, scope claimScope) (claimed bool, takeover claimTakeover, err error) {
 	now := decomposeNow()
+	held := decomposeClaimPrefix + now.UTC().Format(time.RFC3339)
+	var abandoned string
 	err = store.UpdateIf(epicID, func(b *beads.Bead) error {
 		v := metaString(b, MetaDecomposePending)
 		switch {
 		case v == "":
 			return errDecomposeNotRequested
 		case v == "true":
-			if staleOnly {
+			if scope == claimStaleOnly {
 				return ErrDecomposeNotPending
 			}
 		case strings.HasPrefix(v, decomposeClaimPrefix):
@@ -107,41 +126,51 @@ func claimDecompose(store *beads.Store, epicID string, staleOnly bool) (claimed 
 		if b.Metadata == nil {
 			b.Metadata = map[string]interface{}{}
 		}
-		b.Metadata[MetaDecomposePending] = decomposeClaimPrefix + now.UTC().Format(time.RFC3339)
+		b.Metadata[MetaDecomposePending] = held
 		return nil
 	})
 	if errors.Is(err, errDecomposeNotRequested) {
-		return false, "", nil
+		return false, claimTakeover{}, nil
 	}
 	if err != nil {
-		return false, "", err
+		return false, claimTakeover{}, err
 	}
-	return true, abandoned, nil
+	return true, claimTakeover{abandoned: abandoned, held: held}, nil
+}
+
+// setClaimMarkerIfHeld sets decompose_pending to value only while it is still
+// held, the claim this writer wrote: if the writer's follow-up work outlived
+// DecomposeClaimStaleAfter and another writer took the claim over meanwhile,
+// that writer's claim is left alone. It is a variable so tests can stand in
+// for a store write that fails after the claim itself succeeded.
+var setClaimMarkerIfHeld = func(store *beads.Store, epicID, held, value string) error {
+	return store.UpdateIf(epicID, func(b *beads.Bead) error {
+		if metaString(b, MetaDecomposePending) != held {
+			return nil
+		}
+		b.Metadata[MetaDecomposePending] = value
+		return nil
+	})
 }
 
 // rollbackAbandonedClaim is the one takeover step every reclaimer runs after
-// claimDecompose handed it an abandoned claim value (a no-op for ""): the
-// children the dead writer created at or after that claim are its fragment,
-// not the plan, so they are detached and closed. If any of them cannot be
-// persisted the fragment may still be attached on disk, so the takeover is
-// undone: the abandoned claim value goes back on the epic (the claim stays
-// stale and visible, and the next reclaimer retries from the same claim time)
-// and the error is returned instead of letting the caller build on top of it.
-func rollbackAbandonedClaim(store *beads.Store, epicID, abandoned string) error {
-	if abandoned == "" {
+// claimDecompose handed it a takeover (a no-op when nothing was abandoned):
+// the children the dead writer created at or after the abandoned claim are its
+// fragment, not the plan, so they are detached and closed. If any of them
+// cannot be persisted the fragment may still be attached on disk, so the
+// takeover is undone: the abandoned claim value goes back on the epic (the
+// claim stays stale and visible, and the next reclaimer retries from the same
+// claim time) and the error is returned instead of letting the caller build on
+// top of it. The restore only replaces this writer's own claim (takeover.held).
+func rollbackAbandonedClaim(store *beads.Store, epicID string, takeover claimTakeover) error {
+	if takeover.abandoned == "" {
 		return nil
 	}
-	rerr := rollbackAbandonedClaimChildren(store, epicID, abandoned)
+	rerr := rollbackAbandonedClaimChildren(store, epicID, takeover.abandoned)
 	if rerr == nil {
 		return nil
 	}
-	if serr := store.UpdateIf(epicID, func(b *beads.Bead) error {
-		if !strings.HasPrefix(metaString(b, MetaDecomposePending), decomposeClaimPrefix) {
-			return nil
-		}
-		b.Metadata[MetaDecomposePending] = abandoned
-		return nil
-	}); serr != nil {
+	if serr := setClaimMarkerIfHeld(store, epicID, takeover.held, takeover.abandoned); serr != nil {
 		return fmt.Errorf("%w: %v (restoring the abandoned claim also failed: %v)", errAbandonedRollbackFailed, rerr, serr)
 	}
 	return fmt.Errorf("%w: %v", errAbandonedRollbackFailed, rerr)
@@ -181,21 +210,21 @@ func decomposeClaimStale(v string, now time.Time) bool {
 // would stay stuck with no visible state. The reclaim takes the stale claim
 // over under the store lock, rolls back the dead writer's fragment while it
 // holds the claim (so no other writer can materialize in between), and only
-// then sets the marker back to "true". It reports whether the claim was
-// reset; a fresh claim, or any other value, is left alone. A failed rollback
+// then sets the marker back to "true" (unless another writer has since taken
+// the claim over, which keeps it). It reports whether the claim was reset; a fresh claim, or any other value, is left alone. A failed rollback
 // leaves the abandoned claim in place and is returned.
 func ReclaimStaleDecomposeClaim(store *beads.Store, epicID string) (bool, error) {
-	claimed, abandoned, err := claimDecompose(store, epicID, true)
+	claimed, takeover, err := claimDecompose(store, epicID, claimStaleOnly)
 	if errors.Is(err, ErrDecomposeNotPending) || (err == nil && !claimed) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if err := rollbackAbandonedClaim(store, epicID, abandoned); err != nil {
+	if err := rollbackAbandonedClaim(store, epicID, takeover); err != nil {
 		return false, err
 	}
-	if err := ReleaseDecomposeClaim(store, epicID); err != nil {
+	if err := setClaimMarkerIfHeld(store, epicID, takeover.held, "true"); err != nil {
 		return false, err
 	}
 	return true, nil

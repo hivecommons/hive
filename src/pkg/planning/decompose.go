@@ -222,9 +222,9 @@ func BuildPrompt(epic *beads.Bead) string {
 		b.WriteString(PlanFilePrompt(epic.ID))
 		b.WriteString("\n")
 		b.WriteString("     Write it to a temporary name in the same directory first, then `mv` it to that path, so it appears complete in one step.\n")
-		b.WriteString("     `$BD_DIR` is the beads directory your `bd` CLI uses. If it is not set in your environment, run `bd decompose " + epic.ID + " --plan <file>` on your plan file instead; Hive cannot find a file written anywhere else.\n")
-		b.WriteString("     Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off.\n")
-		b.WriteString("     Until the file exists, the plan does not exist.\n")
+		b.WriteString("     `$BD_DIR` is the beads directory your `bd` CLI uses.\n")
+		b.WriteString("     If `$BD_DIR` is set: Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off, and until it exists the plan does not exist.\n")
+		b.WriteString("     If `$BD_DIR` is NOT set: do not write that file (Hive cannot find a file written anywhere else). Write the plan to any file and run `bd decompose " + epic.ID + " --plan <file>` instead; that command creates the child tasks.\n")
 	}
 	b.WriteString("  7. Where you can, tag each sub-task with \"[verify:<check>]\" (no spaces) naming the test or check that fails before it lands and passes after. It must observe the changed behaviour; a golden or drift test that compares an output with itself does not prove the step landed.\n\n")
 
@@ -323,7 +323,7 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	// refreshed on-disk state, so a pointer that still says "true" after another
 	// writer finished is refused here rather than duplicating its children, and
 	// a pointer that never saw the marker still claims when the store has one.
-	claimed, abandoned, err := claimDecomposeIfPending(store, epic.ID)
+	claimed, takeover, err := claimDecomposeIfPending(store, epic.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +335,7 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 		// reclaim does, so the fragment is never adopted. If the rollback
 		// cannot be persisted the abandoned claim is put back and nothing
 		// is built on top of a fragment that may still be attached on disk.
-		if rerr := rollbackAbandonedClaim(store, epic.ID, abandoned); rerr != nil {
+		if rerr := rollbackAbandonedClaim(store, epic.ID, takeover); rerr != nil {
 			return nil, rerr
 		}
 		if hasPlanChildren(store, epic.ID) {

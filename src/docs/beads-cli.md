@@ -119,8 +119,10 @@ or the plan has no tasks or more than `planning.MaxPlanTasks` tasks.
 An epic whose claim is older than `planning.DecomposeClaimStaleAfter` (its
 writer died part-way) is not refused: the command takes the claim over, closes
 the children that writer created after taking its claim (each is detached from
-the epic and tagged `plan_rolled_back_from=<epic-id>`), keeps any older
-children, and builds the whole plan. If those children cannot be closed, the
+the epic and tagged `plan_rolled_back_from=<epic-id>`), and keeps any older
+children. It builds the whole plan only when no older plan children remain;
+if any do, it releases the claim and exits with `already has plan children`.
+If those children cannot be closed, the
 command exits with `rolling back an abandoned decompose claim's fragment
 failed`, builds nothing, and leaves the abandoned claim in place.
 

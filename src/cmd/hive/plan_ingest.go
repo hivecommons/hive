@@ -13,8 +13,10 @@ import (
 // (hivecommons/hive#25156): for every bead store, it turns architect plan
 // files (BD_DIR/plans/<epic>.plan) for pending epics into child beads, so a
 // plan lands even when the architect never runs `bd decompose`. Children are
-// created as a draft plan; the ACMM pack's plan auto-approve sweep, which runs
-// after it on the same cycle, decides whether they are released. Every
+// created as a draft plan and stay draft until something releases them: the
+// ACMM pack's plan auto-approve sweep, when the approval desk lets the
+// plan-from-label operation run later in the cycle (it is gated, and this
+// ingest is not), or an operator approving the plan. Every
 // outcome is logged (and the ingests and rejections audited) here; the store
 // is the record of what happened.
 func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard.Server, logger *slog.Logger) {

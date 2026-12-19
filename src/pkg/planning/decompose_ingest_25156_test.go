@@ -1126,3 +1126,132 @@ func TestIngestPendingPlans_MarkDecomposedFailureKeepsPlanFile(t *testing.T) {
 		t.Fatalf("DecomposeFromOutput with a failed marker write: %v", err)
 	}
 }
+
+// withClaimMarkerWriteFailure makes every follow-up write to the claim marker
+// (the restore after a failed rollback, the reclaim's release) fail, as a
+// store whose disk went bad after the claim itself was written.
+func withClaimMarkerWriteFailure(t *testing.T) {
+	t.Helper()
+	orig := setClaimMarkerIfHeld
+	setClaimMarkerIfHeld = func(*beads.Store, string, string, string) error { return errors.New("read-only file system") }
+	t.Cleanup(func() { setClaimMarkerIfHeld = orig })
+}
+
+// hivecommons/hive#25168 review: restoring the abandoned claim after a failed
+// rollback must not overwrite a claim a newer writer took meanwhile (a long
+// rollback can outlive DecomposeClaimStaleAfter), or a third reclaimer would
+// roll that writer's children back.
+func TestRollbackAbandonedClaim_RestoreKeepsNewerWritersClaim(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 45)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+
+	newer := decomposeClaimPrefix + start.Add(3*DecomposeClaimStaleAfter).UTC().Format(time.RFC3339)
+	orig := rollbackFragment
+	rollbackFragment = func(s *beads.Store, id string, _ *Result) error {
+		// Another writer takes the claim over while this rollback runs.
+		if err := s.SetMetadata(id, MetaDecomposePending, newer); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("disk full")
+	}
+	t.Cleanup(func() { rollbackFragment = orig })
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{}); !errors.Is(err, errAbandonedRollbackFailed) {
+		t.Fatalf("DecomposeFromOutput with a failed rollback = %v, want errAbandonedRollbackFailed", err)
+	}
+	if got := reload(t, store, epic.ID).Meta(MetaDecomposePending); got != newer {
+		t.Fatalf("decompose_pending = %q, want the newer writer's claim %q kept", got, newer)
+	}
+}
+
+// Double fault: the rollback fails and putting the abandoned claim back fails
+// too. The caller still refuses, and the error names both failures.
+func TestRollbackAbandonedClaim_RestoreFailureIsReported(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 46)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+
+	orig := rollbackFragment
+	rollbackFragment = func(*beads.Store, string, *Result) error { return errors.New("disk full") }
+	t.Cleanup(func() { rollbackFragment = orig })
+	withClaimMarkerWriteFailure(t)
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	_, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{})
+	if !errors.Is(err, errAbandonedRollbackFailed) || !strings.Contains(err.Error(), "restoring the abandoned claim also failed") {
+		t.Fatalf("DecomposeFromOutput = %v, want errAbandonedRollbackFailed naming the failed restore", err)
+	}
+	if kids := childrenOf(store, epic.ID); len(kids) != 1 || kids[0].ID != fragment.ID {
+		t.Fatalf("children = %v, want only the untouched fragment (nothing built on top)", kids)
+	}
+}
+
+// The reclaim rolls the fragment back, then fails to hand the epic back to
+// pending: it reports the error, and the epic keeps the reclaimer's own claim,
+// which goes stale and is reclaimed again, rather than being marked pending.
+func TestReclaimStaleDecomposeClaim_ReleaseFailureIsReported(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 47)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+	withClaimMarkerWriteFailure(t)
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	ok, err := ReclaimStaleDecomposeClaim(store, epic.ID)
+	if ok || err == nil {
+		t.Fatalf("ReclaimStaleDecomposeClaim = (%v, %v), want (false, error)", ok, err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 0 {
+		t.Fatalf("children = %d, want the fragment rolled back before the release", n)
+	}
+	if gone := reload(t, store, fragment.ID); gone.Status != beads.StatusClosed {
+		t.Fatalf("fragment child status = %s, want closed", gone.Status)
+	}
+	got := reload(t, store, epic.ID)
+	if DecomposePending(got) || !DecomposeClaimed(got) || DecomposeClaimAbandoned(got) {
+		t.Fatalf("decompose_pending = %q, want the reclaimer's fresh claim", got.Meta(MetaDecomposePending))
+	}
+}
+
+// O_NOFOLLOW refuses a symlink but not a hard link; a plan file with more
+// than one link is refused as well, since it can alias a file outside plans/.
+func TestIngestPendingPlans_RefusesHardLinkedPlan(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 48)
+	target := filepath.Join(store.Dir(), "elsewhere.txt")
+	if err := os.WriteFile(target, []byte(ingestTestPlan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := PlanFilePath(store, epic.ID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(target, path); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	settlePlanFile(t, path)
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 0 || len(childrenOf(store, epic.ID)) != 0 {
+		t.Fatalf("ingested a hard-linked plan: %+v", res)
+	}
+	if len(res.Rejected) != 1 || res.Rejected[0].EpicID != epic.ID || !strings.Contains(res.Rejected[0].Reason, "hard links") {
+		t.Fatalf("rejected = %v, want the hard-linked epic refused", res.Rejected)
+	}
+}

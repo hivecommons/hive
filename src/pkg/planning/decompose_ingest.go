@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -370,8 +371,9 @@ func (res *PlanIngestResult) alreadyDecomposed(store *beads.Store, dir *planDir,
 // materializeTasks left behind. Children that predate the claim were not
 // built by that writer and are kept. An unparseable claim time rolls nothing
 // back: without it the fragment cannot be told apart from older children. It
-// returns the first error persisting a rollback; callers go through
-// rollbackAbandonedClaim, which undoes the takeover on that error.
+// returns every error persisting a rollback, joined (rollbackPlanChildren);
+// callers go through rollbackAbandonedClaim, which undoes the takeover on
+// any of them.
 func rollbackAbandonedClaimChildren(store *beads.Store, epicID, claimValue string) error {
 	claimedAt, err := time.Parse(time.RFC3339, strings.TrimPrefix(claimValue, decomposeClaimPrefix))
 	if err != nil {
@@ -452,7 +454,10 @@ func (d *planDir) rename(from, to string) error {
 // readPlan reads plans/<name>. The file is opened O_NOFOLLOW|O_NONBLOCK and
 // every check runs on the opened descriptor, so a symlink (which could point
 // the daemon at a file the architect cannot read itself) or a FIFO is refused,
-// and the size and settle checks apply to the inode actually read. A file
+// and the size and settle checks apply to the inode actually read. O_NOFOLLOW
+// does not see hard links, so a regular file with more than one link is
+// refused too: the prompt's temp-file-and-rename write always leaves exactly
+// one, and a second link could alias a file outside plans/. A file
 // modified within PlanFileSettleAfter of now (or dated ahead of now by less
 // than PlanFileFutureSkewTolerance) returns an error matching
 // errPlanFileSettling that says how far off it is; one dated further ahead
@@ -475,6 +480,9 @@ func (d *planDir) readPlan(name string, now time.Time) (string, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: not a regular file", errPlanFileInvalid)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return "", fmt.Errorf("%w: has %d hard links", errPlanFileInvalid, st.Nlink)
 	}
 	if age := now.Sub(info.ModTime()); age < PlanFileSettleAfter && age > -PlanFileFutureSkewTolerance {
 		return "", &planFileSettlingError{age: age}
