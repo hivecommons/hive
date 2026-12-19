@@ -265,8 +265,9 @@
     // groups). The label is derived from the same resolved date every other
     // view uses (inboxItemDate): items the server dated by ingest time group
     // under that date, and no group is ever labelled as undated. A payload
-    // with no usable timestamp at all (an older hive) still gets a date
-    // somewhere in the list, never an undated heading.
+    // with no usable timestamp at all (an older hive that predates the
+    // ingest stamp) falls into the trailing **Earlier** group rather than
+    // an undated heading; a current hive never produces it.
     function inboxDateGroupLabel(ts) {
       const t = Date.parse(ts || '');
       if (!ts || String(ts).startsWith('0001') || isNaN(t)) return 'Earlier';

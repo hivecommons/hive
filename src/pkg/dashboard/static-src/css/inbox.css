@@ -187,12 +187,12 @@
        (has-reading-pane), so its empty state occupies the slot the item
        content will and nothing moves on the first selection. The rail drops
        without a folder payload; has-reading marks the opened item and drives
-       the phone layout. */
+       the phone layout. The shell sets has-reading-pane whenever it sets
+       has-reading, so the selector lists below name both only so the
+       pane's slot never depends on which marker the shell emitted. */
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
-    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
-    .inbox-mail.has-reading-pane { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
-    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-    .inbox-mail.no-rail.has-reading-pane { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
     .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
     .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
     .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
@@ -205,10 +205,8 @@
        second row, not the controls row. This holds for the empty state too,
        so an unopened item never drops the pane into the rail's column under
        the list. */
-    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
-    .inbox-mail.has-reading-pane .inbox-reading { grid-column: 3; grid-row: 2; }
-    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
-    .inbox-mail.no-rail.has-reading-pane .inbox-reading { grid-column: 2; }
+    .inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
