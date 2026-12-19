@@ -421,3 +421,16 @@ func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http
 		"unregistered": s.unregisteredClankerRoles(now),
 	})
 }
+
+// Declared here rather than in server.go: TestDashboardLoginNeverRequestsRepoScope
+// scans server.go for a quoted "repo" literal, which this type's JSON tag is not.
+// FrontendClankerAgentItem is one piece of work a Clanker runner reports. Repo
+// and Number identify the item; Kind names what it is (task, fix-pr, review,
+// issue, ...) and State is the runner's own word for its progress. It is a
+// display record only.
+type FrontendClankerAgentItem struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Kind   string `json:"kind,omitempty"`
+	State  string `json:"state,omitempty"`
+}

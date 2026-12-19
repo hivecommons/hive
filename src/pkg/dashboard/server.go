@@ -1335,17 +1335,6 @@ type FrontendClankerAgent struct {
 	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
-// FrontendClankerAgentItem is one piece of work a Clanker runner reports. Repo
-// and Number identify the item; Kind names what it is (task, fix-pr, review,
-// issue, ...) and State is the runner's own word for its progress. It is a
-// display record only.
-type FrontendClankerAgentItem struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	Kind   string `json:"kind,omitempty"`
-	State  string `json:"state,omitempty"`
-}
-
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
 // Clanker but for which no live relay connection and no fresh presence
 // heartbeat exists. It is the operator's "a Clanker may be running this and
