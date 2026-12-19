@@ -7261,16 +7261,61 @@ function detectClaudeModel() {
   return '';
 }
 
-// detectCopilotModel: newest ~/.copilot/session-state/*/events.jsonl, latest
-// event carrying a model field (session.start selectedModel, per-tool model,
-// or shutdown currentModel — same fields copilot_scanner.go reads).
+// detectCopilotModel: the newest of this relay's own copilot sessions
+// (copilotTranscriptFiles), latest event carrying a model field
+// (session.start selectedModel, per-tool model, or shutdown currentModel —
+// same fields copilot_scanner.go reads).
+//
+// copilotTranscriptFiles: the events.jsonl of the copilot sessions this relay
+// launched, and only those (#25225, the copilot half of #25107). Every
+// Copilot CLI session on the machine writes under ~/.copilot/session-state,
+// so the newest file there can be the contributor's own interactive session
+// or a second relay's. A session is this relay's when its events.jsonl was
+// written since the relay started AND the session.start event on its first
+// line names the directory the relay launches the CLI in (claudeSessionCwd(),
+// the launch directory for every backend) or that directory's realpath. No
+// match means no model, effort or audit transcript, never another session's.
 function copilotTranscriptFiles() {
+  const startedMs = Date.parse(relayStartedAt);
+  const cwd = claudeSessionCwd();
+  if (!cwd) return [];
+  const cwds = new Set([cwd]);
+  try { cwds.add(fs.realpathSync(cwd)); } catch (_) {}
+  let entries;
+  try { entries = fs.readdirSync(COPILOT_SESSIONS_DIR, { withFileTypes: true }); } catch (_) { return []; }
   const files = [];
-  for (const d of fs.readdirSync(COPILOT_SESSIONS_DIR, { withFileTypes: true })) {
+  for (const d of entries) {
     if (!d.isDirectory()) continue;
-    files.push(path.join(COPILOT_SESSIONS_DIR, d.name, 'events.jsonl'));
+    const file = path.join(COPILOT_SESSIONS_DIR, d.name, 'events.jsonl');
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.mtimeMs < startedMs) continue;
+    } catch (_) { continue; }
+    if (cwds.has(copilotSessionCwd(file))) files.push(file);
   }
   return files;
+}
+
+// copilotSessionCwd: data.context.cwd of the session.start event on the
+// first line of a copilot events.jsonl, '' when the first line is not one.
+// Reads at most COPILOT_SESSION_START_MAX_BYTES from the start of the file.
+const COPILOT_SESSION_START_MAX_BYTES = 16384;
+function copilotSessionCwd(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(COPILOT_SESSION_START_MAX_BYTES);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    const first = buf.subarray(0, n).toString('utf8').split('\n')[0];
+    const obj = JSON.parse(first);
+    if (!obj || obj.type !== 'session.start') return '';
+    const ctx = obj.data && obj.data.context;
+    return ctx && typeof ctx.cwd === 'string' ? ctx.cwd : '';
+  } catch (_) {
+    return '';
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) {} }
+  }
 }
 
 function detectCopilotModel() {
@@ -18464,6 +18509,9 @@ if (CHECK_ADMISSION) {
     auditTranscriptFile,
     claudeProjectDirName,
     observedCopilotEffort,
+    detectCopilotModel,
+    copilotTranscriptFiles,
+    copilotSessionCwd,
     observedCodexEffort,
     observedOmpEffort,
     parseAgyFooter,
