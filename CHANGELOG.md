@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.323.0)
+
+### Added
+
+- Settings → Features now warns when a self-hosted hive's hub can ask Ask Hive questions as the owner's hub login over the hub tunnel, which applies whenever Ask is on in hub or direct mode, and `governor.feature_settings` in the admin MCP can turn Ask on or off and set its mode, naming the tunnel in its preview ([#25134](https://github.com/hivecommons/hive/issues/25134)).
+
+### Changed
+
+- The pkg/dashboard test lanes in v2 Tests now run as 7 ordered slices (was 6) and 6 shuffled slices (was 5), cutting the slowest dashboard shard from about 340s to about 290s per PR without removing any test or coverage profile; the `test` and `coverage` check names are unchanged ([#25068](https://github.com/hivecommons/hive/issues/25068)).
+
 ## 2026-12-19 (v6.322.1)
 
 ### Changed
