@@ -38868,12 +38868,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        rolled. Now the rightmost wheel, and every wheel right of the first
        changed one, spins a full turn (STAGE_TRACKER_ODOMETER_TURN) before
        settling, so even a +1 is a visible roll; the day/week line uses the
-       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS); and the
-       values last shown are kept in sessionStorage
-       (STAGE_TRACKER_MERGED_LAST_KEY) so the chip has a value at once on
-       the next load. The glyph is drawn at --cue-flight-size (two type
-       steps up) with a theme-aware halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF
-       centres it.
+       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS). The glyph is
+       drawn at --cue-flight-size (two type steps up) with a theme-aware
+       halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF centres it.
        Owner (2026-10-29, again): "where is my odometer look and feel?" —
        that PR sized the flying bee, not the pill's, and the roll was an
        overlay that existed for 900 ms over plain text. The counter is
@@ -38903,7 +38900,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        that set, or a bee's landing, may roll; every other change is set at
        rest. A page load sets the drum and celebrates nothing. */
     const STAGE_TRACKER_CELEBRATE_KEY = 'hive.tracker.celebrate';
-    const STAGE_TRACKER_MERGED_LAST_KEY = 'hive.tracker.merged.last';
     const STAGE_TRACKER_CELEBRATE_GLYPH_KEY = 'hive.tracker.celebrate_glyph';
     const STAGE_TRACKER_CELEBRATE_GLYPHS = { bee: '🐝', plus1: '+1' };
     const STAGE_TRACKER_CELEBRATE_GLYPH_DEFAULT = 'bee';
@@ -39350,32 +39346,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return wrap;
     }
-    // Stateful: seed an element that has not been written yet with the
-    // value it showed last time (so the first real write rolls up from
-    // it). Only a value the new text would roll from is taken; anything
-    // else leaves the first write instant. Returns whether it seeded.
-    function stageTrackerOdometerSeed(el, last, next) {
-      if (!el || last == null || el.getAttribute('data-odo-value') != null) return false;
-      if (!stageTrackerOdometerPlan(String(last), String(next))) return false;
-      el.setAttribute('data-odo-value', String(last));
-      el.setAttribute('role', 'img');
-      el.setAttribute('aria-label', String(last));
-      stageTrackerOdometerDraw(el, stageTrackerOdometerRest(String(last)));
-      return true;
-    }
-    // Pure: the chip's remembered values ({ n, sub }) from a sessionStorage
-    // string, or null when absent or malformed.
-    function stageTrackerMergedLastParse(raw) {
-      if (!raw) return null;
-      try { const v = JSON.parse(raw); if (v && typeof v === 'object' && /^\d+$/.test(String(v.n)) && typeof v.sub === 'string') return { n: String(v.n), sub: v.sub }; } catch {}
-      return null;
-    }
-    function stageTrackerMergedLastLoad() {
-      try { return stageTrackerMergedLastParse(sessionStorage.getItem(STAGE_TRACKER_MERGED_LAST_KEY)); } catch { return null; }
-    }
-    function stageTrackerMergedLastSave(n, sub) {
-      try { sessionStorage.setItem(STAGE_TRACKER_MERGED_LAST_KEY, JSON.stringify({ n: String(n), sub: String(sub) })); } catch {}
-    }
     // Stateful: whether a celebration glyph is in the air or about to be
     // (stageTrackerCelebrateMerges staggers the launches; a merge is
     // pending from the payload that brought it). The drum and the zap
@@ -39395,16 +39365,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const shown = _stageTrackerMergedShown;
       if (!chip) return;
       const n = chip.querySelector('.ham-merged-n'), sub = chip.querySelector('.ham-merged-sub');
-      // First draw of this page: the remembered value is drawn at rest so
-      // the chip has a value before the server's first payload; the draw
-      // that follows is set, never rolled. A page load discovers the whole
-      // merged history at once, and a spin there said "a merge just
-      // happened" when nothing had.
+      // First draw of this page: set at rest, never rolled — a page load
+      // discovers the whole merged history at once, and a spin there said
+      // "a merge just happened" when nothing had.
       const first = !n || n.getAttribute('data-odo-value') == null;
-      if (n && first) {
-        const last = stageTrackerMergedLastLoad();
-        if (last) { stageTrackerOdometerSeed(n, last.n, shown); stageTrackerOdometerSeed(sub, last.sub, txt.sub); }
-      }
       // A glyph in the air owns the drum (issue 15568): neither number
       // moves under a flight — not the day/week line, not a total the
       // server already raised, not a merge over the flight cap. The last
@@ -39425,7 +39389,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!hold) {
         stageTrackerOdometerSet(n, shown, undefined, roll && !first);
         stageTrackerOdometerSet(sub, txt.sub, STAGE_TRACKER_ODOMETER_SUB_MS, roll && !first);
-        if (shown > 0) stageTrackerMergedLastSave(shown, txt.sub);
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
