@@ -301,14 +301,16 @@ func (h *ContributeWSHub) sweepReworkOffers(now time.Time) (offered, released in
 		h.reworkMu.Lock()
 		offer := h.reworkOffers[key]
 		if offer != nil && offer.Blocker == fp {
-			if offer.Accepted {
+			if offer.HolderID != "" && c.HolderID != offer.HolderID || !strings.EqualFold(c.Holder, offer.Holder) {
+				// The claim changed hands: the new holder gets a fresh call on the
+				// next observation, and the old offer must not release it. This is
+				// checked before Accepted so a previous holder's acceptance cannot
+				// exempt the new holder from the rule.
+				delete(h.reworkOffers, key)
 				h.reworkMu.Unlock()
 				continue
 			}
-			if offer.HolderID != "" && c.HolderID != offer.HolderID || !strings.EqualFold(c.Holder, offer.Holder) {
-				// The claim changed hands: the new holder gets a fresh call on the
-				// next observation, and the old offer must not release it.
-				delete(h.reworkOffers, key)
+			if offer.Accepted {
 				h.reworkMu.Unlock()
 				continue
 			}
