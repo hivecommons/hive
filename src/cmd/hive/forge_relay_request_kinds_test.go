@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -435,7 +436,7 @@ func TestForgeRelayReviewPosting(t *testing.T) {
 			t.Errorf("a person's thread was replied in: %+v", h.writer.replies)
 		}
 	})
-	t.Run("inline comments fold into the body", func(t *testing.T) {
+	t.Run("inline comments accompany the review", func(t *testing.T) {
 		h := newReviewPostingHarness(t)
 		h.openedPR(t)
 		req := github.ReviewRequest{Repo: "acme/widgets", Number: 7, Event: "request_changes", Body: "two findings", Agent: "reviewer",
@@ -448,8 +449,12 @@ func TestForgeRelayReviewPosting(t *testing.T) {
 		if !rr.OK || rr.State != "changes_requested" {
 			t.Fatalf("resp = %+v, want a posted change request", rr)
 		}
-		if len(h.writer.reviews) != 1 || !strings.Contains(h.writer.reviews[0].body, "a.go") || !strings.Contains(h.writer.reviews[0].body, "second") {
-			t.Errorf("reviews = %+v, want the inline comments folded into the body", h.writer.reviews)
+		want := []forge.ReviewInlineComment{
+			{Path: "a.go", Line: 3, Body: "first"},
+			{Path: "b.go", Line: 9, Body: "second"},
+		}
+		if len(h.writer.reviews) != 1 || h.writer.reviews[0].body != "two findings" || !slices.Equal(h.writer.reviews[0].comments, want) {
+			t.Errorf("reviews = %+v, want the summary and both inline comments", h.writer.reviews)
 		}
 	})
 }
