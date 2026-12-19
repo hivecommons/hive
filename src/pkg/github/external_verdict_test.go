@@ -900,3 +900,39 @@ func TestExternalVerdictSingleObjectStillReportsOnePerspective(t *testing.T) {
 		t.Fatalf("single-object footer changed: %q", body)
 	}
 }
+
+// An external verdict binds no dispatch row, so recordReviewVerdict's
+// dispatch-gated wake stays silent for it. The hive still has to run the eval
+// cycle that aggregates the report into review-verdicts.json and republishes
+// the tracker, so SubmitExternalVerdict asks for that same wake itself.
+func TestExternalVerdictWakesReviewVerdictHook(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	calls := recordingVerdictHook(h.client)
+	report := externalReport(t, "o/r", 21, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 21, "granted", report))
+	if err != nil || !out.OK {
+		t.Fatalf("submit: %+v err=%v", out, err)
+	}
+	if len(*calls) != 1 || (*calls)[0] != (verdictHookCall{"o/r", 21}) {
+		t.Fatalf("hook calls = %+v, want one for o/r#21", *calls)
+	}
+}
+
+// A refusal records nothing, so it wakes nothing.
+func TestRefusedExternalVerdictDoesNotWakeReviewVerdictHook(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	calls := recordingVerdictHook(h.client)
+	report := externalReport(t, "o/r", 22, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 22, "stranger", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedUnauthorized {
+		t.Fatalf("outcome = %+v, want unauthorized refusal", out)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("refused external verdict called the hook: %+v", *calls)
+	}
+}
