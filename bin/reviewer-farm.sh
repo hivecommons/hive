@@ -268,6 +268,12 @@ You are the only process that publishes:
   for the whole array, and records every perspective. Never submit the reports
   one at a time: that posts one comment per perspective and spends the PR's
   verdict slots.
+- A head that already carries one or more recorded perspectives is NOT a reason
+  to skip the review. Judge every configured perspective anyway and submit the
+  whole array in ONE call: the hive records the perspectives that are new and
+  reports the ones it already had as skipped. Stopping because one perspective
+  exists leaves the rest of the set permanently unrecorded, which is exactly the
+  state that pins a PR at one of five forever.
 
 Hard rules for you, unchanged:
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never
@@ -290,6 +296,21 @@ run_review() {
     env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" -p "$prompt"
   fi
+}
+
+# Release claims left by this worker ID before its new process starts work.
+release_stale_claims() {
+  local wid="$1" d name repo num holder
+  for d in "$STATE"/claims/*/; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    holder="$(sed -n '1p' "$d/claim" 2>/dev/null || true)"
+    [ "$holder" = "$wid" ] || continue
+    repo="$(printf '%s' "$name" | sed 's/_[0-9][0-9]*$//; s/_/\//')"
+    num="$(printf '%s' "$name" | grep -o '[0-9][0-9]*$' || true)"
+    [ -n "$repo" ] && [ -n "$num" ] || continue
+    "$BIN_DIR/reviewer-claim.sh" release "$repo" "$num" "$wid" >/dev/null 2>&1 || true
+  done
 }
 
 worker_once() {
@@ -402,6 +423,7 @@ run_worker() {
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
+  release_stale_claims "worker-$id"
   while :; do
     # The token is read here, not only in start/gate: a worker started on its
     # own (or after a token rotation) must load it before auth_curl reads it

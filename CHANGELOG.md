@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.317.0)
+
+### Added
+
+- The left menu now shows who a Clanker is and how much they are carrying. "All agents" lists every live relay that holds an agent role, not only the ones admitted through the grant gate, each with the contributor's GitHub avatar and their relay id and admission state on hover, so a reviewer or scanner running on someone's laptop no longer disappears from the list. The Contributors hover now puts each online contributor's relay id beside their login with two counts, items in hand right now and total completed, so an operator can see load and history without leaving the page. The counts ride the existing contributor pool status, and an unreported count is left out rather than shown as zero.
+
+### Changed
+
+- Two small left-menu and contributor-card corrections. An empty Hive Doctors section no longer prints "none connected" under its `(0)` count: the count already says it is empty, and the line is gone on first render and after a live update empties the list, so it cannot flash back in. The contributor card's `ClankeR agent roles` list is now a collapsed-by-default disclosure whose summary reads `N granted of M`, calling out any grant that is saved but not permitted yet, instead of opening a checkbox per role on every card. It opens on click or keyboard, and stays open across the re-render a grant or revoke triggers so an edit is not interrupted; the expanded list is unchanged, guidance lines included.
+
+## 2026-12-18 (v6.316.0)
+
+### Added
+
+- The hub now limits each self-hosted hive's spoke tunnel traffic (8 MiB/s by default, `HIVE_HUB_TUNNEL_MAX_BYTES_PER_SEC`; stream cap via `HIVE_HUB_TUNNEL_MAX_STREAMS`), slowing only the hive over its limit and logging and counting each throttle so one busy hive cannot starve the others ([#25115](https://github.com/hivecommons/hive/issues/25115)).
+
+## 2026-12-18 (v6.315.0)
+
+### Added
+
+- The admin MCP can now read and change the operator PR notification settings: `settings_read` section `pr_notifications` returns the hive-wide switch, your own per-event preferences and your watched PRs (a part your role cannot read is omitted with a note), and the new preview/confirm operations `pr_events_set` (owner only), `pr_prefs_set` and `pr_follow_set` change them through the dashboard's own endpoints, so a confirmed change matches the panel's and a stale preview is refused. `audit_log` with `action: "notify_pr_*"` lists the notices sent and suppressed with their reasons (#25217, part of #25209).
+
+## 2026-12-18 (v6.314.0)
+
+### Added
+
+- An operator with read-write access can now watch or unwatch a pull request from its Activity monitor row and sees an eye badge on the PRs they watch, so Hive's enabled PR notices reach them for the pull requests they care about without adding anyone else's watches to the shared tracker payload ([#25219](https://github.com/hivecommons/hive/issues/25219)).
+
 ## 2026-12-18 (v6.313.0)
 
 ### Added

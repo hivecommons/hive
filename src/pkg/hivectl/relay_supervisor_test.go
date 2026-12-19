@@ -202,8 +202,8 @@ func TestResolveRelayLauncher(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveRelayLauncher(sub); !errors.Is(err, ErrRelayLauncherMissing) {
-		t.Fatalf("no checkout: err = %v, want ErrRelayLauncherMissing", err)
+	if got, err := ResolveRelayLauncher(sub); err != nil || got != "" {
+		t.Fatalf("no checkout: launcher = %q, %v; want the built-in launcher (#24866)", got, err)
 	}
 	justfile := filepath.Join(root, "Justfile")
 	writeInstanceFile(t, root, "Justfile", "set shell := [\"bash\"]\n\ncontribute-hive-instance profile backend=\"\" mode=\"docker\":\n    true\n")
