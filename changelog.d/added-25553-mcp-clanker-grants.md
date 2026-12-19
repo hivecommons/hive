@@ -1,0 +1,1 @@
+- The admin MCP can give, change or remove a contributor's grant to run a hive agent role in a ClankeR, with a runner cap, through `contribute.clanker_grant` ([#25553](https://github.com/hivecommons/hive/issues/25553)).
