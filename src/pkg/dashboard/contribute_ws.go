@@ -225,8 +225,13 @@ type ContributorConnection struct {
 	// from an owner-assigned role; clearing that assignment demotes the
 	// connection. A self- or operator-granted ClankeR never carries it.
 	clankerAgentByOwner bool
-	connectedAt         time.Time
-	currentTask         *WSTaskAssign
+	// roleSince is when this connection took its current role: connectedAt
+	// for the role it was admitted with, reset by a live role change. The
+	// max_runners cap ranks a login's runners of one role by it, so lowering
+	// the cap keeps the longest-serving runners and refuses only the newest.
+	roleSince   time.Time
+	connectedAt time.Time
+	currentTask *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -3465,6 +3470,12 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 				continue
 			}
 		}
+		if effectiveRole != c.role {
+			// A re-pointed runner is the newest of its new role for the
+			// max_runners ranking, so it never displaces a runner already
+			// inside that role's cap.
+			c.roleSince = time.Now()
+		}
 		c.assignedRole = assignedRole
 		c.role = effectiveRole
 		if ownerClanker {
@@ -4320,6 +4331,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"client_version", declared.RelayProtocolVersion, "hub_version", contributorProtocolVersion)
 	}
 
+	now := time.Now()
 	contributor := &ContributorConnection{
 		ws:                    s.conn,
 		connID:                s.connID,
@@ -4347,8 +4359,9 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		clankerAgent:          clankerAgent,
 		clankerAgentAdmitted:  clankerAgent,
 		clankerAgentByOwner:   clankerAgentByOwner,
-		connectedAt:           time.Now(),
-		lastPong:              time.Now(),
+		connectedAt:           now,
+		roleSince:             now,
+		lastPong:              now,
 		capabilities:          caps,
 		relayVersion:          declared.RelayVersion,
 		relayVersionLastSeen:  time.Now(),
@@ -4379,6 +4392,20 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"id", s.connID, "username", profile.GitHubUsername)
 		closeWithReason(s.conn, websocket.CloseServiceRestart, wsDrainReason)
 		return true
+	}
+	// The probe above counted the live runners without the lock, so two
+	// runners authenticating at once could both see room under a max_runners
+	// cap. Re-count here, under the same write lock that registers the
+	// connection, so the count and the registration are one step.
+	if clankerAgent && requestedRole != "" {
+		if reason := h.clankerRunnerCapReasonLocked(profile.GitHubUsername, requestedRole, contributor); reason != "" {
+			h.mu.Unlock()
+			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
+			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
+			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			return true
+		}
 	}
 	h.connections[s.connID] = contributor
 	h.mu.Unlock()

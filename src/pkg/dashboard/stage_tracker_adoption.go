@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -208,6 +209,17 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 		head = rec.NudgeHead
 	}
 	return rec.ForkRehomeRefused(head)
+}
+
+// stageTrackerWorkflowPathHeld reports whether the hive's recorded evidence
+// refuses a supersede of this head because it edits .github/workflows/: the
+// App cannot publish that upstream. Read from the record's carried diff
+// fence, else a reason lineage that named the path.
+func stageTrackerWorkflowPathHeld(reason string, rec stagelabels.Record, hasRec bool) bool {
+	if hasRec && rec.AdoptDiffFence == stageengineprstage.ContributorLaneReasonWorkflowPath {
+		return true
+	}
+	return strings.Contains(strings.ToLower(reason), stageengineprstage.ContributorLaneReasonWorkflowPath)
 }
 
 // stageTrackerAdoptParkStages are the PR stages where an adoptable item must

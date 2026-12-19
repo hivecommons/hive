@@ -126,11 +126,12 @@ func assertForkWorkflowUpdateAsk(t *testing.T, text string) {
 // goes to 072 and its relay is nudged with the merge ask, whether its relay is offline or
 // not registered here: under the production policy
 // (NudgeWithholdWhenAdopting) the GitHub comment posts at once, because no
-// adoption note will ever speak for a fork head the hive cannot adopt. The
-// hive cannot adopt it (the base sync carries a workflow file the App
-// cannot push to the fork, and fork code is never moved into the base
-// repository), so with its author away past the adoption clock it goes to a
-// person with the #17549 note naming the update (hivecommons/hive#23077).
+// adoption note will ever speak for a fork head the hive cannot adopt. This
+// fork allows no maintainer edits, so the hive cannot take it over either
+// and, with its author away past the adoption clock, it goes to a person
+// with the #17549 note naming the update (hivecommons/hive#23077); an
+// editable fork in the same shape is superseded onto a hive branch instead
+// (forkRehomeSupersedeEligible).
 func TestForkWorkflowUpdateAgentPRNudgedThenEscalated(t *testing.T) {
 	for name, presence := range map[string]ContributorPresence{
 		"offline relay":       {Registered: true, Online: false},
@@ -143,7 +144,7 @@ func TestForkWorkflowUpdateAgentPRNudgedThenEscalated(t *testing.T) {
 			defer done()
 			h.sink.presence = &presence
 			h.e.checkSummary = greenChecks
-			h.adopt.allowMaintainerEdits(7, true)
+			h.adopt.allowMaintainerEdits(7, false)
 			h.adopt.compareFiles = []string{forkUpdateWorkflowFile}
 			key := stageKey("acme", "widget", 7)
 			returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}

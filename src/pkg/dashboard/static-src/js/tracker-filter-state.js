@@ -277,11 +277,12 @@
         // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
+        case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
         case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
         // The dialog's Clear button counts the Your turn and On hold chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
-        case 'labelsClear': f.labels = []; f.onHold = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
+        case 'labelsClear': f.labels = []; f.onHold = false; f.starred = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -468,6 +469,11 @@
       const tip = (oh.on ? 'Remove the On hold filter. ' : '') + STAGE_TRACKER_ON_HOLD_TIP;
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
+    function stageTrackerStarredChipHtml(st) {
+      if (!st || (!st.count && !st.on)) return '';
+      const tip = (st.on ? 'Remove the Starred filter. ' : '') + 'Only the rows you starred with ☆ at the left of a row.';
+      return `<button type="button" class="ham-chip ham-starred-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
+    }
     function stageTrackerLabelsHtml(facets) {
       // The Your turn and On hold facets are standing controls (objects
       // even at zero, like the needsHuman facet before them), so this row
@@ -477,6 +483,7 @@
       return stageTrackerYourTurnChipHtml(facets.yourTurn)
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerOnHoldChipHtml(facets.onHold)
+        + stageTrackerStarredChipHtml(facets.starred)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }

@@ -373,6 +373,31 @@ func TestAutoMergeUpdateRepoRequiredChecksNullRemoves(t *testing.T) {
 	}
 }
 
+func TestAutoMergeUpdateRepoRequiredChecksRemovingStricterOverrideIsWidening(t *testing.T) {
+	s := autoMergeFixture()
+	s["repo_required_checks"] = map[string][]string{"org/a": {"build", "lint"}}
+	preview, _ := autoMergePreview(t, autoMergeHandler(&autoMergeProvider{settings: s}), map[string]any{"repo_required_checks": map[string]any{"org/a": nil}})
+	if !strings.HasPrefix(preview.WideningDisclosure, "Widening:") || !strings.Contains(preview.WideningDisclosure, "repo_required_checks[org/a]") || !strings.Contains(preview.WideningDisclosure, "lint") {
+		t.Fatalf("removing a stricter override must be widening naming lint: %s", preview.WideningDisclosure)
+	}
+}
+
+func TestAutoMergeUpdateRepoRequiredChecksStricterOverrideIsNotWidening(t *testing.T) {
+	preview, _ := autoMergePreview(t, autoMergeHandler(&autoMergeProvider{settings: autoMergeFixture()}), map[string]any{"repo_required_checks": map[string]any{"org/b": []any{"build", "Shell tests"}}})
+	if !strings.HasPrefix(preview.WideningDisclosure, "No widening:") {
+		t.Fatalf("an override that only adds checks is not widening: %s", preview.WideningDisclosure)
+	}
+}
+
+func TestAutoMergeUpdateRepoRequiredChecksRemovalWithoutHiveWideList(t *testing.T) {
+	s := autoMergeFixture()
+	s["required_checks"] = []string{}
+	preview, _ := autoMergePreview(t, autoMergeHandler(&autoMergeProvider{settings: s}), map[string]any{"repo_required_checks": map[string]any{"org/a": nil}})
+	if !strings.Contains(preview.WideningDisclosure, "falls back to the branch's own required checks") {
+		t.Fatalf("removal with no hive-wide list must say it falls back: %s", preview.WideningDisclosure)
+	}
+}
+
 func TestAutoMergeUpdateRepoRequiredChecksRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string

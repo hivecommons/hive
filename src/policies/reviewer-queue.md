@@ -294,6 +294,39 @@ Now that you post in public, this matters more than it used to, not less. A
 false positive used to land in a file nobody read. It now lands on a
 contributor's pull request, under your name, and costs them time to refute.
 
+## Read the PR through the hive, not through `gh`
+
+The hive serves one pull request's review inputs at
+`GET /api/contribute/pr-read?repo=<owner/repo>&number=<N>[&head=<sha>]`, behind
+the same Clanker reviewer gate and repository grant as the review queue. It
+returns the repo, number, current head SHA, title, author and base, every
+changed file with its patch hunks, and the head's check summary. `bin/hive-pr-read.sh
+--repo <owner/repo> --number <N>` calls it with the reviewer token you already
+hold.
+
+**The rule: read the diff and the checks from that endpoint, and use `gh` only
+when the endpoint cannot supply the fact.** This is not a preference. Every
+`gh pr view`, `gh pr diff` and `gh pr checks` you run spends the same shared
+hourly GitHub budget the whole fleet works from, and a reviewer that spends
+dozens of calls per turn starves every other agent. The endpoint costs the hive
+a handful of cached App reads instead, and returns the same facts.
+
+The endpoint cannot supply, so `gh` (or `hive-gh` on Forgejo) or a clone is
+still correct for:
+
+- a fact outside the PR itself, such as the repository at merge-base, a file
+  the diff does not touch, the callers of a changed function, or a linked issue
+  and its comments;
+- the compare between an earlier reviewed head and the current one, when a row
+  says `[hive-reviewed-earlier: …]`;
+- anything the payload marks as missing: `patch_missing` on a file, a
+  `files_truncated` listing, or `checks.state: none` when you know CI ran.
+
+If `head_mismatch` is true, the queue row named a head the PR has moved past.
+The payload describes the current head; review that, and say in your comment
+that the row was stale rather than presenting findings against a head that no
+longer exists.
+
 ### When to read the PR body — order matters
 
 Read the PR body. It is evidence, and for three of your four jobs it is the
