@@ -40,6 +40,9 @@ const (
 	// maxPlanFileIDLen bounds the epic ID that may name a plan file; bead IDs
 	// are 12 characters, so anything near this came from outside the store.
 	maxPlanFileIDLen = 128
+	// planDirPerm is the mode of plans/ (setgid is added on top): the daemon
+	// and the architect share the store's node group, nobody else reads plans.
+	planDirPerm = 0o770
 )
 
 // PlanFileSettleAfter is how long a plan file must have been unmodified before
@@ -50,9 +53,29 @@ const (
 // window moot for a compliant architect.
 const PlanFileSettleAfter = 30 * time.Second
 
+// PlanFileFutureSkewTolerance bounds how far ahead of the daemon's clock a plan
+// file's mtime may be and still count as "just written". A writer on a
+// slightly skewed clock settles PlanFileSettleAfter after its mtime, as usual;
+// a file dated further ahead than this cannot be aged by the daemon's clock at
+// all and would otherwise never settle, so it is read as if it had settled.
+const PlanFileFutureSkewTolerance = 5 * time.Minute
+
 // errPlanFileSettling is returned by planDir.readPlan for a file modified less than
 // PlanFileSettleAfter ago; the ingest leaves it for a later cycle.
 var errPlanFileSettling = errors.New("plan file still being written")
+
+// planFileSettlingError carries how far the file is from settling so the
+// deferral names the wait (and a skewed clock) instead of hiding it.
+type planFileSettlingError struct{ age time.Duration }
+
+func (e *planFileSettlingError) Error() string {
+	if e.age < 0 {
+		return fmt.Sprintf("plan file mtime is %s ahead of the daemon clock; waiting for it to settle", (-e.age).Round(time.Second))
+	}
+	return fmt.Sprintf("plan file modified %s ago; waiting %s for it to settle", e.age.Round(time.Second), PlanFileSettleAfter)
+}
+
+func (e *planFileSettlingError) Is(target error) bool { return target == errPlanFileSettling }
 
 // errPlanFileInvalid wraps every planDir.readPlan error that is the file's own
 // fault (not a regular file, too large, empty). Those reject the plan; any
@@ -125,10 +148,12 @@ type PlanIngestResult struct {
 	// and attempt cap decide what happens next.
 	Rejected []PlanIngestRejection
 	// Deferred lists pending epics the pass left untouched for a later pass,
-	// with the reason: another writer holds the materialization claim right
-	// now, a store write failed (disk full, read-only beads.json), the plan
-	// file could not be read, or the epic ID cannot name a plan file at all.
-	// The plan is not blamed and no plan file need have been read.
+	// with the reason: the plan file is still settling, another writer holds
+	// the materialization claim right now, a store write failed (disk full,
+	// read-only beads.json), the plan file or the epic could not be read, or
+	// the epic ID cannot name a plan file at all. The plan is not blamed and
+	// no plan file need have been read. An epic with no plan file yet is not
+	// listed: that is the normal state between kick and plan.
 	Deferred []PlanIngestDeferral
 	// DirErr is set when the plans/ directory could not be created or opened
 	// safely (a symlink or non-directory in its place, or a mode the daemon
@@ -220,7 +245,13 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 			continue
 		}
 		output, err := dir.readPlan(name, now)
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errPlanFileSettling) {
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, errPlanFileSettling) {
+			// Visible, so a plan held back by a skewed clock is not
+			// mistaken for one that never arrived.
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: err.Error()})
 			continue
 		}
 		if err != nil && !errors.Is(err, errPlanFileInvalid) {
@@ -229,6 +260,7 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		}
 		epic, getErr := store.Get(id)
 		if getErr != nil {
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "reading epic: " + getErr.Error()})
 			continue
 		}
 		if err == nil {
@@ -297,14 +329,16 @@ type planDir struct {
 // symlink planted in its place (the store directory is agent-writable) is
 // refused rather than followed. The permission fix-up runs on the descriptor:
 // a path-based chmod would follow a symlink and re-permission whatever it
-// points at. Mode and setgid match the store directory itself. A directory
-// whose mode cannot be enforced is refused too: reading plans from a
-// directory with permissions the daemon does not control would widen who can
-// inject plan content, so the failure closes rather than opens.
+// points at. Mode and setgid match the store directory itself. Ownership is
+// not checked (the daemon created the directory, and anyone who can plant a
+// directory in the store can already write the store), but a directory whose
+// mode cannot be enforced is refused: reading plans from a directory with
+// permissions the daemon does not control would widen who can inject plan
+// content, so the failure closes rather than opens.
 func openPlanDir(path string) (*planDir, error) {
 	// MkdirAll leaves an existing entry alone; whether it is a real
 	// directory is decided by the O_NOFOLLOW open below.
-	if err := os.MkdirAll(path, 0o770); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.MkdirAll(path, planDirPerm); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("creating plan directory %s: %w", path, err)
 	}
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -317,10 +351,10 @@ func openPlanDir(path string) (*planDir, error) {
 		f.Close()
 		return nil, fmt.Errorf("stat plan directory %s: %w", path, err)
 	}
-	if want := os.ModeDir | os.ModeSetgid | 0o770; info.Mode()&(os.ModeDir|os.ModeSetgid|os.ModePerm) != want {
-		if err := f.Chmod(os.ModeSetgid | 0o770); err != nil {
+	if want := os.ModeDir | os.ModeSetgid | planDirPerm; info.Mode()&(os.ModeDir|os.ModeSetgid|os.ModePerm) != want {
+		if err := f.Chmod(os.ModeSetgid | planDirPerm); err != nil {
 			f.Close()
-			return nil, fmt.Errorf("setting mode on plan directory %s (not owned by the daemon? refusing to read plans from it): %w", path, err)
+			return nil, fmt.Errorf("setting mode on plan directory %s (refusing to read plans from a directory whose mode the daemon cannot enforce): %w", path, err)
 		}
 	}
 	return &planDir{f: f}, nil
@@ -339,7 +373,11 @@ func (d *planDir) rename(from, to string) error {
 // every check runs on the opened descriptor, so a symlink (which could point
 // the daemon at a file the architect cannot read itself) or a FIFO is refused,
 // and the size and settle checks apply to the inode actually read. A file
-// modified within PlanFileSettleAfter of now returns errPlanFileSettling.
+// modified within PlanFileSettleAfter of now (or dated ahead of now by less
+// than PlanFileFutureSkewTolerance) returns an error matching
+// errPlanFileSettling that says how far off it is; one dated further ahead
+// than that cannot be aged at all and is read as settled, since the prompt's
+// temp-file-and-rename write makes the settle window a safety net only.
 // Errors that are the file's own fault wrap errPlanFileInvalid.
 func (d *planDir) readPlan(name string, now time.Time) (string, error) {
 	fd, err := unix.Openat(d.fd(), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -358,8 +396,8 @@ func (d *planDir) readPlan(name string, now time.Time) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: not a regular file", errPlanFileInvalid)
 	}
-	if now.Sub(info.ModTime()) < PlanFileSettleAfter {
-		return "", errPlanFileSettling
+	if age := now.Sub(info.ModTime()); age < PlanFileSettleAfter && age > -PlanFileFutureSkewTolerance {
+		return "", &planFileSettlingError{age: age}
 	}
 	// Read one byte past the cap so a file that grew after the stat is
 	// refused rather than silently truncated.

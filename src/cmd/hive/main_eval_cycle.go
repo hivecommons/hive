@@ -301,7 +301,7 @@ func (s labelPlanSink) KickedPlan(epic *beads.Bead) {
 
 func (s labelPlanSink) FailedPlan(epic *beads.Bead) {
 	if s.dashSrv != nil {
-		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts)+" reason="+planning.DecomposeFailedReason(epic), planning.ArchitectAgentName)
+		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts)+" reason="+strconv.Quote(planning.DecomposeFailedReason(epic)), planning.ArchitectAgentName)
 	}
 	s.logger.Warn("plan-from-label: architect produced no plan after max attempts — epic marked stuck; re-request it from the dashboard",
 		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts, "reason", planning.DecomposeFailedReason(epic))

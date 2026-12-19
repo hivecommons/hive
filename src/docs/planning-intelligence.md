@@ -58,10 +58,19 @@ issue pill. On the next eval cycle Hive:
 The architect's kick prompt names the epic and issue URL, asks it to read the
 issue, and write the task list to `$BD_DIR/plans/<epic-id>.plan` (the `plans/`
 directory of the bead store that holds the epic), via a temp file and rename so
-it appears whole. Hive ingests that file on the next eval cycle once it has been
-unmodified for `planning.PlanFileSettleAfter`: it creates the child beads,
-clears `decompose_pending`, and renames the file to `.plan.ingested`, so the
-plan lands even if the architect never runs a command. A file that yields no
+it appears whole. `$BD_DIR` is only in an agent's environment when that agent
+has a configured `beads_dir` (see [env-vars.md](env-vars.md)); the prompt tells
+an architect without it to run `bd decompose <epic-id> --plan <file>` instead,
+so give the architect a `beads_dir` if you want the daemon to close the loop
+on its own. Hive ingests that file on the next eval cycle once it has been
+unmodified for `planning.PlanFileSettleAfter` (a file still settling, or dated
+ahead of the daemon's clock, is logged as deferred each pass; one dated more
+than `planning.PlanFileFutureSkewTolerance` ahead is read as settled rather
+than waited on forever): it creates the child beads, clears
+`decompose_pending`, and renames the file to `.plan.ingested`, so the plan
+lands even if the architect never runs a command. Ingested and rejected files
+are kept under `plans/` as a record and are never pruned; delete them when you
+no longer need them. A file that yields no
 tasks (or is empty, over 1 MiB, or not a regular file) is renamed to
 `.plan.rejected` and the cause is recorded on the epic as
 `decompose_failed_reason`; so is a plan with more than

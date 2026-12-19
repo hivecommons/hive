@@ -184,9 +184,14 @@ func TestBuildPrompt_TellsArchitectToWriteThePlanFile(t *testing.T) {
 		t.Error("prompt still tells the architect to only output the plan — the loop is not closed")
 	}
 	// hivecommons/hive#25168: the daemon ingests the file; asking for `bd
-	// decompose` too would invite a second child set.
-	if strings.Contains(p, "also run") || strings.Contains(p, "bd decompose "+epic.ID) {
+	// decompose` too would invite a second child set. The CLI is named only
+	// as the fallback for an architect whose environment has no BD_DIR, so
+	// the plan still lands somewhere the daemon reads.
+	if strings.Contains(p, "also run") || !strings.Contains(p, "Do NOT run `bd decompose` as well") {
 		t.Errorf("prompt still asks the architect to run bd decompose alongside the plan file\n---\n%s", p)
+	}
+	if !strings.Contains(p, "If it is not set in your environment, run `bd decompose "+epic.ID+" --plan <file>`") {
+		t.Errorf("prompt has no hand-off for an architect without BD_DIR\n---\n%s", p)
 	}
 	// A bd-created epic with no issue gets no ISSUE line or read-first step.
 	bare := BuildPrompt(&beads.Bead{ID: "e9", Title: "Local epic", Type: beads.TypeEpic})
