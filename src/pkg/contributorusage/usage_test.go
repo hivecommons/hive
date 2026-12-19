@@ -245,8 +245,8 @@ func TestFromCCLeftMapping(t *testing.T) {
 		{"stale", ccleft.Reading{State: ccleft.StateExhausted, Stale: true}, StateUnknown},
 	}
 	for _, tc := range cases {
-		if got := FromCCLeft("a", tc.r, t0); got.State != tc.want || got.Source != SourceCCLeft {
-			t.Errorf("%s: got %s/%s, want %s/ccleft", tc.name, got.State, got.Source, tc.want)
+		if got := FromCCLeft("a", tc.r, t0); got.State != tc.want || got.Source() != SourceCCLeft {
+			t.Errorf("%s: got %s/%s, want %s/ccleft", tc.name, got.State, got.Source(), tc.want)
 		}
 	}
 }
