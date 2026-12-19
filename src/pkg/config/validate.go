@@ -718,6 +718,14 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Review.ExternalVerdicts.Validate(); err != nil {
 		return err
 	}
+	// Admission limits are checked against the effective perspective set,
+	// because one perspective verdict costs one admission and a limit below
+	// the perspective count would make review completion impossible. A hive
+	// with no review.perspectives runs the built-in five, so it is checked
+	// against those rather than skipped.
+	if err := c.Review.ExternalVerdicts.ValidateLimits(c.Review.EffectivePerspectiveCount()); err != nil {
+		return err
+	}
 	return nil
 }
 
