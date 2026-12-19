@@ -34,7 +34,8 @@ func (c Call) String() string {
 // the CLI. Every method appends a Call; the exported fields are the answers.
 // Err, when set, is returned by every method that returns an error, except
 // the ones with their own error field (ResumeErr, AuthorizeErr, KickErr).
-// Methods that look an agent up answer "agent X not found" for a name absent
+// Methods that look an agent up answer crux.AgentNotFoundError ("agent X not
+// found") for a name absent
 // from Procs. The zero value is usable; NewRecorder pre-sizes the maps.
 type Recorder struct {
 	mu    sync.Mutex
@@ -217,7 +218,7 @@ func (r *Recorder) lookup(name string) (*crux.Process, error) {
 	defer r.mu.Unlock()
 	p, ok := r.Procs[name]
 	if !ok {
-		return nil, fmt.Errorf("agent %s not found", name)
+		return nil, crux.AgentNotFoundError{Name: name}
 	}
 	return p, nil
 }
@@ -326,6 +327,9 @@ func (r *Recorder) ResetRestartCount(name string) error {
 
 func (r *Recorder) GetStatus(name string) (*crux.Process, error) {
 	r.record("GetStatus", name)
+	if r.Err != nil {
+		return nil, r.Err
+	}
 	p, err := r.lookup(name)
 	if err != nil {
 		return nil, err
@@ -349,6 +353,9 @@ func tail(lines []string, n int) []string {
 
 func (r *Recorder) GetStatusFast(name string) (*crux.Process, error) {
 	r.record("GetStatusFast", name)
+	if r.Err != nil {
+		return nil, r.Err
+	}
 	p, err := r.lookup(name)
 	if err != nil {
 		return nil, err

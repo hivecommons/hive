@@ -243,6 +243,15 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	} else {
 		p, err = s.Runtime.GetStatus(name)
 	}
+	if err != nil && !errors.Is(err, crux.ErrAgentNotFound) {
+		// A busy manager lock or a failed read answered nothing. This is a
+		// 503, not a 404: a remote caller must be able to tell "no such
+		// agent" from "could not answer" — the claim liveness reaper reads
+		// exactly that distinction (hivecommons/hive#25424), and reading a
+		// transient failure as "gone" would release a live agent's claim.
+		s.writeError(w, http.StatusServiceUnavailable, api.CodeUnavailable, "snapshot "+name+": "+err.Error())
+		return
+	}
 	if err != nil || p == nil {
 		s.writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("agent %q not found", name))
 		return

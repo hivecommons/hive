@@ -64,8 +64,8 @@ const (
 	// marker that ends the forge-visible 🔒 until=.
 	claimReleaseReasonHolderGone = "holder has no live contributor connection"
 	// claimReleaseReasonAgentGone is the same release for a KindAgent claim
-	// whose agent the runtime no longer knows.
-	claimReleaseReasonAgentGone = "holder agent no longer exists"
+	// whose agent the runtime reports stopped, failed or no longer defined.
+	claimReleaseReasonAgentGone = "holder agent is not running"
 )
 
 // claimAbsenceRecord is one claim's absence history: the instant its CURRENT
@@ -159,11 +159,12 @@ func claimAgentStateAlive(state crux.ProcessState) bool {
 	return false
 }
 
-// claimAgentRunning reports whether the named agent still exists, and whether
-// this hive can tell at all. known is false when no agent liveness source is
-// wired, when the runtime could not answer, or when the name is empty; a
-// caller must then leave the claim alone rather than read unknown as "gone".
-// "The runtime says this agent is not defined" is an answer — gone.
+// claimAgentRunning reports whether the named agent is still there, and
+// whether this hive can tell at all. known is false when no agent liveness
+// source is wired, when the runtime could not answer, or when the name is
+// empty; a caller must then leave the claim alone rather than read unknown as
+// "gone". A state verdict — the agent is stopped, failed, or not defined — is
+// an answer: gone.
 func (h *ContributeWSHub) claimAgentRunning(name string) (alive, known bool) {
 	if h == nil || h.server == nil || h.server.deps == nil || name == "" {
 		return false, false
@@ -327,9 +328,10 @@ func (h *ContributeWSHub) forgetAbsentClaimsExcept(keep map[string]bool) {
 
 // reapStaleHolderClaims releases a claim whose holder has been provably
 // absent for the grace window — a relay contributor with no live connection,
-// or a hive agent the runtime no longer knows — and returns how many it
-// released. It is safe to call every cleanup tick: a claim that is live, was
-// renewed, or has not yet waited out the window is skipped, and a release only
+// or a hive agent the runtime reports stopped, failed or no longer defined —
+// and returns how many it released. It is safe to call every cleanup tick: a
+// claim that is live, was renewed, or has not yet waited out the window is
+// skipped, and a release only
 // ever removes the exact revision that was observed (ReleaseClaimRevision), so
 // it cannot undo a renewal that landed in the meantime.
 func (h *ContributeWSHub) reapStaleHolderClaims(now time.Time) int {

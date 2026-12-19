@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -595,5 +596,42 @@ func TestHiveCallbackCapabilities_UsageReachesTheInferenceSink(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "*a.jsonl"))
 	if len(files) == 0 {
 		t.Fatalf("no ledger file written under %s", dir)
+	}
+}
+
+// statusErrorRuntime is a sidecar client whose fast snapshot lookup always
+// fails with the given wire error, so the host's translation can be tested
+// against the exact shapes the server sends.
+type statusErrorRuntime struct {
+	crux.Runtime
+	err error
+}
+
+func (r *statusErrorRuntime) GetStatusFast(string) (*crux.Process, error) { return nil, r.err }
+
+func TestSidecarHostGetStatusFastNotFoundIsAgentNotFound(t *testing.T) {
+	notFound := &api.StatusError{
+		Status: http.StatusNotFound,
+		Body:   api.Error{Error: `agent "scanner-3" not found`, Code: api.CodeNotFound},
+	}
+	h := newSidecarHost(&statusErrorRuntime{Runtime: cruxtest.NewRecorder(), err: notFound}, slog.Default())
+	err := h.GetStatusFast("scanner-3")
+	if !errors.Is(err, crux.ErrAgentNotFound) {
+		t.Fatalf("404 did not translate to ErrAgentNotFound: %v", err)
+	}
+	var missing crux.AgentNotFoundError
+	if !errors.As(err, &missing) || missing.Name != "scanner-3" {
+		t.Fatalf("translated error is not AgentNotFoundError{Name:scanner-3}: %v", err)
+	}
+
+	// A busy manager answers 503 and must pass through untouched: unknown is
+	// not a verdict, and translating it would release a live agent's claim.
+	busy := &api.StatusError{
+		Status: http.StatusServiceUnavailable,
+		Body:   api.Error{Error: "snapshot scanner-3: agent scanner-3 status unavailable: manager busy", Code: api.CodeUnavailable},
+	}
+	h = newSidecarHost(&statusErrorRuntime{Runtime: cruxtest.NewRecorder(), err: busy}, slog.Default())
+	if _, err := h.GetStatusFast("scanner-3"); err == nil || errors.Is(err, crux.ErrAgentNotFound) {
+		t.Fatalf("busy lookup became a verdict: %v", err)
 	}
 }
