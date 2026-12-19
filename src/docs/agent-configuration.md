@@ -1311,13 +1311,15 @@ agents:
 ### Budget pace offload
 
 When the inference budget is on pace to run out before the window resets, the
-governor can hand a hive agent role to an eligible contributor and hand it back
-once the pace recovers ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+governor can suggest a hive agent role that a connected contributor could take.
+This is advice only: it never moves a role. To have contributors do a role's
+work on their own inference, use
+[contributor-first lanes](#contributor-first-lanes-contributor_first).
 
 ```yaml
 governor:
   budget:
-    pace_offload: recommend      # off | recommend | on; default recommend
+    pace_offload: recommend      # off | recommend (on is accepted and means the same as recommend)
     pace_offload_policy:
       upper_ratio: 1.2           # offload while actual / expected spend is above this
       lower_ratio: 1.0           # hand back below this; must be below upper_ratio
@@ -1337,8 +1339,8 @@ contributor relays that could take one: online, with a model the hive accepts,
 in an approved tier (`trusted`, `merger` or `advisor`) and not already working
 that role. It logs the step it recommends whenever that changes.
 
-**Show-only for now.** In every mode, `on` included, the governor only shows
-the recommendation; it does not yet assign roles. Read it at
+**Advice only.** In every mode, `on` included, the governor only shows the
+recommendation. Read it at
 `GET /api/governor/budget-pace` or with the admin MCP's `budget_pace_read`;
 `acting` is `false` and, under `on`, `note` says so. With no token budget
 (`total_tokens: 0`), the pace uses the longest account-wide window the
