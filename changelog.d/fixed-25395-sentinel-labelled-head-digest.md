@@ -1,0 +1,1 @@
+- A sentinel alert rewritten for a new head while the alert label is still on now records what it flagged, so a maintainer's later clearance carries over to pushes that leave the flagged changes untouched instead of re-alerting the same reviewed change ([#25395](https://github.com/hivecommons/hive/issues/25395)).
