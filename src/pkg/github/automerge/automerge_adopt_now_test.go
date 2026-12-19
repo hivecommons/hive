@@ -174,7 +174,8 @@ func TestAdoptNowTakesOverOwnerAuthoredPR(t *testing.T) {
 func TestAdoptNowCarriesInstructionsToCopy(t *testing.T) {
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, maintainerPolicyWith(config.AdoptionMaintainerPolicyNever))
 	defer done()
-	h.e.humanChangeRequests = review.NewHumanChangeRequests("")
+	requests := review.NewHumanChangeRequests("")
+	h.e.humanChangeRequests = requests
 	h.adopt.permissions = map[string]string{"mallory": "admin"}
 	h.adopt.allowMaintainerEdits(7, true)
 	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
@@ -200,7 +201,7 @@ func TestAdoptNowCarriesInstructionsToCopy(t *testing.T) {
 	}
 
 	rec, _ := store.Get(key)
-	req, ok := h.e.humanChangeRequests.Newest("acme/widget", rec.AdoptedBy)
+	req, ok := requests.Newest("acme/widget", rec.AdoptedBy)
 	if !ok || req.Body != "fix the widening check" || req.Actor != "clubanderson" || req.IsApproval() ||
 		req.Source != review.HumanChangeRequestSourceDecision || req.SourceID != 7 || req.HeadSHA == "" {
 		t.Fatalf("instructions not carried to copy #%d: %+v ok=%v", rec.AdoptedBy, req, ok)
@@ -212,7 +213,8 @@ func TestAdoptNowCarriesInstructionsToCopy(t *testing.T) {
 func TestAdoptNowWithoutInstructionsRecordsNothing(t *testing.T) {
 	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: true}, maintainerPolicyWith(config.AdoptionMaintainerPolicyNever))
 	defer done()
-	h.e.humanChangeRequests = review.NewHumanChangeRequests("")
+	requests := review.NewHumanChangeRequests("")
+	h.e.humanChangeRequests = requests
 	h.adopt.permissions = map[string]string{"mallory": "admin"}
 	h.adopt.allowMaintainerEdits(7, true)
 	h.sink.presence = &ContributorPresence{Registered: true, Online: true}
@@ -237,7 +239,7 @@ func TestAdoptNowWithoutInstructionsRecordsNothing(t *testing.T) {
 	}
 
 	rec, _ := store.Get(key)
-	if _, ok := h.e.humanChangeRequests.Newest("acme/widget", rec.AdoptedBy); ok {
+	if _, ok := requests.Newest("acme/widget", rec.AdoptedBy); ok {
 		t.Fatalf("a change request was recorded on copy #%d without an Adopt now comment", rec.AdoptedBy)
 	}
 }
