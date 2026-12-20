@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.4)
+
+### Fixed
+
+- A contributor's claim on an issue is now released when the hive replaces their pull request with its own copy, even when the claim recorded the repository without its owner. Before, the claim stayed for up to a day and kept the issue from everyone else ([#25660](https://github.com/hivecommons/hive/issues/25660)).
+
 ## 2026-12-20 (v6.349.3)
 
 ### Fixed
