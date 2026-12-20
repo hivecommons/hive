@@ -179,6 +179,7 @@ func prVerifyAssignedAndAuthor(v PRVerification, expectedRepo, expectedAuthor st
 	}
 	if expectedAuthor == "" || v.Author == "" || !strings.EqualFold(v.Author, expectedAuthor) {
 		v.Reason = fmt.Sprintf("PR author %q does not match contributor %q", v.Author, expectedAuthor)
+		v.AuthorMismatch = true
 		return v
 	}
 

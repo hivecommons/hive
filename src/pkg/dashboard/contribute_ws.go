@@ -6340,6 +6340,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			var prDetail ghpkg.PRVerification
 			if completedTask != nil {
 				prDetail = h.verifyReportedPRForTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername)
+				// #25717: a relay that opened the PR with the hive's App
+				// token has the App bot as its author, not the contributor.
+				prDetail = h.acceptRelayAppTokenPR(completedTask, prDetail, msg.PRURL, taskIssuedAt)
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
