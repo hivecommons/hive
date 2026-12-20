@@ -162,6 +162,7 @@ var outboundSites = map[string]outboundSite{
 	"hivectl.(*Client).request":                          machine(reasonInternalAPI),
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
+	"hivectl.SetContributorLeaderboardOptOut":            machine(reasonInternalAPI),
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
 	"hub.(*HubServer).handleAskTunnel":                   machine(reasonSpokeToHub),
 	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),
