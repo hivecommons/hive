@@ -908,6 +908,11 @@ const ReasonPRAdopted = "pr_adopted"
 // instead of sitting at stage/020-claimed until the agent TTL lapses.
 const ReasonHolderRelaunched = "holding agent relaunched"
 
+// ReasonHolderReleased is the release reason recorded when a hive agent gave
+// its own claim back with `/unclaim` in a comment it relayed
+// (hivecommons/hive#25645).
+const ReasonHolderReleased = "released by the holding agent"
+
 // ReasonExpired is the release reason the ledger records when a claim's TTL
 // lapses without a renew. Hooks treat it as the one release that needs no
 // forge release marker: the marker's until= already says the claim is over.

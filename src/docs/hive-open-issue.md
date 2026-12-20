@@ -676,6 +676,12 @@ withheld from every other lane's list (named in its in-flight note) and from
 the contributor relay's offers, and a work package is listed ahead of single
 issues — only a human-filed, priority-labelled issue precedes it.
 
+An agent gives its own claim back with a `comment` request that has `/unclaim`
+on its own line or at the end of a line. The hive posts the comment, releases
+the claim at once and makes the issue available again. It releases only the
+claim held by the agent that asked, never one held by a person, a contributor
+or another agent.
+
 ### Filing your own next step
 
 An issue filed without `--claim` is open to anyone: the org's help-wanted

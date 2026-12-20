@@ -314,6 +314,9 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
 	client.SetIssueClaimCommit(issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// An agent that gives an issue back with `/unclaim` frees it at once
+	// (hivecommons/hive#25645).
+	client.SetIssueClaimRelease(issueClaimRelease(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
 	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
 	// whose work bundle is formable lands on the bundle's root.
 	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
