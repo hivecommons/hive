@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -29,6 +30,11 @@ type CommitChecksSummary struct {
 	// concluded: the sign-off check is still running. It is false when DCO
 	// is 1 or -1 (a conclusion outranks a sibling still running).
 	DCOPending bool
+	// DCORed names the DCO contexts that concluded failure, sorted; it is
+	// empty unless DCO is -1. The summary keeps the sign-off apart from the
+	// CI counts, so a caller that refuses on any red check — the queue-merge
+	// decision — must add these to Red itself.
+	DCORed []string
 	// MissingRequired names the required contexts (branch protection or
 	// rulesets) with no status and no check run on the head, sorted. Only
 	// SummarizeCommitChecksRequired fills it. A PR opened with GITHUB_TOKEN
@@ -61,6 +67,46 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 		out.MissingRequired = summarizeRequiredChecks(statuses, runs, required).Missing
 	}
 	return out, nil
+}
+
+// PRRedChecks names the red gating checks on a PR's current head. A merge
+// decision reads it before it records any approval: a queue-merge on a head
+// whose CI is already failing must refuse and name the check instead of
+// claiming the item is queued (hivecommons/hive#25635). Pending checks are
+// not red: the merge queue is allowed to wait for them. Merge-metadata
+// contexts (tide, …) never count as red, but a DCO sign-off that concluded
+// failure does: the merge gate refuses on it like any other red check, so
+// leaving it out would queue a head the sweep can never merge.
+func (c *Client) PRRedChecks(ctx context.Context, repo string, number int) ([]string, error) {
+	if c == nil || c.client == nil {
+		return nil, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:merge_decision_red_checks"), owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	head := pr.GetHead().GetSHA()
+	if head == "" {
+		return nil, fmt.Errorf("reading PR %s#%d: head SHA is unknown", repo, number)
+	}
+	summary, err := SummarizeCommitChecks(WithRESTCaller(ctx, "hive:merge_decision_red_checks"), c.client, owner, name, head)
+	if err != nil {
+		return nil, err
+	}
+	// The DCO sign-off is summarized apart from the CI counts; fold a red
+	// one back in so the queue-merge refusal covers it. The fallback name
+	// keeps the gate fail-closed should the summary ever set DCO without
+	// naming the context.
+	red := summary.Red
+	if summary.DCO < 0 {
+		if len(summary.DCORed) == 0 {
+			red = append(red, "DCO")
+		} else {
+			red = append(red, summary.DCORed...)
+		}
+	}
+	return red, nil
 }
 
 // fetchCommitChecks reads every combined-status context and check run on sha.
@@ -191,12 +237,14 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 		out.DCO = 1
 	}
 	red, failed := map[string]bool{}, map[string]bool{}
+	dcoRed := map[string]bool{}
 	for _, s := range statuses {
 		name := strings.TrimSpace(s.GetContext())
 		if isDCOContext(name) {
 			switch {
 			case out.DCO == 0 && (s.GetState() == "failure" || s.GetState() == "error"):
 				out.DCO = -1
+				dcoRed[name] = true
 			case out.DCO == 0 && s.GetState() == "pending":
 				out.DCOPending = true
 			}
@@ -221,6 +269,7 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 			switch {
 			case out.DCO == 0 && cr.GetStatus() == "completed" && checkRunConclusionRed(cr.GetConclusion()):
 				out.DCO = -1
+				dcoRed[name] = true
 			case out.DCO == 0 && cr.GetStatus() != "completed":
 				out.DCOPending = true
 			}
@@ -254,6 +303,10 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 		out.Failed = append(out.Failed, name)
 	}
 	sort.Strings(out.Failed)
+	for name := range dcoRed {
+		out.DCORed = append(out.DCORed, name)
+	}
+	sort.Strings(out.DCORed)
 	return out
 }
 
