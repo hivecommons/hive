@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.347.1)
+
+### Changed
+
+- The GitHub proxy's `proxy client TLS handshake failed` and `transparent proxy TLS handshake failed` warnings now name the agent, the host and a `tls_failure` class (`client_rejected_certificate`, `client_alert`, `record_integrity`, `not_tls`, `protocol`). A `proxy_tls_handshake_failed` self-report then shows whether the client distrusted the proxy CA or the failure lies elsewhere ([#25620](https://github.com/hivecommons/hive/issues/25620)).
+
 ## 2026-12-20 (v6.347.0)
 
 ### Added
