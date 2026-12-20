@@ -1,1 +1,0 @@
-- The hive's own agents are no longer handed an issue the contributor queue withholds for churn (2 merged or 2 closed pull requests and no `hive: churn-triaged` label), so a maintainer-owed issue stops being listed in scanner kicks every few minutes ([#25707](https://github.com/hivecommons/hive/issues/25707)).

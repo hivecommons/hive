@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.350.5)
+
+### Fixed
+
+- The hive's own agents are no longer handed an issue the contributor queue withholds for churn (2 merged or 2 closed pull requests and no `hive: churn-triaged` label), so a maintainer-owed issue stops being listed in scanner kicks every few minutes ([#25707](https://github.com/hivecommons/hive/issues/25707)).
+
 ## 2026-12-20 (v6.350.4)
 
 ### Fixed
