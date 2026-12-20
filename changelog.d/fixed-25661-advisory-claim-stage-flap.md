@@ -1,1 +1,0 @@
-- An issue whose contributor claim the hive has stopped honouring now stays actionable. Before, the in-progress sweep took it back out of the agents' list and the stage sync put the claimed label back, so the label flipped between claimed and actionable for hours ([#25661](https://github.com/hivecommons/hive/issues/25661)).

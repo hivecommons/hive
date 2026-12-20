@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os/exec"
 	"strings"
 	"testing"
@@ -130,5 +131,74 @@ func TestHiveListOpensSpokesThroughSSOHandoff(t *testing.T) {
 		if strings.Contains(got[name].DashLink, "<a ") {
 			t.Errorf("%s: dashboardLink should not be a link: %s", name, got[name].DashLink)
 		}
+	}
+}
+
+func TestHiveListOpensTunnelDashboard(t *testing.T) {
+	const link = "https://hub.example.com/h/byo-alice--home/open"
+	got := runHiveOpenLinkJS(t, map[string]string{
+		"up":   `{id: 'byo-alice--home', dashboardUrl: 'http://192.168.1.20:3001', tunnelDashboardUrl: '` + link + `', tunnelDashboardUp: true}`,
+		"down": `{id: 'byo-alice--home', tunnelDashboardUrl: '` + link + `', tunnelDashboardUp: false}`,
+		"off":  `{id: 'byo-alice--home', dashboardUrl: 'https://lab.example.org'}`,
+	}, "")
+
+	up := got["up"]
+	if up.Open != link {
+		t.Errorf("up: hiveOpenURL = %q, want %q", up.Open, link)
+	}
+	for name, html := range map[string]string{"spokeOpenLink": up.SpokeLink, "dashboardLink": up.DashLink} {
+		if !strings.Contains(html, `href="`+link+`"`) {
+			t.Errorf("up: %s does not open the tunnel dashboard: %s", name, html)
+		}
+		if strings.Contains(html, "192.168") {
+			t.Errorf("up: %s shows the private address: %s", name, html)
+		}
+	}
+	if d := got["down"]; d.Open != "" || d.SpokeLink != "" || strings.Contains(d.DashLink, "<a ") || !strings.Contains(d.DashLink, "Dashboard unreachable") {
+		t.Errorf("down: want no link and an unreachable mark, got %+v", d)
+	}
+	if o := got["off"]; o.Open != "" || !strings.Contains(o.DashLink, `href="https://lab.example.org"`) {
+		t.Errorf("off: a hive without a tunnel dashboard must link as before, got %+v", o)
+	}
+}
+
+func TestFleetPageOpensTunnelDashboard(t *testing.T) {
+	b, err := fs.ReadFile(staticFS, "static/my-hives.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	if !strings.Contains(page, "askHiveLinkHTML(h) + tunnelDashboardHTML(h)") {
+		t.Error("the fleet row does not render tunnelDashboardHTML")
+	}
+	const link = "https://hub.example.com/h/byo-alice--home/open"
+	src := strings.Join([]string{
+		"function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }",
+		jsFuncIn(t, page, "", "hiveNameHTML"),
+		jsFuncIn(t, page, "", "tunnelDashboardHTML"),
+		"var up = {id: 'byo-alice--home', dashboardUrl: 'http://192.168.1.20:3001', tunnelDashboardUrl: '" + link + "', tunnelDashboardUp: true};",
+		"var down = {id: 'byo-alice--home', tunnelDashboardUrl: '" + link + "'};",
+		"var none = {id: 'byo-alice--home'};",
+		"process.stdout.write(JSON.stringify([hiveNameHTML(up), tunnelDashboardHTML(up), hiveNameHTML(down), tunnelDashboardHTML(down), tunnelDashboardHTML(none)]));",
+	}, "\n")
+	out, err := exec.Command("node", "-e", src).Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("node failed: %v\nstderr:\n%s", err, ee.Stderr)
+		}
+		t.Skipf("node unavailable: %v", err)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != 5 {
+		t.Fatalf("bad output from node: %v %s", err, out)
+	}
+	if !strings.Contains(got[0], `href="`+link+`"`) || strings.Contains(got[0], "192.168") || got[1] != "" {
+		t.Errorf("tunnel up: name = %s, mark = %s", got[0], got[1])
+	}
+	if strings.Contains(got[2], "<a ") || !strings.Contains(got[3], "Dashboard unreachable") {
+		t.Errorf("tunnel down: name = %s, mark = %s", got[2], got[3])
+	}
+	if got[4] != "" {
+		t.Errorf("no tunnel dashboard: mark = %s, want none", got[4])
 	}
 }

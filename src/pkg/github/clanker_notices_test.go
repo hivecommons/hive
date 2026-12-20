@@ -200,9 +200,9 @@ func TestDefaultClankerParkMessagePlaceholder_ReplacesLabel(t *testing.T) {
 
 func TestClankerCloseNotice_UsesPolicy(t *testing.T) {
 	p := config.ClankerPolicy{
-		Action:      config.ClankerActionClose,
+		Action:       config.ClankerActionClose,
 		CloseMessage: "Policy close for {linked_issues}",
-		Addendum:    "Policy addendum",
+		Addendum:     "Policy addendum",
 	}
 	linked := []int{7, 8}
 	got := clankerCloseNotice(p, linked)
@@ -230,17 +230,14 @@ func TestClankerCloseNotice_FallsBackToDefault(t *testing.T) {
 	if !strings.Contains(got, "contributor relay") {
 		t.Errorf("default close message not used: %s", got)
 	}
-	if !strings.Contains(got, "#9") {
-		t.Errorf("linked issues not rendered: %s", got)
-	}
 }
 
 func TestClankerParkNotice_UsesPolicy(t *testing.T) {
 	p := config.ClankerPolicy{
-		Action:     config.ClankerActionPark,
+		Action:      config.ClankerActionPark,
 		ParkMessage: "Policy park for {label}", // Note: {label} placeholder is NOT replaced for custom messages
-		Addendum:   "Policy addendum",
-		Label:      "custom-label",
+		Addendum:    "Policy addendum",
+		Label:       "custom-label",
 	}
 	linked := []int{10}
 	got := clankerParkNotice(p, linked)
@@ -361,7 +358,7 @@ func TestClankerCloseNotice_NoPublicOriginDropsContributeLine(t *testing.T) {
 	if strings.Contains(got, "{contribute_url}") || strings.Contains(got, "Start on") {
 		t.Errorf("the contributor page line must be dropped when no public origin is known:\n%s", got)
 	}
-	if !strings.Contains(got, "[contributor relay setup]") || !strings.Contains(got, "#9") {
+	if !strings.Contains(got, "[contributor relay setup]") {
 		t.Errorf("the rest of the notice must stay:\n%s", got)
 	}
 }
@@ -407,5 +404,26 @@ func TestRenderClankerNoticePreview_FillsContributeURL(t *testing.T) {
 	got = RenderClankerNoticePreview(config.ClankerActionPark, "", nil, "", clankerTestContributeURL)
 	if !strings.Contains(got, clankerTestContributeLink) {
 		t.Errorf("park preview lacks the contributor page link:\n%s", got)
+	}
+}
+
+// TestClankerDefaultNotices_AskForAnIssueFirst pins the built-in wording:
+// the issue comes first, then the contributor pool, then how to join it.
+func TestClankerDefaultNotices_AskForAnIssueFirst(t *testing.T) {
+	const first = "Thanks for the pull request. **Please submit the problem or idea as an issue instead.** Once a maintainer accepts the issue, it goes into the queue to be worked on.\n\n" +
+		"Pull requests here are created by a shared pool of contributors, who are handed accepted issues to work on through the project's contributor relay. "
+	const last = "Want to join the pool? Start on " + clankerTestContributeLink + ": sign in with GitHub there and connect your relay.\n\n" +
+		"For full instructions, see [contributor relay setup](" + clankerRelayDocURL + ")."
+
+	wantClose := ClankerRequestedCloseNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it has been closed.\n\n" + last
+	if got := clankerCloseNotice(config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}, []int{9}); got != wantClose {
+		t.Errorf("close notice:\ngot:\n%s\nwant:\n%s", got, wantClose)
+	}
+
+	wantPark := ClankerRequestedNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it is parked with the `custom-label` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" + last
+	if got := clankerParkNotice(config.ClankerPolicy{Action: config.ClankerActionPark, Label: "custom-label", ContributeURL: clankerTestContributeURL}, []int{9}); got != wantPark {
+		t.Errorf("park notice:\ngot:\n%s\nwant:\n%s", got, wantPark)
 	}
 }
