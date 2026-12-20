@@ -644,6 +644,9 @@ func TestInboxPrivacyHiddenListsFoldersOwnerOmitted(t *testing.T) {
 	for _, e := range resp.Entries {
 		if e.Kind == "folder" {
 			got[e.FolderID] = true
+			if e.FolderID == inbox.FolderIDArchive && e.Name != "Archive" {
+				t.Fatalf("built-in folder name = %q, want Archive", e.Name)
+			}
 		}
 	}
 	if !got[created.Folder.ID] || !got[inbox.FolderIDArchive] || len(got) != 2 {

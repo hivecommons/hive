@@ -51,20 +51,7 @@ func (s *Server) handleInboxPrivacyHidden(w http.ResponseWriter, r *http.Request
 		return
 	}
 	viewer := s.inboxViewer(r)
-	// CanSeeFolder takes a folder kind, but for a private folder the kind is
-	// not consulted (it returns ListedPrivate first), so the id is passed.
-	for _, id := range []string{inbox.FolderIDRoot, inbox.FolderIDArchive, inbox.FolderIDTrash} {
-		p := fs.Privacy.FolderPrivacy(id)
-		if p.Private && !viewer.CanSeeFolder(id, p) {
-			out.Entries = append(out.Entries, InboxHiddenEntry{Kind: "folder", FolderID: id, Name: id, Access: p.Access})
-		}
-	}
-	for _, f := range fs.Folders("") {
-		p := inbox.Privacy{Private: f.Private, Access: f.Access}
-		if p.Private && !viewer.CanSeeFolder(f.Kind, p) {
-			out.Entries = append(out.Entries, InboxHiddenEntry{Kind: "folder", FolderID: f.ID, Name: f.Name, Access: p.Access})
-		}
-	}
+	out.Entries = append(out.Entries, hiddenFolders(fs, viewer)...)
 	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
 	defer cancel()
 	items, err := svc.Items(ctx)
@@ -77,15 +64,52 @@ func (s *Server) handleInboxPrivacyHidden(w http.ResponseWriter, r *http.Request
 		}
 		out.Partial = true
 	}
-	for _, it := range items {
-		p := fs.Privacy.ItemPrivacy(it.Key())
-		if p.Private && !viewer.CanSeeItem(p) {
-			name := it.DisplayName
-			if name == "" {
-				name = it.Title
-			}
-			out.Entries = append(out.Entries, InboxHiddenEntry{Kind: "item", Source: it.Source, ItemID: it.ID, Name: name, Access: p.Access})
+	out.Entries = append(out.Entries, hiddenItems(fs, viewer, items)...)
+	jsonResponse(w, out)
+}
+
+// builtinFolderNames are the display names of the built-in folders, which are
+// otherwise known only by id.
+var builtinFolderNames = map[string]string{
+	inbox.FolderIDRoot:    "Inbox",
+	inbox.FolderIDArchive: "Archive",
+	inbox.FolderIDTrash:   "Trash",
+}
+
+// hiddenFolders returns the built-in and custom folders whose own privacy
+// leaves the viewer out.
+func hiddenFolders(fs *inbox.FolderStore, viewer inbox.Viewer) []InboxHiddenEntry {
+	var out []InboxHiddenEntry
+	// CanSeeFolder takes a folder kind, but for a private folder the kind is
+	// not consulted (it returns ListedPrivate first), so the id is passed.
+	for _, id := range []string{inbox.FolderIDRoot, inbox.FolderIDArchive, inbox.FolderIDTrash} {
+		p := fs.Privacy.FolderPrivacy(id)
+		if p.Private && !viewer.CanSeeFolder(id, p) {
+			out = append(out, InboxHiddenEntry{Kind: "folder", FolderID: id, Name: builtinFolderNames[id], Access: p.Access})
 		}
 	}
-	jsonResponse(w, out)
+	for _, f := range fs.Folders("") {
+		p := inbox.Privacy{Private: f.Private, Access: f.Access}
+		if p.Private && !viewer.CanSeeFolder(f.Kind, p) {
+			out = append(out, InboxHiddenEntry{Kind: "folder", FolderID: f.ID, Name: f.Name, Access: p.Access})
+		}
+	}
+	return out
+}
+
+// hiddenItems returns the items whose own privacy leaves the viewer out.
+func hiddenItems(fs *inbox.FolderStore, viewer inbox.Viewer, items []inbox.Item) []InboxHiddenEntry {
+	var out []InboxHiddenEntry
+	for _, it := range items {
+		p := fs.Privacy.ItemPrivacy(it.Key())
+		if !p.Private || viewer.CanSeeItem(p) {
+			continue
+		}
+		name := it.DisplayName
+		if name == "" {
+			name = it.Title
+		}
+		out = append(out, InboxHiddenEntry{Kind: "item", Source: it.Source, ItemID: it.ID, Name: name, Access: p.Access})
+	}
+	return out
 }
