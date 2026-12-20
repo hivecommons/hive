@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -550,9 +551,37 @@ func (c *Client) resolveIssueClosingPR(ctx context.Context, issueDisplayRepo, ow
 		if pr == nil || pr.GetNumber() == currentPR || pr.GetMergedAt().Time.IsZero() {
 			continue
 		}
+		closes, err := c.mergedPRClosesIssue(ctx, owner, repo, sha, pr, issue)
+		if err != nil {
+			return supersessionCloser{}, false, fmt.Errorf("reading closing commit %s for %s#%d: %w", sha, issueDisplayRepo, issue, err)
+		}
+		if !closes {
+			if c.logger != nil {
+				c.logger.Info("supersession sweep: closing commit's PR does not close the issue, not a closer",
+					slog.String("issue", issueDisplayRepo+"#"+strconv.Itoa(issue)), slog.Int("pr", pr.GetNumber()), slog.String("commit", sha))
+			}
+			continue
+		}
 		return supersessionCloser{Repo: issueDisplayRepo, Number: pr.GetNumber(), URL: pr.GetHTMLURL(), MergedAt: pr.GetMergedAt().Time}, true, nil
 	}
 	return supersessionCloser{}, false, nil
+}
+
+// mergedPRClosesIssue reports whether the merged pr, found through the
+// issue's closing commit sha, really closes the issue: its title or body
+// does, or the commit message does outside code. GitHub also closes an issue
+// on a keyword a commit message only quotes in backticks; the PR behind such
+// a commit did not deliver the issue and supersedes nothing.
+func (c *Client) mergedPRClosesIssue(ctx context.Context, owner, repo, sha string, pr *gh.PullRequest, issue int) (bool, error) {
+	full := owner + "/" + repo
+	if slices.Contains(GitHubClosingRefs(pr.GetTitle()+"\n"+pr.GetBody(), full), issue) {
+		return true, nil
+	}
+	message, err := c.FullCommitMessage(ctx, owner, repo, sha)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(GitHubClosingRefs(message, full), issue), nil
 }
 
 // closedByReferencePageCap bounds closedByPullRequestsReferences pagination

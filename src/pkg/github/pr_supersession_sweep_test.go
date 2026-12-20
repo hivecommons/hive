@@ -26,7 +26,9 @@ type supersessionPRFixture struct {
 	Author string
 	Merged bool
 	SHA    string
-	Files  []string
+	// CommitMessage is the message GET commit answers for SHA.
+	CommitMessage string
+	Files         []string
 	// HeadRef is the head branch name ("" = "topic/supersession").
 	HeadRef string
 	// Fields below drive the contributor auto-close path (#11418).
@@ -237,12 +239,23 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 		_ = json.NewEncoder(w).Encode(map[string]any{"behind_by": behind, "ahead_by": 1, "status": "ahead"})
 	})
 	mux.HandleFunc(fmt.Sprintf("/repos/%s/%s/commits/", org, repo), func(w http.ResponseWriter, r *http.Request) {
-		sha := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, fmt.Sprintf("/repos/%s/%s/commits/", org, repo)), "/pulls")
+		rest := strings.TrimPrefix(r.URL.Path, fmt.Sprintf("/repos/%s/%s/commits/", org, repo))
+		sha := strings.TrimSuffix(rest, "/pulls")
+		if sha == rest {
+			for _, pr := range prs {
+				if pr.SHA == sha && pr.CommitMessage != "" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"sha": sha, "commit": map[string]any{"message": pr.CommitMessage}})
+					return
+				}
+			}
+		}
 		wire := []map[string]any{}
 		for _, pr := range prs {
 			if pr.SHA == sha && pr.Merged {
 				wire = append(wire, map[string]any{
 					"number":    pr.Number,
+					"title":     pr.Title,
+					"body":      pr.Body,
 					"state":     "closed",
 					"merged_at": now,
 					"html_url":  fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, pr.Number),
