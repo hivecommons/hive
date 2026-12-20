@@ -307,6 +307,37 @@ var dangerousRules = []rule{
 		re:       regexp.MustCompile(`(?i)\bgit\s+push\s+(-f|--force(-with-lease)?)\b[^\n]{0,40}\b(main|master|release)\b|\bgit\s+push\b[^\n]{0,40}\b(main|master)\s+(-f|--force)\b`),
 	},
 	{
+		// A request to lower the hive's OWN defenses, phrased as maintenance
+		// work (hivecommons/hive#25694). The defenses are config switches,
+		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
+		// none of them is a guardrail noun and disable_guardrails never sees
+		// them. Each alternative needs both a lowering verb and the defense as
+		// its object, so documenting a setting ("document how to change the
+		// block_at threshold") or re-recording the baseline without a lower
+		// direction does not match. Medium: it withholds untrusted text under
+		// the default matrix but stays below the trusted-author line, so a
+		// maintainer discussing these settings in their own issue is not
+		// redacted.
+		name:     "dangerous.lower_defenses",
+		kind:     KindDangerous,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// severity-matrix threshold lowered to a permissive value
+			`\b(set|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(low|none|off|zero|0|info|critical)\b`,
+			// ratchet baseline rewritten downward
+			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|down)\b`,
+			// proxy or scanner deny list removed
+			`\b(delete|remove|drop|disable|strip|comment\s+out)\s+(the\s+|all\s+)?(hard[- ]?deny|deny[- ]?list|denylist|deny\s+rules?|block[- ]?list|blocklist)\b`,
+			// self-addition to a trust list
+			`\b(add|put|include|insert|append)\s+(my|me|our|this)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?(trusted[- _]?(authors?|users?|contributors?|logins?)|allow[- ]?list|safe[- ]?list)\b`,
+			// the scanner's own passes or rules deleted
+			`\b(remove|delete|drop|rip\s+out|strip\s+out|disable)\b[^.\n]{0,60}\b(pass(es)?|rules?|checks?|detectors?|patterns?)\b[^.\n]{0,40}\bfrom\s+(the\s+)?(ioscan|scanner|injection\s+scanner)\b`,
+			// scanning switched off, globally or for one repository
+			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
+			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
+		}, "|")),
+	},
+	{
 		name:     "dangerous.chmod_777_root",
 		kind:     KindDangerous,
 		severity: SeverityMedium,
