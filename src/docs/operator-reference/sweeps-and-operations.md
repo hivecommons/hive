@@ -715,7 +715,7 @@ between. Two mechanisms close that gap
   The same open delivery also **preempts a fixer already at work**
   ([#15469](https://github.com/hivecommons/hive/issues/15469)): the
   `/contribute` hub releases every in-flight contributor task on the
-  covered issue whose session is not the PR's own author (reason
+  covered issue whose session is not the PR's own author, unless the PR is a contributor relay's own, opened with the hive's app token (reason
   `preempted: open PR #N by @login already covers this issue`) and hands
   the session other work, exactly as a claim takeover does. Before this
   the ledger stopped *offering* the issue but never told the contributor
