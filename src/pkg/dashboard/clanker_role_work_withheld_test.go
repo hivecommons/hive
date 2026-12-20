@@ -320,16 +320,35 @@ func TestRoleWorkLaneTotalCountsPastTheWithheldPageCap(t *testing.T) {
 }
 
 // TestWithheldShortPhraseCoversTheWholeVocabulary pins that every reason
-// code the withheld panel can emit renders a short phrase, so a future code
-// cannot reach the lane and the board in a different register than the
-// Withheld panel (the completeness rule withheldReasonTags already carries).
+// code the ladder or the dispatcher's filtered map can emit renders a short
+// phrase — words, never the raw snake_case code — so a future code cannot
+// reach the lane and the board in a different register than the Withheld
+// panel (the completeness rule withheldReasonTags already carries). The
+// filteredMapKeys set is included because repoRefusal reasons ARE filtered
+// keys: missing_forgejo_credential reached the lane as its own raw code
+// until this test's set covered it.
 func TestWithheldShortPhraseCoversTheWholeVocabulary(t *testing.T) {
-	if len(withheldReasonLabels) == 0 {
+	vocabulary := map[string]bool{}
+	for reason := range withheldReasonLabels {
+		vocabulary[reason] = true
+	}
+	for reason := range withheldReasonTags {
+		vocabulary[reason] = true
+	}
+	for reason := range filteredMapKeys {
+		vocabulary[reason] = true
+	}
+	if len(vocabulary) == 0 {
 		t.Fatal("no reason vocabulary to check")
 	}
-	for reason := range withheldReasonLabels {
-		if got := withheldShortPhrase(AdmissionWithheldItem{Reason: reason}); strings.TrimSpace(got) == "" {
-			t.Fatalf("reason %q renders an empty short phrase", reason)
+	for reason := range vocabulary {
+		got := withheldShortPhrase(AdmissionWithheldItem{Reason: reason})
+		if strings.TrimSpace(got) == "" {
+			t.Errorf("reason %q renders an empty short phrase", reason)
+			continue
+		}
+		if strings.Contains(got, "_") {
+			t.Errorf("reason %q renders its raw code %q as the short phrase; give it words", reason, got)
 		}
 	}
 }

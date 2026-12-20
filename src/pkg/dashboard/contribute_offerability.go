@@ -360,13 +360,41 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "CI pressure"
 	case withheldReasonDisabledRepo:
 		return "repository disabled"
-	case withheldReasonAssignedToOther:
+	case withheldReasonAssignedToOther, filterAssignedToOthers:
 		if len(w.Assignees) > 0 {
 			return "assigned to @" + strings.TrimPrefix(w.Assignees[0], "@")
 		}
 		return "assigned to someone else"
-	case withheldReasonContributorFilter:
+	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
+	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
+		return "nothing to do"
+	// The repository-level refusal codes repoRefusal and selectTask count
+	// under the same keys (the filteredMap vocabulary): a wire key that
+	// reaches a lane or board row must render words in the same register as
+	// the codes above, never its raw snake_case (the register mismatch this
+	// ladder exists to remove). missing_forgejo_credential is the one
+	// repoRefusal emits that no other vocabulary carries.
+	case filterMissingForgejoCredential:
+		return "no forgejo credential"
+	case filterForgejoCapabilityRequired:
+		return "forgejo capability required"
+	case filterForgejoTierIneligible:
+		return "forgejo tier ineligible"
+	case filterForgejoExternalUnsupported:
+		return "forgejo execution unsupported"
+	case filterReclaimCooldown:
+		return "reclaim cooldown"
+	case filterAdmission:
+		return "claimed by another holder"
+	case filterExcluded:
+		return "excluded"
+	case filterRoleMismatch:
+		return "role mismatch"
+	case filterRepoOutOfScope:
+		return "outside the connection's repo scope"
+	case filterRepoPushHold:
+		return "repository push hold"
 	}
 	if tag, ok := withheldReasonTags[w.Reason]; ok {
 		return strings.ToLower(tag)

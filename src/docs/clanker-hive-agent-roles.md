@@ -115,17 +115,25 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`, `re
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
-`items` is what the dispatcher would actually hand out, not the raw lane:
-the same withholding predicates the websocket selector applies — a claim on
+`items` is what the dispatcher would hand a connection with no narrower
+gates of its own, not the raw lane: the same withholding predicates the
+websocket selector applies — a claim on
 the issue held by another worker (the issue-claim ledger or a live relay
 task; distinct from a LANE claim, see below), an issue covered by an open
-pull request, a tracker or owner-only issue, a cooldown, a repository the
+pull request, a tracker or owner-only issue, a cooldown, an issue the
+operator parked with a queue hold (`operator_hold`), a repository the
 contributor rules refuse — move an item out of `items` and into `withheld`,
 each row carrying `repo`, `number`, `reason` (the ladder's code, e.g.
 `open_pr_claim`, `tracker`, `in_flight`), `filtered` (the
 `task_unavailable.filtered` key a relay already prints for the same
 refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
-"tracker", "claimed by @Karibhou") and `detail`. A claim taken through the
+"tracker", "claimed by @Karibhou") and `detail`. The dispatcher still keeps
+a few connection-level gates the lane does not count — the connection's
+repo scope and push holds, and the hold an active stacking plan
+(`governor.stacked_prs`) puts on a candidate — so on a stacking-configured
+hive a stack-held item can still appear in `items`; the lane counts what
+every connection is refused, not what one connection is spared. A claim
+taken through the
 lane's OWN claim endpoint is the other kind of "live claim": that item stays
 in `items`, marked `claimed_by`/`claim_expires_at`, because the lane
 registry is what a worker renews or releases.
