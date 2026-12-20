@@ -1,0 +1,1 @@
+- When a hive agent closes an issue with a reason, the reason is now posted on the issue before it closes. Before, it was posted only on a person's bug report, so other issues closed with no explanation while the agent was told the close had worked ([#25711](https://github.com/hivecommons/hive/issues/25711)).
