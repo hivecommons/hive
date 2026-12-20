@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.343.1)
+
+### Fixed
+
+- A commit message that only quotes a closing keyword in backticks no longer closes an unrelated issue when the hive squash-merges the PR ([#25586](https://github.com/hivecommons/hive/issues/25586)).
+
 ## 2026-12-20 (v6.343.0)
 
 ### Added
