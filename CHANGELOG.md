@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.2)
+
+### Fixed
+
+- A contributor agent whose PR is opened under the hive's bot account keeps its task when it rewrites the PR description, so filling in test results no longer ends the task early (#25677).
+
 ## 2026-12-20 (v6.349.1)
 
 ### Changed
