@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -184,8 +185,16 @@ func (c *Client) webhookPRClaimDelivery(event, configured string, p webhookEvent
 	if identity.AppLogin == "" {
 		identity.AppLogin = c.appBotLogin
 	}
-	d.relayOwn = identity.AppLogin != "" && strings.EqualFold(pr.GetUser().GetLogin(), identity.AppLogin) &&
-		relayFooterPattern.MatchString(wp.Body)
+	if identity.AppLogin != "" && strings.EqualFold(pr.GetUser().GetLogin(), identity.AppLogin) {
+		key := configured + "#" + strconv.Itoa(wp.Number)
+		if relayFooterPattern.MatchString(wp.Body) {
+			c.relayOwnPRs.Store(key, struct{}{})
+		}
+		_, d.relayOwn = c.relayOwnPRs.Load(key)
+		if d.State != PRStateOpen {
+			c.relayOwnPRs.Delete(key)
+		}
+	}
 	d.Claims = claimsFromPR(pr, configured, identity, now)
 	for i := range d.Claims {
 		d.Claims[i].PRState = d.State

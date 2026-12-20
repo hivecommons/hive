@@ -584,6 +584,43 @@ case_stale_pin_applied() {
     || { echo "the pin bump is not staged"; return 1; }
 }
 
+# The port push authenticates with a Basic extraheader, not Bearer:
+# GitHub's git smart-HTTP endpoint answers Bearer with 401 and the
+# credential-less runner dies with "could not read Username"
+# (50640050078 / 50640449794). The GIT_BIN seam records the push's
+# -c arguments; the harness's file remote ignores the github.com-scoped
+# header, so the cycle still completes.
+case_stale_pin_push_auth() {
+  local d="$WORK/push-auth"
+  stale_pin_fixture "$d" || return 1
+  cd "$d"
+  cat > "$d/bin/git-rec" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do
+  case "$a" in
+    http.https://github.com/.extraheader=*) printf '%s\n' "$a" ;;
+  esac
+done >> "${GIT_PUSH_HEADER_LOG:?}"
+exec git "$@"
+EOF
+  chmod +x "$d/bin/git-rec"
+  local want rc
+  want="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:sekrit-token' | base64 | tr -d '\n')"
+  rc=0
+  CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" CRUX_TOKEN=sekrit-token \
+    GO_BIN="$d/bin/go" GH_BIN="$d/bin/gh" GIT_BIN="$d/bin/git-rec" \
+    GIT_PUSH_HEADER_LOG="$d/push-headers.log" \
+    bash "$DIAG" "$d-build.log" --apply \
+    > "$WORK/push-auth-report.md" 2> "$WORK/push-auth.err" || rc=$?
+  [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/push-auth.err"; return 1; }
+  grep -qxF "$want" "$d/push-headers.log" \
+    || { echo "the port push did not carry the Basic auth header:"; cat "$d/push-headers.log"; return 1; }
+  if grep -q 'Bearer' "$d/push-headers.log"; then
+    echo "the port push still carries a Bearer header"
+    return 1
+  fi
+}
+
 # A failure in any one step stops with a named reason and the report, and
 # never proceeds to commit a half-resolved tree.
 case_stale_pin_apply_failure() {
@@ -667,6 +704,7 @@ expect stale-pin-diagnosed case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused case_stale_pin_other_failure_refused
 expect stale-pin-unmapped-fallback case_stale_pin_unmapped_fallback
 expect stale-pin-applied case_stale_pin_applied
+expect stale-pin-push-auth case_stale_pin_push_auth
 expect stale-pin-apply-failure case_stale_pin_apply_failure
 expect stale-pin-already-ported case_stale_pin_already_ported
 

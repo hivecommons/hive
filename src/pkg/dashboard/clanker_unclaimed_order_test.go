@@ -41,8 +41,10 @@ func readLane(t *testing.T, s *Server, user string) clankerRoleWorkResponse {
 // failed review is not lifted above an older PR that failed CI).
 func TestUnclaimedSetHasThreeClassesInOperatorOrder(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "bug reported by a customer", "end_user": true, "age_minutes": float64(5)},
-		map[string]any{"number": float64(2), "title": "bug from long ago", "age_minutes": float64(500)},
+		map[string]any{"number": float64(1), "title": "bug reported by a customer", "end_user": true, "age_minutes": float64(5),
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "bug from long ago", "age_minutes": float64(500),
+			"labels": []any{"stage/010-actionable"}},
 	)
 	now := time.Now()
 	enqueueFixForTest(t, s, fixqueue.Item{Repo: "myorg/repo1", Number: 20, Title: "red CI", OpenedAt: now.Add(-90 * time.Minute)})
@@ -71,7 +73,8 @@ func TestUnclaimedSetHasThreeClassesInOperatorOrder(t *testing.T) {
 func TestUnclaimedOrderIsEndUserThenAgeAcrossClasses(t *testing.T) {
 	t.Run("end-user issue beats an older red PR", func(t *testing.T) {
 		s := roleWorkTestServer(t,
-			map[string]any{"number": float64(1), "title": "bug from a customer", "end_user": true, "age_minutes": float64(2)},
+			map[string]any{"number": float64(1), "title": "bug from a customer", "end_user": true, "age_minutes": float64(2),
+				"labels": []any{"stage/010-actionable"}},
 		)
 		enqueueFixForTest(t, s, fixqueue.Item{Repo: "myorg/repo1", Number: 20, Title: "red CI", OpenedAt: time.Now().Add(-300 * time.Minute)})
 		resp := readLane(t, s, "alice")
@@ -81,7 +84,8 @@ func TestUnclaimedOrderIsEndUserThenAgeAcrossClasses(t *testing.T) {
 	})
 	t.Run("older red PR beats a younger ordinary issue", func(t *testing.T) {
 		s := roleWorkTestServer(t,
-			map[string]any{"number": float64(1), "title": "bug opened 30m ago", "age_minutes": float64(30)},
+			map[string]any{"number": float64(1), "title": "bug opened 30m ago", "age_minutes": float64(30),
+				"labels": []any{"stage/010-actionable"}},
 		)
 		enqueueFixForTest(t, s, fixqueue.Item{Repo: "myorg/repo1", Number: 20, Title: "red CI", OpenedAt: time.Now().Add(-120 * time.Minute)})
 		resp := readLane(t, s, "alice")
@@ -109,7 +113,8 @@ func TestUnclaimedOrderPRFailedReviewFollowsAge(t *testing.T) {
 // is not offered back while CI/review own it.
 func TestLaneReleaseAfterPushSettlesAndRecordsReason(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "age_minutes": float64(10)},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "age_minutes": float64(10),
+			"labels": []any{"stage/010-actionable"}},
 	)
 	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
 		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1}); rec.Code != http.StatusOK {
@@ -148,7 +153,8 @@ func TestLaneReleaseAfterPushSettlesAndRecordsReason(t *testing.T) {
 // recorded, and the item is back on the board.
 func TestLaneReleaseWithNoHeadIsRecordedAndReoffered(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "age_minutes": float64(10)},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "age_minutes": float64(10),
+			"labels": []any{"stage/010-actionable"}},
 	)
 	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
 		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1}); rec.Code != http.StatusOK {
@@ -176,8 +182,8 @@ func TestLaneReleaseWithNoHeadIsRecordedAndReoffered(t *testing.T) {
 // advertised nothing may hold one.
 func TestLaneFanoutCapacityOffersSeveralItems(t *testing.T) {
 	issues := []map[string]any{
-		{"number": float64(1), "title": "bug one", "age_minutes": float64(20)},
-		{"number": float64(2), "title": "bug two", "age_minutes": float64(10)},
+		{"number": float64(1), "title": "bug one", "age_minutes": float64(20), "labels": []any{"stage/010-actionable"}},
+		{"number": float64(2), "title": "bug two", "age_minutes": float64(10), "labels": []any{"stage/010-actionable"}},
 	}
 	claim := func(s *Server, number int) *httptest.ResponseRecorder {
 		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
@@ -242,11 +248,11 @@ func TestUnclaimedOrderIssuesArePriorityThenAge(t *testing.T) {
 	s := roleWorkTestServer(t,
 		map[string]any{
 			"number": float64(1), "title": "bug, urgent", "author_is_human": true,
-			"labels": []any{"priority/critical-urgent"}, "age_minutes": float64(5),
+			"labels": []any{"priority/critical-urgent", "stage/010-actionable"}, "age_minutes": float64(5),
 		},
 		map[string]any{
 			"number": float64(2), "title": "bug, old and ordinary", "author_is_human": true,
-			"age_minutes": float64(500),
+			"age_minutes": float64(500), "labels": []any{"stage/010-actionable"},
 		},
 	)
 	resp := readLane(t, s, "alice")
