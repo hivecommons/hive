@@ -1,0 +1,1 @@
+- A hive agent that gives an issue back with `/unclaim` now releases its claim at once: before, the comment was posted but the issue stayed locked for every lane and contributor until the 2-hour claim expired (#25645).
