@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.0)
+
+### Added
+
+- My Hives and the hub dashboard now link to a self-hosted hive's tunnelled dashboard (`hub.tunnel_dashboard`) and sign its owner in on the hive, so a hive on a private network no longer needs a public address or a second sign-in; a tunnel that is down shows as unreachable (#25648).
+
 ## 2026-12-20 (v6.348.10)
 
 ### Fixed
