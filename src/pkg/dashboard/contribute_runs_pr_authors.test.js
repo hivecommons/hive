@@ -54,7 +54,7 @@ const context = {
 };
 vm.runInNewContext(
   extractEsc() +
-    ['ccAuthorLink', 'ccPRAuthorNote', 'ccRenderRuns'].map(extractFn).join(''),
+    ['ccAuthorLink', 'ccPRAuthorNote', 'ccModelsUsedNote', 'ccRenderRuns'].map(extractFn).join(''),
   context,
 );
 

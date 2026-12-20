@@ -8897,6 +8897,100 @@ test('#25107: a headless claude run reads the project of its task workspace', ()
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// #25038: models_used — every model the task's own session used, main
+// thread and subagents, each with its turn count, output tokens and subagent
+// turn count. The reported model stays the main thread's.
+function claudeModelsFixture() {
+  const fx = makeClaudeFixture([
+    claudeUsageTurnAt('claude-main-model', { input_tokens: 100, output_tokens: 11 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurnAt('claude-main-model', { input_tokens: 100, output_tokens: 22 }, '2026-12-08T10:06:00Z'),
+  ]);
+  const session = path.basename(fx.file, '.jsonl');
+  writeClaudeSession(fx.projectsDir, path.join(claudeProjectName(process.cwd()), session, 'subagents'), 'agent-1.jsonl', [
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 5 }, '2026-12-08T10:07:00Z'),
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 6 }, '2026-12-08T10:08:00Z'),
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 7 }, '2026-12-08T10:09:00Z'),
+  ], new Date(Date.now() + 90000));
+  return { fx, session };
+}
+
+test('#25038: models_used lists the main model and the subagent model with their counts', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.modelsUsedFields(), { models_used: [
+      { model: 'claude-subagent-model', turns: 3, tokens: 18, subagent_turns: 3 },
+      { model: 'claude-main-model', turns: 2, tokens: 33 },
+    ] });
+    // The reported model stays the main thread's, not the subagent's.
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-main-model');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: subagent turns written after the main thread\'s last turn do not change the model', () => {
+  const { fx } = claudeModelsFixture();
+  // A later subagent turn on another model still must not move the model.
+  const session = path.basename(fx.file, '.jsonl');
+  writeClaudeSession(fx.projectsDir, path.join(claudeProjectName(process.cwd()), session, 'subagents'), 'agent-2.jsonl', [
+    claudeUsageTurnAt('claude-later-subagent', { input_tokens: 10, output_tokens: 1 }, '2026-12-08T10:30:00Z'),
+  ], new Date(Date.now() + 120000));
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-main-model');
+    const rows = relay.modelsUsedFields().models_used;
+    assert.ok(rows.some(r => r.model === 'claude-later-subagent' && r.subagent_turns === 1),
+      'the later subagent model is in models_used');
+    assert.ok(!rows.some(r => r.model === 'claude-main-model' && r.subagent_turns),
+      'the main model carries no subagent turns');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: models_used counts only the task\'s own session, not an older one in the project', () => {
+  const { fx } = claudeModelsFixture();
+  writeClaudeSession(fx.projectsDir, claudeProjectName(process.cwd()), 'older.jsonl', [
+    claudeUsageTurnAt('claude-older-model', { input_tokens: 900, output_tokens: 90 }, '2026-12-08T10:05:30Z'),
+  ], new Date(Date.now() + 30000));
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    const rows = relay.modelsUsedFields().models_used;
+    assert.ok(!rows.some(r => r.model === 'claude-older-model'),
+      'an older session in the same project is not counted');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: models_used is omitted with no task start, or on a backend without transcript models', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  const omp = loadRelay({ backend: 'omp', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(relay.modelsUsedFields(), {}, 'no task start, no breakdown');
+    omp.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(omp.modelsUsedFields(), {}, 'omp has no transcript model reader');
+  } finally {
+    teardown(relay); teardown(omp);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#25038: a task_progress tick carries models_used beside model_source', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', cliStates: ['working'], env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTask({ task_id: 'mu-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    relay.__stallTick();
+    const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
+    assert.ok(prog, 'the tick must send a task_progress');
+    assert.deepStrictEqual(prog.models_used, [
+      { model: 'claude-subagent-model', turns: 3, tokens: 18, subagent_turns: 3 },
+      { model: 'claude-main-model', turns: 2, tokens: 33 },
+    ]);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
 test('#4117: synthetic placeholder turns are skipped in favor of the last real model', () => {
   const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101'), assistantTurn('<synthetic>')]);
   const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
