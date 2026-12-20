@@ -485,15 +485,18 @@ func TestUnregisteredClankerRoleQuietWhenIdle(t *testing.T) {
 		t.Fatalf("an idle granted role with an empty lane warned: %+v", unreg)
 	}
 
-	// One actionable issue in the scanner lane (the role's own name is the
-	// fallback keyword) is runnable work: the warning must name it.
-	setStatusIssues(s, map[string]any{"number": float64(1), "title": "scanner keeps crashing", "author": "bob"})
+	// Two actionable issues in the scanner lane (the role's own name is the
+	// fallback keyword) are runnable work: the warning must come back and
+	// count them, not page the lane at one.
+	setStatusIssues(s,
+		map[string]any{"number": float64(1), "title": "scanner keeps crashing", "author": "bob"},
+		map[string]any{"number": float64(2), "title": "fix the scanner queue", "author": "bob"})
 	unreg := s.unregisteredClankerRoles(now)
 	if len(unreg) != 1 || unreg[0].Role != "scanner" {
 		t.Fatalf("unregistered roles = %+v, want scanner once its lane has work", unreg)
 	}
-	if !strings.Contains(unreg[0].Reason, "waiting in its lane") {
-		t.Fatalf("reason %q must name the lane demand", unreg[0].Reason)
+	if !strings.Contains(unreg[0].Reason, "2 item(s) are waiting in its lane") {
+		t.Fatalf("reason %q must count the lane's demand", unreg[0].Reason)
 	}
 }
 
@@ -655,5 +658,43 @@ func TestContributeClankerGrantAuthorizeAndBlock(t *testing.T) {
 	// bob's untouched grant survives the block.
 	if !s.deps.Config.Hub.HasClankerAgentGrant("bob", "reviewer") {
 		t.Fatal("block removed another login's grant")
+	}
+}
+
+// Authorize accepts a role an agent carries under its Role field with a
+// different key — the same AgentForRole resolution relay admission and the
+// config validation apply — so the owner's action never 400s on a role a
+// runner was actually refused for, and hive-doctor (which needs no agents
+// entry) authorizes too.
+func TestContributeClankerGrantAuthorizesRoleResolvedByAgentRole(t *testing.T) {
+	s := presenceTestServer(t, []string{"reviewer"}, nil)
+	s.deps.Config.Agents["relief"] = config.AgentConfig{Role: "fixer", Enabled: true}
+
+	ownerGrant := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/contribute/clanker-grant", strings.NewReader(body))
+		req.Header.Set("X-Hive-Role", "owner")
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+		rec := httptest.NewRecorder()
+		s.handleContributeClankerGrant(rec, req)
+		return rec
+	}
+
+	if rec := ownerGrant(`{"login":"alice","role":"fixer","action":"authorize"}`); rec.Code != http.StatusOK {
+		t.Fatalf("authorize resolved role status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !s.deps.Config.Hub.HasClankerAgentGrant("alice", "fixer") {
+		t.Fatal("the resolved role's grant was not written")
+	}
+	if !s.deps.Config.Hub.ClankerAgentRoleSet()["fixer"] {
+		t.Fatal("the resolved role was not added to hub.clanker_agent_roles")
+	}
+	if allowed, reason, _ := s.localClankerGate("alice", "fixer"); !allowed {
+		t.Fatalf("the gate still refuses the resolved role: %s", reason)
+	}
+
+	// An unresolvable role is still refused: the resolution widens the
+	// endpoint to what the hub itself resolves, no further.
+	if rec := ownerGrant(`{"login":"alice","role":"not-a-role","action":"authorize"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown role status = %d, want 400", rec.Code)
 	}
 }

@@ -1045,7 +1045,7 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 	if !requireOwnerRole(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, externalWorkerPresenceMaxBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var req struct {
 		Login  string `json:"login"`
 		Role   string `json:"role"`
@@ -1058,13 +1058,6 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 	login := strings.TrimSpace(req.Login)
 	role := normalizeAgentRole(req.Role)
 	action := normalizeAgentRole(req.Action)
-	// Only a configured agent name is ever stored, echoed or audited; the
-	// same plain-name contract the role-trust and presence routes apply.
-	safeRole := s.sanitizeClankerRole(role)
-	if login == "" || role == "" || role == config.ClankerRoleSupervisor || safeRole != role {
-		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
-		return
-	}
 	if action != "authorize" && action != "block" {
 		jsonError(w, "action must be authorize or block", http.StatusBadRequest)
 		return
@@ -1072,6 +1065,19 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 	cfg := s.laneConfig()
 	if cfg == nil {
 		jsonError(w, "hive configuration unavailable", http.StatusInternalServerError)
+		return
+	}
+	// Only a role the hub can resolve is ever stored, echoed or audited:
+	// AgentRoleConfigured (the same AgentForRole resolution the relay
+	// admission and the config validation apply, so a role an agent carries
+	// under its Role field authorizes as well as its literal key) or the
+	// hive-doctor role, which needs no agents entry. The bounded role-name
+	// shape and the supervisor refusal still apply to all of them.
+	resolvable := clankerRoleNameRE.MatchString(role) &&
+		role != config.ClankerRoleSupervisor &&
+		(cfg.AgentRoleConfigured(role) || role == clankerDoctorRole)
+	if login == "" || role == "" || !resolvable {
+		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
 		return
 	}
 	prevRoles := cfg.Hub.ClankerAgentRoles

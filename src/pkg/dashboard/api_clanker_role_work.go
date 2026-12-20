@@ -1250,9 +1250,12 @@ func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
 // issue lane, so counting it would make every granted role "busy" whenever any
 // PR is red — the exact false "no runner registered" warning this feeds was
 // reported on roles whose own lanes are empty and whose runners the
-// autoscaler deliberately keeps at zero. All three reads are in-memory
-// snapshots (the same ones GET /api/contribute/role-work serves), so calling
-// this from a status render adds no forge traffic.
+// autoscaler deliberately keeps at zero. None of the three reads touches the
+// forge — they are the same snapshots GET /api/contribute/role-work serves —
+// but the review lane's is the dearest (reviewQueueSnapshot re-reads the
+// verdict/dispatch artifacts and re-ranks the queue), which is why this is
+// only consulted for a granted role with no live authorized runner, never per
+// roster row.
 func (s *Server) clankerRoleLaneDemand(role string) int {
 	if s == nil {
 		return 0
@@ -1268,7 +1271,10 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 		_, total, _ := s.clankerCIQueueItems(role, 1)
 		return total
 	case clankerLaneIssues:
-		return len(s.clankerIssueLaneItems(role, 1))
+		// The whole lane, not a page of one: the count rides the warning's
+		// reason ("N item(s) are waiting in its lane"), so a capped page
+		// would always say 1.
+		return len(s.clankerIssueLaneItems(role, 0))
 	}
 	return 0
 }

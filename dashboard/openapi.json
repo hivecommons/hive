@@ -27316,7 +27316,7 @@
         },
         "responses": {
           "200": {
-            "description": "Grant written or removed: {status: updated}."
+            "description": "Grant written or removed: {ok: true, status: updated}."
           },
           "400": {
             "description": "Unknown role, unknown action, or invalid JSON."
