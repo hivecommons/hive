@@ -4075,6 +4075,18 @@ func (c *Client) fetchFailureExcerpts(ctx context.Context, owner, repo string, r
 			}
 			msgs = append(msgs, msg)
 		}
+		if len(msgs) == 0 {
+			// No annotations: an app check such as DCO says why only in its
+			// summary (hivecommons/hive#25690).
+			if run, _, err := c.client.Checks.GetCheckRun(ctx, owner, repo, id); err == nil {
+				for _, line := range checkSummaryLines(run.GetOutput().GetSummary()) {
+					if !seen[line] {
+						seen[line] = true
+						msgs = append(msgs, line)
+					}
+				}
+			}
+		}
 		// A bare "exit code N" annotation only earns a slot when the run
 		// has no more informative message to report.
 		if len(msgs) > 1 {
