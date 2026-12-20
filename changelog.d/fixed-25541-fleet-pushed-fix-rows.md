@@ -1,1 +1,0 @@
-- The Fleet work card no longer shows a hive agent as "fixing PR" after that fix was pushed, so one busy agent no longer appears to be working on several PRs at once ([#25541](https://github.com/hivecommons/hive/issues/25541)).

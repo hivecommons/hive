@@ -1,0 +1,1 @@
+- The Knowledge layer, fact, entry and vault-facts routes now hide the fact behind a private Inbox item from users outside its access list, matching the list, export and search routes ([#25097](https://github.com/hivecommons/hive/issues/25097)).
