@@ -41,7 +41,9 @@ const (
 const relayModelForwarderKeyEnv = "HIVE_LOCAL_MODEL_KEY"
 
 // relayModelForwarderNoKeyError is the fail-closed refusal of a forwarder for
-// a relay without a model server key.
+// a relay without a model server key. Keep it in step with the matching
+// ERROR block of the Justfile's relay launch recipe: the two launchers must
+// refuse with the same advice.
 const relayModelForwarderNoKeyError = "the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder, " +
 	"which would expose it on the container network's gateway (reachable from other containers and LAN peers); " +
 	"the forwarder requires the model server key on every connection, so name it with: " +

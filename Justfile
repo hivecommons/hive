@@ -2934,6 +2934,8 @@ contribute-hive backend="" mode="docker": check-version
             # from other containers and LAN peers. No key, no forwarder: fail
             # closed instead of exposing a loopback-only server (#25634). The
             # key reaches the forwarder through its environment, never argv.
+            # Keep this message in step with relayModelForwarderNoKeyError in
+            # src/pkg/hivectl/relay_model_forwarder.go (hivectl's launcher).
             if [[ -z "${HIVE_LOCAL_MODEL_KEY_ENV:-}" || -z "${!HIVE_LOCAL_MODEL_KEY_ENV:-}" ]]; then
               echo "ERROR: the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder," >&2
               echo "  which would expose it on the container network's gateway (reachable from other containers and LAN peers)." >&2
