@@ -203,7 +203,7 @@ func publishHeartbeatIdentity(p *HeartbeatPayload) {
 }
 
 // PublishHeartbeatIdentity registers this spoke's collect-independent identity
-// (hive id, org, primary repo, repos, reporter, started-at, git hash) so the
+// (hive id, org, primary repo, repos, reporter, started-at, git hash, forge) so the
 // heartbeat loop can send a liveness beat before — or without ever — completing
 // a stats collect.
 //
@@ -214,20 +214,31 @@ func publishHeartbeatIdentity(p *HeartbeatPayload) {
 // the public-directory row (no repo link) for the whole window until the first
 // successful collect.
 //
+// The forge (config.HeartbeatForge) is part of the identity too. The hub
+// decides from ForgeKind and NoGitHubRepos whether to deliver its cluster's
+// standing GitHub App identity, and an identity beat without them read as an
+// older GitHub spoke: the first beat after a restart pushed the App private key
+// to a forge-only spoke (#25413), and the later full beats, which push nothing,
+// never took it back.
+//
 // Call this as soon as config is loaded, BEFORE StartHeartbeat. It is the piece
 // that makes liveness independent of GitHub: without it, a spoke that restarts
 // while GitHub is slow has nothing it can legitimately address to the hub.
-func PublishHeartbeatIdentity(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string) {
+func PublishHeartbeatIdentity(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string, forge config.HeartbeatForge) {
 	publishHeartbeatIdentity(&HeartbeatPayload{
 		HiveID:      hiveID,
 		Org:         org,
 		PrimaryRepo: primaryRepo,
 		// Defensive copy: the caller's slice is live config that a hub-delivered
 		// project claim can mutate later; the stored identity must be a snapshot.
-		Repos:     append([]string(nil), repos...),
-		Reporter:  reporter,
-		StartedAt: startedAt,
-		GitHash:   gitHash,
+		Repos:         append([]string(nil), repos...),
+		Reporter:      reporter,
+		StartedAt:     startedAt,
+		GitHash:       gitHash,
+		ForgeKind:     forge.Kind,
+		ForgeBaseURL:  forge.BaseURL,
+		ForgeLogin:    forge.Login,
+		NoGitHubRepos: forge.NoGitHubRepos,
 	})
 }
 
@@ -918,6 +929,12 @@ type HeartbeatPayload struct {
 	// else project.ai_author), shown on the hub where a GitHub hive shows
 	// AIAuthorEffective. Display-only; empty when not configured.
 	ForgeLogin string `json:"forge_login,omitempty"`
+	// NoGitHubRepos is true when every repo of the hive is on a forge other
+	// than GitHub (config.AllReposOffGitHub). The hub then never delivers its
+	// cluster's standing GitHub App identity to this spoke: ForgeKind names
+	// only the primary repo, so a mixed hive still gets it (#25413). Omitted
+	// (false) on GitHub and mixed hives and on older spokes.
+	NoGitHubRepos bool `json:"no_github_repos,omitempty"`
 	// ForgeUnreachable is true when the spoke's last forge probe (the
 	// github_auth token check in Health) timed out or failed at the transport
 	// layer: GitHubHost cannot be reached from the pod. The probe runs under

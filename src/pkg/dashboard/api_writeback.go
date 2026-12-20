@@ -84,6 +84,7 @@ func (s *Server) statusForDashboard(status *StatusPayload, now time.Time) status
 	// hive (BroadcastAgentStatus's 5s full-broadcast skip), which is exactly
 	// how live Clanker rows disappeared from the sidebar.
 	served.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	served.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 	served.Doctors = s.contributeHub.ClankerDoctors(now)
 	return statusWithWriteback{
 		StatusPayload: served,

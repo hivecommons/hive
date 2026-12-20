@@ -38,7 +38,9 @@ var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHuman
 //   - a live claims-ledger claim of another holder (#8380), a person's
 //     claim among them, or a live kick listing;
 //   - a person's claim on the forge the enumerator carries: the
-//     hive/claimed-by-human label;
+//     hive/claimed-by-human label — but only on a hub with no claims ledger,
+//     where the label is the only claim signal there is. With a ledger
+//     installed the ledger decides (hivecommons/hive#24141);
 //   - the correlated children of any root held above (#22416).
 //
 // The first hold found for a key names it. Both admissionQueueSnapshot and
@@ -87,9 +89,17 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 			if _, held := holds[key]; held || !hasClaimedByHumanLabel(issue) {
 				return
 			}
+			// With a claims ledger installed it — not the label — is the
+			// authority for "is it held": a live claim on this issue was
+			// already added above (ledger.Holds), so a label with no live
+			// ledger claim behind it is debris from a claim that ended and
+			// must not withhold the item (hivecommons/hive#24141, #24407).
 			// The hive labels a contributor's own claim the same way; the
-			// requester is never held off by its own claim.
-			if c, ok := ledger.LookupKey(key); ok && exceptIdentity != "" && c.HolderID == exceptIdentity {
+			// requester is never held off by its own claim, and with a ledger
+			// that claim is filtered out of ledger.Holds above.
+			// Without a ledger there is nothing to compare the label with, so
+			// it still holds exactly as before.
+			if ledger != nil {
 				return
 			}
 			add(key, issueHoldHumanLabel)

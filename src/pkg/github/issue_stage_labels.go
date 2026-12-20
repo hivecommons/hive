@@ -258,6 +258,12 @@ type IssueStageInput struct {
 	// UpdatedAt and infers an assignee claim from Assignees.
 	UpdatedAt time.Time
 	Assignees []string
+	// Author and AuthorIsHuman are the enumeration's Issue fields of the
+	// same name (empty for a held item and for a work-detail row). The no-PR
+	// park hands them to the write-back gate, which needs the author to tell
+	// the hive's own issue from someone else's.
+	Author        string
+	AuthorIsHuman bool
 }
 
 // issueUntriaged reports whether an actionable issue derives
@@ -573,7 +579,7 @@ func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
 
 // issueStageInputFrom is the stage input for one actionable issue.
 func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman}
 }
 
 // IssueStageInputs flattens an enumeration result into one row per open
@@ -730,6 +736,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 		res.ClaimedByLapsed += removeLapsedClaimedByLabels(ctx, client, in, policy.AgentNames, now, logger)
 		if client.reconcileExpiredContributorClaim(ctx, in, now, logger) {
+			res.ClaimedByLapsed++
+			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
+		}
+		// The claim LABEL is derived state, not a fact: when the ledger holds
+		// no claim, a lingering hive/claimed-by-human is debris from a claim
+		// that ended and comes off now rather than withholding the issue from
+		// every queue until a human notices (hivecommons/hive#24141, #24407).
+		if client.reconcileStaleHumanClaimLabel(ctx, in, now, logger) {
 			res.ClaimedByLapsed++
 			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
 		}
@@ -966,6 +980,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 				res.LegacyDecisionMigrated += n
 				legacyCarriers[in.Repo]--
 			}
+		}
+		if err == nil && out.Changed() {
+			// This pass owns the item's stage for the rest of the cycle: an
+			// out-of-cycle fact derived from the snapshot we just overtook
+			// must not write it back (stage_revision.go, #25097).
+			client.noteStageRevision(client.IssueStageRef(in.Repo, in.Number), out.Stage, now)
 		}
 		if logger != nil && (out.Changed() || err != nil) {
 			logger.Info("issue stage labels reconciled", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)

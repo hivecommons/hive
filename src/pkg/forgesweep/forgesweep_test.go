@@ -661,3 +661,21 @@ func TestCloseOnMergeRepoErrors(t *testing.T) {
 	s := sweeperFor(closeAPI())
 	_ = s.CloseOnMerge(ctx)
 }
+
+// TestCloseOnMergeWarnsOncePerStateAcrossSweeps: a Sweeper is rebuilt for each
+// pass, yet the "lacks write" warning is logged once for an unchanged
+// repo/login/permission, not on every sweep (#25478).
+func TestCloseOnMergeWarnsOncePerStateAcrossSweeps(t *testing.T) {
+	selfWriteWarned.Clear()
+	api := closeAPI()
+	api.permErrFor = map[string]error{"hive-bot": errBoom}
+	var logs bytes.Buffer
+	for i := 0; i < 3; i++ {
+		s := closeSweeper(api)
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.CloseOnMerge(context.Background())
+	}
+	if n := strings.Count(logs.String(), "lacks write"); n != 1 {
+		t.Errorf("warned %d times over 3 sweeps, want 1\n%s", n, logs.String())
+	}
+}

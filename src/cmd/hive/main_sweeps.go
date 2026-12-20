@@ -3389,6 +3389,16 @@ func reviewMergeReady(pr github.PullRequest) bool {
 	return pr.CIStatus == "success" && pr.Mergeable == github.MergeableYes && !pr.Draft
 }
 
+// reviewCIFailing reports a PR head whose gating CI is definitely red, with
+// the failing check names for the rework reason. It uses the same predicate
+// the dashboard band and the review queue payload use
+// (github.PullRequest.HasFailingGatingCheck), so a non-required,
+// continue-on-error or "(report only)" check never sends a head to rework.
+func reviewCIFailing(pr github.PullRequest) (bool, []string) {
+	checks := pr.FailingGatingChecks()
+	return len(checks) > 0, checks
+}
+
 // reviewCIPending reports a PR whose CI has real checks that have not all
 // settled. A repo with no checks at all is not pending: it has nothing to
 // wait for.
@@ -3536,6 +3546,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, pr := range candidates {
 		lane := classify.Classify(github.Issue{Title: pr.Title, Labels: pr.Labels}).Lane
 		fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
+		// A definitely red head belongs to the rework/fix lane; the planner
+		// leaves it out of the review queue this cycle
+		// (review.DispatchPlan.RedCISkipped).
+		ciFailing, ciFailingChecks := reviewCIFailing(pr)
 		item := review.PullRequest{
 			Repo: pr.Repo,
 			// A held head is never settled for merge by a label
@@ -3605,6 +3619,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// (hivecommons/hive#15823).
 			MergeReady: reviewMergeReady(pr),
 			CIPending:  reviewCIPending(pr),
+			// Only a definite gating failure sets this; a pending head and
+			// a head red only on an advisory check stay reviewable.
+			CIFailing:       ciFailing,
+			CIFailingChecks: ciFailingChecks,
 			PreparationOwner: reviewMergeReady(pr) && !reviewCIPending(pr) &&
 				pr.HeadSHA != "" && preparationHeads[github.ReviewQueueKey(fullRepo, pr.Number)] == pr.HeadSHA &&
 				reviewPreparationOwesVerdict(artifact, fullRepo, pr),
@@ -3806,6 +3824,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
 	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct, cfg.Review.SpareCIPending)
+	logRedCISkipped(logger, plan.RedCISkipped)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}

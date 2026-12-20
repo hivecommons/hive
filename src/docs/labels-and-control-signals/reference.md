@@ -124,7 +124,7 @@ Some hive-authored labels look like provenance but are read as signals, so they 
 | `runs.triage.spec_labels` / `fix_labels` (v6/edge Spek) | Issues | Spek/runs triage | Configured exact labels route to spec or fix; mark this v6/edge when documenting Spek behavior. | Gate when enabled | Operator/human | Triage | Remove label/config | `runs.triage.spec_labels`, `runs.triage.fix_labels` (`src/pkg/classify/triage.go:35-55`) |
 | `tracker`, `meta-tracker`, `tracking`, `epic` (last segment) | Issues | Tracker detector, PR claim rewrite, contributor queue | Marks coordination-only/tracker issues; agents see tracker tags, contributors do not get them. | Soft for agents; hard for contributors | Human/Hive | Enumeration/contributor admission | Remove label or close tracker | Tracker detector (`src/pkg/github/client.go:2095-2161`) |
 | `epic` (any case; `governor.claims.never_claim_labels`) | Issues | Issue-claim admission, issue stage derivation | Umbrella issue is never a unit of agent work: every automated claim producer (relay `claim`, start signal, contributor lane) is refused with `never-claim label: <label>`, and a claim or start mark that exists on one never derives `stage/020`/`stage/030` — the epic stays `stage/010-actionable` ([#12999](https://github.com/hivecommons/hive/issues/12999)). | Hard for agent claims | Human | Claim admission, stage derivation | Remove label or set `never_claim_labels: []` | `src/pkg/github/issue_claim_gate.go`, `src/pkg/github/issue_stage_labels.go`, `src/pkg/claims/neverclaim.go` |
-| `hive-plan`, `hive-design` | Issues | Planning label sweep | `hive-plan` mints/decomposes an epic; `hive-design` asks architect for design first. Only works when planning-from-label is enabled and ACMM >= 5. | Gate when enabled | Human | Planning sweep | Remove label or process plan/design | `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels` (`src/pkg/config/planning_config.go:35-56`, `src/pkg/planning/issue.go:483-510`) |
+| `hive-plan`, `hive-design` | Issues | Planning label sweep | `hive-plan` mints/decomposes an epic; `hive-design` asks architect for design first. Only works when planning-from-label is enabled and ACMM >= 5. | Gate when enabled | Human | Planning sweep | Remove label or process plan/design | `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels` (`src/pkg/config/planning_config.go:35-56`, `src/pkg/planning/issue.go:431-433`, `src/pkg/planning/issue.go:565-574`) |
 | `lgtm` | PRs | Queued auto-merge sweep | Queue label for human/owner merge action; the sweep also requires its normal authorization and skips held/exempt PRs. Adding by hand is not enough if the App approval/authorization is absent. | Permit | Dashboard/merger | Auto-merge sweep | Remove label; head changes can de-queue | `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:366-374`, `src/pkg/config/repo_policy.go:11-16`, `src/pkg/github/automerge/automerge_sweep.go:987-1057`) |
 | `reviewer-passed` | PRs | Reviewer lane/escalation reconciliation | Marks one reviewer pass/de-escalation; with no `needs-human`, un-escalates. | Workflow | Reviewer lane/Hive | Reviewer/escalation pass | Remove only if intentionally re-reviewing | Fixed label (`src/pkg/escalation/escalation.go:1190-1210`) |
 | `reviewer-recommend-close` | PRs | Reviewer lane | Reviewer recommends closing rather than continuing automated repair. | Workflow | Reviewer lane | Reviewer pass | Human decides/clears | Fixed label (`src/pkg/scheduler/reviewer_lane.go:296-305`) |
@@ -799,7 +799,7 @@ The marker counts only outside fenced code blocks, indented code and inline code
 
 **Release or override.** Remove label or process plan/design
 
-**Configuration and implementation.** `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels` (`src/pkg/config/planning_config.go:34-60`, `src/pkg/planning/issue.go:483-510`)
+**Configuration and implementation.** `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels` (`src/pkg/config/planning_config.go:34-60`, `src/pkg/planning/issue.go:431-433`, `src/pkg/planning/issue.go:565-574`)
 
 #### `hive/likely-done`
 
@@ -891,7 +891,7 @@ Default contributor skip labels/patterns.
 
 **Release or override.** Remove label or config
 
-**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:665`, where `DefaultContributeSkipLabels` appears)
+**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:676`, where `DefaultContributeSkipLabels` appears)
 
 #### Contributor allow/deny label filters
 
@@ -905,7 +905,7 @@ Hive-wide label filters can run in deny mode (skip if any label matches) or allo
 
 **Release or override.** Edit filter mode/list or per-repo filter
 
-**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:224-232`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
+**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:234-242`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
 
 #### `1-triage`, `2-discussing`, stage labels
 
@@ -1301,7 +1301,7 @@ Retired ([#12683](https://github.com/hivecommons/hive/issues/12683)): nothing wr
 
 **Applies to:** Issues. **Kind:** Display-only.
 
-A claim is a comment; the `claimed` label is a mirror Hive keeps in sync. Go claim gates use comments/assignees/ledger, not these labels. The one exception is a `hive/claimed-by-human` applied by hand (not by the hive App): the contributor claim gate reads it as a person's claim, like a human assignee or `/claim` comment, and releases a live contributor lease for it ([#18899](https://github.com/hivecommons/hive/issues/18899)).
+A claim is a comment; the `claimed` label is a mirror Hive keeps in sync. Go claim gates use comments/assignees/ledger, not these labels. The one exception is a `hive/claimed-by-human` applied by hand (not by the hive App) on a hive with claims off: the contributor claim gate reads it as a person's claim, like a human assignee or `/claim` comment, and releases a live contributor lease for it ([#18899](https://github.com/hivecommons/hive/issues/18899)). With claims on, the label mirrors the ledger and the stage sweep removes it from an issue the ledger holds no live claim on and that carries no live `hive:claim` marker ([#24141](https://github.com/hivecommons/hive/issues/24141)).
 
 **Replicas share one label.** A materialized replica (`scanner-2`, `scanner-3`, …) does not get its own `hive/claimed-by-<replica>` label: every replica of a lane writes the lane's single `hive/claimed-by-<base>` label (`scanner`). A `claim` request also runs the ledger's atomic `ClaimOnStart` gate *before* it writes that label, the stage fact or the start marker; a replica that loses the race is denied and backs off, so two autoscaled replicas can no longer both leave a claim label on one issue ([#21860](https://github.com/hivecommons/hive/issues/21860)). Stale debris from a replica that lost the race, or that was scaled out while holding a claim, is removed by the claim reconciler and the lapsed-claim sweep; the marker's `until=` still frees the issue when a replica dies.
 

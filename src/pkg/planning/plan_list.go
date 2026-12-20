@@ -35,6 +35,9 @@ type PlanSummary struct {
 	DecomposeFailed bool `json:"decomposeFailed"`
 	// DecomposeAttempts counts architect kicks so far for a pending epic.
 	DecomposeAttempts int `json:"decomposeAttempts,omitempty"`
+	// DecomposeFailedReason says why the plan has no children yet (a rejected
+	// plan file, or no plan after the attempt cap; hivecommons/hive#25156).
+	DecomposeFailedReason string `json:"decomposeFailedReason,omitempty"`
 	// DesignStatus/DesignRevision expose Gate 1 state for dashboard review.
 	DesignStatus   string `json:"designStatus,omitempty"`
 	DesignRevision int    `json:"designRevision,omitempty"`
@@ -176,20 +179,21 @@ func ListPlans(stores map[string]*beads.Store) []PlanSummary {
 		store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
 			if b.Type == beads.TypeEpic && b.Meta(MetaPlanStatus) != "" {
 				out = append(out, PlanSummary{
-					EpicID:            b.ID,
-					EpicTitle:         b.Title,
-					Agent:             name,
-					PlanStatus:        b.Meta(MetaPlanStatus),
-					PendingDecompose:  DecomposePending(b),
-					DecomposeFailed:   DecomposeStuck(b),
-					DecomposeAttempts: DecomposeAttempts(b),
-					DesignStatus:      DesignStatus(b),
-					DesignRevision:    DesignRevision(b),
-					DesignVia:         b.Meta(MetaDesignVia),
-					RunKey:            b.Meta(MetaRunKey),
-					IssueRepo:         b.Meta(MetaIssueRepo),
-					IssueNumber:       b.Meta(MetaIssueNumber),
-					IssueURL:          b.Meta(MetaIssueURL),
+					EpicID:                b.ID,
+					EpicTitle:             b.Title,
+					Agent:                 name,
+					PlanStatus:            b.Meta(MetaPlanStatus),
+					PendingDecompose:      DecomposeQueued(b),
+					DecomposeFailed:       DecomposeStuck(b),
+					DecomposeAttempts:     DecomposeAttempts(b),
+					DecomposeFailedReason: DecomposeFailedReason(b),
+					DesignStatus:          DesignStatus(b),
+					DesignRevision:        DesignRevision(b),
+					DesignVia:             b.Meta(MetaDesignVia),
+					RunKey:                b.Meta(MetaRunKey),
+					IssueRepo:             b.Meta(MetaIssueRepo),
+					IssueNumber:           b.Meta(MetaIssueNumber),
+					IssueURL:              b.Meta(MetaIssueURL),
 				})
 			}
 			epicID := b.Meta(MetaParentEpic)

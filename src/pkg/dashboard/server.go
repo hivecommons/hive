@@ -326,6 +326,12 @@ type Server struct {
 	// built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
+	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
+	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
+	// Built lazily by workerPresence().
+	externalWorkerPresenceStore *externalWorkerPresenceStore
+	externalWorkerPresenceOnce  sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex
@@ -888,7 +894,8 @@ type Server struct {
 	// requestLog records each dashboard request (hivecommons/hive#11944,
 	// request_log.go). Start() opens it; nil disables recording, as in the
 	// tests built on Handler().
-	requestLog *slog.Logger
+	requestLog        *slog.Logger
+	externalAgentJoin *externalAgentJoin
 }
 
 // StatusPayload matches the JSON contract the dashboard frontend render() expects.
@@ -989,6 +996,10 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// UnregisteredClankerRoles names granted Clanker roles with no live relay
+	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
+	// Stamped at serve time like ClankerAgents; display only.
+	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected (see
 	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
 	// reason as ClankerAgents.
@@ -1288,6 +1299,16 @@ type FrontendDoctor struct {
 	Since string `json:"since,omitempty"`
 }
 
+// Clanker instance transports. A "relay" is a live contributor WebSocket the
+// hub holds; an "external" instance announced itself over the display-only
+// presence channel (it has no socket here). The sidebar renders both the same
+// way and shows an honest marker for anything that is not a relay, so an
+// external runner never reads as a relay.
+const (
+	ClankerTransportRelay    = "relay"
+	ClankerTransportExternal = "external"
+)
+
 // FrontendClankerAgent is one live hive agent a contributor is running in a
 // ClankeR. It is keyed by CONNECTION, so it never merges with or relabels the
 // hive's own in-process agent of the same role. Login is the authenticated
@@ -1305,6 +1326,44 @@ type FrontendClankerAgent struct {
 	// through the ordinary delegatable-role path is still a runner on
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
+	// InstanceID names THIS instance among the ones the same person runs for
+	// the same role: the contributor id plus a one-based ordinal
+	// (c-<hex>-1, c-<hex>-2) in connection order. The ordinal is recomputed
+	// each poll, so it renumbers when an earlier sibling leaves: a display
+	// label, not a durable identity. It is what lets the sidebar list each
+	// live relay instance separately instead of only a ×N count. Empty for an
+	// external row, which is named by Instance.
+	InstanceID string `json:"instanceId,omitempty"`
+	// Transport says how this runner reached the hive: "relay" for a live
+	// contributor WebSocket connection, "external" for a heartbeat-only
+	// worker (POST /api/contribute/worker-presence). It is DISPLAY ONLY.
+	// An external row is never a relay: it cannot hold a lane claim, satisfy
+	// contributor-first coverage, or keep a task alive. See
+	// ContributeWSHub.externalWorkerAgents.
+	Transport string `json:"transport"`
+	// Instance names one worker within a (login, role) pair for an external
+	// row, so two workers of the same login are listed separately. Empty for
+	// a relay row, which is already keyed by its connection.
+	Instance string `json:"instance,omitempty"`
+	// Items are the work this runner reports right now: the tasks a relay
+	// connection holds, or the items an external worker announced. Display
+	// only; it is not a claim and grants nothing.
+	Items []FrontendClankerAgentItem `json:"items,omitempty"`
+	// ExpiresAt is when an external worker's heartbeat lapses and its row
+	// disappears. Empty for a relay row, whose liveness is its socket.
+	ExpiresAt string `json:"expiresAt,omitempty"`
+}
+
+// FrontendUnregisteredClankerRole names a role the hive has granted to a
+// Clanker but for which no live relay connection and no fresh presence
+// heartbeat exists. It is the operator's "a Clanker may be running this and
+// nothing is listed" view: display only, never authority, and its absence
+// proves nothing beyond "no runner announced itself in the TTL window".
+type FrontendUnregisteredClankerRole struct {
+	Role string `json:"role"`
+	// GrantedLogins are the contributors holding a grant for this role.
+	GrantedLogins []string `json:"grantedLogins,omitempty"`
+	Reason        string   `json:"reason"`
 }
 
 type FrontendAgent struct {
@@ -4452,7 +4511,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v", p.Doctors, p.ClankerAgents)
+	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles)
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
@@ -4483,6 +4542,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	if payload != nil {
 		now := time.Now()
 		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+		payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
@@ -4521,6 +4581,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
 	now := time.Now()
 	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	payload.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
@@ -5097,8 +5158,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
-	// The architect writes child beads straight to its store (bd decompose),
-	// which does not rebuild this snapshot. /api/plan/{id} reads the store
+	// Child beads land straight in the architect's store (the daemon ingests
+	// the plan file the architect writes), which does not rebuild this snapshot. /api/plan/{id} reads the store
 	// live, so serving the snapshot's planning block made the two surfaces
 	// disagree until the next eval tick (#24293). Recompute from the stores.
 	payload.Planning = s.livePlanning(payload.Planning)

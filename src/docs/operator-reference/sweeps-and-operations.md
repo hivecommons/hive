@@ -43,6 +43,11 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   the merge that does not name it lost the race without knowing; both are
   still superseded. The same answer reaches the dashboard's
   close-superseded decision and the pre-review and close-on-merge auto-close.
+- **The closer must really close the issue.** When GitHub links no merged PR
+  to the closed issue, the sweep looks up the PR behind the closing commit.
+  That PR counts only if its title, its body or the commit message closes the
+  issue outside code. A commit that merely quotes `Fixes #N` in backticks
+  also closes the issue on GitHub, but its PR supersedes nothing.
 - **Hive-authored PRs** are closed immediately at ACMM L6 when every file they
   touch was also touched by the merged PR. When they touch files the merged
   PR did not, the hive resolves the overlap itself instead of asking a person
@@ -283,7 +288,7 @@ on Operations → Connected contributor agents: the relay's parallel capacity
 on the card's setup line (`max parallel N · spawn|preempt`, or *not
 advertised*), one item per in-flight task in the card's "Now" block tagged
 **NEW** / **REWORK** with its full title and its stage in words, and a
-*⚠ N PRs waiting for rework* headline, with why it is held on a muted line
+*⚠ N pull requests waiting for fixes → Rework queue* line (a count and a pointer to the Rework queue card; the PRs are not listed on the contributor card), with why it is held on a muted line
 below, when the contributor has
 `stage/072` PRs the hub has not handed them (`parallel_capacity`,
 `in_flight[]`, `fix_queue_depth`, `pending_rework` on `/api/contribute/fleet`;
@@ -1295,14 +1300,14 @@ A build of a release line publishes, in one multi-architecture manifest operatio
 
 - `ghcr.io/hivecommons/hive:<line>-latest` — the rolling tag for the current HEAD of that branch: `v4-latest` on `v4`, `v5-latest` on `v5`, `v6-latest` on `v6`;
 - `ghcr.io/hivecommons/hive:<git-short-sha>` — immutable per-commit tags;
-- that line's moving **release channel**, if it owns one — `v5` merge builds own `:candidate` (and `:latest`), `v6` merge builds own `:edge`; `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
+- that line's moving **release channel**, if it owns one — `v6` merge builds own `:candidate`, and `v7` merge builds own `:edge`; `v5` merge builds still write `:latest` (and may retag `:candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges); `v4` is a maintenance line and publishes **no** channel, only `v4-latest` and short-SHA tags ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1). Channels are retags of the same digest; see [release-channels.md](../release-channels.md).
 
-> **`:latest` follows `v5`.** Only `v5` builds move the global `:latest` tag (the include-latest argument to `publish-image-tags.sh` is `false` in `docker.yml` on `v4` and `v6`), so it tracks the same digest as `candidate`. The cross-line ambiguity previously tracked in [#6711](https://github.com/hivecommons/hive/issues/6711) — where `:latest` alternated between lines depending on which run finished last — was resolved by the [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1 channel remap. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
+> **`:latest` follows the `v6` `stable` digest.** The stable-promotion workflow moves `:stable` and `:latest` (hive, hive-contributor, hive-hub) together by digest, and it reconciles `:latest` even when `:stable` already carries that digest, so a stale `:latest` is repaired on the next hourly pass. `v5`'s `docker.yml` still writes `:latest` on its own merges until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)), so a v5 merge can re-point the tag between promotions; `hive-mx:latest` deliberately stays on the v5 line, because promotion does not move it. The channel is in transition while v5 still publishes. For production, still prefer a named channel (`stable`) or a digest over `:latest`.
 
 Channel ownership is deliberately **per-line**: without the split, every merge to one line would silently re-point another line's channel back onto its own build minutes after a deliberate promotion (`src/scripts/publish-image-tags.sh`). Two consequences follow that are easy to get backwards:
 
-- `:stable` is **not** published by a branch build at all. The separate stable-promotion workflow advances it by digest to the newest `v5` build that crossed the 24-hour line, after the [soak gate](../stable-soak-policy.md) passes.
-- `:edge` rides `v6`, so it is an **active-development build of the next line**, not a fresher `:stable`. It is the newest build, not the most proven one.
+- `:stable` is **not** published by a branch build at all. The separate stable-promotion workflow advances it (and `:latest`) by digest to the newest `v6` build that crossed the 24-hour line, after the [soak gate](../stable-soak-policy.md) passes.
+- `:edge` rides `v7` (v6+crux), so it is an **active-development build of the next line**, not a fresher `:stable`. It is the newest build, not the most proven one.
 
 PR and short-lived branch builds compile the image as a CI gate, but only the long-lived release lines (`v4`, `v5`, and `v6`) push tags. Before tagging, the workflow verifies its SHA is still branch HEAD, so a stale queued build cannot move a rolling tag backward.
 

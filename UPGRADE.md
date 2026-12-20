@@ -10,8 +10,11 @@ entrypoint in `src/deploy/` remain the source of truth.
 
 > **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
 > current (see `CHANGELOG.md` for the latest v5.x.y entry). The release
-> channels were re-based the same day (`latest` and `candidate` follow v5,
-> `edge` follows v6), and v4 is frozen to security and critical fixes only until
+> channels were re-based the same day (`latest` and `candidate` followed v5,
+> `edge` followed v6); they have since moved again — `candidate` and `edge`
+> follow v6 and `latest` follows the v6 `stable` digest, while v5 merges still
+> write `latest` until a v5-side change lands (see
+> `src/docs/release-channels.md`). v4 is frozen to security and critical fixes only until
 > its 2026-12-21 EOL. For the operator runbook, see the
 > [v4 → v5 migration guide](src/docs/migration-v4-v5.md). The v5.0.0 changelog
 > entry records **no `/data` schema migration** — the notes below on `/data`

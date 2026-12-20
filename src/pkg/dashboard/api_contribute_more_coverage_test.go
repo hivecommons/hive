@@ -121,9 +121,13 @@ func TestCovK2_HandleAPIv1(t *testing.T) {
 		t.Fatalf("apiv1 bearer bogus: expected 401, got %d", rec.Code)
 	}
 
-	// "token " prefix parsing branch.
+	// "token " prefix parsing branch, on the same 401-answering mock and its
+	// own token. The validation cache is process-wide and keyed by token, so
+	// a shared "ghp_bogus" string is answered from TestCovK2_ValidateGitHub-
+	// Token's real api.github.com check: a transient failure there caches
+	// "unavailable", which handleAPIv1 reports as 503, not 401.
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
-	req.Header.Set("Authorization", "token ghp_bogus")
+	req.Header.Set("Authorization", "token ghp_bogus_covk2_apiv1_token_prefix")
 	rec = httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

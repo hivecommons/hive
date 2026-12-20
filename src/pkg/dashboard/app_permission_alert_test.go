@@ -241,6 +241,7 @@ func TestAppPermissionPreflightMergesHubManifest(t *testing.T) {
 // SOURCE App's declared permissions (the hub manifest), name every gap, and
 // link the App owner resolved from GET /app — not a guessed installation org.
 func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
+	isolateWebhookStateForDashboard(t, time.Now)
 	t.Setenv(spoke.EnvHeartbeatKey, "hb-key")
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != appPermissionManifestPath {
@@ -282,6 +283,7 @@ func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
 	}
 
 	srv := newFullServer(t)
+	srv.deps.Config.Dashboard.PublicURL = "https://hive.example.org"
 	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
 	srv.deps.Config.HiveID = "hive-1"
 	srv.deps.Config.Hub.Enabled = true
@@ -309,5 +311,35 @@ func TestAppPermissionPreflightComparesAppToSourceManifest(t *testing.T) {
 	}
 	if strings.Contains(alert.Message, "organizations/hivecommons") {
 		t.Errorf("link used the installation org instead of the App owner: %s", alert.Message)
+	}
+}
+
+// organization_hooks only serves one-click webhook creation, so a hive that
+// polls by design is not asked for it; a reachable hive still is.
+func TestWithoutUnusableHookPermission(t *testing.T) {
+	required := []apphealth.PermissionRequirement{
+		{Permission: apphealth.PermissionIssues, Level: apphealth.PermissionLevelWrite},
+		{Permission: apphealth.PermissionOrganizationHooks, Level: apphealth.PermissionLevelWrite},
+	}
+	for _, tc := range []struct {
+		name, publicURL string
+		pollingOnly     bool
+		want            int
+	}{
+		{"reachable", "https://hive.example.org", false, 2},
+		{"polling only", "https://hive.example.org", true, 1},
+		{"private host", tailnetPayloadHost, false, 1},
+		{"no public URL", "", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateWebhookStateForDashboard(t, time.Now)
+			s := webhookTestServer(t)
+			s.deps.Config.Dashboard.PublicURL = tc.publicURL
+			s.deps.Config.GitHub.Webhooks.PollingOnly = tc.pollingOnly
+			got := s.withoutUnusableHookPermission(required)
+			if len(got) != tc.want || got[0].Permission != apphealth.PermissionIssues {
+				t.Fatalf("required = %+v, want %d entries starting with issues", got, tc.want)
+			}
+		})
 	}
 }

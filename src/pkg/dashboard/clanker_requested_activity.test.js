@@ -67,3 +67,12 @@ test('the activity view lists each window and the reopen share', () => {
   }
   assert.match(fn(null), /No repository has the policy active/);
 });
+
+test('the backstop-only note is informational and in plain words', () => {
+  for (const file of ['static-src/html/root-notices.html', 'static/index.html']) {
+    const html = fs.readFileSync(path.join(__dirname, file), 'utf8');
+    assert.ok(html.includes('<div id="clanker-requested-note" class="gh-app-install-banner operator-issue" hidden>'), file);
+    assert.ok(html.includes('GitHub has never sent this hive an event'), file);
+    assert.ok(!html.includes('backstop poll alone'), file);
+  }
+});

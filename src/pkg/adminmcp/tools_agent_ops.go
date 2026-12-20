@@ -48,6 +48,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, clankerWriteOps()...)
 	ops = append(ops, contributeAdmissionWriteOps()...)
+	ops = append(ops, clankerGrantOp{})
 	ops = append(ops, contributorModelExceptionOp{}, contributorModelExceptionOp{clear: true})
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)

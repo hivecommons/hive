@@ -222,7 +222,11 @@ func (s *Server) handleClankerNoticePreview(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// One example linked issue, so the operator sees the rendered reminder.
-	rendered := github.RenderClankerNoticePreview(config.ClankerAction(kind), body.Message, []int{123}, body.Addendum)
+	contributeURL := ""
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		contributeURL = s.deps.Config.ClankerContributeURL()
+	}
+	rendered := github.RenderClankerNoticePreview(config.ClankerAction(kind), body.Message, []int{123}, body.Addendum, contributeURL)
 	jsonResponse(w, map[string]any{"rendered": rendered})
 }
 

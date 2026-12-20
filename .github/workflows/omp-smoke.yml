@@ -80,7 +80,9 @@ jobs:
             echo '::error::pinned omp-smoke needs podman to run the contributor image'
             exit 1
           fi
-          # Match publish-image-tags.sh. The unqualified :latest tag is from v5.
+          # Match publish-image-tags.sh. The unqualified :latest tag follows the
+          # v6 stable digest, but v5 merges can still write it until a v5-side
+          # change lands (#25245), so use this line's own -latest tag.
           image="ghcr.io/hivecommons/hive-contributor:${GITHUB_REF_NAME//\//-}-latest"
           podman pull "$image"
           printf 'OMP_SMOKE_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"

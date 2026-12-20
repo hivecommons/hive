@@ -2,9 +2,11 @@ package dashboard
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
@@ -34,12 +36,14 @@ const clankerDoctorRole = "hive-doctor"
 func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent {
 	type run struct {
 		conn                              *ContributorConnection
+		connID                            string
 		login, role, since, contributorID string
+		items                             []FrontendClankerAgentItem
 		admitted                          bool
 	}
 	var runs []run
 	h.mu.RLock()
-	for _, c := range h.connections {
+	for id, c := range h.connections {
 		if c == nil {
 			continue
 		}
@@ -62,45 +66,222 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		// survives that, so a demoted connection is a revoked Clanker, never an
 		// ordinary relay role holder, and must not be listed as one.
 		demoted := c.clankerAgentAdmitted && !c.clankerAgent
+		items := relayClankerItemsLocked(c)
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		runs = append(runs, run{conn: c, login: login, role: role, since: since, contributorID: contributorID, admitted: clanker})
+		runs = append(runs, run{
+			conn: c, connID: id, login: login, role: role, since: since,
+			contributorID: contributorID, items: items, admitted: clanker,
+		})
 	}
 	h.mu.RUnlock()
 
 	// The live grant re-check runs with the lock released: admission counts
 	// the live runners, which takes the same read lock. It is a no-op for a
 	// connection that never took the granted-agent path.
-	var out []FrontendClankerAgent
+	type servedRun struct {
+		connID string
+		row    FrontendClankerAgent
+	}
+	var served []servedRun
 	for _, r := range runs {
 		if ok, _ := h.clankerAgentStillAllowed(r.conn); !ok {
 			continue
 		}
-		out = append(out, FrontendClankerAgent{
+		served = append(served, servedRun{connID: r.connID, row: FrontendClankerAgent{
 			Login:         r.login,
 			Role:          r.role,
 			Since:         r.since,
 			ContributorID: r.contributorID,
 			Admitted:      r.admitted,
-		})
+			Transport:     ClankerTransportRelay,
+			Items:         r.items,
+		}})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Role != out[j].Role {
-			return out[i].Role < out[j].Role
+	// Deterministic order, including between two connections of the same
+	// person and role: the ordinal below must not shuffle between polls.
+	sort.Slice(served, func(i, j int) bool {
+		a, b := served[i].row, served[j].row
+		if a.Role != b.Role {
+			return a.Role < b.Role
 		}
-		return out[i].Login < out[j].Login
+		if a.Login != b.Login {
+			return a.Login < b.Login
+		}
+		if a.Since != b.Since {
+			return a.Since < b.Since
+		}
+		if a.ContributorID != b.ContributorID {
+			return a.ContributorID < b.ContributorID
+		}
+		return served[i].connID < served[j].connID
 	})
+	out := make([]FrontendClankerAgent, 0, len(served))
+	ordinals := make(map[string]int, len(served))
+	for _, s := range served {
+		// Ordinal per (role, login): exactly the pairs the sidebar collapses
+		// into one aggregate row. The order above is deterministic, but the
+		// ordinal is recomputed on every poll, so it renumbers when an earlier
+		// sibling disconnects; treat the id as a display label, not identity.
+		group := s.row.Role + "\x00" + s.row.Login
+		ordinals[group]++
+		s.row.InstanceID = clankerInstanceID(s.row.ContributorID, s.row.Login, ordinals[group])
+		out = append(out, s.row)
+	}
 	return out
 }
 
-// ClankerAgents reports the live Clanker-run agents, keyed by connection.
+// clankerInstanceID is a human-distinguishable label for one instance (not a
+// durable identity: the ordinal renumbers when a sibling leaves): the
+// contributor id plus a one-based ordinal within its
+// (role, login) group. The login is the fallback when the profile carries no
+// contributor id.
+func clankerInstanceID(contributorID, login string, ordinal int) string {
+	base := strings.TrimSpace(contributorID)
+	if base == "" {
+		base = strings.TrimSpace(login)
+	}
+	return base + "-" + strconv.Itoa(ordinal)
+}
+
+// relayClankerItemsLocked renders the work a live connection holds right now.
+// The caller holds c.mu. The primary task and every in-flight fix-pr task are
+// included, because a Clanker fans out to subagents, de-duplicated by target
+// so the same repo#number cannot appear twice. Completed tasks are not stored
+// on the connection, so there is no history to filter out. The item list is
+// display only: the assignment itself stays in currentTask / fixTasks, and
+// nothing reads this copy back as a claim.
+func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentItem {
+	if c == nil {
+		return nil
+	}
+	var items []FrontendClankerAgentItem
+	seen := make(map[string]bool, 1+len(c.fixTasks))
+	add := func(t *WSTaskAssign, fallbackKind string) {
+		if t == nil || strings.TrimSpace(t.Repo) == "" {
+			return
+		}
+		key := clankerActiveItemKey(t)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		items = append(items, frontendClankerItem(t, fallbackKind))
+	}
+	add(c.currentTask, "task")
+	for _, t := range c.fixTasks {
+		add(t, "fix-pr")
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Repo != items[j].Repo {
+			return items[i].Repo < items[j].Repo
+		}
+		if items[i].Number != items[j].Number {
+			return items[i].Number < items[j].Number
+		}
+		return items[i].TaskID < items[j].TaskID
+	})
+	return items
+}
+
+// clankerActiveItemKey identifies one work target: the repo and number when
+// the task names a target, else the task id.
+func clankerActiveItemKey(t *WSTaskAssign) string {
+	if t.Repo != "" && t.Number > 0 {
+		return strings.ToLower(t.Repo) + "#" + strconv.Itoa(t.Number)
+	}
+	return "task:" + t.TaskID
+}
+
+// clankerFallbackItemURL builds a link for a held task that carries no URL
+// (a resumed task is rebuilt with ForgeURL set and URL empty). It follows the
+// task's own forge: GitHub (the default) links to github.com, GitLab, Gitea
+// and Forgejo link under the task's ForgeURL with each forge's path shape.
+// A non-GitHub task with no ForgeURL gets no link rather than a fabricated
+// github.com one, and the sidebar renders the item as plain text.
+func clankerFallbackItemURL(t *WSTaskAssign, isPR bool) string {
+	if t == nil || t.Repo == "" || t.Number <= 0 {
+		return ""
+	}
+	num := strconv.Itoa(t.Number)
+	forge := strings.ToLower(strings.TrimSpace(t.Forge))
+	switch forge {
+	case "", config.ForgeGitHub:
+		segment := "issues"
+		if isPR {
+			segment = "pull"
+		}
+		return "https://github.com/" + t.Repo + "/" + segment + "/" + num
+	case config.ForgeGitLab, config.ForgeGitea, config.ForgeForgejo:
+		base := strings.TrimRight(strings.TrimSpace(t.ForgeURL), "/")
+		if !strings.HasPrefix(strings.ToLower(base), "http://") && !strings.HasPrefix(strings.ToLower(base), "https://") {
+			return ""
+		}
+		switch {
+		case forge == config.ForgeGitLab && isPR:
+			return base + "/" + t.Repo + "/-/merge_requests/" + num
+		case forge == config.ForgeGitLab:
+			return base + "/" + t.Repo + "/-/issues/" + num
+		case isPR:
+			return base + "/" + t.Repo + "/pulls/" + num
+		default:
+			return base + "/" + t.Repo + "/issues/" + num
+		}
+	}
+	return ""
+}
+
+// frontendClankerItem copies the operator-visible fields of a held task. The
+// projection is field-by-field so a token, prompt or other task plumbing can
+// never ride along.
+func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAgentItem {
+	kind := strings.TrimSpace(t.Kind)
+	if kind == "" {
+		kind = fallbackKind
+	}
+	url := strings.TrimSpace(t.URL)
+	if url == "" {
+		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
+	}
+	return FrontendClankerAgentItem{
+		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",
+		Title: t.Title, URL: url, TaskID: t.TaskID,
+	}
+}
+
+// ClankerAgents reports the live Clanker-run agents, keyed by connection, PLUS
+// the heartbeat-only external workers the dashboard cannot otherwise see. Both
+// are display rows; only the relay rows come from real connections.
+//
+// The separation is deliberate and load-bearing: externalWorkerAgents reads a
+// TTL store, never the connections map, so an external row can never hold a
+// lane claim, satisfy contributor-first coverage, keep a task alive, count
+// toward max_runners, or make liveness true. Transport names which is which.
 func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 	if h == nil {
 		return nil
 	}
-	return h.clankerAgentRuns(now)
+	out := h.clankerAgentRuns(now)
+	if h.server != nil {
+		out = append(out, h.server.externalWorkerAgents(now)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		if !strings.EqualFold(out[i].Login, out[j].Login) {
+			return strings.ToLower(out[i].Login) < strings.ToLower(out[j].Login)
+		}
+		// Relay rows first, then external rows, so a person's real connection
+		// is never pushed below a heartbeat.
+		if out[i].Transport != out[j].Transport {
+			return out[i].Transport == "relay"
+		}
+		return out[i].Instance < out[j].Instance
+	})
+	return out
 }
 
 // ClankerDoctors reports the hive doctors currently connected: live

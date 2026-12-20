@@ -536,7 +536,7 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 	if squashHead == "" {
 		squashHead = fetched.GetHead().GetSHA()
 	}
-	commitMessage, err = c.MergeCreditor().SquashSignoff(ctx, owner, repo, number, fetched.GetBase().GetRef(), squashHead, mergeMethod, commitMessage)
+	commitMessage, err = c.MergeCreditor().SquashSignoffFor(ctx, owner, repo, number, fetched.GetUser().GetLogin(), fetched.GetBase().GetRef(), squashHead, mergeMethod, commitMessage)
 	if err != nil {
 		return MergePRResult{}, fmt.Errorf("merging PR %s/%s#%d (%s): %w", owner, repo, number, mergeMethod, err)
 	}

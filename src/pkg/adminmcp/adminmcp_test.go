@@ -550,6 +550,12 @@ func TestPhase6WriteOpPreviews(t *testing.T) {
 			want: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: map[string]any{"totalTokens": 1000000, "criticalPct": 90}},
 		},
 		{
+			name: "budget pace settings",
+			op:   budgetUpdateOp{},
+			args: map[string]any{"paceOffload": "recommend", "paceUpperRatio": 1.5, "paceLowerRatio": 1.1, "paceNeverOffload": []any{"reviewer"}},
+			want: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: map[string]any{"paceOffload": "recommend", "paceUpperRatio": 1.5, "paceLowerRatio": 1.1, "paceNeverOffload": []string{"reviewer"}}},
+		},
+		{
 			name: "contributor trust",
 			op:   contributorTrustOp{},
 			args: map[string]any{"contributor_id": "alice", "tier": "trusted"},

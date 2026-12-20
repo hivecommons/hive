@@ -332,3 +332,39 @@ func TestLowestPctRemainingForProviders(t *testing.T) {
 		t.Fatal("an unmatched provider set must be unknown")
 	}
 }
+
+func TestPaceWindowPicksTheLongestAccountWindowOfTheMostUsedProvider(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(72 * time.Hour)
+	week := func(used int) LimitWindow {
+		return LimitWindow{ID: "weekly", Kind: "weekly", PercentUsed: used, ResetAt: reset, DurationMins: 10080}
+	}
+	session := LimitWindow{ID: "session", Kind: "session", PercentUsed: 99, ResetAt: now.Add(time.Hour), DurationMins: 300}
+	scoped := week(95)
+	scoped.Scope = map[string]string{"model": "x"}
+	account := week(60)
+	account.Scope = map[string]string{"unit": "tokens"}
+	resp := HeadroomResponse{Providers: []Headroom{
+		{Provider: "anthropic", Available: true, CapturedAt: now, Limits: []LimitWindow{session, scoped, account, week(40)}},
+		{Provider: "openai", Available: true, CapturedAt: now, Limits: []LimitWindow{week(20)}},
+		{Provider: "failed", Limits: []LimitWindow{week(100)}},
+	}}
+	got, ok := resp.PaceWindow(now)
+	if !ok || got.ID != "weekly" || got.PercentUsed != 60 || !got.ResetAt.Equal(reset) {
+		t.Fatalf("window = %+v, %v; want the account-wide weekly window at 60%%", got, ok)
+	}
+}
+
+func TestPaceWindowNeedsALengthAndAFutureReset(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	for name, w := range map[string]LimitWindow{
+		"no length":            {Kind: "weekly", PercentUsed: 50, ResetAt: now.Add(time.Hour)},
+		"no reset":             {Kind: "weekly", PercentUsed: 50, DurationMins: 10080},
+		"reset is in the past": {Kind: "weekly", PercentUsed: 50, ResetAt: now.Add(-time.Hour), DurationMins: 10080},
+	} {
+		resp := HeadroomResponse{Providers: []Headroom{{Provider: "p", Available: true, CapturedAt: now, Limits: []LimitWindow{w}}}}
+		if got, ok := resp.PaceWindow(now); ok {
+			t.Errorf("%s: got %+v, want no window", name, got)
+		}
+	}
+}

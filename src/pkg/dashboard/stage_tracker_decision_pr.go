@@ -89,6 +89,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// re-runs it or pushes a fix, and the hive queues the head itself
 	// afterwards.
 	refusedCheck, checkRefused := stageengineprstage.ParseMergeRefusedRequiredCheck(base)
+	// The merge step skips these on every pass and no retry cures it: a PR
+	// stacked on another author's PR branch, and a PR with no changed files.
+	personPRBase := lower == "person-pr-base"
+	emptyDiff := lower == "empty-diff"
 
 	// WHAT it is waiting on: the question, most specific source first. A
 	// reviewer's own question is quoted verbatim — it is the text the
@@ -245,6 +249,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 			nativeQueueRepeatedHours(stageengineprstage.NativeQueueRepeatedRecheck) + ". Or close it?"
 	case checkRefused:
 		d.Question = "GitHub will not queue this PR: " + decisionRefusedCheckWords(refusedCheck) + " failed" + at + ", and the hive's App cannot re-run a check. Re-run it or push a fix, and the hive queues it again; or close it?"
+	case personPRBase:
+		d.Question = "This PR's base branch is the head branch of another pull request that the hive did not open, and the hive never merges into such a branch: the work would ship under that pull request's author when it is squash-merged. Merge this PR into that branch yourself, retarget it to the default branch, add the `" + stagelabels.MergeCommitLabel + "` label to the base pull request, or close it?"
+	case emptyDiff:
+		d.Question = "This PR changes no files against its base, so there is nothing to merge, and the hive only closes an empty PR by itself when the hive opened it or a review says the change already landed. Close it, or give direction?"
 	case reviewRefused:
 		d.Question = "GitHub needs an approving review from someone with write access before the hive can merge this, and the hive's App cannot give it. Approve it on GitHub and the hive merges it on its next pass, or give direction, or close it?"
 	case laneRule:
@@ -286,6 +294,12 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Blocker = "GitHub refused the merge queue entry because " + decisionRefusedCheckWords(refusedCheck) + " failed on this head. The hive tries again on a new push, and every " +
 			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
 		approveOK, approveWhy = false, "Approving does not re-run the check. Re-run it on GitHub, or push a fix."
+	case personPRBase:
+		d.Blocker = "The hive's merge step refuses this PR on every pass while its base is another author's pull request branch. It merges on its own only after the base changes or the base pull request carries the `" + stagelabels.MergeCommitLabel + "` label."
+		approveOK, approveWhy = false, "Approving does not lift the stacked-PR rule. Merge it yourself on GitHub, retarget it, or label the base pull request."
+	case emptyDiff:
+		d.Blocker = "The PR's diff against its base lists no files, so the hive's merge step skips it on every pass."
+		approveOK, approveWhy = false, "Approving does not give the PR a diff. Close it, or push a change."
 	case reviewRefused:
 		d.Blocker = "Branch protection refused the hive's merge until someone with write access approves this head on GitHub (or the reviewer who requested changes clears that review). Once GitHub's rule is met the hive merges or queues it on its next pass; it also tries again every " +
 			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
