@@ -41,6 +41,22 @@ func TestFailingGatingChecksIgnoresReportOnlyCheck(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25546: an approved head whose only red check was the
+// reporting-only mobile-shots job was returned to its author as "CI failed".
+// v6 has no required checks, so the required set was unknown.
+func TestFailingGatingChecksIgnoresDashboardScreenshotJobs(t *testing.T) {
+	for _, name := range []string{"mobile-shots", "render-evidence"} {
+		pr := PullRequest{CIStatus: "failure", FailingChecks: []string{name}}
+		if got := pr.FailingGatingChecks(); got != nil {
+			t.Errorf("%s: gating checks = %v, want none: the job is reporting-only", name, got)
+		}
+		pr.FailingChecks = []string{name, "unit"}
+		if got, want := pr.FailingGatingChecks(), []string{"unit"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s beside a real failure: gating checks = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestFailingGatingChecksFollowsTheRequiredSet(t *testing.T) {
 	requiredRed := PullRequest{
 		CIStatus:      "failure",

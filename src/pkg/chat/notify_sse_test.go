@@ -36,7 +36,7 @@ data: {"agents":[{"name":"scanner","busy":%q}],"govMode":"busy"}`, busy)
 func TestHandleSSEBlock_AgentStatusPreservesFullState(t *testing.T) {
 	backend := &recordingBackend{}
 	s := NewService(backend, Config{AllowedUsers: []string{"uid:owner"}}, discardLogger())
-	s.topicDebounce = 20 * time.Millisecond
+	s.topicDebounce = 250 * time.Millisecond
 
 	s.handleSSEBlock(fullFrame(t, "idle", "idle"))
 	s.handleSSEBlock(fullFrame(t, "idle", "idle"))

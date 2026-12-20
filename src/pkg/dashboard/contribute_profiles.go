@@ -541,8 +541,9 @@ type ContributorProfile struct {
 	AbandonedPRs []ContributorAbandonRecord `json:"abandoned_prs,omitempty"`
 
 	// LeaderboardOptOut keeps the contributor off the public leaderboard and
-	// makes the stats endpoint answer leaderboard: null (#25051). No setter
-	// ships yet; the registry file carries it.
+	// makes the stats endpoint answer leaderboard: null (#25051). Set by the
+	// contributor themself via PUT /api/v1/contributor/me/leaderboard-opt-out
+	// (#25179); the registry file carries it.
 	LeaderboardOptOut bool `json:"leaderboard_opt_out,omitempty"`
 	// LabelInterests is the contributor's OPT-IN list of GitHub issue labels they
 	// want to help with (issue #2637) — e.g. a contributor with an NVIDIA machine

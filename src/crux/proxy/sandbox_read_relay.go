@@ -301,9 +301,12 @@ func (r *SandboxReadRelay) authenticate(req *http.Request) (*sandboxReadKick, bo
 	return kick, found
 }
 
+const sandboxReadCredentialUnavailable = "the GitHub read credential is unavailable; retry shortly" // #nosec G101 -- public retry message containing no secret
+
 // readToken returns the cached read credential, fetching a fresh one when it
-// is older than sandboxReadTokenTTL. An error or empty result means "send the
-// request unauthenticated": the relay never substitutes another credential.
+// is older than sandboxReadTokenTTL. A failed mint returns an empty token;
+// callers refuse credentialed reads unless the relay was configured without
+// a token source. The relay never substitutes another credential.
 func (r *SandboxReadRelay) readToken() string {
 	if r.opts.Token == nil {
 		return ""
@@ -322,7 +325,9 @@ func (r *SandboxReadRelay) readToken() string {
 		if err != nil {
 			reason = err.Error()
 		}
-		r.p.logger.Warn("sandbox read relay: no read credential available; forwarding reads unauthenticated", "reason", reason)
+		// The retryable refusal is counted and warned by writeRelayUnavailable.
+		// Keep the mint error in the local log without filing a second fleet report.
+		r.p.logger.Info("sandbox read relay: read credential mint failed", "reason", reason)
 		r.tok, r.tokFailed = "", r.now()
 		return ""
 	}
@@ -505,10 +510,10 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			reason, retry, reval := r.scopeDecision(kick, host, req)
 			revalidate = reval
 			if reason != "" {
-				r.p.logger.Info("sandbox read relay: request outside repository scope", "agent", agentName, "host", host, "method", req.Method)
 				if retry {
 					writeRelayUnavailable(client, reason)
 				} else {
+					r.p.logger.Info("sandbox read relay: request outside repository scope", "agent", agentName, "host", host, "method", req.Method)
 					writeRelayRefusal(client, reason)
 				}
 				return
@@ -524,6 +529,17 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 				}
 				continue
 			}
+		}
+		token := ""
+		if d.Inject {
+			token = r.readToken()
+		}
+		if d.Inject && token == "" && r.opts.Token != nil {
+			// A failed mint must not burn the Job's read budget, dial GitHub,
+			// or downgrade to anonymous reads. The refusal helper records the
+			// 503 and emits the throttled sandbox_relay_refused warning.
+			writeRelayUnavailable(client, sandboxReadCredentialUnavailable)
+			return
 		}
 		if host == sandboxReadAPIHost {
 			perHour := r.requestsPerHour()
@@ -542,18 +558,6 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 				return
 			}
 			upstream, upstreamBuf = up, bufio.NewReader(up)
-		}
-		token := ""
-		if d.Inject {
-			token = r.readToken()
-		}
-		if d.Inject && token == "" && r.opts.Token != nil {
-			// Fail closed: a read token that cannot be minted must not
-			// downgrade the Job to anonymous requests that burn the shared
-			// per-IP limit; the Job gets an explicit, retryable error.
-			r.p.logger.Warn("sandbox read relay: refusing request, no read credential available", "agent", agentName, "host", host)
-			writeRelayUnavailable(client, "the GitHub read credential is unavailable; retry shortly")
-			return
 		}
 		applySandboxReadAuth(req, d, token)
 		if haveCached {
