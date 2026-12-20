@@ -2586,6 +2586,11 @@ cannot link to an account are skipped, and a person the message already
 credits is recognised under any address shape — noreply or personal — and not
 named twice.
 
+GitHub acts on a closing keyword anywhere in a commit message, even inside
+backticks. When the hive builds the squash message it rewrites a reference
+quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
+and closes nothing. A closing trailer outside code is kept.
+
 ### Issues close only after the merge
 
 The hive never closes an issue for a pull request that has not merged. The
