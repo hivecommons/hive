@@ -1,0 +1,1 @@
+- The contributor relay now records and logs why a LiteLLM `/model/info` lookup did not resolve a router alias (for example `http_401` or `alias_ambiguous`) and sends it as `resolved_model_status` ([#25034](https://github.com/hivecommons/hive/issues/25034)).

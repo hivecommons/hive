@@ -26089,6 +26089,46 @@ for (const scenario of ['single upstream', 'response evidence', 'different upstr
   });
 }
 
+for (const [name, expected] of [['http 403', 'http_403'], ['ambiguous', 'alias_ambiguous'], ['long upstream', 'alias_invalid_upstream'], ['alias missing', 'alias_missing'], ['good', 'ok']]) {
+  test(`#25034 LiteLLM lookup status: ${name}`, async () => {
+    const http = require('http');
+    const entry = (model, alias = 'team/glm') => ({ model_name: alias, litellm_params: { model } });
+    const proxy = http.createServer((req, res) => {
+      if (name === 'http 403') { res.statusCode = 403; res.end('{"error":"secret-body"}'); return; }
+      const data = name === 'ambiguous' ? [entry('openai/a'), entry('openai/b')]
+        : name === 'long upstream' ? [entry('openai/' + 'x'.repeat(65))]
+          : name === 'alias missing' ? [entry('openai/a', 'other')] : [entry('openai/glm-5.3')];
+      res.end(JSON.stringify({ data }));
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
+      HIVE_LITELLM_ENDPOINT: `http://127.0.0.1:${proxy.address().port}/v1/`,
+      HIVE_LITELLM_API_KEY: 'local-test-key',
+    } });
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...a) => { logs.push(a.join(' ')); };
+    try {
+      const hub = relay.getHubs()[0];
+      await relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
+      console.log = origLog;
+      const frame = relay.__sent.find(m => m.type === 'auth_response');
+      assert.ok(frame, 'missing auth_response');
+      assert.strictEqual(frame.model_source, 'router_alias');
+      assert.strictEqual(frame.resolved_model_status, expected);
+      assert.strictEqual(frame.resolved_model, expected === 'ok' ? 'openai/glm-5.3' : undefined);
+      const lookupLogs = logs.filter(l => l.includes('LiteLLM model info lookup'));
+      assert.strictEqual(lookupLogs.length, 1);
+      assert.ok(lookupLogs[0].includes(`status=${expected}`));
+      assert.ok(!logs.join('\n').includes('local-test-key') && !logs.join('\n').includes('secret-body'));
+    } finally {
+      console.log = origLog;
+      teardown(relay);
+      await new Promise(resolve => proxy.close(resolve));
+    }
+  });
+}
+
 test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });

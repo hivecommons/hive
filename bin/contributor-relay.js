@@ -9067,8 +9067,38 @@ const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
 let liteLLMModelInfo = new Map();
 let liteLLMModelInfoExpiresAt = 0;
 let liteLLMModelInfoPending = null;
+// Why the last lookup did or did not resolve (#25034): '' until one has run,
+// else a fetch status (ok, http_<code>, timeout, bad_json, unreachable,
+// bad_endpoint) and, per alias, the reason parseLiteLLMModelInfo rejected it.
+let liteLLMFetchStatus = '';
+let liteLLMAliasProblems = new Map();
+let liteLLMLoggedStatus = '';
+let liteLLMModelInfoCount = 0;
 
-function parseLiteLLMModelInfo(doc) {
+// liteLLMLookupStatus is the lookup outcome for one alias, or '' when no
+// lookup has run yet. It never contains the key or the response body.
+function liteLLMLookupStatus(model) {
+  if (BACKEND !== 'litellm') return 'not_litellm';
+  if (!LITELLM_ENDPOINT) return 'no_endpoint';
+  if (!liteLLMFetchStatus) return '';
+  if (liteLLMFetchStatus !== 'ok') return liteLLMFetchStatus;
+  if (!liteLLMModelInfo.has(model)) return 'alias_missing';
+  if (!liteLLMModelInfo.get(model)) return liteLLMAliasProblems.get(model) || 'alias_invalid_upstream';
+  return 'ok';
+}
+
+// Log once per change: alias, status and deployments seen.
+function logLiteLLMLookup() {
+  let model = '';
+  try { model = effectiveModel() || ''; } catch (_) {}
+  const status = liteLLMLookupStatus(model);
+  const line = `${model}|${status}`;
+  if (!status || line === liteLLMLoggedStatus) return;
+  liteLLMLoggedStatus = line;
+  console.log(`LiteLLM model info lookup: alias=${model || '(none)'} status=${status} deployments=${liteLLMModelInfoCount}`);
+}
+
+function parseLiteLLMModelInfo(doc, problems) {
   const models = new Map();
   if (!doc || !Array.isArray(doc.data)) return models;
   for (const deployment of doc.data) {
@@ -9081,6 +9111,8 @@ function parseLiteLLMModelInfo(doc) {
     // truncated into a different model during attribution.
     const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
       !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
+    const conflict = valid && models.has(alias) && models.get(alias) !== upstream;
+    if (problems && (!valid || conflict) && !problems.has(alias)) problems.set(alias, valid ? 'alias_ambiguous' : 'alias_invalid_upstream');
     if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
     else models.set(alias, upstream);
   }
@@ -9094,14 +9126,19 @@ function refreshLiteLLMModelInfo() {
   if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
   if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
   let url;
-  try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  try { url = new URL(LITELLM_ENDPOINT); } catch (_) { liteLLMFetchStatus = 'bad_endpoint'; logLiteLLMLookup(); return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) { liteLLMFetchStatus = 'bad_endpoint'; logLiteLLMLookup(); return null; }
   url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/model/info';
   url.search = '';
   url.hash = '';
   const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
-  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
-    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+  const outcome = {};
+  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }, outcome).then(doc => {
+    liteLLMAliasProblems = new Map();
+    liteLLMModelInfo = parseLiteLLMModelInfo(doc, liteLLMAliasProblems);
+    liteLLMModelInfoCount = doc && Array.isArray(doc.data) ? doc.data.length : 0;
+    liteLLMFetchStatus = doc ? 'ok' : (outcome.status || 'bad_json');
+    logLiteLLMLookup();
     liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
   }).finally(() => { liteLLMModelInfoPending = null; });
   return liteLLMModelInfoPending;
@@ -9149,8 +9186,9 @@ function modelSourceFields() {
   const recorded = routerUsageResolvedFields(model);
   if (recorded.resolved_model) return { ...out, ...recorded };
   const configured = liteLLMModelInfo.get(model);
-  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
-  return out;
+  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config', resolved_model_status: 'ok' };
+  const status = liteLLMLookupStatus(model);
+  return status ? { ...out, resolved_model_status: status } : out;
 }
 
 // --- Router request-log adapters (#23795) -----------------------------------
@@ -9309,15 +9347,18 @@ function routerUsagePagination(adapter, doc) {
 // getRouterJSON fetches proxy metadata as parsed JSON, or null on any failure:
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
-function getRouterJSON(url, headers, requestOptions) {
+function getRouterJSON(url, headers, requestOptions, outcome) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    // outcome (optional) receives why a null answer is null; never the body.
+    const why = (status) => { if (outcome && !outcome.status) outcome.status = status; };
     let req;
     try {
       const mod = url.protocol === 'https:' ? https : http;
       req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
+          why(`http_${res.statusCode}`);
           res.resume();
           finish(null);
           return;
@@ -9330,14 +9371,17 @@ function getRouterJSON(url, headers, requestOptions) {
           chunks.push(c);
         });
         res.on('end', () => {
-          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
+          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { why('bad_json'); finish(null); }
         });
         res.on('error', () => finish(null));
         res.on('aborted', () => finish(null));
       });
     } catch (_) { finish(null); return; }
-    req.on('timeout', () => { req.destroy(); finish(null); });
-    req.on('error', () => finish(null));
+    req.on('timeout', () => { why('timeout'); req.destroy(); finish(null); });
+    req.on('error', (err) => {
+      why(err && (err.name === 'AbortError' || err.name === 'TimeoutError' || err.code === 'ABORT_ERR') ? 'timeout' : 'unreachable');
+      finish(null);
+    });
   });
 }
 
