@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.3)
+
+### Fixed
+
+- A red `mobile-shots` or `render-evidence` check no longer returns an approved PR to its author as "CI failed": both dashboard screenshot jobs are reporting-only and never block a merge (#25580).
+
 ## 2026-12-20 (v6.342.2)
 
 ### Fixed
