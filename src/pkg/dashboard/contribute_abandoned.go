@@ -185,7 +185,7 @@ func (h *ContributeWSHub) releaseClaimsForAdoptedPR(a automerge.ContributorAband
 	login := strings.TrimSpace(strings.TrimPrefix(a.Author, "@"))
 	for _, c := range l.List() {
 		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != a.PR ||
-			!strings.EqualFold(c.Holder, login) || !strings.EqualFold(c.PRRepo, strings.TrimSpace(a.Repo)) {
+			!strings.EqualFold(c.Holder, login) || !sameRepoSpelling(c.PRRepo, a.Repo) {
 			continue
 		}
 		for _, r := range l.ReleaseByHolderID(c.HolderID, claims.ReasonPRAdopted, c.Key()) {

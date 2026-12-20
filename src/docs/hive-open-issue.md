@@ -140,6 +140,8 @@ flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
 Omitting it leaves GitHub's default (`completed`). The flag is ignored when
 closing a pull request and does not bypass any close gate for issues.
 
+Pass `--override-reason "<text>"` (or `--body`) to say why you are closing. The hive posts that text on the item just before it closes it, so the reader sees the reason. On a person's bug report under the reporter-confirmation gate, the same text is posted inside the override note instead.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open

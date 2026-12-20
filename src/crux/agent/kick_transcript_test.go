@@ -42,6 +42,7 @@ func TestRenderKickTranscript_Golden(t *testing.T) {
 	}{
 		{"copilot", "copilot_events.jsonl", "copilot_events.golden", renderCopilotTranscript},
 		{"claude", "claude_session.jsonl", "claude_session.golden", renderClaudeTranscript},
+		{"bob", "bob_task_rows.jsonl", "bob_task_rows.golden", renderBobTranscript},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tc.render(strings.NewReader(readTranscriptFixture(t, tc.fixture)), time.Time{})

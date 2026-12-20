@@ -842,6 +842,10 @@ type Client struct {
 	// re-installs it while the PR-request watcher goroutine may be reading it.
 	hiveIdentityMu sync.RWMutex
 	hiveIdentity   HiveIdentity
+	// relayOwnPRs remembers the open PRs ("repo#number") whose body carried a
+	// contributor relay's footer, because a later body edit can drop it
+	// (hivecommons/hive#25677).
+	relayOwnPRs sync.Map
 	// commitTrees memoizes "owner/repo@commitSHA" -> tree SHA for the
 	// duplicate-payload guard (pr_duplicate_tree.go, #5111). A commit's tree
 	// can never change, so unlike defaultBranches this cache has no staleness
@@ -4070,6 +4074,18 @@ func (c *Client) fetchFailureExcerpts(ctx context.Context, owner, repo string, r
 				msg = msg[:300]
 			}
 			msgs = append(msgs, msg)
+		}
+		if len(msgs) == 0 {
+			// No annotations: an app check such as DCO says why only in its
+			// summary (hivecommons/hive#25690).
+			if run, _, err := c.client.Checks.GetCheckRun(ctx, owner, repo, id); err == nil {
+				for _, line := range checkSummaryLines(run.GetOutput().GetSummary()) {
+					if !seen[line] {
+						seen[line] = true
+						msgs = append(msgs, line)
+					}
+				}
+			}
 		}
 		// A bare "exit code N" annotation only earns a slot when the run
 		// has no more informative message to report.

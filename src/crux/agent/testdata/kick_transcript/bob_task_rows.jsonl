@@ -1,0 +1,8 @@
+{"task_id":"task-1","role":"system","data":"{\"role\":\"system\",\"content\":\"SYSTEM PROMPT\"}","created_at":1797778800000}
+{"task_id":"task-1","role":"user","data":"{\"role\":\"user\",\"content\":\"fix issue 42\"}","created_at":1797778801000}
+{"task_id":"task-1","role":"assistant","data":"{\"role\":\"assistant\",\"content\":\"Checking the tree.\",\"toolCalls\":[{\"id\":\"call_1\",\"name\":\"execute_command\",\"arguments\":{}}]}","created_at":1797778802000}
+{"task_id":"task-1","role":"tool","data":"{\"role\":\"tool\",\"content\":\"On branch main\\nnothing to commit\\nExit code: 0\",\"toolUsage\":{\"signature\":{\"id\":\"call_1\",\"name\":\"execute_command\",\"arguments\":{\"command\":\"git status\"}}},\"_meta\":{\"outputPath\":\"/data/home/.bob/tmp/call_1.txt\"}}","created_at":1797778803000}
+{"task_id":"task-1","role":"tool","data":"{\"role\":\"tool\",\"content\":\"ENOENT: no such file\",\"toolUsage\":{\"signature\":{\"id\":\"call_2\",\"name\":\"read_file\",\"arguments\":{\"path\":\"missing.go\"},\"isError\":true}}}","created_at":1797778804000}
+{"task_id":"task-1","role":"shell-command","data":"{\"role\":\"shell-command\",\"content\":\"ls\\nmain.go\",\"details\":{\"exitCode\":0}}","created_at":1797778805000}
+{"task_id":"task-1","role":"error","data":"{\"role\":\"error\",\"content\":\"rate limited, retrying\"}","created_at":1797778806000}
+{"task_id":"task-1","role":"assistant","data":"{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Running the tests.\"}],\"toolCalls\":[{\"id\":\"call_3\",\"name\":\"execute_command\",\"arguments\":{}}]}","created_at":1797778807000}

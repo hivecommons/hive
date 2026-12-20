@@ -243,59 +243,114 @@ func TestExternalWorkerPresenceRefusesUngrantedRole(t *testing.T) {
 }
 
 // A presence record is a liveness lease, not a permission lease. Revoking the
-// grant (or downgrading the trust tier) mid-TTL must remove the worker and its
-// items at once, and must stop the row covering the role in the unregistered
-// list, rather than waiting for the TTL to lapse.
-func TestExternalWorkerPresenceDisappearsWhenGrantRevokedMidTTL(t *testing.T) {
+// grant (or downgrading the trust tier) mid-TTL must change the row at once:
+// the worker is still heartbeating, so its row STAYS but is marked
+// NotAuthorized with the hub's own refusal as the reason (the operator must
+// see "connected but will be refused", not a silent disappearance), and it
+// stops covering the role in the unregistered list rather than waiting for
+// the TTL to lapse.
+func TestExternalWorkerPresenceMarkedNotAuthorizedWhenGrantRevokedMidTTL(t *testing.T) {
 	s := presenceTestServer(t,
 		[]string{"reviewer"},
 		[]config.ClankerAgentGrant{
 			{Login: "alice", Role: "reviewer"},
-			// A second login keeps the role granted, so the role still appears
-			// in the unregistered computation and only live coverage can hide
-			// the warning.
-			{Login: "bob", Role: "reviewer"},
+			// A second login keeps the role granted (with a runner cap, so
+			// the role still expects a runner), so the role still appears in
+			// the unregistered computation and only live authorized coverage
+			// can hide the warning.
+			{Login: "bob", Role: "reviewer", MaxRunners: 2},
 		})
 	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[{"repo":"o/r","number":7,"kind":"review"}],"ttl_s":900}`); rec.Code != http.StatusOK {
 		t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	now := time.Now()
 	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 0 {
-		t.Fatalf("a fresh presence row must cover reviewer: %+v", unreg)
+		t.Fatalf("a fresh authorized presence row must cover reviewer: %+v", unreg)
 	}
 
 	// Revoke alice's grant only. Her record is still well inside its 900 s
-	// TTL, so anything that still renders it is trusting the stored row.
-	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "bob", Role: "reviewer"}}
-	for _, row := range decodePresenceAgentRows(t, s, now) {
-		if row.Transport == "external" && row.Login == "alice" {
-			t.Fatalf("a revoked worker is still rendered: %+v", row)
+	// TTL; the row must stay, visibly refused, naming the missing grant.
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "bob", Role: "reviewer", MaxRunners: 2}}
+	rows := decodePresenceAgentRows(t, s, now)
+	var alice *FrontendClankerAgent
+	for i := range rows {
+		if rows[i].Transport == "external" && rows[i].Login == "alice" {
+			alice = &rows[i]
 		}
+	}
+	if alice == nil {
+		t.Fatalf("a revoked worker vanished instead of being marked: %+v", rows)
+	}
+	if !alice.NotAuthorized || !strings.Contains(alice.AuthorizationReason, "no grant to run agent role") {
+		t.Fatalf("revoked worker row = %+v, want NotAuthorized naming the missing grant", *alice)
 	}
 	unreg := s.unregisteredClankerRoles(now)
 	if len(unreg) != 1 || unreg[0].Role != "reviewer" {
-		t.Fatalf("a revoked presence row still covered reviewer: %+v", unreg)
+		t.Fatalf("an unauthorized presence row still covered reviewer: %+v", unreg)
 	}
 
 	// Restore the grant and downgrade the trust tier instead: the grant
-	// survives, but the role floor does not, so the row must disappear and
-	// the role must be reported unregistered again.
+	// survives, but the role floor does not, so the row must be re-marked
+	// with the trust refusal and stay out of coverage.
 	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{
 		{Login: "alice", Role: "reviewer"},
-		{Login: "bob", Role: "reviewer"},
+		{Login: "bob", Role: "reviewer", MaxRunners: 2},
 	}
 	writeContributorProfileForTest(t, &ContributorProfile{
 		GitHubUsername: "alice",
 		ContributorID:  "c-alice",
 		TrustTier:      "newcomer",
 	})
-	for _, row := range decodePresenceAgentRows(t, s, now) {
-		if row.Transport == "external" && row.Login == "alice" {
-			t.Fatalf("a trust-downgraded worker is still rendered: %+v", row)
+	rows = decodePresenceAgentRows(t, s, now)
+	alice = nil
+	for i := range rows {
+		if rows[i].Transport == "external" && rows[i].Login == "alice" {
+			alice = &rows[i]
 		}
 	}
+	if alice == nil || !alice.NotAuthorized || !strings.Contains(alice.AuthorizationReason, "trust tier") {
+		t.Fatalf("trust-downgraded worker row = %+v, want NotAuthorized naming the trust floor", alice)
+	}
 	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 1 || unreg[0].Role != "reviewer" {
-		t.Fatalf("a trust-downgraded presence row still covered reviewer: %+v", unreg)
+		t.Fatalf("an unauthorized presence row still covered reviewer: %+v", unreg)
+	}
+}
+
+// The relay half of the not-authorized state: an ordinary relay role claim is
+// admitted once at auth time and never re-checked, so a role the config has
+// since stopped permitting keeps its socket and its row — and the row must
+// say the hub would refuse it today, with the gate that fails. The row still
+// lists (the runner is live), but it never covers its role.
+func TestOrdinaryRelayNotAuthorizedNamesTheFailingGate(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"scanner"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: 2}})
+	now := time.Now()
+	// alice's tier is below the scanner floor (contributor), so the ordinary
+	// path refuses the claim she already holds.
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "alice",
+		ContributorID:  "c-alice",
+		TrustTier:      "newcomer",
+	})
+	relay := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "newcomer"},
+		role:     "scanner",
+		lastPong: now,
+	}
+	s.contributeHub.mu.Lock()
+	s.contributeHub.connections["c-alice"] = relay
+	s.contributeHub.mu.Unlock()
+
+	rows := s.contributeHub.ClankerAgents(now)
+	if len(rows) != 1 {
+		t.Fatalf("the live relay row must stay listed: %+v", rows)
+	}
+	if !rows[0].NotAuthorized || !strings.Contains(rows[0].AuthorizationReason, "trust tier") {
+		t.Fatalf("relay row = %+v, want NotAuthorized naming the trust floor", rows[0])
+	}
+	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 1 || unreg[0].Role != "scanner" {
+		t.Fatalf("an unauthorized relay must not cover its role: %+v", unreg)
 	}
 }
 
@@ -382,13 +437,15 @@ func TestExternalWorkerPresenceBoundsItems(t *testing.T) {
 }
 
 // A granted role with neither a live relay nor a presence heartbeat is listed
-// as unregistered; one fresh presence row takes it off the list.
+// as unregistered when a runner is expected (here: the grant caps
+// max_runners, so at least one runner is expected); one fresh presence row
+// takes it off the list.
 func TestUnregisteredClankerRolesListsRolesWithNoRunner(t *testing.T) {
 	s := presenceTestServer(t,
 		[]string{"reviewer", "scanner"},
 		[]config.ClankerAgentGrant{
-			{Login: "alice", Role: "reviewer"},
-			{Login: "alice", Role: "scanner"},
+			{Login: "alice", Role: "reviewer", MaxRunners: 3},
+			{Login: "alice", Role: "scanner", MaxRunners: 3},
 		})
 	now := time.Now()
 
@@ -412,6 +469,59 @@ func TestUnregisteredClankerRolesListsRolesWithNoRunner(t *testing.T) {
 	}
 }
 
+// The false positive behind the operator's report: sec-check and telemetry
+// hold grants, their lanes are empty and the autoscaler deliberately keeps
+// them at zero runners, so "no runner registered" was noise. A granted role
+// with no runner, no runnable work, no replica floor and no max_runners cap
+// is quiet; the moment its lane holds work the warning comes back, naming the
+// demand.
+func TestUnregisteredClankerRoleQuietWhenIdle(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"scanner"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}})
+	now := time.Now()
+
+	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 0 {
+		t.Fatalf("an idle granted role with an empty lane warned: %+v", unreg)
+	}
+
+	// Two issues in the scanner lane are runnable work: the warning must
+	// come back and count them, not page the lane at one. The scanner lane
+	// reads the board's actionable band (#25683), so the issues carry
+	// stage/010-actionable the way real scanner work does — a title keyword
+	// alone no longer routes work to the scanner.
+	setStatusIssues(s,
+		map[string]any{"number": float64(1), "title": "scanner keeps crashing", "author": "bob", "labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "fix the widget queue", "author": "bob", "labels": []any{"stage/010-actionable"}})
+	unreg := s.unregisteredClankerRoles(now)
+	if len(unreg) != 1 || unreg[0].Role != "scanner" {
+		t.Fatalf("unregistered roles = %+v, want scanner once its lane has work", unreg)
+	}
+	if !strings.Contains(unreg[0].Reason, "2 item(s) are waiting in its lane") {
+		t.Fatalf("reason %q must count the lane's demand", unreg[0].Reason)
+	}
+}
+
+// A configured replica floor is a runner expectation all by itself: the role
+// is configured to run, so an unoccupied grant warns even with an empty lane.
+func TestUnregisteredClankerRoleWarnsOnConfiguredFloor(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	reviewer := s.deps.Config.Agents["reviewer"]
+	reviewer.Replicas = 2
+	s.deps.Config.Agents["reviewer"] = reviewer
+	now := time.Now()
+
+	unreg := s.unregisteredClankerRoles(now)
+	if len(unreg) != 1 || unreg[0].Role != "reviewer" {
+		t.Fatalf("unregistered roles = %+v, want reviewer on its configured floor", unreg)
+	}
+	if !strings.Contains(unreg[0].Reason, "configured to run") {
+		t.Fatalf("reason %q must name the configured floor", unreg[0].Reason)
+	}
+}
+
 // The bug behind the operator's screenshot: a role with live runners still
 // showed its "no runner registered" placeholder next to the real
 // "scanner @login x8" row, because only ADMITTED runners covered the role.
@@ -421,8 +531,8 @@ func TestUnregisteredClankerRoleCoveredByUnadmittedRelay(t *testing.T) {
 	s := presenceTestServer(t,
 		[]string{"reviewer", "scanner"},
 		[]config.ClankerAgentGrant{
-			{Login: "alice", Role: "reviewer"},
-			{Login: "alice", Role: "scanner"},
+			{Login: "alice", Role: "reviewer", MaxRunners: 2},
+			{Login: "alice", Role: "scanner", MaxRunners: 2},
 		})
 	now := time.Now()
 	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 2 {
@@ -457,5 +567,136 @@ func TestUnregisteredClankerRoleCoveredByUnadmittedRelay(t *testing.T) {
 	unreg := s.unregisteredClankerRoles(now)
 	if len(unreg) != 1 || unreg[0].Role != "reviewer" {
 		t.Fatalf("unregistered roles = %+v, want only reviewer: a live unadmitted relay must cover scanner", unreg)
+	}
+}
+
+// The All agents inspector's owner actions: POST /api/contribute/clanker-grant
+// writes (authorize) and removes (block) a hub.clanker_agent_grants entry
+// through the same validate-and-save path the governor hub settings use, is
+// owner-only, and a block refuses the live runner of that login and role.
+func TestContributeClankerGrantAuthorizeAndBlock(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "bob", Role: "reviewer", MaxRunners: 2}})
+
+	grantRequest := func(role, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/contribute/clanker-grant", strings.NewReader(body))
+		if role != "" {
+			req.Header.Set("X-Hive-Role", role)
+			if role == "owner" {
+				req.Header.Set(ownerRoleVerifiedHeader, "true")
+			}
+		}
+		rec := httptest.NewRecorder()
+		s.handleContributeClankerGrant(rec, req)
+		return rec
+	}
+
+	// Not the owner: refused, nothing written.
+	if rec := grantRequest("merger", `{"login":"alice","role":"reviewer","action":"authorize"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Hub.HasClankerAgentGrant("alice", "reviewer") {
+		t.Fatal("a non-owner write added a grant")
+	}
+	if rec := grantRequest("", `{"login":"alice","role":"reviewer","action":"authorize"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous status = %d, want 403", rec.Code)
+	}
+	// Unknown action and unknown role are refused with a plain 400.
+	if rec := grantRequest("owner", `{"login":"alice","role":"reviewer","action":"maybe"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown action status = %d, want 400", rec.Code)
+	}
+	if rec := grantRequest("owner", `{"login":"alice","role":"not-a-role","action":"authorize"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown role status = %d, want 400", rec.Code)
+	}
+
+	// Before: alice (trusted, granted nothing) is refused the reviewer role.
+	if allowed, reason, _ := s.localClankerGate("alice", "reviewer"); allowed {
+		t.Fatal("precondition: alice must start ungranted for reviewer")
+	} else if !strings.Contains(reason, "no grant to run agent role") {
+		t.Fatalf("precondition reason = %q, want the missing-grant refusal", reason)
+	}
+
+	// Authorize writes the missing grant; the gate admits at once.
+	if rec := grantRequest("owner", `{"login":"alice","role":"reviewer","action":"authorize"}`); rec.Code != http.StatusOK {
+		t.Fatalf("authorize status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !s.deps.Config.Hub.HasClankerAgentGrant("alice", "reviewer") {
+		t.Fatal("authorize did not add the grant")
+	}
+	if allowed, _, _ := s.localClankerGate("alice", "reviewer"); !allowed {
+		t.Fatal("authorize left the gate closed for alice")
+	}
+
+	// A live runner of the pair, admitted on the Clanker path.
+	now := time.Now()
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "reviewer",
+		clankerAgent: true,
+		lastPong:     now,
+	}
+	s.contributeHub.mu.Lock()
+	s.contributeHub.connections["c-alice"] = conn
+	s.contributeHub.mu.Unlock()
+
+	// Block removes the grant and refuses the runner: the connection is
+	// demoted (closed for a real socket) and the gate is shut again.
+	if rec := grantRequest("owner", `{"login":"alice","role":"reviewer","action":"block"}`); rec.Code != http.StatusOK {
+		t.Fatalf("block status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Hub.HasClankerAgentGrant("alice", "reviewer") {
+		t.Fatal("block did not remove the grant")
+	}
+	conn.mu.Lock()
+	stillClanker := conn.clankerAgent
+	conn.mu.Unlock()
+	if stillClanker {
+		t.Fatal("block left the live runner admitted")
+	}
+	if allowed, _, _ := s.localClankerGate("alice", "reviewer"); allowed {
+		t.Fatal("block left the gate open for alice")
+	}
+	// bob's untouched grant survives the block.
+	if !s.deps.Config.Hub.HasClankerAgentGrant("bob", "reviewer") {
+		t.Fatal("block removed another login's grant")
+	}
+}
+
+// Authorize accepts a role an agent carries under its Role field with a
+// different key — the same AgentForRole resolution relay admission and the
+// config validation apply — so the owner's action never 400s on a role a
+// runner was actually refused for, and hive-doctor (which needs no agents
+// entry) authorizes too.
+func TestContributeClankerGrantAuthorizesRoleResolvedByAgentRole(t *testing.T) {
+	s := presenceTestServer(t, []string{"reviewer"}, nil)
+	s.deps.Config.Agents["relief"] = config.AgentConfig{Role: "fixer", Enabled: true}
+
+	ownerGrant := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/contribute/clanker-grant", strings.NewReader(body))
+		req.Header.Set("X-Hive-Role", "owner")
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+		rec := httptest.NewRecorder()
+		s.handleContributeClankerGrant(rec, req)
+		return rec
+	}
+
+	if rec := ownerGrant(`{"login":"alice","role":"fixer","action":"authorize"}`); rec.Code != http.StatusOK {
+		t.Fatalf("authorize resolved role status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !s.deps.Config.Hub.HasClankerAgentGrant("alice", "fixer") {
+		t.Fatal("the resolved role's grant was not written")
+	}
+	if !s.deps.Config.Hub.ClankerAgentRoleSet()["fixer"] {
+		t.Fatal("the resolved role was not added to hub.clanker_agent_roles")
+	}
+	if allowed, reason, _ := s.localClankerGate("alice", "fixer"); !allowed {
+		t.Fatalf("the gate still refuses the resolved role: %s", reason)
+	}
+
+	// An unresolvable role is still refused: the resolution widens the
+	// endpoint to what the hub itself resolves, no further.
+	if rec := ownerGrant(`{"login":"alice","role":"not-a-role","action":"authorize"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown role status = %d, want 400", rec.Code)
 	}
 }

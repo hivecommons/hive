@@ -97,39 +97,82 @@ func scannerClankerConn() *ContributorConnection {
 	}
 }
 
-// TestScannerClankerLaneFiltering pins the wildcard fix: a scanner Clanker
-// receives scanner-lane work by the lane's own filters, not every issue.
+// TestScannerClankerLaneFiltering pins the scanner lane's band: a scanner
+// Clanker receives the board's actionable issues — including one whose title
+// and labels carry none of the scanner role's keywords — and never an
+// unstaged issue, whatever its title says.
 func TestScannerClankerLaneFiltering(t *testing.T) {
 	hub, s := scannerClankerHub(t, []string{"bug", "triage"})
 	setStatusIssues(s,
-		map[string]any{"number": float64(1), "title": "ordinary bug in parser", "author": "bob"},
-		map[string]any{"number": float64(2), "title": "improve the documentation landing page", "author": "bob"},
+		map[string]any{"number": float64(1), "title": "improve the documentation landing page", "author": "bob",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "ordinary bug in parser", "author": "bob"},
 	)
-	if !hub.issueMatchesAgentRole("scanner", "ordinary bug in parser", nil, "") {
-		t.Fatal("an in-lane issue must match the scanner lane")
+	if !hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(1), "title": "improve the documentation landing page", "labels": []any{"stage/010-actionable"}}) {
+		t.Fatal("a stage/010-actionable issue must match the scanner lane even without a keyword")
 	}
-	if hub.issueMatchesAgentRole("scanner", "improve the documentation landing page", nil, "") {
-		t.Fatal("an issue outside the scanner lane's filters must not match")
+	if hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(2), "title": "ordinary bug in parser"}) {
+		t.Fatal("an unstaged issue must not match the scanner lane, whatever its title says")
 	}
 	msg := hub.selectTask(scannerClankerConn())
 	if msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
-		t.Fatalf("scanner Clanker should receive only scanner-lane work (#1), got %+v", msg)
+		t.Fatalf("scanner Clanker should receive the actionable issue (#1), got %+v", msg)
 	}
 }
 
 // TestOutOfLaneIssueIsNotOffered pins that an issue labelled for another
-// role's lane is not stolen on a keyword overlap.
+// role's lane is not stolen on a keyword overlap — for a KEYWORD lane. The
+// scanner is deliberately exempt (see
+// TestScannerTakesActionableIssueWhateverItsClassifierLane): its lane is the
+// board's actionable band, which no classifier lane can fence it out of.
 func TestOutOfLaneIssueIsNotOffered(t *testing.T) {
-	hub, s := scannerClankerHub(t, []string{"bug"})
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["quality"] = config.AgentConfig{Role: "quality", Enabled: true, LaneKeywords: []string{"test-coverage"}}
+	cfg.Hub.ClankerAgentRoles = []string{"quality"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "quality"}}
 	setStatusIssues(s, map[string]any{
-		"number": float64(3), "title": "bug: test coverage gap", "author": "bob", "lane": "quality",
+		"number": float64(3), "title": "bug: test coverage gap", "author": "bob", "lane": "scanner",
+		"labels": []any{"stage/010-actionable"},
 	})
-	if hub.issueMatchesAgentRole("scanner", "bug: test coverage gap", nil, "quality") {
-		t.Fatal("scanner must not take an issue the enumerator placed in the quality lane")
+	if hub.issueMatchesAgentRole("quality", "myorg/repo1", map[string]any{
+		"number": float64(3), "title": "bug: test coverage gap", "lane": "scanner",
+	}) {
+		t.Fatal("quality must not take an issue the enumerator placed in the scanner lane")
 	}
-	msg := hub.selectTask(scannerClankerConn())
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "quality",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
 		t.Fatalf("out-of-lane issue was offered: %+v", msg)
+	}
+}
+
+// TestScannerTakesActionableIssueWhateverItsClassifierLane pins the board
+// agreement: the Activity Monitor's 010 band says "waiting for the scanner to
+// pick it up" for every actionable issue, with no agent-lane carve-out, so the
+// enumerator's lane field never fences the scanner out of actionable work.
+func TestScannerTakesActionableIssueWhateverItsClassifierLane(t *testing.T) {
+	hub, s := scannerClankerHub(t, []string{"bug"})
+	setStatusIssues(s, map[string]any{
+		"number": float64(3), "title": "test coverage gap in the relaunch path", "author": "bob", "lane": "quality",
+		"labels": []any{"stage/010-actionable"},
+	})
+	if !hub.issueMatchesAgentRole("scanner", "myorg/repo1", map[string]any{
+		"number": float64(3), "title": "test coverage gap in the relaunch path", "lane": "quality",
+		"labels": []any{"stage/010-actionable"},
+	}) {
+		t.Fatal("scanner must take an actionable issue the classifier placed in the quality lane: the board's band has no agent lanes")
+	}
+	msg := hub.selectTask(scannerClankerConn())
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 3 {
+		t.Fatalf("scanner Clanker should receive the actionable quality-lane issue (#3), got %+v", msg)
 	}
 }
 
@@ -153,11 +196,13 @@ func TestScannerClankerWithDisabledOrFilterlessLaneReceivesNothing(t *testing.T)
 		t.Fatalf("disabled scanner refusal reason = %q", msg.Reason)
 	}
 
-	// Filterless: the lane exists but matches only issues explicitly in it.
+	// Filterless: the lane exists but matches only issues the board shows in
+	// its actionable band — an unstaged issue is not in it.
 	hub, s = scannerClankerHub(t, nil)
 	setStatusIssues(s, map[string]any{"number": float64(2), "title": "ordinary bug", "author": "bob"})
-	if hub.issueMatchesAgentRole("scanner", "ordinary bug", nil, "") {
-		t.Fatal("a filterless scanner lane must not match an unlabelled issue")
+	if hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(2), "title": "ordinary bug"}) {
+		t.Fatal("a filterless scanner lane must not match an unstaged issue")
 	}
 	msg = hub.selectTask(scannerClankerConn())
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
@@ -207,10 +252,14 @@ func TestCIQueueRoleIsNotHandedIssuesByTheSelector(t *testing.T) {
 	if lane := resolveClankerLane(cfg, "ci-maintainer"); lane.Kind != clankerLaneCIQueue {
 		t.Fatalf("ci-maintainer lane = %+v, want ci_queue", lane)
 	}
-	if hub.issueMatchesAgentRole("ci-maintainer", "ci: coverage job red on main", []string{"workflow-failure"}, "") {
+	if hub.issueMatchesAgentRole("ci-maintainer", "myorg/repo1", map[string]any{
+		"title": "ci: coverage job red on main", "labels": []any{"workflow-failure"},
+	}) {
 		t.Fatal("a ci_queue role must not match an issue by keyword")
 	}
-	if hub.issueMatchesAgentRole("ci-maintainer", "nightly failed", nil, "ci-maintainer") {
+	if hub.issueMatchesAgentRole("ci-maintainer", "myorg/repo1", map[string]any{
+		"title": "nightly failed", "lane": "ci-maintainer",
+	}) {
 		t.Fatal("a ci_queue role must not match an issue even when labelled with its lane")
 	}
 	setStatusIssues(s, map[string]any{
@@ -377,7 +426,8 @@ func roleWorkPost(t *testing.T, s *Server, path, user string, body any) *httptes
 // same for every lane.
 func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
 		map[string]any{"number": float64(2), "title": "docs only", "author": "bob"},
 	)
 	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")

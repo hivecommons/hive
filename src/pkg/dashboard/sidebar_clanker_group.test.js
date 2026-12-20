@@ -53,6 +53,9 @@ function render(clankerAgents, options) {
   const win = { _lastAgents: [] };
   if (clankerAgents !== undefined) win._lastClankerAgents = clankerAgents;
   if (options.status) win._lastStatus = options.status;
+  // The sidebar's owner-only actions read the viewer's role the same way the
+  // compliance and knowledge surfaces do.
+  if (options.role) win._hiveRole = options.role;
   if (!options.snapshotOnly) {
     // A full status render assigns the payload's own lists to the fast-path
     // globals, exactly as refresh.js does; absent that, the empty list is what
@@ -114,8 +117,9 @@ function render(clankerAgents, options) {
 
 function rows(body) {
   // A hover may carry literal newlines, so rows are delimited by their end,
-  // not by line breaks.
-  return body.match(/<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header[^"]*"[\s\S]*?(?:ClankeR|external)<\/span><\/button>/g) || [];
+  // not by line breaks. A row ends at its last badge: the runner badge, or
+  // the not-authorized lock pill when a row carries one.
+  return body.match(/<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header[^"]*"[\s\S]*?(?:ClankeR|external|🔒 [^<]*)<\/span><\/button>/g) || [];
 }
 
 function titleOf(row) {
@@ -671,4 +675,101 @@ test('expandable nav rows: all six disclosures still expand and collapse', () =>
 
     renders.length = 0;
   }
+});
+
+// ── Instance-row indent (#25611 follow-up) ─────────────────────────────────
+// The operator's screenshot showed child instance rows flush with the panel
+// edge, left of the role row's own text: the instances container's flat
+// --sp-6 inset was smaller than the role row's content inset (8px margin +
+// calc(12px + grip + gap) padding). The container now indents by the SAME
+// nav tokens the role row uses, so the guide line begins under the parent's
+// text and tracks any grip/gap change.
+test('instance rows are indented under the role row they belong to', () => {
+  const rule = html.match(/\.oc-clanker-instances \{([^}]*)\}/);
+  assert.ok(rule, 'the instances container has a rule');
+  assert.match(rule[1], /margin: var\(--sp-0\) 8px;/, 'mirrors the role row\'s 8px side margin');
+  assert.match(rule[1], /padding: [^;]*calc\(var\(--oc-nav-item-pad-x\) \+ var\(--oc-nav-child-inset\)/,
+    'the left inset is built from the role row\'s own nav tokens');
+  const inst = html.match(/\.oc-clanker-instance \{([^}]*)\}/);
+  assert.ok(inst, 'the instance row has a rule');
+  assert.match(inst[1], /border-left: 1px solid var\(--border\);/, 'the guide line stays on the row');
+  // And the DOM keeps the rows inside that container (grouped render above
+  // already pins one child row per instance inside the panel).
+  const { body } = render([presence('clubanderson', 'reviewer', 'worker-1', '2026-12-19T00:00:00Z')]);
+  assert.match(body, /<div class="oc-clanker-instances[^"]*" id="oc-clanker-instances-reviewer-clubanderson"[^>]*><div class="oc-clanker-instance">/,
+    'instance rows render inside the indented container');
+});
+
+// ── Live but not authorized ────────────────────────────────────────────────
+// Three states per role/runner: authorized and live (normal), LIVE BUT NOT
+// AUTHORIZED (a lock pill naming the missing gate, never the "no runner
+// registered" warning, which means the opposite), and authorized with no
+// runner (the warning, only when work or a configured floor justifies it).
+function unauthorized(login, role, instance, reason, extra) {
+  return Object.assign({
+    login, role, transport: 'external', instance, since: '2026-12-19T00:00:00Z',
+    admitted: false, items: [], notAuthorized: true, authorizationReason: reason,
+  }, extra || {});
+}
+
+test('a live but not authorized runner carries a lock pill naming the gate', () => {
+  const reason = 'contributor "clubanderson" has no grant to run agent role "reviewer" in a Clanker; add one to hub.clanker_agent_grants';
+  const { body } = render([unauthorized('clubanderson', 'reviewer', 'worker-1', reason)]);
+  const [row] = rows(body);
+  assert.match(body, /data-clanker-unauthorized="reviewer:clubanderson"/, 'the group is marked');
+  const pill = row.match(/<span class="oc-clanker-unauthorized"[^>]*>/);
+  assert.ok(pill, 'the lock pill renders on the role row: ' + row);
+  const quoted = esc(reason).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(pill[0], new RegExp('title="' + quoted + '"'),
+    'the pill hover carries the hub refusal verbatim');
+  assert.match(row, />🔒 not authorized</, 'the pill text is its own state, not the runner warning');
+  assert.doesNotMatch(row, /no runner registered/, 'never the unregistered warning');
+  const title = titleOf(row);
+  assert.match(title, /not authorized - the hub would refuse this role claim today/, 'the hover names the state');
+  assert.ok(title.includes(reason), 'the hover names the missing gate');
+  // The child instance keeps its own marker with the reason on hover.
+  const instances = body.match(/<div class="oc-clanker-instance">[\s\S]*?<\/div>/g) || [];
+  assert.match(instances[0], /<span class="oc-clanker-instance-unauth"[^>]*>not authorized<\/span>/, 'the instance row is marked');
+  assert.match(instances[0], new RegExp('title="' + quoted + '"'), 'the instance marker carries the reason');
+});
+
+test('owner actions render for the owner only, and refresh from the hub', () => {
+  const reason = 'agent role "reviewer" is not enabled for contributor delegation';
+  const roster = [unauthorized('clubanderson', 'reviewer', 'worker-1', reason)];
+  const owner = render(roster, { role: 'owner' }).body;
+  const authRow = owner.match(/<div class="oc-clanker-auth-row">[\s\S]*?<\/span><\/div>/);
+  assert.ok(authRow, 'the owner sees an action bar: ' + owner);
+  assert.match(authRow[0], /data-action="ocClankerAuthorize" data-clanker-agent="reviewer:clubanderson"/, 'Authorize targets the pair');
+  assert.match(authRow[0], /data-action="ocClankerBlock" data-clanker-agent="reviewer:clubanderson"/, 'Block targets the pair');
+  assert.match(authRow[0], new RegExp(esc(reason).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'the bar shows the reason inline');
+  const viewer = render(roster).body;
+  assert.match(viewer, /oc-clanker-unauthorized/, 'a non-owner still sees the state');
+  assert.doesNotMatch(viewer, /ocClankerAuthorize|ocClankerBlock/, 'a non-owner gets no actions');
+  // The click handlers exist in the shipped source and end in a hub refresh,
+  // never an optimistic flip.
+  for (const name of ['ocClankerRunnerAuthAction', 'ocClankerAuthorize', 'ocClankerBlock']) {
+    assert.ok(source.includes('function ' + name + '('), name + ' is defined in sidebar.js');
+  }
+  const handler = source.match(/async function ocClankerRunnerAuthAction[\s\S]*?\n    \}/);
+  assert.ok(handler, 'the handler is extractable');
+  assert.match(handler[0], /\/api\/contribute\/clanker-grant/, 'it posts the grant endpoint');
+  assert.match(handler[0], /refreshStatus\(\)/, 'it refreshes from the hub');
+});
+
+test('a mixed group counts its unauthorized instances without un-admitting the rest', () => {
+  const reason = 'trust tier "newcomer" cannot claim agent role "scanner"';
+  const roster = [
+    clanker('clubanderson', 'scanner', 'c-01', '2026-12-10T00:00:00Z', { instanceId: 'c-01-1' }),
+    unauthorized('clubanderson', 'scanner', 'worker-9', reason),
+  ];
+  const { body } = render(roster);
+  const [row] = rows(body);
+  assert.match(row, />🔒 1 not authorized</, 'the pill counts the refused instances');
+  const instances = body.match(/<div class="oc-clanker-instance">[\s\S]*?<\/div>/g) || [];
+  assert.equal(instances.length, 2, 'both instances stay child rows');
+  assert.doesNotMatch(instances[0], /oc-clanker-instance-unauth/, 'the authorized relay child is not marked');
+  assert.match(instances[1], /oc-clanker-instance-unauth/, 'the refused worker child is marked');
+  const title = titleOf(row);
+  assert.match(title, /1 of 2 instances are not authorized/, 'the hover keeps the count honest');
+  assert.ok(title.includes(reason), 'the hover carries the refusal');
 });

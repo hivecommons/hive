@@ -916,8 +916,7 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 			title, _ := issue["title"].(string)
 			lane, _ := issue["lane"].(string)
-			labels := stringSliceFromAny(issue["labels"])
-			if !hub.issueMatchesAgentRole(role, title, labels, lane) {
+			if !hub.issueMatchesAgentRole(role, repo.Full, issue) {
 				return
 			}
 			key := clankerLaneClaimKey(role, repo.Full, ref.Number)
@@ -1165,9 +1164,7 @@ func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) 
 			if ref.Number != number {
 				return
 			}
-			title, _ := issue["title"].(string)
-			lane, _ := issue["lane"].(string)
-			if hub.issueMatchesAgentRole(role, title, stringSliceFromAny(issue["labels"]), lane) {
+			if hub.issueMatchesAgentRole(role, r.Full, issue) {
 				found = true
 			}
 		})
@@ -1382,4 +1379,62 @@ func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
 		}
 	}
 	return best
+}
+
+// clankerRoleLaneDemand counts the runnable work a role's OWN lane offers
+// right now: the review queue's depth for a review-lane role, the CI queue's
+// for a CI-lane role, and the actionable issues matching the role's lane
+// filters for an issue-lane role. The lane-agnostic fix queue (red PRs and
+// change-requested PRs) is deliberately NOT counted: it is offered to every
+// issue lane, so counting it would make every granted role "busy" whenever any
+// PR is red — the exact false "no runner registered" warning this feeds was
+// reported on roles whose own lanes are empty and whose runners the
+// autoscaler deliberately keeps at zero. None of the three reads touches the
+// forge — they are the same snapshots GET /api/contribute/role-work serves —
+// but the review lane's is the dearest (reviewQueueSnapshot re-reads the
+// verdict/dispatch artifacts and re-ranks the queue), which is why this is
+// only consulted for a granted role with no live authorized runner, never per
+// roster row.
+func (s *Server) clankerRoleLaneDemand(role string) int {
+	if s == nil {
+		return 0
+	}
+	switch resolveClankerLane(s.laneConfig(), role).Kind {
+	case clankerLaneReviewQueue:
+		snapshot, err := s.reviewQueueSnapshot(time.Now())
+		if err != nil {
+			return 0
+		}
+		return len(snapshot.Queue)
+	case clankerLaneCIQueue:
+		_, total, _ := s.clankerCIQueueItems(role, 1)
+		return total
+	case clankerLaneIssues:
+		// The whole lane, not a page of one: the count rides the warning's
+		// reason ("N item(s) are waiting in its lane"), so a capped page
+		// would always say 1.
+		return len(s.clankerIssueLaneItems(role, 0))
+	}
+	return 0
+}
+
+// clankerRoleRunnerFloor is the configured expectation that a runner exists
+// for role: its agent entry is present, enabled and unpaused with a
+// materialised replica count. A real hive expands every present agent to at
+// least one replica, so a role the autoscaler keeps at zero — disabled,
+// paused, or simply not configured — reads 0 here and is deliberately quiet
+// in the unregistered-roles warning.
+func (s *Server) clankerRoleRunnerFloor(role string) int {
+	cfg := s.laneConfig()
+	if cfg == nil {
+		return 0
+	}
+	_, agent, ok := cfg.AgentForRole(normalizeAgentRole(role))
+	if !ok || !agent.Enabled || agent.Paused {
+		return 0
+	}
+	if agent.ReplicaCount > 0 {
+		return agent.ReplicaCount
+	}
+	return agent.Replicas
 }

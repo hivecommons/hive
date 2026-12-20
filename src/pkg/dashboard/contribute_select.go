@@ -677,9 +677,7 @@ func (h *ContributeWSHub) bestIssueRank(c *ContributorConnection) (unclaimedRank
 			continue
 		}
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, _ worksource.Ref) {
-			title, _ := issue["title"].(string)
-			lane, _ := issue["lane"].(string)
-			if role != "" && !matcher.issueMatchesAgentRole(role, title, stringSliceFromAny(issue["labels"]), lane) {
+			if role != "" && !matcher.issueMatchesAgentRole(role, repo.Full, issue) {
 				return
 			}
 			rank := issueUnclaimedRank(actionableIssueRankFromMap(issue))
@@ -1671,7 +1669,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
-			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, title, labels, lane) {
+			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, repo.Full, issue) {
 				filtered[filterRoleMismatch]++
 				return
 			}

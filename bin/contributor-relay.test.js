@@ -13360,6 +13360,47 @@ test('#5376 a non-compliant agent still completes — via the bounded chrome-idl
   } finally { teardown(relay); }
 });
 
+test('#25699 claude waiting on its own background shell is not completed by the short idle grace', () => {
+  // The agent started a long command in the background and ended its turn to
+  // wait for it. The CLI gives it another turn when the command exits, so the
+  // three-check fallback must not end the task first.
+  const WAITING_ON_SHELL = [
+    '● The test run is in progress. I will continue when it finishes.',
+    '✻ Worked for 1m 12s · 1 shell still running',
+    '❯ ',
+    '  ⏵⏵ auto mode on · 1 shell · ← for agents · ↓ to manage',
+  ].join('\n');
+  const relay = loadRelay({ backend: 'claude', paneText: WAITING_ON_SHELL });
+  const completed = () => relay.__sent.filter(m => m.type === 'task_complete');
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-background-wait');
+    relay.setTaskAgentActivityObserved(true);
+    graceTicks(relay, () => relay.__crashTick());
+    assert.strictEqual(completed().length, 0,
+      'a background shell the agent is waiting on must outlast the short idle grace');
+    assert.ok(relay.getCurrentTask(), 'the task is still held');
+    // Still bounded: a finished agent that left a shell behind completes (#5162).
+    for (let i = relay.CHROME_IDLE_GRACE_TICKS; i < relay.BACKGROUND_WAIT_GRACE_TICKS; i++) relay.__crashTick();
+    assert.strictEqual(completed().length, 1, 'the longer window must still end the task');
+    assert.strictEqual(completed()[0].completion_signal, 'chrome_idle');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally { teardown(relay); }
+});
+
+test('#25699 only claude chrome counts as background work', () => {
+  const { paneShowsBackgroundWork } = require('./lib/pane-classifier.js');
+  const footer = '❯ \n  ⏵⏵ auto mode on · 1 shell · ← for agents · ↓ to manage';
+  const summary = '✻ Worked for 4s · 3 shells, 1 monitor still running\n❯ ';
+  for (const backend of ['claude', 'litellm']) {
+    assert.strictEqual(paneShowsBackgroundWork(footer, backend), true, `${backend} footer`);
+    assert.strictEqual(paneShowsBackgroundWork(summary, backend), true, `${backend} turn summary`);
+  }
+  assert.strictEqual(paneShowsBackgroundWork(footer, 'codex'), false, 'another CLI');
+  assert.strictEqual(paneShowsBackgroundWork(
+    '● I left 1 shell still running\n✻ Worked for 4s\n❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)', 'claude'), false, 'prose');
+});
+
 test('#6717 codex idle with an unsubmitted pasted prompt is failed, not completed', () => {
   const CODEX_READY = [
     '╭────────────────────────────────────────────────╮',
