@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -128,6 +130,54 @@ func TestFleetHiveWorkHidesStaleFixDispatch(t *testing.T) {
 	if fresh.Activity != FleetActivityRework || fresh.WorkKind != FleetWorkKindRework ||
 		fresh.StartedAt != now.Add(-30*time.Minute).UTC().Format(time.RFC3339) {
 		t.Errorf("fresh fix row: %+v", *fresh)
+	}
+}
+
+// A fix whose commit was already pushed stayed on Fleet work as "fixing PR"
+// for up to two hours, so one busy scanner showed five PRs at once.
+func TestFleetHiveWorkHidesPushedFixDispatch(t *testing.T) {
+	now := time.Now()
+	orig := fleetHiveDispatchState
+	fleetHiveDispatchState = func() (review.DispatchState, error) {
+		return review.DispatchState{Fixes: []review.PendingFix{
+			{Repo: "hivecommons/hive", Number: 25458, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-70 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25461, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-65 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25464, Agent: "scanner", HeadSHA: "same", Dispatched: now.Add(-61 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25465, Agent: "scanner", HeadSHA: "unseen", Dispatched: now.Add(-41 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-50 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "after", Dispatched: now.Add(-13 * time.Minute)},
+		}}, nil
+	}
+	t.Cleanup(func() { fleetHiveDispatchState = orig })
+
+	s := covApiServer(t)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{
+			{Repo: "hive", Number: 25458, HeadSHA: "after"},
+			{Repo: "hivecommons/hive", Number: 25464, HeadSHA: "SAME"},
+			{Repo: "hivecommons/hive", Number: 25382, HeadSHA: "after"},
+		}},
+		Hold: ghpkg.HoldResult{Items: []ghpkg.HoldItem{
+			{Repo: "hivecommons/hive", Number: 25461, Type: "pr", HeadSHA: "after"},
+		}},
+	}}
+	s.statusMu.Lock()
+	s.status = fleetHiveStatus(now)
+	s.statusMu.Unlock()
+
+	got := map[int]string{}
+	for _, row := range s.hiveFleetWork(nil) {
+		if row.Activity == FleetActivityRework {
+			got[row.Number] = row.StartedAt
+		}
+	}
+	want := map[int]string{
+		25464: now.Add(-61 * time.Minute).UTC().Format(time.RFC3339), // head unchanged: still being fixed
+		25465: now.Add(-41 * time.Minute).UTC().Format(time.RFC3339), // head not in the snapshot: keep the row
+		25382: now.Add(-13 * time.Minute).UTC().Format(time.RFC3339), // fixed, then sent out again on the new head
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fix rows = %v, want %v (pushed fixes #25458 and #25461 must have no row)", got, want)
 	}
 }
 
