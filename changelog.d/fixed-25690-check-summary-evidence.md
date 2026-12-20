@@ -1,1 +1,0 @@
-- When a failing check such as DCO explains itself only in its summary, the hive now passes that reason to its fix agents and prints it in the escalation comment, instead of saying only that the check is red (#25690).

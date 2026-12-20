@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.350.2)
+
+### Fixed
+
+- When a failing check such as DCO explains itself only in its summary, the hive now passes that reason to its fix agents and prints it in the escalation comment, instead of saying only that the check is red (#25690).
+
 ## 2026-12-20 (v6.350.1)
 
 ### Fixed
