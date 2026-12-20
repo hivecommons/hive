@@ -35,7 +35,7 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 	// from actionable to claimed. The bucket is empty ("") for actionable
 	// issues; only override when it has not been set to something else
 	// (reporter_triage, filtered, etc.).
-	if in.ClaimedBy != "" && in.Bucket == "" {
+	if in.ClaimedBy != "" && in.Bucket == "" && in.ClaimAdvisory == "" {
 		in.Bucket = workBucketClaimed
 	}
 	f := stageengine.Facts{
