@@ -88,13 +88,21 @@ func (s *Server) webhookEverDelivered(snap github.WebhookHealth) bool {
 // webhookNotReachableReason returns why GitHub cannot deliver webhooks to this
 // hive, or "" when it can or the hive cannot tell. It is non-empty only while
 // polling, with no delivery ever accepted, no rejected delivery seen, and a
-// payload URL whose host GitHub cannot reach.
+// payload URL that is missing or whose host GitHub cannot reach.
 func (s *Server) webhookNotReachableReason(snap github.WebhookHealth, payloadURL string) string {
 	if s.webhookEverDelivered(snap) {
 		return ""
 	}
 	if snap.Mode != github.WebhookModePolling || snap.LastRejectedAt != nil || snap.Rejected1h > 0 {
 		return ""
+	}
+	if strings.TrimSpace(payloadURL) == "" {
+		// Relayed deliveries come through the hub, so a missing URL says
+		// nothing there; without a config nothing can be judged.
+		if s.deps == nil || s.deps.Config == nil || snap.Verification == github.WebhookVerificationRelay {
+			return ""
+		}
+		return "this hive has no public URL configured; set dashboard.public_url if GitHub can reach it"
 	}
 	return webhookPayloadUnreachableReason(payloadURL)
 }

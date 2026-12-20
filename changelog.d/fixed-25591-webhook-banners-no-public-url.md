@@ -1,0 +1,1 @@
+- A hive with no public URL, or one set to `github.webhooks.polling_only`, no longer gets webhook warnings or a request to grant `organization_hooks: write`, neither of which its owner could act on (#25591).
