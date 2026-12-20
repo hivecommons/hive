@@ -1,1 +1,0 @@
-- Answering a parked issue with `/hive decision`, `/hive approve` or the dashboard's Decide card now also ends the completion cooldown the parked task booked, so contributors are offered the issue at once instead of up to 7 days later ([#25536](https://github.com/hivecommons/hive/issues/25536)).
