@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.350.0)
+
+### Added
+
+- Kick logs for IBM Bob agents can now be built from Bob's own task store (`~/.bob/db/bob.db`, bobshell 2.x) when **Settings → Logging → Kick log source** is *CLI transcript* or *Auto*, so tool calls, their full arguments and the output Bob recorded survive even when the pane collapsed them; a missing or unreadable store falls back to the tmux scrollback as before ([#25647](https://github.com/hivecommons/hive/issues/25647)).
+
+### Fixed
+
+- The scanner role's work lane now selects issues by the same computation the Activity Monitor uses for its actionable band, instead of by the scanner role's `lane_keywords` / `detect_keywords` matched against titles and labels. Measured live on a hosted hive: `GET /api/contribute/role-work?role=scanner` answered two items — an issue already covered by an open pull request and an unstaged one still waiting for the stage-label pass — while the board listed five genuinely eligible, unclaimed, uncovered `stage/010-actionable` issues ("Triaged and eligible; waiting for the scanner to pick it up") that the keyword matcher could not see, because their titles said none of the scanner's keywords. Scanner relays read the lane, found nothing workable, and sat idle beside a board that said work was waiting. The lane (and the websocket selector, which reads the same matcher) now offers every issue the board shows at `stage/010-actionable` or `stage/015-triage-needed` — the stage label, the accepted-triage promotion and the stage store's record resolved exactly as the tracker resolves them — and never a PR-covered, claimed, held or unstaged one, whatever its title says. A scanner's `lane_keywords` and `detect_keywords` no longer fence work out of its lane; every other role's keyword lanes are unchanged.
+
 ## 2026-12-20 (v6.349.4)
 
 ### Fixed
