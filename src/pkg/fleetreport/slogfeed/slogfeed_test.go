@@ -1815,6 +1815,30 @@ func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #25641: GitHub answering 502/503/504 while the sentinel lists a repository's
+// open PRs stays in local logs; a 500 or another skip still reports.
+func TestSentinelUpstreamUnavailableSkipLogsWithoutFleetReport(t *testing.T) {
+	const detail = `buzzsaw: list PRs: listing open PRs for supersession sweep in example-org/buzzsaw: GET https://api.github.com/repos/example-org/buzzsaw/pulls?per_page=100&state=open: 503  []`
+	for _, code := range []string{"502", "503", "504"} {
+		logger, seen, out := newFeed(t)
+		for range 16 {
+			logger.Warn("sentinel sweep: PR skipped", "detail", strings.Replace(detail, ": 503 ", ": "+code+" ", 1))
+		}
+		if len(*seen) != 0 {
+			t.Fatalf("%s skips produced observations: %+v", code, *seen)
+		}
+		if n := strings.Count(out.String(), "\n"); n != 16 {
+			t.Fatalf("%s: wrapped handler saw %d records, want 16", code, n)
+		}
+	}
+	logger, seen, _ := newFeed(t)
+	logger.Warn("sentinel sweep: PR skipped", "detail", strings.Replace(detail, ": 503 ", ": 500 ", 1))
+	logger.Warn("sentinel sweep: PR skipped", "detail", "o/r#503: permission denied")
+	if len(*seen) != 2 {
+		t.Fatalf("other skips must remain reportable: %+v", *seen)
+	}
+}
+
 // #15906: the per-head review cap suppressing a duplicate comment is expected.
 func TestReviewCommentCappedLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
