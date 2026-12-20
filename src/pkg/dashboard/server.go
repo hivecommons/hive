@@ -4031,8 +4031,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// status under the write lock. The Overview card's dispatch cache may
 	// read a file, so it is refreshed first, outside the lock.
 	s.cardFixDispatch(time.Now().UTC())
+	clankerRows := s.clankerStatusRows(time.Now().UTC())
 	s.statusMu.RLock()
-	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC()))
+	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC(), clankerRows))
 	s.statusMu.RUnlock()
 	if err != nil {
 		s.logger.Warn("failed to marshal status for SSE", "error", err)
@@ -5146,6 +5147,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	// The Overview card's dispatch cache may read a file: refresh it before
 	// the lock.
 	s.cardFixDispatch(time.Now().UTC())
+	now := time.Now().UTC()
+	clankerRows := s.clankerStatusRows(now)
 	// Build the snapshot under statusMu: hold moves mutate the published
 	// status (including repo.Ownership) under the write lock.
 	s.statusMu.RLock()
@@ -5154,9 +5157,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		statusJSONResponse(w, r, s.initializingStatus())
 		return
 	}
-	now := time.Now().UTC()
 	status := s.status
-	snapshot := s.statusForDashboard(status, now)
+	snapshot := s.statusForDashboard(status, now, clankerRows)
 	s.statusMu.RUnlock()
 	payload := statusWithWebhooks{
 		statusWithWriteback:          snapshot,
@@ -5403,9 +5405,10 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	s.cardFixDispatch(time.Now().UTC())
+	clankerRows := s.clankerStatusRows(time.Now().UTC())
 	s.statusMu.RLock()
 	if s.status != nil {
-		data, _ := json.Marshal(s.statusForDashboard(s.status, time.Now().UTC()))
+		data, _ := json.Marshal(s.statusForDashboard(s.status, time.Now().UTC(), clankerRows))
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 			s.statusMu.RUnlock()
 			return
