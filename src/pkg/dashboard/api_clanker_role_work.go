@@ -1241,3 +1241,55 @@ func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
 	}
 	return best
 }
+
+// clankerRoleLaneDemand counts the runnable work a role's OWN lane offers
+// right now: the review queue's depth for a review-lane role, the CI queue's
+// for a CI-lane role, and the actionable issues matching the role's lane
+// filters for an issue-lane role. The lane-agnostic fix queue (red PRs and
+// change-requested PRs) is deliberately NOT counted: it is offered to every
+// issue lane, so counting it would make every granted role "busy" whenever any
+// PR is red — the exact false "no runner registered" warning this feeds was
+// reported on roles whose own lanes are empty and whose runners the
+// autoscaler deliberately keeps at zero. All three reads are in-memory
+// snapshots (the same ones GET /api/contribute/role-work serves), so calling
+// this from a status render adds no forge traffic.
+func (s *Server) clankerRoleLaneDemand(role string) int {
+	if s == nil {
+		return 0
+	}
+	switch resolveClankerLane(s.laneConfig(), role).Kind {
+	case clankerLaneReviewQueue:
+		snapshot, err := s.reviewQueueSnapshot(time.Now())
+		if err != nil {
+			return 0
+		}
+		return len(snapshot.Queue)
+	case clankerLaneCIQueue:
+		_, total, _ := s.clankerCIQueueItems(role, 1)
+		return total
+	case clankerLaneIssues:
+		return len(s.clankerIssueLaneItems(role, 1))
+	}
+	return 0
+}
+
+// clankerRoleRunnerFloor is the configured expectation that a runner exists
+// for role: its agent entry is present, enabled and unpaused with a
+// materialised replica count. A real hive expands every present agent to at
+// least one replica, so a role the autoscaler keeps at zero — disabled,
+// paused, or simply not configured — reads 0 here and is deliberately quiet
+// in the unregistered-roles warning.
+func (s *Server) clankerRoleRunnerFloor(role string) int {
+	cfg := s.laneConfig()
+	if cfg == nil {
+		return 0
+	}
+	_, agent, ok := cfg.AgentForRole(normalizeAgentRole(role))
+	if !ok || !agent.Enabled || agent.Paused {
+		return 0
+	}
+	if agent.ReplicaCount > 0 {
+		return agent.ReplicaCount
+	}
+	return agent.Replicas
+}

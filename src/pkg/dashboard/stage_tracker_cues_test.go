@@ -370,6 +370,7 @@ func stageTrackerCelebrateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "celebrateDetached"),
 		jsFunc(t, html, "stageTrackerMergeBannerNumber"),
 		jsFunc(t, html, "stageTrackerMergeBannerRepo"),
+		jsFunc(t, html, "stageTrackerMergeBannerRecent"),
 		jsConstLine(t, html, "STAGE_TRACKER_REPO_TINTS"),
 		jsFunc(t, html, "stageTrackerRepoTint"),
 		jsFunc(t, html, "stageTrackerRepoShort"),
