@@ -23,7 +23,8 @@ import (
 // A tmux scrollback capture is a scrape of what the CLI painted, and the CLIs
 // collapse their own output ("(N lines hidden)", repainted frames), so even a
 // complete capture cannot reproduce the commands an agent ran. Copilot CLI and
-// Claude Code persist the whole conversation as JSONL under the agent's HOME;
+// Claude Code persist the whole conversation as JSONL under the agent's HOME
+// (IBM Bob keeps it in a SQLite task store instead: kick_transcript_bob.go);
 // when the kick log source asks for it, the kick log is rendered from that
 // transcript instead. The transcript is located with the same resume-handle
 // walk the PR follow-up path uses (backend_resume.go) and is read only at
@@ -62,6 +63,16 @@ var errNoKickTranscriptReader = errors.New("no transcript reader for backend")
 var kickTranscriptReaders = map[string]func(r io.Reader, since time.Time) (string, error){
 	"copilot": renderCopilotTranscript,
 	"claude":  renderClaudeTranscript,
+	"bob":     renderBobTranscript,
+}
+
+// kickTranscriptSources open the transcript of a backend that keeps it in a
+// store rather than in a session file the resume-handle walk can name. The
+// reader they return feeds the backend's kickTranscriptReaders entry; the
+// source has already checked the store is the agent's own and not older than
+// the kick.
+var kickTranscriptSources = map[string]func(t kickTranscriptTarget) (io.Reader, error){
+	"bob": loadBobTranscriptRows,
 }
 
 // ansiEscapeRe matches CSI, OSC and two-byte escape sequences.
@@ -146,6 +157,20 @@ func loadKickTranscript(t kickTranscriptTarget) (string, error) {
 	render, ok := kickTranscriptReaders[t.backend]
 	if !ok {
 		return "", fmt.Errorf("%w %q", errNoKickTranscriptReader, t.backend)
+	}
+	if open, ok := kickTranscriptSources[t.backend]; ok {
+		src, err := open(t)
+		if err != nil {
+			return "", err
+		}
+		text, err := render(src, t.since)
+		if err != nil {
+			return "", fmt.Errorf("parsing %s transcript: %w", t.backend, err)
+		}
+		if strings.TrimSpace(text) == "" {
+			return "", fmt.Errorf("%s transcript has no entries for this kick", t.backend)
+		}
+		return text, nil
 	}
 	h, ok := CaptureResumeHandleIn(t.agentName, t.uid, t.backend, t.workDir, time.Now())
 	if !ok || !h.TranscriptExists() {

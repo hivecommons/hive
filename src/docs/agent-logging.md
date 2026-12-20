@@ -246,7 +246,9 @@ read the logs of the last several runs — not just the latest —
   output the CLI collapsed (`(N lines hidden)`) is not in it.
   `HIVE_KICK_LOG_SOURCE=transcript` (or `auto`) builds the archive and the
   live full log from the CLI's own transcript instead — Copilot CLI
-  `events.jsonl` and Claude Code session JSONL — rendered as plain text:
+  `events.jsonl`, Claude Code session JSONL, and IBM Bob (bobshell 2.x) task
+  messages from `~/.bob/db/bob.db`, read read-only through `node:sqlite` —
+  rendered as plain text:
   timestamped turns, every tool call with its full arguments (the shell
   command on a `$ ` line) and its full output. Only entries since the kick
   started are included. A missing, stale or unparseable transcript falls back
