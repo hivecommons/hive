@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.9)
+
+### Fixed
+
+- A dependency bot's pull request that was handed to a person for red CI now loses the hive's `needs-human` label when the red check turns out to be an open shared-CI incident, so nobody is asked about a pull request they cannot fix ([#25657](https://github.com/hivecommons/hive/issues/25657)).
+
 ## 2026-12-20 (v6.348.8)
 
 ### Fixed
