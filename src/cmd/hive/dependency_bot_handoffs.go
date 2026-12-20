@@ -112,7 +112,10 @@ func dependencyBotHandoffReason(pr github.PullRequest, heldReason string) (strin
 func depBotHandoffResolved(rec depBotConflictRecord, pr github.PullRequest) bool {
 	switch rec.Reason {
 	case depBotHandoffRedCI:
-		return strings.EqualFold(strings.TrimSpace(pr.CIStatus), "success")
+		// A red deferred to an open shared-CI incident is not the bot PR's
+		// to answer for (dependencyBotRedCI never hands it off), so a
+		// hand-off posted before the incident was found is over too.
+		return strings.EqualFold(strings.TrimSpace(pr.CIStatus), "success") || pr.SharedCIIncident > 0
 	case depBotHandoffHeld:
 		// A new head re-creates the checks; a check that completes green
 		// lets automerge merge (closed is handled by the caller).
