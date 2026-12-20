@@ -1068,6 +1068,10 @@ type HeartbeatHealthEntry struct {
 type HubServer struct {
 	// tunnels holds the outbound spoke tunnels of self-hosted hives (hubtunnel).
 	tunnels hubtunnel.Registry
+	// tunnelDomain is the validated HIVE_HUB_TUNNEL_DASHBOARD_DOMAIN: a
+	// tunnelled hive's dashboard is served on <hive-id>.<tunnelDomain>. Empty
+	// turns that off (tunnel_dashboard.go).
+	tunnelDomain string
 	// openGateProbe overrides how the /open gate asks whether a spoke is
 	// serving (#20912). Nil means probeSpokeServing; tests set a stub so no
 	// handler test reaches the network.
