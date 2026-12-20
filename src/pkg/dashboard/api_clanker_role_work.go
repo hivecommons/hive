@@ -833,8 +833,7 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) []clankerRoleWork
 			}
 			title, _ := issue["title"].(string)
 			lane, _ := issue["lane"].(string)
-			labels := stringSliceFromAny(issue["labels"])
-			if !hub.issueMatchesAgentRole(role, title, labels, lane) {
+			if !hub.issueMatchesAgentRole(role, repo.Full, issue) {
 				return
 			}
 			url, _ := issue["url"].(string)
@@ -1023,9 +1022,7 @@ func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) 
 			if ref.Number != number {
 				return
 			}
-			title, _ := issue["title"].(string)
-			lane, _ := issue["lane"].(string)
-			if hub.issueMatchesAgentRole(role, title, stringSliceFromAny(issue["labels"]), lane) {
+			if hub.issueMatchesAgentRole(role, r.Full, issue) {
 				found = true
 			}
 		})

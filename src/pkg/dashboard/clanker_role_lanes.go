@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -39,7 +40,8 @@ const (
 	clankerLaneReviewQueue clankerLaneKind = "review_queue"
 	// clankerLaneIssues is the actionable-issue lane: issues that match the
 	// role's own lane filters (its lane label, lane_keywords or
-	// detect_keywords).
+	// detect_keywords) — except the scanner, whose lane is the board's
+	// actionable band itself (scanner_lane_eligibility.go).
 	clankerLaneIssues clankerLaneKind = "issue_lane"
 	// clankerLaneCIQueue is the CI lane: open pull requests whose checks are
 	// failing or unstable, read from the same actionable snapshot the review
@@ -73,7 +75,7 @@ var clankerRoleLaneTable = map[string]clankerLane{
 	},
 	"scanner": {
 		Kind:   clankerLaneIssues,
-		Source: "actionable issues in the scanner lane (its lane label, lane_keywords or detect_keywords)",
+		Source: "the issues the board shows in its actionable band (stage/010-actionable or stage/015-triage-needed, unclaimed and uncovered)",
 	},
 	"quality": {
 		Kind:   clankerLaneIssues,
@@ -222,8 +224,16 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 //   - A none role matches no issue: it has no work stream at all.
 //   - A ci_queue role matches no issue either: its work is pull requests,
 //     served by GET /api/contribute/role-work, never by the issue selector.
-//   - An issue whose lane field names a DIFFERENT role is not this role's
-//     work, even when a keyword happens to overlap.
+//   - The scanner role matches by the BOARD's actionable band, not by
+//     keywords: every issue the Activity Monitor shows at stage/010-actionable
+//     (or 015, from which the scanner claims exactly as from 010) and that is
+//     neither held nor claimed is scanner work — that is what the board's 010
+//     caption says ("waiting for the scanner to pick it up"), and a keyword
+//     match over titles is not (scanner_lane_eligibility.go). The classifier's
+//     lane field does not fence the scanner out of an actionable issue: the
+//     board shows no agent lane for issues, only the stage band.
+//   - Every other role: an issue whose lane field names a DIFFERENT role is
+//     not this role's work, even when a keyword happens to overlap.
 //   - An issue whose lane field names this role matches.
 //   - Otherwise the role's lane_keywords and detect_keywords match the title
 //     and labels, case-insensitively, falling back to the role's own name when
@@ -232,7 +242,12 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 // The old `role == "scanner"` early return is gone: a scanner with a disabled
 // lane, or an issue outside the scanner lane's filters, is no longer offered to
 // it. That is the wildcard fix.
-func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []string, lane string) bool {
+//
+// issue is one actionable-issue map from the status snapshot (the shape
+// forEachActionableIssue hands its callback); repoFull is the snapshot's
+// canonical owner/name spelling, which the scanner band's stage-record lookup
+// keys on.
+func (h *ContributeWSHub) issueMatchesAgentRole(role, repoFull string, issue map[string]any) bool {
 	role = normalizeAgentRole(role)
 	if role == "" {
 		// No role is a plain contributor: the caller never filters by lane.
@@ -260,6 +275,16 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []str
 			}
 		}
 	}
+	if canonical == clankerRoleScanner {
+		// The board's actionable band, not a keyword lane: measured live
+		// (2026-12-20), the keyword half offered a PR-covered and an
+		// unstaged issue while five stage/010-actionable issues sat
+		// unlisted (scanner_lane_eligibility.go).
+		return h.scannerLaneClaimable(repoFull, issue, time.Now())
+	}
+	title, _ := issue["title"].(string)
+	lane, _ := issue["lane"].(string)
+	labels := stringSliceFromAny(issue["labels"])
 	lane = normalizeAgentRole(lane)
 	if lane != "" {
 		if lane == role || lane == canonical {
