@@ -328,6 +328,33 @@ test('a granted role with no registered runner renders as a warning row, not an 
   assert.equal(count, '(0)', 'a warning row is not an agent');
 });
 
+// The operator's layout requirement: inside an expanded group, one instance
+// is ONE line — its id and the item it holds (or "idle") sit together, e.g.
+// "c-2b86ea8084e7-1 · acme/widgets#42 working" / "c-…-2 · idle" — instead of
+// the id on its own header row with each item stacked below it.
+test('an instance row keeps its id and its active items on one line', () => {
+  const roster = [
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-1', since: '2026-12-19T00:00:00Z', items: [{ repo: 'acme/widgets', number: 42, kind: 'review', state: 'working' }] },
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-2', since: '2026-12-19T00:00:00Z', items: [] },
+  ];
+  const { body } = render(roster);
+  const instances = body.match(/<div class="oc-clanker-instance">[\s\S]*?<\/div>/g) || [];
+  assert.equal(instances.length, 2, 'one row per instance: ' + body);
+  assert.doesNotMatch(body, /oc-clanker-instance-head/, 'the id is not on its own header row');
+  const [working, idle] = instances;
+  // id, then the middot separator, then the item — all inside the one row.
+  const idAt = working.indexOf('>worker-1<');
+  const sepAt = working.indexOf('·');
+  const itemAt = working.indexOf('acme/widgets#42');
+  assert.ok(idAt !== -1 && sepAt !== -1 && itemAt !== -1, 'the working row carries id, separator and item: ' + working);
+  assert.ok(idAt < sepAt && sepAt < itemAt, 'id, separator and item are in order on one line: ' + working);
+  assert.ok(working.indexOf('</div>') === working.length - 6, 'no nested block rows inside the instance: ' + working);
+  assert.match(working, /<span class="oc-clanker-item-state">working<\/span>/, 'the state word rides the same line');
+  assert.match(idle, />worker-2</);
+  assert.match(idle, /<span class="oc-clanker-idle">idle<\/span>/, 'an idle instance says idle on the same line');
+  assert.ok(idle.indexOf('·') > idle.indexOf('>worker-2<'), 'the idle marker follows the separator');
+});
+
 // ── Expandable left-menu rows (#25223) ────────────────────────────────────
 // The six disclosure chevrons use the tree rows' chevron shape: the same ▼
 // glyph at --fs-2xs with normal line height, the same rotation, and the
