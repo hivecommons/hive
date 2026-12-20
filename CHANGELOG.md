@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.1)
+
+### Fixed
+
+- The automerge sweeps now treat GitHub's "New changes require approval from someone other than the last pusher" merge refusal as a review the hive cannot give, so the PR parks at 085 for a person instead of retrying the merge every pass and tripping an `unclassified_error_repeated` self-report ([#25627](https://github.com/hivecommons/hive/issues/25627)).
+
 ## 2026-12-20 (v6.348.0)
 
 ### Added
