@@ -1,0 +1,1 @@
+- A contributor agent that opens its PR with the hive's app token no longer loses its task the moment the PR opens, so a draft it is still testing gets finished instead of being abandoned (#25665).
