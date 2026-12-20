@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.350.3)
+
+### Fixed
+
+- The dashboard no longer freezes, and the hive is no longer restarted by its liveness probe, when a status read or a hold happens while a granted Clanker role has no live runner ([#25703](https://github.com/hivecommons/hive/issues/25703)).
+
 ## 2026-12-20 (v6.350.2)
 
 ### Fixed
