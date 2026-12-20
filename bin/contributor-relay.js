@@ -7270,7 +7270,8 @@ function claudeTaskProjectDirs() {
 // only files written since this relay started (bounded like
 // newestCodexRollout, #21736, and newestOmpSession, #22887). No match means
 // no model and no usage, never another session's. Subagent transcripts live
-// under <session>/subagents/ and are not read here (#25038).
+// under <session>/subagents/ and are not read here; claudeModelsUsedSince
+// counts their models (#25038).
 // detectClaudeModel then takes the latest assistant turn's message.model
 // (same source claude_scanner.go aggregates for cost).
 function claudeTranscriptFiles() {
@@ -8439,6 +8440,7 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
       t.output += block.output;
       t.cacheRead += block.cacheRead;
       t.cacheWrite += block.cacheWrite;
+      if (block.turns) t.turns = (t.turns || 0) + block.turns;
     };
     while (end > floor) {
       const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
@@ -8531,6 +8533,96 @@ function usageFields() {
     if (Object.keys(r).length > 0) out[role] = r;
   }
   return Object.keys(out).length > 0 ? { usage: out } : {};
+}
+
+// claudeSubagentFiles lists the subagent transcripts Claude Code writes for
+// one main session: <project>/<session-id>/subagents/*.jsonl, the same layout
+// claude_scanner.go reads for cost. Only files written since sinceMs count.
+function claudeSubagentFiles(mainFile, sinceMs) {
+  const dir = path.join(mainFile.slice(0, -'.jsonl'.length), 'subagents');
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  const files = [];
+  for (const f of names) {
+    if (!f.endsWith('.jsonl')) continue;
+    const file = path.join(dir, f);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.mtimeMs >= sinceMs) files.push(file);
+    } catch (_) {}
+  }
+  return files;
+}
+
+// claudeModelsUsedSince counts, per model, the assistant turns of the task's
+// own claude session written since the task began (#25038): the main thread
+// (the same file detectClaudeModel and claudeUsageSince read, #25107) and its
+// subagent transcripts. A single reported model hides the subagent work that
+// ran on other models; this keeps it visible without changing which model
+// the run is credited to. Returns a Map model -> { turns, subagentTurns,
+// output }, or null when there is no task session.
+function claudeModelsUsedSince(sinceMs) {
+  const main = newestByMtime(claudeTranscriptFiles());
+  if (!main) return null;
+  const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const modelOf = (obj) => {
+    const m = obj && obj.message && obj.message.model;
+    return looksLikeModelName(m) ? sanitizeDeclaredValue(m) : '';
+  };
+  // Every turn naming a model is counted, with or without a usage block.
+  const usageOf = (obj) => {
+    if (!modelOf(obj)) return null;
+    const block = recordUsageBlock(obj) || { ...zero };
+    block.turns = 1;
+    return block;
+  };
+  const out = new Map();
+  const add = (file, subagent) => {
+    let totals = null;
+    try { totals = sumUsageSince(file, sinceMs, modelOf, usageOf); } catch (_) { return; }
+    if (!totals) return;
+    for (const [model, t] of Object.entries(totals)) {
+      const e = out.get(model) || { turns: 0, subagentTurns: 0, output: 0 };
+      e.turns += t.turns || 0;
+      if (subagent) e.subagentTurns += t.turns || 0;
+      e.output += t.output;
+      out.set(model, e);
+    }
+  };
+  add(main, false);
+  for (const file of claudeSubagentFiles(main, sinceMs)) add(file, true);
+  return out.size ? out : null;
+}
+
+// MODELS_USED_DETECTORS: the backends whose transcripts let the relay count
+// turns per model, subagents included. litellm runs the claude binary.
+const MODELS_USED_DETECTORS = { claude: claudeModelsUsedSince, litellm: claudeModelsUsedSince };
+const MODELS_USED_MAX = 16;
+
+// modelsUsedFields returns { models_used: [{ model, turns, subagent_turns?,
+// output_tokens? }] } for a task frame: every model the task's session used,
+// most turns first. `model` and `resolved_model` stay the run's main model;
+// this is additive and an older hub ignores it. A router alias recorded in
+// the transcript is listed as the alias: it is never resolved here, so no
+// proxy call is made for it. Only model names and counts leave the host.
+function modelsUsedFields() {
+  const detector = MODELS_USED_DETECTORS[BACKEND];
+  if (!detector || !currentTaskStartedAt) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  let used = null;
+  try { used = detector(sinceMs); } catch (_) { return {}; }
+  if (!used) return {};
+  const list = [];
+  for (const [model, e] of used) {
+    if (!model || e.turns <= 0) continue;
+    const r = { model, turns: e.turns };
+    if (e.subagentTurns > 0) r.subagent_turns = e.subagentTurns;
+    if (e.output > 0) r.output_tokens = e.output;
+    list.push(r);
+  }
+  list.sort((a, b) => (b.turns - a.turns) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+  return list.length ? { models_used: list.slice(0, MODELS_USED_MAX) } : {};
 }
 
 // detectRunningModel reads the transcript once and returns the model, or ''.
@@ -9746,7 +9838,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields() };
 }
 
 function taskDisplay(task) {
@@ -11231,7 +11323,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields(), ...modelsUsedFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -15656,6 +15748,7 @@ function failCurrentTask(reason, opts) {
     // #23795: the router's resolved_model rides the terminal report too.
     ...modelSourceFields(),
     ...usageFields(),
+    ...modelsUsedFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
   // relaunched CLI after the task has been handed back.
@@ -16062,7 +16155,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // is one) and the release reason. A task that finished without a head is
   // released with reason "no_head" — recorded, never silently held or dropped.
   const effectiveReleaseReason = releaseReason || (prURL ? 'head_pushed' : 'no_head');
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields(), ...modelsUsedFields() });
   taskForgeBaseline = null;
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
@@ -18886,6 +18979,8 @@ if (CHECK_ADMISSION) {
     observedClaudeEffort,
     detectClaudeModel,
     claudeUsageSince,
+    claudeModelsUsedSince,
+    modelsUsedFields,
     auditTranscriptFile,
     claudeProjectDirName,
     observedCopilotEffort,

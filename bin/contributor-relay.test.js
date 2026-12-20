@@ -8897,6 +8897,95 @@ test('#25107: a headless claude run reads the project of its task workspace', ()
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
+// #25038: every model the task's session used, subagent turns included, is
+// reported as models_used; `model` stays the main thread's.
+function claudeMainWithSubagents() {
+  const fx = makeClaudeFixture([
+    claudeUsageTurnAt('claude-main-model-a', { input_tokens: 10, output_tokens: 1 }, '2026-12-08T09:55:00Z'),
+    claudeUsageTurnAt('claude-main-model-a', { input_tokens: 100, output_tokens: 10 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurnAt('claude-main-model-a', { input_tokens: 100, output_tokens: 20 }, '2026-12-08T10:06:00Z'),
+    { type: 'user', timestamp: '2026-12-08T10:07:00Z', message: { content: 'not a model turn' } },
+  ]);
+  const session = path.basename(fx.file, '.jsonl');
+  const subDir = path.join(claudeProjectName(process.cwd()), session, 'subagents');
+  const sub = (m, at) => ({ ...claudeUsageTurnAt(m, { input_tokens: 5, output_tokens: 7 }, at), isSidechain: true, agentId: '1' });
+  writeClaudeSession(fx.projectsDir, subDir, 'agent-1.jsonl', [
+    sub('claude-subagent-model-b', '2026-12-08T10:08:00Z'),
+    sub('claude-subagent-model-b', '2026-12-08T10:09:00Z'),
+    sub('claude-subagent-model-b', '2026-12-08T10:10:00Z'),
+  ], new Date(Date.now() + 120000));
+  writeClaudeSession(fx.projectsDir, subDir, 'agent-2.jsonl', [
+    { type: 'assistant', timestamp: '2026-12-08T10:11:00Z', isSidechain: true, agentId: '2', message: { model: 'claude-main-model-a' } },
+  ], new Date(Date.now() + 120000));
+  writeClaudeSession(fx.projectsDir, '-home-someone-else-project', 'other.jsonl', [
+    claudeUsageTurnAt('claude-other-model-c', { input_tokens: 1, output_tokens: 1 }, '2026-12-08T10:12:00Z'),
+  ], new Date(Date.now() + 180000));
+  return fx;
+}
+
+test('#25038: models_used lists the main thread and subagent models with their turn counts', () => {
+  const fx = claudeMainWithSubagents();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-main-model-a',
+      'subagent turns written after the main thread\'s last turn must not change the main model');
+    assert.deepStrictEqual(relay.modelsUsedFields(), {
+      models_used: [
+        { model: 'claude-main-model-a', turns: 3, subagent_turns: 1, output_tokens: 30 },
+        { model: 'claude-subagent-model-b', turns: 3, subagent_turns: 3, output_tokens: 21 },
+      ],
+    });
+    // usage stays the main thread's executor sum, unchanged by the turn count.
+    assert.deepStrictEqual(relay.usageFields(), { usage: { executor: { input_tokens: 200, output_tokens: 30 } } });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: models_used is omitted with no task start, no task session, or a backend without a reader', () => {
+  const fx = claudeMainWithSubagents();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  const codex = loadRelay({ backend: 'codex', model: '' });
+  try {
+    assert.deepStrictEqual(relay.modelsUsedFields(), {}, 'no task start: nothing is scoped, nothing is reported');
+    codex.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(codex.modelsUsedFields(), {});
+    fs.rmSync(fx.file);
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.modelsUsedFields(), {}, 'an unrelated session\'s models are never listed');
+  } finally { teardown(relay); teardown(codex); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: task_progress and task_complete carry models_used beside model', () => {
+  const fx = claudeMainWithSubagents();
+  const relay = loadRelay({ backend: 'claude', model: '', cliStates: ['working'], env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTask({ task_id: 'mu-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    relay.__stallTick();
+    const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
+    assert.ok(prog, 'the tick must send a task_progress');
+    assert.deepStrictEqual(prog.models_used.map(e => e.model), ['claude-main-model-a', 'claude-subagent-model-b']);
+    relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+    const done = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(done, 'missing task_complete');
+    assert.strictEqual(done.model, 'claude-main-model-a');
+    assert.deepStrictEqual(done.models_used.map(e => e.model), ['claude-main-model-a', 'claude-subagent-model-b']);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: a litellm transcript repeating the router alias lists the alias, unresolved', () => {
+  const fx = makeClaudeFixture([claudeUsageTurnAt('team/glm', { input_tokens: 1, output_tokens: 2 }, '2026-12-08T10:05:00Z')]);
+  const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.modelsUsedFields(), { models_used: [{ model: 'team/glm', turns: 1, output_tokens: 2 }] });
+    assert.strictEqual(relay.modelSourceFields().resolved_model, undefined, 'the alias stays unresolved');
+  } finally {
+    teardown(relay);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test('#4117: synthetic placeholder turns are skipped in favor of the last real model', () => {
   const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101'), assistantTurn('<synthetic>')]);
   const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
