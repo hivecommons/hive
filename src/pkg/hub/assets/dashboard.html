@@ -11912,8 +11912,11 @@
       button.disabled = true;
       try {
         var res = await fetch('/api/saas/hives/' + encodeURIComponent(id) + '/upgrade-pause', opts);
-        var data = await res.json();
-        hiveToast(data.message || data.error || 'Could not change the upgrade pause', res.ok ? 'success' : 'error');
+        // A reply that is not JSON (a proxy error page while the hub restarts)
+        // still reports its HTTP status instead of a parse error.
+        var data = await res.json().catch(function() { return {}; });
+        var fallback = res.ok ? 'Upgrade pause updated' : 'Could not change the upgrade pause (HTTP ' + res.status + ')';
+        hiveToast(data.message || data.error || fallback, res.ok ? 'success' : 'error');
         loadHives();
       } catch (e) {
         hiveToast('Could not change the upgrade pause: ' + e.message, 'error');
