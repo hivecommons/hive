@@ -64,6 +64,9 @@ func TestPaceOffloadStatusOnModeSaysItIsNotActing(t *testing.T) {
 	if st.Note != PaceOffloadNotActingNote {
 		t.Fatalf("note %q, want the not-acting note", st.Note)
 	}
+	if strings.Contains(st.Note, "yet") || !strings.Contains(st.Note, "contributor_first") {
+		t.Fatalf("note %q must not promise automatic hand-off and must name contributor_first", st.Note)
+	}
 }
 
 func TestPaceOffloadStatusNoBudgetHasReason(t *testing.T) {

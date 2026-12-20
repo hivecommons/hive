@@ -1094,7 +1094,7 @@ func runEvalCycle(
 	gov.SetContributorCoverage(contributorRoleCoverage(dashSrv, time.Now()))
 
 	// Budget pace offload (#24945): report who could take a hive agent role
-	// and log the pace recommendation when it changes. Show-only for now.
+	// and log the pace recommendation when it changes. Advice only: nothing acts on it.
 	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
 	gov.ObservePaceOffload()
 

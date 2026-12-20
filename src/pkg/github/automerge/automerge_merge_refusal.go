@@ -41,9 +41,13 @@ const mergeRefusalRecheck = prstage.MergeRefusalRecheck
 const mergeRefusalPruneAt = 1024
 
 // "At least 1 approving review is required by reviewers with write access.",
-// "At least 2 approving reviews are required ...", and the ruleset form
-// "1 review requesting changes by reviewers with write access.".
-var mergeRefusedReviewRE = regexp.MustCompile(`(?i)\d+ approving reviews? (?:is|are) required|\d+ reviews? requesting changes`)
+// "At least 2 approving reviews are required ...", the ruleset form
+// "1 review requesting changes by reviewers with write access.", and the
+// require-last-push-approval rule "New changes require approval from someone
+// other than the last pusher." (NerdsWhoFish homebrew-tap#10, 2026-12-20,
+// hivecommons/hive#25627), which no merge call gets past until a person
+// other than the last pusher approves.
+var mergeRefusedReviewRE = regexp.MustCompile(`(?i)\d+ approving reviews? (?:is|are) required|\d+ reviews? requesting changes|require approval from someone other than the last pusher`)
 
 // "Pull Request has merge conflicts": the base and head conflict at the
 // time of the call, whatever the PR read before it said.
