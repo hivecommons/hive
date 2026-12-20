@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.346.0)
+
+### Added
+
+- The spoke heartbeat's `hub_tunnel` report now says whether the owner also set `hub.tunnel_dashboard`, so the hub can tell which tunnelled hives carry their dashboard before it offers a link; older hives that omit it count as off ([#25544](https://github.com/hivecommons/hive/issues/25544)).
+
+## 2026-12-20 (v6.345.0)
+
+### Added
+
+- An owner can pause and resume their hive's automatic upgrades from the admin MCP, with `upgrade.pause` and `upgrade.resume` ([#25557](https://github.com/hivecommons/hive/issues/25557)).
+
+### Fixed
+
+- The relay now reports why a LiteLLM alias did not resolve to an upstream model (`resolved_model_status`, e.g. `no_key`, `http_403`, `alias_ambiguous`), beside `model_source` on auth and task frames, on the contributor profile and run records, and in the "router alias (upstream unknown: …)" dashboard label, so a contributor can diagnose an uncredited LiteLLM setup without access to the proxy ([#25034](https://github.com/hivecommons/hive/issues/25034)).
+- Fixed Forgejo and GitLab sweep merges never reaching the merged ledger: the sweeps now report each merge as the same `pr_merged` audit event the GitHub merge paths write, so the activity monitor's merge feed and the PR-throughput counters count them ([#25602](https://github.com/hivecommons/hive/issues/25602)).
+- The reviewer farm now announces each worker to the hive's "All agents" view for the worker's whole life instead of only while it holds a claimed PR, so an idle farm still lists its reviewer runners (shown with no active items), and a refused presence heartbeat is logged in the worker's log instead of silently swallowed — curl exits 0 on an HTTP 401/403, so a farm whose registration was refused could run for days showing "no runner registered" with nothing in its log.
+- A granted agent role with at least one live runner no longer also renders a "no runner registered" placeholder row next to it (the scanner placeholder used to sit below the real "scanner @login x8" row), and the expanded runner instances now sit visibly indented under their role row with the instance id and its active item on one line (e.g. "c-2b86ea8084e7-1 · org/repo#42 working", "c-…-2 · idle").
+
 ## 2026-12-20 (v6.344.0)
 
 ### Added

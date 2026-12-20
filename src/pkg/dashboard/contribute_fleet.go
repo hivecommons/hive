@@ -208,10 +208,13 @@ type FleetClanker struct {
 	// inferred_default or unknown.
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
-	// upstream model (hivecommons/hive#23359).
+	// upstream model (hivecommons/hive#23359). ResolvedModelStatus is why
+	// the relay's LiteLLM lookup did not resolve the alias
+	// (hivecommons/hive#25034).
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
 	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
@@ -412,6 +415,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			ModelSource:           c.modelSource,
 			ResolvedModel:         c.resolvedModel,
 			ResolvedModelSource:   c.resolvedModelSource,
+			ResolvedModelStatus:   c.resolvedModelStatus,
 			KnowledgeLoaded:       c.knowledgeLoaded,
 			KnowledgeError:        c.knowledgeError,
 			AdvisorModel:          c.advisorModel,

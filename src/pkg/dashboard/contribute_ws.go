@@ -123,9 +123,12 @@ type ContributorConnection struct {
 	reasoningEffortSource string
 	// Model provenance and the upstream evidence for a router alias.
 	// Sanitized on auth and refreshed by subsequent model reports.
+	// resolvedModelStatus is why the LiteLLM lookup did or did not resolve
+	// the alias (hivecommons/hive#25034); display only.
 	modelSource         string
 	resolvedModel       string
 	resolvedModelSource string
+	resolvedModelStatus string
 	// modelPendingSince is when this relay was admitted without a model under
 	// contribute_reject_unknown_models (#24113); zero once it reported an
 	// accepted one, or when it was never pending. No work is assigned while
@@ -801,6 +804,12 @@ type WSMessage struct {
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	// ResolvedModelStatus is why the relay's LiteLLM /model/info lookup did
+	// or did not resolve the alias (hivecommons/hive#25034): no_key,
+	// http_401, timeout, alias_ambiguous, ok, … — the relay's own
+	// vocabulary, kept only for router_alias. Optional and additive; an
+	// older relay omits it and an older hub ignores it. Display only.
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	// AdvisorModel / AdvisorReasoningEffort are the relay's report of a second,
 	// reviewing model (hivecommons/hive#7760): omp's --advisor. Additive and
 	// optional on auth_response and task_progress; a relay without an advisor
@@ -1368,10 +1377,13 @@ type ActivityEntry struct {
 	// entries (older hubs' feeds) read as unknown.
 	EffortSource string `json:"effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
-	// upstream model (hivecommons/hive#23359).
+	// upstream model (hivecommons/hive#23359). ResolvedModelStatus is why
+	// the relay's LiteLLM lookup did not resolve the alias
+	// (hivecommons/hive#25034).
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// (hivecommons/hive#7760), when the connection reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -1442,9 +1454,11 @@ type advisorInfo struct {
 	Prewalk prewalkInfo
 	// ModelSource / ResolvedModel ride along so every call site that passes
 	// c.advisor() also records the model's provenance (#23359).
+	// ResolvedModelStatus rides with them (#25034).
 	ModelSource         string
 	ResolvedModel       string
 	ResolvedModelSource string
+	ResolvedModelStatus string
 }
 
 // prewalkInfo is omp prewalk's planner and executor, each with its effort
@@ -1701,7 +1715,7 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	// otherwise carry the previous task's phase.
 	pw := c.prewalk
 	pw.Phase = ""
-	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource}
+	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource, ResolvedModelStatus: c.resolvedModelStatus}
 }
 
 // modelSourceInfo carries only the model's provenance (hivecommons/hive#23794)
@@ -1711,7 +1725,7 @@ func (c *ContributorConnection) modelSourceInfo() advisorInfo {
 	if c == nil {
 		return advisorInfo{}
 	}
-	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource}
+	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource, ResolvedModelStatus: c.resolvedModelStatus}
 }
 
 type ContributeWSHub struct {
@@ -2545,6 +2559,7 @@ func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action,
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
 		entry.ResolvedModel = sanitizeResolvedModel(entry.ModelSource, adv.ResolvedModel)
 		entry.ResolvedModelSource = sanitizeResolvedModelSource(entry.ResolvedModel, adv.ResolvedModelSource)
+		entry.ResolvedModelStatus = sanitizeResolvedModelStatus(entry.ModelSource, adv.ResolvedModelStatus)
 	}
 	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
 	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
@@ -2964,6 +2979,7 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		ModelSource:         c.modelSource,
 		ResolvedModel:       c.resolvedModel,
 		ResolvedModelSource: c.resolvedModelSource,
+		ResolvedModelStatus: c.resolvedModelStatus,
 		AdvisorModel:        c.advisorModel,
 		AdvisorEffort:       c.advisorEffort,
 		Role:                c.role,
@@ -4205,10 +4221,11 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// what its effort value is.
 	profile.ReasoningEffortSource = sanitizeReasoningEffortSource(msg.ReasoningEffortSource)
 	// #23359: the model's provenance follows the same rule; resolved_model is
-	// kept only for a router_alias.
+	// kept only for a router_alias. #25034: so is the lookup status.
 	profile.ModelSource = sanitizeModelSource(msg.ModelSource)
 	profile.ResolvedModel = sanitizeResolvedModel(profile.ModelSource, msg.ResolvedModel)
 	profile.ResolvedModelSource = sanitizeResolvedModelSource(profile.ResolvedModel, msg.ResolvedModelSource)
+	profile.ResolvedModelStatus = sanitizeResolvedModelStatus(profile.ModelSource, msg.ResolvedModelStatus)
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {
@@ -4314,6 +4331,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		modelSource:           profile.ModelSource,
 		resolvedModel:         profile.ResolvedModel,
 		resolvedModelSource:   profile.ResolvedModelSource,
+		resolvedModelStatus:   profile.ResolvedModelStatus,
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
@@ -4455,7 +4473,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel, ResolvedModelSource: profile.ResolvedModelSource})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel, ResolvedModelSource: profile.ResolvedModelSource, ResolvedModelStatus: profile.ResolvedModelStatus})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -6113,6 +6131,10 @@ func (s *wsSession) applyTerminalModelSourceLocked(msg WSMessage) {
 		c.resolvedModelSource != resolvedModelSourceProxyConfig {
 		// Preserve recorded response evidence when a terminal frame omits it.
 		// Proxy configuration can expire or become ambiguous at a new lookup.
+		// The diagnostic status still travels (#25034): it names why the
+		// proxy lookup did not resolve, not which upstream served, so it can
+		// never contradict the evidence being preserved.
+		c.setResolvedModelStatusLocked(sanitizeResolvedModelStatus(source, msg.ResolvedModelStatus))
 		return
 	}
 	c.setModelProvenanceLocked(msg)
@@ -6122,10 +6144,20 @@ func (c *ContributorConnection) setModelProvenanceLocked(msg WSMessage) {
 	c.modelSource = sanitizeModelSource(msg.ModelSource)
 	c.resolvedModel = sanitizeResolvedModel(c.modelSource, msg.ResolvedModel)
 	c.resolvedModelSource = sanitizeResolvedModelSource(c.resolvedModel, msg.ResolvedModelSource)
+	c.setResolvedModelStatusLocked(sanitizeResolvedModelStatus(c.modelSource, msg.ResolvedModelStatus))
 	if c.profile != nil {
 		c.profile.ModelSource = c.modelSource
 		c.profile.ResolvedModel = c.resolvedModel
 		c.profile.ResolvedModelSource = c.resolvedModelSource
+	}
+}
+
+// setResolvedModelStatusLocked records the relay-reported lookup status on
+// the connection and its profile (hivecommons/hive#25034).
+func (c *ContributorConnection) setResolvedModelStatusLocked(status string) {
+	c.resolvedModelStatus = status
+	if c.profile != nil {
+		c.profile.ResolvedModelStatus = status
 	}
 }
 
@@ -6619,6 +6651,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				ModelSource:         s.contributor.modelSource,
 				ResolvedModel:       s.contributor.resolvedModel,
 				ResolvedModelSource: s.contributor.resolvedModelSource,
+				ResolvedModelStatus: s.contributor.resolvedModelStatus,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
@@ -7015,6 +7048,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				ModelSource:         s.contributor.modelSource,
 				ResolvedModel:       s.contributor.resolvedModel,
 				ResolvedModelSource: s.contributor.resolvedModelSource,
+				ResolvedModelStatus: s.contributor.resolvedModelStatus,
 				Effort:              s.contributor.reasoningEffort,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
