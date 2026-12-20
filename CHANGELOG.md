@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.2)
+
+### Fixed
+
+- Answering a parked issue with `/hive decision`, `/hive approve` or the dashboard's Decide card now also ends the completion cooldown the parked task booked, so contributors are offered the issue at once instead of up to 7 days later ([#25536](https://github.com/hivecommons/hive/issues/25536)).
+
 ## 2026-12-20 (v6.342.1)
 
 ### Fixed
