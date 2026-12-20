@@ -101,6 +101,6 @@ async function main(argv) {
   }
 }
 
-module.exports = { BASE_URL_VARIABLE, HOST_ALIAS_DOCKER, HOST_ALIAS_PODMAN, hostAliasFor, isPrivateAddress, parseEndpoint, containerEndpoint };
+module.exports = { BASE_URL_VARIABLE, HOST_ALIAS_DOCKER, HOST_ALIAS_PODMAN, hostAliasFor, isLoopbackHost, isPrivateAddress, parseEndpoint, containerEndpoint };
 
 if (require.main === module) main(process.argv.slice(2)).then(code => { process.exitCode = code; });
