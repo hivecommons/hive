@@ -968,13 +968,13 @@ func decisionNoChangeRoute(head string) stagelabels.Route {
 	}
 }
 
-// supersedableDirection reports whether req is a `/hive decision`-sourced
-// direction a later approval of its head may supersede (supersedeDirection):
-// the "Let hive decide" delegate's, or one a person typed or gave from the
-// dashboard. A CHANGES_REQUESTED review and a hand-applied stage label are
-// the reviewer's own GitHub act and are never superseded here.
+// supersedableDirection reports whether a later approval of its head may
+// supersede req (supersedeDirection): a `/hive decision` direction (the "Let
+// hive decide" delegate's, or a person's) or a CHANGES_REQUESTED review,
+// which only the same reviewer's later approval replaces. A hand-applied
+// stage label is never superseded here.
 func supersedableDirection(req review.HumanChangeRequest) bool {
-	return !req.IsApproval() && req.Source == review.HumanChangeRequestSourceDecision && strings.TrimSpace(req.Actor) != ""
+	return !req.IsApproval() && (req.Source == review.HumanChangeRequestSourceDecision || req.Source == review.HumanChangeRequestSourceReview) && strings.TrimSpace(req.Actor) != ""
 }
 
 // supersedeDirection records the trusted approval that supersedes

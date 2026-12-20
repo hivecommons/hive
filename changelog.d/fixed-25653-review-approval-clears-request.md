@@ -1,0 +1,1 @@
+- A pull request no longer goes back to its contributor after the maintainer who requested changes approves the same commit; the stage pass now lets that reviewer's later approval replace their own change request. (#25653)
