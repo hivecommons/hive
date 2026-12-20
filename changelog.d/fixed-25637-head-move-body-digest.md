@@ -1,0 +1,1 @@
+- A review verdict accepted for a PR's current head is now filed under the PR's current description as well, so editing the description between reviews no longer splits one head's verdicts in two and leaves the PR at review pending with every perspective in ([#25637](https://github.com/hivecommons/hive/issues/25637)).

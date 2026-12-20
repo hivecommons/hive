@@ -1006,6 +1006,13 @@ func (c *Client) verdictDispatchAuthorizedFor(ctx context.Context, report review
 	}
 	if bestTier >= 0 {
 		if best.HeadMove != nil {
+			if best.HeadMove.BodyDigest != "" {
+				// The reviewer read the live PR: its verdict belongs to the
+				// current title and body, not to the ones the old row was
+				// dispatched with. Kept under the old digest it forms a
+				// second aggregate for the same head (hivecommons/hive#25637).
+				best.BodyDigest = best.HeadMove.BodyDigest
+			}
 			if dryRun {
 				best.HeadSHA = best.HeadMove.To
 			} else {
@@ -1035,6 +1042,10 @@ type verdictHeadMove struct {
 	From string
 	To   string
 	Why  string
+	// BodyDigest is the digest of the PR's current title and body when the
+	// reviewer reported the PR's current head; empty for a same-patch move,
+	// which keeps the dispatch row's digest (hivecommons/hive#25637).
+	BodyDigest string
 }
 
 const (
@@ -1068,7 +1079,7 @@ func (c *Client) verdictHeadMover(ctx context.Context, req ReviewRequest, report
 		snap := prSnapshot()
 		switch {
 		case snap.Head != "" && review.SameHeadSHA(reported, snap.Head):
-			move = &verdictHeadMove{From: rowHead, To: snap.Head, Why: headMoveReportedCurrent}
+			move = &verdictHeadMove{From: rowHead, To: snap.Head, Why: headMoveReportedCurrent, BodyDigest: strings.TrimSpace(snap.BodyDigest)}
 		case c.ReviewHeadsSamePatch(ctx, req.Repo, snap.Base, rowHead, reported):
 			move = &verdictHeadMove{From: rowHead, To: reported, Why: headMoveSamePatch}
 		}
@@ -1085,6 +1096,9 @@ func (c *Client) acceptVerdictAcrossHeadMove(auth verdictAuthorization, state re
 	move := auth.HeadMove
 	auth.HeadSHA = move.To
 	if rebound, changed := review.RebindPendingHead(state, req.Repo, req.Number, report.Perspective, move.From, move.To); changed {
+		if move.BodyDigest != "" {
+			rebound = review.SetPendingBodyDigest(rebound, req.Repo, req.Number, report.Perspective, move.To, move.BodyDigest)
+		}
 		if err := review.WriteDispatchState("", rebound); err != nil {
 			c.logger.Warn("review-request watcher: could not rewrite dispatch row head after head move",
 				slog.String("reviewed", fmt.Sprintf("%s#%d", req.Repo, req.Number)),
