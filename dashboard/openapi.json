@@ -27183,7 +27183,7 @@
           "Contribute"
         ],
         "summary": "Announce an external Clanker worker's presence and active items",
-        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
+        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier; a worker the gate refuses stays listed with notAuthorized and the hub's own authorizationReason (it never covers the role in the unregistered view). Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27263,13 +27263,69 @@
           "Contribute"
         ],
         "summary": "List external Clanker workers and unregistered granted roles",
-        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Never authority.",
+        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items, plus notAuthorized and the hub's authorizationReason when the gate refuses the row); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat that also has a reason to want a runner — runnable lane work, a configured replica floor, or a grant that caps max_runners. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier; a worker the gate refuses stays listed, marked notAuthorized with the hub's own authorizationReason, and stops covering its role in unregistered. Never authority.",
         "responses": {
           "200": {
             "description": "ok, display_only, workers and unregistered."
           },
           "401": {
             "description": "No server-verified GitHub identity."
+          }
+        }
+      }
+    },
+    "/api/contribute/clanker-grant": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Authorize or block one contributor's Clanker grant for a role",
+        "description": "The All agents inspector's owner actions on a not-authorized Clanker row. authorize adds the role to hub.clanker_agent_roles when missing and the login's hub.clanker_agent_grants entry, validated and persisted through the same path the governor hub settings use; block removes the login's grant for the role and closes its live connections with the reason, so the runner is refused at once. Both take effect immediately (RevalidateClankerAgents). OWNER-ONLY: the caller must hold the dashboard owner role with the verified-owner header; a non-owner can see the not-authorized state but never act on it. The response carries no roster: the client re-reads the hub.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "role",
+                  "action"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "description": "Contributor login the grant is for."
+                  },
+                  "role": {
+                    "type": "string",
+                    "description": "Configured agent role; only a configured name is ever stored."
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "authorize",
+                      "block"
+                    ],
+                    "description": "authorize writes the missing grant; block revokes it and refuses the live runner."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Grant written or removed: {ok: true, status: updated}."
+          },
+          "400": {
+            "description": "Unknown role, unknown action, or invalid JSON."
+          },
+          "403": {
+            "description": "Caller is not the hive owner."
+          },
+          "500": {
+            "description": "Hive configuration unavailable, or the config save failed (the grant is rolled back)."
           }
         }
       }
