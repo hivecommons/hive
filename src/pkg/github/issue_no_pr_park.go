@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,22 @@ func (n *noPRParkChecks) forgetHeld(key string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	delete(n.held, key)
+}
+
+// noPRParkHoldLevel is the log level of a write-back hold of the park. A
+// content-layer hold (burst, duplicate, rate cap) is the gate pacing writes
+// the policy allows: one sweep that parks several stalled issues at once
+// meets the burst window on every issue after the first, each a different
+// key, so warning on each repeated past noteHeld and tripped the selfreport
+// unclassified_error_repeated classifier (hivecommons/hive#25698: 45 in 10m).
+// The issue is checked again after noPRParkRecheck, so it logs at debug. A
+// policy hold (the repository does not allow the park) is the operator's to
+// act on and still warns.
+func noPRParkHoldLevel(reason string) slog.Level {
+	if writeback.IsContentReason(reason) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }
 
 // noPRParkCandidate: an actionable issue nothing is working on.
@@ -167,7 +184,7 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 	item := c.WritebackItemForIssue(Issue{Number: in.Number, Author: in.Author, AuthorIsHuman: in.AuthorIsHuman, Labels: in.Labels})
 	if d := c.WritebackAllowed(in.Repo, item, writeback.KindNeedsDecisionComment, note); !d.Allowed {
 		if c.noPRParkChecks.noteHeld(key, d.Reason) && c.logger != nil {
-			c.logger.Warn("issue stage labels: no-PR park held by writeback gate",
+			c.logger.Log(ctx, noPRParkHoldLevel(d.Reason), "issue stage labels: no-PR park held by writeback gate",
 				"repo", in.Repo, "issue", in.Number, "reason", d.Reason, "detail", d.Detail)
 		}
 		return false, nil
