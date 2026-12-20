@@ -157,6 +157,34 @@ if [ -z "$BODY" ]; then
   fi
 fi
 
+# announce_presence refreshes this worker's presence after a verdict, so the
+# hive's "All agents" view keeps a running external reviewer listed even when
+# the caller is not the reviewer farm. It is DISPLAY ONLY, best-effort, and
+# never changes the verdict's exit status. Set HIVE_WORKER_PRESENCE=0 to skip.
+#
+# The payload OMITS items rather than sending []: an omitted items list only
+# refreshes the TTL and leaves the record's current work untouched, while an
+# empty array is an explicit clear. Under the reviewer farm this script runs
+# with HIVE_WORKER_INSTANCE set to the farm's own instance, so sending [] used
+# to wipe the PR the farm had just claimed until its next heartbeat. The farm
+# still clears the row itself when a turn ends.
+PRESENCE_TTL=120
+announce_presence() {
+  case "${HIVE_WORKER_PRESENCE:-1}" in
+    0|false|no) return 0 ;;
+  esac
+  local role="${HIVE_WORKER_ROLE:-reviewer}"
+  local instance="${HIVE_WORKER_INSTANCE:-reviewer-$$}"
+  local payload
+  payload="$(jq -cn --arg role "$role" --arg instance "$instance" \
+    --argjson ttl "$PRESENCE_TTL" \
+    '{role: $role, instance: $instance, ttl_s: $ttl}' 2>/dev/null)" || return 0
+  printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$TOKEN" |
+    curl -sS --max-time 5 --config - -X POST \
+      "$HIVE_URL/api/contribute/worker-presence" --data-binary "$payload" >/dev/null 2>&1 || true
+  return 0
+}
+
 TOKEN="${HIVE_REVIEWER_TOKEN:-}"
 if [ -z "$TOKEN" ]; then
   TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
@@ -187,3 +215,6 @@ if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
   echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2
   exit 1
 fi
+# A review just happened: refresh presence. Display only, so a failure here
+# never turns a recorded verdict into a failed command.
+announce_presence

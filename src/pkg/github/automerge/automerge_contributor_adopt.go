@@ -62,13 +62,15 @@ const (
 // superseding PR closes the same issues. A non-closing `Refs #N` line
 // travels too (hivecommons/hive#14471): it is the original's link to its
 // issue, and the claim ledger reads it as the superseder covering that issue.
-var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*(?:fixes|closes|resolves|refs)\s+(?:[\w.-]+/[\w.-]+)?#\d+\s*$`)
+// Sentence punctuation after the number is dropped (hivecommons/hive#25537).
+var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*((?:fixes|closes|resolves|refs)\s+(?:[\w.-]+/[\w.-]+)?#\d+)[.,;:!]*\s*$`)
 
 var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+/[\w.-]+)?#(\d+)\s*$`)
 
 // adoptRefsNotePattern matches a Refs line with a note after the issue
-// number. The copy carries the bare reference so the issue keeps its
-// "covered by" link. The number must end before the note starts.
+// number. The copy carries the reference so the issue keeps its
+// "covered by" link, plus "(partial)" when the note leaves the issue open.
+// The number must end before the note starts.
 var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
 // adoptionGrace returns the grace that applies to the record's first nudge.
@@ -146,6 +148,13 @@ const (
 	AdoptReasonRebaseRehome = "rebase-rehome"
 	// AdoptReasonPushRehome recovers an adoption that lost fork push access.
 	AdoptReasonPushRehome = "push-rehome"
+	// AdoptReasonForkRefusedRehome takes over a fork PR the hive declined to
+	// re-home once its author is gone: the work cannot be finished on the
+	// fork's own branch, so the head moves onto hive/adopt-<n> through the
+	// ordinary supersede path rather than waiting on a person forever
+	// (forkRehomeSupersedeEligible). It is the automatic counterpart of the
+	// operator's editable-fork adopt (hivecommons/hive#24311).
+	AdoptReasonForkRefusedRehome = "fork-refused-rehome"
 	// AdoptReasonOperatorForced marks an operator's "Adopt now": adoption
 	// taken at once by supersession, regardless of the author's presence,
 	// the grace window and maintainer_policy. The marker carries by=@login.
@@ -283,6 +292,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "the adopted branch still needs a rebase after the fix window"
 	case AdoptReasonPushRehome:
 		return "the hive can no longer push to the contributor branch"
+	case AdoptReasonForkRefusedRehome:
+		return "the work cannot be finished on your fork's branch and no relay session of yours was reachable, so this hive took it over"
 	case AdoptReasonInPlaceStalled:
 		return "the review swarm's finding on this head went unaddressed past the stage dwell and the in-place fix lane only repairs CI"
 	case AdoptReasonOperatorForced:
@@ -387,20 +398,33 @@ func (c *Engine) adoptionDiffFilesPR(ctx context.Context, obs stageObservation) 
 // head moved after the lane observed it.
 const adoptionReasonHeadChanged = "head-changed-since-eval"
 
-// adoptionCloses extracts closing-keyword lines and Refs from the original body.
+// adoptionCloses extracts closing-keyword lines and Refs from the original
+// body. A Refs line whose note says the issue stays open ("Refs #N (partial)")
+// is carried as "Refs #N (partial)": a bare Refs on the copy would be read as
+// a forgotten closing keyword and rewritten to Fixes
+// (EnsureIssueStagePRLink), closing an issue the author left open.
 func adoptionCloses(body string) []string {
+	partial := map[string]bool{}
+	for _, m := range adoptRefsNotePattern.FindAllStringSubmatch(body, -1) {
+		if hgithub.RefsNoteSaysStaysOpen(m[0]) {
+			partial[strings.ToLower(m[1])] = true
+		}
+	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(line string) {
 		line = strings.TrimSpace(line)
+		if f := strings.Fields(line); len(f) == 2 && strings.EqualFold(f[0], "refs") && partial[strings.ToLower(f[1])] {
+			line = "Refs " + f[1] + " (partial)"
+		}
 		if line == "" || seen[strings.ToLower(line)] {
 			return
 		}
 		seen[strings.ToLower(line)] = true
 		out = append(out, line)
 	}
-	for _, m := range adoptClosesPattern.FindAllString(body, -1) {
-		add(m)
+	for _, m := range adoptClosesPattern.FindAllStringSubmatch(body, -1) {
+		add(m[1])
 	}
 	for _, m := range adoptRefsNotePattern.FindAllStringSubmatch(body, -1) {
 		if len(m) == 2 {
@@ -408,7 +432,7 @@ func adoptionCloses(body string) []string {
 		}
 	}
 	for _, m := range adoptHiveRunPattern.FindAllStringSubmatch(body, -1) {
-		if len(m) == 2 {
+		if len(m) == 2 && !partial["#"+m[1]] {
 			add("Fixes #" + m[1])
 		}
 	}
@@ -553,6 +577,11 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 		}
 		fmt.Fprintf(&b, "; read the swarm's review on #%d, address it here, and let the swarm re-review this PR. Green CI alone is not done.\n", obs.Number)
 	}
+	if who := adoptionCarriedChangeRequester(obs); who != "" {
+		// A person's change request binds to the head the copy carries: it
+		// must travel with it, or a green copy reads as their approval.
+		fmt.Fprintf(&b, "\n**Open change request carried over from #%d:** @%s requested changes on `%s`. The request stands on that head; this copy carries it unchanged, so %s re-reviews it here (or a maintainer dismisses the request on #%d).\n", obs.Number, who, shortSHA(obs.HeadSHA), who, obs.Number)
+	}
 	if rec.AdoptReason == AdoptReasonSignoffRehome {
 		b.WriteString("\n**Sign-off attribution:** the original PR would squash the App's signed fixes as the contributor. This App-authored superseder keeps every original commit and sign-off unchanged and attributes the squash to the App instead. DCO and all merge gates still apply here.\n")
 	}
@@ -566,6 +595,16 @@ func AdoptionPRBody(obs stageObservation, rec stagelabels.Record, dcoRehome bool
 		b.WriteString("\n```\n")
 	}
 	return b.String()
+}
+
+// adoptionCarriedChangeRequester is the trusted human whose change request
+// stands on obs's head, or "". A supersede must carry it: the copy restarts
+// CI but not the review, and a green copy is not the reviewer's answer.
+func adoptionCarriedChangeRequester(obs stageObservation) string {
+	if !trustedHumanChangeRequested(obs.Detail, obs.HeadSHA) {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(obs.Detail.HumanChangeRequester), "@")
 }
 
 // signAdoptionCopyBody ends a supersede copy's body with the `-- hive: agent=`
@@ -586,6 +625,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted in place, re-homed to finish the rebase on a hive-owned branch"
 	case AdoptReasonPushRehome:
 		return "adopted in place, re-homed because the contributor branch is no longer pushable"
+	case AdoptReasonForkRefusedRehome:
+		return "taken over because the branch could not be finished on the contributor's fork and the author was gone"
 	case AdoptReasonInPlaceStalled:
 		return "adopted in place, re-homed because a review finding on the adopted head sat unaddressed past the stage dwell"
 	case AdoptReasonDCORehome:
@@ -901,6 +942,12 @@ type forkUpdateBlock struct {
 	// carry it into the fork, which GitHub refuses from the App whatever
 	// the App is granted on the base repository (projectbluefin/utah#1001).
 	WorkflowFile string
+	// TakeoverGuard names the guard that, besides the fork's own limits,
+	// stopped the hive's takeover onto hive/adopt-<n> (a hold or pause, a
+	// sentinel alert, a reviewer hand-off, a fork-guarded check, or the head's
+	// own workflow-file change), or "". When set the general ask names it
+	// instead of the categorical secrets rule.
+	TakeoverGuard string
 }
 
 // forkUpdateBlockFor reads forkUpdateBlock for a fork PR. It runs only when
@@ -917,7 +964,31 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 	if file, err := c.baseSyncWorkflowFile(ctx, obs); err == nil {
 		block.WorkflowFile = file
 	}
+	block.TakeoverGuard = c.forkTakeoverGuardName(ctx, obs)
 	return block
+}
+
+// forkTakeoverGuardName names the first guard of forkRehomeSupersedeEligible
+// that holds the takeover of this fork head, for the maintainer note. It
+// reads the same predicates and returns "" when none of the named guards
+// holds (the fork's own limits are then the blocker).
+func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
+	if fence, err := c.adoptionDiffRefusal(ctx, obs); err == nil && fence == contributorLaneReasonWorkflowPath {
+		return "this head's own diff changes workflow or action files, which the hive never publishes from a fork"
+	}
+	switch {
+	case c.isHeld(obs.Labels):
+		return "a hold or `hive-pause/<id>` pause is on this PR"
+	case adoptionBlocked(obs.Labels) != "":
+		return "a label on this PR blocks adoption"
+	case c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert:
+		return "a sentinel alert is open on this head"
+	case verdictNeedsHuman(obs.Detail):
+		return "a reviewer handed this head to a person"
+	case adoptionForkGuardOnly(obs):
+		return "checks that only the fork guard (or an optional check) holds red are failing"
+	}
+	return ""
 }
 
 // forkRehomeBlockerText is the maintainer ask for a fork PR the hive cannot
@@ -966,6 +1037,10 @@ func forkRehomeBlockerTextFor(obs stageObservation, block forkUpdateBlock) strin
 		return fmt.Sprintf("this PR comes from a fork (`%s`) that does not allow edits by maintainers, so the hive cannot push to its branch. Moving its commits to `%s%d` in this repository would run code no maintainer has reviewed with the repository's trusted CI (secrets, write tokens, no fork guards), so the hive did not. "+
 			"**Ask (maintainer):** ask %s to turn on \"Allow edits by maintainers\" (the hive can then finish it on the fork) or to push the fix themselves; if it should not wait, review the change and bring it into the repository yourself, otherwise close it.", fork, adoptBranchPrefix, obs.Number, author)
 	}
+	if block.TakeoverGuard != "" {
+		return fmt.Sprintf("this PR comes from a fork (`%s`) and the hive cannot finish it on the fork's own branch. The hive would otherwise take it over onto `%s%d`; the one guard holding that is that %s. "+
+			"**Ask (maintainer):** clear that guard (remove the hold or pause, resolve the alert or hand-off, or fix the head) and the hive takes it over; or review the change and bring it into the repository yourself, otherwise close it.", nonEmpty(obs.HeadRepo, "unknown"), adoptBranchPrefix, obs.Number, block.TakeoverGuard)
+	}
 	return fmt.Sprintf("this PR comes from a fork (`%s`) and the hive cannot finish it on the fork's own branch. Moving its commits to `%s%d` in this repository would run code no maintainer has reviewed with the repository's trusted CI (secrets, write tokens, no fork guards), so the hive did not. "+
 		"**Ask (maintainer):** review the change; if it should land, bring it into the repository yourself or follow the repository's process for fork pull requests, otherwise close it.", nonEmpty(obs.HeadRepo, "unknown"), adoptBranchPrefix, obs.Number)
 }
@@ -982,7 +1057,7 @@ func ForkNotAdoptedComment(obs stageObservation, reason string, sat time.Duratio
 func forkNotAdoptedComment(obs stageObservation, reason string, sat time.Duration, block forkUpdateBlock) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s head=%s reason=%s -->\n", AdoptionStalledMarker, obs.HeadSHA, reason)
-	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s since the nudge (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason))
+	fmt.Fprintf(&b, "Head `%s` has waited on its author at `%s` for %s since the nudge (lane reason `%s`). The hive did not adopt it: it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), stagelabels.ReturnedToContributor.Label(), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason))
 	b.WriteString("**Blocker:** ")
 	b.WriteString(forkRehomeBlockerTextFor(obs, block))
 	b.WriteString("\n\n")
@@ -1005,7 +1080,7 @@ func forkNotAdoptedAwayComment(obs stageObservation, reason string, sat time.Dur
 		author = "the author"
 	}
 	fmt.Fprintf(&b, "%s head=%s reason=%s -->\n", AdoptionStalledMarker, obs.HeadSHA, reason)
-	fmt.Fprintf(&b, "Head `%s` was returned to its author %s ago (lane reason `%s`), and %s's relay has been offline past the adoption grace. The hive would adopt it now, but it cannot push to this fork's branch, and it does not move a fork's commits into this repository.\n\n", shortSHA(obs.HeadSHA), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason), author)
+	fmt.Fprintf(&b, "Head `%s` was returned to its author %s ago (lane reason `%s`), and %s's relay has been offline past the adoption grace. The hive would adopt it now, but it cannot push to this fork's branch, and it does not move a fork's commits into this repository for this head.\n\n", shortSHA(obs.HeadSHA), formatSat(sat), nonEmpty(obs.LaneReason, obs.Reason), author)
 	b.WriteString("**Blocker:** ")
 	b.WriteString(forkRehomeBlockerTextFor(obs, block))
 	b.WriteString("\n\n")
@@ -1026,7 +1101,7 @@ func ForkRerouteQuestion(author string) string {
 		who = "@" + a
 	}
 	return fmt.Sprintf("**Question (maintainer):** reroute this PR's follow-up work to another contributor, or leave it with %s?\n"+
-		"- **Reroute:** reply `/hive decision reroute` (any online contributor) or `/hive decision reroute @login` (a named one). Their hive pushes the fix here if the branch allows it, or opens a replacement PR that carries %s's commits and sign-off. Reroute on the dashboard row does the same.\n"+
+		"- **Reroute:** "+forkRerouteReplyInstruction+" Their hive pushes the fix here if the branch allows it, or opens a replacement PR that carries %s's commits and sign-off. Reroute on the dashboard row does the same.\n"+
 		"- **Leave it with %s:** move the PR back to `%s` by hand; the hive waits on %s again for the stage dwell, then asks again. Add `hold` instead to keep the hive off it altogether.",
 		who, who, who, stagelabels.ReturnedToContributor.Label(), who)
 }
@@ -1327,6 +1402,12 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// 072 dwell, or on the next pass while its author stays away past
 		// the adoption clock (escalateUnadoptableFork). The record keeps
 		// this head from being re-checked every sweep; a new head re-arms.
+		// The diff fence is recorded with the refusal: it travels with any
+		// later takeover, and the 085 row reads it to keep the human route
+		// for a head whose own diff publishes a workflow change.
+		// Recorded even when empty: a clean head clears the fence an earlier
+		// head of the same record tripped.
+		store.NoteAdoptDiffFence(key, fence)
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not adopting a fork PR the hive cannot finish on the fork's own branch; it stays with its author", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason, "in_place_allowed", policy.AdoptInPlace, "can_push", canPushInPlace, "dco_rehome", dcoRehome)
 		return 0, nil
@@ -1477,22 +1558,26 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		c.info("stage labels: not superseding a repository maintainer's PR; adoption released", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "reason", reason)
 		return c.releaseMaintainerAdoption(ctx, store, key, obs, rec.AdoptedBy)
 	}
-	if adoptionFromFork(obs) && !(operatorAdoptRequest(reason) && c.forkAllowsMaintainerEdits(ctx, obs)) {
+	if adoptionFromFork(obs) && !c.forkSupersedeAllowed(ctx, obs, policy, reason) {
 		// Every automatic supersede path (grace, offline, dco-rehome,
-		// in-place-stalled) ends here: the hive never copies fork code into
-		// the base repository on its own. The escalation pass parks the PR at
+		// in-place-stalled) ends here: only the guarded fork takeover
+		// (forkRehomeSupersedeEligible) copies fork code into the base
+		// repository on its own. The escalation pass parks the PR at
 		// 085 with adoptionBlockerText's maintainer ask. An operator's adopt
 		// (the "adoption/supersede" request or the forced mark) is the
 		// person's decision and may supersede an editable fork, the same
 		// takeover an operator-forced adoption of a base-repo PR gets
-		// (hivecommons/hive#24311). A fork without maintainer edits stays
-		// refused: the head is not the author's to hand over.
+		// (hivecommons/hive#24311). A fork the hive declined to re-home is
+		// the second: once its author is gone it is taken over automatically,
+		// but only while every guard forkRehomeSupersedeEligible reads still
+		// holds. A fork without maintainer edits stays refused: the head is
+		// not the author's to hand over.
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not re-homing a fork PR into the base repository", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 		return 0, nil
 	}
 	if adoptionFromFork(obs) {
-		c.info("stage labels: operator adopt re-homes an editable fork PR into a hive copy", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
+		c.info("stage labels: re-homing an editable fork PR into a hive copy", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 	}
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	rec.AdoptReason = reason
@@ -1649,6 +1734,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	c.recordContributorAbandon(ctx, obs, reason, superseding, now)
 	if admittedBy != "" {
 		c.carryAdmissionToCopy(obs, admittedBy, superseding, nonEmpty(created.GetHead().GetSHA(), nonEmpty(resignedTip, obs.HeadSHA)), now)
+	}
+	if forcedBy != "" && forcedBy != stagelabels.AdoptForcedByPersonTimer && rec.AdoptForcedNote != "" {
+		c.carryAdoptionInstructionsToCopy(obs, forcedBy, rec.AdoptForcedNote, superseding, nonEmpty(created.GetHead().GetSHA(), nonEmpty(resignedTip, obs.HeadSHA)), now)
 	}
 	c.info("stage labels: contributor PR adopted", "repo", obs.Display, "pr", number, "head", obs.HeadSHA, "superseded_by", superseding, "branch", branch, "fence", rec.AdoptDiffFence, "forced_by", forcedBy, "fixer_resolves_conflicts", fixerResolves)
 	if fixerResolves {
@@ -2517,6 +2605,72 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 	return pr.GetMaintainerCanModify()
 }
 
+// forkRehomeSupersedeEligible reports whether a fork PR the hive declined
+// to re-home may be taken over through the hive's existing supersede path
+// on its own, instead of waiting on a person. The refusal exists because
+// the work cannot be finished on the fork's own branch; once the author's
+// relay is gone nobody can finish it there, so the one route left is the
+// hive's copy on hive/adopt-<n>. Every guard that made a person necessary
+// is re-read here, and again by supersedeAdoptedPR before any ref moves:
+//
+//   - adoption must be on for this hive (policy.Adoption);
+//   - the diff must not publish a workflow / action change (the App has no
+//     `workflows` permission, and a copy is published upstream), and the
+//     file evidence must be readable. The fence is returned so the caller
+//     can record it: the copy must carry the fence and the 085 row reads it;
+//   - the fork must allow maintainer edits (the author let the hive carry
+//     the head; a locked fork keeps its human route);
+//   - no sentinel alert, hold (a `hold`-class label, a configured hold or a
+//     per-hive `hive-pause/<id>` pause), fork-guarded check or reviewer
+//     hand-off to a person may stand on the head.
+//
+// The author's turn is the caller's: escalateUnadoptableFork asks this only
+// once the head has waited out its dwell or its relay is away, so an author
+// still able to push keeps the PR.
+//
+// judged is false when the fence could not read this head (it moved, or its
+// file evidence is unreadable): the returned fence is then meaningless and
+// the caller records nothing. When judged is true the fence is the head's
+// own verdict, "" for a clean diff, and the caller records it either way so
+// a clean head clears the fence an earlier head tripped.
+func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (fence string, judged, eligible bool) {
+	if !policy.Adoption || !adoptionFromFork(obs) || obs.HeadSHA == "" {
+		return "", false, false
+	}
+	fence, err := c.adoptionDiffRefusal(ctx, obs)
+	if err != nil || adoptionFenceDefers(fence) {
+		return "", false, false
+	}
+	if fence == contributorLaneReasonWorkflowPath {
+		return fence, true, false
+	}
+	if adoptionBlocked(obs.Labels) != "" || c.isHeld(obs.Labels) || c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert {
+		return fence, true, false
+	}
+	if verdictNeedsHuman(obs.Detail) || adoptionForkGuardOnly(obs) {
+		return fence, true, false
+	}
+	if !c.forkAllowsMaintainerEdits(ctx, obs) {
+		return fence, true, false
+	}
+	return fence, true, true
+}
+
+// forkSupersedeAllowed is the one gate supersedeAdoptedPR reads before it
+// copies a fork head into the base repository: an operator's adopt of an
+// editable fork (hivecommons/hive#24311), or the automatic takeover of a
+// fork the hive declined to re-home (AdoptReasonForkRefusedRehome) while
+// forkRehomeSupersedeEligible still holds. The eligibility is re-read here,
+// not trusted from the caller, so a head that grew a workflow change, a
+// sentinel alert, a pause or a lock between the two reads is still refused.
+func (c *Engine) forkSupersedeAllowed(ctx context.Context, obs stageObservation, policy StageLabelPolicy, reason string) bool {
+	if reason == AdoptReasonForkRefusedRehome {
+		_, _, ok := c.forkRehomeSupersedeEligible(ctx, obs, policy)
+		return ok
+	}
+	return operatorAdoptRequest(reason) && c.forkAllowsMaintainerEdits(ctx, obs)
+}
+
 func (c *Engine) canPushToPRBranchFor(ctx context.Context, obs stageObservation, staleForkOK, headEditsWorkflows bool) bool {
 	if obs.HeadRepo == "" {
 		return false
@@ -2957,6 +3111,10 @@ type adoptionEscape struct {
 	// Released means a person's decision on the head cleared the
 	// escalation recorded for it this sweep: callers re-read the record.
 	Released bool
+	// Adopted means a fork PR the hive had declined to re-home was taken
+	// over through the supersede path this sweep (AdoptReasonForkRefusedRehome):
+	// the hive's copy is live, so the original is 074 work, not a person's.
+	Adopted bool
 }
 
 // adoptionDecisionOnHead is the person's return of obs's head to work, a
@@ -3130,13 +3288,19 @@ func suppressedStageMove(body, label string, d writeback.Decision) string {
 	if d.Detail != "" {
 		why += " — " + d.Detail
 	}
-	return strings.Replace(body, "Moving to `"+label+"`",
-		"The hive would move this to `"+label+"`, but the write-back gate keeps its labels off this PR ("+why+"), so no label changes here. The hive tracks it at `"+label+"` and lists it on the dashboard", 1)
+	return strings.Replace(strings.Replace(body, "Moving to `"+label+"`",
+		"The hive would move this to `"+label+"`, but the write-back gate keeps its labels off this PR ("+why+"), so no label changes here. The hive tracks it at `"+label+"` and lists it on the dashboard", 1), forkRerouteReplyInstruction, forkRerouteDashboardInstruction, 1)
 }
 
 // adoptionCIPending reports whether the lane saw CI still running on the
-// head: a fix may be in flight, so the head is not stale yet.
+// head: a fix may be in flight, so the head is not stale yet. A required
+// check with no result on the head (required-check-missing:<check>) is not
+// running: the 074 dwell runs for it, so a check that never reports hands
+// the PR to a person instead of hiding it at 074.
 func adoptionCIPending(obs stageObservation) bool {
+	if strings.HasPrefix(obs.LaneReason, "required-check-missing:") {
+		return false
+	}
 	return classifyCIReason(obs.LaneReason) == ciReasonPending
 }
 
@@ -3468,9 +3632,8 @@ func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.S
 			n, err := c.postAdoptionEscalationNote(ctx, store, key, obs, adoptionWorkflowRefusedReason, AdoptionWorkflowRefusedComment(obs), "stage labels: workflow-path refusal note failed")
 			return esc, n, err
 		}
-		if fence != "" {
-			store.NoteAdoptDiffFence(key, fence)
-		}
+		// Recorded even when empty, so a clean head clears an earlier head's fence.
+		store.NoteAdoptDiffFence(key, fence)
 		c.info("stage labels: in-place adoption cannot be finished on the contributor branch; superseding", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "reason", reason, "lane_reason", obs.Reason, "squash_unsafe_hive", obs.Detail.DCOSquashUnsafeHive)
 		// Record the attempt first, as every adoption path does: one
 		// re-home per head whatever the API says.
@@ -3530,6 +3693,80 @@ func (c *Engine) escapeStalledAdoption(ctx context.Context, store *stagelabels.S
 	return adoptionEscape{Escalated: true, Reason: reason}, comments, firstErr
 }
 
+// supersedeRefusedFork runs the hive's existing supersede path
+// (supersedeAdoptedPR) for a fork PR it declined to re-home, once the
+// caller has decided the head would otherwise be handed to a person. It is
+// the one place a fork-refused head becomes the hive's own work: a branch on
+// the base repository carrying the contributor's commits, a hive PR that
+// supersedes the original, and the original cross-referenced and closed by
+// the same close-first/merge machinery every adoption uses.
+//
+// attempted is false when the head is not eligible (forkRehomeSupersedeEligible),
+// so the caller keeps the human route and its exact reason; the diff fence
+// it read is still recorded, because the 085 row reads it to know whether
+// the hive could ever move the head. The attempt is recorded before any
+// write, as every adoption path does: AdoptedBy > 0 on the next pass is what
+// keeps a second branch or PR from opening, and the fork refusal is lifted
+// here so a takeover that opens nothing is recorded as supersede-failed
+// rather than as the refusal the hive no longer makes. The one exception is
+// a takeover the engine released before writing (maintainer policy, or a
+// replay conflict that recorded its own refusal): that clears the attempt
+// and is not a failed copy.
+func (c *Engine) supersedeRefusedFork(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, rec stagelabels.Record, now time.Time) (adoptionEscape, bool, int, error) {
+	fence, judged, eligible := c.forkRehomeSupersedeEligible(ctx, obs, policy)
+	if judged {
+		// Record the fence for both outcomes. On an eligible head it must
+		// travel with the copy (AdoptionPRBody writes CarriedFenceMarker and
+		// carriedFenceGate then refuses the hive's own merge); on an
+		// ineligible one it is what the 085 row reads to keep the human
+		// route instead of promising a takeover the engine will refuse.
+		store.NoteAdoptDiffFence(key, fence)
+	}
+	if !eligible {
+		return adoptionEscape{}, false, 0, nil
+	}
+	reason := AdoptReasonForkRefusedRehome
+	store.ClearForkRehomeRefused(key)
+	store.MarkAdopted(key, obs.HeadSHA, 0, now)
+	store.NoteAdoptReason(key, reason)
+	c.info("stage labels: taking over a fork PR the hive declined to re-home, while its author is gone", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason, "fence", fence)
+	n, err := c.supersedeAdoptedPR(ctx, store, key, obs, rec, policy, reason, 0, false, false, now)
+	stored, _ := store.Get(key)
+	if stored.AdoptedBy > 0 {
+		// The copy is open. The refusal's park is answered by the takeover,
+		// so it is lifted here rather than on the next pass. A later write
+		// in the same call may still have failed (the adoption note), and
+		// the caller keeps that error; the takeover itself stands and the
+		// next pass reads it as live.
+		store.ClearAdoptionEscalation(key)
+		return adoptionEscape{Adopted: true}, true, n, err
+	}
+	if err == nil {
+		if stored.AdoptedHead == "" {
+			// The takeover was released rather than attempted: the policy
+			// released a repository maintainer's PR (ClearAdoption), or a
+			// conflict replay recorded its own refusal and cleared the
+			// attempt. Neither is a failed takeover, so nothing is parked
+			// here; the policy/conflict paths own the next step.
+			c.info("stage labels: refused-fork takeover released (maintainer policy or supersede-conflict)", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA)
+			return adoptionEscape{}, true, n, nil
+		}
+		// The attempt stands and opened nothing (the head moved or its fence
+		// became unreadable between the two reads). Record the failed
+		// takeover exactly as the error path does, so the head is parked on
+		// supersede-failed and a person sees it now rather than at the
+		// adoption engine's next recovery pass.
+		stalled := stagelabels.LaneReasonAdoptionStalledPrefix + "supersede-failed:" + reason
+		store.MarkAdoptionEscalated(key, obs.HeadSHA, stalled)
+		c.warn("stage labels: refused-fork takeover deferred with nothing opened; the head is parked as supersede-failed", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "reason", stalled)
+		return adoptionEscape{Escalated: true, Reason: stalled}, true, n, nil
+	}
+	stalled := stagelabels.LaneReasonAdoptionStalledPrefix + "supersede-failed:" + reason
+	store.MarkAdoptionEscalated(key, obs.HeadSHA, stalled)
+	c.warn("stage labels: taking over the refused fork opened nothing; the head is parked as supersede-failed", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "reason", stalled, "error", err)
+	return adoptionEscape{Escalated: true, Reason: stalled}, true, n, err
+}
+
 // escalateUnadoptableFork hands a fork PR the hive declined to adopt
 // (adoptContributorPR) to a person once its head has waited at 072 for the
 // stage dwell since the nudge, or sooner while its author's relay stays
@@ -3582,10 +3819,23 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 		if decided {
 			return adoptionEscape{}, 0, nil
 		}
+		if !rec.ReroutedAt.IsZero() && now.Sub(rec.ReroutedAt) < wait {
+			// An operator rerouted this PR's work to another clanker within
+			// the last 072 dwell: the original author being offline no longer
+			// means nobody is on it. Only the end of the dwell parks it now.
+			return adoptionEscape{}, 0, nil
+		}
 		away = (rec.AdoptionEscalated(obs.HeadSHA) && rec.AdoptEscalatedReason == reason) || c.forkAuthorAway(ctx, rec, obs, policy, now)
 		if !away {
 			return adoptionEscape{}, 0, nil
 		}
+	}
+	// The head would otherwise be handed to a person: the hive can move it
+	// itself where every guard still holds (forkRehomeSupersedeEligible), so
+	// it takes the work over instead of waiting for someone who may never
+	// come. An ineligible head keeps the human route and the exact reason.
+	if esc, attempted, n, err := c.supersedeRefusedFork(ctx, store, key, obs, policy, rec, now); attempted {
+		return esc, n, err
 	}
 	esc := adoptionEscape{Escalated: true, Reason: reason}
 	noted := rec.AdoptionEscalationNoted(obs.HeadSHA, reason)

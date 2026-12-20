@@ -903,7 +903,7 @@ var githubAppFilter = "";
 function hiveKey(h) { return h.id || h.name; }
 function hiveNameHTML(h) {
   var label = esc(h.name || h.id);
-  var dashboardURL = h.dashboardUrl || h.url || "";
+  var dashboardURL = (h.tunnelDashboardUp && h.tunnelDashboardUrl) || h.dashboardUrl || h.url || "";
   if (!dashboardURL) return '<span class="name">' + label + '</span>';
   return '<a class="name hive-link" href="' + esc(dashboardURL) + '" target="_blank" rel="noopener">' + label + '</a>';
 }
@@ -911,6 +911,11 @@ function hiveNameHTML(h) {
 function askHiveLinkHTML(h) {
   if (!h.askViaTunnel) return "";
   return ' <a href="/h/' + encodeURIComponent(h.id) + '/ask">Ask Hive</a>';
+}
+
+function tunnelDashboardHTML(h) {
+  if (!h.tunnelDashboardUrl || h.tunnelDashboardUp) return "";
+  return ' <span class="parked-chip" title="The hive\'s hub tunnel is down">Dashboard unreachable</span>';
 }
 
 // attachChipHTML renders a click-to-copy chip carrying the kubectl+tmux
@@ -981,7 +986,7 @@ function renderHives(hives) {
       : "";
     tr.innerHTML =
       '<td><span class="chev">▶</span></td>' +
-      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + '</td>' +
+      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + tunnelDashboardHTML(h) + '</td>' +
       '<td>' + acmmBadge(h.acmmLevel) + '</td>' +
       '<td>' + modeBadge(h.governorMode) + '</td>' +
       '<td>' + versionHTML(h) + '</td>' +

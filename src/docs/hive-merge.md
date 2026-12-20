@@ -2577,6 +2577,20 @@ report them. If the branch's commits cannot be read at merge time, the hive
 falls back to GitHub's default message rather than risk dropping a sign-off.
 Switch it off with `auto_merge.credit_issue_authors: false` (#14581).
 
+Every hive squash also credits the people who wrote the branch commits, as
+GitHub does when it writes the squash message: each human commit author other
+than the PR author gets a `Co-authored-by` trailer, so a contributor whose
+commits were adopted into someone else's PR stays credited. This does not
+depend on `auto_merge.credit_issue_authors`. Bots, AI tools and commits GitHub
+cannot link to an account are skipped, and a person the message already
+credits is recognised under any address shape — noreply or personal — and not
+named twice.
+
+GitHub acts on a closing keyword anywhere in a commit message, even inside
+backticks. When the hive builds the squash message it rewrites a reference
+quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
+and closes nothing. A closing trailer outside code is kept.
+
 ### Issues close only after the merge
 
 The hive never closes an issue for a pull request that has not merged. The
@@ -2625,7 +2639,15 @@ or a branch named after the issue links the two: the author's own `Refs` is
 the stronger signal, and the sweep records the verdict `refs_only` (logged
 at info) and settles the claim. An issue labelled `hive/partially-addressed`
 is likewise left open (`partially_addressed_no_closing_keyword`) unless the
-merged PR names it with `Fixes`/`Closes`/`Resolves`. The Forgejo sweep only
+merged PR names it with `Fixes`/`Closes`/`Resolves`. The same weaker-signal
+rule applies when the merged PR closes a different issue: a PR whose text
+claims to close another issue with a closing keyword (`Closes #N`, prose
+such as `Fixes the crash in #N`, or a cross-repo `Closes owner/repo#N`) and
+names no closing keyword for this one does not close an issue it is linked to
+only by its branch name, a claim-ledger row or a covered-by-PR comment; the
+sweep records `closes_other_issue` (logged at info) and settles the claim
+(#25114 was closed this way by a PR that only closed #25115,
+[#25335](https://github.com/hivecommons/hive/issues/25335)). The Forgejo sweep only
 ever acts on closing keywords, and the task-list sweep, which otherwise
 accepts a merged `Refs` PR once every box is ticked (#7071), does not close
 a `hive/partially-addressed` issue without a merged closing PR either
@@ -2717,14 +2739,27 @@ is red with the contributor's failures, lands in `ci-failing.json` like any
 hive-authored red PR, and the scanner's FIX-BEFORE-NEW kick rebases and fixes
 it on that branch (never a replacement PR), after which it follows the normal
 `050 → 100` path. A **fork** PR (or one whose head repository is unknown)
-is never superseded or re-homed into `hive/adopt-<n>`: a branch in the base
-repository makes a same-repository PR, which runs with the repository's
-secrets and write tokens and skips its fork-only guards, so unreviewed fork
-code would run as trusted. So a fork PR the hive cannot push to is not
-adopted at all: it stays at `072` with its author's nudge and queued `fix-pr`
-task, and only after the `072` dwell (24h) since the nudge on that head does
-it park at `085` as `adoption-stalled:fork-rehome-refused` with a maintainer
-ask. The ask names the cause when the hive can read it: a base-side change
+that CANNOT be finished on the fork's own branch is left with its author at
+`072` (nudge and queued `fix-pr` task). After the `072` dwell (24h) since
+the nudge on that head, or at once while the author's relay is away past
+the adoption clock, the hive takes it over onto `hive/adopt-<n>` through
+`supersedeAdoptedPR`, but only while every guard holds: the fork allows
+maintainer edits, the PR's own diff publishes no `.github/workflows/`
+change (a branch in the base repository runs with the repository's secrets
+and write tokens and skips its fork-only guards, so a fork diff that edits
+workflow or action files is still never published from the hive), a diff
+fence it trips (a test deletion) is carried in the copy's body so its merge
+stays a person's, and no sentinel alert, hold (a `hold`-class label, a
+configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
+person (or a red check only the fork guard explains) stands. **Trade-off (owner decision, 2026-12-19,
+hivecommons/hive#25415):** the copy is a same-repository branch, so the
+fork's code runs with the repository's secrets and write tokens. What makes
+that acceptable is the recorded diff fence plus the carried-fence gate (a
+fenced diff keeps its merge a person's) together with the guards above.
+A head that cannot be taken over parks at `085` as
+`adoption-stalled:fork-rehome-refused` with a maintainer ask naming the
+guard. The ask also names why the fork's own branch could not be updated
+when the hive can read it: a base-side change
 under `.github/workflows/` (GitHub refuses any App push to a fork that
 carries one, whatever the App is granted, so a person runs **Update branch**
 or `gh pr update-branch`, or merges the base in locally on a conflict), or a

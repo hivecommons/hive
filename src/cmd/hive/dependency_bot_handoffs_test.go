@@ -306,6 +306,34 @@ func TestDependencyBotHandoffRedCIUndoWhenGreen(t *testing.T) {
 	}
 }
 
+// TestDependencyBotHandoffRedCIUndoWhenSharedIncidentFound is
+// projectbluefin/server#855: the red-CI hand-off was posted first, then the
+// red check was found to be a shared-CI incident's. The sweep takes its own
+// needs-human back off, and puts it back if the incident ends and the same
+// head is still red.
+func TestDependencyBotHandoffRedCIUndoWhenSharedIncidentFound(t *testing.T) {
+	h := newDepBotHarness(t)
+	pr := depBotPR("dependabot[bot]", "sha-1", redCI)
+	h.passAt(depBotT0, pr)
+	h.passAt(depBotT0.Add(depBotRedCIGrace), pr)
+	if len(h.writer.adds) != 1 || len(h.writer.removes) != 0 {
+		t.Fatalf("hand-off: adds=%v removes=%v, want needs-human added once", h.writer.adds, h.writer.removes)
+	}
+
+	deferred := pr
+	deferred.Labels = []string{escalation.NeedsHumanLabel}
+	deferred.SharedCIIncident = 7
+	h.passAt(depBotT0.Add(depBotRedCIGrace+time.Hour), deferred)
+	if len(h.writer.removes) != 1 {
+		t.Fatalf("removes = %v, want needs-human taken off once the red check is a shared incident's", h.writer.removes)
+	}
+
+	h.passAt(depBotT0.Add(depBotRedCIGrace+2*time.Hour), pr)
+	if len(h.writer.adds) != 2 || len(h.writer.comments) != 1 {
+		t.Fatalf("incident over, same head still red: adds=%v comments=%v, want the label back and no second comment", h.writer.adds, h.writer.comments)
+	}
+}
+
 func TestDependencyBotHandoffParkedPRSkipped(t *testing.T) {
 	for _, label := range []string{escalation.NeedsHumanLabel, "hold", "do-not-merge"} {
 		t.Run(label, func(t *testing.T) {

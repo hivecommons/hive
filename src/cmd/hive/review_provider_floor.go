@@ -90,3 +90,19 @@ func logSpareCIPendingHeld(logger *slog.Logger, held []review.ReviewWait, headro
 	}
 	logger.Info("review dispatch: skipped ci-pending heads", "skipped", len(held), "reason", reason, "guard", held[0].Reason, "prs", strings.Join(prs, ","))
 }
+
+// logRedCISkipped writes the one line per cycle that says how many heads the
+// review lane left to rework because a gating check was red, e.g.
+// "review dispatch: skipped red-ci heads" skipped=2. One Debug line per head
+// names the failing checks, so the count is never an unexplained number.
+func logRedCISkipped(logger *slog.Logger, skipped []review.ReviewWait) {
+	if logger == nil || len(skipped) == 0 {
+		return
+	}
+	prs := make([]string, 0, len(skipped))
+	for _, w := range skipped {
+		prs = append(prs, fmt.Sprintf("%s#%d", w.Repo, w.Number))
+		logger.Debug("review dispatch: head skipped for red CI, left to rework", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
+	}
+	logger.Info("review dispatch: skipped red-ci heads", "skipped", len(skipped), "reason", review.ReviewReworkRequired, "prs", strings.Join(prs, ","))
+}

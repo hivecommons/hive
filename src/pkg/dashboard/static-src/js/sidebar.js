@@ -625,6 +625,180 @@
     // for a face does not change the row height.
     const OC_NAV_AVATAR_PX = 18;
 
+    // One Clanker row per PERSON + ROLE. A contributor running several relay
+    // instances of the same role is one line with a "×N" suffix, not N
+    // identical lines. Grouping is presentational only: the "All agents (n)"
+    // count still sums the represented entries the way it always has, which
+    // is by instance (agents.length + clankerAgents.length).
+    function _clankerGroupKey(a) {
+      // Missing fields are folded with String(), so a malformed entry groups
+      // with its malformed peers instead of throwing during a render.
+      // The key is (role, login) for BOTH transports: relay sockets and
+      // external presence heartbeats of the same person+role are ONE group
+      // whose child rows are the instances. Splitting external rows per
+      // instance produced five top-level "reviewer @login" rows for a
+      // five-worker farm while relay instances of the same role grouped
+      // into one "×N" row; the items stay attached to their instance
+      // because they ride the child rows, not the group key.
+      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+    }
+
+    // One line per active item a group of runners reports. Empty when nobody
+    // reported any, so a row with no known work says nothing rather than "0".
+    function _clankerItemsText(group) {
+      const seen = {};
+      const parts = [];
+      (Array.isArray(group) ? group : []).forEach(function(m) {
+        ((m && m.items) || []).forEach(function(it) {
+          if (!it || !it.repo) return;
+          const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
+          if (seen[key]) return;
+          seen[key] = true;
+          const kind = String(it.kind || '');
+          parts.push(String(it.repo) + '#' + String(it.number || '') + (kind ? ' (' + kind + ')' : ''));
+        });
+      });
+      return parts.length ? 'working on: ' + parts.join(', ') : '';
+    }
+
+    function _sidebarUnregisteredClankerRoles() {
+      if (Array.isArray(window._lastUnregisteredClankerRoles)) return window._lastUnregisteredClankerRoles;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.unregisteredClankerRoles) ? status.unregisteredClankerRoles : [];
+    }
+
+    // A relay's connection time, for "oldest first" hover ordering. A missing
+    // or unparseable `since` sorts last, so an older payload without it keeps
+    // the order the server sent.
+    function _clankerSinceMs(a) {
+      const t = Date.parse(String((a && a.since) || ''));
+      return isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+    }
+
+    // Groups in first-appearance order; each group keeps its pairs of
+    // instances so the caller can sort and describe them without the relay
+    // information being lost.
+    function _clankerRowGroups(list) {
+      const order = [];
+      const byKey = {};
+      (Array.isArray(list) ? list : []).forEach(function(a) {
+        const key = _clankerGroupKey(a);
+        if (!byKey[key]) { byKey[key] = []; order.push(key); }
+        byKey[key].push(a);
+      });
+      return order.map(function(key) { return byKey[key]; });
+    }
+
+    // The live roster reaches the menu through two channels: the status render
+    // and the fast agent-status frame assign window._lastClankerAgents /
+    // window._lastDoctors, and a full status snapshot (window._lastStatus)
+    // carries the same server-stamped lists. Prefer the explicit assignment,
+    // because an empty list there is the server saying "none" and stale rows
+    // must clear; fall back to the snapshot only when nothing assigned it, so
+    // the section still fills from a status payload the fast stream never
+    // reached (hivecommons/hive#25349).
+    function _sidebarClankerAgents() {
+      if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
+    }
+
+    function _sidebarDoctors() {
+      if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
+    // ── Clanker instances (expandable rows) ────────────────────────────────
+    // The aggregated row is one person+role. Expanding it shows one row per
+    // live instance, and under each instance the items it holds RIGHT NOW.
+    // Collapsed by default; the expanded state persists through the same
+    // hive-sidebar-collapsed object the sidebar's other collapsible sections
+    // use, keyed by a clanker-specific name so it can never collide with a
+    // user's group name.
+    function _clankerPersistKey(role, login) {
+      return 'clanker:' + String(role || '') + ':' + String(login || '');
+    }
+
+    function _clankerDomKey(role, login) {
+      return ('oc-clanker-instances-' + String(role || '') + '-' + String(login || ''))
+        .replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    // Only an absolute http(s) URL is followed. Everything else renders as
+    // plain text, so a task URL can never smuggle a javascript: link in.
+    function _clankerSafeURL(raw) {
+      const url = String(raw || '');
+      return /^https?:\/\//i.test(url) ? url : '';
+    }
+
+    // The server owns the link (it knows the task's forge); the client never
+    // guesses a host. An item with no URL renders as plain text.
+    function _clankerActiveItemURL(item) {
+      return _clankerSafeURL(item && item.url);
+    }
+
+    // One active item: repo#number, title and the state word. Titles and refs
+    // are escaped exactly like the neighbouring rows; no innerHTML of server
+    // text. Inline markup: it shares the instance row's line.
+    function _clankerActiveItemHTML(item) {
+      const repo = String((item && item.repo) || '');
+      const number = Number((item && item.number) || 0) || 0;
+      const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
+      const title = String((item && item.title) || '');
+      const state = String((item && item.state) || '');
+      const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
+        (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+      const url = _clankerActiveItemURL(item);
+      if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
+      return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
+        ' title="' + esc((title ? title + ' - ' : '') + ref) + '">' + inner + '</a>';
+    }
+
+    // One instance row, ONE line: the instance id and the work it holds right
+    // now sit together ("c-…-1 · acme/widgets#42 working", "c-…-2 · idle"),
+    // indented under the role row that expands. Its id (contributor id +
+    // ordinal) is what tells two instances of the same role+person apart.
+    // Active items only: a relay's completed work is never stored on the
+    // connection and an external announcement carries only what the worker
+    // holds now, so there is no history to filter out. External presence
+    // announcements render identically apart from an honest transport marker.
+    function _clankerInstanceHTML(instance, index) {
+      const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
+      const since = String((instance && instance.since) || '');
+      const transport = String((instance && instance.transport) || 'relay');
+      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const transportBadge = transport && transport !== 'relay'
+        ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
+        : '';
+      const body = items.length
+        ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
+        : '<span class="oc-clanker-idle">idle</span>';
+      return '<div class="oc-clanker-instance">' +
+        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
+        transportBadge +
+        '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+        body + '</div>';
+    }
+
+    // Toggle one aggregated row, persist the choice and keep aria-expanded in
+    // step. A <button> already gives keyboard activation (Enter/Space).
+    function ocToggleClankerInstances(el) {
+      if (!el) return;
+      const body = document.getElementById(el.getAttribute('aria-controls') || '');
+      el.classList.toggle('collapsed');
+      if (body) body.classList.toggle('collapsed');
+      const collapsed = el.classList.contains('collapsed');
+      el.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      const key = String(el.dataset.clankerGroup || '');
+      if (key) {
+        const saved = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
+        saved[key] = collapsed;
+        try { localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved)); } catch (_) {}
+      }
+    }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -632,8 +806,8 @@
       // "All agents (n)": the live count beside the collapsible agent list.
       // A doctor is listed in its own section below, so it is not repeated
       // among the Clanker-run agent rows.
-      const doctorKeys = new Set((window._lastDoctors || []).map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
-      const clankerAgents = (Array.isArray(window._lastClankerAgents) ? window._lastClankerAgents : [])
+      const doctorKeys = new Set(_sidebarDoctors().map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
+      const clankerAgents = _sidebarClankerAgents()
         .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
       const count = document.getElementById('oc-agent-tree-count');
       if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
@@ -663,31 +837,148 @@
         }
       }
 
-      // Clanker-run agents are their own rows, keyed by connection (role plus
-      // the person running it), never a relabel of the hive's in-process
-      // agent of that role. An in-hive agent row therefore stays unmarked.
+      // Clanker-run agents are their own rows, keyed by person and role, never
+      // a relabel of the hive's in-process agent of that role. One row per
+      // person+role: several instances of the same role collapse into a single
+      // line with a "×N" suffix. The row is a disclosure (a real <button>, so
+      // Enter/Space work): expanding it lists each instance and, under it, the
+      // items that instance holds right now. Collapsed by default.
+      // Doctors get their own section below, so a live doctor row is not
+      // repeated here.
+      const clankerCollapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
+      // Before rows were grouped per person+role, an external row was keyed
+      // per instance (clanker:role:login:instance). Carry an expanded choice
+      // saved under such a legacy key over to its group key, unless the group
+      // key already holds a choice of its own, so an upgrade does not
+      // silently collapse a row the operator had opened.
+      Object.keys(clankerCollapsed).forEach(function(k) {
+        const m = /^clanker:([^:]*):([^:]*):.+$/.exec(k);
+        if (!m || clankerCollapsed[k] !== false) return;
+        const groupKey = _clankerPersistKey(m[1], m[2]);
+        if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
+      });
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
-          clankerAgents.map(function(a) {
-            const login = String((a && a.login) || '');
-            const role = String((a && a.role) || '');
+        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
+          _clankerRowGroups(clankerAgents).map(function(group) {
+            const first = group[0] || {};
+            const login = String((first && first.login) || '');
+            const role = String((first && first.role) || '');
+            // The count is the number of live instances in the group, relay
+            // sockets and presence heartbeats together.
+            const n = group.length;
             // The contributor id is a relay identity (c-<hex>) with no avatar
             // of its own; the face is drawn from the login, and the id rides
-            // the hover so the operator can tie the row to its relay.
-            const cid = String((a && a.contributorId) || '');
-            const tip = role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-              (a && a.admitted === false ? ' - an ordinary relay role claim, not a granted agent' : '');
+            // the hover so the operator can tie the row to its relay. A group
+            // has many ids, so it carries none of its own: the hover lists
+            // them instead.
+            const cid = n === 1 ? String((first && first.contributorId) || '') : '';
+            // A group may mix transports: relay sockets and presence
+            // heartbeats of the same person+role are one row. The row badge
+            // says "external" only when EVERY instance arrived through the
+            // heartbeat channel; a mixed group keeps the ClankeR badge and
+            // each child instance carries its own transport marker.
+            const externalCount = group.filter(function(m) { return m && m.transport === 'external'; }).length;
+            const external = externalCount === n;
+            const instance = n === 1 ? String((first && first.instance) || '') : '';
+            const itemsText = _clankerItemsText(group);
+            // The shared actor card when it is on the page; the row's own
+            // sentence otherwise. A run is admitted unless the server said not;
+            // for a group, any ordinary relay claim makes the caveat apply.
+            // Only relay members count: a presence heartbeat always arrives
+            // with admitted:false (the field has no omitempty and the presence
+            // builder never sets it), and it is display only, not a relay role
+            // claim, so it must not flip a mixed group's admitted status.
+            const unadmitted = group.filter(function(m) { return m && m.transport !== 'external' && m.admitted === false; }).length;
+            const admitted = unadmitted === 0;
+            const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
+              ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
+              : null;
+            const cardText = cardActor ? actorCardText(cardActor) : '';
+            const relayCount = n - externalCount;
+            const caveat = admitted
+              ? ''
+              : (relayCount > 1 && unadmitted < relayCount
+                ? '\n' + unadmitted + ' of ' + relayCount + ' relay runs are ordinary role claims, not a granted agent'
+                : '\nan ordinary relay role claim, not a granted agent');
+            let tip = cardText
+              ? cardText + caveat
+              : (external
+                ? role + ' is running as ' + (n === 1 ? 'an external worker' : 'external workers') + ' for ' + login +
+                  (instance ? ' (instance ' + instance + ')' : '') +
+                  ' - presence heartbeat only, display only'
+                : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                  (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (!external && externalCount > 0) {
+              tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
+            }
+            if (itemsText) tip += '\n' + itemsText;
+            if (n > 1) {
+              // Oldest first: the payload arrives in server order, so the
+              // connection time (not the array position) orders the ids. An
+              // external instance has no contributor id; its worker name is
+              // its id.
+              const ids = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+                .map(function(m) { return String((m && m.contributorId) || (m && m.instance) || '') || '(relay id unavailable)'; });
+              tip += '\n' + n + ' instances, oldest first: ' + ids.join(', ');
+            }
+            tip += '\nExpand to see each instance and the items it is working on now.';
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
             const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
-              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') + ' title="' + esc(tip) + '">' +
+            const badge = external
+              ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
+              : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
+            // One DOM/persistence key per person+role: a group is the group,
+            // whatever mix of transports its instances arrived by.
+            const domKey = _clankerDomKey(role, login);
+            const persistKey = _clankerPersistKey(role, login);
+            // Absent means collapsed: an expanded row is an explicit choice.
+            const isCollapsed = clankerCollapsed[persistKey] !== false;
+            const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+              .map(_clankerInstanceHTML).join('');
+            return '<div class="oc-clanker-group">' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
+              (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
+              ' data-clanker-group="' + esc(persistKey) + '"' +
+              ' data-ux-tier="intermediate"' +
+              ' data-action="ocToggleClankerInstances"' +
+              ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
+              ' aria-controls="' + esc(domKey) + '"' +
+              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
+              (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
-              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
+              badge + '</button>' +
+              '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
+              ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
+              '</div>';
+          }).join('') + '</div>';
+      }
+
+      // Granted Clanker roles nobody is running: the invariant the operator
+      // asked for is that nothing a Clanker may run is silently invisible.
+      // These rows are WARNINGS, not agents: they carry no login, no count,
+      // and never add to "All agents (n)".
+      const unregistered = _sidebarUnregisteredClankerRoles();
+      if (unregistered.length) {
+        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+          unregistered.map(function(u) {
+            const role = String((u && u.role) || '');
+            const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
+            const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
+            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
+            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
@@ -780,7 +1071,7 @@
     function ocUpdateSidebarDoctors() {
       const tree = document.getElementById('oc-doctor-tree');
       if (!tree) return;
-      const doctors = Array.isArray(window._lastDoctors) ? window._lastDoctors : [];
+      const doctors = _sidebarDoctors();
       const count = document.getElementById('oc-doctor-tree-count');
       if (count) count.textContent = '(' + doctors.length + ')';
       const toggle = document.getElementById('oc-doctor-tree-toggle');
@@ -940,3 +1231,453 @@
     // Paint Drain mode's persisted state on first load.
     ocRefreshDrainState(true);
 
+    // ── Expandable sidebar rows ──────────────────────────────────────────
+    // Six left-menu rows carry a disclosure button that reveals that
+    // section's children: Inbox folders, upcoming meetings, customers,
+    // Inception session names, projects and contributors. Each row is
+    // collapsed on first render; the expanded state is deliberately not
+    // persisted (unlike the agent/doctor trees). Children are read from the
+    // state the section already keeps, so expanding adds no request until a
+    // section has never loaded, and then only that one section's own fetch.
+    var NAV_CHILD_LIMIT_DEFAULT = 8;
+    var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // The left menu's person tile. 1.75rem is the Customers row's
+    // `.customers-avatar` box, so a contributor and a customer face read as
+    // the same size; the fetch is 2x for a retina dashboard. The box size
+    // comes from CSS, never from an inline width, so a density change scales
+    // the background and the picture together.
+    var NAV_CHILD_AVATAR_PX = 28;
+    var NAV_CHILD_AVATAR_FETCH_PX = 56;
+    // One entry per expandable section: the load function fetches only when
+    // the renderer reports no data yet (null), never on page load.
+    var OC_NAV_CHILDREN = {
+      'inbox-section': {
+        load: function() { return fetchInbox(); },
+        render: function() { return ocNavInboxFoldersRows(); },
+      },
+      'calendar-section': {
+        load: function() { return fetchCalendar(); },
+        render: function() { return ocNavCalendarRows(); },
+      },
+      'customers-section': {
+        load: function() { return fetchCustomers(); },
+        render: function() { return ocNavCustomersRows(); },
+      },
+      'sessions-section': {
+        load: function() { return loadSessions(); },
+        render: function() { return ocNavSessionsRows(); },
+      },
+      'repos-section': {
+        load: function() { return ocNavLoadStatus(); },
+        render: function() { return ocNavProjectsRows(); },
+      },
+      'contributors-section': {
+        load: function() { return fetchContributors(); },
+        render: function() { return ocNavContributorsRows(); },
+      },
+    };
+    var _navChildrenState = {};
+
+    function ocNavChildrenEl(section) {
+      return document.getElementById('oc-nav-children-' + section);
+    }
+
+    function ocNavChildText(text) {
+      return '<span class="oc-nav-child-text">' + escapeHtml(String(text == null ? '' : text)) + '</span>';
+    }
+
+    function ocNavChildEmpty(text) {
+      return '<div class="oc-nav-child-empty" role="note">' + escapeHtml(text) + '</div>';
+    }
+
+    function ocNavChildErrorHtml(text) {
+      return '<div class="oc-nav-child-error" role="alert">' + escapeHtml(text || 'Could not load this list.') + '</div>';
+    }
+
+    function ocNavChildRow(action, arg, inner, title) {
+      return '<button type="button" class="oc-nav-child" data-ux-tier="intermediate" data-action="' + escapeHtml(action) +
+        '" data-arg0="' + escapeHtml(String(arg == null ? '' : arg)) + '"' +
+        (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' + inner + '</button>';
+    }
+
+    function ocNavViewAllRow(section, label) {
+      return '<button type="button" class="oc-nav-child oc-nav-children-viewall" data-ux-tier="intermediate" data-action="ocNavigate" data-arg0="' +
+        escapeHtml(section) + '">' + ocNavChildText(label) + '</button>';
+    }
+
+    // One child's lazy load + render, isolated. The loader runs only when
+    // the renderer says there is nothing in memory; a rejection or an empty
+    // result after a successful load writes a compact error into THIS
+    // section's body and returns false, so a sibling section is unaffected.
+    async function ocNavLoadSection(spec, write, markError) {
+      try {
+        let rows = spec.render();
+        if (rows === null) {
+          await spec.load();
+          rows = spec.render();
+        }
+        if (rows === null) {
+          markError('This list is unavailable right now.');
+          return false;
+        }
+        write(rows);
+        return true;
+      } catch (e) {
+        markError(String((e && e.message) || e || '') || 'Could not load this list.');
+        return false;
+      }
+    }
+
+    function ocNavApplyDisclosure(btn, panel, expanded) {
+      if (!btn || !panel) return;
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      panel.classList.toggle('collapsed', !expanded);
+      panel.hidden = !expanded;
+      var label = btn.getAttribute('data-nav-label') || 'more';
+      btn.setAttribute('aria-label', (expanded ? 'Hide ' : 'Show ') + label);
+      btn.title = (expanded ? 'Hide ' : 'Show ') + label;
+    }
+
+    function ocToggleNavSection(btn) {
+      if (!btn) return;
+      var section = btn.getAttribute('data-arg0') || '';
+      var panel = ocNavChildrenEl(section);
+      if (!panel) return;
+      var expanded = btn.getAttribute('aria-expanded') !== 'true';
+      ocNavApplyDisclosure(btn, panel, expanded);
+      if (expanded) {
+        ocNavStartChildrenRefresh();
+        ocNavRenderChildren(section);
+      }
+    }
+
+    async function ocNavRenderChildren(section) {
+      var panel = ocNavChildrenEl(section);
+      var spec = OC_NAV_CHILDREN[section];
+      if (!panel || !spec) return;
+      var state = _navChildrenState[section] || (_navChildrenState[section] = { error: '', loading: false });
+      if (state.loading) return;
+      state.loading = true;
+      state.error = '';
+      panel.innerHTML = ocNavChildEmpty('Loading…');
+      await ocNavLoadSection(spec, function(rows) {
+        panel.innerHTML = rows;
+        state.error = '';
+      }, function(message) {
+        state.error = message;
+        panel.innerHTML = ocNavChildErrorHtml(message);
+      });
+      state.loading = false;
+    }
+
+    // An open panel is rebuilt from memory whenever the caches behind it
+    // move (`_inboxCache`, `_calendarData`, `_cachedContributors`, ...), so
+    // its children track the same polls the row badges do instead of going
+    // stale until the next collapse/expand. Memory only: a section with
+    // nothing cached yet, or one still loading, is left alone, the panel is
+    // rewritten only when the markup actually changed, and a panel that
+    // holds the focused element is skipped so a keyboard user tabbing
+    // through the children is not dropped by a tick; the next tick after
+    // focus leaves catches it up.
+    function ocNavPanelHasFocus(panel) {
+      var active = typeof document !== 'undefined' ? document.activeElement : null;
+      return !!(active && panel && typeof panel.contains === 'function' && panel.contains(active));
+    }
+
+    function ocNavRefreshOpenChildren() {
+      Object.keys(OC_NAV_CHILDREN).forEach(function(section) {
+        var panel = ocNavChildrenEl(section);
+        if (!panel || panel.hidden) return;
+        var state = _navChildrenState[section];
+        if (!state || state.loading) return;
+        if (ocNavPanelHasFocus(panel)) return;
+        var rows;
+        try { rows = OC_NAV_CHILDREN[section].render(); } catch (e) { return; }
+        if (rows === null || rows === panel.innerHTML) return;
+        panel.innerHTML = rows;
+        state.error = '';
+      });
+    }
+    var OC_NAV_CHILDREN_REFRESH_MS = 15000;
+    // Registered through the shared helper so the tick pauses in hidden tabs
+    // and is tracked in DASHBOARD_INTERVALS like every other dashboard poll.
+    // Registration is deferred to the first expand: this file is concatenated
+    // ahead of history-sparklines.js, whose `const DASHBOARD_INTERVALS` is
+    // still in its temporal dead zone while this file's top level evaluates,
+    // and a tick is pointless until some panel is open anyway.
+    var _navChildrenRefreshStarted = false;
+    function ocNavStartChildrenRefresh() {
+      if (_navChildrenRefreshStarted || typeof dashboardSetInterval !== 'function') return;
+      _navChildrenRefreshStarted = true;
+      dashboardSetInterval('oc-nav-children', ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
+    }
+
+    function ocNavLoadStatus() {
+      if (window._lastStatus) return Promise.resolve();
+      return fetch('/api/status', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(data) { window._lastStatus = data; });
+    }
+
+    // Inbox: folders from GET /api/inbox, the same source the mailboxes rail
+    // uses. '' is the implicit Inbox row; custom folders follow; Archive and
+    // Trash appear only when the server's system_folders list says this
+    // viewer may see them.
+    function ocNavInboxFoldersRows() {
+      if (typeof _inboxCache === 'undefined' || !_inboxCache) return null;
+      if (!Array.isArray(_inboxCache.folders)) return null;
+      var counts = typeof inboxFolderCounts === 'function' ? inboxFolderCounts() : {};
+      var systems = _inboxCache.system_folders;
+      var visible = function(kind) {
+        return Array.isArray(systems) ? systems.some(function(f) { return f && f.kind === kind; }) : true;
+      };
+      var mailbox = {};
+      (_inboxCache.items || []).forEach(function(it) { var m = it.mailbox || ''; mailbox[m] = (mailbox[m] || 0) + 1; });
+      var rows = [];
+      var countText = function(c) {
+        if (!c || (!c.total && !c.unread)) return '';
+        return '<span class="oc-nav-child-count" aria-label="' + c.total + ' items' + (c.unread ? ', ' + c.unread + ' unread' : '') + '">' +
+          (c.unread ? c.unread + '/' : '') + c.total + '</span>';
+      };
+      var folderRow = function(id, icon, name, count) {
+        return ocNavChildRow('ocNavOpenInboxFolder', id,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(name) + count, name);
+      };
+      if (visible('root')) rows.push(folderRow('', '📥', 'Inbox', countText(counts[''])));
+      (_inboxCache.folders || []).forEach(function(f) {
+        rows.push(folderRow(f.id, '📁', f.name, countText(counts[f.id])));
+      });
+      var mailRow = function(view, icon, label) {
+        var n = mailbox[view] || 0;
+        return ocNavChildRow('ocNavOpenInboxMail', view,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(label) +
+          '<span class="oc-nav-child-count" aria-label="' + n + ' items">' + n + '</span>', label);
+      };
+      if (visible('archive')) rows.push(mailRow('archive', '📦', 'Archive'));
+      if (visible('trash')) rows.push(mailRow('trash', '🗑', 'Trash'));
+      if (!rows.length) return ocNavChildEmpty('No folders are visible to you.');
+      return rows.join('');
+    }
+
+    // Calendar: the server sorts upcoming by start; keep that order and cap.
+    function ocNavCalendarRows() {
+      if (typeof _calendarData === 'undefined' || !_calendarData) return null;
+      var upcoming = Array.isArray(_calendarData.upcoming) ? _calendarData.upcoming : [];
+      if (!upcoming.length) return ocNavChildEmpty('Nothing scheduled.');
+      var shown = upcoming.slice(0, NAV_CALENDAR_UPCOMING_CAP);
+      var rows = shown.map(function(e) {
+        var when = '';
+        if (typeof calendarFormatTime === 'function') when = calendarFormatTime(e.start);
+        else if (e.start) when = String(e.start);
+        var title = e.summary || e.title || 'Untitled meeting';
+        return ocNavChildRow('ocNavigate', 'calendar-section',
+          '<span class="oc-nav-child-when">' + escapeHtml(when) + '</span>' + ocNavChildText(title),
+          when + ' · ' + title);
+      });
+      if (upcoming.length > shown.length) rows.push(ocNavViewAllRow('calendar-section', 'View all upcoming meetings'));
+      return rows.join('');
+    }
+
+    // Customers: the same people list and avatar helper the Customers card
+    // uses. The id is in the hover and repeated as a muted meta line; a
+    // person without a confirmed GitHub login keeps the initials tile.
+    function ocNavCustomersRows() {
+      if (typeof _customersData === 'undefined' || !_customersData) return null;
+      var people = Array.isArray(_customersData.people) ? _customersData.people.slice() : [];
+      if (!people.length) return ocNavChildEmpty('No customers yet.');
+      people.sort(function(a, b) {
+        return String((a && a.name) || '').localeCompare(String((b && b.name) || ''));
+      });
+      var shown = people.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var id = String((p && p.id) || '');
+        var name = String((p && p.name) || id || 'Customer');
+        var login = typeof customersGithubLogin === 'function' ? customersGithubLogin(p) : '';
+        var avatar = typeof customersAvatarHtml === 'function' ? customersAvatarHtml(name, login, '', id) : '';
+        // What kind of customer this is, not their internal id: the same
+        // confirmed tag pills the section list uses. A customer with no tag
+        // gets no pill at all rather than a fabricated one; the id stays in
+        // the hover for debugging.
+        var pills = typeof customersTagPills === 'function' ? customersTagPills(p) : '';
+        return ocNavChildRow('ocNavOpenCustomer', id,
+          avatar + ocNavChildText(name) +
+          (pills ? '<span class="oc-nav-child-meta oc-nav-child-pills">' + pills + '</span>' : ''),
+          name + (id ? ' · ' + id : ''));
+      });
+      if (people.length > shown.length) rows.push(ocNavViewAllRow('customers-section', 'View all customers'));
+      return rows.join('');
+    }
+
+    // Inception: session names, most recent first. The server returns them
+    // oldest first, so the sidebar sorts its own copy by created_at.
+    // `_sessionsData` starts as an empty record, so the "never loaded" case
+    // is read from `_sessionsLoaded`; without it the first expand would show
+    // the empty state and never run the fetch.
+    function ocNavSessionsRows() {
+      if (typeof _sessionsData === 'undefined' || !_sessionsData) return null;
+      if (typeof _sessionsLoaded !== 'undefined' && !_sessionsLoaded) return null;
+      var list = Array.isArray(_sessionsData.sessions) ? _sessionsData.sessions.filter(Boolean).slice() : [];
+      if (!list.length) return ocNavChildEmpty('No Inception sessions yet.');
+      list.sort(function(a, b) {
+        var ak = String(a.created_at || '');
+        var bk = String(b.created_at || '');
+        if (ak !== bk) return bk.localeCompare(ak);
+        return String(b.id || '').localeCompare(String(a.id || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(s) {
+        var name = String(s.name || s.id || 'Session');
+        return ocNavChildRow('ocNavOpenSession', String(s.id || ''), ocNavChildText(name), name);
+      });
+      if (list.length > shown.length) rows.push(ocNavViewAllRow('sessions-section', 'View all sessions'));
+      return rows.join('');
+    }
+
+    // Projects: owner/repo from the status payload the page already polls.
+    // Each entry is a FrontendRepo, whose handle is `full` (falling back to
+    // `name`), the same way the repo cards build theirs.
+    function ocNavProjectsRows() {
+      var repos = (window._lastStatus && Array.isArray(window._lastStatus.repos)) ? window._lastStatus.repos : null;
+      if (!repos) return null;
+      if (!repos.length) return ocNavChildEmpty('No projects yet.');
+      var shown = repos.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var full = String((p && (p.full || p.name)) || '');
+        if (!full) return '';
+        return ocNavChildRow('ocNavigate', 'repos-section', ocNavChildText(full), full);
+      });
+      if (repos.length > shown.length) rows.push(ocNavViewAllRow('repos-section', 'View all projects'));
+      return rows.join('');
+    }
+
+    // ocNavAvatarHtml is the nav-sized avatar: the initials tile sits behind
+    // the round image, so a failed load (hidden by the shared gh19 handler)
+    // leaves the initial rather than a broken image. It deliberately does not
+    // wrap the picture in a profile anchor: the whole line is a navigation
+    // button, and an anchor inside a button is neither valid nor clickable.
+    function ocNavAvatarHtml(login, avatarURL, name) {
+      var text = String(name || login || '?').trim();
+      var initial = (text.charAt(0) || '?').toUpperCase();
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, NAV_CHILD_AVATAR_FETCH_PX)) : '';
+      // The picture must fill the tile exactly, like `.customers-avatar-img`:
+      // sizing is left to CSS (`width/height: 100%` on a 1.75rem box), so the
+      // two boxes cannot drift apart when a density rescales the spacing
+      // ladder. The width/height attributes are only the pre-CSS fallback;
+      // no inline width/height is written, because an inline px would beat
+      // the CSS percentage and leave the background showing around the face.
+      var img = src ? '<img class="oc-nav-child-avatar-img" src="' + escapeHtml(src) +
+        '" alt="" width="' + NAV_CHILD_AVATAR_PX + '" height="' + NAV_CHILD_AVATAR_PX +
+        '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">' : '';
+      return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
+        '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
+    }
+
+    // One contributor line: id, avatar and the card's own stats (working,
+    // completed, tier, role where the roster carries one).
+    function ocNavContributorStats(c) {
+      var working = c && c.active ? (Array.isArray(c.active_tasks) ? c.active_tasks.length : 1) : 0;
+      var parts = ['working ' + working, 'completed ' + (Number(c && c.total_tasks_completed) || 0)];
+      if (c && c.trust_tier) parts.push(String(c.trust_tier));
+      if (c && c.preferred_role) parts.push(String(c.preferred_role));
+      return parts.join(' · ');
+    }
+
+    // ocNavContributorActiveLogins reduces the status payload's
+    // contributorPool to the logins that count as "active right now": inside
+    // the presence window (online_logins) or holding at least one item
+    // (working_by_login > 0), both keyed canonical-lowercase. It returns null
+    // when the pool is absent so the caller can fall back to the unfiltered
+    // roster instead of hiding everyone on a missing poll.
+    function ocNavContributorActiveLogins(pool) {
+      if (!pool || typeof pool !== 'object') return null;
+      var active = {};
+      var online = Array.isArray(pool.online_logins) ? pool.online_logins : [];
+      for (var i = 0; i < online.length; i++) {
+        var l = String(online[i] || '').trim().toLowerCase();
+        if (l) active[l] = true;
+      }
+      var working = pool.working_by_login;
+      if (working && typeof working === 'object') {
+        Object.keys(working).forEach(function(login) {
+          if (Number(working[login]) > 0) active[String(login || '').trim().toLowerCase()] = true;
+        });
+      }
+      return active;
+    }
+
+    // `_cachedContributors` starts as `[]`, so an unfilled roster is told
+    // apart from an empty one by `_contributorsLoaded`; otherwise the first
+    // expand would report "No contributors" without ever fetching.
+    //
+    // The list is "active now" only: online inside the presence window or
+    // working an item. Everyone else sits behind the View all link (which
+    // navigates to the Contributors section), so the menu answers "who can
+    // take work right now" instead of repeating the whole roster. When the
+    // status payload carries no pool, the full roster is shown unchanged.
+    function ocNavContributorsRows() {
+      if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
+      if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
+      var list = _cachedContributors.slice();
+      if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      var total = list.length;
+      var pool = window._lastStatus && window._lastStatus.contributorPool;
+      var active = ocNavContributorActiveLogins(pool);
+      if (active) {
+        list = list.filter(function(c) {
+          var login = String((c && c.github_username) || '').trim().toLowerCase();
+          return !!login && active[login] === true;
+        });
+        if (!list.length) {
+          return ocNavChildEmpty('No contributors active right now.') +
+            ocNavViewAllRow('contributors-section', 'View all contributors');
+        }
+      }
+      list.sort(function(a, b) {
+        var ao = a && a.online ? 0 : 1;
+        var bo = b && b.online ? 0 : 1;
+        if (ao !== bo) return ao - bo;
+        return String((a && a.github_username) || '').localeCompare(String((b && b.github_username) || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(c) {
+        var login = String((c && c.github_username) || '');
+        var id = String((c && c.contributor_id) || '');
+        var stats = ocNavContributorStats(c);
+        var avatar = ocNavAvatarHtml(login, (c && c.avatar_url) || '', login);
+        // The login is the name a person reads; the relay id is a debugging
+        // key, so it rides the hover only. A profile with no login still shows
+        // its id rather than an empty row.
+        var label = login ? '@' + login : (id || 'unknown');
+        return ocNavChildRow('ocNavigate', 'contributors-section',
+          avatar + ocNavChildText(label) +
+          '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
+          label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
+      });
+      if (total > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      return rows.join('');
+    }
+
+    // Child selection keeps the flat row's routing: the same section, then
+    // the child's context applied by the section's own selector.
+    function ocNavOpenInboxFolder(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxFolderSelect === 'function') inboxFolderSelect(id || '');
+    }
+
+    function ocNavOpenInboxMail(view) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxMailSelectView === 'function') inboxMailSelectView(view);
+    }
+
+    function ocNavOpenSession(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      if (id && typeof sessionsSelect === 'function') sessionsSelect(id);
+    }
+
+    function ocNavOpenCustomer(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('customers-section');
+      if (id && typeof customersOpen === 'function') {
+        var p = customersOpen(id);
+        if (p && typeof p.catch === 'function') p.catch(function() {});
+      }
+    }

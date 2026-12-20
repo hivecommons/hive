@@ -42,7 +42,7 @@ func (c *Engine) mergeOptions(ctx context.Context, owner, repo string, pr *gh.Pu
 	if head == "" {
 		head = pr.GetHead().GetSHA()
 	}
-	message, err := creditor.SquashSignoff(ctx, owner, repo, pr.GetNumber(), pr.GetBase().GetRef(), head, method, message)
+	message, err := creditor.SquashSignoffFor(ctx, owner, repo, pr.GetNumber(), pr.GetUser().GetLogin(), pr.GetBase().GetRef(), head, method, message)
 	if err != nil {
 		// An unsigned branch in a repo that requires DCO needs its author
 		// to sign off; this is an expected merge refusal, not a runtime

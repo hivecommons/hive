@@ -173,10 +173,14 @@
       { value: 'default', label: 'Default' },
     ];
     // Google Antigravity exposes an account-aware catalog through `agy models`.
-    // This is the first-paint / failed-probe fallback, captured from agy 1.5.30
+    // This is the first-paint / failed-probe fallback, captured from agy 1.6.1
     // in the CLI's own order. Keep in sync with agyStaticModels
     // in cli_models_agy.go.
     const AGY_CLI_MODELS = [
+      { value: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+      { value: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
+      { value: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+      { value: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
       { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
       { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
       { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
@@ -190,7 +194,6 @@
       { value: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
       { value: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
       { value: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)' },
-      { value: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)' },
       { value: 'claude-opus-5-5-low', label: 'Claude Opus 5.5 (Low)' },
       { value: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
       { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)' },

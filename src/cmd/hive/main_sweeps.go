@@ -134,14 +134,15 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 	if !strings.Contains(repo, "/") && cfg.Project.Org != "" {
 		repo = cfg.Project.Org + "/" + repo
 	}
-	red := pr.HasFailingRequiredCheck()
+	heldOnly := heldOnlyByNeedsHuman(pr)
+	red := pr.HasFailingRequiredCheck() && !heldOnly
 	return escalation.Observation{
 		Repo:               repo,
 		Number:             pr.Number,
 		HeadSHA:            pr.HeadSHA,
 		HeadTree:           pr.HeadTree,
 		Red:                red,
-		Pending:            !red && pr.CIStatus != "success",
+		Pending:            !red && !heldOnly && pr.CIStatus != "success",
 		CIRunning:          red && pr.CIChecksRunning,
 		Labeled:            escalation.HasNeedsHumanLabel(pr.Labels),
 		Excerpt:            pr.CIFailureExcerpt,
@@ -153,6 +154,26 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		RequiredGreen:      !red && requiredChecksGreenOnly(pr),
 		AwaitingDecision:   needsDecisionParkLabel(pr.Labels) != "",
 	}
+}
+
+// heldOnlyByNeedsHuman reports a settled head whose only failing check is
+// native-queue-policy, failing only because needs-human is on the PR: the
+// policy script refuses a needs-human PR before it reads any evidence
+// (.github/scripts/native-queue-policy.cjs ineligibleReason), so while the
+// label is on that check cannot pass and its red says nothing about the
+// code. Without this, the hive's own needs-human kept its escalation "red"
+// on a repository with no required checks, and the green un-park never
+// fired (hivecommons/hive#25403, seen on #25338). The annotation must
+// name needs-human as the only blocking label, so a red provider, a draft,
+// another hold or a fork head still reads as red.
+func heldOnlyByNeedsHuman(pr github.PullRequest) bool {
+	if pr.CIStatus != "failure" || pr.CIChecksRunning || !escalation.HasNeedsHumanLabel(pr.Labels) {
+		return false
+	}
+	if len(pr.FailingChecks) != 1 || !strings.EqualFold(strings.TrimSpace(pr.FailingChecks[0]), github.NativeQueuePolicyCheck) {
+		return false
+	}
+	return strings.Contains(pr.CIFailureAnnotations, "is held by label "+escalation.NeedsHumanLabel+"; not eligible for admission")
 }
 
 // requiredChecksGreenOnly reports a head whose CI has settled red while
@@ -2414,9 +2435,6 @@ func recheckSoakHubURL(cfg *config.Config) string {
 	return cfg.Hub.URL
 }
 
-// applyDuplicatePRGuard filters issues already claimed by an open hive-authored
-// PR out of the actionable set. Failures are logged, never fatal: the guard is
-// a safety net, and a broken net must not take the hive down with it.
 // reconcileLedgerCoverRecords runs github.BackfillCoveredByLedger with the
 // cycle's red+stale valve. It is not an optional step: with webhook-driven
 // cached cycles the reconcile pass (and the stage sweep with it) can be
@@ -2437,6 +2455,37 @@ func reconcileLedgerCoverRecords(ctx context.Context, cfg *config.Config, ghClie
 	}
 }
 
+// applyReadOnlyClaimGuards filters the actionable set by the claims already
+// recorded: open-PR claims from the persisted ledger and live contributor
+// issue claims. It is read-only toward GitHub and the ledger (no claim scan,
+// no label or closing-link writes, no stage facts), so it is safe on a cycle
+// planning from a wholly stale snapshot, where it is the only protection
+// against re-offering an issue claimed since the last good enumeration. It
+// deliberately does NOT run github.ApplyDuplicatePRGuardScoped, whose
+// SyncIssuePRClaimLabels step writes to GitHub from the snapshot's membership.
+func applyReadOnlyClaimGuards(
+	cfg *config.Config,
+	actionable *github.ActionableResult,
+	logger *slog.Logger,
+) {
+	if actionable == nil {
+		return
+	}
+	if ledger := getClaimLedger(logger); ledger != nil {
+		restoreForge := withholdForgeIssues(cfg, actionable)
+		github.FilterClaimedIssues(actionable, ledger, claimingPRRedStale(cfg, actionable), logger)
+		restoreForge()
+	}
+	if cfg != nil && cfg.Governor.Claims.Enabled {
+		if withheld := contributorClaimGuard.Load().FilterLiveIssueClaims(actionable, time.Now(), logger); withheld > 0 && logger != nil {
+			logger.Info("issue-claim guard applied", "withheld", withheld)
+		}
+	}
+}
+
+// applyDuplicatePRGuard filters issues already claimed by an open hive-authored
+// PR out of the actionable set. Failures are logged, never fatal: the guard is
+// a safety net, and a broken net must not take the hive down with it.
 func applyDuplicatePRGuard(
 	ctx context.Context,
 	cfg *config.Config,
@@ -3340,6 +3389,16 @@ func reviewMergeReady(pr github.PullRequest) bool {
 	return pr.CIStatus == "success" && pr.Mergeable == github.MergeableYes && !pr.Draft
 }
 
+// reviewCIFailing reports a PR head whose gating CI is definitely red, with
+// the failing check names for the rework reason. It uses the same predicate
+// the dashboard band and the review queue payload use
+// (github.PullRequest.HasFailingGatingCheck), so a non-required,
+// continue-on-error or "(report only)" check never sends a head to rework.
+func reviewCIFailing(pr github.PullRequest) (bool, []string) {
+	checks := pr.FailingGatingChecks()
+	return len(checks) > 0, checks
+}
+
 // reviewCIPending reports a PR whose CI has real checks that have not all
 // settled. A repo with no checks at all is not pending: it has nothing to
 // wait for.
@@ -3487,6 +3546,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	for _, pr := range candidates {
 		lane := classify.Classify(github.Issue{Title: pr.Title, Labels: pr.Labels}).Lane
 		fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
+		// A definitely red head belongs to the rework/fix lane; the planner
+		// leaves it out of the review queue this cycle
+		// (review.DispatchPlan.RedCISkipped).
+		ciFailing, ciFailingChecks := reviewCIFailing(pr)
 		item := review.PullRequest{
 			Repo: pr.Repo,
 			// A held head is never settled for merge by a label
@@ -3556,6 +3619,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 			// (hivecommons/hive#15823).
 			MergeReady: reviewMergeReady(pr),
 			CIPending:  reviewCIPending(pr),
+			// Only a definite gating failure sets this; a pending head and
+			// a head red only on an advisory check stay reviewable.
+			CIFailing:       ciFailing,
+			CIFailingChecks: ciFailingChecks,
 			PreparationOwner: reviewMergeReady(pr) && !reviewCIPending(pr) &&
 				pr.HeadSHA != "" && preparationHeads[github.ReviewQueueKey(fullRepo, pr.Number)] == pr.HeadSHA &&
 				reviewPreparationOwesVerdict(artifact, fullRepo, pr),
@@ -3757,6 +3824,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
 	logSpareCIPendingHeld(logger, plan.SpareCIPendingHeld, providerHeadroomPct, cfg.Review.SpareCIPending)
+	logRedCISkipped(logger, plan.RedCISkipped)
 	for _, k := range plan.ReviewKicks {
 		logger.Info("review swarm kick planned", "repo", k.Repo, "pr", k.Number, "head", k.HeadSHA, "agent", k.Agent, "perspective", string(k.Perspective), "priority", k.Priority)
 	}

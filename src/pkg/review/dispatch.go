@@ -806,6 +806,16 @@ type DispatchPlan struct {
 	// merge-eligible (SettledForMerge). They are not Waiting: the decision
 	// on the head is made, so no reviewer is owed. The caller logs each one.
 	SettledForMerge []ReviewWait
+	// RedCISkipped are the heads this cycle left out of the review queue
+	// because a gating check was definitely red (PullRequest.CIFailing).
+	// They belong to the rework/fix lane: no reviewer slot, review kick or
+	// perspective admission is spent on them, and they are not Waiting
+	// because nothing is owed to a reviewer. Reason is the
+	// ReviewReworkRequired reason naming the failing checks. The caller
+	// logs one line per cycle with the count (hivecommons/hive#25168,
+	// #25422). A head that goes green re-enters the queue on its own: the
+	// verdicts already recorded stay bound to the heads they judged.
+	RedCISkipped []ReviewWait
 	// CheckRecoveredRevisits are the heads whose one re-review after a
 	// recovered required check was asked for THIS cycle. The caller logs
 	// each one.
@@ -841,7 +851,21 @@ const (
 	// ReviewSettledForMerge: the head already carries the label that makes
 	// it merge-eligible, so no perspective is owed (DispatchPlan.SettledForMerge).
 	ReviewSettledForMerge = "settled-for-merge"
+	// ReviewReworkRequired prefixes the reason of a head left out of the
+	// review queue because a gating check is red (DispatchPlan.RedCISkipped):
+	// "rework-required: <failing checks>". It is the same state the review
+	// queue payload publishes as review_state.
+	ReviewReworkRequired = "rework-required"
 )
+
+// reviewReworkReason renders the RedCISkipped reason, naming the failing
+// checks when the caller knew them.
+func reviewReworkReason(checks []string) string {
+	if len(checks) == 0 {
+		return ReviewReworkRequired + ": a gating check is red"
+	}
+	return ReviewReworkRequired + ": " + strings.Join(checks, ", ")
+}
 
 // recordWait notes a PR that still has perspectives to review but could not
 // be dispatched this cycle. Idempotent per PR.
@@ -1199,6 +1223,22 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				recordedOnly = true
 			}
 		}
+		// A head whose gating CI is definitely red is rework, not review.
+		// No reviewer slot, review kick, perspective admission or delta
+		// restamp is spent on it: it goes to the fix lane, which already
+		// owns red heads, and it re-enters this queue by itself once a
+		// green head exists. This sits AFTER the aggregate branch above, so
+		// a red changes_requested head still gets its fix kick there, and
+		// BEFORE every review kick below, so an in-flight verdict at the
+		// red head is left exactly as recorded (hivecommons/hive#25168:
+		// a red head consumed all five reviewer slots; #25422: a verdict
+		// recorded against a red head parked it). A pending head
+		// (CIPending, nothing failed yet) is not red and keeps its
+		// ci-pending-spare band.
+		if pr.CIFailing {
+			plan.RedCISkipped = append(plan.RedCISkipped, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: reviewReworkReason(pr.CIFailingChecks)})
+			continue
+		}
 		// Delta re-review: a head whose PR was judged at an earlier head is
 		// reviewed against the diff from that head, and a trivial delta
 		// carries the earlier verdict forward without a session. Not on a
@@ -1458,6 +1498,11 @@ func promoteStarvedWaits(prs []PullRequest, waits []ReviewWaitRecord, org string
 	starved := make([]bool, len(prs))
 	var promoted []ReviewWaitRecord
 	for i, pr := range prs {
+		// A red head owes no reviewer, so its wait record is not promotion:
+		// logRedCISkipped, not the promotion line, explains its cycle.
+		if pr.CIFailing {
+			continue
+		}
 		repo := fullRepoName(pr.Repo, org)
 		for _, w := range waits {
 			if w.Cycles >= ReviewWaitStarvationCycles && samePRHead(w.Repo, w.Number, w.HeadSHA, repo, pr.Number, pr.HeadSHA) {

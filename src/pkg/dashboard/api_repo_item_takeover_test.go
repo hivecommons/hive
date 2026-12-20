@@ -50,8 +50,15 @@ func TestRepoItemAdoptNowForcesAdoptionAndAudits(t *testing.T) {
 	srv, store := takeoverServer(t, mock)
 	key := stagelabels.Key("testorg/testrepo", 8)
 	var nudged []int
+	// hivecommons/hive#25391: the operator's comment is on the record by the
+	// time the sweep opens the copy, so the engine can carry it over as a
+	// change request. MarkAdopted then clears it.
+	var note string
 	srv.deps.SweepNudge = func(repo string, number int) {
 		nudged = append(nudged, number)
+		if rec, _ := store.Get(key); rec.AdoptForcedNote != "" {
+			note = rec.AdoptForcedNote
+		}
 		// The nudged sweep adopts: the engine records hive's copy.
 		store.MarkAdopted(key, "feedfacefeedfacefeedfacefeedfacefeedface", 90, time.Now())
 	}
@@ -69,6 +76,9 @@ func TestRepoItemAdoptNowForcesAdoptionAndAudits(t *testing.T) {
 	}
 	if nudged == nil || nudged[0] != 8 {
 		t.Fatalf("sweep nudged = %v", nudged)
+	}
+	if note != "CI has been red for a day" {
+		t.Fatalf("Adopt now comment not on the record for the sweep: %q", note)
 	}
 	if len(mock.comments) != 1 || !strings.HasPrefix(mock.comments[0], "<!-- hive:adoption-requested by=writer force=true -->") || !strings.Contains(mock.comments[0], "> CI has been red for a day") {
 		t.Fatalf("comment = %q", mock.comments)

@@ -709,6 +709,7 @@
     "ContributeQueueHoldReasons": null,
     "ContributeRequireExplicitAccept": null,
     "ContributeDelegatableRoles": null,
+    "clanker_lane_claim_ttl_s": 60,
     "StandbyContributors": null,
     "StandbyModelTiers": null,
     "StandbyItemTiers": null,

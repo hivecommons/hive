@@ -68,6 +68,18 @@ const (
 	// stops the label trigger from spending another kick on it. A human
 	// re-requesting the plan from the dashboard resets it.
 	MetaDecomposeFailed = "decompose_failed"
+	// MetaDecomposeFailedReason records why the last decomposition attempt did
+	// not produce children: a plan file the daemon could not ingest, or no plan
+	// arriving before the attempt cap (hivecommons/hive#25156). It is shown with
+	// the stuck state so an operator sees the cause, not only the symptom.
+	MetaDecomposeFailedReason = "decompose_failed_reason"
+	// MetaDecomposedAt is the RFC3339 time a requested (decompose_pending)
+	// decomposition finished materializing its children. It outlives the
+	// pending marker so a later `bd decompose` of the same epic, on a copy of
+	// the plan the daemon already ingested, is refused instead of building a
+	// second child set (hivecommons/hive#25168). Epics never requested through
+	// decompose_pending (run-plan imports) do not carry it and keep re-importing.
+	MetaDecomposedAt = "decomposed_at"
 )
 
 // DecomposeRekickAfter is how long a pending epic waits after an architect kick
@@ -228,14 +240,37 @@ func DecomposePending(epic *beads.Bead) bool {
 // failure is non-fatal (the marker is advisory — the tile would just show the
 // epic as pending one cycle longer).
 func ClearDecomposePending(store *beads.Store, epicID string) error {
+	return store.Update(epicID, clearDecomposePendingKeys)
+}
+
+func clearDecomposePendingKeys(b *beads.Bead) {
+	if b.Metadata == nil {
+		return
+	}
+	for _, k := range []string{MetaDecomposePending, MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed, MetaDecomposeFailedReason} {
+		delete(b.Metadata, k)
+	}
+}
+
+// MarkDecomposed is ClearDecomposePending for a requested decomposition whose
+// children now exist: besides dropping the pending markers it stamps
+// decomposed_at, which DecomposeFromOutput reads to refuse a second
+// materialization of the same epic once the marker is gone
+// (hivecommons/hive#25168).
+func MarkDecomposed(store *beads.Store, epicID string) error {
 	return store.Update(epicID, func(b *beads.Bead) {
+		clearDecomposePendingKeys(b)
 		if b.Metadata == nil {
-			return
+			b.Metadata = map[string]interface{}{}
 		}
-		for _, k := range []string{MetaDecomposePending, MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed} {
-			delete(b.Metadata, k)
-		}
+		b.Metadata[MetaDecomposedAt] = decomposeNow().UTC().Format(time.RFC3339)
 	})
+}
+
+// Decomposed reports whether epic's requested decomposition has already
+// materialized children (see MarkDecomposed).
+func Decomposed(epic *beads.Bead) bool {
+	return epic != nil && epic.Meta(MetaDecomposedAt) != ""
 }
 
 // DecomposeFailed reports whether the architect was asked DecomposeMaxAttempts
@@ -244,6 +279,15 @@ func ClearDecomposePending(store *beads.Store, epicID string) error {
 // trigger leaves it alone until a human re-requests it.
 func DecomposeFailed(epic *beads.Bead) bool {
 	return epic != nil && epic.Meta(MetaDecomposeFailed) == "true"
+}
+
+// DecomposeFailedReason returns the recorded reason the epic's decomposition
+// has not produced children, or "" when none was recorded.
+func DecomposeFailedReason(epic *beads.Bead) string {
+	if epic == nil {
+		return ""
+	}
+	return strings.TrimSpace(epic.Meta(MetaDecomposeFailedReason))
 }
 
 // DecomposeStuckAfter is how long a pending epic may sit after its last
@@ -255,14 +299,19 @@ func DecomposeFailed(epic *beads.Bead) bool {
 const DecomposeStuckAfter = 12 * time.Hour
 
 // DecomposeStuck is the display-side "this needs a human" test: the epic
-// either exhausted its attempt budget (DecomposeFailed) or has been pending
-// for DecomposeStuckAfter since it was last kicked with nothing to show.
+// either exhausted its attempt budget (DecomposeFailed), carries a claim its
+// writer abandoned, or has been pending for DecomposeStuckAfter since it was
+// last kicked with nothing to show. A live claim is being materialized right
+// now and is not stuck.
 func DecomposeStuck(epic *beads.Bead) bool {
-	if epic == nil || !DecomposePending(epic) {
+	if epic == nil || !DecomposeQueued(epic) {
 		return false
 	}
-	if DecomposeFailed(epic) {
+	if DecomposeFailed(epic) || DecomposeClaimAbandoned(epic) {
 		return true
+	}
+	if DecomposeClaimed(epic) {
+		return false
 	}
 	at := DecomposeKickedAt(epic)
 	return !at.IsZero() && decomposeNow().Sub(at) >= DecomposeStuckAfter
@@ -300,7 +349,7 @@ func ResetDecomposeAttempts(store *beads.Store, epicID string) error {
 		if b.Metadata == nil {
 			return
 		}
-		for _, k := range []string{MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed} {
+		for _, k := range []string{MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed, MetaDecomposeFailedReason} {
 			delete(b.Metadata, k)
 		}
 	})
@@ -350,7 +399,7 @@ func RequestDecomposeThrottled(store *beads.Store, kicker DecomposeKicker, epic 
 	}
 	if DecomposeAttempts(epic) >= DecomposeMaxAttempts {
 		if store != nil {
-			_ = store.SetMetadata(epic.ID, MetaDecomposeFailed, "true")
+			_ = markDecomposeFailed(store, epic.ID)
 		}
 		return DecomposeFailedState
 	}
@@ -359,6 +408,21 @@ func RequestDecomposeThrottled(store *beads.Store, kicker DecomposeKicker, epic 
 		_ = RecordDecomposeKick(store, epic.ID, now)
 	}
 	return state
+}
+
+// markDecomposeFailed sets decompose_failed and records why. A reason already
+// on the epic (a plan file the ingest rejected) is kept, since it names the
+// actual cause; otherwise the reason is that no plan arrived at all.
+func markDecomposeFailed(store *beads.Store, epicID string) error {
+	return store.Update(epicID, func(b *beads.Bead) {
+		if b.Metadata == nil {
+			b.Metadata = make(map[string]interface{})
+		}
+		b.Metadata[MetaDecomposeFailed] = "true"
+		if strings.TrimSpace(metaString(b, MetaDecomposeFailedReason)) == "" {
+			b.Metadata[MetaDecomposeFailedReason] = fmt.Sprintf("no plan arrived after %d architect kicks", DecomposeMaxAttempts)
+		}
+	})
 }
 
 // HasPlanLabel reports whether any of the issue's labels is a plan trigger
@@ -562,6 +626,12 @@ func PlanIssuesFromLabelsWithConfig(store *beads.Store, kicker DecomposeKicker, 
 		case DecomposeFailedState:
 			res.Failed++
 			if sink != nil {
+				// markDecomposeFailed wrote the reason via copy-on-write, so the
+				// epic we hold is the pre-update snapshot; hand the sink the
+				// stored bead so it can log the recorded reason.
+				if fresh, err := store.Get(epic.ID); err == nil && fresh != nil {
+					epic = fresh
+				}
 				sink.FailedPlan(epic)
 			}
 		case DecomposeQueuedPaused:

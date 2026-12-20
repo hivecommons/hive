@@ -39,7 +39,7 @@ func TestRoleLaneMappingIsExhaustiveOverConfiguredRoles(t *testing.T) {
 	for _, role := range shippedRoles {
 		lane := resolveClankerLane(cfg, role)
 		switch lane.Kind {
-		case clankerLaneReviewQueue, clankerLaneIssues:
+		case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneIssues:
 			if strings.TrimSpace(lane.Source) == "" {
 				t.Errorf("%s: supported lane has no source: %+v", role, lane)
 			}
@@ -186,6 +186,49 @@ func TestNoLaneRoleRefusedWithReason(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(msg.Message), "no work lane") {
 		t.Fatalf("refusal message does not name the reason: %q", msg.Message)
+	}
+}
+
+// TestCIQueueRoleIsNotHandedIssuesByTheSelector pins that a ci_queue role is
+// never served issues by the websocket task selector, even when its
+// lane_keywords / detect_keywords match a CI-labelled issue: its work is pull
+// requests on GET /api/contribute/role-work, and the docs say this surface
+// does not serve it issues (hivecommons/hive#25147 review).
+func TestCIQueueRoleIsNotHandedIssuesByTheSelector(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["ci-maintainer"] = config.AgentConfig{
+		Role: "ci-maintainer", Enabled: true,
+		LaneKeywords:   []string{"ci-maintainer", "ci", "workflow-failure"},
+		DetectKeywords: []string{"ci", "coverage"},
+	}
+	cfg.Hub.ClankerAgentRoles = []string{"ci-maintainer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "ci-maintainer"}}
+	if lane := resolveClankerLane(cfg, "ci-maintainer"); lane.Kind != clankerLaneCIQueue {
+		t.Fatalf("ci-maintainer lane = %+v, want ci_queue", lane)
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "ci: coverage job red on main", []string{"workflow-failure"}, "") {
+		t.Fatal("a ci_queue role must not match an issue by keyword")
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "nightly failed", nil, "ci-maintainer") {
+		t.Fatal("a ci_queue role must not match an issue even when labelled with its lane")
+	}
+	setStatusIssues(s, map[string]any{
+		"number": float64(7), "title": "ci: coverage job red on main", "author": "bob",
+		"labels": []any{"workflow-failure"}, "lane": "ci-maintainer",
+	})
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "ci-maintainer",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableRoleNoLane {
+		t.Fatalf("ci_queue role should be refused issue work with %q, got %+v", taskUnavailableRoleNoLane, msg)
+	}
+	if !strings.Contains(msg.Message, "/api/contribute/role-work") {
+		t.Fatalf("refusal message does not name the role-work route: %q", msg.Message)
 	}
 }
 
@@ -494,5 +537,114 @@ func TestReviewerLaneStaysOnItsExistingQueue(t *testing.T) {
 		map[string]any{"role": "reviewer", "repo": "repo1", "number": 999})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not in the reviewer lane") {
 		t.Fatalf("out-of-queue claim = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestClankerLaneClaimTTLIsShortAndConfigurable pins the recovery bound: the
+// lane claim is the only thing hiding an item from every other worker, so a
+// dead holder must not be able to keep it for the old hardcoded half hour. The
+// store applies the configured lifetime, the resolver defaults it to a minute
+// and refuses anything under the floor, and the lane answer advertises the same
+// number so a worker renews on the live value rather than on a compiled-in one.
+func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Hub.ClankerLaneClaimTTLS = 0
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("default claim TTL = %v, want %v", got, want)
+	}
+	if got, want := clankerLaneClaimTTLFromConfig(nil), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("nil-config claim TTL = %v, want %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 1
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.MinClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("below-floor claim TTL = %v, want the floor %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 90
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), 90*time.Second; got != want {
+		t.Fatalf("configured claim TTL = %v, want %v", got, want)
+	}
+
+	// The store applies the TTL it was built with, and expires on it.
+	store := newClankerLaneClaimStoreWithTTL(90 * time.Second)
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 7, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got, want := claim.ExpiresAt.Sub(base), 90*time.Second; got != want {
+		t.Fatalf("claim lifetime = %v, want %v", got, want)
+	}
+	base = base.Add(91 * time.Second)
+	store.now = func() time.Time { return base }
+	if _, held := store.liveClaim("scanner", "myorg/repo1", 7); held {
+		t.Fatal("claim outlived its configured TTL: a dead holder would strand the item")
+	}
+
+	// A store built with no TTL keeps the documented fallback.
+	if got := newClankerLaneClaimStore().claimTTL(); got != clankerLaneClaimTTL {
+		t.Fatalf("fallback claim TTL = %v, want %v", got, clankerLaneClaimTTL)
+	}
+
+	// The lane answer carries the live value so workers renew against it.
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 45 {
+		t.Fatalf("claim_ttl_s = %d, want the configured 45", resp.ClaimTTLS)
+	}
+}
+
+// TestClankerLaneServerStoreFollowsLiveConfigTTL pins the wiring the server
+// relies on: the store the SERVER builds applies hub.clanker_lane_claim_ttl_s,
+// and because hive.yaml is hot-reloaded in place, an edited value reaches the
+// next claim and the lane answer together. A TTL frozen at first use would let
+// the advertised number drift from the applied one, and a worker renewing on
+// the advertised cadence would lose its claim to a second worker.
+func TestClankerLaneServerStoreFollowsLiveConfigTTL(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	store := s.clankerLaneClaims()
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 1, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 45*time.Second {
+		t.Fatalf("server store claim lifetime = %v, want the configured 45s", got)
+	}
+
+	// Simulate a hot reload: the same config pointer, a new value.
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 120
+	claim, status, _ = store.Claim("scanner", "myorg/repo1", 2, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("second claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 120*time.Second {
+		t.Fatalf("after reload claim lifetime = %v, want 120s", got)
+	}
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 120 {
+		t.Fatalf("claim_ttl_s = %d, want the reloaded 120 the store applies", resp.ClaimTTLS)
 	}
 }

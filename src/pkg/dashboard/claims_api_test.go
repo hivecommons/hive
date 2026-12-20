@@ -758,3 +758,117 @@ func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
 		}
 	})
 }
+
+// An entry past expires_at is never reported as held and withholds nothing —
+// the invariant #25133 was read as violating. The list and the held set judge
+// liveness against the clock at read time, so an issue whose claim lapsed is
+// free to every producer even before the expiry tick has pruned the entry.
+func TestClaimsAPI_ExpiredClaimIsNotListedAndDoesNotWithhold(t *testing.T) {
+	_, s, l := claimsHub(t)
+	clock := time.Date(2026, 12, 19, 13, 10, 0, 0, time.UTC)
+	l.SetNow(func() time.Time { return clock })
+	res, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: 25133, Holder: "Danathar", HolderID: "c-danathar#claude",
+		Kind: claims.KindContributor, Session: "claude",
+	})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("seed claim: outcome=%v err=%v", res.Outcome, err)
+	}
+	listed := func() []any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/claims", nil)
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, req)
+		var out struct {
+			Enabled bool  `json:"enabled"`
+			Claims  []any `json:"claims"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode /api/claims: %v", err)
+		}
+		if !out.Enabled {
+			t.Fatal("/api/claims reports claims disabled")
+		}
+		return out.Claims
+	}
+
+	if got := len(listed()); got != 1 {
+		t.Fatalf("/api/claims lists %d live claims, want 1", got)
+	}
+	if !l.HeldKeys("")[claims.Key("myorg/repo1", 25133)] {
+		t.Fatal("a live claim does not withhold its issue")
+	}
+
+	// Past expires_at, with NO ledger mutation: only the clock moved.
+	clock = res.Claim.ExpiresAt.Add(time.Second)
+	if got := listed(); len(got) != 0 {
+		t.Fatalf("/api/claims still lists an expired claim: %v", got)
+	}
+	if l.HeldKeys("")[claims.Key("myorg/repo1", 25133)] {
+		t.Fatal("an expired claim still withholds its issue from selection")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/claims/myorg/repo1/25133", nil)
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	var one struct {
+		Held bool `json:"held"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil {
+		t.Fatalf("decode /api/claims/{repo}/{issue}: %v", err)
+	}
+	if one.Held {
+		t.Fatal("the per-issue claim route still reports an expired claim as held")
+	}
+}
+
+// TestClaims_APIReworkFields pins the wire shape of the rework-call fields on
+// GET /api/claims and GET /api/claims/{repo}/{n}: absent with no open call,
+// present with one.
+func TestClaims_APIReworkFields(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 7, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s code=%d", path, w.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := get("/api/claims")
+	for _, k := range []string{"rework_offers", "rework_unclaimed_total"} {
+		if _, ok := out[k]; ok {
+			t.Fatalf("%s present with no open call: %v", k, out)
+		}
+	}
+	if _, ok := get("/api/claims/o/r/7")["rework_offer"]; ok {
+		t.Fatal("rework_offer present with no open call")
+	}
+
+	now := time.Now()
+	hub.reworkMu.Lock()
+	hub.reworkOffers = map[string]*reworkOfferState{claims.Key("o/r", 7): {
+		Holder: "alice", Kind: claims.KindHuman, Blocker: "o/r#9|abc|ci", PRKey: "o/r#9",
+		Head: "abc", Reason: "ci", OfferedAt: now, ExpiresAt: now.Add(time.Minute),
+	}}
+	hub.reworkMu.Unlock()
+
+	offers, _ := get("/api/claims")["rework_offers"].([]any)
+	if len(offers) != 1 {
+		t.Fatalf("rework_offers = %v, want one row", offers)
+	}
+	row, _ := offers[0].(map[string]any)
+	if row["repo"] != "o/r" || row["holder"] != "alice" || row["pr"] != "o/r#9" || row["kind"] != "human" {
+		t.Fatalf("rework_offers row = %v", row)
+	}
+	if _, ok := get("/api/claims/o/r/7")["rework_offer"].(map[string]any); !ok {
+		t.Fatal("rework_offer missing on single-claim GET with an open call")
+	}
+}

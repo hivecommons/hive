@@ -70,6 +70,10 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 	prevTaken := base.OnTakenOver
 	prevClaimed, prevReleased, prevOverride := base.OnClaimed, base.OnReleased, base.OnOwnerOverride
 	base.OnClaimed = func(c claims.Claim, outcome claims.Outcome) {
+		// An open rework call is accepted by the holder renewing or re-claiming
+		// through this same claim path (claims_rework.go), so no new wire
+		// mechanism is needed for the acceptance signal.
+		s.contributeHub.noteReworkAccepted(c, outcome)
 		s.integrationClaimObserved(c)
 		if prevClaimed != nil {
 			prevClaimed(c, outcome)
@@ -256,8 +260,14 @@ func (h *ContributeWSHub) renewClaimForLease(identity, repo string, number int) 
 	if c.HolderID != identity {
 		return
 	}
-	res, err := l.Claim(claims.Request{Repo: c.Repo, Issue: c.Issue, Holder: c.Holder, HolderID: c.HolderID,
-		Kind: c.Kind, Session: c.Session, Tier: c.Tier, Verified: c.Verified})
+	// Lease upkeep is automatic, so it must not read as the holder accepting an
+	// open rework call (claims_rework.go).
+	var res claims.Result
+	var err error
+	h.withoutReworkAcceptance(c.Key(), func() {
+		res, err = l.Claim(claims.Request{Repo: c.Repo, Issue: c.Issue, Holder: c.Holder, HolderID: c.HolderID,
+			Kind: c.Kind, Session: c.Session, Tier: c.Tier, Verified: c.Verified})
+	})
 	if err != nil {
 		if extended, ok := l.ExtendHeld(c.Key(), c.HolderID); ok {
 			h.logger.Warn("[claims] contributor claim extended without admission check", "issue", c.Key(), "holder", c.Holder,
@@ -422,19 +432,40 @@ func expiredClaimNames(dropped []claims.Claim) []string {
 // a PR-held claim instead (hivecommons/hive#17300): the work is not abandoned,
 // and dropping the claim made every ledger-only reader see the issue as free.
 func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
+	h.releaseClaimForLeaseRevision(identity, key, reason, nil)
+}
+
+// releaseClaimForLeaseRevision is releaseClaimForLease with an optional
+// observed-claim snapshot. When revision is non-nil only that exact claim
+// revision may be released: a renewal (ExpiresAt moved), a takeover (holder or
+// kind changed) or a PR hold (PRNumber set) that landed after the caller
+// observed it leaves the successor in place. The liveness reaper
+// (claims_reaper.go) passes one so a claim a relay re-asserted inside its grace
+// window survives. Returns how many claims were released.
+func (h *ContributeWSHub) releaseClaimForLeaseRevision(identity, key, reason string, revision *claims.Claim) int {
 	l := h.claimsLedger()
 	if l == nil || identity == "" {
 		if l == nil && identity != "" {
 			h.removeLegacyClaimLabelForLease(identity, key)
 		}
-		return
+		return 0
 	}
 	if c, ok := l.LookupKey(key); ok && c.HolderID == identity && c.Kind == claims.KindContributor {
+		if revision != nil && c != *revision {
+			h.logger.Info("[claims] contributor claim release skipped: claim renewed or replaced since it was observed",
+				"issue", c.Key(), "holder", c.Holder, "reason", reason)
+			return 0
+		}
 		if pr, covered := h.coveringPRByHolder(c); covered {
-			if held, ok := l.HoldForPR(identity, key, coveringPRRepo(pr), pr.PRNumber); ok {
+			var held claims.Claim
+			var ok bool
+			h.withoutReworkAcceptance(key, func() {
+				held, ok = l.HoldForPR(identity, key, coveringPRRepo(pr), pr.PRNumber)
+			})
+			if ok {
 				h.logger.Info("[claims] contributor claim kept for covering PR", "issue", held.Key(), "holder", held.Holder,
 					"pr", pr.PRNumber, "pr_url", pr.PRURL, "lease_reason", reason)
-				return
+				return 0
 			}
 		}
 	}
@@ -444,11 +475,20 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 		if c, ok := l.LookupKey(key); ok && c.HolderID == identity {
 			h.logger.Info("[claims] claim kept on a no_work_needed completion", "issue", c.Key(), "holder", c.Holder, "lease_reason", reason)
 		}
-		return
+		return 0
 	}
+	if revision != nil {
+		if l.ReleaseClaimRevision(*revision, reason) {
+			return 1
+		}
+		return 0
+	}
+	released := 0
 	for _, c := range l.ReleaseByHolderID(identity, reason, key) {
+		released++
 		h.logger.Info("[claims] contributor claim released with lease", "issue", c.Key(), "holder", c.Holder, "reason", reason)
 	}
+	return released
 }
 
 // coveringPRByHolder reports the open pull request, authored by the claim's
@@ -535,7 +575,9 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 		// Any open PR by the holder that covers the issue keeps the hold, so
 		// closing PR A for a replacement PR B re-holds the claim for B.
 		if pr, ok := h.coveringPRByHolder(c); ok {
-			l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
+			h.withoutReworkAcceptance(c.Key(), func() {
+				l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
+			})
 			continue
 		}
 		if release, held := h.claimReleaseVerdictFor(c); !release {
@@ -561,7 +603,9 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 // left to its own TTL. Returns 1 when it released the claim.
 func (h *ContributeWSHub) sweepAgentPRHeldClaim(l *claims.Ledger, c claims.Claim) int {
 	if pr, ok := h.agentCoveringPR(c); ok {
-		l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
+		h.withoutReworkAcceptance(c.Key(), func() {
+			l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
+		})
 		return 0
 	}
 	if c.PRNumber <= 0 {
@@ -673,7 +717,27 @@ func (s *Server) handleClaimsList(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []claims.Claim{}
 	}
-	writeClaimsJSON(w, http.StatusOK, map[string]any{"enabled": true, "claims": list})
+	payload := map[string]any{"enabled": true, "claims": list}
+	s.addReworkOffersToClaimsPayload(payload)
+	writeClaimsJSON(w, http.StatusOK, payload)
+}
+
+// addReworkOffersToClaimsPayload makes the rework call inspectable next to the
+// claims it is made against (claims_rework.go): "rework offered to @x, 43s
+// left", plus the number of claims the rule has released since start. The
+// offers are added only when the hub holds some, so a hive that never has a
+// rework call keeps today's payload byte-for-byte.
+func (s *Server) addReworkOffersToClaimsPayload(payload map[string]any) {
+	hub := s.contributeHub
+	if hub == nil {
+		return
+	}
+	if offers := hub.reworkOffersForView(time.Now()); len(offers) > 0 {
+		payload["rework_offers"] = offers
+	}
+	if n := hub.reworkUnclaimedCount(); n > 0 {
+		payload["rework_unclaimed_total"] = n
+	}
 }
 
 func (s *Server) handleClaimGet(w http.ResponseWriter, r *http.Request) {
@@ -692,7 +756,13 @@ func (s *Server) handleClaimGet(w http.ResponseWriter, r *http.Request) {
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"held": false})
 		return
 	}
-	writeClaimsJSON(w, http.StatusOK, map[string]any{"held": true, "claim": c})
+	payload := map[string]any{"held": true, "claim": c}
+	if hub := s.contributeHub; hub != nil {
+		if offer, offered := hub.reworkOfferForKey(c.Key(), time.Now()); offered {
+			payload["rework_offer"] = offer
+		}
+	}
+	writeClaimsJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) handleClaimCreate(w http.ResponseWriter, r *http.Request) {

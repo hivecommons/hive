@@ -256,7 +256,8 @@ func (c *Client) trySentinelLabelledHead(ctx context.Context, displayRepo, owner
 	if len(findings) == 0 {
 		return c.clearStaleSentinelAlert(ctx, displayRepo, owner, repo, pr, label)
 	}
-	body := SentinelComment(decision, head, author, findings)
+	codeAuthor, origin := c.sentinelCodeAuthor(pr)
+	body, _ := sentinelMarkerBody(decision, head, author, findings, files, origin, codeAuthor)
 	event := SentinelSweepEvent{Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head, Findings: findings, Blocked: decision.Block, TrustedReason: decision.TrustedReason}
 	if d := c.WritebackAllowed(displayRepo, c.sentinelWritebackItem(pr), writeback.KindSentinel, body); !d.Allowed {
 		event.Suppressed = true

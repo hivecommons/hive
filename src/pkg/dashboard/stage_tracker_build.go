@@ -556,6 +556,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		finish(&it, pr.Labels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
+		it.WorkflowPath = stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)
@@ -786,7 +787,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveActivityActors(resp.Items)
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
+	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
+	// Identity facts (relay id, tier, live role/admission, current load) are
+	// filled once here so every avatar hover is a client-side map lookup.
+	s.enrichStageTrackerPeople(resp.People)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp

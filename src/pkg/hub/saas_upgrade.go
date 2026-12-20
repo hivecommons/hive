@@ -1127,7 +1127,7 @@ func (s *HubServer) handleToggleAutoUpgrade(w http.ResponseWriter, r *http.Reque
 		s.logger.Info("auto-upgrade initial trigger suppressed — spoke upgrades are paused",
 			"hive_id", id, "paused_by", spokePauseSw.By, "paused_at", spokePauseSw.At)
 	}
-	if body.AutoUpgrade && !spokesPaused && normalizeAutoUpgradeMode(body.Mode) == AutoUpgradeModeInstant {
+	if body.AutoUpgrade && !spokesPaused && !h.AutoUpgradePause.active(autoUpgradeHoldNow()) && normalizeAutoUpgradeMode(body.Mode) == AutoUpgradeModeInstant {
 		s.mu.RLock()
 		var currentSHA, branch string
 		for _, reg := range s.registry.Hives {
@@ -1332,6 +1332,16 @@ func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgrade
 				stored.clearUpgradeHold()
 				if err := saveSaaSHive(stored); err != nil {
 					s.logger.Warn("could not clear expired one-off upgrade schedule", "hive_id", h.ID, "error", err)
+				}
+				h = *stored
+			}
+		}
+		if h.AutoUpgradePause != nil && !h.AutoUpgradePause.active(holdNow) {
+			if stored := loadSaaSHive(h.ID); stored != nil {
+				stored.AutoUpgradePause = nil
+				stored.clearUpgradeHold()
+				if err := saveSaaSHive(stored); err != nil {
+					s.logger.Warn("could not clear expired upgrade pause", "hive_id", h.ID, "error", err)
 				}
 				h = *stored
 			}
@@ -1671,6 +1681,12 @@ func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgrade
 			}
 			s.logger.Debug("auto-upgrade held by schedule",
 				"hive_id", h.ID, "mode", h.AutoUpgradeMode, "channel", channel, "reason", decision.Reason)
+			continue
+		}
+		// The owner's pause holds only an upgrade that is otherwise due, so a
+		// hive that is already current never reads as held.
+		if h.AutoUpgradePause.active(holdNow) {
+			holdScheduled(h.AutoUpgradePause.holdReason())
 			continue
 		}
 		// A one-off time replaces the hash slot. Starting early skips only

@@ -159,9 +159,12 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 			"roles_permitted": []string{},
 			"role_floors":     map[string]string{},
 			"grants":          map[string][]string{},
+			"grant_limits":    map[string]map[string]int{},
+			"runners":         map[string]map[string]int{},
 		}
 	}
 	grants := make(map[string][]string, len(profiles))
+	limits := map[string]map[string]int{}
 	for _, grant := range cfg.Hub.ClankerAgentGrants {
 		login := strings.ToLower(strings.TrimSpace(grant.Login))
 		role := strings.ToLower(strings.TrimSpace(grant.Role))
@@ -169,6 +172,12 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 			continue
 		}
 		grants[login] = append(grants[login], role)
+		if grant.MaxRunners > 0 {
+			if limits[login] == nil {
+				limits[login] = map[string]int{}
+			}
+			limits[login][role] = grant.MaxRunners
+		}
 	}
 	for login := range grants {
 		sort.Strings(grants[login])
@@ -183,7 +192,46 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 		"roles_permitted": permitted,
 		"role_floors":     floors,
 		"grants":          grants,
+		// grant_limits is login -> role -> max_runners, present only where an
+		// operator set a cap, so "no entry" reads as the default (no cap).
+		"grant_limits": limits,
+		// runners is login -> role -> live runners right now.
+		"runners": s.clankerRunnerCounts(time.Now()),
 	}
+}
+
+// clankerRunnerCounts reports the live relay Clanker runners per login and
+// role, so an operator can answer "how many is this contributor actually
+// running" without reading the contributor's laptop. It counts the relay rows
+// of the agent status payload (ClankerAgents: fresh heartbeat and a grant the
+// live config still allows), so the number here and the fleet view agree.
+//
+// External presence rows are excluded on purpose. They are a display
+// heartbeat, not a runner: counting them would make the role-trust card and
+// the governor's clanker_agent_runners report presence-only workers, and would
+// contradict the documented guarantee that presence never counts toward
+// max_runners. Admission is unaffected either way, because
+// clankerRunnerCapReason counts admitted relay connections only.
+func (s *Server) clankerRunnerCounts(now time.Time) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	if s == nil || s.contributeHub == nil {
+		return out
+	}
+	for _, run := range s.contributeHub.ClankerAgents(now) {
+		if run.Transport == "external" {
+			continue
+		}
+		login := strings.ToLower(strings.TrimSpace(run.Login))
+		role := normalizeAgentRole(run.Role)
+		if login == "" || role == "" {
+			continue
+		}
+		if out[login] == nil {
+			out[login] = map[string]int{}
+		}
+		out[login][role]++
+	}
+	return out
 }
 
 // clankerStatsEntries is the contributors API's clanker_stats block: every

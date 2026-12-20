@@ -46,10 +46,11 @@ type fakeEditCall struct {
 
 // fakePostedReview is one PR-level review the writer posted.
 type fakePostedReview struct {
-	repo   string
-	number int
-	event  forge.ReviewEvent
-	body   string
+	repo     string
+	number   int
+	event    forge.ReviewEvent
+	body     string
+	comments []forge.ReviewInlineComment
 }
 
 // fakePostedReply is one review-thread reply the writer posted.
@@ -85,8 +86,8 @@ func (f *fakeRelayWriter) EditChangeRequest(_ context.Context, repo string, numb
 	return f.writeErr
 }
 
-func (f *fakeRelayWriter) PostChangeRequestReview(_ context.Context, repo string, number int, event forge.ReviewEvent, body string) error {
-	f.reviews = append(f.reviews, fakePostedReview{repo: repo, number: number, event: event, body: body})
+func (f *fakeRelayWriter) PostChangeRequestReview(_ context.Context, repo string, number int, event forge.ReviewEvent, body string, comments ...forge.ReviewInlineComment) error {
+	f.reviews = append(f.reviews, fakePostedReview{repo: repo, number: number, event: event, body: body, comments: comments})
 	return f.writeErr
 }
 

@@ -688,6 +688,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
 | `github.(*Client).releaseFiledForHelp` | `status` |  |
+| `github.(*Client).retractFiledForHelpReleaseNote` | `status` | correction after a filed-for-help release whose marker removal failed |
 | `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |

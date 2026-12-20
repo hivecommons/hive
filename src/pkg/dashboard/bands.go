@@ -395,7 +395,7 @@ func prBand(pr github.PullRequest, verdict *github.MergeVerdict, held bool, cfg 
 		signals = append(signals, Signal{Glyph: fmt.Sprintf("🗨 %d", total), Label: label})
 	}
 	if prCIFailing(pr) {
-		checks := strings.Join(pr.FailingChecks, ", ")
+		checks := strings.Join(prCIFailingChecks(pr), ", ")
 		if checks == "" {
 			checks = "check failure"
 		}
@@ -737,14 +737,30 @@ func prQueued(labels map[string]bool, autoMergeLabel string) bool {
 	return labels[want]
 }
 
-// prCIFailing reports red CI. The GitHub client sets CIStatus to "failure"
-// (see github.PullRequest.HasFailingRequiredCheck); "failing" is still
-// accepted for older callers and fixtures (hivecommons/hive#20361).
+// prCIFailing reports red CI: a completed failing check the merge policy
+// gates on (github.PullRequest.HasFailingGatingCheck). A non-required check,
+// or one the policy ignores by name (continue-on-error, "(report only)"),
+// never blocks a PR: it made #25259 and #25332 read as blocked on `dupl
+// (report only)` alone. The GitHub client sets CIStatus to "failure";
+// "failing" is still accepted for older callers and fixtures
+// (hivecommons/hive#20361), and gets the same gating filter.
 func prCIFailing(pr github.PullRequest) bool {
-	if pr.HasFailingRequiredCheck() {
-		return true
+	return len(prCIFailingChecks(pr)) > 0
+}
+
+// prCIFailingChecks names the gating failures behind prCIFailing, applying
+// the same legacy "failing" spelling. The band's CI signal names these, so
+// an advisory failure that once read red is never listed as the blocker.
+func prCIFailingChecks(pr github.PullRequest) []string {
+	if checks := pr.FailingGatingChecks(); len(checks) > 0 {
+		return checks
 	}
-	return strings.ToLower(pr.CIStatus) == "failing" && len(pr.FailingChecks) > 0
+	if strings.ToLower(pr.CIStatus) != "failing" || len(pr.FailingChecks) == 0 {
+		return nil
+	}
+	legacy := pr
+	legacy.CIStatus = "failure"
+	return legacy.FailingGatingChecks()
 }
 
 func prRequestedReviews(pr github.PullRequest) []string {
@@ -797,7 +813,18 @@ func holdLabels(labels []string, hiveID string) []string {
 	out := make([]string, 0)
 	for _, label := range labels {
 		lower := strings.ToLower(label)
-		if lower == canonical || lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
+		// A `hive-pause/` label holds only the hive it names. Any other one is
+		// a stale foreign hold whose hive is gone and can never lift it, so it
+		// must not read as a hold here either — and it must not fall through
+		// to the substring rule, where a hosted id's "placeHOLDer" reads as a
+		// generic `hold` (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		if strings.HasPrefix(lower, github.HiveHoldLabelPrefix) {
+			if lower == canonical {
+				out = append(out, label)
+			}
+			continue
+		}
+		if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
 			out = append(out, label)
 		}
 	}

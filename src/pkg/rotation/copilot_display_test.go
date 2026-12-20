@@ -111,14 +111,17 @@ func TestCopilotAgentTokenOrder(t *testing.T) {
 func TestContributorReadingPublisherCopilotIsDisplayOnly(t *testing.T) {
 	dir := t.TempDir()
 	m := NewContributorReadingPublisher(dir, "")
-	found := false
+	found := 0
 	for _, p := range m.probers {
 		if p.Provider() == "github" {
-			found = true
+			found++
+			if _, ok := p.(copilotDisplaySource); !ok {
+				t.Fatalf("default publisher Copilot source = %T, want display-only source", p)
+			}
 		}
 	}
-	if !found {
-		t.Fatal("the default publisher has no Copilot reading")
+	if found != 1 {
+		t.Fatalf("default publisher has %d Copilot sources, want one", found)
 	}
 	m.SetHeadroom(failOpen("github", withCause(ProbeCauseRateLimited, os.ErrDeadlineExceeded)))
 	for _, backend := range []string{"copilot", "github"} {

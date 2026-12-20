@@ -387,6 +387,14 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    /* One-line result of the last row action, shown for ten minutes under
+       the strip (hivecommons/hive#25432); the history badge keeps the
+       full trail. Green while it went through, amber when something is
+       still in the way, red when it failed. */
+    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
+    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
+    .ham-row-result-failed { color: var(--red); }
     /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
        regressed, and the human-decision chevron itself when its word
        reads "Sentinel alert · needs human". Danger-tinted from the
@@ -719,6 +727,15 @@
     .ham-plan-fact[data-state="blocks"] .ham-plan-fact-mark { color: var(--status-error); }
     .ham-plan-fact-label { color: var(--text); font-weight: var(--fw-semibold); margin-right: var(--sp-2); }
     .ham-plan-rule .ham-plan-label { margin-right: var(--sp-2); }
+    /* Who has been on this (2026-12): every actor the hive can prove touched
+       this item (Clankers, resident agents, pipeline identities), newest first, one face each. A face is either the avatar or an
+       initials tile, both at the same fixed size, so the row never reflows when
+       one of them swaps in. Tokens only. */
+    .ham-plan-actors-block { margin-top: var(--sp-4); }
+    .ham-plan-actors { list-style: none; display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-2) 0 0; padding: 0; }
+    .ham-plan-actor { display: flex; align-items: center; gap: var(--sp-1); }
+    .ham-plan-actor-initials { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: 0 0 auto; border-radius: var(--r-pill); background: var(--line); color: var(--text); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+    .ham-plan-actor-role { color: var(--muted); font-size: var(--fs-2xs); }
     .ham-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .ham-plan-rationale { color: var(--muted); }
     .ham-plan-rails { font-size: var(--fs-xs); color: var(--text-faint); }
@@ -915,6 +932,7 @@
        sits in (which clips its overflow). The phone tier is a separate
        .ham-pop-sheet dialog and is not affected. */
     .ham-merged-pop { position: absolute; right: var(--sp-2); top: calc(var(--full-size) - var(--sp-1)); width: 52rem; max-width: min(calc(100vw - 2rem), calc(100% - 2 * var(--sp-2))); max-height: 60vh; overflow: auto; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); background: var(--panel-strong); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); z-index: var(--z-cue-flight); }
+    .dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }
     .ham-merged-pop-head { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-weight: var(--fw-semibold); }
     .ham-merged-pop-head .ham-merged-pop-sum { color: var(--text-faint); font-weight: var(--fw-medium); }
     .ham-merged-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
@@ -1030,6 +1048,9 @@
     .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
+    .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
@@ -1456,7 +1477,7 @@
          on a phone, hosted outside the section: tap-sized and 8px apart. */
       .ham-decision-acts { gap: var(--sp-4); }
       .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
-      #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
+      #activity-monitor-section .ham-star, #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
       .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
       .ham-menu-sheet .ham-menu-head { display: none; }
       .ham-menu-sheet .ham-menu-item { min-height: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); white-space: normal; overflow-wrap: anywhere; }

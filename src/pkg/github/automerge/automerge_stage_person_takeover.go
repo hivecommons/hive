@@ -137,9 +137,9 @@ func (c *Engine) personTakeoverStop(obs stageObservation, rec stagelabels.Record
 	case hasLabelFold(obs.Labels, config.DefaultNeedsHumanLabel):
 		return "needs-human: " + config.DefaultNeedsHumanLabel
 	case strings.TrimSpace(obs.HeadRepo) != "" && adoptionFromFork(obs):
-		// Adopt now never pushes in place, and a fork's code is never moved
-		// into a hive copy (supersedeAdoptedPR, hivecommons/hive#14306): the
-		// takeover could not happen, so no notice promises one.
+		// Adopt now never pushes in place, and the person-takeover timer
+		// does not move a fork's code into a hive copy (a fork head takes the
+		// guarded fork takeover route instead): no notice promises one.
 		return "a fork PR, which Adopt now cannot take over"
 	case rec.PersonActivitySinceNotice():
 		return "activity since the notice"

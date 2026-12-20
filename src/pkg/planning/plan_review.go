@@ -124,6 +124,8 @@ type PlanTree struct {
 	PendingDecompose  bool `json:"pendingDecompose"`
 	DecomposeFailed   bool `json:"decomposeFailed"`
 	DecomposeAttempts int  `json:"decomposeAttempts,omitempty"`
+	// DecomposeFailedReason mirrors PlanSummary.DecomposeFailedReason.
+	DecomposeFailedReason string `json:"decomposeFailedReason,omitempty"`
 	// Children are the epic's child beads, in creation order.
 	Children []PlanChild `json:"children"`
 }
@@ -183,17 +185,18 @@ func GetPlanTree(store *beads.Store, epicID string) (*PlanTree, error) {
 			epicType = b.Type
 			status := b.Meta(MetaPlanStatus)
 			tree = &PlanTree{
-				EpicID:            b.ID,
-				EpicTitle:         b.Title,
-				PlanStatus:        status,
-				Approved:          status == PlanStatusApproved,
-				DesignStatus:      DesignStatus(b),
-				DesignRevision:    DesignRevision(b),
-				DesignVia:         b.Meta(MetaDesignVia),
-				RunKey:            b.Meta(MetaRunKey),
-				PendingDecompose:  DecomposePending(b),
-				DecomposeFailed:   DecomposeStuck(b),
-				DecomposeAttempts: DecomposeAttempts(b),
+				EpicID:                b.ID,
+				EpicTitle:             b.Title,
+				PlanStatus:            status,
+				Approved:              status == PlanStatusApproved,
+				DesignStatus:          DesignStatus(b),
+				DesignRevision:        DesignRevision(b),
+				DesignVia:             b.Meta(MetaDesignVia),
+				RunKey:                b.Meta(MetaRunKey),
+				PendingDecompose:      DecomposeQueued(b),
+				DecomposeFailed:       DecomposeStuck(b),
+				DecomposeAttempts:     DecomposeAttempts(b),
+				DecomposeFailedReason: DecomposeFailedReason(b),
 			}
 		case b.Meta(MetaParentEpic) == epicID:
 			gaps = append(gaps, struct{ base, withVerify string }{stepLandingGap(b, false), stepLandingGap(b, true)})

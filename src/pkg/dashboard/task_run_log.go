@@ -108,6 +108,22 @@ type RunTokenUsage struct {
 // Total is the run's token total across every role.
 func (u RunTokenUsage) Total() int64 { return u.Executor + u.Prewalk + u.Advisor }
 
+// RunModelUsage is one model a relay's own session records show a run used
+// (hivecommons/hive#25038): the model name, how many assistant turns ran on
+// it, the output tokens those turns recorded, and how many of the turns were
+// a subagent's. The run's Model stays the main-thread model; these rows only
+// say what else worked on the task.
+type RunModelUsage struct {
+	Model string `json:"model"`
+	Turns int    `json:"turns"`
+	// Tokens is the output tokens the model's turns recorded, omitted when
+	// the transcript carried none.
+	Tokens int64 `json:"tokens,omitempty"`
+	// SubagentTurns is how many of Turns ran in a subagent transcript,
+	// omitted when none did (the main thread's own turns).
+	SubagentTurns int `json:"subagent_turns,omitempty"`
+}
+
 // TaskRunRecord is one terminal task report, flattened to the fields an
 // operator aggregates on. All enum-ish fields hold hub-NORMALIZED values
 // (normalizeCompletionSignal, NormalizeTaskFailureKind,
@@ -163,10 +179,19 @@ type TaskRunRecord struct {
 	// ModelSource / ResolvedModel are the provenance of Model and, for a
 	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
 	// Empty on records written before the fields existed; resolved_model is
-	// kept only for router_alias.
+	// kept only for router_alias. ResolvedModelStatus is why the relay's
+	// LiteLLM lookup did not resolve the alias (hivecommons/hive#25034);
+	// empty on records written before the field existed.
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
+	// ModelsUsed is every model the relay's own session records show the run
+	// used, subagent turns included (hivecommons/hive#25038): main thread and
+	// subagents, each with its turn count. Model stays the main model; nil on
+	// records written before the field existed or by relays that report no
+	// breakdown, which reads as unknown, never as "one model only".
+	ModelsUsed []RunModelUsage `json:"models_used,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -203,8 +228,15 @@ type TaskRunRecord struct {
 	// AbandonCause is set only when Outcome is "abandoned": "handback" or
 	// "disconnect". Hub-observed; it is what deriveScenario keys on, so the
 	// scenario never has to be parsed back out of Reason's free text.
-	AbandonCause        string `json:"abandon_cause,omitempty"`
-	CompletionSignal    string `json:"completion_signal,omitempty"`
+	AbandonCause     string `json:"abandon_cause,omitempty"`
+	CompletionSignal string `json:"completion_signal,omitempty"`
+	// HeadSHA is the head the relay reported pushing (normalized to lower-case
+	// hex), on a head_pushed completion. Empty when the relay reported none.
+	HeadSHA string `json:"head_sha,omitempty"`
+	// ReleaseReason is the relay's closed reason for releasing the claim:
+	// head_pushed (CI/review take over) or no_head (nothing was pushed, the
+	// item is released back to the queue). Empty on older records.
+	ReleaseReason       string `json:"release_reason,omitempty"`
 	Verdict             string `json:"verdict,omitempty"`
 	VerdictReason       string `json:"verdict_reason,omitempty"`
 	NeedsDecisionLabel  string `json:"needs_decision_label,omitempty"`

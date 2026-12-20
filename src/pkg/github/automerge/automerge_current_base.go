@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -42,6 +43,45 @@ const (
 	// prove a base move changelog-only.
 	compareFilesResponseCap = 300
 )
+
+// docsOnlyRoots are the documentation directory roots this repo uses
+// (trailing slash included). A path under one of them is documentation only:
+// no build, lint, or test reads these trees, so two heads that share a line
+// in one cannot invalidate each other's CI evidence.
+var docsOnlyRoots = []string{"src/docs/", "docs/", "changelog.d/"}
+
+// docsOnlyRootFiles are the repo-root documentation files that are likewise
+// inert for build and test. Bare-root *.md files are covered in addition (see
+// isDocsOnlyPath), so an unlisted root markdown file such as RELEASES.md is
+// documentation too.
+var docsOnlyRootFiles = []string{"README.md", "CHANGELOG.md", "ADOPTERS.md", "ROADMAP.md"}
+
+// isDocsOnlyPath reports whether path is documentation only, the same
+// distinction the changelog-only allowlist draws for base moves. It covers
+// dirs under docsOnlyRoots, docsOnlyRootFiles at the repo root, and any other
+// root-level *.md file. Everything that can affect a build or test - source,
+// scripts, workflows, Justfile/Makefile, generated assets, config - stays off
+// this list on purpose. Callers use it to decide that a shared *documentary*
+// path does not make two base refreshes collide; a path outside the list keeps
+// the strict disjointness requirement. Empty, escaped, and nested-markdown
+// paths are not documentary.
+func isDocsOnlyPath(path string) bool {
+	if path == "" || strings.Contains(path, "..") {
+		return false
+	}
+	if slices.Contains(docsOnlyRootFiles, path) {
+		return true
+	}
+	if !strings.Contains(path, "/") {
+		return strings.HasSuffix(path, ".md") && len(strings.TrimSuffix(path, ".md")) > 0
+	}
+	for _, root := range docsOnlyRoots {
+		if rest, ok := strings.CutPrefix(path, root); ok && rest != "" {
+			return true
+		}
+	}
+	return false
+}
 
 // isChangelogOnlyPath reports whether path is on the changelog-only
 // allowlist: the repo-root changelogOnlyFile, or a file under the repo-root

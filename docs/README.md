@@ -36,6 +36,7 @@ Proposals and designs here are not commitments; check each page for its status.
 - [RFC #22085: A forge-neutral agent execution path](rfc-22085-forge-neutral-agent-execution.md)
 - [RFC #22948: CI health advisor](rfc-22948-ci-health-advisor.md)
 - [RFC #23833: More contributor backends, headless-first](rfc-23833-more-contributor-backends.md)
+- [RFC #25283: Contributor MCP — official easy way for external agents to work Hive tasks](rfc-25283-contributor-mcp.md)
 - [RFC #24265: Reduce human involvement in the merge and decision loop](rfc-24265-delegate-operator-merge-loop.md)
 - [RFC #24999: Local model server and budget declaration for relays](rfc-24999-local-model-and-budget.md)
 - [RFC #22969: Adaptive Experience System part 1 — Hive Skins, experience layers and the skin marketplace](rfc-22969-adaptive-experience-skins.md)
@@ -61,4 +62,5 @@ current deployment.
 
 - [Model rankings](model-rankings.md) — evidence breadth, difficulty mix, adjusted score and confidence tiers.
 - [Head-to-head evaluation](contribute-eval.md) — the opt-in eval task mode: sandboxed same-issue runs, pairwise scoring, Bradley-Terry ratings and the optional blinded judge.
+- [Consolidator proof run](consolidator-proof-run.md) — proof artifact from the consolidator bundling exercise; no code depends on it.
 - [`readme/`](readme/README.md) — graphics and chart data used by the root README.

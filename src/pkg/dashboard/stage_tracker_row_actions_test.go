@@ -599,7 +599,11 @@ let refreshed = 0; function stageTrackerAfterActions() { refreshed++; }
   const sum = stageTrackerActionSummary('Hold', [{ item: i1, ok: true }, { item: p2, ok: false, error: 'a' }, { item: i3, ok: false, error: 'b' }, { item: { repo: 'o/r', number: 4 }, ok: false, error: 'c' }, { item: { repo: 'o/r', number: 5 }, ok: false, error: 'd' }]);
   assert.strictEqual(sum.msg, 'Hold: 1/5 done. Failed: o/r#2 — a; o/x#3 — b; o/r#4 — c; +1 more');
   assert.strictEqual(stageTrackerActionSummary('Release hold', [{ item: i1, ok: true }]).type, 'success');
-  assert.ok(stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status: 'debounced' } }]).msg.includes('already running'));
+  for (const status of ['debounced', 'in-progress']) {
+    const summary = stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status } }]);
+    assert.strictEqual(summary.msg, 'Refresh from GitHub: 1/1 done (a rescan is running or recently finished; results appear on refresh)');
+    assert.strictEqual(summary.type, 'success');
+  }
 })().catch(e => { console.error(e); process.exit(1); });
 `)
 }
@@ -942,6 +946,13 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "hiveDialogEscape"),
 		jsFunc(t, html, "stageTrackerPlanSentence"),
 		jsFunc(t, html, "stageTrackerPlanTruncate"),
+		jsConstLine(t, html, "STAGE_TRACKER_PLAN_ACTOR_PX"),
+		jsFunc(t, html, "stageTrackerPlanClankers"),
+		jsFunc(t, html, "stageTrackerPlanActorFacts"),
+		jsFunc(t, html, "stageTrackerPlanActorTitle"),
+		jsFunc(t, html, "stageTrackerPlanActorLabel"),
+		jsFunc(t, html, "stageTrackerPlanActorFace"),
+		jsFunc(t, html, "stageTrackerPlanClankersHtml"),
 		jsFunc(t, html, "stageTrackerDelegatePlanView"),
 		jsFunc(t, html, "stageTrackerDelegatePlanHtml"),
 		jsFunc(t, html, "stageTrackerDelegatePlanVisibleText"),
@@ -1461,6 +1472,11 @@ const req = stageTrackerActionRequest(stageTrackerDecisionTarget(issue316), 'dec
 assert.strictEqual(req.url, '/api/repos/hivecommons/hotshot/items/317/decision');
 assert.deepStrictEqual(req.body, { decision: 'merge-now', comment: '', type: 'pr' });
 assert.deepStrictEqual(stageTrackerActionRequest(pr317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
+// Merge now carries the head the row showed, so the server can refuse a head
+// that moved since (hivecommons/hive#25431); queue-merge does not.
+const headed317 = { ...pr317, head: 'feedfacefeedfacefeedfacefeedfacefeedface' };
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:merge-now', {}).body, { decision: 'merge-now', comment: '', type: 'pr', head: 'feedfacefeedfacefeedfacefeedfacefeedface' });
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
 assert.strictEqual(STAGE_TRACKER_ACTING_CAPTIONS['decide:merge-now'], 'Merging…');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS.merged, 'merged');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS['queued-for-merge'], 'queued for merge — hive merges it on its next pass once CI is green');

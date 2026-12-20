@@ -133,7 +133,7 @@ def render():
             else:
                 lines.append("| %s | %s | | A link or dialog, not a dashboard section. | |" % (group, entry))
         if group == AGENT_TREE_GROUP:
-            lines.append("| Agents | **All agents (n)**: one entry per agent, plus **＋ Add agent** and **＋ Group** | | Opens that agent's card. Collapsing the list keeps the entries above it visible. | [Control panel](%s#control-panel) |" % SECTIONS_PAGE)
+            lines.append("| Agents | **All agents (n)**: one entry per agent, plus **＋ Add agent** and **＋ Group** | | Opens that agent's card. A ClankeR row is one person+role with a ×N count: click it to expand each live instance, the items it is working on right now (with an idle marker when it holds none), and quiet \"unregistered\" rows for granted roles with no live relay. Collapsing the list keeps the entries above it visible. | [Control panel](%s#control-panel) |" % SECTIONS_PAGE)
     governor_tabs, agent_tabs = config_tabs()
     documented = settings_headings()
     lines += ["", "### Settings tabs", ""]

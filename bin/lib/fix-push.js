@@ -1,0 +1,218 @@
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { randomUUID } = require('crypto');
+
+const PREFIX = 'hive-fix-push-';
+const REPO = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
+const SHA = /^[a-f0-9]{40}$/i;
+// The assignment supplies the forge's bare hostname, including Enterprise hosts.
+const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
+// What git prints when GitHub itself refuses the push. Anything else (DNS,
+// TLS, a dropped connection, the timeout, an expired key, missing objects in
+// a shallow checkout) says nothing about the PR and is retryable.
+const GITHUB_REFUSAL = /\[remote rejected\]|\bpermission to \S+ denied\b|\bwrite access to repository not granted\b|\breturned error: 403\b|\bprotected branch\b/i;
+
+function recordPath(dir, taskID) {
+  const safe = taskID.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
+  return path.join(dir, `${PREFIX}${safe}.json`);
+}
+
+function readJSON(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+
+function removeFile(file) {
+  try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function privateDirectory(dir) {
+  let stat;
+  try { stat = fs.lstatSync(dir); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  if (!stat.isDirectory() || (stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) {
+    throw new Error('Lent push credential directory is not private');
+  }
+  return true;
+}
+
+function writeJSON(file, value) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+  } finally {
+    removeFile(temp);
+  }
+}
+
+function validRecord(record) {
+  return record && typeof record.host === 'string' && HOST.test(record.host) &&
+    REPO.test(record.repo) && REPO.test(record.head_repo) &&
+    !/\/\.{1,2}$/.test(record.head_repo) && Number.isSafeInteger(record.number) && record.number > 0 &&
+    SHA.test(record.head_sha) && typeof record.head_ref === 'string' && record.head_ref &&
+    typeof record.token === 'string' && /^[a-z0-9_]+$/i.test(record.token) &&
+    Number.isFinite(Date.parse(record.expires_at));
+}
+
+function writeRecord(dir, record) {
+  if (!validRecord(record)) return false;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!privateDirectory(dir)) return false;
+  const file = recordPath(dir, record.task_id);
+  const old = readJSON(file);
+  if (old && (old.task_id !== record.task_id || old.task_gen !== record.task_gen)) return false;
+  writeJSON(file, record);
+  return true;
+}
+
+function deleteRecord(dir, taskID) {
+  if (!privateDirectory(dir)) return;
+  const file = recordPath(dir, taskID);
+  removeFile(file);
+  removeFile(`${file}.result`);
+}
+
+function deleteLeftovers(dir) {
+  if (!privateDirectory(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(PREFIX)) removeFile(path.join(dir, name));
+  }
+}
+
+function safeDetail(detail, token) {
+  return Array.from(String(detail || '').split(token).join('***').replace(/[\x00-\x1f\x7f]/g, ' ')).slice(0, 300).join('');
+}
+
+function readResult(dir, taskID) {
+  if (!privateDirectory(dir)) return {};
+  const file = recordPath(dir, taskID);
+  const record = readJSON(file);
+  const result = readJSON(`${file}.result`);
+  if (validRecord(record) && record.task_id === taskID && result && ['pushed', 'refused'].includes(result.result)) {
+    return { lent_push_result: result.result, lent_push_detail: safeDetail(result.detail, record.token) };
+  }
+  return {};
+}
+
+function git(args, env, cwd) {
+  return spawnSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
+}
+
+function supportsGit() {
+  const { stdout } = spawnSync('git', ['--version'], { encoding: 'utf8', timeout: 2000 });
+  const match = /^git version (\d+)\.(\d+)/.exec(stdout || '');
+  return !!match && (+match[1] > 2 || (+match[1] === 2 && +match[2] >= 31));
+}
+
+function isolatedGitEnv() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return {
+    ...env, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GIT_NO_REPLACE_OBJECTS: '1',
+  };
+}
+
+function run(dir, taskID, pr) {
+  const fail = (code, message) => { console.error(message); return code; };
+  const file = recordPath(dir, taskID);
+  const record = privateDirectory(dir) && readJSON(file);
+  if (!validRecord(record) || record.task_id !== taskID ||
+      `${record.repo}#${record.number}`.toLowerCase() !== pr.toLowerCase()) {
+    return fail(3, 'No push key lent yet. If the task just started, wait 10 seconds and run again.');
+  }
+  if (Date.parse(record.expires_at) <= Date.now()) {
+    return fail(4, 'The lent key expired. Wait a minute for the hive to renew it and run again.');
+  }
+  const resultFile = `${file}.result`;
+  const sameTask = () => {
+    const current = readJSON(file);
+    return current && current.task_id === taskID && current.task_gen === record.task_gen;
+  };
+  const writeResult = (result, detail, head) => {
+    if (!sameTask()) return;
+    writeJSON(resultFile, { result, detail: safeDetail(detail, record.token), head });
+    if (!sameTask()) removeFile(resultFile);
+  };
+
+  const env = isolatedGitEnv();
+  const head = git(['rev-parse', '--verify', 'HEAD^{commit}'], env).stdout?.trim();
+  const objects = git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], env).stdout?.trimEnd();
+  if (!SHA.test(head) || !objects || /[\r\n]/.test(objects)) {
+    return fail(5, 'Run from the PR checkout with the PR head in your history.');
+  }
+
+  // Use only the checkout's objects, not its config or hooks. A URL rewrite,
+  // credential helper, http header or trace setting must not see the lent key.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-lent-git-'));
+  try {
+    const isolated = { ...env, HOME: scratch, XDG_CONFIG_HOME: scratch };
+    const runGit = (args, childEnv = isolated) => git(args, childEnv, scratch);
+    if (runGit(['init', '--bare', '--template=', '--object-format=sha1', '.']).status !== 0) {
+      return fail(8, 'Could not initialize the isolated push repository.');
+    }
+    fs.writeFileSync(path.join(scratch, 'objects', 'info', 'alternates'), `${objects}\n`);
+    if (runGit(['merge-base', '--is-ancestor', record.head_sha, head]).status !== 0) {
+      return fail(5, 'Your branch does not contain the PR head. Fetch it and put your commits on top.');
+    }
+    const diff = runGit(['diff', '--name-only', '--no-ext-diff', '--no-textconv', record.head_sha, head, '--', '.github/workflows']);
+    if (diff.status !== 0) return fail(8, 'Could not check the workflow files; nothing pushed.');
+    if (diff.stdout) {
+      writeResult('refused', 'workflow-files');
+      return fail(6, 'Lent push refused: workflow-files.');
+    }
+    const ref = `refs/heads/${record.head_ref}`;
+    if (runGit(['check-ref-format', ref]).status !== 0 ||
+        runGit(['update-ref', '--no-deref', 'HEAD', head]).status !== 0) {
+      return fail(8, 'Could not prepare the PR head ref; nothing pushed.');
+    }
+    if (!sameTask()) return fail(3, 'The lent key is no longer available; nothing pushed.');
+    const url = `https://${record.host}/${record.head_repo}.git`;
+    const push = runGit(['push', url, `HEAD:${ref}`], {
+      ...isolated,
+      HIVE_FIX_PUSH_TOKEN: record.token,
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'credential.helper',
+      GIT_CONFIG_VALUE_0: '!f() { if test "$1" = get; then printf "username=x-access-token\\npassword=%s\\n" "$HIVE_FIX_PUSH_TOKEN"; fi; }; f',
+      GIT_CONFIG_KEY_1: 'http.followRedirects',
+      GIT_CONFIG_VALUE_1: 'false',
+    });
+    if (push.status === 0) {
+      writeResult('pushed', '', head);
+      console.log(`Pushed ${head} to the PR branch.`);
+      return 0;
+    }
+    const stderr = push.stderr || '';
+    if (/\b(non-fast-forward|fetch first)\b/i.test(stderr)) {
+      return fail(7, 'The PR branch moved. Fetch it, merge, and run again.');
+    }
+    const detail = safeDetail(stderr.trim().split('\n').pop() || 'git push failed', record.token);
+    if (!GITHUB_REFUSAL.test(stderr)) {
+      // Not GitHub's answer: no result is written, so the hub keeps lending
+      // this head, and the agent runs the command again.
+      return fail(9, `Lent push did not go through (${detail}). This is not a GitHub refusal: wait a minute and run the same command again. If git reports a missing object, run "git fetch --unshallow" first. If it fails three times, end the run and quote this message.`);
+    }
+    writeResult('refused', detail);
+    return fail(8, `Lent push refused: ${detail}`);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+if (require.main === module) {
+  const [option, pr, ...rest] = process.argv.slice(2);
+  const { HIVE_FIX_PUSH_DIR: dir, HIVE_FIX_PUSH_TASK: taskID } = process.env;
+  if (option !== '--pr' || !pr || rest.length || !dir || !taskID) {
+    console.error('Use the lent push command from your task prompt: --pr <owner/name>#<number>.');
+    process.exitCode = 2;
+  } else {
+    try { process.exitCode = run(dir, taskID, pr); } catch (_) {
+      console.error('Could not use the lent push key.');
+      process.exitCode = 8;
+    }
+  }
+}
+
+module.exports = { writeRecord, deleteRecord, deleteLeftovers, readResult, supportsGit };

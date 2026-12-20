@@ -1551,6 +1551,8 @@ hivectl hives audit --task 1234                               # local audit stor
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
 hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
 hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
+hivectl hives optout acme                                     # keep your name off the hive's public leaderboard
+hivectl hives optout acme --opt-in                            # appear on the leaderboard again
 hivectl hives waiting [acme] [-o json]                        # questions and reviews waiting on you, per hive
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
@@ -1704,6 +1706,17 @@ token's owner and caches for 60 seconds. `-o json` prints the versioned
 hive without the endpoint reports "this hive does not offer stats" and the
 command exits non-zero. The `hives.stats` feature of `hivectl capabilities`
 advertises it (#25051, Forager H15).
+
+`hivectl hives optout <name> [--opt-in] [-o json]` sets or clears your
+leaderboard opt-out on a hive: opted out, the hive stops listing you on its
+public leaderboard and `hivectl hives stats` answers `leaderboard: null`. It
+sends only the registration token to the hive's
+`PUT /api/v1/contributor/me/leaderboard-opt-out`, so it can change only your
+own standing. After the hive confirms, the command prints your fresh stats so
+the leaderboard line shows the change. A hive without the endpoint reports
+"this hive does not offer the leaderboard opt-out" and the command exits
+non-zero. The `hives.leaderboard_opt_out` feature of `hivectl capabilities`
+advertises it (#25179, Forager H15).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep

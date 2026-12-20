@@ -390,6 +390,11 @@ func TestRemoveFailureIsCountedNotFatal(t *testing.T) {
 	if rep.Failed == 0 || rep.FreedBytes != 0 {
 		t.Fatalf("failures must be counted and free nothing: %+v", rep)
 	}
+	for rule, rr := range rep.Rules {
+		if rr.Failed > 0 && rr.LastError != "EACCES" {
+			t.Errorf("rule %s last_error = %q, want EACCES", rule, rr.LastError)
+		}
+	}
 }
 
 func TestSizeGuardRunsImmediatelyAndRespectsCooldown(t *testing.T) {

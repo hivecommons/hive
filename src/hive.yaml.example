@@ -75,7 +75,7 @@ project:
 #       clanker_requested_approved_users:             # optional; matched on the account ID
 #         - id: 1234567
 #           login: someone
-#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}, {contribute_url}; max 4000 bytes
 #       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
 #   repo_policies:
 #     - repo: owner/name
@@ -190,6 +190,7 @@ project:
 # Hive's contributor docs and issue tracker. URLs must be absolute http(s).
 # Prefer discord.gg invites over discord.com/channels URLs for new contributors.
 # contribute:
+#   external_agent_join: false # opt-in external agent enrollment on a tailnet hive
 #   # Registration tokens: mandatory lifetime; optional inactivity cutoff.
 #   # Env overrides: HIVE_CONTRIBUTE_TOKEN_MAX_AGE / HIVE_CONTRIBUTE_TOKEN_IDLE_MAX.
 #   token_max_age: 2160h # 90 days (Go durations do not accept days)

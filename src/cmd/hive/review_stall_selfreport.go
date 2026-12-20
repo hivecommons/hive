@@ -102,15 +102,18 @@ func appendReviewStallSelfReports(cfg *config.Config, actionable *github.Actiona
 // shown next to its effective value, since require_approval implies it. The
 // autoscale knob is review.reviewers.autoscale.enabled; the old spelling
 // review.reviewer_autoscale.enabled does not exist in hive.yaml (#23163).
+// review.trusted_approval_satisfies (#24888) is named too: it is a remedy for
+// the no-free-reviewer cause that costs no reviewer capacity, so an operator
+// reading the report sees it is available and off (hivecommons/hive#25614).
 func reviewStallResolvedConfig(cfg *config.Config) string {
 	verdict := "false"
 	if cfg.AutoMerge.ContributorLane.IsEnabled() && cfg.AutoMerge.ContributorLane.EffectiveRequireReviewerVerdict() {
 		verdict = "true"
 	}
-	return fmt.Sprintf("review.require_approval=%t, review.fan_out=%t (effective=%t), review.reviewer_agents=%d, review.reviewers.autoscale.enabled=%t, governor.review_gate.mode=%s, auto_merge.contributor_lane.require_reviewer_verdict=%s",
+	return fmt.Sprintf("review.require_approval=%t, review.fan_out=%t (effective=%t), review.reviewer_agents=%d, review.reviewers.autoscale.enabled=%t, review.trusted_approval_satisfies=%t, governor.review_gate.mode=%s, auto_merge.contributor_lane.require_reviewer_verdict=%s",
 		cfg.Review.RequireApproval, cfg.Review.FanOut, cfg.Review.EffectiveFanOut(),
 		len(cfg.Review.ReviewerAgents), cfg.Review.Reviewers.Autoscale.Enabled,
-		cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
+		cfg.Review.TrustedApprovalSatisfies, cfg.Governor.ReviewGate.ModeOrDefault(), verdict)
 }
 
 // reviewStallQueueDepth is the reviewer backlog the report names: open PRs in

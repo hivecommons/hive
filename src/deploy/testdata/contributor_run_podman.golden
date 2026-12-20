@@ -29,5 +29,7 @@ HIVE_CONTAINER_NAME=hive-contributor-codex-<id>
 -e
 HIVE_CONTAINER_RUNTIME=podman
 -e
+TZ=UTC
+-e
 HIVE_CONTRIBUTOR_ENV=/home/dev/.config/hive/contributor.env
 ghcr.io/hivecommons/hive-contributor:candidate

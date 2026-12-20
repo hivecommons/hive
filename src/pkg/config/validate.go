@@ -232,6 +232,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Hub.ValidateNPS(); err != nil {
 		return err
 	}
+	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
+		return err
+	}
 	if err := c.Meetings.Validate(); err != nil {
 		return err
 	}

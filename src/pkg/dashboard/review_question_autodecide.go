@@ -430,6 +430,7 @@ func (s *Server) runAutoDelegate(ctx context.Context, r autoDelegateRun, now tim
 		return delegatedDecisionJob{}, false
 	}
 	s.delegatedJobs.plans.forget(r.Repo, r.Number)
+	s.delegatedJobs.actors.forget(r.Repo, r.Number)
 	if err := s.operatorActions().Record(r.Repo, r.Number, OperatorAction{
 		Action: operatorActionLetHiveDecide, Actor: hiveID, At: now, Outcome: operatorActionOutcomePending,
 		HeadSHA: r.Head, Stage: trackerNumberNeedsDecision, Note: "auto: " + r.Why,

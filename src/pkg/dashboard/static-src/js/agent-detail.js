@@ -836,7 +836,7 @@
             if (awaiting > 0) planTitle = `${awaiting} plan(s) awaiting human review — decomposed epic children are withheld until approved`;
             if (paused) planTitle = `⏸ Architect is paused — ${pending} queued plan(s) won't be built until you resume the architect agent.`;
             else if (pending > 0) planTitle = `${pending} plan(s) queued for the architect to decompose`;
-            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect was asked ${stuck === 1 ? 'for it' : 'for them'} repeatedly and produced no task list. Open the plan view and click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
+            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect produced no task list after repeated asks, its plan file was rejected, or a materialization was abandoned mid-way. Open the plan view for the recorded reason, then click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
             // Empty-state discoverability hint when there is no planning activity.
             // Below ACMM L5 the architect that decomposes epics has no cadence, so
             // planning is unavailable — say so instead of pointing at a button we hide.

@@ -519,10 +519,6 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
 .clanker-rework-pending{font-weight:500}
-.clanker-rework-more{display:inline;font-weight:400}
-.clanker-rework-more>summary{display:inline;cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
-.clanker-rework-more>summary::-webkit-details-marker{display:none}
-.clanker-rework-more[open]>summary{display:none}
 .clanker-pane{margin-top:var(--sp-3);font-size:.72rem}
 .clanker-pane>summary{cursor:pointer;color:var(--text-faint);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:none;list-style:none}
 .clanker-pane>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
@@ -2533,7 +2529,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
      keyed on the window only. -->
 <div id="effective-models-verdicts" class="effective-verdicts"></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. A row marked <b>%% of turns on other models</b> spent at least a fifth of its recorded turns (and at least ten) on models other than the row&rsquo;s — subagents and mid-run switches, from the relay&rsquo;s own session records; the score still credits the row&rsquo;s model alone. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
@@ -3747,9 +3743,16 @@ function renderEffectiveModels(data){
         var modelLabel=x.model==='router-alias-unresolved'?'router alias (model not resolved)':(x.model||'unknown');
         var heading=x.heading||(modelLabel+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
+        // #25038: mixed-model note. A row whose runs spent a large share of
+        // their recorded turns on other models (subagents, mid-run switches)
+        // says so, so the reader knows the score is not one model alone; the
+        // score itself keeps crediting the row's model.
+        var mixedLabel=(Number(x.turn_count||0)>0&&Number(x.other_model_turns||0)>=10&&Number(x.other_model_turn_share||0)>=0.2)
+          ?(' · <span title="'+esc(Number(x.other_model_turns||0)+' of '+Number(x.turn_count||0)+' recorded turns ran on other models (subagents, mid-run switches); the score still credits this model alone')+'">'+Math.round(Number(x.other_model_turn_share||0)*100)+'%% of turns on other models</span>')
+          :'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
-        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
+        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+mixedLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
@@ -6483,29 +6486,21 @@ function clankerIdleLine(c){
   if(pend>0)return '';
   return c.idle_reason?('<div class="clanker-idle">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
-// At most this many pending PRs are linked inline; the rest sit behind a
-// "show N more" disclosure (the card is a status line, not a backlog).
-var CLANKER_REWORK_INLINE_MAX=3;
+// The card shows a count and a pointer, not the PRs themselves. The list was
+// the hub's one shared fix queue printed on every relay's card, so the same
+// PR appeared under several contributors (hivecommons/hive#25450).
+// The Rework queue card lists each PR once.
+var CLANKER_REWORK_POINTER_TITLE='The Rework queue card lists these pull requests and who is working on each.';
 function clankerPendingReworkLine(c){
   var pend=c.pending_rework|0;
   if(pend<=0)return '';
-  var items=c.pending_rework_prs||[];
-  var prs=items.map(function(p){return (p.repo||'')+'#'+(p.number||'')+(p.cause?(' ('+p.cause+')'):'')+(p.state?(' — '+p.state):'');}).join(', ');
-  var refs=items.map(function(p){return clankerWorkRef(p)+(p.state?(' <i class="clanker-rework-state">'+esc(p.state)+'</i>'):'');});
-  var links=refs.slice(0,CLANKER_REWORK_INLINE_MAX).join(', ');
-  var rest=refs.slice(CLANKER_REWORK_INLINE_MAX);
-  if(rest.length){
-    var key=(c.github_username||c.contributor_id||'').toLowerCase()+':rework';
-    var open=ccOpenPanes[key]?' open':'';
-    links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
-  }
   // #24203: a short headline, then the reason on one muted line.
   // #24840: that line only when someone can act on the reason, in the
   // hub's plain words; the dispatcher's own reason and the fix queue depth
   // sit under Relay details (clankerReworkDetailLine).
   var notice=clankerReworkNotice(c);
   var why=notice?('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not dispatched: '+esc(notice)+'</span></div>'):'';
-  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+why+'</div>';
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(CLANKER_REWORK_POINTER_TITLE)+'">&#9888; '+pend+' pull request'+(pend===1?'':'s')+' waiting for fixes &rarr; <button type="button" class="clanker-link" data-role="rework-queue" data-ux-tier="beginner">Rework queue</button>'+why+'</div>';
 }
 // clankerReworkNotice is the plain-language reason pending rework is held,
 // only when the contributor or an operator can act on it (#24840); its
@@ -6561,7 +6556,7 @@ function clankerPaneBlock(lines,key){
   return '<details class="clanker-pane" data-pane="'+esc(key)+'"'+open+'><summary>agent pane &middot; '+lines.length+' line'+(lines.length===1?'':'s')+'</summary><pre>'+esc(lines.join('\n'))+'</pre></details>';
 }
 onEl('clanker-list','toggle',function(e){
-  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-rework-more','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
+  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
   var k=d.getAttribute('data-pane');if(!k)return;
   if(d.open)ccOpenPanes[k]=true;else delete ccOpenPanes[k];
 },true);
@@ -6609,6 +6604,15 @@ onEl('clanker-list','click',function(e){
   if(!b||b.tagName!=='BUTTON'||b.getAttribute('data-role')!=='runs')return;
   ccLookupRuns(b.getAttribute('data-user'));
   var card=document.getElementById('runs-card');
+  if(card&&card.scrollIntoView)card.scrollIntoView({behavior:'smooth',block:'start'});
+});
+// The "Rework queue" pointer on a contributor card scrolls to the Rework
+// queue card (hivecommons/hive#25450). For every viewer, like
+// "run history".
+onEl('clanker-list','click',function(e){
+  var b=e.target;
+  if(!b||b.tagName!=='BUTTON'||b.getAttribute('data-role')!=='rework-queue')return;
+  var card=document.getElementById('cc-rework-card');
   if(card&&card.scrollIntoView)card.scrollIntoView({behavior:'smooth',block:'start'});
 });
 // ccUpdateArmy summarises the fleet into working/reviewing/idle counts. Army framing
@@ -6954,6 +6958,27 @@ function ccPRAuthorNote(r,idx,user){
   if(user&&a.toLowerCase()===user.toLowerCase())return ' <span class="run-pr-author">(own PR)</span>';
   return ' <span class="run-pr-author">&middot; PR by '+ccAuthorLink(a)+'</span>';
 }
+// ccModelsUsedNote (#25038) renders a run's models_used breakdown: the
+// models beyond the recorded one — mostly subagents — with their turn
+// counts, so a run's model line says what else worked on it. '' when the
+// relay reported no breakdown (an older relay, or a backend whose
+// transcripts expose no models), and when the breakdown names no model
+// besides the recorded one.
+function ccModelsUsedNote(r){
+  var rows=(r&&r.models_used)||[];
+  var main=String((r&&r.model)||'').trim();
+  var parts=[];
+  rows.forEach(function(m){
+    if(!m||!m.model)return;
+    var name=String(m.model).trim();
+    if(!name||(main&&name===main))return;
+    var t=Number(m.turns||0);
+    if(!(t>0))return;
+    var sub=Number(m.subagent_turns||0);
+    parts.push(esc(name)+' &middot; '+t+' turn'+(t===1?'':'s')+(sub===t?' (subagents)':(sub>0?' ('+sub+' subagent)':'')));
+  });
+  return parts.length?('models used: '+parts.join(', ')):'';
+}
 function ccRenderRuns(user,data,target){
   // target: the person panel (#24414) renders the same rows into its own list.
   var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
@@ -7023,6 +7048,9 @@ function ccRenderRuns(user,data,target){
       if(advisor)recorded+=(recorded?' + ':'')+advisor;
       bits.push((recorded?recorded+' | ':'')+(rc&&rc.legacy?'legacy / ':'')+'configuration unknown');
     }
+    // #25038: what else the run's session worked on, subagents included.
+    var mu=ccModelsUsedNote(r);
+    if(mu)bits.push('<span class="run-models-used">'+mu+'</span>');
     if(r.ts)bits.push(esc(rel(r.ts)));
     var reason=r.reason||r.verdict_reason||'';
     var kind=r.failure_kind&&r.failure_kind!=='unspecified'?('<b>'+esc(r.failure_kind)+'</b> &middot; '):'';
@@ -8522,16 +8550,42 @@ function ccEffortWithSource(o){
   if(src==='unknown'&&ef.toLowerCase()==='default')return 'default-legacy';
   return esc(ef)+' &middot; '+esc(src);
 }
+// ccModelStatusPhrase renders a resolved_model_status (hivecommons/hive#25034)
+// for the "router alias (upstream unknown: …)" marker, mirroring the Go
+// resolvedModelStatusPhrase. A status this page does not know (a newer
+// relay's) renders as sent, already bounded hub-side. Already escaped; ''
+// when there is nothing to say.
+function ccModelStatusPhrase(st){
+  st=String(st||'').trim();
+  if(!st)return '';
+  var known={
+    not_litellm:'the backend is not litellm',
+    no_endpoint:'HIVE_LITELLM_ENDPOINT is not set',
+    bad_endpoint:'HIVE_LITELLM_ENDPOINT is not a plain http(s) URL',
+    no_key:'no HIVE_LITELLM_API_KEY is set and the proxy answered 401',
+    timeout:'the model info lookup timed out',
+    bad_json:'the model info answer was not usable JSON',
+    error:'the model info request failed',
+    alias_missing:'the alias has no deployment in /model/info',
+    alias_ambiguous:'the alias maps to more than one upstream',
+    alias_invalid_upstream:"the alias's upstream is missing or invalid"
+  };
+  if(known[st])return esc(known[st]);
+  var m=/^http_(\d+)$/.exec(st);
+  if(m)return esc('proxy answered '+m[1]+' to /model/info');
+  return esc('lookup status '+st);
+}
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
 // router_alias with no resolved_model reads "alias &middot; router alias
-// (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
-// a source the hub stored as unknown (the relay sent none it recognized,
-// #23794) reads "model &middot; model source unknown" so it is never shown as
-// a concrete model, and observed / configured / absent render the model
-// unchanged. Kept apart from the effort suffix, which is never merged with
-// this marker. Accepts the fleet, activity and runs records alike. Already
-// escaped.
+// (upstream unknown)", or "… (upstream unknown: why)" when the relay reported
+// why its LiteLLM lookup did not resolve (#25034), one with a resolved_model
+// reads "alias &rarr; resolved", a source the hub stored as unknown (the relay
+// sent none it recognized, #23794) reads "model &middot; model source unknown" so
+// it is never shown as a concrete model, and observed / configured / absent
+// render the model unchanged. Kept apart from the effort suffix, which is
+// never merged with this marker. Accepts the fleet, activity and runs records
+// alike. Already escaped.
 function ccModelWithSource(o,model){
   var m=String(model!==undefined?model:(o&&o.model)||'').trim();
   if(!m)return '';
@@ -8549,7 +8603,8 @@ function ccModelWithSource(o,model){
     return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
-  return esc(m)+' &middot; router alias (upstream unknown)';
+  var why=ccModelStatusPhrase(o.resolved_model_status);
+  return esc(m)+' &middot; router alias (upstream unknown'+(why?': '+why:'')+')';
 }
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model

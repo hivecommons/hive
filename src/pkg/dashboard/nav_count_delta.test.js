@@ -87,7 +87,7 @@ function load() {
     ['tracker-waiting', ['stageTrackerYourTurn', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
     ['tracker-filter-render', ['renderStageTracker']],
-    ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerLabelsHtml']],
+    ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerStarredChipHtml', 'stageTrackerLabelsHtml']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],
     ['tracker-merged', ['stageTrackerMergingHoldRelease']],
   ]) {

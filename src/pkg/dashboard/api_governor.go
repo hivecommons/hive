@@ -287,6 +287,12 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"periodDays":  cfg.Governor.Budget.PeriodDays,
 			"criticalPct": cfg.Governor.Budget.CriticalPct,
 			"coins":       cfg.Governor.Budget.Coins,
+			// Advice-only budget pace settings (#25550). The effective
+			// mode and ratios are sent so the fields show what is in force.
+			"paceOffload":      cfg.Governor.Budget.EffectivePaceOffloadMode(),
+			"paceUpperRatio":   cfg.Governor.Budget.PaceOffloadPolicy.Effective().UpperRatio,
+			"paceLowerRatio":   cfg.Governor.Budget.PaceOffloadPolicy.Effective().LowerRatio,
+			"paceNeverOffload": append([]string{}, cfg.Governor.Budget.PaceOffloadPolicy.NeverOffload...),
 		},
 		"notifications": notifications,
 		"health": map[string]interface{}{
@@ -416,11 +422,15 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// empty. clanker_agent_roles_available is every configured agent
 			// role an operator may choose (supervisor excluded), so the
 			// contributor relay section can offer the full set as ticks.
-			"clanker_agent_roles":           normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
-			"clanker_agent_grants":          normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			"clanker_agent_roles":  normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
+			"clanker_agent_grants": normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			// Live runners per login and role, read-only: the settings view
+			// shows what a grant's max_runners is currently admitting, next to
+			// the cap itself.
+			"clanker_agent_runners":         s.clankerRunnerCounts(time.Now()),
 			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
 			// Which roles have a work lane a Clanker can actually be handed
-			// (review queue, issue lane) and which have none, with the reason
+			// (review queue, issue lane, CI queue) and which have none, with the reason
 			// (clanker_role_lanes.go, hivecommons/hive#25060). The dashboard
 			// uses it so an operator does not grant a role that would sit idle.
 			"clanker_agent_role_lanes": clankerAgentRoleLaneChoices(cfg),
@@ -1423,6 +1433,12 @@ func (s *Server) handleGovernorBudget(w http.ResponseWriter, r *http.Request) {
 		CoinBudget  *float64 `json:"coinBudget"`
 		PeriodDays  *int     `json:"periodDays"`
 		CriticalPct *int     `json:"criticalPct"`
+		// Advice-only budget pace settings (#25550). `on` is refused: it
+		// does nothing more than `recommend` today.
+		PaceOffload      *string   `json:"paceOffload"`
+		PaceUpperRatio   *float64  `json:"paceUpperRatio"`
+		PaceLowerRatio   *float64  `json:"paceLowerRatio"`
+		PaceNeverOffload *[]string `json:"paceNeverOffload"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -1471,6 +1487,28 @@ func (s *Server) handleGovernorBudget(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if body.PaceOffload != nil && *body.PaceOffload != config.PaceOffloadOff && *body.PaceOffload != config.PaceOffloadRecommend {
+		jsonError(w, "paceOffload must be off or recommend", http.StatusBadRequest)
+		return
+	}
+	pacePolicy := current.PaceOffloadPolicy
+	if body.PaceUpperRatio != nil {
+		pacePolicy.UpperRatio = *body.PaceUpperRatio
+	}
+	if body.PaceLowerRatio != nil {
+		pacePolicy.LowerRatio = *body.PaceLowerRatio
+	}
+	if body.PaceNeverOffload != nil {
+		pacePolicy.NeverOffload = append([]string(nil), *body.PaceNeverOffload...)
+	}
+	if err := pacePolicy.Validate(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if body.PaceOffload != nil {
+		s.deps.Config.Governor.Budget.PaceOffload = *body.PaceOffload
+	}
+	s.deps.Config.Governor.Budget.PaceOffloadPolicy = pacePolicy
 
 	if body.TotalTokens != nil {
 		s.deps.Config.Governor.Budget.TotalTokens = totalTokens
@@ -1925,7 +1963,11 @@ func normalizeClankerAgentGrants(grants []config.ClankerAgentGrant) []config.Cla
 			continue
 		}
 		seen[key] = true
-		out = append(out, config.ClankerAgentGrant{Login: login, Role: role})
+		// max_runners survives normalization: it is the operator's cap, not
+		// cosmetic spelling. A negative value never reaches here, because
+		// ValidateClankerAgentSettings refuses it on both the write path and
+		// config load.
+		out = append(out, config.ClankerAgentGrant{Login: login, Role: role, MaxRunners: grant.MaxRunners})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Role != out[j].Role {

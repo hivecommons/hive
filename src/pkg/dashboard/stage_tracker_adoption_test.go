@@ -347,7 +347,7 @@ func TestStageTrackerAdoptionForkRehomeRefused(t *testing.T) {
 	if a == nil || !a.Due || a.AutoDue || a.AutoAdoptAt != nil || a.BlockedBy != stagelabels.AdoptBlockedForkRehomeRefused || a.Action != "" {
 		t.Fatalf("adoption = %+v", a)
 	}
-	if strings.Contains(a.Text, "adopts it on the next sweep") || a.Text != "waiting on @hanthor (online): the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author" {
+	if strings.Contains(a.Text, "adopts it on the next sweep") || a.Text != "waiting on @hanthor (online): the hive cannot push to this fork's branch, so it will not adopt it; an idle head the hive can move is taken over onto its own branch, otherwise it stays with its author" {
 		t.Fatalf("text = %q", a.Text)
 	}
 	if strings.Contains(it.Caption, "adopts it on the next sweep") {
@@ -721,5 +721,51 @@ func TestStageTrackerAutoAdoptionExampleCaptions(t *testing.T) {
 		if !strings.HasSuffix(it.Caption, "— hive adopts it on the next sweep") || it.Adoption == nil || !it.Adoption.AutoDue || it.Takeover == nil || !it.Takeover.GraceElapsed {
 			t.Fatalf("#%d at +16m: caption=%q adoption=%+v takeover=%+v", r.number, it.Caption, it.Adoption, it.Takeover)
 		}
+	}
+}
+
+// hivecommons/hive#25445: buzzsaw#136 asked "@x has been offline for 6h"
+// while @x's relay was online and taking fix tasks for that PR. The
+// author-is-person adoption payload never read presence.
+func TestStageTrackerAdoptionAuthorPersonReadsPresence(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 26, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, onlinePresence)
+	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-6*time.Hour))
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	a := it.Adoption
+	if a == nil || a.BlockedBy != stagelabels.AdoptBlockedAuthorPerson {
+		t.Fatalf("adoption = %+v, want blocked_by author-is-person", a)
+	}
+	if !a.AuthorOnline || !a.AuthorRegistered {
+		t.Fatalf("author_online=%v author_registered=%v, want true/true", a.AuthorOnline, a.AuthorRegistered)
+	}
+	if a.Nudges != 2 {
+		t.Fatalf("nudges = %d, want 2", a.Nudges)
+	}
+	if a.Text != "author-owned — @"+it.Author+" remains the owner; human availability is unknown" {
+		t.Fatalf("text = %q", a.Text)
+	}
+	d := it.DecisionNeeded
+	if d == nil {
+		t.Fatalf("no decision_needed: %+v", it)
+	}
+	if strings.Contains(d.Question, "offline") {
+		t.Fatalf("question says offline for an online author: %q", d.Question)
+	}
+	if !strings.Contains(d.Question, "@"+it.Author+" is online but has not answered 2 nudges") {
+		t.Fatalf("question = %q", d.Question)
+	}
+}
+
+// The offline case keeps its wording: hours counted from the later of the
+// block and the last heartbeat.
+func TestStageTrackerAdoptionAuthorPersonOfflineKeepsHours(t *testing.T) {
+	now := time.Date(2026, 12, 19, 14, 26, 0, 0, time.UTC)
+	s, store, status := adoptionFixture(t, now, config.AdoptionMaintainerPolicyAdopt, offlinePresence(now.Add(-3*time.Hour)))
+	store.NoteAdoptionBlocked(stagelabels.Key("hivecommons/hive", 14524), "feed", stagelabels.AdoptBlockedAuthorPerson, now.Add(-6*time.Hour))
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 14524)
+	d := it.DecisionNeeded
+	if d == nil || !strings.Contains(d.Question, "@"+it.Author+" has been offline for 3h") {
+		t.Fatalf("decision = %+v, want \"@<author> has been offline for 3h\"", d)
 	}
 }
