@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.345.0)
+
+### Added
+
+- An owner can pause and resume their hive's automatic upgrades from the admin MCP, with `upgrade.pause` and `upgrade.resume` ([#25557](https://github.com/hivecommons/hive/issues/25557)).
+
+### Fixed
+
+- The relay now reports why a LiteLLM alias did not resolve to an upstream model (`resolved_model_status`, e.g. `no_key`, `http_403`, `alias_ambiguous`), beside `model_source` on auth and task frames, on the contributor profile and run records, and in the "router alias (upstream unknown: …)" dashboard label, so a contributor can diagnose an uncredited LiteLLM setup without access to the proxy ([#25034](https://github.com/hivecommons/hive/issues/25034)).
+- Fixed Forgejo and GitLab sweep merges never reaching the merged ledger: the sweeps now report each merge as the same `pr_merged` audit event the GitHub merge paths write, so the activity monitor's merge feed and the PR-throughput counters count them ([#25602](https://github.com/hivecommons/hive/issues/25602)).
+- The reviewer farm now announces each worker to the hive's "All agents" view for the worker's whole life instead of only while it holds a claimed PR, so an idle farm still lists its reviewer runners (shown with no active items), and a refused presence heartbeat is logged in the worker's log instead of silently swallowed — curl exits 0 on an HTTP 401/403, so a farm whose registration was refused could run for days showing "no runner registered" with nothing in its log.
+- A granted agent role with at least one live runner no longer also renders a "no runner registered" placeholder row next to it (the scanner placeholder used to sit below the real "scanner @login x8" row), and the expanded runner instances now sit visibly indented under their role row with the instance id and its active item on one line (e.g. "c-2b86ea8084e7-1 · org/repo#42 working", "c-…-2 · idle").
+
+## 2026-12-20 (v6.344.0)
+
+### Added
+
+- The contributor MCP queue now works on hive-lite spoke repositories (reef, school) through hive-lite's own lease. On a repository named by `Options.HiveLite`, a claim takes the relay lease first and leaves `hive-lite/actionable` in place, so hive-lite's workers and an external agent never hold the same item and hive-lite no longer closes and restarts the item. A spoke claim's expiry is capped at the lease length, heartbeats renew the lease, `submit_work` reports the PR so hive-lite adopts it, release, block and the reaper (lapse or usage takeover) hand the lease back, `list_tasks` shows only what the spoke would lease, and a claim whose lease is lost returns to `stage/010-actionable` ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
 ## 2026-12-20 (v6.343.1)
 
 ### Fixed

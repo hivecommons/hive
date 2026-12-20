@@ -411,3 +411,51 @@ func TestUnregisteredClankerRolesListsRolesWithNoRunner(t *testing.T) {
 		}
 	}
 }
+
+// The bug behind the operator's screenshot: a role with live runners still
+// showed its "no runner registered" placeholder next to the real
+// "scanner @login x8" row, because only ADMITTED runners covered the role.
+// Any live runner covers it — the granted-agent caveat already rides the
+// runner's own row, so the placeholder must not repeat the role.
+func TestUnregisteredClankerRoleCoveredByUnadmittedRelay(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer", "scanner"},
+		[]config.ClankerAgentGrant{
+			{Login: "alice", Role: "reviewer"},
+			{Login: "alice", Role: "scanner"},
+		})
+	now := time.Now()
+	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 2 {
+		t.Fatalf("precondition: both granted roles start unregistered: %+v", unreg)
+	}
+
+	// An ordinary relay role claim (not the granted-agent path): ClankerAgents
+	// lists it with Admitted false, exactly like the live scanner rows on the
+	// hub that reported the duplicate placeholder.
+	relay := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:     "scanner",
+		lastPong: now,
+	}
+	s.contributeHub.mu.Lock()
+	s.contributeHub.connections["c-alice"] = relay
+	s.contributeHub.mu.Unlock()
+
+	sawUnadmitted := false
+	for _, row := range s.contributeHub.ClankerAgents(now) {
+		if row.Role == "scanner" && row.Login == "alice" {
+			if row.Admitted {
+				t.Fatalf("precondition: the relay row must be unadmitted: %+v", row)
+			}
+			sawUnadmitted = true
+		}
+	}
+	if !sawUnadmitted {
+		t.Fatal("precondition: the unadmitted relay row is missing from ClankerAgents")
+	}
+
+	unreg := s.unregisteredClankerRoles(now)
+	if len(unreg) != 1 || unreg[0].Role != "reviewer" {
+		t.Fatalf("unregistered roles = %+v, want only reviewer: a live unadmitted relay must cover scanner", unreg)
+	}
+}

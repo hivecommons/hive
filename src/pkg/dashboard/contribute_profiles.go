@@ -489,9 +489,12 @@ type ContributorProfile struct {
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of the last-reported model and a
 	// router alias's upstream model (hivecommons/hive#23359). Display only.
+	// ResolvedModelStatus is why the relay's LiteLLM lookup did not resolve
+	// the alias (hivecommons/hive#25034); display only.
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
 	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the last-reported second model that

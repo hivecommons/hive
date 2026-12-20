@@ -186,14 +186,18 @@
     .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
     .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
-    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); }
+    /* Instance rows sit clearly under the role row that expands: a wider
+       inset than the role row's own text, with a guide line per instance. */
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-2) var(--sp-6); }
     .oc-clanker-instances.collapsed { display: none; }
-    .oc-clanker-instance { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
-    .oc-clanker-instance-head { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); }
+    /* One instance, ONE line: the id and its active item (or "idle") share
+       the row, baseline-aligned, instead of stacking as separate rows. */
+    .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
     .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .oc-clanker-instance-sep { flex: 0 0 auto; color: var(--muted); }
     /* Honest transport marker: only a non-relay instance carries one. */
-    .oc-clanker-transport { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
-    .oc-clanker-active-item { display: block; padding: var(--sp-0) 0; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+    .oc-clanker-transport { flex-shrink: 0; padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-active-item { display: inline; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
     a.oc-clanker-active-item:hover .oc-clanker-item-ref { text-decoration: underline; }
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
