@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.346.2)
+
+### Fixed
+
+- The review-stall self-report's "no reviewer became free" finding now names `review.trusted_approval_satisfies` as a third remedy beside adding a reviewer replica and enabling autoscale — a trusted maintainer's approval on a held head stands in for the missing verdict, so an operator whose green PR already carries one learns a config key clears the stall without more reviewer capacity — and the report's resolved-config line shows the knob's current value ([#25614](https://github.com/hivecommons/hive/issues/25614)).
+
+## 2026-12-20 (v6.346.1)
+
+### Fixed
+
+- A hive-authored PR whose change request is on an older commit now waits at needs-decision and asks that reviewer to re-review, instead of showing "the hive is fixing it" with nothing left to fix. If the reviews cannot be read to tell, the PR reports `changes-requested-gate-unreadable` rather than "the hive is fixing it" (#25579).
+- The "All agents" inspector now groups external presence-heartbeat workers under one top-level row per role and contributor (e.g. one "reviewer @login ×5" row) exactly like relay instances, instead of one row per worker, and a mixed relay+heartbeat group keeps the ClankeR badge while saying how many of its instances are display-only heartbeats ([#25611](https://github.com/hivecommons/hive/issues/25611)).
+
+## 2026-12-20 (v6.346.0)
+
+### Added
+
+- The spoke heartbeat's `hub_tunnel` report now says whether the owner also set `hub.tunnel_dashboard`, so the hub can tell which tunnelled hives carry their dashboard before it offers a link; older hives that omit it count as off ([#25544](https://github.com/hivecommons/hive/issues/25544)).
+
+## 2026-12-20 (v6.345.0)
+
+### Added
+
+- An owner can pause and resume their hive's automatic upgrades from the admin MCP, with `upgrade.pause` and `upgrade.resume` ([#25557](https://github.com/hivecommons/hive/issues/25557)).
+
+### Fixed
+
+- The relay now reports why a LiteLLM alias did not resolve to an upstream model (`resolved_model_status`, e.g. `no_key`, `http_403`, `alias_ambiguous`), beside `model_source` on auth and task frames, on the contributor profile and run records, and in the "router alias (upstream unknown: …)" dashboard label, so a contributor can diagnose an uncredited LiteLLM setup without access to the proxy ([#25034](https://github.com/hivecommons/hive/issues/25034)).
+- Fixed Forgejo and GitLab sweep merges never reaching the merged ledger: the sweeps now report each merge as the same `pr_merged` audit event the GitHub merge paths write, so the activity monitor's merge feed and the PR-throughput counters count them ([#25602](https://github.com/hivecommons/hive/issues/25602)).
+- The reviewer farm now announces each worker to the hive's "All agents" view for the worker's whole life instead of only while it holds a claimed PR, so an idle farm still lists its reviewer runners (shown with no active items), and a refused presence heartbeat is logged in the worker's log instead of silently swallowed — curl exits 0 on an HTTP 401/403, so a farm whose registration was refused could run for days showing "no runner registered" with nothing in its log.
+- A granted agent role with at least one live runner no longer also renders a "no runner registered" placeholder row next to it (the scanner placeholder used to sit below the real "scanner @login x8" row), and the expanded runner instances now sit visibly indented under their role row with the instance id and its active item on one line (e.g. "c-2b86ea8084e7-1 · org/repo#42 working", "c-…-2 · idle").
+
 ## 2026-12-20 (v6.344.0)
 
 ### Added

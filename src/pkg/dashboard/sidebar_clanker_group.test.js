@@ -1,9 +1,10 @@
 // The left menu's Clanker rows are one line per PERSON + ROLE: a contributor
-// running several relay instances of the same role must not repeat the same
-// row N times. The row keeps the single-instance markup and classes, adds a
-// "×N" suffix only for a group, names every relay id in its hover oldest
-// first, and never becomes an activation target. "All agents (n)" keeps its
-// existing instance-count semantics.
+// running several instances of the same role — relay sockets, presence
+// heartbeats, or a mix — must not repeat the same row N times. The row keeps
+// the single-instance markup and classes, adds a "×N" suffix only for a
+// group, names every instance id in its hover oldest first, and never becomes
+// an activation target. "All agents (n)" keeps its existing instance-count
+// semantics.
 //
 // Executes the shipped ocUpdateSidebarAgents from the generated dashboard
 // bundle against a tiny fake DOM; no browser or Go process is started.
@@ -63,7 +64,7 @@ function render(clankerAgents, options) {
   const ctx = {
     window: win,
     document: { getElementById: id => el(id) },
-    localStorage: { getItem() { return null; }, setItem() {} },
+    localStorage: { getItem(k) { return k === 'hive-sidebar-collapsed' && options.collapsed ? JSON.stringify(options.collapsed) : null; }, setItem() {} },
     esc,
     escapeHtml: esc,
     safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (e) { return d; } },
@@ -124,8 +125,15 @@ function titleOf(row) {
 }
 
 // A relay instance as /api/status reports it. `since` is RFC3339.
-function clanker(login, role, id, since) {
-  return { login, role, contributorId: id, since, admitted: true };
+function clanker(login, role, id, since, extra) {
+  return Object.assign({ login, role, contributorId: id, since, admitted: true }, extra || {});
+}
+
+// An external presence row exactly as the wire carries it: FrontendClankerAgent
+// has no omitempty on Admitted and the presence builder never sets it, so every
+// heartbeat arrives with admitted:false.
+function presence(login, role, instance, since, items) {
+  return { login, role, transport: 'external', instance, since, admitted: false, items: items || [] };
 }
 
 // A doctor as the status payload's `doctors` list reports it (FrontendDoctor:
@@ -300,19 +308,83 @@ test('the shipped source and the generated bundle carry the same helpers', () =>
   }
 });
 
-test('an external worker is one row per instance and names its active items', () => {
+// The operator's grouping rule: ONE top-level row per person+role across
+// BOTH transports. A five-worker reviewer farm used to render five separate
+// "reviewer @login" rows, each expanding to a single instance, while relay
+// instances of the same role grouped into one "×N" row. Presence-heartbeat
+// instances are now child rows of the same single parent, counted like relay
+// instances.
+test('multiple external reviewer instances collapse into one parent row', () => {
   const roster = [
-    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-1', items: [{ repo: 'acme/widgets', number: 42, kind: 'review' }] },
-    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-2', items: [{ repo: 'acme/widgets', number: 43, kind: 'review' }] },
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-1', since: '2026-12-19T00:00:00Z', items: [{ repo: 'acme/widgets', number: 42, kind: 'review' }] },
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-2', since: '2026-12-19T00:01:00Z', items: [{ repo: 'acme/widgets', number: 43, kind: 'review' }] },
   ];
   const { body, count } = render(roster);
-  assert.equal((body.match(/data-clanker-transport="external"/g) || []).length, 2, 'two instances are two rows: ' + body);
-  assert.match(body, /data-clanker-instance="worker-1"/);
-  assert.match(body, /data-clanker-instance="worker-2"/);
-  assert.match(body, /aria-label="External worker \(presence heartbeat\)"/);
+  const lines = rows(body);
+  assert.equal(lines.length, 1, 'one parent row per role+login across presence workers: ' + body);
+  assert.match(lines[0], /data-clanker-agent="reviewer:clubanderson"/);
+  assert.match(lines[0], /data-clanker-transport="external"/);
+  assert.match(lines[0], /×2/, 'the parent carries the live instance count');
+  assert.match(lines[0], /aria-label="External worker \(presence heartbeat\)"/);
+  assert.match(body, /aria-controls="oc-clanker-instances-reviewer-clubanderson"/, 'one panel holds the whole group');
+  // The workers are the group's child rows, each keeping its own items.
+  const instances = body.match(/<div class="oc-clanker-instance">[\s\S]*?<\/div>/g) || [];
+  assert.equal(instances.length, 2, 'one child row per instance: ' + body);
+  assert.match(instances[0], />worker-1</);
+  assert.match(instances[1], />worker-2</);
   assert.match(body, /acme\/widgets#42 \(review\)/);
   assert.match(body, /acme\/widgets#43 \(review\)/);
+  // The hover names every worker, oldest first, like a relay group.
+  const title = titleOf(lines[0]);
+  assert.match(title, /2 instances, oldest first: worker-1, worker-2/, 'hover: ' + title);
   assert.equal(count, '(2)', 'the count still counts represented instances');
+});
+
+// A person+role may mix transports: a relay socket and a presence heartbeat
+// of the same pair are ONE parent row. The parent keeps the ClankeR badge
+// (the heartbeat did not replace the relay); the external child carries its
+// own transport marker so the mix stays honest.
+test('relay and external instances of one person+role share a single parent row', () => {
+  const roster = [
+    // A relay row as the payload reports it: contributorId for the hover,
+    // instanceId (contributor id + ordinal) for the child row.
+    clanker('clubanderson', 'scanner', 'c-01', '2026-12-10T00:00:00Z', { instanceId: 'c-01-1' }),
+    presence('clubanderson', 'scanner', 'worker-9', '2026-12-19T00:00:00Z'),
+  ];
+  const { body, count } = render(roster);
+  const lines = rows(body);
+  assert.equal(lines.length, 1, 'one parent row whatever the transport mix: ' + body);
+  assert.match(lines[0], /data-clanker-transport="relay"/);
+  assert.match(lines[0], /aria-label="Runs in a ClankeR">ClankeR</);
+  assert.match(lines[0], /×2/);
+  const instances = body.match(/<div class="oc-clanker-instance">[\s\S]*?<\/div>/g) || [];
+  assert.equal(instances.length, 2, 'both instances are child rows: ' + body);
+  assert.match(instances[0], />c-01-1</);
+  assert.match(instances[1], />worker-9</);
+  assert.match(instances[1], /<span class="oc-clanker-transport" title="Announced over the display-only presence channel/, 'the external child carries its own transport marker');
+  const title = titleOf(lines[0]);
+  assert.match(title, /1 of 2 instances are presence heartbeats, display only/, 'hover: ' + title);
+  assert.match(title, /2 instances, oldest first: c-01, worker-9/);
+  // The heartbeat's wire admitted:false is not a relay role claim: the
+  // admitted relay group must not gain the ordinary-claim caveat.
+  assert.doesNotMatch(title, /ordinary relay role claim|ordinary role claims/, 'a heartbeat must not un-admit the group: ' + title);
+  assert.equal(count, '(2)');
+});
+
+// Before grouping, an external row persisted its expanded state per instance
+// (clanker:role:login:instance). An upgrade must not silently collapse a row
+// the operator had opened; a choice saved under the group key wins.
+test('a legacy per-instance expanded key keeps the grouped row expanded', () => {
+  const roster = [
+    presence('clubanderson', 'reviewer', 'worker-1', '2026-12-19T00:00:00Z'),
+    presence('clubanderson', 'reviewer', 'worker-2', '2026-12-19T00:01:00Z'),
+  ];
+  const legacy = render(roster, { collapsed: { 'clanker:reviewer:clubanderson:worker-2': false } });
+  assert.doesNotMatch(rows(legacy.body)[0], /oc-clanker-group-header collapsed/, 'legacy expanded key opens the group: ' + legacy.body);
+  const explicit = render(roster, { collapsed: { 'clanker:reviewer:clubanderson:worker-2': false, 'clanker:reviewer:clubanderson': true } });
+  assert.match(rows(explicit.body)[0], /oc-clanker-group-header collapsed/, 'the group key wins over a legacy key: ' + explicit.body);
+  const none = render(roster);
+  assert.match(rows(none.body)[0], /oc-clanker-group-header collapsed/, 'absent any key the group starts collapsed');
 });
 
 test('a granted role with no registered runner renders as a warning row, not an agent', () => {

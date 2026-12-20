@@ -625,6 +625,12 @@ type UpgradeDrainReport struct {
 // tunnel is connected at beat time.
 type HubTunnelReport struct {
 	Up bool `json:"up"`
+	// Dashboard says whether the owner also set hub.tunnel_dashboard, so the
+	// tunnel carries the dashboard and not only contributor relays
+	// (hivecommons/hive#25544). The hub offers a dashboard link only when it
+	// is true; a spoke too old to report it omits the field, which decodes
+	// as false, so an older hive counts as "dashboard not tunnelled".
+	Dashboard bool `json:"dashboard,omitempty"`
 }
 
 // HeartbeatClusterHealthReport contains cluster node and GPU metrics
