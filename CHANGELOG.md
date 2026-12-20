@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.346.1)
+
+### Fixed
+
+- A hive-authored PR whose change request is on an older commit now waits at needs-decision and asks that reviewer to re-review, instead of showing "the hive is fixing it" with nothing left to fix. If the reviews cannot be read to tell, the PR reports `changes-requested-gate-unreadable` rather than "the hive is fixing it" (#25579).
+- The "All agents" inspector now groups external presence-heartbeat workers under one top-level row per role and contributor (e.g. one "reviewer @login ×5" row) exactly like relay instances, instead of one row per worker, and a mixed relay+heartbeat group keeps the ClankeR badge while saying how many of its instances are display-only heartbeats ([#25611](https://github.com/hivecommons/hive/issues/25611)).
+
 ## 2026-12-20 (v6.346.0)
 
 ### Added
