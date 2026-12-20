@@ -44980,6 +44980,109 @@
         }
       }
     },
+    "/api/upgrade-pause": {
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Pause this hive's automatic upgrades",
+        "description": "Owner-only. Relays the request to the hub with this hive's dashboard-token proof.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "minutes"
+                ],
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10080
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The hub's answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid length, or the hub URL, hive ID or dashboard token is not configured"
+          },
+          "401": {
+            "description": "The hub rejected this hive's token"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Automatic upgrades are off for this hive"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Resume this hive's automatic upgrades",
+        "description": "Owner-only. Ends the pause on the hub.",
+        "responses": {
+          "200": {
+            "description": "The hub's answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid length, or the hub URL, hive ID or dashboard token is not configured"
+          },
+          "401": {
+            "description": "The hub rejected this hive's token"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      }
+    },
     "/api/upgrade/announce": {
       "post": {
         "tags": [
