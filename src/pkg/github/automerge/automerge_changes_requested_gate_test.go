@@ -169,6 +169,23 @@ func TestChangesRequestedSkipReasonUnreadable(t *testing.T) {
 	}
 }
 
+// TestChangeRequestGateReasonUnreadable: when the standing check cannot read
+// the reviews, the refusal reports the gate as unreadable instead of the
+// author's turn (human-changes-requested), and other reasons pass through.
+func TestChangeRequestGateReasonUnreadable(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	c := newAutoMergeSweepClient(api.URL)
+	if got := c.changeRequestGateReason(context.Background(), "acme", "widget", 7, "sha7", autoMergeReasonHumanChangesRequested); got != autoMergeReasonChangesRequestedUnreadable {
+		t.Fatalf("reason = %q, want %q", got, autoMergeReasonChangesRequestedUnreadable)
+	}
+	if got := c.changeRequestGateReason(context.Background(), "acme", "widget", 7, "sha7", "sentinel"); got != "sentinel" {
+		t.Fatalf("reason = %q, want sentinel unchanged", got)
+	}
+}
+
 // laterReview is a review submitted after humanReview's fixed time.
 func laterReview(id int64, login, state string) map[string]any {
 	rv := humanReview(id, login, state, "sha7", "")
