@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -44,11 +43,6 @@ type PRClaimDelivery struct {
 	Claims []IssueClaim
 	// At is the delivery time.
 	At time.Time
-	// relayOwn marks a PR a contributor relay opened with the hive's app
-	// token: GitHub names the bot as its author, so the author login cannot
-	// show that the PR belongs to the relay holding the issue
-	// (hivecommons/hive#25665).
-	relayOwn bool
 }
 
 // ClaimedIssues lists the issue numbers the delivery claims in the PR's own
@@ -67,19 +61,13 @@ func (d PRClaimDelivery) ClaimedIssues() []int {
 	return out
 }
 
-// relayFooterPattern is the identity footer bin/gh-wrapper.sh puts on a PR
-// opened by a contributor relay, whose agent name is `contributor`.
-var relayFooterPattern = regexp.MustCompile("(?m)^(?:🐝 )?\\*\\*Hive Agent\\*\\*: `contributor` \\|")
-
 // CoveringClaims lists the strong (closing-keyword or branch-name) claims an
 // OPEN delivery makes on issues in the PR's own repository: the issues a
 // contributor already dispatched on should stop working, because this PR
 // now covers them. Non-closing references ("Refs #N") are not covers, and
-// a closed or merged PR covers nothing here. A relay's own app-token PR covers
-// nothing either: it belongs to the task it would preempt. One claim per
-// issue, ascending.
+// a closed or merged PR covers nothing here. One claim per issue, ascending.
 func (d PRClaimDelivery) CoveringClaims() []IssueClaim {
-	if d.relayOwn || d.State != PRStateOpen || !webhookPRCoverActions[d.Action] {
+	if d.State != PRStateOpen || !webhookPRCoverActions[d.Action] {
 		return nil
 	}
 	seen := map[int]bool{}
@@ -184,8 +172,6 @@ func (c *Client) webhookPRClaimDelivery(event, configured string, p webhookEvent
 	if identity.AppLogin == "" {
 		identity.AppLogin = c.appBotLogin
 	}
-	d.relayOwn = identity.AppLogin != "" && strings.EqualFold(pr.GetUser().GetLogin(), identity.AppLogin) &&
-		relayFooterPattern.MatchString(wp.Body)
 	d.Claims = claimsFromPR(pr, configured, identity, now)
 	for i := range d.Claims {
 		d.Claims[i].PRState = d.State
