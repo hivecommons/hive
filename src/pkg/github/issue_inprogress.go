@@ -335,6 +335,13 @@ func SweepInProgressIssues(ctx context.Context, client *Client, result *Actionab
 			kept = append(kept, issue)
 			continue
 		}
+		// The contributor-claim guard ruled this claim advisory (#13579): the
+		// issue stays actionable. The stage sync puts the label right
+		// (hivecommons/hive#25661).
+		if issue.ClaimAdvisory != "" {
+			kept = append(kept, issue)
+			continue
+		}
 		owner, repoName := client.splitRepo(issue.Repo)
 		claim, live, err := client.issueClaimFor(ctx, owner, repoName, &issue, set.TTL, now)
 		switch {
