@@ -2046,7 +2046,7 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		if forwarder != nil {
 			helperArgs = append(helperArgs, strconv.Itoa(forwarder.port))
 		}
-		endpoint, err := p.runImageHelperNet(ctx, "node", nil, nil, "/usr/local/bin/lib/local-model-endpoint.js", helperArgs...)
+		endpoint, err := p.runImageHelperNet(ctx, "node", nil, nil, append([]string{"/usr/local/bin/lib/local-model-endpoint.js"}, helperArgs...)...)
 		if err != nil {
 			return nil, fmt.Errorf("the relay's local model server URL %s is not usable: %s", url, strings.TrimSpace(endpoint))
 		}
