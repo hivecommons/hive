@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.5)
+
+### Fixed
+
+- A queue-merge decision now records Prow's `approved` label beside `lgtm` (and refuses a head whose CI is already red or whose DCO sign-off failed, naming the check) instead of leaving the PR at the merge gate with Tide pending and the row claiming it was queued; the merge-gate row names the missing label or pending Tide status so a fall-back is no longer silent (hivecommons/hive#25635).
+- A GitHub 502, 503 or 504 while the sentinel sweep lists a repository's open PRs no longer files an `unclassified_error_repeated` fleet report; the warning stays in local logs and the sweep reads the repository again next pass.
+
 ## 2026-12-20 (v6.348.4)
 
 ### Fixed
