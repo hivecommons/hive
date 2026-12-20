@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -50,27 +51,35 @@ func TestRepoHoldDoesNotDeadlockWithUnregisteredRole(t *testing.T) {
 // busy hive: polls and mutations overlap all the time.
 func TestStatusPollDoesNotDeadlockWithConcurrentMutations(t *testing.T) {
 	s := statusLockReentryServer(t)
-	const pollers, pollsEach, mutations = 4, 50, 2000
-	var wg sync.WaitGroup
+	const pollers, pollsEach = 4, 50
+	var polls, all sync.WaitGroup
 	for i := 0; i < pollers; i++ {
-		wg.Add(1)
+		polls.Add(1)
 		go func() {
-			defer wg.Done()
+			defer polls.Done()
 			for j := 0; j < pollsEach; j++ {
 				s.handleStatus(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/status", nil))
 			}
 		}()
 	}
-	wg.Add(1)
+	// The mutator keeps queuing writers for as long as any poll runs, so a
+	// writer is waiting between a poll's two read locks again and again.
+	stop := make(chan struct{})
+	all.Add(1)
 	go func() {
-		defer wg.Done()
-		for j := 0; j < mutations; j++ {
+		defer all.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			s.noteStatusMutation()
-			time.Sleep(10 * time.Microsecond)
+			runtime.Gosched()
 		}
 	}()
 	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
+	go func() { polls.Wait(); close(stop); all.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(statusLockReentryTimeout):
