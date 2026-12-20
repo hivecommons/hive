@@ -1,6 +1,7 @@
 package github
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +254,18 @@ func TestNoPRParkHeldByTheWritebackGateIsNoted(t *testing.T) {
 	key := stagelabels.Key("acme/widgets", 834)
 	if c.noPRParkChecks.noteHeld(key, writeback.ReasonNeedsLabel) {
 		t.Fatalf("the sweep did not note the write-back hold of %s for %s", key, writeback.ReasonNeedsLabel)
+	}
+}
+
+// hivecommons/hive#25698: a content-layer hold (burst, duplicate, rate cap)
+// is the gate pacing the park and logs at debug; a policy hold still warns.
+func TestNoPRParkHoldLevel(t *testing.T) {
+	for _, reason := range []string{writeback.ReasonBurst, writeback.ReasonDuplicate, writeback.ReasonRateCap} {
+		if got := noPRParkHoldLevel(reason); got != slog.LevelDebug {
+			t.Errorf("noPRParkHoldLevel(%q) = %v, want debug", reason, got)
+		}
+	}
+	if got := noPRParkHoldLevel(writeback.ReasonNeedsLabel); got != slog.LevelWarn {
+		t.Errorf("noPRParkHoldLevel(%q) = %v, want warn", writeback.ReasonNeedsLabel, got)
 	}
 }
