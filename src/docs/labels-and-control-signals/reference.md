@@ -579,7 +579,7 @@ Human assignee acknowledges hive-filed direction and moves issue into rank tier 
 
 **Release or override.** Unassign
 
-**Configuration and implementation.** N/A (`src/pkg/github/pr_self_authorization.go:180-226`, `src/pkg/github/client.go:4748-4777`)
+**Configuration and implementation.** N/A (`src/pkg/github/pr_self_authorization.go:180-226`, `src/pkg/github/client.go:4766-4795`)
 
 #### Human comment
 
@@ -961,7 +961,7 @@ Small ordering boost/visibility in contributor panels; `good first issue`, `help
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** Contributor/ranking config (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** Contributor/ranking config (`src/pkg/github/client.go:4683-4716`)
 
 #### `good first issue` + `help wanted` (hive-curated, `<!-- hive:gfi -->` comment)
 
@@ -1205,7 +1205,7 @@ A PR opened after the label is present avoids #5117 hold; the issue ranks ahead 
 
 **Release or override.** Remove label; human assignee/comment can still acknowledge for #5117
 
-**Configuration and implementation.** Fixed `HumanAckLabel` (`src/pkg/github/pr_self_authorization.go:14-226`, `src/pkg/github/client.go:4665-4679`)
+**Configuration and implementation.** Fixed `HumanAckLabel` (`src/pkg/github/pr_self_authorization.go:14-226`, `src/pkg/github/client.go:4683-4697`)
 
 #### Relay-linked parent
 
@@ -1235,7 +1235,7 @@ Human-filed issues with these labels go to tier 0 in kick lists. The label-to-pr
 
 **Release or override.** Remove label
 
-**Configuration and implementation.** `governor.labels.priority` (Settings, Labels tab), seeded when absent from `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0); when both the mapping and a legacy surface are set the legacy one is ignored with a boot warning (`src/pkg/github/client.go:4665-4698`)
+**Configuration and implementation.** `governor.labels.priority` (Settings, Labels tab), seeded when absent from `HIVE_ACTIONABLE_PRIORITY_LABELS` (tier 0 membership) and `governor.labels.priority_order` (order inside tier 0); when both the mapping and a legacy surface are set the legacy one is ignored with a boot warning (`src/pkg/github/client.go:4683-4716`)
 
 ### Retired names and compatibility signals
 

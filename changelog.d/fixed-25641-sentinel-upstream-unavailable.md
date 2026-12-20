@@ -1,0 +1,1 @@
+- A GitHub 502, 503 or 504 while the sentinel sweep lists a repository's open PRs no longer files an `unclassified_error_repeated` fleet report; the warning stays in local logs and the sweep reads the repository again next pass.
