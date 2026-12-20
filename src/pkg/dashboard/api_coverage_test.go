@@ -4103,3 +4103,24 @@ func TestHandleGovernorBudget_PaceSettings(t *testing.T) {
 		t.Fatalf("a refused change was stored: %+v", got)
 	}
 }
+
+// TestHandleGovernorBudget_PaceLowerOnlyKeepsBandInOrder covers a lower
+// ratio saved on its own, above the default upper ratio, on a hive with
+// neither ratio stored. Validate passes (upper is 0), and the effective band
+// must still be in order: Effective moves the unset upper above the lower.
+func TestHandleGovernorBudget_PaceLowerOnlyKeepsBandInOrder(t *testing.T) {
+	s, deps := apiServer(t)
+	seedBudget(deps, 1000)
+	rec := doPutRaw(s, "/api/config/governor/budget", `{"paceLowerRatio":1.5}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	stored := deps.Config.Governor.Budget.PaceOffloadPolicy
+	if stored.UpperRatio != 0 || stored.LowerRatio != 1.5 {
+		t.Fatalf("stored pace policy = %+v, want lower 1.5 and upper unset", stored)
+	}
+	eff := stored.Effective()
+	if eff.LowerRatio != 1.5 || eff.UpperRatio <= eff.LowerRatio {
+		t.Fatalf("effective band = lower %g upper %g, want upper above lower 1.5", eff.LowerRatio, eff.UpperRatio)
+	}
+}
