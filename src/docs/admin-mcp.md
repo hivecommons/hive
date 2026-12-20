@@ -355,7 +355,7 @@ capped at 256 KiB.
 | `contributor_model_stats_read` | Contributor run stats by model: runs, verified-PR share, failure rate; optional `days` (0-365, default 7)                                        |
 | `effective_models_read`        | Operations → Most effective models: hive-agent or contributor PRs, coverage (see note 8); optional `window`, `filter`                            |
 | `github_api_usage`             | GitHub API budget and who is spending it (see note 7); optional `limit`                                                                          |
-| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; show-only, `acting` is `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
+| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; advice only, `acting` is always `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
 
 **Agents, runs and plans**
 
