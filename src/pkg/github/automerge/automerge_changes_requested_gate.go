@@ -92,5 +92,6 @@ func (c *Engine) changeRequestGateReason(ctx context.Context, owner, repo string
 }
 
 // autoMergeReasonChangesRequestedUnreadable is the skip reason when the
-// gate could not read the PR's reviews.
+// gate, or changeRequestGateReason's standing check after a gate refusal,
+// could not read the PR's reviews.
 const autoMergeReasonChangesRequestedUnreadable = "changes-requested-gate-unreadable"
