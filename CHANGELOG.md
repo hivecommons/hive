@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.0)
+
+### Added
+
+- Contributor runs now report every model the task's own session records show they used (`models_used`, subagent turns included) beside `model_source` on the task frames, store it on each run record, show it in the run history, and mark ranked model rows whose runs spent a large share of their turns on other models — so a run that launched subagents on other models is still credited to its main model but no longer reads as one model alone ([#25038](https://github.com/hivecommons/hive/issues/25038)).
+
 ## 2026-12-20 (v6.347.2)
 
 ### Fixed
