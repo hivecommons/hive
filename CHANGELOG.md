@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.6)
+
+### Fixed
+
+- Let hive decide no longer parks a pull request owner-only just because its review question names a token or a credential: on a PR only a question about those bare words needs an explicit owner ask to park, while every other owner subject (RBAC, rotation, a PAT, branch protection, repository settings, org membership, billing) stays owner-only, so code reviews of a token-issuing endpoint or a credential-delivery rule get a decision instead of a "rotate the token named in the title" note (hivecommons/hive#25414, #25422).
+- A contributor PR waiting in the hive's own merge queue no longer flips to "Ready for human merge" when another merge is in progress, so maintainers are not asked to merge PRs the hive merges itself (#25581).
+
 ## 2026-12-20 (v6.342.5)
 
 ### Fixed
