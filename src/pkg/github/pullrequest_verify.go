@@ -86,6 +86,12 @@ type PRVerification struct {
 	CreatedAt time.Time
 	Body      string
 	HeadRef   string
+	// AuthorMismatch is true when the PR was looked up, its base repo matched
+	// and only the author check failed. A caller that can prove the PR is the
+	// task's own by other means (a relay that opened it with the hive's App
+	// token, hivecommons/hive#25717) reads it; every other check still failed
+	// closed.
+	AuthorMismatch bool
 }
 
 // VerifyReportedPR checks a client-reported PR URL against GitHub server-side
