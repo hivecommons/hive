@@ -144,7 +144,7 @@ the grant check above still applies.
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
 | `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
-| `scanner` | issue lane | actionable issues matching the scanner lane label, `lane_keywords` or `detect_keywords` |
+| `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
 | `architect` | issue lane | actionable issues in the architect lane |

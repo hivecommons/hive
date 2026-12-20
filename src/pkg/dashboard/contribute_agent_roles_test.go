@@ -250,7 +250,7 @@ func TestRoleDelegatedTaskCarriesGuidanceNotResidentWorkList(t *testing.T) {
 				"number": float64(7),
 				"title":  "missing test coverage for the assigned-only API",
 				"author": "bob",
-				"labels": []any{"test-coverage"},
+				"labels": []any{"test-coverage", "stage/010-actionable"},
 				"lane":   tc.role,
 			})
 			conn := &ContributorConnection{
@@ -376,7 +376,7 @@ func TestRoleDelegatedTaskGuidanceCarriesTaskRepoAndIssueKnowledge(t *testing.T)
 				"number": float64(7),
 				"title":  "missing test coverage for the assigned-only API",
 				"author": "bob",
-				"labels": []any{"test-coverage"},
+				"labels": []any{"test-coverage", "stage/010-actionable"},
 				"lane":   tc.role,
 			})
 			conn := &ContributorConnection{
