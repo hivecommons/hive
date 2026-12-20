@@ -433,7 +433,7 @@ func TestFetchPRs_ClankerRequestedParksUntrustedDirectPROnce(t *testing.T) {
 	}
 	body := h.comments[7][0].body
 	for _, want := range []string{ClankerRequestedNoticeMarker, "parked with the `clanker-requested` label until it is resubmitted through the relay or a maintainer removes the label",
-		clankerRelayDocURL, "ClankeR", "See CONTRIBUTING.md."} {
+		clankerRelayDocURL, "Please submit the problem or idea as an issue instead.", "See CONTRIBUTING.md."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("notice missing %q:\n%s", want, body)
 		}

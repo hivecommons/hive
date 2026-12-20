@@ -28,9 +28,15 @@ type MyHiveEntry struct {
 	// access rather than an older hub that never set it.
 	AccessRole   string `json:"accessRole"`
 	AskViaTunnel bool   `json:"askViaTunnel,omitempty"`
-	ProvError    string `json:"provError,omitempty"`
-	ProvStatus   string `json:"provStatus,omitempty"`
-	AutoUpgrade  bool   `json:"autoUpgrade"`
+	// TunnelDashboardURL opens this hive's dashboard over its hub tunnel. Sent
+	// to the hive's owner only; empty means there is nothing to offer.
+	TunnelDashboardURL string `json:"tunnelDashboardUrl,omitempty"`
+	// TunnelDashboardUp is false while the tunnel is down; the page then marks
+	// the dashboard unreachable instead of linking to it.
+	TunnelDashboardUp bool   `json:"tunnelDashboardUp,omitempty"`
+	ProvError         string `json:"provError,omitempty"`
+	ProvStatus        string `json:"provStatus,omitempty"`
+	AutoUpgrade       bool   `json:"autoUpgrade"`
 	// OwnerName is the resolved human display label for an opaque OIDC Owner
 	// identity ("ibmid:5500…" → "Jane Doe"), stamped at serve time from the
 	// stored user record. Empty when Owner is already the best label (GitHub
@@ -934,6 +940,8 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		result[i].AccessRole = hubAccessRole(username, user.Hives, result[i].ID, isAdmin, saasByID[result[i].ID], repaired)
 		result[i].AskViaTunnel = result[i].HubTunnel != nil && !user.Blocked && !s.tunnels.Disabled &&
 			s.askTunnelAllowed(result[i].ID, username)
+		result[i].TunnelDashboardURL = s.tunnelDashboardURL(result[i].RegistryEntry, username, user)
+		result[i].TunnelDashboardUp = result[i].TunnelDashboardURL != "" && s.tunnelUsable(result[i].RegistryEntry)
 	}
 
 	// Read the user roster ONCE for the access hover rather than per row —

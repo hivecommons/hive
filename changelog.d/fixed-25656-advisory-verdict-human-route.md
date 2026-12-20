@@ -1,0 +1,1 @@
+- On a repository with hive auto-merge off, a trusted bot's pull request whose review is advisory (`auto_merge.trusted_bot_skip_review`) now stays at `stage/090-ready-for-human-merge` instead of showing `stage/070-fixing` with nobody fixing it ([#25656](https://github.com/hivecommons/hive/issues/25656)).

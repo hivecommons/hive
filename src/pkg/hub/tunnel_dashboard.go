@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -33,7 +34,8 @@ import (
 //     https://<hive-id>.<domain>/_hub/tunnel-enter?t=<pass>: a single-use pass,
 //     signed by the hub, bound to that hive and that owner, valid for a minute.
 //  3. The hub, serving the hive's host, checks the pass, sets the gate cookie
-//     (also signed, bound to the hive and the owner) and redirects to /.
+//     (also signed, bound to the hive and the owner) and redirects to the
+//     hive's /sso with a signed handoff token.
 //  4. Every later request on the host must carry a valid gate cookie whose owner
 //     still owns the hive. The hub checks this BEFORE anything is sent over the
 //     tunnel; the cookie itself is never forwarded to the hive.
@@ -108,6 +110,18 @@ func (s *HubServer) tunnelDashboardHost(hiveID string) string {
 		return ""
 	}
 	return hiveID + "." + s.tunnelDomain
+}
+
+// tunnelDashboardURL is the hub address that opens h's dashboard over its
+// tunnel, or "" when there is none to offer: the hive does not tunnel its
+// dashboard, the feature is off, or actor does not own the hive. It is built
+// from the hive ID only, never from an address the hive reported.
+func (s *HubServer) tunnelDashboardURL(h RegistryEntry, actor string, user *SaaSUser) string {
+	if h.HubTunnel == nil || !h.HubTunnel.Dashboard || s.tunnels.Disabled ||
+		s.tunnelDashboardHost(h.ID) == "" || !s.hubMCPOwnsHive(actor, user, h.ID) {
+		return ""
+	}
+	return hubPublicURL() + "/h/" + h.ID + "/open"
 }
 
 // tunnelDashboardHiveFromHost returns the hive ID a request host names and
@@ -235,7 +249,14 @@ func (s *HubServer) enterTunnelDashboard(w http.ResponseWriter, r *http.Request,
 		SameSite: http.SameSiteLaxMode,
 	})
 	s.logger.Info("audit: hub tunnel", "hive", hiveID, "event", "dashboard_enter", "detail", actor)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	// Sign the owner in on the hive too: its /sso checks this token against the
+	// hub's public key and its own allowlist. The path is relative, so the token
+	// only ever goes to this hive's host, through the gate above.
+	next := "/"
+	if tok := MintSSOToken(s.ssoSigningSeedForHive(hiveID, time.Now()), actor, roleOwner, hiveID, time.Now()); tok != "" {
+		next = ssoHandoffPath + "?token=" + url.QueryEscape(tok)
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 // tunnelGateActor returns the owner a valid gate cookie names. found reports

@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.0)
+
+### Added
+
+- My Hives and the hub dashboard now link to a self-hosted hive's tunnelled dashboard (`hub.tunnel_dashboard`) and sign its owner in on the hive, so a hive on a private network no longer needs a public address or a second sign-in; a tunnel that is down shows as unreachable (#25648).
+
+## 2026-12-20 (v6.348.10)
+
+### Fixed
+
+- An issue whose contributor claim the hive has stopped honouring now stays actionable. Before, the in-progress sweep took it back out of the agents' list and the stage sync put the claimed label back, so the label flipped between claimed and actionable for hours ([#25661](https://github.com/hivecommons/hive/issues/25661)).
+- A contributor agent that opens its PR with the hive's app token no longer loses its task the moment the PR opens, so a draft it is still testing gets finished instead of being abandoned (#25665).
+
+## 2026-12-20 (v6.348.9)
+
+### Fixed
+
+- A dependency bot's pull request that was handed to a person for red CI now loses the hive's `needs-human` label when the red check turns out to be an open shared-CI incident, so nobody is asked about a pull request they cannot fix ([#25657](https://github.com/hivecommons/hive/issues/25657)).
+
+## 2026-12-20 (v6.348.8)
+
+### Fixed
+
+- A pull request no longer goes back to its contributor after the maintainer who requested changes approves the same commit; the stage pass now lets that reviewer's later approval replace their own change request. (#25653)
+
 ## 2026-12-20 (v6.348.7)
 
 ### Fixed
