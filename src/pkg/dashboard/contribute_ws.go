@@ -1430,6 +1430,11 @@ type ActivityEntry struct {
 	// entries retained from older hubs, which render exactly as before.
 	PRURL string `json:"pr_url,omitempty"`
 	PRRef string `json:"pr_ref,omitempty"`
+	// Verdict is the hub's normalized completion verdict on a "completed"
+	// entry (hivecommons/hive#25715): shipped, idle, no_work_needed,
+	// blocked, needs_decision or wrong_base. Omitted on every other entry and
+	// on entries retained from older hubs, which render exactly as before.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
