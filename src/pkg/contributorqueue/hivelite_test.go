@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/hivelitequeue"
 )
@@ -18,15 +20,33 @@ type fakeSpoke struct {
 	mu     sync.Mutex
 	pool   []Ref          // pooled items, longest-waiting first
 	leases map[string]Ref // task ID → item
-	holder map[string]string
 	next   int
 	// log is every relay call, "<op> <task|ref> <detail>".
-	log  []string
+	log []string
+	// fail makes the named call ("claim", "heartbeat", ...) return its error.
 	fail map[string]error
 }
 
 func newSpoke(pool ...Ref) *fakeSpoke {
-	return &fakeSpoke{pool: pool, leases: map[string]Ref{}, holder: map[string]string{}, fail: map[string]error{}}
+	return &fakeSpoke{pool: pool, leases: map[string]Ref{}, fail: map[string]error{}}
+}
+
+func (f *fakeSpoke) failNext(op string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail[op] = err
+}
+
+func (f *fakeSpoke) count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, l := range f.log {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeSpoke) leased(ref Ref) bool {
@@ -38,13 +58,13 @@ func (f *fakeSpoke) leased(ref Ref) bool {
 	return false
 }
 
-// take leases the oldest unleased item to who and returns it.
-func (f *fakeSpoke) take(who string) (string, Ref, bool) {
+// take leases the oldest unleased item and returns it.
+func (f *fakeSpoke) take() (string, Ref, bool) {
 	for _, r := range f.pool {
 		if !f.leased(r) {
 			f.next++
 			id := fmt.Sprintf("t%d", f.next)
-			f.leases[id], f.holder[id] = r, who
+			f.leases[id] = r
 			return id, r, true
 		}
 	}
@@ -55,7 +75,7 @@ func (f *fakeSpoke) take(who string) (string, Ref, bool) {
 func (f *fakeSpoke) worker() (Ref, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	_, r, ok := f.take("hive-lite-worker")
+	_, r, ok := f.take()
 	return r, ok
 }
 
@@ -65,7 +85,7 @@ func (f *fakeSpoke) Claim(_ context.Context, want hivelitequeue.Ref) (*hiveliteq
 	if err := f.fail["claim"]; err != nil {
 		return nil, err
 	}
-	id, r, ok := f.take("contributor")
+	id, r, ok := f.take()
 	if !ok {
 		return nil, &hivelitequeue.ErrNoWork{Reason: "no_matching_work"}
 	}
@@ -310,18 +330,200 @@ func TestSpokeLostLeaseEndsTheClaim(t *testing.T) {
 	}
 }
 
-func TestSpokeClaimRebuiltAfterRestartHasNoLease(t *testing.T) {
+// A writer that holds no lease for the claim (another writer made it, or this
+// one restarted) must not end a claim whose lease still stands elsewhere.
+func TestSpokeHeartbeatWithoutTheLeaseLeavesALiveLeaseAlone(t *testing.T) {
+	st := newStore(actionable(1))
+	sp := newSpoke(Ref{repo, 1})
+	ref := Ref{repo, 1}
+	ctx := context.Background()
+	first := spokeService(st, sp)
+	mustClaim(t, first, muse, ref)
+	before := st.ledger(ref)
+
+	other := spokeService(st, sp)
+	if _, err := other.Heartbeat(ctx, muse, ref, "", ""); !errors.As(err, new(*ErrLeaseElsewhere)) {
+		t.Fatalf("heartbeat through another writer err = %v, want *ErrLeaseElsewhere", err)
+	}
+	if Stage(st.labels(ref)) != StageClaimed || st.ledger(ref) != before {
+		t.Errorf("labels = %v, ledger changed = %v: the claim must stand while its lease does", st.labels(ref), st.ledger(ref) != before)
+	}
+	// The writer holding the lease still renews it.
+	if _, err := first.Heartbeat(ctx, muse, ref, "working", ""); err != nil {
+		t.Fatalf("heartbeat through the lease holder: %v", err)
+	}
+	if !sp.logged("heartbeat t1 working") {
+		t.Errorf("heartbeat not relayed on the original lease: %v", sp.log)
+	}
+}
+
+// Once the lease that backed a rebuilt claim is gone, the writer takes the
+// item again and the claim carries on under the new lease.
+func TestSpokeClaimRebuiltAfterRestartRetakesTheLease(t *testing.T) {
 	st := newStore(actionable(1))
 	sp := newSpoke(Ref{repo, 1})
 	ref := Ref{repo, 1}
 	mustClaim(t, spokeService(st, sp), muse, ref)
+	sp.expire() // the departed writer's lease lapsed
 
 	restarted := spokeService(st, sp)
-	if _, err := restarted.Heartbeat(context.Background(), muse, ref, "", ""); !errors.As(err, new(*hivelitequeue.ErrLeaseLost)) {
-		t.Fatalf("heartbeat err = %v, want *ErrLeaseLost", err)
+	if _, err := restarted.Heartbeat(context.Background(), muse, ref, "back", ""); err != nil {
+		t.Fatalf("heartbeat after restart: %v", err)
 	}
-	if Stage(st.labels(ref)) != StageActionable {
+	if !sp.logged("claim t2") || !sp.logged("heartbeat t2 back") {
+		t.Errorf("log = %v: the restarted writer must lease the item again and renew that lease", sp.log)
+	}
+	if Stage(st.labels(ref)) != StageClaimed {
 		t.Errorf("labels = %v", st.labels(ref))
+	}
+	if got, ok := sp.worker(); ok {
+		t.Errorf("worker took %v while the claim holds a lease", got)
+	}
+}
+
+func TestSpokeHeartbeatRelayErrorKeepsTheClaim(t *testing.T) {
+	st := newStore(actionable(1))
+	sp := newSpoke(Ref{repo, 1})
+	s := spokeService(st, sp)
+	ref := Ref{repo, 1}
+	mustClaim(t, s, muse, ref)
+
+	boom := errors.New("relay unreachable")
+	sp.failNext("heartbeat", boom)
+	if _, err := s.Heartbeat(context.Background(), muse, ref, "", ""); !errors.Is(err, boom) {
+		t.Fatalf("heartbeat err = %v, want the relay error", err)
+	}
+	if Stage(st.labels(ref)) != StageClaimed || len(s.WhoAmI(muse).Claims) != 1 {
+		t.Errorf("labels = %v: a relay error is not a lost lease", st.labels(ref))
+	}
+}
+
+// The report of the PR is kept in the ledger, so a submit retried through
+// another writer (or after a restart) finishes the stage move without
+// reporting again to a spoke that no longer leases the item.
+func TestSpokeSubmitRetryAfterRestartFinishesTheStageMove(t *testing.T) {
+	st := newStore(actionable(1))
+	sp := newSpoke(Ref{repo, 1})
+	ref := Ref{repo, 1}
+	ctx := context.Background()
+	url := "https://github.com/" + repo + "/pull/9"
+	st.prs[url] = PullRequest{Repo: repo, Number: 9, URL: url, Body: "Fixes #1", State: "open"}
+	s := spokeService(st, sp)
+	mustClaim(t, s, muse, ref)
+
+	st.fail["add"] = errors.New("boom")
+	if _, err := s.Submit(ctx, muse, ref, url, "", ""); err == nil {
+		t.Fatal("submit succeeded with a failing label write")
+	}
+	delete(st.fail, "add")
+	if !strings.Contains(st.ledger(ref), reportedPrefix+" "+url+" -->") {
+		t.Fatalf("ledger = %q: the report must be recorded", st.ledger(ref))
+	}
+
+	restarted := spokeService(st, sp)
+	if _, err := restarted.Heartbeat(ctx, muse, ref, "", ""); err != nil {
+		t.Fatalf("heartbeat after the PR was reported: %v", err)
+	}
+	if !strings.Contains(st.ledger(ref), reportedPrefix+" "+url+" -->") {
+		t.Errorf("ledger = %q: a heartbeat must keep the report", st.ledger(ref))
+	}
+	if _, err := restarted.Submit(ctx, muse, ref, url, "", ""); err != nil {
+		t.Fatalf("submit retry after restart: %v", err)
+	}
+	if n := sp.count("submit"); n != 1 {
+		t.Errorf("PR reported %d times, want once: %v", n, sp.log)
+	}
+	if Stage(st.labels(ref)) != StageCoveredByPR {
+		t.Errorf("stage = %v", st.labels(ref))
+	}
+}
+
+func TestReportedMarkerRefusesCommentDelimiters(t *testing.T) {
+	for _, u := range []string{"", "https://x/pull/1 -->", "https://x/<!--", "https://x/a--b", "https://x/\n"} {
+		if m := reportedMarker(u); m != "" {
+			t.Errorf("reportedMarker(%q) = %q, want none", u, m)
+		}
+	}
+	u := "https://github.com/" + repo + "/pull/9"
+	if got := parseReported("x\n" + reportedMarker(u)); got != u {
+		t.Errorf("round trip = %q", got)
+	}
+}
+
+// A spoke claim never outlives its lease, whatever Options.TTL says.
+func TestSpokeClaimExpiryIsCappedAtTheLeaseTTL(t *testing.T) {
+	st := newStore(actionable(1))
+	sp := newSpoke(Ref{repo, 1})
+	s, ck := newService(st, Options{TTL: 2 * time.Hour, HiveLite: func(Agent, string) (HiveLiteSpoke, error) { return sp, nil }})
+	ref := Ref{repo, 1}
+
+	c := mustClaim(t, s, muse, ref)
+	if want := t0.Add(hivelitequeue.ClaimTTL); !c.ExpiresAt.Equal(want) {
+		t.Errorf("claim expires %v, want %v (the lease TTL)", c.ExpiresAt, want)
+	}
+	ck.advance(10 * time.Minute)
+	next, err := s.Heartbeat(context.Background(), muse, ref, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ck.now().Add(hivelitequeue.ClaimTTL); !next.Equal(want) {
+		t.Errorf("heartbeat moved the expiry to %v, want %v", next, want)
+	}
+}
+
+// The reaper hands a lapsed claim's lease back, so hive-lite offers the item
+// again at once.
+func TestSpokeReapReleasesTheLease(t *testing.T) {
+	st := newStore(actionable(1))
+	sp := newSpoke(Ref{repo, 1})
+	s, ck := newService(st, Options{HiveLite: func(Agent, string) (HiveLiteSpoke, error) { return sp, nil }})
+	ref := Ref{repo, 1}
+	mustClaim(t, s, muse, ref)
+
+	ck.advance(hivelitequeue.ClaimTTL + time.Minute)
+	reaped, err := s.Reap(context.Background())
+	if err != nil || !reflect.DeepEqual(reaped, []Ref{ref}) {
+		t.Fatalf("reap = %v err=%v", reaped, err)
+	}
+	if !sp.logged("release t1 contributor claim lapsed") {
+		t.Errorf("lease not given back: %v", sp.log)
+	}
+	if got, ok := sp.worker(); !ok || got != ref {
+		t.Errorf("worker took %v %v: the item should be back in the pool", got, ok)
+	}
+}
+
+// A usage takeover of a live claim gives its lease back too: otherwise the
+// item list_tasks now offers stays leased to the frozen holder and every
+// claimant is refused until the lease runs out.
+func TestSpokeTakeoverReleasesTheLease(t *testing.T) {
+	for _, viaRepo := range []bool{false, true} {
+		st := newStore(dueIssue(1, t0.Add(2*time.Hour)))
+		sp := newSpoke(Ref{repo, 1})
+		s, ck := newService(st, Options{HiveLite: func(Agent, string) (HiveLiteSpoke, error) { return sp, nil }})
+		ref := Ref{repo, 1}
+		ctx := context.Background()
+		mustClaim(t, s, muse, ref)
+		if _, err := s.ReportUsage(muse, "frozen", t0.Add(24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		ck.advance(time.Minute)
+		var reaped []Ref
+		var err error
+		if viaRepo {
+			reaped, err = s.ReapRepo(ctx, repo)
+		} else {
+			reaped, err = s.Reap(ctx)
+		}
+		if err != nil || !reflect.DeepEqual(reaped, []Ref{ref}) {
+			t.Fatalf("viaRepo=%v: reap = %v err=%v", viaRepo, reaped, err)
+		}
+		if !sp.logged("release t1 takeover-eligible: ") {
+			t.Errorf("viaRepo=%v: lease not given back on takeover: %v", viaRepo, sp.log)
+		}
+		if c, err := s.Claim(ctx, codex, ref, 0); err != nil || c.LeaseTaskID == "" {
+			t.Errorf("viaRepo=%v: takeover claim = %+v err=%v, want a fresh lease", viaRepo, c, err)
+		}
 	}
 }
 

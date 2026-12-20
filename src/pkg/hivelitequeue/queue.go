@@ -82,7 +82,10 @@ const (
 
 	// ClaimTTL is how long a hive-lite lease stands without a heartbeat. It
 	// is the lease length only; hive claim markers on the issue keep their
-	// own expiry, capped at HiveMarkerTTL.
+	// own expiry, capped at HiveMarkerTTL. A contributor-MCP claim on a
+	// spoke repository caps its own stage expiry at ClaimTTL
+	// (contributorqueue's spokeTTL) and renews the lease before each stage
+	// write, so a stage claim never outlives the lease that backs it.
 	ClaimTTL = 30 * time.Minute
 	// HiveMarkerTTL caps a `<!-- hive:claim -->` marker's explicit expiry
 	// the way every other hive listing surface does (issueclaim.DefaultTTL,
