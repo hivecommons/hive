@@ -166,6 +166,33 @@ func TestSandboxReadScopeVisibilityLookupRequiresConfiguredToken(t *testing.T) {
 	}
 }
 
+func TestSandboxReadScopeVisibilityLookupAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		token SandboxReadTokenFunc
+		want  string
+	}{
+		{"configured token", func() (string, error) { return testReadToken, nil }, "token " + testReadToken},
+		{"no token provider", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelayHarness(t, tc.token)
+			scopeUpstream(h)
+			entry, err := h.relay.lookupVisibility(sandboxReadRepoRef{owner: "pub", name: "r"})
+			if err != nil || !entry.public {
+				t.Fatalf("public visibility: entry = %+v, err = %v", entry, err)
+			}
+			requests := h.seen()
+			if len(requests) != 1 {
+				t.Fatalf("visibility lookup made %d requests, want 1", len(requests))
+			}
+			if got := requests[0].Header.Get("Authorization"); got != tc.want {
+				t.Errorf("visibility lookup Authorization = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSandboxReadScopeGraphQLRepositoryParsing(t *testing.T) {
 	vars := func(m map[string]string) map[string]json.RawMessage {
 		out := map[string]json.RawMessage{}
