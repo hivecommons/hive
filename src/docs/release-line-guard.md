@@ -107,17 +107,18 @@ the new line's branch unless noted:
    build or by a manual dispatch from that branch; the schedule does not
    relay.
 7. **Channels — `docker.yml` on both branches, landed together.** Each
-   branch's copy names its own channels in the three `publish-image-tags.sh`
+   branch's copy names its own channels in the four `publish-image-tags.sh`
    calls (`<branch> <include-latest> <channels>`) and the matching
    `SIGN_LATEST_TAG` / `RELEASE_BRANCH` / `CHANNELS` env on the cosign
-   signing steps. The stable line takes `true candidate` (candidate
-   plus `:latest`); flipping one branch without the other leaves two lines
-   retagging `candidate` and `:latest` on every merge. `stable` is promoted
-   from the default branch only, and `candidate` is one repository-wide tag,
-   so `promote-stable.yml` must not be dispatched from a line that does not
-   own it. Cutting a line as a *release* line and moving the *channels* to it
-   are separate decisions: `v6` was cut on 2026-11-07 keeping `edge` +
-   `v6-latest`, while `v5` kept `candidate`, `:latest` and `stable`.
+   signing steps. `v5` passes `false ""` — no release channel and no global
+   `:latest` ([#25245](https://github.com/hivecommons/hive/issues/25245)) —
+   while `v6` takes `edge` and `v4` passes `false ""`. `stable` and `:latest`
+   are promoted from the default branch only, and a channel is one
+   repository-wide tag, so `promote-stable.yml` must not be dispatched from a
+   line that does not own it. Cutting a line as a *release* line and moving
+   the *channels* to it are separate decisions: `v6` was cut on 2026-11-07
+   keeping `edge` + `v6-latest`, while `v5` later stopped writing `:latest`
+   (#25245).
 8. **The first release consumes the whole `changelog.d/` backlog.** A new
    line's `## Unreleased` has never been emptied, so its first release
    compiles every fragment it has accumulated. Every one must pass

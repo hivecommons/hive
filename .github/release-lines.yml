@@ -35,10 +35,11 @@
 # The release lines CI is expected to cover. v6 was cut as a release line on
 # 2026-11-07: it mints `v6.x.y` tags, GitHub Releases and SBOMs through
 # tagged-release.yml like v5 does. Channel ownership did NOT move with it —
-# v5 still publishes `candidate` + `:latest` and owns `stable` (promoted from
-# the default branch by promote-stable.yml); v6 publishes `edge` + `v6-latest`
-# (its own docker.yml rows). See src/docs/release-line-guard.md, "Cutting a
-# new release line", and src/docs/releases.md.
+# v5 publishes no channel or global `:latest` (promote-stable.yml on the
+# default branch moves `stable` and `:latest` together, #25245); v6 publishes
+# `edge` + `v6-latest` (its own docker.yml rows). See
+# src/docs/release-line-guard.md, "Cutting a new release line", and
+# src/docs/releases.md.
 release_lines: [v4, v5, v6]
 
 # Workflows whose branch filters are pinned to the release lines.

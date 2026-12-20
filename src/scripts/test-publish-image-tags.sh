@@ -151,20 +151,22 @@ workflow="$script_dir/../../.github/workflows/docker.yml"
 # the same metadata, so the label appears twice per image.
 [[ $(grep -c 'io.kubestellar.hive.github-actions-run-number=' "$workflow") -eq 8 ]]
 [[ $(grep -c 'src/scripts/publish-image-tags.sh' "$workflow") -eq 4 ]]
-# #7721 Phase 1, after the release-line cut: v5 publishes :latest only. The
-# candidate channel belongs to the v6 lane and stable is moved only by
-# promote-stable.yml after soak, so no image row may publish either from v5.
-[[ $(grep -c 'v5 true ""' "$workflow") -eq 4 ]]
-if grep -q 'v5 true candidate\|v5 true stable\|v5 true candidate,stable\|CHANNELS: "candidate\|CHANNELS: "stable' "$workflow"; then
-  echo "docker workflow still publishes a channel tag from the v5 lane" >&2
+# #25245: v5 publishes no global :latest and no release channel; the default
+# branch's promote-stable.yml moves :latest with stable after soak. All four
+# rows must pass false / no channel and the cosign steps must mirror them.
+[[ $(grep -c 'v5 false ""' "$workflow") -eq 4 ]]
+if grep -q 'v5 true' "$workflow"; then
+  echo "docker workflow still publishes :latest from the v5 lane" >&2
   exit 1
 fi
-if grep -q 'v5 true edge\|v5 false edge\|CHANNELS: "edge' "$workflow"; then
-  echo "docker workflow publishes v6-owned edge from the v5 lane" >&2
+[[ $(grep -c 'SIGN_LATEST_TAG: "false"' "$workflow") -eq 4 ]]
+if grep -q 'SIGN_LATEST_TAG: "true"' "$workflow"; then
+  echo "cosign step still signs :latest on the v5 lane" >&2
   exit 1
 fi
-if grep -q 'v5 false' "$workflow"; then
-  echo "docker workflow fails to publish :latest from the stable (v5) lane" >&2
+[[ $(grep -c 'CHANNELS: ""' "$workflow") -eq 4 ]]
+if grep -q 'CHANNELS: "[^"]' "$workflow" || grep -q 'v5 false candidate\|v5 false stable\|v5 false edge' "$workflow"; then
+  echo "docker workflow publishes a release channel tag from the v5 lane" >&2
   exit 1
 fi
 # The cross-org mirror to ghcr.io/kubestellar was removed (#20944): no

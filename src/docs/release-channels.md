@@ -9,10 +9,10 @@ Registry (**GHCR**).
 | Channel | Intended meaning |
 |---|---|
 | `stable` | Newest build promoted as generally safe to run. |
-| `candidate` | A v5 build awaiting the observation/waiting period (“soak”) before stable promotion. |
+| `candidate` | A v6 build awaiting the observation/waiting period (“soak”) before stable promotion. |
 | `edge` | The newest v6 build, with no soak period; not the newest v5 stable build. Since 2026-11-07 v6 is a release line, so the same digest also carries an immutable `v6.x.y` tag once cut. |
 
-> **Promotion policy:** the channels diverge by release line and maturity. Every green merge to **`v5`** retags **`candidate`** (and `:latest`); **`stable`** advances later by digest through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes. Merges to **`v6`** retag **`edge`**, so `edge` is an active-development v6 build, not a synonym for `stable`. **`v4`** is a maintenance line: its builds publish only `v4-latest` and short-SHA tags, no channel (#7721 Phase 1).
+> **Promotion policy:** the channels diverge by release line and maturity. Every green merge to **`v6`** retags **`candidate`** and **`edge`**; **`stable`** advances later by digest through the scheduled/manual stable-promotion workflow after the [stable soak and promotion policy](stable-soak-policy.md) passes, and that promotion also moves **`:latest`** to the same digest (#25245). **`v5`** merge builds publish no release channel and no global `:latest` (#23194, #25245). `edge` is an active-development v6 build, not a synonym for `stable`. **`v4`** is a maintenance line: its builds publish only `v4-latest` and short-SHA tags, no channel (#7721 Phase 1).
 
 **Choose `stable` for the conservative starting route.** Then
 [switch as the owner](#switching-a-hive-to-a-channel), check the
@@ -231,8 +231,9 @@ Channels are **retags, not rebuilds**. Each release line's `docker.yml`
 workflow adds fast-moving channels in the same `docker buildx imagetools create`
 call as its branch `-latest` and immutable short-SHA tags. Each tag points
 at an already-built multi-architecture digest (an exact image identifier).
-v5 builds publish `candidate`; stable promotion later retags the newest
-eligible build after its age and other gates pass. v6 builds publish `edge`.
+v6 builds publish `candidate` and `edge`; stable promotion later retags the
+newest eligible build after its age and other gates pass and moves `:latest`
+with it (#25245).
 All three images have their line's channels in the `hivecommons` org:
 
 - `ghcr.io/hivecommons/hive`

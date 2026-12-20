@@ -15,8 +15,8 @@ plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Maintenance line (feature-frozen; security/critical fixes only) | none — builds publish `v4-latest` and short-SHA tags only ([#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` (default) | Supported stable line since the 2026-09-21 cut-over | `stable`, `candidate`, `latest` |
-| v6 | `v6` | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); tracks v5 by forward-merge, and the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `edge` (plus `v6-latest`); `stable`/`candidate`/`latest` stay on v5 |
+| v5 | `v5` (default) | Supported stable line since the 2026-09-21 cut-over | `v5-latest` and short-SHA tags; `stable` and `latest` are promoted together by the default-branch workflow (#25245) |
+| v6 | `v6` | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); tracks v5 by forward-merge, and the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `edge` (plus `v6-latest`) |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
@@ -112,10 +112,10 @@ soak-gated promotion workflow. Structural changes were gated by public
 - **Channel-based release trains.** The three channels — `edge` (newest
   good build), `candidate` (awaiting soak), `stable` (promoted after
   soak) — exist as moving GHCR tags with enforced divergence: since the
-  2026-09-21 re-base, `v5` builds publish `candidate` (and `latest`), the
-  stable-promotion workflow advances `stable` by digest after the
-  soak/evidence/blocker/smoke gate, and `v6` builds publish `edge`; `v4`
-  publishes no channel. Remaining work is digest-verifiable deployment, so
+  2026-09-21 re-base, `v5` builds publish no release channel, `v6` builds
+  publish `candidate` and `edge`, the stable-promotion workflow advances
+  `stable` (and `:latest`) by digest after the
+  soak/evidence/blocker/smoke gate, and `v4` publishes no channel. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag. See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment

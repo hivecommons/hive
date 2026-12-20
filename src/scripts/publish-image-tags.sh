@@ -20,9 +20,10 @@ run_number=$5
 release_branch=$6
 include_latest=$7
 # CHANNELS: comma-separated release-channel tags this branch's builds own.
-# Channel ownership is per-branch: v5 owns stable+candidate (+ :latest), the
-# v6 line owns edge, v4 owns none — without the split, one release line can silently re-point another
-# line's channel tags minutes after any deliberate promotion.
+# Channel ownership is per-branch: v5 owns no channel or global :latest
+# (promote-stable.yml on the default branch moves stable and :latest together),
+# the v6 line owns edge, v4 owns none — without the split, one release line can
+# silently re-point another line's channel tags minutes after promotion.
 # No default: a lane that owns no channel passes '' explicitly (v4).
 channels=${8-}
 run_label=io.kubestellar.hive.github-actions-run-number

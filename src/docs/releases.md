@@ -46,11 +46,12 @@ semver tags:
   pinned to `v4` and labels its release PR `v4-freeze-exempt` so the required
   `freeze-gate` check lets the automated release commit land.
 - Channels are independent of tags and did **not** move with the `v6` cut:
-  `stable`/`candidate`/`latest` follow v5 (`stable` by digest via
-  `promote-stable.yml`, which only ever runs from the default branch), `edge`
-  and `v6-latest` follow v6, and a `v6.x.y` tag is an additional immutable
-  retag of the same digest. See [release-channels.md](release-channels.md)
-  and the [digest-verifiable rollback](release-rollback.md) runbook.
+  `stable` and `latest` are promoted together by digest via
+  `promote-stable.yml` (which only ever runs from the default branch); a `v5`
+  merge no longer writes `latest` or any release channel (#25245), `edge` and
+  `v6-latest` follow v6, and a `v6.x.y` tag is an additional immutable retag
+  of the same digest. See [release-channels.md](release-channels.md) and the
+  [digest-verifiable rollback](release-rollback.md) runbook.
 
 The rest of this page describes the path as it runs on `v5`; the `v6` copy is
 the same file reached through the relay, and the `v4` copy differs only in
@@ -199,7 +200,8 @@ errors loudly) rather than a silent pick — remove all but one.
 
 | Tag | Written by | Moves? |
 |---|---|---|
-| `candidate`, `latest` | `docker.yml`, every merge to `v5` | Yes — moving pointers |
+| `candidate` | `docker.yml`, every merge to `v6` (`v5` may still retag it until #23194 merges) | Yes — moving pointer |
+| `latest` | `promote-stable.yml`, moved together with `stable` by digest; `v5` `docker.yml` no longer writes it (#25245) | Yes — moving pointer |
 | `edge` | `docker.yml`, every merge to `v6` | Yes — moving pointer |
 | `stable` | `promote-stable.yml`, digest promotion of the newest `v5` build that crossed the 24-hour line after the [stable soak gate](stable-soak-policy.md), while the hub stable auto-promotion toggle is playing | Yes — moving pointer |
 | `<branch>-latest` (`v4-latest`, `v5-latest`, `v6-latest`) | `docker.yml`, every merge to that branch | Yes — moving pointers |
@@ -270,9 +272,9 @@ Concretely, per release:
    `hive-hub` at `:<7-hex-sha>` as `:v<version>`.
    `hive-mx` (the mail receiver, `src/Dockerfile.mx`) is built and published
    by `docker.yml` on every release-line push like the others (`:<7-hex-sha>`,
-   `:<branch>-latest`, `:latest`, `:candidate`), but is not yet retagged as
-   `:v<version>`, promoted to `:stable` or pruned: deploy it pinned by tag
-   and digest.
+   `:<branch>-latest`, and any channel its branch owns), but is not yet
+   retagged as `:v<version>`, promoted to `:stable` or pruned: deploy it pinned
+   by tag and digest.
 4. `changelog.d/` fragments are compiled into `## Unreleased`
    (`src/scripts/compile-changelog.sh` — the same compile the decide job ran
    working-tree-only, now on the release job's fresh checkout), then the
