@@ -4,9 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('child_process');
 const net = require('net');
+const os = require('os');
 const path = require('path');
 
-const { addressOnHost, plan, stripBrackets, tcpReachable } = require('./local-model-forwarder');
+const { addressOnHost, legalForwarderBind, plan, requestHeadAuthorized, stripBrackets, tcpReachable } = require('./local-model-forwarder');
 
 const FORWARDER = path.join(__dirname, 'local-model-forwarder.js');
 // os.networkInterfaces()-shaped fixture: the loopback pair plus a container
@@ -103,9 +104,31 @@ test('plan and serve agree on which bind addresses are legal', async () => {
   assert.match(gwReachable.reason, /already reaches/);
 });
 
-test('a default https port is forwarded when the URL names none', async () => {
-  const result = await plan('https://localhost/', 'docker', planDeps({ reachable: { '127.0.0.1:443': true } }));
-  assert.deepEqual(result, { forward: true, bind: '172.17.0.1', targetHost: '127.0.0.1', targetPort: 443 });
+test('an https loopback server that needs the forwarder is refused, not forwarded unauthenticated', async () => {
+  // The forwarder authenticates a connection by its first request's headers,
+  // which TLS hides, so it must never be planned for an https target.
+  await assert.rejects(plan('https://localhost/', 'docker', planDeps({ reachable: { '127.0.0.1:443': true } })),
+    /https model server on loopback cannot be reached through the authenticating gateway forwarder/);
+  // An https server that already answers on the gateway needs no forwarder.
+  const direct = await plan('https://localhost/', 'docker', planDeps({ reachable: { '172.17.0.1:443': true } }));
+  assert.equal(direct.forward, false);
+});
+
+test('requestHeadAuthorized accepts the key only as a bearer token or x-api-key', () => {
+  const key = 'sk-local-123';
+  const head = (...headers) => ['POST /v1/messages HTTP/1.1', 'Host: host.docker.internal', ...headers].join('\r\n');
+  assert.equal(requestHeadAuthorized(head(`Authorization: Bearer ${key}`), key), true);
+  assert.equal(requestHeadAuthorized(head(`authorization: bearer ${key}`), key), true);
+  assert.equal(requestHeadAuthorized(head(`x-api-key: ${key}`), key), true);
+  assert.equal(requestHeadAuthorized(head(`X-Api-Key:${key}`), key), true);
+  assert.equal(requestHeadAuthorized(head(), key), false);
+  assert.equal(requestHeadAuthorized(head('Authorization: Bearer sk-local-12'), key), false);
+  assert.equal(requestHeadAuthorized(head(`Authorization: Basic ${key}`), key), false);
+  assert.equal(requestHeadAuthorized(head(`X-Forwarded-Key: ${key}`), key), false);
+  // An empty key authorizes nothing, even a request presenting an empty one.
+  assert.equal(requestHeadAuthorized(head('x-api-key: '), ''), false);
+  // Not an HTTP request line: nothing to authorize.
+  assert.equal(requestHeadAuthorized(`garbage\r\nx-api-key: ${key}`, key), false);
 });
 
 test('addressOnHost matches gateway addresses with and without brackets', () => {
@@ -120,8 +143,11 @@ test('tcpReachable resolves false for a closed port instead of rejecting', async
 });
 
 // serveForwarder spawns `--serve` and resolves once it printed its port.
-function serveForwarder(args) {
-  const child = spawn(process.execPath, [FORWARDER, '--serve', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+const KEY = 'sk-forwarder-test';
+
+function serveForwarder(args, key = KEY) {
+  const env = { ...process.env, HIVE_LOCAL_MODEL_KEY: key };
+  const child = spawn(process.execPath, [FORWARDER, '--serve', ...args], { stdio: ['ignore', 'pipe', 'pipe'], env });
   return new Promise((resolve, reject) => {
     let out = '';
     let settled = false;
@@ -143,31 +169,119 @@ function serveForwarder(args) {
 }
 
 // echoServer listens on 127.0.0.1:0 and answers every connection with the
-// bytes it received, so a forwarding round trip is observable.
+// bytes it received, so a forwarding round trip is observable; connections
+// counts how many connections ever reached it.
 function echoServer() {
-  const server = net.createServer((socket) => socket.pipe(socket));
+  const state = { connections: 0 };
+  const server = net.createServer((socket) => { state.connections += 1; socket.pipe(socket); });
   return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, state }));
   });
 }
 
-test('serve forwards bytes between the container-facing port and the loopback target', async () => {
+// exchange connects to host:port (from localAddress when given), writes
+// payload and resolves with everything read until the peer closes or until
+// `until` matches, plus the address the forwarder saw the client connect from.
+function exchange({ host, port, localAddress, payload, until }) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port, localAddress });
+    let seen = '';
+    const finish = () => { socket.destroy(); resolve({ seen, from: socket.localAddress }); };
+    socket.once('connect', () => socket.write(payload));
+    socket.once('error', reject);
+    socket.on('data', (chunk) => { seen += chunk; if (until && seen.includes(until)) finish(); });
+    socket.once('end', finish);
+    setTimeout(() => reject(new Error(`no reply through the forwarder (saw ${JSON.stringify(seen)})`)), 5000);
+  });
+}
+
+const authedRequest = (header) => `POST /v1/messages HTTP/1.1\r\nHost: gw\r\n${header}\r\nContent-Length: 4\r\n\r\nping`;
+
+test('serve forwards an authenticated connection between the container-facing port and the loopback target', async () => {
   const target = await echoServer();
   const { child, port } = await serveForwarder(['--bind', '127.0.0.1', '--target-port', String(target.port)]);
   try {
-    const reply = await new Promise((resolve, reject) => {
-      const socket = net.connect(port, '127.0.0.1');
-      socket.once('connect', () => socket.write('ping'));
-      socket.once('error', reject);
-      let seen = '';
-      socket.on('data', (chunk) => { seen += chunk; if (seen === 'ping') { socket.destroy(); resolve(seen); } });
-      setTimeout(() => reject(new Error(`no echo through the forwarder (saw ${JSON.stringify(seen)})`)), 5000);
-    });
-    assert.equal(reply, 'ping');
+    for (const header of [`Authorization: Bearer ${KEY}`, `x-api-key: ${KEY}`]) {
+      const request = authedRequest(header);
+      const { seen } = await exchange({ host: '127.0.0.1', port, payload: request, until: 'ping' });
+      // The whole request, head included, reaches the target byte for byte.
+      assert.equal(seen, request);
+    }
+    assert.equal(target.state.connections, 2);
   } finally {
     child.kill('SIGKILL');
     target.server.close();
   }
+});
+
+// nonLoopbackPrivateIPv4 returns a private, non-loopback IPv4 address of this
+// host (a CI runner's eth0), or '' when the host has none.
+function nonLoopbackPrivateIPv4() {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (entry.family === 'IPv4' && !entry.internal && legalForwarderBind(entry.address)) return entry.address;
+    }
+  }
+  return '';
+}
+
+test('serve rejects an unauthenticated request from a non-loopback address without reaching the model server', async (t) => {
+  // The forwarder's whole exposure is to non-loopback peers (other
+  // containers on the bridge, LAN hosts), so this binds a private,
+  // non-loopback address of this host the way the forwarder binds the
+  // bridge gateway, and connects from that address.
+  const address = nonLoopbackPrivateIPv4();
+  if (!address) { t.skip('this host has no private non-loopback IPv4 address'); return; }
+  const target = await echoServer();
+  const { child, port } = await serveForwarder(['--bind', address, '--target-port', String(target.port)]);
+  try {
+    for (const header of ['X-Nothing: here', 'Authorization: Bearer wrong-key', 'x-api-key: wrong-key']) {
+      const { seen, from } = await exchange({ host: address, port, localAddress: address, payload: authedRequest(header) });
+      assert.equal(from, address);
+      assert.match(seen, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+      assert.doesNotMatch(seen, /ping/);
+    }
+    // Raw bytes that are not an authenticated HTTP request are refused too.
+    const raw = await exchange({ host: address, port, localAddress: address, payload: 'ping\r\n\r\n' });
+    assert.match(raw.seen, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+    assert.equal(target.state.connections, 0, 'an unauthenticated client must never reach the model server');
+    // The same peer with the key is forwarded.
+    const ok = await exchange({ host: address, port, localAddress: address, payload: authedRequest(`x-api-key: ${KEY}`), until: 'ping' });
+    assert.match(ok.seen, /ping$/);
+    assert.equal(target.state.connections, 1);
+  } finally {
+    child.kill('SIGKILL');
+    target.server.close();
+  }
+});
+
+test('serve gives loopback clients no exemption from the key', async () => {
+  const target = await echoServer();
+  const { child, port } = await serveForwarder(['--bind', '127.0.0.1', '--target-port', String(target.port)]);
+  try {
+    const { seen } = await exchange({ host: '127.0.0.1', port, payload: authedRequest('X-Nothing: here') });
+    assert.match(seen, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+    assert.equal(target.state.connections, 0);
+  } finally {
+    child.kill('SIGKILL');
+    target.server.close();
+  }
+});
+
+test('serve refuses to start without the model server key (fail closed)', async () => {
+  const env = { ...process.env };
+  delete env.HIVE_LOCAL_MODEL_KEY;
+  const refused = spawn(process.execPath, [FORWARDER, '--serve', '--bind', '127.0.0.1', '--target-port', '1'],
+    { stdio: ['ignore', 'pipe', 'pipe'], env });
+  const [code, out] = await new Promise((resolve) => {
+    let text = '';
+    refused.stderr.on('data', (c) => { text += c; });
+    refused.stdout.on('data', (c) => { text += c; });
+    refused.once('exit', (c) => resolve([c, text]));
+  });
+  assert.equal(code, 2);
+  assert.match(out, /refuses to start without the model server key in HIVE_LOCAL_MODEL_KEY/);
+  assert.doesNotMatch(out, /port=/);
 });
 
 test('serve exits on SIGTERM and refuses to bind anything but a private address', async () => {
@@ -181,7 +295,7 @@ test('serve exits on SIGTERM and refuses to bind anything but a private address'
   // The design allows the container network's gateway address only: a public
   // or wildcard bind is refused up front, not started and failed later.
   const refused = spawn(process.execPath, [FORWARDER, '--serve', '--bind', '0.0.0.0', '--target-port', String(target.port)],
-    { stdio: ['ignore', 'pipe', 'pipe'] });
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HIVE_LOCAL_MODEL_KEY: KEY } });
   const [code, err] = await new Promise((resolve) => {
     let out = '';
     refused.stderr.on('data', (c) => { out += c; });

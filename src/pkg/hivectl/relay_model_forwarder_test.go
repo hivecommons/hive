@@ -68,14 +68,13 @@ func TestRelayModelForwarderPlan(t *testing.T) {
 		t.Fatalf("v6 plan = %+v, want target ::1", v6)
 	}
 
-	// A default https port is forwarded when the URL names none.
-	https, err := relayModelForwarderPlan(context.Background(), "https://localhost/", "docker",
-		relayModelForwarderTestDeps("linux", linux, map[string]bool{"127.0.0.1:443": true}, "127.0.0.1", "::1", linux))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !https.Forward || https.TargetPort != 443 {
-		t.Fatalf("https plan = %+v, want target port 443", https)
+	// An https loopback server that needs the forwarder is refused: the
+	// forwarder authenticates connections by their request headers, which
+	// TLS hides, and never forwards one it could not authenticate.
+	if _, err := relayModelForwarderPlan(context.Background(), "https://localhost/", "docker",
+		relayModelForwarderTestDeps("linux", linux, map[string]bool{"127.0.0.1:443": true}, "127.0.0.1", "::1", linux)); err == nil ||
+		!strings.Contains(err.Error(), "authenticating gateway forwarder") {
+		t.Fatalf("https plan err = %v, want the authenticating-forwarder refusal", err)
 	}
 
 	for _, tt := range []struct {
@@ -210,6 +209,8 @@ func containsSuffix(parts []string, suffix string) bool {
 func TestLaunchRelayContainerRunsModelForwarder(t *testing.T) {
 	h := newRelayLaunchHarness(t, "codex")
 	t.Setenv("HIVE_LOCAL_MODEL_URL", "http://127.0.0.1:11434/v1")
+	t.Setenv("HIVE_LOCAL_MODEL_KEY_ENV", "TEST_LOCAL_MODEL_KEY")
+	t.Setenv("TEST_LOCAL_MODEL_KEY", "sk-forwarder-secret")
 	prev := relayModelForwarderPlanner
 	relayModelForwarderPlanner = func(ctx context.Context, rawURL, runtimeName string, deps relayModelForwarderDeps) (*relayModelForwarderResult, error) {
 		return &relayModelForwarderResult{Forward: true, Bind: "172.17.0.1", TargetHost: "127.0.0.1", TargetPort: 11434}, nil
@@ -240,6 +241,18 @@ func TestLaunchRelayContainerRunsModelForwarder(t *testing.T) {
 	} {
 		if !contains(forwarder, want) {
 			t.Errorf("forwarder argv lacks %q: %v", want, forwarder)
+		}
+	}
+	// The forwarder authenticates with the relay's key, passed name-only so
+	// the value never lands in argv.
+	if !contains(forwarder, "-e=HIVE_LOCAL_MODEL_KEY") {
+		t.Errorf("forwarder argv lacks the name-only key env: %v", forwarder)
+	}
+	for _, call := range h.fake.all() {
+		for _, a := range call {
+			if strings.Contains(a, "sk-forwarder-secret") {
+				t.Errorf("the model server key leaked into argv: %v", call)
+			}
 		}
 	}
 	if contains(forwarder, "--rm") || contains(forwarder, "--network=none") {
@@ -333,5 +346,49 @@ func TestLaunchRelayContainerModelServerUnreachable(t *testing.T) {
 	}
 	if left := h.stageDirs(t); len(left) != 0 {
 		t.Errorf("staging dirs left behind: %v", left)
+	}
+}
+
+// TestLaunchRelayContainerModelForwarderNeedsKey pins the fail-closed rule of
+// the #25634 review: a loopback-only model server that needs the gateway
+// forwarder is never exposed on the gateway without the relay's model server
+// key, so the launch fails before any forwarder or relay container starts.
+func TestLaunchRelayContainerModelForwarderNeedsKey(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		keyEnv string
+		key    string
+	}{
+		{name: "no key variable named"},
+		{name: "key variable empty", keyEnv: "TEST_LOCAL_MODEL_KEY"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRelayLaunchHarness(t, "codex")
+			t.Setenv("HIVE_LOCAL_MODEL_URL", "http://127.0.0.1:11434/v1")
+			t.Setenv("HIVE_LOCAL_MODEL_KEY_ENV", tt.keyEnv)
+			t.Setenv("TEST_LOCAL_MODEL_KEY", tt.key)
+			prev := relayModelForwarderPlanner
+			relayModelForwarderPlanner = func(ctx context.Context, rawURL, runtimeName string, deps relayModelForwarderDeps) (*relayModelForwarderResult, error) {
+				return &relayModelForwarderResult{Forward: true, Bind: "172.17.0.1", TargetHost: "127.0.0.1", TargetPort: 11434}, nil
+			}
+			t.Cleanup(func() { relayModelForwarderPlanner = prev })
+			h.fake.startupLogs = "port=45678\n"
+
+			err := h.launch(t)
+			if err == nil || !strings.Contains(err.Error(), "requires the model server key") {
+				t.Fatalf("err = %v, want the fail-closed key refusal", err)
+			}
+			for _, call := range h.fake.all() {
+				if containsSuffix(call, "/local-model-forwarder.js") {
+					t.Errorf("no forwarder may start without a key: %v", call)
+				}
+				if len(call) > 2 && call[1] == "run" && call[2] == "-d" {
+					t.Errorf("no container may start: %v", call)
+				}
+			}
+			if left := h.stageDirs(t); len(left) != 0 {
+				t.Errorf("staging dirs left behind: %v", left)
+			}
+		})
 	}
 }

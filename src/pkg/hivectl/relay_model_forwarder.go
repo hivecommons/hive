@@ -35,6 +35,18 @@ const (
 	relayModelForwarderLogDetailMax = 300
 )
 
+// relayModelForwarderKeyEnv is the variable the forwarder helper reads its
+// key from; it is the same name the relay container gets its key under, and
+// it travels name-only (-e NAME), so the value never lands in argv.
+const relayModelForwarderKeyEnv = "HIVE_LOCAL_MODEL_KEY"
+
+// relayModelForwarderNoKeyError is the fail-closed refusal of a forwarder for
+// a relay without a model server key.
+const relayModelForwarderNoKeyError = "the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder, " +
+	"which would expose it on the container network's gateway (reachable from other containers and LAN peers); " +
+	"the forwarder requires the model server key on every connection, so name it with: " +
+	"hivectl hives relay edit <name> --model-server-key-env <VAR> (and export VAR), or bind the model server to an address the container can reach"
+
 // relayModelForwarderPortRe matches the port line the serve helper prints
 // once it is listening (`port=45312`), at the start of a line like the
 // Justfile's `sed -n 's/^port=//p'`.
@@ -111,6 +123,13 @@ func relayModelForwarderPlan(ctx context.Context, rawURL, runtimeName string, de
 		// 0.0.0.0 or to the bridge itself), so the container reaches it
 		// through the alias directly.
 		return &relayModelForwarderResult{Reason: "the gateway already reaches the model server"}, nil
+	}
+	if u.Scheme == "https" {
+		// The forwarder authenticates each connection by its first request's
+		// headers, which TLS hides; it never forwards a connection it could
+		// not authenticate, so an https server that needs it is refused
+		// (the same refusal as plan() in the helper).
+		return nil, errors.New("an https model server on loopback cannot be reached through the authenticating gateway forwarder; serve it over http on loopback, or bind it to an address the container can reach")
 	}
 	if !relayModelForwarderBindLegal(gateway) {
 		// The server needs a forwarder (it answered nowhere on the gateway)
@@ -218,11 +237,20 @@ type relayModelForwarderRun struct {
 // network — the same network position the Justfile's host-run forwarder has
 // (it must bind the container bridge's gateway address and reach the host's
 // loopback; never the relay container itself, which stays on the bridge). It
-// returns nil when no forwarder is needed. The container is recorded on st so
+// returns nil when no forwarder is needed.
+//
+// The forwarder authenticates every connection with key, the relay's model
+// server key (the helper answers 401 to a first request without it, and never
+// dials the model server for it): the gateway is reachable from every
+// container on the bridge and, under the weak host model, from LAN peers, so
+// a loopback-only server must not appear there unauthenticated. With no key
+// the launch fails closed instead of starting a forwarder. The key reaches
+// the forwarder container as a name-only -e (HIVE_LOCAL_MODEL_KEY), never in
+// argv. The container is recorded on st so
 // cleanup removes it with the relay's own; the helper's parent-death watch is
 // inert inside a container (its parent is the container's init), so a
 // launcher killed without cleanup is swept by the next launch of the instance.
-func (p *relayLaunchPlan) startModelForwarder(ctx context.Context, rawURL string, st *relayLaunchStaging) (*relayModelForwarderRun, error) {
+func (p *relayLaunchPlan) startModelForwarder(ctx context.Context, rawURL, key string, st *relayLaunchStaging) (*relayModelForwarderRun, error) {
 	decision, err := relayModelForwarderPlanner(ctx, rawURL, p.runtime, relayModelForwarderDeps{
 		platform:  runtime.GOOS,
 		gatewayOf: p.modelForwarderGateway,
@@ -235,6 +263,10 @@ func (p *relayLaunchPlan) startModelForwarder(ctx context.Context, rawURL string
 	if decision == nil || !decision.Forward {
 		return nil, nil
 	}
+	if key == "" {
+		return nil, errors.New(relayModelForwarderNoKeyError)
+	}
+	p.env.set(relayModelForwarderKeyEnv, key)
 	name := relayModelForwarderName(p.cfg.Name)
 	// Remove a leftover forwarder of this instance from a launch that was
 	// killed without cleanup: it owns the name this launch wants.
@@ -246,6 +278,7 @@ func (p *relayLaunchPlan) startModelForwarder(ctx context.Context, rawURL string
 		name:        name,
 		hostNetwork: true,
 		detached:    true,
+		envArgs:     []string{relayModelForwarderKeyEnv},
 		args: []string{
 			"/usr/local/bin/lib/local-model-forwarder.js", "--serve",
 			"--bind", decision.Bind,

@@ -1674,8 +1674,13 @@ runtime translates the alias itself (Docker Desktop, rootless runtimes, podman m
 endpoint is used directly, and on a plain Linux host a launch whose model server answers nowhere on
 loopback fails before the container starts. The forwarder's port is reachable from other containers on
 the runtime's default bridge (and, under the Linux weak host model, from the LAN) for the launch's
-lifetime — the same exposure a server bound to a private address has, narrowed by the random port; the
-server's own key still authenticates every client. Setting a model
+lifetime, so the forwarder authenticates every connection itself: the first request on a connection
+must carry the relay's model server key (`--model-server-key-env`) as `Authorization: Bearer <key>` or
+`x-api-key: <key>`, or it is answered 401 and closed without reaching the model server — whether or not
+the server checks a key of its own. A relay without a key whose server would need the forwarder fails
+the launch instead (fail closed), and so does an `https` loopback server that would need it, because
+the forwarder cannot read request headers through TLS; set a key, or bind the server to an address the
+container can reach. Setting a model
 server implies budget
 kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
 (cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:

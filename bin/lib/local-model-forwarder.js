@@ -11,13 +11,24 @@
 // — and exits with the launcher (SIGTERM from its cleanup trap, or the
 // parent-death watch when the launcher is killed without one).
 //
-// Exposure note (review of #25178): the gateway address is reachable from
-// every container on the runtime's default bridge and, under the Linux weak
-// host model (default arp_ignore=0), the host answers ARP for it on the LAN,
-// so LAN peers can also reach the forwarder's port for the launch's lifetime.
-// That is the same exposure the old "bind the server to a private address"
-// advice carried, narrowed by the random port and the launch-owned lifetime;
-// the model server's own key still authenticates every client end to end.
+// Exposure note (review of #25178, #25634): the gateway address is reachable
+// from every container on the runtime's default bridge and, under the Linux
+// weak host model (default arp_ignore=0), the host answers ARP for it on the
+// LAN, so LAN peers can also reach the forwarder's port for the launch's
+// lifetime. The forwarder therefore authenticates every connection ITSELF and
+// never relies on the model server having a key of its own: the first HTTP
+// request on a connection must carry the relay's model server key (from
+// HIVE_LOCAL_MODEL_KEY, never argv) as `Authorization: Bearer <key>` or
+// `x-api-key: <key>` — the headers the claude, codex and opencode clients
+// send — or the forwarder answers 401 and closes the connection without ever
+// dialing the model server. Loopback peers get no exemption. `--serve` with no
+// key refuses to start (fail closed), the launchers refuse to plan a forwarder
+// for a relay without --model-server-key-env, and an https target is refused
+// because the forwarder cannot read a request's headers through TLS.
+//
+// A connection is authorized once, by its first request: later keep-alive
+// requests on it can only come from the same client, which already proved
+// the key, and an unauthenticated peer must open its own connection.
 //
 //   node local-model-forwarder.js --plan <url> <runtime>
 //     Prints `forward=no` plus a reason, or `forward=yes` plus `bind=`,
@@ -25,10 +36,12 @@
 //     `--serve`. Exits 2 when the model server is not reachable on loopback
 //     at all, so the launch fails before the container starts.
 //
-//   node local-model-forwarder.js --serve --bind <ip> --target-port <port> \
-//     [--port <port>] [--target-host <host>]
-//     Prints `port=<n>` once listening, then forwards until it is stopped.
+//   HIVE_LOCAL_MODEL_KEY=<key> node local-model-forwarder.js --serve \
+//     --bind <ip> --target-port <port> [--port <port>] [--target-host <host>]
+//     Prints `port=<n>` once listening, then forwards authenticated
+//     connections until it is stopped. Exits 2 without a key.
 
+const crypto = require('crypto');
 const net = require('net');
 const os = require('os');
 const { execFile } = require('child_process');
@@ -44,6 +57,13 @@ const EXIT_LISTEN_FAILED = 1;
 // Podman's netavark default network is `podman`; older releases called it
 // `bridge`. Both are tried so the gateway lookup survives either name.
 const PODMAN_DEFAULT_NETWORKS = ['podman', 'bridge'];
+// The environment variable the forwarder reads its key from (never argv, so
+// the key stays out of `ps` and the runtime's container config).
+const KEY_ENV = 'HIVE_LOCAL_MODEL_KEY';
+// Bounds on an unauthenticated connection: the request head it must send
+// before anything is forwarded, and how long it may take to send it.
+const MAX_REQUEST_HEAD_BYTES = 64 * 1024;
+const AUTH_TIMEOUT_MS = 10000;
 
 function stripBrackets(host) {
   return String(host).replace(/^\[|\]$/g, '');
@@ -94,7 +114,9 @@ function addressOnHost(address, interfaces) {
   return false;
 }
 
-// legalForwarderBind is the ONE rule for which bind addresses the forwarder
+// legalForwarderBind is the ONE rule (mirrored in Go as
+// relayModelForwarderBindLegal in src/pkg/hivectl/relay_model_forwarder.go;
+// change both together) for which bind addresses the forwarder
 // may listen on: neither wildcard, and nothing outside the private ranges
 // (loopback included, as local-model-endpoint's isPrivateAddress defines it).
 // plan and serve both answer through it so they cannot disagree: a bridge
@@ -143,6 +165,14 @@ async function plan(rawUrl, runtime, opts = {}) {
     // to the bridge itself), so the container reaches it through the alias.
     return { forward: false, reason: 'the gateway already reaches the model server' };
   }
+  if (url.protocol === 'https:') {
+    // The forwarder authenticates each connection by reading its first
+    // request's headers, which TLS hides; it never forwards a connection it
+    // could not authenticate, so an https server that needs it is refused.
+    throw new Error(
+      'an https model server on loopback cannot be reached through the authenticating gateway forwarder; '
+      + 'serve it over http on loopback, or bind it to an address the container can reach');
+  }
   if (!legalForwarderBind(gateway)) {
     // The server needs a forwarder (it answered nowhere on the gateway) and
     // this bridge is outside the ranges the forwarder may bind — the same
@@ -169,26 +199,100 @@ async function plan(rawUrl, runtime, opts = {}) {
   return { forward: true, bind: gateway, targetHost, targetPort: port };
 }
 
+// keyMatches compares a presented credential to the key in constant time.
+function keyMatches(presented, key) {
+  const a = Buffer.from(String(presented));
+  const b = Buffer.from(String(key));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// requestHeadAuthorized reports whether an HTTP request head (everything up to
+// the blank line) carries key as `Authorization: Bearer <key>` or
+// `x-api-key: <key>`. An empty key authorizes nothing.
+function requestHeadAuthorized(head, key) {
+  if (!key) return false;
+  const lines = String(head).split('\r\n');
+  if (!/^[A-Z]+ \S+ HTTP\/1\.[01]$/.test(lines[0] || '')) return false;
+  for (const line of lines.slice(1)) {
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (name === 'x-api-key' && keyMatches(value, key)) return true;
+    if (name === 'authorization') {
+      const bearer = /^Bearer\s+(\S+)$/i.exec(value);
+      if (bearer && keyMatches(bearer[1], key)) return true;
+    }
+  }
+  return false;
+}
+
+// handleConnection gates one client connection: it buffers the client's first
+// request head (bounded in size and time), answers 401 and closes unless that
+// head carries the key, and only then dials targetHost:targetPort, replays
+// the buffered bytes and copies both directions. An unauthenticated client
+// never reaches the model server, whatever address it connects from.
+function handleConnection(socket, { key, targetHost, targetPort, connect = net.connect, authTimeoutMs = AUTH_TIMEOUT_MS }) {
+  let buffered = Buffer.alloc(0);
+  let decided = false;
+  const reject = (status) => {
+    decided = true;
+    socket.removeListener('data', onData);
+    socket.end(`HTTP/1.1 ${status}\r\nContent-Type: text/plain\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    setTimeout(() => socket.destroy(), 1000).unref();
+  };
+  const timer = setTimeout(() => { if (!decided) reject('408 Request Timeout'); }, authTimeoutMs);
+  timer.unref();
+  socket.on('error', () => { clearTimeout(timer); socket.destroy(); });
+  function onData(chunk) {
+    buffered = Buffer.concat([buffered, chunk]);
+    const end = buffered.indexOf('\r\n\r\n');
+    if (end < 0) {
+      if (buffered.length > MAX_REQUEST_HEAD_BYTES) { clearTimeout(timer); reject('431 Request Header Fields Too Large'); }
+      return;
+    }
+    clearTimeout(timer);
+    if (!requestHeadAuthorized(buffered.subarray(0, end).toString('latin1'), key)) {
+      reject('401 Unauthorized');
+      return;
+    }
+    decided = true;
+    socket.removeListener('data', onData);
+    socket.pause();
+    const upstream = connect(targetPort, targetHost);
+    const teardown = () => { socket.destroy(); upstream.destroy(); };
+    upstream.on('error', teardown);
+    socket.on('close', () => upstream.destroy());
+    upstream.write(buffered);
+    buffered = null;
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+    socket.resume();
+  }
+  socket.on('data', onData);
+}
+
 // serve listens on bind:port (port 0 lets the kernel pick a free port) and
-// copies every byte of every connection to targetHost:targetPort. It prints
-// `port=<n>` once listening and keeps running until it is stopped: SIGTERM or
-// SIGINT (the launcher's cleanup trap), or its parent's death (a launcher
-// killed without a cleanup trap must not leak the forwarder).
-function serve({ bind, port = 0, targetHost, targetPort }) {
+// forwards every AUTHENTICATED connection (handleConnection) to
+// targetHost:targetPort. It refuses to start without a key: the forwarder
+// never exposes a loopback-only server unauthenticated. It prints `port=<n>`
+// once listening and keeps running until it is stopped: SIGTERM or SIGINT
+// (the launcher's cleanup trap), or its parent's death (a launcher killed
+// without a cleanup trap must not leak the forwarder).
+function serve({ bind, port = 0, targetHost, targetPort, key = process.env[KEY_ENV] || '' }) {
   if (!legalForwarderBind(bind)) {
     console.error(`ERROR: the forwarder binds the container network's gateway address only, never ${bind}`);
     process.exitCode = EXIT_REFUSED;
     return;
   }
+  if (!key) {
+    console.error(`ERROR: the forwarder refuses to start without the model server key in ${KEY_ENV}: `
+      + 'it would expose the loopback-only model server unauthenticated on the container gateway');
+    process.exitCode = EXIT_REFUSED;
+    return;
+  }
   const server = net.createServer();
-  server.on('connection', (socket) => {
-    const upstream = net.connect(targetPort, targetHost);
-    socket.pipe(upstream);
-    upstream.pipe(socket);
-    const teardown = () => { socket.destroy(); upstream.destroy(); };
-    socket.on('error', teardown);
-    upstream.on('error', teardown);
-  });
+  server.on('connection', (socket) => handleConnection(socket, { key, targetHost, targetPort }));
   server.on('error', (e) => {
     console.error(`ERROR: the forwarder could not listen on ${bind}: ${e.message}`);
     process.exit(EXIT_LISTEN_FAILED);
@@ -209,7 +313,7 @@ function serve({ bind, port = 0, targetHost, targetPort }) {
 
 function usage() {
   console.error('usage: local-model-forwarder.js --plan <url> <runtime>');
-  console.error('       local-model-forwarder.js --serve --bind <ip> --target-port <port> [--port <port>] [--target-host <host>]');
+  console.error('       HIVE_LOCAL_MODEL_KEY=<key> local-model-forwarder.js --serve --bind <ip> --target-port <port> [--port <port>] [--target-host <host>]');
 }
 
 function parseServeArgs(argv) {
@@ -256,6 +360,8 @@ async function main(argv) {
   return EXIT_REFUSED;
 }
 
-module.exports = { addressOnHost, defaultGatewayOf, legalForwarderBind, plan, serve, stripBrackets, tcpReachable };
+module.exports = {
+  addressOnHost, defaultGatewayOf, handleConnection, legalForwarderBind, plan, requestHeadAuthorized, serve, stripBrackets, tcpReachable,
+};
 
 if (require.main === module) main(process.argv.slice(2)).then(code => { if (code !== null) process.exitCode = code; });

@@ -891,7 +891,7 @@ type relayHelperSpec struct {
 	image      string
 	uid, gid   int
 	entrypoint string
-	envArgs    []string // explicit NAME=VALUE (non-secret) args
+	envArgs    []string // explicit NAME=VALUE (non-secret) args, or a bare NAME the runtime reads from the launcher env (a secret)
 	mounts     []relayHelperMount
 	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
 	// only the rootless-Docker chown helper needs any.
@@ -2038,8 +2038,16 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		// (Docker Desktop, rootless runtimes, podman machine) or the server
 		// already listens on the gateway, the plan says no and the alias
 		// endpoint stands.
+		//
+		// The forwarder authenticates every connection with the relay's model
+		// server key and the launch fails closed without one (#25634 review):
+		// the gateway is reachable beyond this relay's container.
 		helperArgs := []string{url, alias}
-		forwarder, err := p.startModelForwarder(ctx, url, st)
+		modelKey := ""
+		if keyEnv := env.value(envModelServerKey); keyEnv != "" {
+			modelKey = env.value(keyEnv)
+		}
+		forwarder, err := p.startModelForwarder(ctx, url, modelKey, st)
 		if err != nil {
 			return nil, err
 		}
@@ -2051,8 +2059,8 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 			return nil, fmt.Errorf("the relay's local model server URL %s is not usable: %s", url, strings.TrimSpace(endpoint))
 		}
 		args = append(args, "-e=HIVE_LOCAL_MODEL_ENDPOINT="+strings.TrimSpace(endpoint))
-		if keyEnv := env.value(envModelServerKey); keyEnv != "" && env.value(keyEnv) != "" {
-			env.set("HIVE_LOCAL_MODEL_KEY", env.value(keyEnv))
+		if modelKey != "" {
+			env.set("HIVE_LOCAL_MODEL_KEY", modelKey)
 			args = append(args, "-e=HIVE_LOCAL_MODEL_KEY")
 		}
 		if forwarder != nil {

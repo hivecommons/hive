@@ -2912,7 +2912,8 @@ contribute-hive backend="" mode="docker": check-version
         # bound only to loopback does not answer. When the plan says so, a
         # small forwarder owned by this launch listens on the gateway address
         # (never 0.0.0.0, never a public interface) on a random port and
-        # copies bytes to the loopback endpoint; cleanup_container stops it
+        # copies the bytes of every connection that presents the model server
+        # key to the loopback endpoint; cleanup_container stops it
         # with the container, and its parent-death watch covers a launcher
         # killed without a cleanup. Where the runtime translates the alias
         # itself (Docker Desktop, rootless runtimes, podman machine) or the
@@ -2927,11 +2928,26 @@ contribute-hive backend="" mode="docker": check-version
             exit 1
           fi
           if [[ "$(plan_field forward)" == "yes" ]]; then
+            # The forwarder authenticates every connection with the relay's
+            # model server key (it answers 401 to a first request without it
+            # and never dials the server for it): the gateway is reachable
+            # from other containers and LAN peers. No key, no forwarder: fail
+            # closed instead of exposing a loopback-only server (#25634). The
+            # key reaches the forwarder through its environment, never argv.
+            if [[ -z "${HIVE_LOCAL_MODEL_KEY_ENV:-}" || -z "${!HIVE_LOCAL_MODEL_KEY_ENV:-}" ]]; then
+              echo "ERROR: the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder," >&2
+              echo "  which would expose it on the container network's gateway (reachable from other containers and LAN peers)." >&2
+              echo "  The forwarder requires the model server key on every connection: name it with" >&2
+              echo "  hivectl hives relay edit <name> --model-server-key-env <VAR> (and export VAR)," >&2
+              echo "  or bind the model server to an address the container can reach." >&2
+              exit 1
+            fi
             MODEL_SERVER_PLAN_BIND="$(plan_field bind)"
             MODEL_SERVER_PLAN_TARGET_HOST="$(plan_field target_host)"
             MODEL_SERVER_PLAN_TARGET_PORT="$(plan_field target_port)"
             MODEL_SERVER_FORWARDER_OUT="$(mktemp "${TMPDIR:-/tmp}/hive-model-forwarder.XXXXXX")"
-            node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --serve \
+            HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}" \
+              node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --serve \
               --bind "${MODEL_SERVER_PLAN_BIND}" --target-host "${MODEL_SERVER_PLAN_TARGET_HOST}" \
               --target-port "${MODEL_SERVER_PLAN_TARGET_PORT}" >"${MODEL_SERVER_FORWARDER_OUT}" 2>&1 &
             MODEL_SERVER_FORWARDER_PID=$!
