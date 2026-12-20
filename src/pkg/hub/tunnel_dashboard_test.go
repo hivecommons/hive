@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -127,7 +128,7 @@ func tdSignIn(t *testing.T, s *HubServer, login string) *http.Cookie {
 		t.Fatalf("open redirect = %q", w.Header().Get("Location"))
 	}
 	e := tdServe(s, tdHostRequest(http.MethodGet, loc.RequestURI()))
-	if e.Code != http.StatusSeeOther || e.Header().Get("Location") != "/" {
+	if e.Code != http.StatusSeeOther || !strings.HasPrefix(e.Header().Get("Location"), ssoHandoffPath+"?token=") {
 		t.Fatalf("enter = %d %q", e.Code, e.Header().Get("Location"))
 	}
 	for _, c := range e.Result().Cookies() {
@@ -341,5 +342,114 @@ func TestTunnelDashboardLinkHasNoPrivateAddress(t *testing.T) {
 	loc := w.Header().Get("Location")
 	if !strings.HasPrefix(loc, "https://"+tdHost+tunnelEnterPath+"?t=") || strings.Contains(loc, "192.168") {
 		t.Fatalf("open redirect = %q", loc)
+	}
+}
+
+func TestTunnelDashboardEnterHandsOffSignIn(t *testing.T) {
+	s, seen := newTunnelDashboardHub(t, tdDomain, true)
+	w := tdServe(s, tdHubRequest("/h/"+tdHive+"/open", tdOwner))
+	loc, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || w.Code != http.StatusSeeOther {
+		t.Fatalf("open = %d %v", w.Code, err)
+	}
+	e := tdServe(s, tdHostRequest(http.MethodGet, loc.RequestURI()))
+	next, err := url.Parse(e.Header().Get("Location"))
+	if err != nil || e.Code != http.StatusSeeOther || next.Host != "" || next.Path != ssoHandoffPath {
+		t.Fatalf("enter = %d %q, want a redirect to %s on the same host", e.Code, e.Header().Get("Location"), ssoHandoffPath)
+	}
+	token := next.Query().Get("token")
+	pub := ssoPublicKeyFromSeed(s.ssoSigningSeedForHive(tdHive, time.Now()))
+	user, role, _, err := VerifySSOTokenAcrossKeys([]string{pub}, token, tdHive, time.Now())
+	if err != nil || user != tdOwner || role != roleOwner {
+		t.Fatalf("handoff token = %q %q %v, want %q %q", user, role, err, tdOwner, roleOwner)
+	}
+	if _, _, _, err := VerifySSOTokenAcrossKeys([]string{pub}, token, "byo-alice--other", time.Now()); err == nil {
+		t.Fatal("handoff token is accepted by another hive")
+	}
+
+	// The handoff itself still needs the gate cookie.
+	hits := seen.hits.Load()
+	if w := tdServe(s, tdHostRequest(http.MethodGet, next.RequestURI())); w.Code != http.StatusUnauthorized {
+		t.Fatalf("handoff without the gate cookie = %d, want 401", w.Code)
+	}
+	if got := seen.hits.Load(); got != hits {
+		t.Fatal("handoff without the gate cookie reached the hive")
+	}
+	var gate *http.Cookie
+	for _, c := range e.Result().Cookies() {
+		if c.Name == tunnelGateCookie {
+			gate = &http.Cookie{Name: c.Name, Value: c.Value}
+		}
+	}
+	if gate == nil {
+		t.Fatal("enter set no gate cookie")
+	}
+	if w := tdServe(s, tdHostRequest(http.MethodGet, next.RequestURI(), gate)); w.Code != http.StatusOK {
+		t.Fatalf("handoff with the gate cookie = %d %s", w.Code, w.Body)
+	}
+	if path, _ := seen.last(); path != ssoHandoffPath {
+		t.Fatalf("spoke path = %q, want %q", path, ssoHandoffPath)
+	}
+}
+
+func TestMyHivesTunnelDashboardLink(t *testing.T) {
+	s, _ := newTunnelDashboardHub(t, tdDomain, true)
+	if err := saveSaaSUser(&SaaSUser{GitHubUsername: tdStranger, Hives: map[string]string{tdHive: "read"}}); err != nil {
+		t.Fatal(err)
+	}
+	const link = tdHubURL + "/h/" + tdHive + "/open"
+	for _, tc := range []struct {
+		name     string
+		user     string
+		domain   string
+		disabled bool
+		report   *spoke.HubTunnelReport
+		wantURL  string
+		wantUp   bool
+	}{
+		{"owner, tunnel up", tdOwner, tdDomain, false, &spoke.HubTunnelReport{Up: true, Dashboard: true}, link, true},
+		{"owner, tunnel down", tdOwner, tdDomain, false, &spoke.HubTunnelReport{Dashboard: true}, link, false},
+		{"dashboard not tunnelled", tdOwner, tdDomain, false, &spoke.HubTunnelReport{Up: true}, "", false},
+		{"no tunnel", tdOwner, tdDomain, false, nil, "", false},
+		{"tunnels disabled on the hub", tdOwner, tdDomain, true, &spoke.HubTunnelReport{Up: true, Dashboard: true}, "", false},
+		{"no tunnel domain", tdOwner, "", false, &spoke.HubTunnelReport{Up: true, Dashboard: true}, "", false},
+		{"not the owner", tdStranger, tdDomain, false, &spoke.HubTunnelReport{Up: true, Dashboard: true}, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.tunnelDomain, s.tunnels.Disabled = tc.domain, tc.disabled
+			s.mu.Lock()
+			s.registry.Hives = []RegistryEntry{{
+				ID: tdHive, Owner: tdOwner, HiveType: SelfServiceHiveType, Online: true,
+				LastHeartbeat: time.Now().Format(time.RFC3339),
+				DashboardURL:  "http://192.168.1.20:3001", HubTunnel: tc.report,
+			}}
+			s.mu.Unlock()
+			body, err := s.buildMyHivesResponse(tc.user, url.Values{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Hives []struct {
+					ID  string `json:"id"`
+					URL string `json:"tunnelDashboardUrl"`
+					Up  bool   `json:"tunnelDashboardUp"`
+				} `json:"hives"`
+			}
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Hives) != 1 || got.Hives[0].ID != tdHive {
+				t.Fatalf("my-hives rows = %s", body)
+			}
+			if h := got.Hives[0]; h.URL != tc.wantURL || h.Up != tc.wantUp {
+				t.Fatalf("tunnel dashboard link = %q up=%v, want %q up=%v", h.URL, h.Up, tc.wantURL, tc.wantUp)
+			}
+		})
+	}
+	// A hosted hive never gets one, whatever its heartbeat reports.
+	s.tunnelDomain, s.tunnels.Disabled = tdDomain, false
+	hosted := RegistryEntry{ID: "hosted-acme", HubTunnel: &spoke.HubTunnelReport{Up: true, Dashboard: true}}
+	if got := s.tunnelDashboardURL(hosted, tdOwner, loadSaaSUser(tdOwner)); got != "" {
+		t.Fatalf("hosted hive link = %q", got)
 	}
 }
