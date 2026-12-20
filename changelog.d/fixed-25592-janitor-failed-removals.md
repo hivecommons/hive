@@ -1,1 +1,0 @@
-- The data janitor now reports why deletions failed, in the log, in `/api/status` and in the size-guard banner, instead of suggesting the files were kept on purpose (#25592).
