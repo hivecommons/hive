@@ -73,6 +73,32 @@ reading ends a claim early; an `ok`, `limited` or `unknown` reading, or a
 contributor markers only in comments by the configured `LedgerAuthor` login (set it to the
 same App bot login the reconciler trusts); a marker from any other account is ignored.
 
+On a repository a hive-lite spoke serves (reef, school; `Options.HiveLite`,
+[#25290](https://github.com/hivecommons/hive/issues/25290)) the stage labels
+alone do not keep hive-lite's own workers off an item: those workers honour
+only hive-lite's lease. There a claim first takes the lease through the relay
+protocol (`src/pkg/hivelitequeue`) and does not write the claim if hive-lite
+offers a different item. It leaves `hive-lite/actionable` in place, because
+removing the label makes hive-lite close the item and restart it minutes after
+the label returns. The claim's expiry is capped at the lease length
+(`hivelitequeue.ClaimTTL`, 30 minutes) whatever the service TTL, and each
+heartbeat renews the lease before it moves the expiry, so `stage/020-claimed`
+never outlives the lease. `submit_work` reports the PR through the lease so
+hive-lite adopts it, and records the report in the ledger comment, so a retry
+does not report it twice. A release, or a block that does not need a person,
+gives the lease back. A park for a person reports `task_failed`. The reaper
+gives back the lease of a claim it ends, whether the claim lapsed or a usage
+takeover ended it, so hive-lite offers the item again at once. `list_tasks`
+there shows only what `hivelitequeue.Offerable` says the spoke would lease.
+
+The lease lives in the memory of the writer that took it. If hive-lite reports
+the lease lost, the claim ends and the issue goes back to `stage/010`. A writer
+without the lease (another writer made the claim, or the writer restarted)
+asks hive-lite for the item again. If hive-lite leases it, the old lease is
+gone and the claim carries on under the new one. If hive-lite refuses, the
+old lease still stands, so the writer leaves the claim alone and answers
+`ErrLeaseElsewhere`. The claim then runs out no later than that lease.
+
 The hub's label writes are also journaled against the item's `updated_at`
 from the reconcile's fresh re-read (`Enforce`, above): the mutation journal otherwise treats "remove `stage/020`
 from #N" as applied forever, so a label another writer put back could never

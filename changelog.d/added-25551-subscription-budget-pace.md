@@ -1,1 +1,0 @@
-- Hives with no token budget get a budget pace from their subscription's own usage window, in `GET /api/governor/budget-pace` and the admin MCP's `budget_pace_read` ([#25551](https://github.com/hivecommons/hive/issues/25551)).

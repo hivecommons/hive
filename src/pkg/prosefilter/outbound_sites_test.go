@@ -138,6 +138,7 @@ var outboundSites = map[string]outboundSite{
 	"dashboard.(*Server).handleCopilotAuthStart":         machine(reasonAuth),
 	"dashboard.(*Server).handleReleaseChannelSwitch":     machine(reasonSpokeToHub),
 	"dashboard.(*Server).handleSelfUpgrade":              machine(reasonSpokeToHub),
+	"dashboard.(*Server).handleUpgradePause":             machine(reasonSpokeToHub),
 	"dashboard.(*Server).hubRequest":                     machine(reasonSpokeToHub),
 	"dashboard.(*Server).pollCopilotToken":               machine(reasonAuth),
 	"dashboard.(*Server).postBenchmarksBatch":            machine(reasonSpokeToHub),

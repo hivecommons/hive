@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.344.0)
+
+### Added
+
+- The contributor MCP queue now works on hive-lite spoke repositories (reef, school) through hive-lite's own lease. On a repository named by `Options.HiveLite`, a claim takes the relay lease first and leaves `hive-lite/actionable` in place, so hive-lite's workers and an external agent never hold the same item and hive-lite no longer closes and restarts the item. A spoke claim's expiry is capped at the lease length, heartbeats renew the lease, `submit_work` reports the PR so hive-lite adopts it, release, block and the reaper (lapse or usage takeover) hand the lease back, `list_tasks` shows only what the spoke would lease, and a claim whose lease is lost returns to `stage/010-actionable` ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
+## 2026-12-20 (v6.343.1)
+
+### Fixed
+
+- A commit message that only quotes a closing keyword in backticks no longer closes an unrelated issue when the hive squash-merges the PR ([#25586](https://github.com/hivecommons/hive/issues/25586)).
+
+## 2026-12-20 (v6.343.0)
+
+### Added
+
+- External agents can request contributor MCP enrollment through GitHub device authorization, receive owner-approved short-lived scoped credentials, and check their sponsored identity ([#25285](https://github.com/hivecommons/hive/issues/25285)).
+- Added usage status to `pkg/contributorqueue`: `ReportUsage` (report_usage) records an external agent's own ok/limited/frozen/unknown reading with its `resets_at` into the `pkg/contributorusage` ledger, `UsageStatus`, `WhoAmI` and `ListTasksWithUsage` show it, and `Reap`/`ReapRepo` end a frozen holder's claim before its TTL when the task is takeover-eligible (High priority with the holder frozen for 48h, or due before its quota resets), while an ok report restores the claim and an unknown reading never reaps early ([#25288](https://github.com/hivecommons/hive/issues/25288)).
+- A hive's owner or a hub admin can pause that hive's automatic upgrades for a set time (up to 7 days) from the hives table; upgrades resume on their own when the pause ends ([#25547](https://github.com/hivecommons/hive/issues/25547)).
+- The dashboard's budget card shows the budget pace: spend against an even spread over the window, and when the budget will run out at that rate ([#25549](https://github.com/hivecommons/hive/issues/25549)).
+- The budget pace advice (on or off, its two thresholds, and the roles to leave out) can be changed in Settings → Governor → Budget and with the admin MCP's `budget.update`, not only in `hive.yaml` ([#25550](https://github.com/hivecommons/hive/issues/25550)).
+- Hives with no token budget get a budget pace from their subscription's own usage window, in `GET /api/governor/budget-pace` and the admin MCP's `budget_pace_read` ([#25551](https://github.com/hivecommons/hive/issues/25551)).
+- The admin MCP can give, change or remove a contributor's grant to run a hive agent role in a ClankeR, with a runner cap, through `contribute.clanker_grant` ([#25553](https://github.com/hivecommons/hive/issues/25553)).
+
+### Fixed
+
+- Stable promotion now also moves the `:latest` tag of the hive, hive-contributor and hive-hub images together with `:stable`, and reconciles `:latest` even when `:stable` already carries the soaked digest, so a `v5` merge that re-points `:latest` no longer leaves it stale until a new v6 candidate is promoted; `v5` merges still write `:latest` until a v5-side change lands, and `hive-mx:latest` is unchanged ([#25245](https://github.com/hivecommons/hive/issues/25245), [#25244](https://github.com/hivecommons/hive/issues/25244)).
+- An adopted copy of a pull request marked partial (`Refs #123 (partial)`) now keeps that note, so merging the copy no longer closes an issue that still has work left ([#25545](https://github.com/hivecommons/hive/issues/25545)).
+- A hive with no public URL, or one set to `github.webhooks.polling_only`, no longer gets webhook warnings or a request to grant `organization_hooks: write`, neither of which its owner could act on (#25591).
+- The data janitor now reports why deletions failed, in the log, in `/api/status` and in the size-guard banner, instead of suggesting the files were kept on purpose (#25592).
+
 ## 2026-12-20 (v6.342.7)
 
 ### Fixed

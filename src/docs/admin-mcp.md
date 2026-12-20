@@ -1260,6 +1260,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
@@ -1305,6 +1306,13 @@ an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
 `version_read.startedAt` for a new process start before retrying. `hive.upgrade`
 is not exposed; the self-upgrade exclusion is unchanged.
+
+`upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
+hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
+and ends the pause. Both go through the owner-only `/api/upgrade-pause`, which
+relays to the hub with the hive's own dashboard token. The hub keeps the
+pause, so it works only for hives the hub upgrades. **Upgrade now** still
+works during a pause.
 
 The two GitHub API cap operations change the API proxy's per-agent hourly
 cap, the same settings as the dashboard's Forge App and agent General

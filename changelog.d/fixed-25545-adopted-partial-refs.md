@@ -1,1 +1,0 @@
-- An adopted copy of a pull request marked partial (`Refs #123 (partial)`) now keeps that note, so merging the copy no longer closes an issue that still has work left ([#25545](https://github.com/hivecommons/hive/issues/25545)).

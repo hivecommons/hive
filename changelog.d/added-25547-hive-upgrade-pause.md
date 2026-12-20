@@ -1,1 +1,0 @@
-- A hive's owner or a hub admin can pause that hive's automatic upgrades for a set time (up to 7 days) from the hives table; upgrades resume on their own when the pause ends ([#25547](https://github.com/hivecommons/hive/issues/25547)).
