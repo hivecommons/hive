@@ -92,6 +92,7 @@ func (s *Server) handleKnowledgeTOC(w http.ResponseWriter, r *http.Request) {
 	if agentScope, ok := s.knowledgeAgentScope(r); ok {
 		facts = agentScope.Filter(facts)
 	}
+	facts = s.filterHiddenInboxFacts(r, facts)
 	toc := knowledge.BuildTOC(facts, scope, limit)
 	resp := map[string]interface{}{
 		"enabled":   true,
