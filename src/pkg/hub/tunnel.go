@@ -14,9 +14,13 @@ const tunnelContributePrefix = "api/contribute"
 
 // registerTunnelRoutes wires the spoke tunnel: the hive dials GET /api/tunnel
 // (authenticated with its per-hive heartbeat bearer), and the hub forwards
-// /h/<hive-id>/... over it. HIVE_HUB_TUNNEL_DISABLED=1 turns it all off.
+// /h/<hive-id>/... (relay paths only) over it. HIVE_HUB_TUNNEL_DISABLED=1
+// turns it all off. With HIVE_HUB_TUNNEL_DASHBOARD_DOMAIN set, the owner's
+// dashboard is served on <hive-id>.<domain> (tunnel_dashboard.go).
 func (s *HubServer) registerTunnelRoutes() {
 	s.tunnels.Disabled = os.Getenv("HIVE_HUB_TUNNEL_DISABLED") == "1"
+	s.tunnelDomain = tunnelDashboardDomainFromEnv()
+	s.mux.HandleFunc("GET "+tunnelDashboardOpenPattern, s.handleTunnelDashboardOpen)
 	s.tunnels.BytesPerSecond = tunnelLimitEnv("HIVE_HUB_TUNNEL_MAX_BYTES_PER_SEC")
 	s.tunnels.MaxStreams = tunnelLimitEnv("HIVE_HUB_TUNNEL_MAX_STREAMS")
 	s.tunnels.OnEvent = func(hiveID, event, detail string) {
@@ -47,21 +51,17 @@ func (s *HubServer) authenticateTunnel(r *http.Request) (string, bool) {
 }
 
 // authorizeTunnelRequest returns 0 to forward, or the status to answer with.
-// Relay paths pass (the spoke authenticates them). Everything else requires a
-// signed-in hub session of the hive's owner.
+// Only relay paths pass (the spoke authenticates them). The hive's dashboard is
+// never served under the hub's own address: pages there would share the hub's
+// cookies and storage, and the dashboard expects to sit at the root of its
+// host. It is served on the hive's own host instead (tunnel_dashboard.go).
+// Ask has its own, more specific routes under /h/<hive-id>/ (ask.go).
 func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
 	rest := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/h/"+hiveID), "/")
 	if rest == tunnelContributePrefix || strings.HasPrefix(rest, tunnelContributePrefix+"/") {
 		return 0
 	}
-	actor, user, _ := s.hubMCPSessionUser(r)
-	if user == nil {
-		return http.StatusUnauthorized
-	}
-	if !s.hubMCPOwnsHive(actor, user, hiveID) {
-		return http.StatusForbidden
-	}
-	return 0
+	return http.StatusNotFound
 }
 
 // tunnelUsable is the one rule for "this hive's tunnel can carry traffic":
