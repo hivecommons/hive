@@ -62,7 +62,14 @@ record, which the issue reconciler reads like any other claim marker, so the
 reconciler derives the same `020` the queue wrote instead of replacing it. The
 `at=` and `until=` fields are load-bearing: `at=` is restamped on every
 heartbeat and bounds the claim's lifetime to the TTL from its last write, and a
-record copied without them reads as lapsed. The queue honours `hive:claim` and
+record copied without them reads as lapsed. A claim can also end before its
+TTL: when the holder has reported `frozen` through `report_usage` and the task
+is takeover-eligible (High priority with the holder frozen for 48h, a due date
+before its `resets_at`, or any due date while frozen with no reset), the reaper
+returns the issue to `stage/010-actionable` and the ledger records
+`ended (expired)` with `takeover-eligible: <reason>`. Only a current `frozen`
+reading ends a claim early; an `ok`, `limited` or `unknown` reading, or a
+`frozen` one that has lapsed, never does. The queue honours `hive:claim` and
 contributor markers only in comments by the configured `LedgerAuthor` login (set it to the
 same App bot login the reconciler trusts); a marker from any other account is ignored.
 
