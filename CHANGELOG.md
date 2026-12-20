@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.6)
+
+### Fixed
+
+- The `stage/080 item cannot merge yet` line that names each merge-gate item's blocker is now logged at Debug rather than Info, so the stage tracker, which rebuilds on every webhook, no longer floods the hive log with it; the merge-gate row's Tide reason and the CI detail now share one Tide-selection rule and cannot disagree ([#25635](https://github.com/hivecommons/hive/issues/25635)).
+
 ## 2026-12-20 (v6.348.5)
 
 ### Fixed
