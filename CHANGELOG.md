@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.4)
+
+### Fixed
+
+- The Fleet work card no longer shows a hive agent as "fixing PR" after that fix was pushed, so one busy agent no longer appears to be working on several PRs at once ([#25541](https://github.com/hivecommons/hive/issues/25541)).
+- Sandbox GitHub read relay credential outages now return retryable 503 responses without consuming a Job’s read budget or making anonymous visibility probes, and use the throttled relay refusal self-report instead of repeated unclassified warnings ([#25574](https://github.com/hivecommons/hive/issues/25574)).
+- The supersession sweep no longer closes a hive-authored PR in favour of an unrelated merged PR whose commit message only quoted the issue's closing keyword ([#25585](https://github.com/hivecommons/hive/issues/25585)).
+
 ## 2026-12-20 (v6.342.3)
 
 ### Fixed

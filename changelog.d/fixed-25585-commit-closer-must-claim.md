@@ -1,1 +1,0 @@
-- The supersession sweep no longer closes a hive-authored PR in favour of an unrelated merged PR whose commit message only quoted the issue's closing keyword ([#25585](https://github.com/hivecommons/hive/issues/25585)).
