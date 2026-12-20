@@ -987,6 +987,16 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 	if prev.AdmittedHead != "" && strings.EqualFold(strings.TrimSpace(prev.AdmittedHead), head) {
 		return stageVerdict{}, false
 	}
+	if _, ok := prstage.ParseReReviewRequested(prev.Reason); ok &&
+		verdict.Stage == stagelabels.Reviewed &&
+		ClassifyCIReason(obs.Reason) == CIReasonPending &&
+		!TrustedHumanApprovedHead(d, head) {
+		// The PR waits on a reviewer's re-review, and all this pass learnt is
+		// that a check is running again, usually because the hive's own label
+		// write restarted it. The reviewer still owes the re-review, so the
+		// ask stays up (hivecommons/hive#25639).
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
+	}
 	if UnclearableBlockerReason(prev.Reason) {
 		// A fork guard or a step the App is not permitted to take: neither
 		// the author nor the hive can clear it, so a pass that routes the
