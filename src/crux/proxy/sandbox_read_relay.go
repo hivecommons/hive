@@ -301,7 +301,7 @@ func (r *SandboxReadRelay) authenticate(req *http.Request) (*sandboxReadKick, bo
 	return kick, found
 }
 
-const sandboxReadCredentialUnavailable = "the GitHub read credential is unavailable; retry shortly"
+const sandboxReadCredentialUnavailable = "the GitHub read credential is unavailable; retry shortly" // #nosec G101 -- public retry message containing no secret
 
 // readToken returns the cached read credential, fetching a fresh one when it
 // is older than sandboxReadTokenTTL. A failed mint returns an empty token;
