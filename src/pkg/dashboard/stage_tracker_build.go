@@ -657,9 +657,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
-		// A person's recorded decision on this head answers the verdict that
-		// asked it, so the row must not ask again (hivecommons/hive#25370).
-		it.reviewAnswered = stageTrackerRecordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		// A person's recorded approval decision on this head answers the
+		// verdict that asked it, so the row must not ask again
+		// (hivecommons/hive#25370). recordedReviewAnswer applies the same
+		// approval-kind, decision-source filter the ownership pass does, so
+		// a changes_requested directive never clears the ask.
+		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)

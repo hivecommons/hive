@@ -157,6 +157,24 @@ func answeredApprovalReason(req review.HumanChangeRequest) string {
 	return "Hive's review needs a human decision: " + who + " /hive decision approve on this head is recorded; the review hold lifts on a GitHub Approve review or a /hive approve reply"
 }
 
+// answeredSecondApproverReason is the wait once the author's own decision is
+// recorded on the head: the answer stands, and only the second account's
+// approval is outstanding.
+func answeredSecondApproverReason(req review.HumanChangeRequest) string {
+	who := "Your"
+	if a := strings.TrimSpace(req.Actor); a != "" {
+		who = "@" + a + "'s"
+	}
+	return "Waiting on a second trusted account: " + who + " decision is recorded on this head; the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval."
+}
+
+// authorIsOwner reports a PR the hive owner authored. GitHub refuses that
+// login's own Approve review, so once the decision is recorded another
+// trusted account must release the hold. Nil is nobody (fail closed).
+func (e ownershipEnv) authorIsOwner(pr github.PullRequest) bool {
+	return e.isOwner != nil && e.isOwner(pr.Author)
+}
+
 // reviewAnsweredMissingCheckOwnership is the decision for a requires_human
 // hold whose question a person already answered on this head while a
 // required check has not reported: your turn for the missing check, naming

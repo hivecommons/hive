@@ -182,11 +182,14 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 
 // requiresHumanQuestionAnswered reports a person's recorded approval on head
 // that stands after the verdict agg asking it. It reads the same ledger the
-// your-turn decision does, so an answered question neither re-parks the row
-// nor keeps the delegate from default-approving it.
+// your-turn decision does and applies the same approval-kind, decision-source
+// filter (recordedReviewAnswer), so an answered question neither re-parks the
+// row nor keeps the delegate from default-approving it — and a
+// changes_requested directive or a review-source record never counts as the
+// answer.
 func requiresHumanQuestionAnswered(repos []string, number int, head string, agg review.Aggregate) bool {
-	answer, ok := recordedReviewAnswer(repos, number, head, &agg)
-	return ok && answer.IsApproval()
+	_, ok := recordedReviewAnswer(repos, number, head, &agg)
+	return ok
 }
 
 // requiresHumanProvenanceCall reports a review note that is a provenance or

@@ -122,6 +122,62 @@ func TestAnsweredReviewDecisionClearsTheAsk(t *testing.T) {
 	}
 }
 
+// Only a person's approval-kind `/hive decision` answers the ask — the same
+// filter the ownership pass applies (answeredApproval). A recorded
+// changes_requested directive, or an approval recorded from a review rather
+// than a decision, keeps the row asking, and the delegate's Answered flag
+// reads the same predicate.
+func TestChangesRequestedAnswerStillAsks(t *testing.T) {
+	pr := github.PullRequest{Repo: "hivecommons/hive", Number: 25370}
+	asked := ownershipNow11565.Add(-2 * time.Hour)
+	agg := review.Aggregate{Repo: pr.Repo, Number: pr.Number, HeadSHA: "h1",
+		Verdict: review.VerdictRequiresHuman, RecordedAt: asked}
+	at := ownershipNow11565.Add(-time.Hour)
+	approval := decisionAnswer(pr, "h1", review.HumanChangeRequestKindApprove, at)
+	changes := decisionAnswer(pr, "h1", review.HumanChangeRequestKindChanges, at)
+	fromReview := approval
+	fromReview.Source = review.HumanChangeRequestSourceReview
+	for _, tc := range []struct {
+		name   string
+		answer review.HumanChangeRequest
+		want   bool
+	}{
+		{name: "changes_requested decision", answer: changes},
+		{name: "approval recorded from a review, not a decision", answer: fromReview},
+		{name: "approval decision", answer: approval, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := review.NewHumanChangeRequests("")
+			previous := ownershipDecisionAnswers
+			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
+			t.Cleanup(func() { ownershipDecisionAnswers = previous })
+			if err := store.Record(tc.answer); err != nil {
+				t.Fatal(err)
+			}
+			_, answered := recordedReviewAnswer([]string{pr.Repo}, pr.Number, "h1", &agg)
+			if answered != tc.want {
+				t.Fatalf("recordedReviewAnswer answered = %v, want %v", answered, tc.want)
+			}
+			if got := requiresHumanQuestionAnswered([]string{pr.Repo}, pr.Number, "h1", agg); got != tc.want {
+				t.Fatalf("requiresHumanQuestionAnswered = %v, want %v", got, tc.want)
+			}
+			row := StageTrackerItem{
+				Kind: "pr", Stage: 85, Head: "h1", AuthorKind: authorKindHuman,
+				reviewAnswered: answered,
+				ReviewActivity: &StageTrackerActivity{
+					State: "human_decision", Head: "h1",
+					Caption: "Waiting on a human approver · reviewer verified, needs sign-off",
+				},
+				Ownership: &Ownership{WaitingElsewhere: true, ReasonCode: OwnershipReasonReviewSecondApprover},
+			}
+			d := stageTrackerDecisionNeededAt(row, nil, "", ownershipNow11565)
+			if (d != nil) == tc.want {
+				t.Fatalf("row asks = %v, want %v (decision %+v)", d != nil, !tc.want, d)
+			}
+		})
+	}
+}
+
 // The delegate's default-approve reads an answered question as answered: the
 // recorded question no longer keeps a verified head parked forever.
 func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
