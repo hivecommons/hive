@@ -1,0 +1,1 @@
+- Sandbox GitHub read relay credential outages now return retryable 503 responses without consuming a Job’s read budget or making anonymous visibility probes, and use the throttled relay refusal self-report instead of repeated unclassified warnings ([#25574](https://github.com/hivecommons/hive/issues/25574)).
