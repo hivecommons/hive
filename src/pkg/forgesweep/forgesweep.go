@@ -112,6 +112,13 @@ type Sweeper struct {
 	Org string
 	// Mutation is the boundary merges and comments go through.
 	Mutation effects.Boundary
+	// OnMerged, when set, is called with the claim-form repo (owner/name),
+	// number, merge method and head sha once the boundary has merged a pull
+	// request, so the process records the same pr_merged audit event the
+	// GitHub merge paths write (client.RecordPRMergedAudit). Without it a
+	// forge-sweep merge reaches the forge but never the merged ledger, so
+	// the dashboard's merge feed and the PR-throughput counters miss it.
+	OnMerged func(repo string, number int, method, sha string)
 	// Gate is the unsolicited write-back gate the close-on-merge sweep asks
 	// before it comments on and closes an issue (writeback.KindIssueClose).
 	// Nil allows, as a nil *writeback.Gate does; cmd/hive always sets it.
@@ -327,6 +334,9 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 	switch {
 	case err == nil:
 		o.Merged = true
+		if s.OnMerged != nil {
+			s.OnMerged(s.claimRepo(repo), number, method, pr.HeadSHA)
+		}
 		return o
 	case errors.Is(err, forge.ErrConflict):
 		return skip("head-moved-or-conflict")
