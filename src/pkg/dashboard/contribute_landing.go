@@ -8519,16 +8519,42 @@ function ccEffortWithSource(o){
   if(src==='unknown'&&ef.toLowerCase()==='default')return 'default-legacy';
   return esc(ef)+' &middot; '+esc(src);
 }
+// ccModelStatusPhrase renders a resolved_model_status (hivecommons/hive#25034)
+// for the "router alias (upstream unknown: …)" marker, mirroring the Go
+// resolvedModelStatusPhrase. A status this page does not know (a newer
+// relay's) renders as sent, already bounded hub-side. Already escaped; ''
+// when there is nothing to say.
+function ccModelStatusPhrase(st){
+  st=String(st||'').trim();
+  if(!st)return '';
+  var known={
+    not_litellm:'the backend is not litellm',
+    no_endpoint:'HIVE_LITELLM_ENDPOINT is not set',
+    bad_endpoint:'HIVE_LITELLM_ENDPOINT is not a plain http(s) URL',
+    no_key:'no HIVE_LITELLM_API_KEY is set and the proxy answered 401',
+    timeout:'the model info lookup timed out',
+    bad_json:'the model info answer was not usable JSON',
+    error:'the model info request failed',
+    alias_missing:'the alias has no deployment in /model/info',
+    alias_ambiguous:'the alias maps to more than one upstream',
+    alias_invalid_upstream:"the alias's upstream is missing or invalid"
+  };
+  if(known[st])return esc(known[st]);
+  var m=/^http_(\d+)$/.exec(st);
+  if(m)return esc('proxy answered '+m[1]+' to /model/info');
+  return esc('lookup status '+st);
+}
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
 // router_alias with no resolved_model reads "alias &middot; router alias
-// (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
-// a source the hub stored as unknown (the relay sent none it recognized,
-// #23794) reads "model &middot; model source unknown" so it is never shown as
-// a concrete model, and observed / configured / absent render the model
-// unchanged. Kept apart from the effort suffix, which is never merged with
-// this marker. Accepts the fleet, activity and runs records alike. Already
-// escaped.
+// (upstream unknown)", or "… (upstream unknown: why)" when the relay reported
+// why its LiteLLM lookup did not resolve (#25034), one with a resolved_model
+// reads "alias &rarr; resolved", a source the hub stored as unknown (the relay
+// sent none it recognized, #23794) reads "model &middot; model source unknown" so
+// it is never shown as a concrete model, and observed / configured / absent
+// render the model unchanged. Kept apart from the effort suffix, which is
+// never merged with this marker. Accepts the fleet, activity and runs records
+// alike. Already escaped.
 function ccModelWithSource(o,model){
   var m=String(model!==undefined?model:(o&&o.model)||'').trim();
   if(!m)return '';
@@ -8546,7 +8572,8 @@ function ccModelWithSource(o,model){
     return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
-  return esc(m)+' &middot; router alias (upstream unknown)';
+  var why=ccModelStatusPhrase(o.resolved_model_status);
+  return esc(m)+' &middot; router alias (upstream unknown'+(why?': '+why:'')+')';
 }
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model

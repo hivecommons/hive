@@ -9065,12 +9065,34 @@ const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
 const LITELLM_MODEL_INFO_TTL_MS = 60_000;
 const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
 let liteLLMModelInfo = new Map();
+// liteLLMModelInfoStatus carries, per alias, why /model/info did or did not
+// resolve it (#25034): ok, alias_ambiguous or alias_invalid_upstream.
+let liteLLMModelInfoStatus = new Map();
 let liteLLMModelInfoExpiresAt = 0;
 let liteLLMModelInfoPending = null;
+// liteLLMLookupError is '' once the last /model/info lookup succeeded, else
+// its failure status (#25034): no_key, http_<code>, timeout, bad_json or
+// error. liteLLMLookupDoneAt is 0 until the first lookup answered either
+// way; liteLLMLookupDeployments counts the deployments the last good answer
+// listed (-1 when the answer carried no deployment list).
+let liteLLMLookupError = '';
+let liteLLMLookupDoneAt = 0;
+let liteLLMLookupDeployments = -1;
+// An endpoint that is set but not a plain http(s) URL is never fetched
+// (#25034); its status is bad_endpoint so the relay can say why nothing was
+// tried instead of looking like it never tried.
+let liteLLMBadEndpoint = false;
+if (LITELLM_ENDPOINT) {
+  try {
+    const u = new URL(LITELLM_ENDPOINT);
+    liteLLMBadEndpoint = !['http:', 'https:'].includes(u.protocol) || !!u.username || !!u.password;
+  } catch (_) { liteLLMBadEndpoint = true; }
+}
 
 function parseLiteLLMModelInfo(doc) {
   const models = new Map();
-  if (!doc || !Array.isArray(doc.data)) return models;
+  const statuses = new Map();
+  if (!doc || !Array.isArray(doc.data)) return { models, statuses };
   for (const deployment of doc.data) {
     if (!deployment || typeof deployment.model_name !== 'string') continue;
     const alias = deployment.model_name;
@@ -9081,17 +9103,24 @@ function parseLiteLLMModelInfo(doc) {
     // truncated into a different model during attribution.
     const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
       !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
-    if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
+    const conflict = models.has(alias) && models.get(alias) !== upstream;
+    // #25034: keep the first cause per alias — an invalid deployment is
+    // stickier than a later disagreement, and neither is fixed by a later
+    // matching one, exactly like the model value beside it.
+    if (!valid) statuses.set(alias, 'alias_invalid_upstream');
+    else if (conflict && statuses.get(alias) !== 'alias_invalid_upstream') statuses.set(alias, 'alias_ambiguous');
+    else if (!statuses.has(alias)) statuses.set(alias, 'ok');
+    if (!valid || conflict) models.set(alias, '');
     else models.set(alias, upstream);
   }
-  return models;
+  return { models, statuses };
 }
 
 // Refresh at authentication and at the work boundary, single-flight across
 // hubs. A failed lookup replaces the old result and is cached too, so a
 // proxy that denies model info cannot stall every idle poll.
 function refreshLiteLLMModelInfo() {
-  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
+  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || liteLLMBadEndpoint || Date.now() < liteLLMModelInfoExpiresAt) return null;
   if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
   let url;
   try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
@@ -9100,11 +9129,48 @@ function refreshLiteLLMModelInfo() {
   url.search = '';
   url.hash = '';
   const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
-  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
-    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+  liteLLMModelInfoPending = getRouterJSONDetailed(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(({ status, doc }) => {
+    // #25034: a 401 with no key configured reads as no_key — the missing
+    // HIVE_LITELLM_API_KEY is the evident cause, and naming it says what to
+    // fix. Every other failure keeps the fetch status it earned.
+    liteLLMLookupError = status === 'ok' ? '' : (status === 'http_401' && !LITELLM_API_KEY ? 'no_key' : status);
+    liteLLMLookupDoneAt = Date.now();
+    liteLLMLookupDeployments = doc && Array.isArray(doc.data) ? doc.data.length : -1;
+    const parsed = parseLiteLLMModelInfo(doc);
+    liteLLMModelInfo = parsed.models;
+    liteLLMModelInfoStatus = parsed.statuses;
     liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
   }).finally(() => { liteLLMModelInfoPending = null; });
   return liteLLMModelInfoPending;
+}
+
+// liteLLMLookupStatus names why the LiteLLM proxy lookup did or did not
+// resolve `model` (#25034): not_litellm, no_endpoint, bad_endpoint, no_key,
+// http_<code>, timeout, bad_json, error, alias_missing, alias_ambiguous,
+// alias_invalid_upstream or ok. '' only before a first lookup could run,
+// when there is nothing to report yet. The outcome is logged once per change
+// at normal level with the alias, the status and the number of deployments
+// seen; the key and the response body are never logged.
+function liteLLMLookupStatus(model) {
+  let status;
+  if (BACKEND !== 'litellm') status = 'not_litellm';
+  else if (!LITELLM_ENDPOINT) status = 'no_endpoint';
+  else if (liteLLMBadEndpoint) status = 'bad_endpoint';
+  else if (liteLLMLookupError) status = liteLLMLookupError;
+  else if (liteLLMModelInfoStatus.has(model)) status = liteLLMModelInfoStatus.get(model);
+  else if (liteLLMLookupDoneAt) status = 'alias_missing';
+  else return '';
+  logLiteLLMLookup(model, status);
+  return status;
+}
+
+let liteLLMLookupLoggedKey = '';
+function logLiteLLMLookup(alias, status) {
+  const key = `${alias} ${status}`;
+  if (liteLLMLookupLoggedKey === key) return;
+  liteLLMLookupLoggedKey = key;
+  const seen = liteLLMLookupDeployments >= 0 ? ` (${liteLLMLookupDeployments} deployment(s) in /model/info)` : '';
+  console.log(`LiteLLM model lookup for ${alias}: ${status}${seen}`);
 }
 
 // reportedModelSource is the provenance of the model sent to the hub
@@ -9135,6 +9201,9 @@ function reportedModelSource() {
 // alias is not evidence, while a proxy can explicitly configure that same name.
 // The proxy_config answer is the configured primary: a request LiteLLM
 // rerouted through a fallback model group is not visible in /model/info.
+// When none of them resolves the alias, resolved_model_status says why the
+// LiteLLM lookup did not (#25034), so an unresolved alias is diagnosable
+// without access to the proxy.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
@@ -9149,8 +9218,15 @@ function modelSourceFields() {
   const recorded = routerUsageResolvedFields(model);
   if (recorded.resolved_model) return { ...out, ...recorded };
   const configured = liteLLMModelInfo.get(model);
-  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
-  return out;
+  if (configured) {
+    // #25034: the resolution is reported (and logged) with its status too.
+    const okStatus = liteLLMLookupStatus(model) || 'ok';
+    return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config', resolved_model_status: okStatus };
+  }
+  // #25034: when nothing resolved the alias, say why the lookup did not —
+  // the status rides beside model_source on every frame that carries it.
+  const status = liteLLMLookupStatus(model);
+  return status ? { ...out, resolved_model_status: status } : out;
 }
 
 // --- Router request-log adapters (#23795) -----------------------------------
@@ -9310,34 +9386,47 @@ function routerUsagePagination(adapter, doc) {
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
 function getRouterJSON(url, headers, requestOptions) {
+  return getRouterJSONDetailed(url, headers, requestOptions).then(r => (r.status === 'ok' ? r.doc : null));
+}
+
+// getRouterJSONDetailed is getRouterJSON with the failure reason kept
+// (hivecommons/hive#25034): it resolves { status, doc } where status is ok,
+// http_<code> (any non-2xx answer, redirects included), timeout, bad_json (a
+// body over the size cap or one that does not parse) or error (the request
+// itself failed). The body is never logged.
+function getRouterJSONDetailed(url, headers, requestOptions) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const finish = (status, doc) => { if (!done) { done = true; resolve({ status, doc: doc || null }); } };
     let req;
+    let timedOut = false;
+    const failRequest = (err) => finish(timedOut || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) ? 'timeout' : 'error');
     try {
       const mod = url.protocol === 'https:' ? https : http;
       req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
-          finish(null);
+          finish('http_' + res.statusCode);
           return;
         }
         const chunks = [];
         let size = 0;
         res.on('data', (c) => {
           size += c.length;
-          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish(null); return; }
+          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish('bad_json'); return; }
           chunks.push(c);
         });
         res.on('end', () => {
-          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
+          try { finish('ok', JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish('bad_json'); }
         });
-        res.on('error', () => finish(null));
-        res.on('aborted', () => finish(null));
+        res.on('error', () => finish('error'));
+        res.on('aborted', () => finish(timedOut ? 'timeout' : 'error'));
       });
-    } catch (_) { finish(null); return; }
-    req.on('timeout', () => { req.destroy(); finish(null); });
-    req.on('error', () => finish(null));
+    } catch (_) { finish('error'); return; }
+    // A socket timeout must finish here: req.destroy() without an error does
+    // not emit 'error', so the promise cannot wait for one.
+    req.on('timeout', () => { timedOut = true; req.destroy(); finish('timeout'); });
+    req.on('error', failRequest);
   });
 }
 
