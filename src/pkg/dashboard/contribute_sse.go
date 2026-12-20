@@ -301,11 +301,10 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 		limit = readyQueueDefaultLimit
 	}
 	snap := queueAdmissionSnapshot{queue: []ReadyQueueItem{}}
-	// #6902: one collector for the whole ladder. Every `continue` below records
-	// its reason through it immediately before refusing, so the explanation is
-	// produced BY the refusal rather than reconstructed from it. Out-of-scope
-	// rows are dropped by the collector, so no gate has to know which surface is
-	// asking.
+	// #6902: one collector for the whole ladder. Every refusal below records
+	// its reason through it, so the explanation is produced BY the refusal
+	// rather than reconstructed from it. Out-of-scope rows are dropped by the
+	// collector, so no gate has to know which surface is asking.
 	withheld := newWithheldCollector(scope, limit)
 	if scope.collects() {
 		snap.coverage.Policy = admissionCoveragePolicy
@@ -336,262 +335,65 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	}
 	snap.candidateTotal = snap.candidateRawTotal - snap.umbrellaTotal - snap.humanOnlyTotal
 
-	// Which issues are held right now: the same holds selectTask skips, read
-	// through the one shared definition (issueHolds, #23609), so a held issue
-	// is withheld here with its hold rather than advertised as ready work.
-	active := h.issueHolds("", status.Repos, time.Now())
-
-	var disabledRepos []string
-	var held map[string]struct{}
-	var holdReasons map[string]string
-	var cfg *config.Config
-	if h.server.deps != nil && h.server.deps.Config != nil {
-		cfg = h.server.deps.Config
-		disabledRepos = h.server.deps.Config.Hub.DisabledRepos
-		held = queueHoldSet(h.server.deps.Config.Hub.ContributeQueueHold)
-		holdReasons = h.server.deps.Config.Hub.ContributeQueueHoldReasons
+	// The ONE admission ladder (contribute_offerability.go): the same gates,
+	// the same order and the same reason codes the role-work lanes and the
+	// tracker's withheld badge read, built over one bead-ledger sweep (#3845)
+	// that is discarded when this pass ends so the next call re-observes
+	// current state. The live issue holds it snapshots are the same holds
+	// selectTask skips, read through the one shared definition (issueHolds,
+	// #23609).
+	ladder := h.newAdmissionLadder(time.Now(), status.Repos)
+	if scope.collects() {
+		snap.coverage = h.admissionCoverageFromSweep(ladder.sweep)
 	}
 
-	// heldItems collects issues the operator parked. They are NEVER offered — kept
-	// out of `out` (the offer-eligible set that the queue-order sort ranks) — but
+	// heldItems collects issues the operator parked. They are NEVER offered - kept
+	// out of `out` (the offer-eligible set that the queue-order sort ranks) - but
 	// they are still SURFACED, appended after ordering with Held:true, so the
 	// Operations tab renders them greyed with an "on hold" badge and the operator
 	// can Resume them. A held key uses the SAME canonical "%s#%d" form selectTask's
 	// exclusion uses, so the two stay in lock-step.
 	var heldItems []ReadyQueueItem
 
-	// One ledger snapshot for this whole pass (#3845). Built here — not per
-	// candidate — so the dependency gate stays cheap, and discarded when the pass
-	// ends so the next call re-observes current state.
-	sweep := h.newAdmissionSweep()
-	if scope.collects() {
-		snap.coverage = h.admissionCoverageFromSweep(sweep)
-	}
-
 	for _, repo := range status.Repos {
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
-		if config.RepoMatchesAny(repo.Full, repo.Name, disabledRepos) {
-			// #6902: a disabled repository refuses all its candidates before
-			// the per-issue ladder, so explain them here. Skip decoding when
-			// diagnostics are not being collected.
+		if refusal := ladder.repoRefusal(repo); refusal != nil {
+			// #6902: a repository-level refusal (disabled, identity-ineligible,
+			// inside its post-mint-failure cooldown, archived, or paused by CI
+			// pressure) refuses all its candidates before the per-issue ladder,
+			// so explain them here. Skip decoding when diagnostics are not being
+			// collected.
 			if scope.collects() {
 				for _, raw := range repo.ActionableIssues {
 					issue, ref, ok := decodeActionableIssue(repo.Full, raw)
 					if !ok {
 						continue
 					}
-					withheld.addReason(withheldCandidateFrom(repo.Full, ref, issue), withheldReasonDisabledRepo)
-				}
-			}
-			continue
-		}
-		if _, _, _, eligible := contributorRepoIdentity(cfg, repo.Full); !eligible {
-			if scope.collects() {
-				for _, raw := range repo.ActionableIssues {
-					issue, ref, ok := decodeActionableIssue(repo.Full, raw)
-					if ok {
-						withheld.addReason(withheldCandidateFrom(repo.Full, ref, issue), contributorRepoRefusal(cfg, repo.Full))
-					}
-				}
-			}
-			continue
-		}
-		if until := h.repoUnmintableUntil(repo.Full, time.Now()); !until.IsZero() {
-			// Assignment already discovered this failure. Project its recorded
-			// cooldown without speculative GitHub token minting (#14003).
-			if scope.collects() {
-				for _, raw := range repo.ActionableIssues {
-					issue, ref, ok := decodeActionableIssue(repo.Full, raw)
-					if ok {
-						withheld.add(withheldCooldownItem(withheldCandidateFrom(repo.Full, ref, issue), withheldReasonRepoUnmintable, until))
-					}
+					withheld.add(withheldCooldownItem(withheldCandidateFrom(repo.Full, ref, issue), refusal.Reason, refusal.Until))
 				}
 			}
 			continue
 		}
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			itemKey := ref.Key()
-			number := ref.Number
-			// Operator HOLD (#queue-hold): a parked issue is never offered, so it is
-			// kept OUT of the offer-eligible `out` set. It is still collected into
-			// heldItems (tagged Held) so it stays visible-but-dimmed for the operator.
-			// Checked before cooldown/active so a held-AND-cooled issue still shows as
-			// held (the operator's manual decision is the stronger, persistent signal).
-			if _, isHeld := held[itemKey]; isHeld {
-				title, _ := issue["title"].(string)
-				url, _ := issue["url"].(string)
-				heldItems = append(heldItems, ReadyQueueItem{
-					Repo:       repo.Full,
-					Number:     number,
-					Key:        itemKey,
-					SourceType: ref.SourceType,
-					ExternalID: ref.ExternalID,
-					Title:      title,
-					URL:        url,
-					Labels:     stringSliceFromAny(issue["labels"]),
-					Held:       true,
-					HeldReason: holdReasons[itemKey], // "" when no note (map miss) — omitempty
-				})
+			// The operator-hold, tracker/umbrella, live-gate, cooldown,
+			// in-flight, admission-decision and filter gates all live in the ONE
+			// ladder now (contribute_offerability.go): this projection, the
+			// role-work lanes and the tracker's withheld badge read the same
+			// classification, so no surface can advertise work another refuses.
+			res := ladder.classifyIssue(repo, issue, ref)
+			if res.heldItem != nil {
+				heldItems = append(heldItems, *res.heldItem)
 				return
 			}
-			// A tracker/umbrella issue is coordination-only: its children carry the
-			// work and are queued independently, so selectTask refuses to hand the
-			// parent to anyone (contribute_ws.go, "skipping tracker/umbrella
-			// issue"). This queue is the READ-ONLY PROJECTION of the set selectTask
-			// offers from — its doc comment promises the same exclusions — and it
-			// was the one gate the projection did not read, so a tracker sat here
-			// looking like offerable work that nobody could ever be assigned.
-			// Measured on a live hub: kubestellar/hive#4907 held a queue slot
-			// permanently. Same omission #4188 fixed on the assignment path, one
-			// surface over.
-			//
-			// Placed AFTER the hold check so a held tracker still renders as held —
-			// the operator's manual decision stays the stronger, visible signal —
-			// and before every other exclusion because this one can never lapse.
-			//
-			// Deliberately NOT logged: unlike selectTask, which runs once per
-			// assignment, this function runs on every queue request and SSE
-			// hydration, so a log line here would be pure noise.
-			// #6902: from here down, every refusal records its reason through the
-			// collector on the line before its own `continue`. Keeping the two
-			// adjacent is the point — a future gate inserted without an
-			// explanation is visible in review as a bare `continue` among
-			// annotated ones, and the shared ladder test fails it.
-			cand := withheldCandidateFrom(repo.Full, ref, issue)
-			// #19078: the same classifier selectTask uses, so a prose or marker
-			// umbrella and an owner-only issue are refused here too; the reason
-			// names which rule class excluded it. A tracker goes through the
-			// tracker rule below, which also holds a parent with open sub-issues.
-			if reason, _ := h.contributorExclusion(repo.Full, issue); reason != "" && reason != withheldReasonTracker {
-				withheld.addReason(cand, reason)
+			if res.withheld != nil {
+				withheld.add(*res.withheld)
 				return
 			}
-			if hold := contributeTrackerHoldFor(issue); hold.held {
-				withheld.add(withheldTrackerItem(cand, hold))
-				return
+			if res.offered != nil {
+				out = append(out, *res.offered)
 			}
-			// The live assign gate refused this item on a recent read and the
-			// remembered refusal is still in force: selectTask skips it
-			// without another forge read, so this projection of the same
-			// offer pool withholds it with the gate's own reason instead of
-			// advertising ready work nobody will be handed (#23488).
-			if gateReason, until, gateBlocked := h.assignBlockedRefusal(itemKey, time.Now()); gateBlocked {
-				item := withheldCooldownItem(cand, withheldReasonLiveGate, until)
-				if gateReason != "" && !until.IsZero() {
-					item.Detail = fmt.Sprintf("%s until %s — %s", withheldReasonLabel(withheldReasonLiveGate), until.UTC().Format("15:04 MST"), gateReason)
-				}
-				withheld.add(item)
-				return
-			}
-			if h.isTaskInCooldownKey(itemKey) {
-				// When the completion behind the cooldown was a no-PR idle, the
-				// row also says why the relay dropped the issue.
-				idle, hasIdle := h.idleCompletionKey(itemKey)
-				withheld.add(withheldCooldownIdleItem(withheldCooldownItem(cand, withheldReasonCooldown, h.cooldownExpiryKey(itemKey)), idle, hasIdle))
-				return
-			}
-			// #3987: a live no_work_needed verdict withholds the issue from the
-			// offer pool, and ReadyQueue is the read-only projection of exactly
-			// that pool — the two surfaces must agree (same contract the claim
-			// ledger admission pins). The hive AGENT pipeline does not read
-			// this ledger anywhere.
-			if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) {
-				if rec, ok := h.noWorkVerdictRecordKey(itemKey); ok {
-					withheld.add(withheldNoWorkVerdictItem(cand, rec))
-				} else {
-					withheld.addReason(cand, withheldReasonNoWorkNeeded)
-				}
-				return
-			}
-			if h.isTaskInFailureCooldownKey(itemKey) {
-				withheld.add(withheldCooldownItem(cand, withheldReasonFailureCooldown, h.failureCooldownExpiryKey(itemKey)))
-				return
-			}
-			if hold, isActive := active[itemKey]; isActive {
-				item := newWithheldItem(cand, withheldReasonInFlight)
-				item.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
-				withheld.add(item)
-				return
-			}
-			labels := stringSliceFromAny(issue["labels"])
-			issueClaim, claimed := h.claimFromIssueMap(issue, time.Now())
-			reporter, reporterHuman, reporterAssociation := reporterFieldsFromIssueMap(issue)
-			closesOnNextRun, authorCommentedAt, waitForRunDecidedAt := closesOnNextRunFromIssueMap(issue)
-			decision := h.evaluateContributorNeutralAdmission(sweep, contributorAdmissionCandidate{
-				repoFull:   repo.Full,
-				repoName:   repo.Name,
-				number:     number,
-				ref:        ref,
-				labels:     labels,
-				dependsOn:  dependenciesFromIssueMap(issue),
-				issueClaim: issueClaim,
-				claimed:    claimed,
-				createdAt:  issueCreatedAtFromMap(issue),
-				// author_trusted rides on the enumerated envelope
-				// (github.Issue.AuthorTrusted); absent reads as untrusted.
-				authorTrusted: issueAuthorTrustedFromMap(issue),
-
-				author:              reporter,
-				authorIsHuman:       reporterHuman,
-				authorAssociation:   reporterAssociation,
-				closesOnNextRun:     closesOnNextRun,
-				authorCommentedAt:   authorCommentedAt,
-				waitForRunDecidedAt: waitForRunDecidedAt,
-			})
-			if !decision.admitted {
-				// #4246 retained the convergence Decision behind this refusal
-				// instead of discarding it; #6902 keeps that verbatim and adds
-				// the two structured reasons that are NOT convergence judgments
-				// (an open-PR claim short-circuits before the dependency gate
-				// and carries a zero Decision; a `blocked` workflow label never
-				// reaches it either). Which of these a surface keeps is the
-				// collector's scope decision, so the #4246 contract is unchanged
-				// while one collection serves both. Blocked/unknown work stays
-				// OUT of the queue and out of assignment exactly as before.
-				withheld.add(withheldFromAdmissionDecision(cand, decision))
-				return
-			}
-			title, _ := issue["title"].(string)
-			url, _ := issue["url"].(string)
-			author, _ := issue["author"].(string)
-			lane, _ := issue["lane"].(string)
-			assignees := stringSliceFromAny(issue["assignees"])
-
-			// Apply the SAME admission filters selectTask enforces so the queue
-			// shows genuinely-admissible work, not items the filters would reject.
-			if h.server.deps != nil && h.server.deps.Config != nil {
-				hub := h.server.deps.Config.Hub
-				// Evaluated one filter at a time rather than as one boolean so
-				// the refusal can name WHICH filter matched (#6902). The
-				// short-circuit order and the outcome are identical to the
-				// single expression this replaces.
-				if decision := rejectingContributorFilter(hub, repo.Full, title, author, labels, issueAuthorTrustedFromMap(issue)); !decision.Admitted() {
-					withheld.add(withheldFilterItem(cand, decision))
-					return
-				}
-				// Own-work is meaningless for an anonymous queue view, so pass an
-				// empty "self" — an issue assigned solely to OTHERS is skipped, one
-				// unassigned stays. This matches selectTask's skip-assigned toggle.
-				if hub.ContributeSkipAssignedToOthers && assignedToOthers(assignees, "") {
-					withheld.add(withheldAssignedItem(cand, assignees))
-					return
-				}
-			}
-
-			out = append(out, ReadyQueueItem{
-				Repo:           repo.Full,
-				Number:         number,
-				Key:            itemKey,
-				SourceType:     ref.SourceType,
-				ExternalID:     ref.ExternalID,
-				Title:          title,
-				URL:            url,
-				Labels:         labels,
-				Lane:           lane,
-				UnparkDecision: stringFromAny(issue["unpark_decision"]),
-			})
 		})
 	}
 

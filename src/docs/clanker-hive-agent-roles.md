@@ -115,6 +115,23 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`, `re
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
+`items` is what the dispatcher would actually hand out, not the raw lane
+([#25647](https://github.com/hivecommons/hive/issues/25647)): the same
+withholding predicates the websocket selector applies — a live claim by
+another holder, an issue covered by an open pull request, a tracker or
+owner-only issue, a cooldown, a repository the contributor rules refuse —
+move an item out of `items` and into `withheld`, each row carrying `repo`,
+`number`, `reason` (the ladder's code, e.g. `open_pr_claim`, `tracker`,
+`in_flight`), `filtered` (the `task_unavailable.filtered` key a relay
+already prints for the same refusal, e.g. `claimed_by_pr`, `excluded`),
+`short` ("covered by #152", "tracker", "claimed by @Karibhou") and `detail`.
+`offerable_total` is how many items are actually on offer and `lane_total`
+the whole lane (`offerable_total` + `withheld`); `total` equals `lane_total`.
+Scale replicas on `offerable_total`, never on `total` — a lane can be large
+while nothing in it is offerable. The one item that appears in neither list
+is one released after a push and still settling: CI/review own it until its
+head moves or the settle window lapses.
+
 `limit` defaults to 50 and is capped at 200. A caller with no verified identity
 gets `401`; a role the caller may not run gets `403`.
 

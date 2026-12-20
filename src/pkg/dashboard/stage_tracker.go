@@ -420,6 +420,16 @@ type StageTrackerItem struct {
 	// both empty for an actionable or held item.
 	Bucket       string `json:"bucket,omitempty"`
 	BucketReason string `json:"bucket_reason,omitempty"`
+	// Withheld is set on an issue the ONE admission ladder
+	// (contribute_offerability.go) refuses for every contributor right now —
+	// a live claim, an open covering PR, a tracker, a cooldown — while the
+	// row's stage still reads as workable (labels lag the ledger;
+	// hivecommons/hive#25647). The board must not claim an item is workable
+	// when the hive withholds it: the row shows the withheld reason instead
+	// of / alongside "Unassigned" and "waiting for the scanner". Absent on
+	// rows that already say why they are parked (a hold pill, a needs-human
+	// gate, an enumeration bucket).
+	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
 	// ("label"), was inferred from the PR's hive markers ("inferred") or
