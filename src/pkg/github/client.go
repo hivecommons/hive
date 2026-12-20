@@ -364,6 +364,9 @@ type Client struct {
 	// the same demand snapshot. Nil keeps the legacy label-first path for
 	// clients with no ledger (standalone use, tests).
 	issueClaimCommit IssueClaimCommit
+	// issueClaimRelease drops an agent's own claim when its relayed comment
+	// says `/unclaim` (issue_agent_unclaim.go). Nil releases nothing.
+	issueClaimRelease IssueClaimRelease
 	// issueClaimBundle is the claim-time correlation gate
 	// (issue_claim_bundle.go, hivecommons/hive#22416): a `claim` on a child
 	// whose work bundle is formable lands on the family root instead. Nil
