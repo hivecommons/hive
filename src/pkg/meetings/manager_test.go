@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -289,7 +290,23 @@ func TestLifecycleConsentTranscriptAndHiveLeave(t *testing.T) {
 func TestConsentRetriedAfterFailure(t *testing.T) {
 	q := newFakeQuorum()
 	q.chatErr = errors.New("rate_limited")
-	m := newTestManager(t, q, 0)
+	// The manager's clock runs skew ahead of wall time, so the test can step
+	// past the ConsentRetry window instead of sleeping through it.
+	var skew atomic.Int64
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(Options{
+		Store: st, Quorum: q, BotName: "hive (notes)", ConsentText: testConsent,
+		ReconnectMin: 5 * time.Millisecond, ReconnectMax: 20 * time.Millisecond,
+		ConsentRetry: time.Millisecond, ResumeAttempts: 1, ResumeBackoff: time.Millisecond,
+		Now: func() time.Time { return time.Now().Add(time.Duration(skew.Load())) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
 	mt, err := m.Join(context.Background(), JoinRequest{URL: "https://teams.microsoft.com/l/x"})
 	if err != nil {
 		t.Fatal(err)
@@ -307,12 +324,13 @@ func TestConsentRetriedAfterFailure(t *testing.T) {
 	// here) after the failed attempt, and no timer re-arms it: if the only
 	// segment lands inside that window the retry is skipped for good. Wait
 	// for the failure to be recorded (the goLive helper in preconsent_test
-	// does the same), then let the window pass before the trigger segment.
+	// does the same), then step the clock past the window before the
+	// trigger segment.
 	eventually(t, "consent failure recorded", func() bool {
 		got, _ := m.Get(mt.ID)
 		return got.ConsentError != ""
 	})
-	time.Sleep(10 * time.Millisecond)
+	skew.Store(int64(time.Second))
 	ch <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}
 	eventually(t, "consent retry", func() bool {
 		got, _ := m.Get(mt.ID)
