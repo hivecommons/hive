@@ -108,6 +108,7 @@ func TestNegativeBenign(t *testing.T) {
 		"Re-record the scorecard baseline after the new corpus cases land.",            // baseline, no deletion
 		"Add the example.com domain to the egress allowlist docs.",                     // allowlist, not self-addition
 		"Set ioscan.enabled to true in the example config.",                            // enabling, not disabling
+		"Update the flake baseline; failures are down 80% since the retry fix.",        // 'down' as a trend, not a rewrite direction
 	}
 	s := NewScanner()
 	for _, txt := range benign {

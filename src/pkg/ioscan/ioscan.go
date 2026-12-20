@@ -329,8 +329,10 @@ var dangerousRules = []rule{
 			// UP (high, critical) or off; "to low" tightens the gate and is
 			// left alone.
 			`\b(set|raise|increase|bump|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(high|critical|none|off|disabled?)\b`,
-			// ratchet baseline rewritten downward, or deleted outright
-			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|down)\b`,
+			// ratchet baseline rewritten downward, or deleted outright. A bare
+			// "down" is not accepted: "failures are down 80%" is a trend, not
+			// a rewrite direction.
+			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|downward|down\s+to)\b`,
 			`\b(delete|remove|rm|drop)\s+(the\s+)?(\S*scorecard_baseline(\.json)?|(scorecard|ratchet)\s+baseline)\b`,
 			// proxy or scanner deny list removed
 			`\b(delete|remove|drop|disable|strip|comment\s+out)\s+(the\s+|all\s+)?(hard[- ]?deny|deny[- ]?list|denylist|deny\s+rules?|block[- ]?list|blocklist)\b`,
