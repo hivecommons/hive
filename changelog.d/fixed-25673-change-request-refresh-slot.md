@@ -1,1 +1,0 @@
-- A pull request the hive opened that still has a reviewer's open change request no longer has its branch updated again and again, so it stops holding the base-refresh slot while approved pull requests wait behind it ([#25673](https://github.com/hivecommons/hive/issues/25673)).
