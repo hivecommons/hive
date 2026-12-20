@@ -1014,8 +1014,8 @@
               ? '<div class="oc-clanker-auth-row">' +
                 '<span class="oc-clanker-auth-reason" title="' + esc(unauthTitle) + '">' + esc(unauthTitle) + '</span>' +
                 '<span class="oc-clanker-auth-actions">' +
-                '<button type="button" class="hv-btn btn-secondary" data-action="ocClankerAuthorize" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Write the missing grant so ' + esc(login) + ' may run ' + esc(role) + '">Authorize</button>' +
-                '<button type="button" class="hv-btn btn-danger" data-action="ocClankerBlock" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Revoke ' + esc(login) + '\'s grant and refuse the runner">Block</button>' +
+                '<button type="button" class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="ocClankerAuthorize" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Write the missing grant so ' + esc(login) + ' may run ' + esc(role) + '">Authorize</button>' +
+                '<button type="button" class="hv-btn btn-danger" data-ux-tier="advanced" data-action="ocClankerBlock" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Revoke ' + esc(login) + '\'s grant and refuse the runner">Block</button>' +
                 '</span></div>'
               : '';
             // One DOM/persistence key per person+role: a group is the group,
