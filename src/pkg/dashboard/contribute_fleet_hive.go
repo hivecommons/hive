@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -232,6 +233,45 @@ func (s *Server) fleetHiveViewerSeesAllRepos(r *http.Request) bool {
 	return false
 }
 
+// fleetHivePRHeads maps "owner/repo#number" (lower case) to the PR head in
+// the last enumeration snapshot. Held PRs count too: a fix can be out on one.
+func fleetHivePRHeads(a *ghpkg.ActionableResult, qualify func(string) string) map[string]string {
+	heads := map[string]string{}
+	if a == nil {
+		return heads
+	}
+	add := func(repo string, number int, head string) {
+		if head != "" {
+			heads[strings.ToLower(qualify(repo))+"#"+strconv.Itoa(number)] = head
+		}
+	}
+	for _, h := range a.Hold.Items {
+		if h.Type == "pr" {
+			add(h.Repo, h.Number, h.HeadSHA)
+		}
+	}
+	for _, pr := range a.PRs.Items {
+		add(pr.Repo, pr.Number, pr.HeadSHA)
+	}
+	return heads
+}
+
+// fleetHiveOpenFixes drops the fixes whose PR has moved past the head the fix
+// was dispatched for: the fix was pushed, so the agent is no longer working
+// on it, but the planner keeps the entry until the PR closes. An unknown head
+// on either side keeps the fix. It returns a new slice; fixes is not changed.
+func fleetHiveOpenFixes(fixes []review.PendingFix, heads map[string]string, qualify func(string) string) []review.PendingFix {
+	open := make([]review.PendingFix, 0, len(fixes))
+	for _, f := range fixes {
+		head := heads[strings.ToLower(qualify(f.Repo))+"#"+strconv.Itoa(f.Number)]
+		if head != "" && f.HeadSHA != "" && !review.SameHeadSHA(head, f.HeadSHA) {
+			continue
+		}
+		open = append(open, f)
+	}
+	return open
+}
+
 // hiveFleetWork returns the hive rows for the current status snapshot. A
 // non-nil allow keeps only the rows whose repo it accepts.
 func (s *Server) hiveFleetWork(allow func(string) bool) []FleetWorkItem {
@@ -248,6 +288,8 @@ func (s *Server) hiveFleetWork(allow func(string) bool) []FleetWorkItem {
 	if err != nil {
 		ds = review.DispatchState{}
 	}
+	qualify := stageTrackerRepoQualifier(status)
+	ds.Fixes = fleetHiveOpenFixes(ds.Fixes, fleetHivePRHeads(s.lastActionableForPRModels(), qualify), qualify)
 	store := s.stageStoreOrShared()
 	stageOf := func(repo string, number int) stagelabels.Stage {
 		if store == nil {

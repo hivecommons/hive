@@ -43,6 +43,11 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   the merge that does not name it lost the race without knowing; both are
   still superseded. The same answer reaches the dashboard's
   close-superseded decision and the pre-review and close-on-merge auto-close.
+- **The closer must really close the issue.** When GitHub links no merged PR
+  to the closed issue, the sweep looks up the PR behind the closing commit.
+  That PR counts only if its title, its body or the commit message closes the
+  issue outside code. A commit that merely quotes `Fixes #N` in backticks
+  also closes the issue on GitHub, but its PR supersedes nothing.
 - **Hive-authored PRs** are closed immediately at ACMM L6 when every file they
   touch was also touched by the merged PR. When they touch files the merged
   PR did not, the hive resolves the overlap itself instead of asking a person

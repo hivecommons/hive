@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.6)
+
+### Fixed
+
+- Let hive decide no longer parks a pull request owner-only just because its review question names a token or a credential: on a PR only a question about those bare words needs an explicit owner ask to park, while every other owner subject (RBAC, rotation, a PAT, branch protection, repository settings, org membership, billing) stays owner-only, so code reviews of a token-issuing endpoint or a credential-delivery rule get a decision instead of a "rotate the token named in the title" note (hivecommons/hive#25414, #25422).
+- A contributor PR waiting in the hive's own merge queue no longer flips to "Ready for human merge" when another merge is in progress, so maintainers are not asked to merge PRs the hive merges itself (#25581).
+
+## 2026-12-20 (v6.342.5)
+
+### Fixed
+
+- The Knowledge layer, fact, entry and vault-facts routes now hide the fact behind a private Inbox item from users outside its access list, matching the list, export and search routes ([#25097](https://github.com/hivecommons/hive/issues/25097)).
+
+## 2026-12-20 (v6.342.4)
+
+### Fixed
+
+- The Fleet work card no longer shows a hive agent as "fixing PR" after that fix was pushed, so one busy agent no longer appears to be working on several PRs at once ([#25541](https://github.com/hivecommons/hive/issues/25541)).
+- Sandbox GitHub read relay credential outages now return retryable 503 responses without consuming a Job’s read budget or making anonymous visibility probes, and use the throttled relay refusal self-report instead of repeated unclassified warnings ([#25574](https://github.com/hivecommons/hive/issues/25574)).
+- The supersession sweep no longer closes a hive-authored PR in favour of an unrelated merged PR whose commit message only quoted the issue's closing keyword ([#25585](https://github.com/hivecommons/hive/issues/25585)).
+
+## 2026-12-20 (v6.342.3)
+
+### Fixed
+
+- A red `mobile-shots` or `render-evidence` check no longer returns an approved PR to its author as "CI failed": both dashboard screenshot jobs are reporting-only and never block a merge (#25580).
+
 ## 2026-12-20 (v6.342.2)
 
 ### Fixed
