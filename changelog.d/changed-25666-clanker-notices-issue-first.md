@@ -1,0 +1,1 @@
+- The built-in close and park notices for pull requests from unapproved authors now ask for an issue first, then explain that pull requests come from the shared contributor pool and how to join it; custom notices are unchanged. (#25666)
