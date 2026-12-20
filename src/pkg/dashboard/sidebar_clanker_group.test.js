@@ -64,7 +64,7 @@ function render(clankerAgents, options) {
   const ctx = {
     window: win,
     document: { getElementById: id => el(id) },
-    localStorage: { getItem() { return null; }, setItem() {} },
+    localStorage: { getItem(k) { return k === 'hive-sidebar-collapsed' && options.collapsed ? JSON.stringify(options.collapsed) : null; }, setItem() {} },
     esc,
     escapeHtml: esc,
     safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (e) { return d; } },
@@ -125,8 +125,15 @@ function titleOf(row) {
 }
 
 // A relay instance as /api/status reports it. `since` is RFC3339.
-function clanker(login, role, id, since) {
-  return { login, role, contributorId: id, since, admitted: true };
+function clanker(login, role, id, since, extra) {
+  return Object.assign({ login, role, contributorId: id, since, admitted: true }, extra || {});
+}
+
+// An external presence row exactly as the wire carries it: FrontendClankerAgent
+// has no omitempty on Admitted and the presence builder never sets it, so every
+// heartbeat arrives with admitted:false.
+function presence(login, role, instance, since, items) {
+  return { login, role, transport: 'external', instance, since, admitted: false, items: items || [] };
 }
 
 // A doctor as the status payload's `doctors` list reports it (FrontendDoctor:
@@ -341,8 +348,8 @@ test('relay and external instances of one person+role share a single parent row'
   const roster = [
     // A relay row as the payload reports it: contributorId for the hover,
     // instanceId (contributor id + ordinal) for the child row.
-    { login: 'clubanderson', role: 'scanner', contributorId: 'c-01', instanceId: 'c-01-1', since: '2026-12-10T00:00:00Z', admitted: true },
-    { login: 'clubanderson', role: 'scanner', transport: 'external', instance: 'worker-9', since: '2026-12-19T00:00:00Z', items: [] },
+    clanker('clubanderson', 'scanner', 'c-01', '2026-12-10T00:00:00Z', { instanceId: 'c-01-1' }),
+    presence('clubanderson', 'scanner', 'worker-9', '2026-12-19T00:00:00Z'),
   ];
   const { body, count } = render(roster);
   const lines = rows(body);
@@ -358,7 +365,26 @@ test('relay and external instances of one person+role share a single parent row'
   const title = titleOf(lines[0]);
   assert.match(title, /1 of 2 instances are presence heartbeats, display only/, 'hover: ' + title);
   assert.match(title, /2 instances, oldest first: c-01, worker-9/);
+  // The heartbeat's wire admitted:false is not a relay role claim: the
+  // admitted relay group must not gain the ordinary-claim caveat.
+  assert.doesNotMatch(title, /ordinary relay role claim|ordinary role claims/, 'a heartbeat must not un-admit the group: ' + title);
   assert.equal(count, '(2)');
+});
+
+// Before grouping, an external row persisted its expanded state per instance
+// (clanker:role:login:instance). An upgrade must not silently collapse a row
+// the operator had opened; a choice saved under the group key wins.
+test('a legacy per-instance expanded key keeps the grouped row expanded', () => {
+  const roster = [
+    presence('clubanderson', 'reviewer', 'worker-1', '2026-12-19T00:00:00Z'),
+    presence('clubanderson', 'reviewer', 'worker-2', '2026-12-19T00:01:00Z'),
+  ];
+  const legacy = render(roster, { collapsed: { 'clanker:reviewer:clubanderson:worker-2': false } });
+  assert.doesNotMatch(rows(legacy.body)[0], /oc-clanker-group-header collapsed/, 'legacy expanded key opens the group: ' + legacy.body);
+  const explicit = render(roster, { collapsed: { 'clanker:reviewer:clubanderson:worker-2': false, 'clanker:reviewer:clubanderson': true } });
+  assert.match(rows(explicit.body)[0], /oc-clanker-group-header collapsed/, 'the group key wins over a legacy key: ' + explicit.body);
+  const none = render(roster);
+  assert.match(rows(none.body)[0], /oc-clanker-group-header collapsed/, 'absent any key the group starts collapsed');
 });
 
 test('a granted role with no registered runner renders as a warning row, not an agent', () => {
