@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.2)
+
+### Changed
+
+- The docs, the budget pace status and the admin MCP now say that `governor.budget.pace_offload` is advice only, and point to contributor-first lanes for letting contributors take a role ([#25552](https://github.com/hivecommons/hive/issues/25552)).
+
+## 2026-12-20 (v6.348.1)
+
+### Fixed
+
+- The automerge sweeps now treat GitHub's "New changes require approval from someone other than the last pusher" merge refusal as a review the hive cannot give, so the PR parks at 085 for a person instead of retrying the merge every pass and tripping an `unclassified_error_repeated` self-report ([#25627](https://github.com/hivecommons/hive/issues/25627)).
+
+## 2026-12-20 (v6.348.0)
+
+### Added
+
+- Contributor runs now report every model the task's own session records show they used (`models_used`, subagent turns included) beside `model_source` on the task frames, store it on each run record, show it in the run history, and mark ranked model rows whose runs spent a large share of their turns on other models — so a run that launched subagents on other models is still credited to its main model but no longer reads as one model alone ([#25038](https://github.com/hivecommons/hive/issues/25038)).
+
+## 2026-12-20 (v6.347.2)
+
+### Fixed
+
+- The operator hint for a `proxy_tls_handshake_failed` self-report no longer sends every case to the spoke's CA bundle: it now points at the warning's `tls_failure` field, since only `client_rejected_certificate` is a trust problem and `record_integrity` (`bad record MAC`) lies with the agent's TLS client or the path to the proxy ([#25620](https://github.com/hivecommons/hive/issues/25620)).
+
 ## 2026-12-20 (v6.347.1)
 
 ### Changed

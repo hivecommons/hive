@@ -13,13 +13,12 @@ import (
 // the contributor roster the eval cycle reports, so the dashboard, the admin
 // MCP and anything reading them (Buzzsaw) see the same numbers.
 //
-// Nothing here assigns a role. Until the step is wired to the clanker role
-// assignment, every mode only shows the recommendation, and the status says
-// so (Acting false, Note set when the owner asked for on).
+// Nothing here assigns a role: every mode only shows the recommendation
+// (Acting is always false), and the status says so when the mode is on.
 
-// PaceOffloadNotActingNote is the status note while pace_offload is on but
-// the governor does not yet carry the step out.
-const PaceOffloadNotActingNote = "pace_offload is on, but the governor does not hand roles to contributors yet; it only shows the recommendation (#24945)"
+// PaceOffloadNotActingNote is the status note while pace_offload is on, which
+// shows the same advice as recommend.
+const PaceOffloadNotActingNote = "pace_offload is advice only: on shows the same recommendation as recommend, and the governor never moves a role. To let contributors spend their own inference on a role, set agents.<name>.contributor_first"
 
 // PaceOffloadStatus is the governor's live budget pace and the step the pace
 // offload policy recommends now.
@@ -42,8 +41,8 @@ type PaceOffloadStatus struct {
 	// last reported, and how many of them could take some role.
 	Contributors         int `json:"contributors"`
 	EligibleContributors int `json:"eligible_contributors"`
-	// Acting is whether the governor carries the recommendation out. Always
-	// false for now; see Note.
+	// Acting is always false: the governor never carries the recommendation
+	// out. See Note.
 	Acting bool   `json:"acting"`
 	Note   string `json:"note,omitempty"`
 }
