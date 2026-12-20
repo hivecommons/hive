@@ -148,8 +148,9 @@ jobs:
           # v5 added (RFC #4000/#4001/#4002 implementation line, branched from v4
           # HEAD): without it here the '**' trigger above still BUILDS v5 as a CI
           # gate, but never PUSHES, so v5-latest would never exist on GHCR. This
-          # Channel ownership (#7721 Phase 1): v5 publishes candidate + :latest
-          # (stable moves only via promote-stable.yml after soak), v6 publishes
+          # Channel ownership (#7721 Phase 1): v5 publishes no channel and no
+          # :latest (:latest follows v6 :stable via promote-stable.sh, #25245;
+          # stable moves only via promote-stable.yml after soak), v6 publishes
           # edge, v4 is maintenance and publishes no channel — see the
           # RELEASE_BRANCH/CHANNELS args on each publish step below.
           LONG_LIVED: "v4 v5 mk dd v6"
@@ -667,7 +668,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true ""
+            v5 false ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -718,7 +719,7 @@ jobs:
           GIT_SHA: ${{ needs.gate.outputs.sha }}
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
-          SIGN_LATEST_TAG: "true"
+          SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v5"
           CHANNELS: ""
         run: |
@@ -937,7 +938,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true ""
+            v5 false ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -988,7 +989,7 @@ jobs:
           GIT_SHA: ${{ needs.gate.outputs.sha }}
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
-          SIGN_LATEST_TAG: "true"
+          SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v5"
           CHANNELS: ""
         run: |
@@ -1223,7 +1224,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true ""
+            v5 false ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1274,7 +1275,7 @@ jobs:
           GIT_SHA: ${{ needs.gate.outputs.sha }}
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
-          SIGN_LATEST_TAG: "true"
+          SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v5"
           CHANNELS: ""
         run: |
@@ -1511,7 +1512,7 @@ jobs:
           src/scripts/publish-image-tags.sh \
             ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
             "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
-            v5 true ""
+            v5 false ""
 
       # Keyless signature of the manifest-list digest behind every tag we just
       # published, so `cosign verify` works on the tags users actually pull
@@ -1562,7 +1563,7 @@ jobs:
           GIT_SHA: ${{ needs.gate.outputs.sha }}
           # Mirror publish-image-tags.sh's positional args in the publish step
           # above — keep in lockstep with that call.
-          SIGN_LATEST_TAG: "true"
+          SIGN_LATEST_TAG: "false"
           RELEASE_BRANCH: "v5"
           CHANNELS: ""
         run: |

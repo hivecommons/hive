@@ -1,0 +1,1 @@
+- Stop publishing the `:latest` image tag from the v5 line, so `:latest` follows the v6 `:stable` build, and backport the standalone Claude token refresh so `hive-contributor:v5-latest` no longer stalls on an expired access token.
