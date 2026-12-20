@@ -196,7 +196,7 @@ func (m *MergeCreditor) Prepare(ctx context.Context, owner, repo string, pr *gh.
 		}
 		credit.Added = uncreditedAuthors(commits, authors)
 		if len(credit.Added) > 0 {
-			credit.CommitMessage = squashCreditMessage(commits, credit.Added)
+			credit.CommitMessage = withCommitAuthors(commits, pr.GetUser().GetLogin(), squashCreditMessage(commits, credit.Added))
 		}
 	}
 	return credit
@@ -295,6 +295,32 @@ func (m *MergeCreditor) listCommits(ctx context.Context, owner, repo string, num
 	return all, nil
 }
 
+// creditedIdentities returns the identity keys the Co-authored-by trailers
+// in message already credit: the lowercased address, and login-shaped keys —
+// any address's local part with an id+ prefix stripped, and the display name —
+// each prefixed with "login:" so a login never collides with an address. The
+// issue-author credit (uncreditedAuthors) and the commit-author credit
+// (withCommitAuthors) both match against these keys, so one person is never
+// named twice whichever shape their existing trailer uses.
+func creditedIdentities(message string) map[string]bool {
+	ids := map[string]bool{}
+	for _, m := range coAuthoredByRE.FindAllStringSubmatch(message, -1) {
+		if addr := strings.ToLower(strings.TrimSpace(m[2])); addr != "" {
+			ids[addr] = true
+			if local, _, ok := strings.Cut(addr, "@"); ok {
+				if _, login, hasID := strings.Cut(local, "+"); hasID {
+					local = login
+				}
+				ids["login:"+local] = true
+			}
+		}
+		if name := strings.ToLower(strings.TrimSpace(m[1])); name != "" {
+			ids["login:"+name] = true
+		}
+	}
+	return ids
+}
+
 // uncreditedAuthors drops the authors whose Co-authored-by already appears
 // on a branch commit (a hive-opened PR carries it from issue-coauthor.sh),
 // matched by address or by login, so the squash never names one person
@@ -302,20 +328,8 @@ func (m *MergeCreditor) listCommits(ctx context.Context, owner, repo string, num
 func uncreditedAuthors(commits []*gh.RepositoryCommit, authors []IssueAuthorCredit) []IssueAuthorCredit {
 	existing := map[string]bool{}
 	for _, rc := range commits {
-		for _, m := range coAuthoredByRE.FindAllStringSubmatch(rc.GetCommit().GetMessage(), -1) {
-			if addr := strings.ToLower(strings.TrimSpace(m[2])); addr != "" {
-				existing[addr] = true
-				if local, _, ok := strings.Cut(addr, "@"); ok {
-					if _, login, hasID := strings.Cut(local, "+"); hasID {
-						existing["login:"+login] = true
-					} else {
-						existing["login:"+local] = true
-					}
-				}
-			}
-			if name := strings.ToLower(strings.TrimSpace(m[1])); name != "" {
-				existing["login:"+name] = true
-			}
+		for key := range creditedIdentities(rc.GetCommit().GetMessage()) {
+			existing[key] = true
 		}
 	}
 	var out []IssueAuthorCredit

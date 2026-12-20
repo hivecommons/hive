@@ -41,6 +41,11 @@ const (
 	// role's own lane filters (its lane label, lane_keywords or
 	// detect_keywords).
 	clankerLaneIssues clankerLaneKind = "issue_lane"
+	// clankerLaneCIQueue is the CI lane: open pull requests whose checks are
+	// failing or unstable, read from the same actionable snapshot the review
+	// queue ranks. CI work is per-PR (a failing check on a specific head),
+	// not per-issue, so it cannot be served by the issue lane.
+	clankerLaneCIQueue clankerLaneKind = "ci_queue"
 	// clankerLaneNone means the role has no separable work stream a Clanker
 	// can be handed. Items are never offered for it and the refusal names
 	// Reason.
@@ -75,8 +80,8 @@ var clankerRoleLaneTable = map[string]clankerLane{
 		Source: "actionable issues in the quality lane",
 	},
 	"ci-maintainer": {
-		Kind:   clankerLaneIssues,
-		Source: "actionable issues in the CI-maintainer lane",
+		Kind:   clankerLaneCIQueue,
+		Source: "open pull requests whose checks are failing or unstable, read from the same snapshot the review queue ranks",
 	},
 	"architect": {
 		Kind:   clankerLaneIssues,
@@ -215,6 +220,8 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 // own lane's filters.
 //
 //   - A none role matches no issue: it has no work stream at all.
+//   - A ci_queue role matches no issue either: its work is pull requests,
+//     served by GET /api/contribute/role-work, never by the issue selector.
 //   - An issue whose lane field names a DIFFERENT role is not this role's
 //     work, even when a keyword happens to overlap.
 //   - An issue whose lane field names this role matches.
@@ -239,7 +246,7 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []str
 		// A real hive answers from the table. A legacy or unit-test hub with
 		// no config keeps the historical keyword behaviour below (its role
 		// name is still only a keyword, never a wildcard).
-		if resolveClankerLane(cfg, role).Kind == clankerLaneNone {
+		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue {
 			return false
 		}
 	}

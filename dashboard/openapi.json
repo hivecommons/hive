@@ -27242,7 +27242,7 @@
           "Contribute"
         ],
         "summary": "List work for a local Clanker role",
-        "description": "Returns the role's ranked review queue or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
         "parameters": [
           {
             "name": "role",
@@ -27266,7 +27266,170 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items."
+            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "lane": {
+                      "type": "string",
+                      "enum": [
+                        "review_queue",
+                        "ci_queue",
+                        "issue_lane",
+                        "none"
+                      ]
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "claim_ttl_s": {
+                      "type": "integer",
+                      "description": "Live claim lifetime in seconds (hub.clanker_lane_claim_ttl_s); renew at a third of it."
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "head_sha": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "lane": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "claim_key": {
+                            "type": "string"
+                          },
+                          "ci_state": {
+                            "type": "string",
+                            "enum": [
+                              "red",
+                              "unstable"
+                            ],
+                            "description": "CI lane only: why the PR is on the queue."
+                          },
+                          "failing_checks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: names of the checks red on this head."
+                          },
+                          "failing_check_run_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "description": "CI lane only: check run ids pinning the failing runs. Not persisted across a hive restart, so empty until the process's first enumeration cycle; checks_url still gives a log link."
+                          },
+                          "checks_url": {
+                            "type": "string",
+                            "description": "CI lane only: link to the failing checks on the PR's own forge. On GitHub, the head's checks page; on another forge, the PR's own page where it shows its statuses."
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: the PR's labels."
+                          },
+                          "stage": {
+                            "type": "string",
+                            "description": "CI lane only: the PR's stage when the stage engine has seen it."
+                          },
+                          "held": {
+                            "type": "boolean",
+                            "description": "CI lane only: the PR is hold-gated; its red can be repaired but the hold must not be lifted."
+                          },
+                          "fixer_queue_position": {
+                            "type": "integer",
+                            "description": "CI lane only: one-based position of the hive's own queued (not yet kicked) fix for this PR; absent when the hive has none queued."
+                          },
+                          "fixer_queue_ahead": {
+                            "type": "integer",
+                            "description": "CI lane only: how many hive fixes are queued ahead of this PR's."
+                          },
+                          "claimed_by": {
+                            "type": "string"
+                          },
+                          "claim_expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "snapshot_generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the enumeration the page was built from ran."
+                    },
+                    "snapshot_stale_repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "CI lane only: repos whose share of the page is the previous successful enumeration (GitHub refused the fetch transiently)."
+                    },
+                    "snapshot_stale_since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the stale share was last read for real."
+                    },
+                    "snapshot_restored_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: set while the page is built from the snapshot a restarted hive read back from disk, before its first enumeration."
+                    },
+                    "snapshot_stale": {
+                      "type": "boolean",
+                      "description": "CI lane only: true when the page is older than the last enumeration cycle (a last-good or restored snapshot); re-check head_sha and the checks on the forge before pushing."
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid limit."
@@ -27550,6 +27713,57 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/v1/contributor/me/leaderboard-opt-out": {
+      "put": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Set or clear the caller's leaderboard opt-out",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it can only change the caller's own standing. Body `{\"opt_out\": <boolean>}` (required; anything else is a 400). The response echoes the stored state, and the caller's cached stats document is dropped so the next stats read reflects the change.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "opt_out"
+                ],
+                "properties": {
+                  "opt_out": {
+                    "type": "boolean",
+                    "description": "True keeps the contributor off the public leaderboard and makes the stats endpoint answer leaderboard: null; false lists them again."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored opt-out state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "leaderboard_opt_out": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is not JSON with an opt_out boolean"
           },
           "401": {
             "description": "Missing, invalid, expired or revoked registration token"

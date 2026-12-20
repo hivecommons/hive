@@ -148,6 +148,16 @@ type HubConfig struct {
 	AutoUpgrade         bool   `yaml:"auto_upgrade"`
 	AutoUpgradeMode     string `yaml:"auto_upgrade_mode,omitempty"`
 	ContributeSuspended bool   `yaml:"contribute_suspended"`
+	// ReworkAcceptWindowS is how long, in seconds, the current claim holder has
+	// to accept the rework of an item whose PR has failed CI or had changes
+	// requested at its current head (hub.rework_accept_window_s). The offer is
+	// made by the hub's rework-call sweep (claims_rework.go); a holder that does
+	// not renew or re-claim inside the window loses the claim, whatever its
+	// connection state, and the item returns to the ready pool. Unset uses
+	// DefaultReworkAcceptWindow; an explicit 0 turns the rule off; values below
+	// MinReworkAcceptWindow or above MaxReworkAcceptWindow are rejected by
+	// ValidateReworkAcceptWindow. Resolve with EffectiveReworkAcceptWindow.
+	ReworkAcceptWindowS *int `yaml:"rework_accept_window_s,omitempty" json:"rework_accept_window_s,omitempty"`
 	// Tunnel opens one outbound, authenticated WebSocket to the hub so a
 	// self-hosted hive that is not publicly reachable (tailnet, NAT) still
 	// serves contributor relays. Off by default. See docs/register-self-hosted-hive.md.

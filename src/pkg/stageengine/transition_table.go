@@ -26,6 +26,7 @@ var diagramEdges = map[Edge]bool{
 	{stagelabels.PRInProgress, stagelabels.OpenForDiscussion}:           true, // PR request failed / start mark lapsed with no PR on a proposal
 	{stagelabels.CoveredByPR, stagelabels.OpenForDiscussion}:            true, // covering PR merged with Refs (hive/partially-addressed; progress) or closed unmerged on a proposal
 	{stagelabels.Claimed, stagelabels.IssueNeedsDecision}:               true, // claim lapses on a parked issue
+	{stagelabels.PRInProgress, stagelabels.IssueNeedsDecision}:          true, // report_blocked(needs-decision) parks an in-progress issue
 	{stagelabels.IssueNeedsDecision, stagelabels.Actionable}:            true, // /hive approve or /hive decision
 	{stagelabels.IssueNeedsDecision, stagelabels.TriageNeeded}:          true, // park label removed by hand on an untriaged issue (approved-direction itself counts as triage)
 	{stagelabels.Claimed, stagelabels.PRInProgress}:                     true, // PR under way (hive-open-pr request or start marker naming a branch)

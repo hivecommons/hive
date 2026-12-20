@@ -47,6 +47,12 @@ func SanitizeJSON(body []byte, keys Keys) ([]byte, Stats) { return cruxprose.San
 // Signed-off-by (hivecommons/hive#20620). It reports how many lines it removed.
 func StripAIAttribution(s string) (string, int) { return cruxprose.StripAIAttribution(s) }
 
+// IsAIAttributionLine reports whether line is a Co-authored-by trailer
+// naming an AI tool or a "Generated with <AI tool>" footer: the exact
+// per-line predicate StripAIAttribution applies, for callers that need the
+// verdict on one line without building a synthetic document around it.
+func IsAIAttributionLine(line string) bool { return cruxprose.IsAIAttributionLine(line) }
+
 // StripAgentAttribution is StripAIAttribution for text an agent wrote (a PR,
 // issue or comment body a relay posts for it): it applies while the
 // HIVE_AGENT_AI_ATTRIBUTION_FILTER switch is on and returns s unchanged when
