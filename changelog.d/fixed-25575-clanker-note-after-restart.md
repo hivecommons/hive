@@ -1,0 +1,1 @@
+- The dashboard no longer claims a hive receives no GitHub events just because it restarted, and the note now appears as plain-worded information instead of a red error (#25575).

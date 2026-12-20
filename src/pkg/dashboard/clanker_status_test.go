@@ -30,7 +30,7 @@ func clankerStatusServer(t *testing.T, action string, rows []AuditEntry, webhook
 	prev := auditLogPath
 	auditLogPath = path
 	prevHook := clankerWebhookEverReceived
-	clankerWebhookEverReceived = func() bool { return webhooks }
+	clankerWebhookEverReceived = func(*Server) bool { return webhooks }
 	t.Cleanup(func() { auditLogPath = prev; clankerWebhookEverReceived = prevHook })
 	on := true
 	cfg := &config.Config{}
@@ -112,5 +112,31 @@ func TestClankerRequestedStatus_AbsentWhenPolicyOff(t *testing.T) {
 	s.deps.Config.Project.IssueFilter.ReporterTrust.ClankerRequested = &off
 	if st := s.ClankerRequestedStatus(time.Now()); st != nil {
 		t.Fatalf("status = %+v, want nil while the policy is off everywhere", st)
+	}
+}
+
+// A restart forgets the in-memory deliveries; the marker file must keep the
+// backstop-only note hidden on a hive that received events before it.
+func TestClankerRequestedStatus_BackstopOnlyFalseAfterRestart(t *testing.T) {
+	clock := func() time.Time { return time.Now() }
+	isolateWebhookStateForDashboard(t, clock)
+	real := clankerWebhookEverReceived
+	s := clankerStatusServer(t, "close", nil, false)
+	clankerWebhookEverReceived = real // clankerStatusServer's cleanup restores it
+
+	if st := s.ClankerRequestedStatus(time.Now()); st == nil || !st.BackstopOnly {
+		t.Fatalf("status = %+v, want the note before any delivery", st)
+	}
+	github.RecordWebhookEventForTest("o/r")
+	if st := s.ClankerRequestedStatus(time.Now()); st == nil || st.BackstopOnly {
+		t.Fatalf("status = %+v, want no note after a delivery", st)
+	}
+
+	// Restart: a fresh tracker and a fresh in-memory view of the marker.
+	marker := webhookDeliveredState.path
+	t.Cleanup(github.ResetWebhookTrackerForTestWithClock(clock))
+	t.Cleanup(setWebhookDeliveredMarkerPathForTest(marker))
+	if st := s.ClankerRequestedStatus(time.Now()); st == nil || st.BackstopOnly {
+		t.Fatalf("status = %+v, want no note after a restart of a hive that had deliveries", st)
 	}
 }
