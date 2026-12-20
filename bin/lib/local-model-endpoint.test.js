@@ -31,6 +31,19 @@ test('public hosts, credentials and other schemes are refused', () => {
   }
 });
 
+test('the forwarder port override replaces the URL port after the alias rewrite', () => {
+  const alias = hostAliasFor('docker');
+  // The launcher passes the Linux gateway forwarder's random port (#25178)
+  // only for a loopback model server; the URL's own port names where the
+  // server listens on the host, not where the forwarder listens.
+  assert.equal(containerEndpoint('http://127.0.0.1:11434/v1', alias, [], 54321),
+    'http://host.docker.internal:54321/v1');
+  assert.equal(containerEndpoint('http://localhost:8080', alias, [], 40000),
+    'http://host.docker.internal:40000/');
+  assert.equal(containerEndpoint('http://[::1]:8080/', alias, [], 40001),
+    'http://host.docker.internal:40001/');
+});
+
 test('each backend maps to its base-URL variable', () => {
   assert.deepEqual(BASE_URL_VARIABLE, {
     claude: 'ANTHROPIC_BASE_URL', codex: 'OPENAI_BASE_URL', opencode: 'OPENAI_BASE_URL',

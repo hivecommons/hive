@@ -7,7 +7,12 @@
 // loopback host to the container runtime's host alias, so the container
 // reaches the host without host networking.
 //
-//   node local-model-endpoint.js <url> <host-alias>
+//   node local-model-endpoint.js <url> <host-alias> [port]
+//
+// The optional third argument replaces the URL's port with the Linux gateway
+// forwarder's random port (bin/lib/local-model-forwarder.js, #25178): the
+// launcher passes it only when it started a forwarder for a loopback model
+// server.
 
 const net = require('net');
 const dns = require('dns');
@@ -66,22 +71,29 @@ function parseEndpoint(raw, addresses = []) {
   return url;
 }
 
-function containerEndpoint(raw, alias, addresses = []) {
+function containerEndpoint(raw, alias, addresses = [], port = 0) {
   const url = parseEndpoint(raw, addresses);
   if (isLoopbackHost(url.hostname)) url.hostname = alias;
+  // The port override is the gateway forwarder's random port: it replaces the
+  // URL's own port, which names where the server listens on the host's
+  // loopback, not where the forwarder listens for the container.
+  if (port) url.port = String(port);
   return url.toString();
 }
 
 async function main(argv) {
-  const [raw, alias] = argv;
-  if (!raw || !alias) { console.error('usage: local-model-endpoint.js <url> <host-alias>'); return EXIT_REFUSED; }
+  const [raw, alias, portArg] = argv;
+  if (!raw || !alias || (portArg !== undefined && (!/^[0-9]+$/.test(portArg) || Number(portArg) === 0))) {
+    console.error('usage: local-model-endpoint.js <url> <host-alias> [port]');
+    return EXIT_REFUSED;
+  }
   try {
     let addresses = [];
     const host = (() => { try { return new URL(raw).hostname; } catch (_) { return ''; } })();
     if (host && !net.isIP(host.replace(/^\[|\]$/g, '')) && host.toLowerCase() !== 'localhost') {
       addresses = (await dns.promises.lookup(host, { all: true }).catch(() => [])).map(a => a.address);
     }
-    process.stdout.write(`${containerEndpoint(raw, alias, addresses)}\n`);
+    process.stdout.write(`${containerEndpoint(raw, alias, addresses, portArg ? Number(portArg) : 0)}\n`);
     return 0;
   } catch (e) {
     console.error(`ERROR: ${e.message}`);

@@ -1,0 +1,1 @@
+- The Linux launcher starts a small gateway forwarder for a relay's local model server bound only to loopback, so the container reaches it through the host alias without host networking, and a launch whose server answers nowhere on loopback now fails before the container starts (#25178).

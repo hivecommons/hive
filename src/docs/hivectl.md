@@ -1663,8 +1663,13 @@ never the key). A public host is refused, and so is a backend without a base-URL
 `codex` and `opencode` have one). `--model-server ""` removes it. The launcher gives the container one
 endpoint, `HIVE_LOCAL_MODEL_ENDPOINT`, and the entrypoint maps it to `ANTHROPIC_BASE_URL` for `claude`
 and `OPENAI_BASE_URL` for `codex` and `opencode`; a loopback host is rewritten to `host.docker.internal`
-(`host.containers.internal` on podman) without host networking. On Linux Docker a server bound only to
-loopback is not reachable that way; bind it to a private address. Setting a model server implies budget
+(`host.containers.internal` on podman) without host networking. On a Linux host, where the alias reaches
+the container network's gateway and not the host's loopback, the launcher starts a small gateway
+forwarder — bound to the gateway address only, on a random port, stopped with the container — so a
+server bound only to loopback is reached too (#25178); where the runtime translates the alias itself
+(Docker Desktop, rootless runtimes, podman machine) the alias endpoint is used directly, and a launch
+whose model server answers nowhere on loopback fails before the container starts. Setting a model
+server implies budget
 kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
 (cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:
 `hives.model_server` (#25051 H19).
