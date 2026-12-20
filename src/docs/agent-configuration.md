@@ -819,7 +819,7 @@ Each per-UID agent runs with its own durable `HOME` under `/data/home/agents/<na
 | `.gemini/antigravity-cli/`, `.gemini/settings.json`, `oauth_creds.json`, `google_accounts.json`, `installation_id` | dir / file | yes | agy and Gemini CLI sign-in and settings |
 | `.gemini/GEMINI.md`, `.gemini/tmp/` | per-agent | **no** | Gemini's saved memory and session checkpoints |
 | `.bob/settings.json`, `.bob/settings/` | file / dir | yes | the auth-method/provider pins hive asserts for every bob agent |
-| `.bob/tmp/`, `.bob/trustedFolders.json` | per-agent | **no** | chat recordings and folder trust |
+| `.bob/tmp/`, `.bob/trustedFolders.json`, `.bob/db/` | per-agent | **no** | chat recordings, folder trust, and the bobshell 2.x task store (`bob.db`, the kick log transcript source) |
 | `.copilot/config.json` | file | yes | the Copilot CLI token map |
 | `.copilot/session-state/` | per-agent | **no** | Copilot CLI transcripts |
 | `.claude.json`, `.bash_history`, `.npm/`, `.local/`, `.gitconfig` | per-agent | **no** | contended session identity, shell history, npm cache, XDG data/state, git identity |
