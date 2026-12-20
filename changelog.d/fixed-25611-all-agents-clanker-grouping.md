@@ -1,0 +1,1 @@
+- fix: group All agents presence workers under one role row (#25611)
