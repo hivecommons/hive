@@ -26373,7 +26373,7 @@ test('#23795 disabled, the router log is never read and nothing changes', async 
     await relay.refreshRouterServedModel('9router/hive-free');
     relay.progressModelFields();
     assert.strictEqual(log.seen.length, 0, 'no request without AGENT_ROUTER_USAGE_URL');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -26389,7 +26389,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
   try {
     down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await down.relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(down.relay);
     fs.rmSync(down.agentDir, { recursive: true, force: true });
@@ -26400,7 +26400,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
     assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
     await other.relay.refreshRouterServedModel('other/hive-free');
     assert.strictEqual(log.seen.length, 0, 'an alias of another provider is not this router\'s');
-    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(other.relay);
     await log.close();
@@ -26443,7 +26443,7 @@ test('#23795 without exclusive-router or caller ownership the log is never read'
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
     assert.strictEqual(log.seen.length, 0, 'a shared router log must not be read without ownership');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -26480,7 +26480,7 @@ test('#23795 a configured caller the log cannot name reports nothing', async () 
   try {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' },
       'ownership unknown is never guessed from a shared log');
   } finally {
     teardown(relay);
@@ -26498,7 +26498,7 @@ test('#23795 a log page that fails after the first discards the whole reading', 
   try {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -26523,7 +26523,7 @@ test('#23795 a log longer than the bounded read reports nothing', async () => {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
     assert.strictEqual(log.seen.length > 5, false, 'the read is bounded');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' },
       'a window the bounded read cannot cover is never ranked');
   } finally {
     teardown(relay);
