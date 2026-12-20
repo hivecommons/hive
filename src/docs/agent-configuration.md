@@ -1341,8 +1341,8 @@ that role. It logs the step it recommends whenever that changes.
 the recommendation; it does not yet assign roles. Read it at
 `GET /api/governor/budget-pace` or with the admin MCP's `budget_pace_read`;
 `acting` is `false` and, under `on`, `note` says so. With no token budget
-(`total_tokens: 0`) there is no pace yet, because the subscription usage gauge
-does not report its window.
+(`total_tokens: 0`), the pace uses the longest account-wide window the
+subscription reports, usually the weekly one, and `source` is `usage_gauge`.
 
 ## Queue-effect classes, Drain mode and the auto-balancer
 

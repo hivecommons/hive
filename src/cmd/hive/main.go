@@ -4073,6 +4073,7 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // inception watcher loops.
 func (b *boot) bootDashboardAPI() {
 	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetPaceUsageGauge(b.paceUsageGauge)
 	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
 		b.dashSrv.AuditBoostEvent(ev)
 		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)

@@ -283,6 +283,7 @@ type Governor struct {
 	now                           func() time.Time
 	boostObserver                 func(BoostEvent)
 	boostUsageGauge               UsageGauge
+	paceUsageGauge                PaceUsageGauge
 	continuousAllowInitialCadence bool
 
 	// repoCount is how many repos this hive watches, used to scale the DEFAULT
