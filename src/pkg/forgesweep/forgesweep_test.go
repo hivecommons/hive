@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +221,31 @@ func TestClaimRepo(t *testing.T) {
 				t.Errorf("claimRepo(%q) with org %q = %q, want %q", c.repo, c.org, got, c.want)
 			}
 		})
+	}
+}
+
+// TestAutoMergeReportsMergedToCallback covers the audit hookup: a successful
+// boundary merge must tell OnMerged the claim-form repo (owner/name), the
+// number, the method and the head sha, so the process can write the
+// pr_merged audit event the merged ledger observes. Before this the forge
+// sweeps merged without the dashboard's merge feed ever learning about it.
+func TestAutoMergeReportsMergedToCallback(t *testing.T) {
+	api := readyAPI()
+	s := sweeperFor(api)
+	s.Org = "acme"
+	var got []string
+	s.OnMerged = func(repo string, number int, method, sha string) {
+		got = append(got, repo, strconv.Itoa(number), method, sha)
+	}
+	b := &recordingBoundary{}
+	s.Mutation = b
+	out := s.AutoMerge(context.Background())
+	if len(out) != 1 || !out[0].Merged {
+		t.Fatalf("AutoMerge = %+v, want one merge", out)
+	}
+	want := []string{"acme/widgets", "7", "squash", "abc"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("OnMerged args = %v, want %v", got, want)
 	}
 }
 
