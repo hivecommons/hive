@@ -367,14 +367,6 @@ func (c *withheldCollector) add(item AdmissionWithheldItem) {
 	c.items = append(c.items, item)
 }
 
-// addReason is the common case: a gate with no evidence beyond its own code.
-func (c *withheldCollector) addReason(cand withheldCandidate, reason string) {
-	if c == nil || !c.accepts(reason) {
-		return
-	}
-	c.add(newWithheldItem(cand, reason))
-}
-
 // decodeActionableIssue normalises one raw ActionableIssues entry into the map
 // form the ladder reads plus its canonical identity. Returns ok=false for an
 // entry that cannot be decoded or has no identity at all — the same two cases
