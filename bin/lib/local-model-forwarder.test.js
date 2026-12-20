@@ -186,8 +186,11 @@ function exchange({ host, port, localAddress, payload, until }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port, localAddress });
     let seen = '';
-    const finish = () => { socket.destroy(); resolve({ seen, from: socket.localAddress }); };
-    socket.once('connect', () => socket.write(payload));
+    // The local address is read at connect: once the peer has closed the
+    // connection (the forwarder's 401 path), socket.localAddress is undefined.
+    let from;
+    const finish = () => { socket.destroy(); resolve({ seen, from }); };
+    socket.once('connect', () => { from = socket.localAddress; socket.write(payload); });
     socket.once('error', reject);
     socket.on('data', (chunk) => { seen += chunk; if (until && seen.includes(until)) finish(); });
     socket.once('end', finish);
