@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -60,6 +61,10 @@ const (
 	// scopes the reading and redemption to that model's applicable limits
 	// (hivecommons/hive#10865).
 	envModel = "AGENT_MODEL"
+	// envCopilotAllowance is the Copilot plan's included premium requests per
+	// calendar month. The billing endpoint reports usage only, so without it
+	// no remaining percentage can be computed.
+	envCopilotAllowance = "HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE"
 )
 
 // plan is the startup decision: publish, or stand down with a stated reason.
@@ -73,6 +78,8 @@ type plan struct {
 	// model is the explicitly selected Codex model; empty reads every
 	// rate-limit bucket. Only set for the codex backend.
 	model string
+	// copilotAllowance is the included monthly premium-request count.
+	copilotAllowance int
 	// redeemBankedReset runs the banked-reset redemption controller beside
 	// the publisher. Only ever true for the codex backend with local opt-in.
 	redeemBankedReset bool
@@ -101,6 +108,9 @@ func startPublisher(ctx context.Context, p plan) (<-chan struct{}, bool) {
 	}
 	if p.model != "" {
 		mgr.SetCodexModel(p.model)
+	}
+	if p.copilotAllowance > 0 {
+		mgr.SetCopilotMonthlyAllowance(p.copilotAllowance)
 	}
 	if p.redeemBankedReset {
 		mgr.EnableCodexResetRedeem()
@@ -178,13 +188,17 @@ func resolvePlan(getenv func(string) string, defaultPoolDir func() string) plan 
 		p.reason = "pi provider " + provider + " has no Pi-compatible quota reader; set " + envReadingFile + " or " + envReadingJSON + " to supply provider readings (see src/docs/contributor-relay.md)"
 		return p
 	}
-	if backend == "copilot" {
-		p.reason = "backend copilot has no built-in quota reader; the relay holds work as quota_unmeasurable until a budget kind, a reading file or HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set (see src/docs/contributor-relay.md)"
-		return p
-	}
 	if _, ok := rotation.ContributorGuardBackendProvider(backend); !ok {
 		p.reason = "backend " + backend + " is not a supported subscription backend for the quota guard"
 		return p
+	}
+	if backend == "copilot" {
+		n, err := strconv.Atoi(strings.TrimSpace(getenv(envCopilotAllowance)))
+		if err != nil || n <= 0 {
+			p.reason = "copilot needs " + envCopilotAllowance + "=<included premium requests per month> (the billing API reports usage only); without it the relay holds work as quota_unmeasurable"
+			return p
+		}
+		p.copilotAllowance = n
 	}
 	p.poolDir = strings.TrimSpace(getenv(envPoolDir))
 	if p.poolDir == "" {

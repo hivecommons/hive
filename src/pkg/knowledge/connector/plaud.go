@@ -282,7 +282,7 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 		audioURL = content.AudioURL
 	}
 	title := plaudPageTitle(f)
-	recorded := plaudFileRecordedAt(f)
+	recorded, recordedSource := plaudFileRecordedTime(f)
 	var md strings.Builder
 	fmt.Fprintf(&md, "# %s\n\n", title)
 	if !recorded.IsZero() {
@@ -327,6 +327,10 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 	// time-less file is the sync time - fabricated freshness.
 	if !recorded.IsZero() {
 		attrs["recorded_at"] = recorded.Format(time.RFC3339)
+		// The field the date came from, so a later sync that no longer
+		// reports it keeps the date (FactWriter.preserveRecordedAt) and the
+		// fact says where the date originated.
+		attrs["recorded_at_source"] = recordedSource
 	}
 	if tags := c.cfg.ScopeValue("tags"); tags != "" {
 		attrs["tags"] = tags
@@ -372,17 +376,40 @@ func plaudNameTime(name string) time.Time {
 // the file's created time, then its modified time, then (last resort, for a
 // note whose payload carries none of them) the timestamp Plaud put in the
 // name. Never the sync time: a file with no real timestamp anywhere stays
-// zero and the Inbox lists it as undated.
+// zero, and the Inbox then dates it by the hive's own ingest time
+// (pkg/inbox/dates.go), never as an undated item.
 func plaudFileRecordedAt(f plaudFile) time.Time {
+	t, _ := plaudFileRecordedTime(f)
+	return t
+}
+
+// The plaudRecordedAt* values name where a recording's time came from, in
+// the fact's attr_recorded_at_source. "name" is the weakest: Plaud never titled
+// the note anything but the moment it was recorded, so a rename upstream
+// erases the signal and the fact keeps the date it already had.
+const (
+	plaudRecordedAtStart    = "start"
+	plaudRecordedAtCreated  = "created"
+	plaudRecordedAtModified = "modified"
+	plaudRecordedAtName     = "name"
+)
+
+// plaudFileRecordedTime is plaudFileRecordedAt plus the field the time came
+// from. It is the same chain (start, created, modified, then the name), and
+// a file with none of them returns the zero time and an empty source.
+func plaudFileRecordedTime(f plaudFile) (time.Time, string) {
 	switch {
 	case !f.StartAt.IsZero():
-		return f.StartAt.UTC()
+		return f.StartAt.UTC(), plaudRecordedAtStart
 	case !f.CreatedAt.IsZero():
-		return f.CreatedAt.UTC()
+		return f.CreatedAt.UTC(), plaudRecordedAtCreated
 	case !f.ModifiedAt.IsZero():
-		return f.ModifiedAt.UTC()
+		return f.ModifiedAt.UTC(), plaudRecordedAtModified
 	default:
-		return plaudNameTime(f.Name)
+		if t := plaudNameTime(f.Name); !t.IsZero() {
+			return t, plaudRecordedAtName
+		}
+		return time.Time{}, ""
 	}
 }
 

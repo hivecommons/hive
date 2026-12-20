@@ -1265,10 +1265,9 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				pr := entry.pr
 				pr.Repo = nonEmpty(pr.Repo, repoName)
 				decision := decidePROwnershipGated(pr, entry.verdict, held, cfg, env)
-				// If the stage label was suppressed by the write-back gate, this is
-				// not a human decision — it's a policy/configuration issue. Do not
-				// make it "your turn"; instead mark it as blocked by writeback gate.
-				if entry.wire.SuppressedStage != "" {
+				// Policy refusals block the PR. Missing an opt-in label is
+				// expected on people's PRs, so keep their recorded-stage decision.
+				if entry.wire.SuppressedStage != "" && !suppressedByOptInOnly(entry.wire.SuppressedStageReason) {
 					decision = notYourTurnWithReason("writeback_suppressed", "Stage label suppressed by write-back gate: "+entry.wire.SuppressedStageReason)
 				} else {
 					decision = withSuppressedStageNote(decision, entry.wire.SuppressedStage)

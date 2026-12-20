@@ -203,3 +203,24 @@ func (b *boot) clearReopenedIssueCooldown(c github.IssueClaim, at time.Time) {
 			"repo", repo, "issue", c.Issue, "reopened_at", at)
 	}
 }
+
+// clearDecidedIssueCooldown is the github.SetIssueUnparkedHook callback: a
+// maintainer's answer ends the completion cooldown the parked task booked, so
+// the issue is offerable again at once (hivecommons/hive#25536).
+func (b *boot) clearDecidedIssueCooldown(event github.IssueUnparkEvent, at time.Time) {
+	if b == nil || b.dashSrv == nil {
+		return
+	}
+	hub := b.dashSrv.ContributeHub()
+	if hub == nil {
+		return
+	}
+	repo := event.Repo
+	if b.cfg != nil {
+		repo = fullRepoName(repo, b.cfg.Project.Org)
+	}
+	if hub.ClearDecidedIssueCooldown(repo, event.Number, at) && b.logger != nil {
+		b.logger.Info("decided issue: cleared contributor completion cooldown",
+			"repo", repo, "issue", event.Number, "decided_at", at)
+	}
+}

@@ -1089,6 +1089,21 @@ func IsBenignMessage(msg string) bool {
 	if strings.TrimSpace(m) == "merge-request watcher: refused to merge, ci not confirmed" {
 		return true
 	}
+	// The open change-request gate (#20067) refusing an approval, label or
+	// merge while a writer's change request is open is the gate working as
+	// designed: the sweep maps the refusal onto the human-changes-requested
+	// skip reason, the PR waits for that reviewer to approve or the review to
+	// be dismissed, and the dashboard already shows it in that lane. The WARN
+	// fires on every sweep pass for as long as the review stays open, so a PR
+	// blocked for ten minutes crossed the unclassified repeat threshold on its
+	// own (hivecommons/hive#25535). Both forge gates log it (pkg/github's
+	// changes_requested_gate.go and pkg/forge's gitea_review_gate.go). Match
+	// only the blocked notice; the failed-review-read variant ("could not
+	// read reviews; refusing to approve, label or merge") and the operator
+	// override notice stay reportable.
+	if strings.TrimSpace(m) == "open change request blocks hive approval, label or merge" {
+		return true
+	}
 	// A human-merge-path PR that does not qualify for the pin-only exception
 	// (#16265) is refused by policy: the request is denied, the PR is held for
 	// a person, and the companion "DENIED (policy)" line is already benign.

@@ -7,8 +7,9 @@ workflow opens or updates ONE tracking issue with it.
 
 Scheduled workflows only run from the default branch, so that job is the only
 one that can report on any release line. It passes one --report-root per line
-(v5, which owns `candidate`/`:latest`/`stable`, and the default branch, which
-owns `edge`), and the report carries one section per line. Pinning a single
+(v5, which still ships the lists and still writes `:latest` until a v5-side
+change lands, and the default branch, v6, which owns `candidate`, `edge` and
+the `stable`/`latest` promotion), and the report carries one section per line. Pinning a single
 branch here instead would silently stop covering the branch new work lands on
 after a release-line cutover (#23822).
 

@@ -65,3 +65,24 @@ func TestFixPRInstructionRetriggerRulesNameStacksAndQueueBackoff(t *testing.T) {
 		t.Errorf("rerouted fix-pr instruction lacks the retrigger rule:\n%s", rerouted)
 	}
 }
+
+// hivecommons/hive#25505: ghost runs (zero jobs, queued since 2026-12-07)
+// held the raw queued total_count above 100, so every fix-pr agent stopped
+// "waiting on runners" while the real queue was empty.
+func TestFixPRInstructionQueueCheckIgnoresGhostRuns(t *testing.T) {
+	text := fixPRInstruction([]WSFixPR{{Repo: "hivecommons/hive", Number: 25476, HeadSHA: "0df08b7fcd7e"}}, fixqueue.ModeSpawn)
+	for _, want := range []string{
+		"actions/runs?status=queued&per_page=100",
+		"(.run_started_at // .created_at) | fromdateiso8601",
+		"(now - 86400)",
+		"if it is 20 or more, do not re-run",
+		"Never use the raw `total_count` for this check",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("fix-pr instruction lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "status=queued&per_page=1' --jq .total_count") {
+		t.Errorf("fix-pr instruction still counts the raw queued total_count:\n%s", text)
+	}
+}

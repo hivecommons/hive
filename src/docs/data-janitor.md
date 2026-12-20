@@ -220,6 +220,9 @@ Each run that frees something logs one `data janitor run complete` line with
 the same totals. A refused candidate logs `data janitor: refused candidate`
 with the reason.
 
+When removals fail, the run logs one `data janitor: removals failed` warning per
+rule, and `last_run.rules.<rule>.last_error` holds the most recent error.
+
 ## Configuration
 
 All keys live under `data.janitor` in `hive.yaml`. Each one is optional, and a

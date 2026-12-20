@@ -1306,15 +1306,19 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	pr := row.pr
 	kind := cardPRAuthorKind(pr)
 
-	// If the stage label was suppressed by the write-back gate, classify as
-	// writeback-suppressed (blocked) rather than needs-human. The gate's
-	// refusal reason is recorded in facts.LabelsSuppressedReason, or stamped
-	// on the row beside the record's stage label (attachSuppressedStages),
-	// which frontendPullRequest swapped in in place of GitHub's. The hive
-	// retries the write on every sweep; fixing the policy unblocks it.
-	// Use the record's stage for classification when the label is suppressed,
-	// even if GitHub shows a different stage label.
-	if row.suppressedStage != "" || hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem) {
+	// The gate's refusal reason is stamped beside the record's stage or
+	// read from the stage facts. Missing an opt-in label is expected on
+	// people's PRs, so place them by the recorded stage. Other refusals
+	// keep the PR in the writeback-suppressed band until the policy allows it.
+	gateReason := row.suppressedStageReason
+	if gateReason == "" && hasFacts {
+		gateReason = facts.LabelsSuppressedReason
+	}
+	suppressed := row.suppressedStage != "" || hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem)
+	if suppressed && suppressedByOptInOnly(gateReason) && hasFacts && facts.Stage.Applies(stagelabels.PRItem) {
+		stage = facts.Stage.Number()
+	}
+	if suppressed && !suppressedByOptInOnly(gateReason) {
 		reason := "Stage label suppressed by write-back gate"
 		switch {
 		case row.suppressedStageReason != "":
@@ -1374,6 +1378,13 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	case trackerNumberAdopted:
 		return cardBand(cardBandWorking, cardStageCode(stage, "adopted"), "The hive adopted it and is finishing it.")
 	case trackerNumberNeedsDecision, trackerNumberReadyForHuman:
+		if stage == trackerNumberNeedsDecision && suppressed && suppressedByOptInOnly(gateReason) {
+			held := row.suppressedStage
+			if held == "" {
+				held = facts.Stage.Label()
+			}
+			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
+		}
 		// A contributor's 090 PR the stage keeps for its author tier while
 		// a required check the base is known to require is red (or it
 		// conflicts): no merge rule claims it, since GitHub refuses the
@@ -1832,4 +1843,15 @@ func (c *OverviewCard) tile(key string) OverviewCardTile {
 		}
 	}
 	return OverviewCardTile{}
+}
+
+// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
+// whose label the gate held back: the question the Activity monitor asks
+// (stage_tracker_decision_pr.go), and where the label went.
+func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
+	clause := "the hive parked it"
+	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
+		clause = decisionPlainReason(facts.Reason)
+	}
+	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 }

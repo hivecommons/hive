@@ -35,14 +35,24 @@ write goes through the write-back gate as `writeback.KindCIRerun`, so a repo
 mode, ACMM level, or opt-in label that refuses the write keeps the label off
 and logs the gate's reason.
 
-## Not automated: re-homing a structurally blocked fork PR
+## Not configurable: re-homing a structurally blocked fork PR
 
-v5 also re-homed a fork PR whose only failing check was the structural
-fork-head refusal of `native-queue-policy` onto a same-repository branch. v6
-does not: publishing fork code in the base repository is refused on every
-supersede path (`supersedeAdoptedPR`), so such a PR stays with its author and
-escalates to a person. `auto_merge.fork_prs.rehome` is still accepted in
-config but has no effect.
+`auto_merge.fork_prs.rehome` (v5's opt-in for re-homing a fork PR whose only
+failing check was the structural fork-head refusal of `native-queue-policy`
+onto a same-repository branch) is still accepted in config but has no
+effect. v6's takeover is not a config switch and not a re-home of that kind:
+a fork PR the hive cannot finish on the fork's own branch is taken over
+automatically onto `hive/adopt-<n>` through `supersedeAdoptedPR` after the
+`072` dwell (or once its author's relay is away past the adoption clock),
+and only while every guard holds: an editable fork, a PR diff that
+publishes no `.github/workflows/` change, no sentinel alert, hold (including
+`hive-pause/<id>`) or reviewer hand-off to a person (or a red check only the fork guard explains), and any test-deleting
+diff fence carried so the merge stays a person's. The trade-off is
+deliberate (owner decision, hivecommons/hive#25415): the same-repository copy
+runs the fork's code with repository secrets, and the recorded diff fence plus
+the carried-fence gate are what make that safe. A head that cannot be
+taken over stays with its author and escalates to a person at `085` with
+`adoption-stalled:fork-rehome-refused`.
 
 ## Configuration
 

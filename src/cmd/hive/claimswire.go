@@ -934,7 +934,28 @@ func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClai
 		if started && res.Outcome.Changed() {
 			return true, "", nil
 		}
+		if res.Reason != "" {
+			return false, "", &github.IssueClaimRefusalError{Reason: res.Reason}
+		}
 		return false, res.Claim.Holder, nil
+	}
+}
+
+// issueClaimRelease adapts the ledger to the GitHub client's `/unclaim` hook
+// (github.Client.SetIssueClaimRelease). It releases only a live agent claim
+// held by exactly the agent that asked, so no agent can drop the claim of a
+// person, a contributor or another agent (hivecommons/hive#25645).
+func issueClaimRelease(ledger func() *claims.Ledger, org string) github.IssueClaimRelease {
+	return func(repo string, number int, agent string) bool {
+		l := ledger()
+		if l == nil {
+			return false
+		}
+		held, ok := l.Lookup(qualifyClaimRepo(org, repo), number)
+		if !ok || held.Kind != claims.KindAgent || held.Holder != agent {
+			return false
+		}
+		return l.ReleaseClaimRevision(held, claims.ReasonHolderReleased)
 	}
 }
 

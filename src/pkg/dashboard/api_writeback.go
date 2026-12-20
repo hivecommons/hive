@@ -74,8 +74,20 @@ type statusWithWriteback struct {
 
 // statusForDashboard includes live write-back data in status polls and SSE frames.
 func (s *Server) statusForDashboard(status *StatusPayload, now time.Time) statusWithWriteback {
+	served := s.statusWithOverviewBands(status, now)
+	// Live Clanker runs are connection state, not enumeration state, so they
+	// are stamped on this response copy at serve time, the same place
+	// statusWithOverviewBands stamps StageEngine and the autoscalers. Serving
+	// them from the cached snapshot instead would leave the rows as old as the
+	// last eval cycle, and the previous home of these rows (the fast
+	// agent-status SSE frame) can be suppressed for long stretches on a busy
+	// hive (BroadcastAgentStatus's 5s full-broadcast skip), which is exactly
+	// how live Clanker rows disappeared from the sidebar.
+	served.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	served.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
+	served.Doctors = s.contributeHub.ClankerDoctors(now)
 	return statusWithWriteback{
-		StatusPayload: s.statusWithOverviewBands(status, now),
+		StatusPayload: served,
 		Writeback:     s.writebackStatus(status.Repos),
 	}
 }

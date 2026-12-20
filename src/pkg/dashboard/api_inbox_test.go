@@ -108,7 +108,7 @@ func TestInboxFactLinkUsesConnectedVault(t *testing.T) {
 		t.Fatalf("inbox response = %d: %+v", rec.Code, resp)
 	}
 	item := resp.Items[0]
-	detail := decodeJSON(t, doGet(s, "/api/knowledge/"+url.PathEscape(item.FactSourceLayer)+"/"+url.PathEscape(item.FactSlug)))
+	detail := decodeJSON(t, doGetInbox(s, "/api/knowledge/"+url.PathEscape(item.FactSourceLayer)+"/"+url.PathEscape(item.FactSlug)))
 	body, _ := detail["body"].(string)
 	if !strings.Contains(body, "ship the inbox") || detail["source_layer"] != item.FactSourceLayer {
 		t.Fatalf("inbox fact link opened %+v, want the recording in My recordings", detail)

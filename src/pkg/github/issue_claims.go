@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/crux/agentmode"
@@ -71,16 +72,51 @@ func (c *Client) SetIssueClaimLedger(fn func(repo string, number int) (issueclai
 	c.issueClaimLedger = fn
 }
 
+// SetIssueClaimLedgerReady installs the probe that says whether the hub's
+// ledger actually exists behind the SetIssueClaimLedger lookup. The lookup is
+// wired for every client and returns "no claim" while the ledger is absent
+// (governor.claims off, or not built yet at boot), which is indistinguishable
+// from a ledger that holds nothing. HasLiveIssueClaim reports installed=false
+// until the probe says true, so a hive that cannot tell never reads silence as
+// "no claim". Nil means the lookup is always backed.
+func (c *Client) SetIssueClaimLedgerReady(fn func() bool) {
+	if c == nil {
+		return
+	}
+	c.issueClaimLedgerReady = fn
+}
+
 // IssueClaimCommit is the atomic guard a `claim` request runs before it writes
 // anything to the forge. The hub installs one backed by its issue-claim
 // ledger (claims.Ledger.ClaimOnStart). It returns won=false with the current
 // holder when another worker — typically a sibling replica of the same
 // autoscaling lane — already holds the issue; the request must then back off
-// without writing a label, a stage, or a start marker. A guard that admits
-// the claim without recording it anywhere (the claims ledger is disabled)
+// without writing a label, a stage, or a start marker. An admission refusal
+// without a holder is returned as an IssueClaimRefusalError with its Reason.
+// A guard that admits the claim without recording it anywhere (the claims
+// ledger is disabled)
 // returns won=true with holder IssueClaimUnrecorded, so the relay knows no
 // ledger hook will finish the claim and does that itself.
 type IssueClaimCommit func(ctx context.Context, repo string, number int, agent string) (won bool, holder string, err error)
+
+// IssueClaimRefusalError is a terminal refusal from the atomic claim gate.
+// Holder names a competing claimant, while Reason explains an admission
+// refusal. Neither is set when the gate could not establish a claim or name
+// a holder.
+type IssueClaimRefusalError struct {
+	Holder string
+	Reason string
+}
+
+func (e *IssueClaimRefusalError) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
+	if e.Holder == "" {
+		return "issue claim could not be recorded"
+	}
+	return "issue is already claimed by " + e.Holder
+}
 
 // IssueClaimUnrecorded is the holder an IssueClaimCommit returns with
 // won=true when no ledger recorded the claim (hivecommons/hive#23286).
@@ -254,6 +290,9 @@ func (c *Client) issueClaimFor(ctx context.Context, owner, repo string, issue *I
 	if err != nil {
 		return claim, found, err
 	}
+	if found && c.orphanAssigneeClaim(owner+"/"+repo, issue.Number, claim, now) {
+		found = false
+	}
 	if found && c.ownMarkerReleasedInLedger(claim, owner, repo, issue.Number, now) {
 		if c.logger != nil {
 			c.logger.Debug("issue claim: forge marker is this hive's and the ledger has released it; treating the issue as unclaimed",
@@ -270,6 +309,78 @@ func (c *Client) issueClaimFor(ctx context.Context, owner, repo string, issue *I
 		return claim, true, nil
 	}
 	return issueclaim.Claim{}, false, nil
+}
+
+// orphanAssigneeReportsMax bounds the once-per-issue report for
+// reportOrphanAssignee. Past it the ledger is dropped wholesale, like the
+// hive's other bounded caches: a re-report after the drop costs one log line.
+const orphanAssigneeReportsMax = 4096
+
+// orphanAssigneeReports is the once-per-issue report ledger for
+// orphanAssigneeClaim, so an assignment with no ledger claim behind it logs
+// once, not on every enumeration cycle.
+var orphanAssigneeReports = struct {
+	mu       sync.Mutex
+	reported map[string]bool
+}{}
+
+// resetOrphanAssigneeReports clears the once-per-issue ledger; tests call it
+// so each case starts from "never reported".
+func resetOrphanAssigneeReports() {
+	orphanAssigneeReports.mu.Lock()
+	defer orphanAssigneeReports.mu.Unlock()
+	orphanAssigneeReports.reported = nil
+}
+
+func reportOrphanAssignee(logger *slog.Logger, repo string, number int, assignee string) {
+	key := strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
+	orphanAssigneeReports.mu.Lock()
+	if orphanAssigneeReports.reported == nil || len(orphanAssigneeReports.reported) >= orphanAssigneeReportsMax {
+		orphanAssigneeReports.reported = map[string]bool{}
+	}
+	first := !orphanAssigneeReports.reported[key]
+	orphanAssigneeReports.reported[key] = true
+	orphanAssigneeReports.mu.Unlock()
+	if !first || logger == nil {
+		return
+	}
+	logger.Info("issue claim: assignee carries no live claim in the ledger; ignoring the assignment for selection",
+		"repo", repo, "issue", number, "assignee", assignee)
+}
+
+// orphanAssigneeClaim reports whether claim is only an assignment the hub's
+// live claim ledger does not back.
+//
+// The assignee inference (issueclaim.FromAssignees) reads a claim out of an
+// issue's assignees for a TTL measured from updated_at — and updated_at moves
+// whenever anyone, the hive included, touches the issue. So a hand assignment,
+// or an assignment whose claim ended, reads as a LIVE claim for as long as the
+// issue stays active, and every reader that trusts the forge withheld the item
+// from the ready queue with no claim behind it (hivecommons/hive#24141,
+// #24445, #25068).
+//
+// An assignment is a person's own workspace signal: the hive can neither renew
+// nor end it, and clearing it would race the person who made it. So the
+// orphan is IGNORED by selection rather than deleted, and the ledger — not the
+// forge — decides whether the item is held. Without an installed ledger there
+// is nothing to compare against, so the assignment still claims exactly as it
+// did before. A marker claim is never orphaned this way: it is an explicit
+// statement by a trusted writer.
+func (c *Client) orphanAssigneeClaim(repo string, number int, claim issueclaim.Claim, now time.Time) bool {
+	if c == nil || number <= 0 || claim.Source != issueclaim.SourceAssignee {
+		return false
+	}
+	// Claims off at runtime: the ledger is frozen and an assignment is the only
+	// claim signal, so it keeps claiming exactly as before.
+	if enabled, _ := c.issueClaimsSetting(); !enabled {
+		return false
+	}
+	live, installed := c.HasLiveIssueClaim(repo, number, now)
+	if !installed || live {
+		return false
+	}
+	reportOrphanAssignee(c.logger, repo, number, claim.Identity)
+	return true
 }
 
 // forgeClaimFor is the forge half of issueClaimFor: the marker comment read
@@ -324,6 +435,35 @@ func resolveCachedClaim(entry issueClaimCacheEntry, issue *Issue, ttl time.Durat
 		return claim, true, nil
 	}
 	return issueclaim.Claim{}, false, nil
+}
+
+// HasLiveIssueClaim reports whether the hub's issue-claim ledger — the one
+// GET /api/claims lists — holds a live claim on repo#number at now.
+//
+// installed is false when the client has no claim ledger, and the live result
+// is then meaningless: a caller must not read it as "no claim" but as "this
+// hive cannot tell". A hive with claims turned off runs exactly as it did
+// before the ledger.
+func (c *Client) HasLiveIssueClaim(repo string, number int, now time.Time) (live, installed bool) {
+	if c == nil || c.issueClaimLedger == nil {
+		return false, false
+	}
+	if c.issueClaimLedgerReady != nil && !c.issueClaimLedgerReady() {
+		return false, false
+	}
+	if number <= 0 {
+		return false, true
+	}
+	owner, name := c.splitRepo(repo)
+	// The ledger is keyed by the spelling its writer used — the bare repo name
+	// or the owner-qualified one — so try both, as ledgerClaim does.
+	if _, held := c.ledgerClaimFor(owner, name, number, now); held {
+		return true, true
+	}
+	if claim, ok := c.issueClaimLedger(name, number); ok && claim.Live(now) {
+		return true, true
+	}
+	return false, true
 }
 
 // LiveClaim returns the claim carried on the issue if it is still live at

@@ -572,3 +572,13 @@ func TestHumanMergePathReleaseKindDefaults(t *testing.T) {
 		t.Fatalf("L6 without the label after unlabeled_min_level: 6: %+v, want allowed", d)
 	}
 }
+
+func TestClankerRequestedCloseDefaultPolicy(t *testing.T) {
+	p := Config{}.Policy(KindClankerRequestedClose)
+	if p.OwnOnly || p.RequireLabel || p.MinLevel != 1 {
+		t.Fatalf("clanker_requested_close policy = %+v, want {MinLevel:1}", p)
+	}
+	if !IsKind("clanker_requested_close") {
+		t.Fatal("clanker_requested_close must be a known kind so operators can override it")
+	}
+}

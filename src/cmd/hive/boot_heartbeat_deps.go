@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -15,7 +16,7 @@ import (
 // the fake and driven directly, so the callbacks' reconciliation logic is
 // tested without a hub or a ticker.
 type bootHeartbeatDeps struct {
-	publishIdentity     func(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string)
+	publishIdentity     func(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string, forge config.HeartbeatForge)
 	startHeartbeat      func(ctx context.Context, hubURL string, collect spoke.StatusCollector, interval time.Duration, logger *slog.Logger, callbacks ...any)
 	startTaskStatusPush func(ctx context.Context, hubURL string, collect spoke.TaskStatusCollector, logger *slog.Logger)
 }

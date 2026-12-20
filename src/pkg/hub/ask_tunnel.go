@@ -26,7 +26,7 @@ func (s *HubServer) askTunnelReady(hiveID string) bool {
 	defer s.mu.RUnlock()
 	for _, h := range s.registry.Hives {
 		if h.ID == hiveID {
-			return h.HubTunnel != nil && h.HubTunnel.Up && !s.tunnels.Disabled && s.tunnels.Connected(hiveID)
+			return s.tunnelUsable(h)
 		}
 	}
 	return false

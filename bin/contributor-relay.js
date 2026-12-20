@@ -81,6 +81,7 @@ const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 // Leveled local audit (hivecommons/hive#13456): levels, redaction, the
 // commands shim's row shape and reasoning binding. See bin/lib/relay-audit.js.
 const relayAudit = require('./lib/relay-audit.js');
+const fixPush = require('./lib/fix-push.js');
 const {
   parsePiModelSelection,
   redactPiCredentials,
@@ -150,6 +151,17 @@ if (!CHECK_ADMISSION && rawHubList.length > 1 && rawTokenList.length !== rawHubL
   process.exit(1);
 }
 const BACKEND = process.env.AGENT_BACKEND || 'claude';
+// isClaudeFamilyBackend answers "does this backend run the claude binary and
+// draw claude's interactive UI". config/backends.conf maps `litellm` to the
+// claude binary (an Anthropic-compatible LiteLLM route), so its trust and
+// Bypass Permissions gates are Claude Code's gates. Keying those handlers on
+// the literal 'claude' left a litellm relay parked at the consent/trust dialog
+// until CLI_READY_TIMEOUT_MS and then handing the task back, while the pane
+// itself was healthy — the same shape as the classifier gap that
+// bin/lib/pane-classifier.js fixes with normalizePaneBackend().
+function isClaudeFamilyBackend(backend = BACKEND) {
+  return backend === 'claude' || backend === 'litellm';
+}
 const COMMONS_STRATEGY_RANKED = 'ranked';
 const COMMONS_STRATEGY_SPREAD = 'spread';
 const COMMONS_STRATEGY_NEEDIEST = 'neediest';
@@ -350,6 +362,11 @@ function relayPidFileNameFor(key) {
 const INSTANCE_KEY = relayInstanceKey();
 const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE
   || path.join(CONTRIBUTOR_CONFIG_DIR, relayPidFileNameFor(INSTANCE_KEY));
+// Scope the startup sweep to this instance even when two relays share the
+// primary cache's parent directory.
+const FIX_PUSH_DIR = path.join(path.dirname(path.resolve(GH_TOKEN_CACHE)),
+  `hive-fix-push-${createHash('sha256').update(path.resolve(RELAY_PID_FILE)).digest('hex').slice(0, 24)}`);
+const fixPushOwners = new Map();
 const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'hubs-seen.json');
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
@@ -1311,9 +1328,14 @@ function quotaPoolActive() { return quotaPool !== null; }
 // / #6833). On these, the Go rotation probers publish a normalized reading into
 // the pool directory, so "no reading yet" is a transient startup/torn state to
 // HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
-// `pi` fronts anthropic and `gemini` fronts google in the default rotation set.
-const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro']);
-const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND);
+// `gemini` fronts google and `copilot` fronts github in the default rotation set.
+const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
+// The standalone publisher only writes Copilot readings with a positive
+// monthly allowance. Otherwise retain the unprovisioned budget/admit path.
+const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
+const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND)
+  && (BACKEND !== 'copilot' || (/^\+?\d+$/.test(copilotAllowance) && Number(copilotAllowance) > 0
+    && BigInt(copilotAllowance) <= 9223372036854775807n));
 
 // The pool-keyed reading file the Go publisher writes and this relay reads when
 // no reading env var is set. Same directory and key as the #6953 store, its own
@@ -1746,10 +1768,11 @@ function warnQuotaGuardUnprovisionedOnce() {
     return;
   }
   if (BACKEND === 'copilot') {
-    console.warn('Contributor quota guard: the copilot backend has no built-in quota reader (no premium-request reading), ' +
+    console.warn('Contributor quota guard: the copilot backend has no quota reading configured, ' +
       (QUOTA_UNPROVISIONED_ADMIT
         ? 'and HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set, so tasks run without quota protection and may consume paid premium requests. '
         : 'so work is held (quota_unmeasurable) until you choose one of: ' +
+          '(0) HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE=<n> to turn on the built-in premium-request reading; ' +
           '(1) a capped budget: hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd> ' +
           '(or HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use and HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=<usd>); ' +
           '(2) HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON with your own reading; ' +
@@ -2166,8 +2189,10 @@ function detectRelayVersion() {
 // a wire-contract change under the additive-versioning rule (see
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
-// TestRelayProtocolVersionMatchesHub honest.
+// TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
+// outside admission checks and when Git is at least 2.31.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
+if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -2721,6 +2746,10 @@ let currentTask = null;
 let adoptedScopeVersion = initialScopeVersion;
 let adoptedAt = relayStartedAt;
 let currentTaskStartedAt = null;
+// The end-of-turn head check does not use a local HEAD baseline: it reads the
+// forge's PR heads against taskForgeBaseline (set by
+// captureTaskForgeBaseline) and releases on what the forge reports. See
+// endOfTurnHeadOutcome for the actual judgement.
 
 function canonicalHiveID(url) {
   const parsed = new URL(url);
@@ -4965,6 +4994,16 @@ function sendTo(hub, msg) {
   // rationale. Everything else about the task is unchanged — it still runs,
   // still ticks locally, and still reports task_complete/ready when it ends.
   if (msg && HUB_OWNERSHIP_FRAMES.has(msg.type) && isLocalOnlyTaskId(msg.task_id)) return;
+  const lent = msg && fixPushOwners.get(msg.task_id);
+  if (lent && lent.hub === hub && lent.task.task_gen === msg.task_gen) {
+    if (msg.type === 'task_complete' || msg.type === 'task_failed') {
+      try { msg = { ...msg, ...fixPush.readResult(FIX_PUSH_DIR, msg.task_id) }; }
+      catch (_) { console.warn('Could not read lent push result'); }
+      dropFixPush(msg.task_id);
+    } else if (msg.type === 'task_declined' || msg.type === 'task_release') {
+      dropFixPush(msg.task_id);
+    }
+  }
   recordAuditForFrame(hub, msg);
   recordActivityForFrame(msg);
   // #6541: while the provider has refused this account on quota, do not ask for
@@ -5214,7 +5253,8 @@ function contributeStatusURL(hub) {
     const u = new URL(hub.sourceURL || hub.url);
     if (u.protocol === 'ws:') u.protocol = 'http:';
     if (u.protocol === 'wss:') u.protocol = 'https:';
-    u.pathname = '/api/contribute/status';
+    const prefix = u.pathname.match(/^(.*)\/(?:api\/contribute\/ws|contribute)\/?$/);
+    u.pathname = (prefix ? prefix[1] : '') + '/api/contribute/status';
     u.search = '';
     u.hash = '';
     return u;
@@ -8365,24 +8405,22 @@ function recordTimestampMs(obj) {
   return Number.isFinite(t) ? t : null;
 }
 
-// sumUsageSince scans a JSONL transcript backwards (newest first, the same
-// minimal-read direction as lastJsonlMatch) and sums the token-count fields
-// of the records that belong to this task: a record with a timestamp counts
-// when it is at or after sinceMs, and the scan STOPS at the first record
-// stamped before the task began (transcripts are append-only and
-// chronological, so everything after it is older). A record without a
-// timestamp counts only while no pre-task record has been seen. classify
-// names the role a record belongs to ('executor' | 'prewalk' | 'advisor', ''
-// to skip it); usageOf extracts the record's token block. Returns per-role
-// sums keyed by role, only for roles that saw at least one count, or null
-// when the file holds nothing usable.
-function sumUsageSince(file, sinceMs, classify, usageOf) {
+// forEachRecordSince scans a JSONL transcript backwards (newest first, the
+// same minimal-read direction as lastJsonlMatch) and hands visit every
+// record that belongs to this task: a record with a timestamp counts when it
+// is at or after sinceMs, and the scan STOPS at the first record stamped
+// before the task began (transcripts are append-only and chronological, so
+// everything after it is older). A record without a timestamp counts only
+// while no pre-task record has been seen. The read is bounded to the last
+// USAGE_SCAN_MAX_BYTES of the file; unparseable lines (the first is usually
+// a mid-line cut) are skipped. Throws only on open/read errors, like the
+// usage sum it was extracted from (#25038).
+function forEachRecordSince(file, sinceMs, visit) {
   const fd = fs.openSync(file, 'r');
   try {
     let end = fs.fstatSync(fd).size;
     const floor = Math.max(0, end - USAGE_SCAN_MAX_BYTES);
     let carry = Buffer.alloc(0);
-    const totals = {};
     let pastStart = false;
     const fold = (line) => {
       let obj;
@@ -8390,15 +8428,7 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
       const at = recordTimestampMs(obj);
       if (at !== null && at < sinceMs) { pastStart = true; return; }
       if (pastStart) return;
-      const block = usageOf(obj);
-      if (!block) return;
-      const role = classify(obj);
-      if (!role) return;
-      const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-      t.input += block.input;
-      t.output += block.output;
-      t.cacheRead += block.cacheRead;
-      t.cacheWrite += block.cacheWrite;
+      visit(obj);
     };
     while (end > floor) {
       const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
@@ -8418,10 +8448,30 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
       end = start;
     }
     if (!pastStart && carry.length) fold(carry);
-    return Object.keys(totals).length ? totals : null;
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// sumUsageSince sums the token-count fields of the records that belong to
+// this task (#22331): classify names the role a record belongs to
+// ('executor' | 'prewalk' | 'advisor', '' to skip it); usageOf extracts the
+// record's token block. Returns per-role sums keyed by role, only for roles
+// that saw at least one count, or null when the file holds nothing usable.
+function sumUsageSince(file, sinceMs, classify, usageOf) {
+  const totals = {};
+  forEachRecordSince(file, sinceMs, (obj) => {
+    const block = usageOf(obj);
+    if (!block) return;
+    const role = classify(obj);
+    if (!role) return;
+    const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    t.input += block.input;
+    t.output += block.output;
+    t.cacheRead += block.cacheRead;
+    t.cacheWrite += block.cacheWrite;
+  });
+  return Object.keys(totals).length ? totals : null;
 }
 
 // claudeUsageSince sums the executor's token usage over the relay's own
@@ -8432,6 +8482,114 @@ function claudeUsageSince(sinceMs) {
   const newest = newestByMtime(claudeTranscriptFiles());
   if (!newest) return null;
   return sumUsageSince(newest, sinceMs, () => 'executor', recordUsageBlock);
+}
+
+// claudeSubagentTranscriptFiles lists the subagent transcripts Claude Code
+// wrote for one main session file <dir>/<session>.jsonl: the agent-*.jsonl
+// files under <dir>/<session>/subagents/ (#25038, the layout claude_scanner.go
+// documents; a subagent's turns never appear in the main file). Bounded like
+// claudeTranscriptFiles: only files written since this relay started, so a
+// subagent transcript left by an earlier session on the same project is
+// never counted.
+function claudeSubagentTranscriptFiles(mainFile) {
+  if (!mainFile || !mainFile.endsWith('.jsonl')) return [];
+  const startedMs = Date.parse(relayStartedAt);
+  const dir = path.join(mainFile.slice(0, -'.jsonl'.length), 'subagents');
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  const files = [];
+  for (const f of names) {
+    if (!f.endsWith('.jsonl')) continue;
+    const file = path.join(dir, f);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.mtimeMs >= startedMs) files.push(file);
+    } catch (_) {}
+  }
+  return files;
+}
+
+// MODELS_USED_MAX bounds the models_used report: more models than this in one
+// task means something other than real subagent traffic, and the hub bounds
+// its side the same way.
+const MODELS_USED_MAX = 8;
+
+// recordOutputTokens reads one transcript record's output-token count, or
+// null when it carries none (claude nests it under message.usage; the same
+// field claudeUsageSince sums for the executor).
+function recordOutputTokens(obj) {
+  const holder = obj && obj.message && typeof obj.message === 'object' ? obj.message.usage : null;
+  if (!holder || typeof holder !== 'object') return null;
+  return usageNumber(holder.output_tokens ?? holder.outputTokens);
+}
+
+// countClaudeModelsSince folds one transcript's in-window assistant turns
+// into per-model counts (#25038): every record carrying a message.model
+// counts one turn for that model, plus its output tokens where recorded.
+// subagent marks the file as a subagent transcript, so those turns are also
+// counted as subagent turns on their model. Placeholder models ("<synthetic>",
+// see looksLikeModelName) count for nothing.
+function countClaudeModelsSince(file, sinceMs, models, subagent) {
+  forEachRecordSince(file, sinceMs, (obj) => {
+    const m = obj && obj.message && obj.message.model;
+    if (!looksLikeModelName(m)) return;
+    const row = models[m] || (models[m] = { turns: 0, tokens: 0, subagentTurns: 0 });
+    row.turns++;
+    if (subagent) row.subagentTurns++;
+    const out = recordOutputTokens(obj);
+    if (out !== null) row.tokens += out;
+  });
+}
+
+// claudeModelsUsed is every model the task's own claude session used
+// (#25038): the newest main session file's models plus every subagent
+// transcript under that session's subagents/ directory, each with its
+// assistant-turn count, output tokens and subagent-turn count. The main
+// model itself stays what detectClaudeModel reports (the main thread's last
+// turn); this breakdown only says what else worked on the task. Sorted by
+// turns descending, capped at MODELS_USED_MAX rows; [] when the task has no
+// session yet. Never throws.
+function claudeModelsUsed(sinceMs) {
+  if (!Number.isFinite(sinceMs)) return [];
+  let newest = null;
+  try { newest = newestByMtime(claudeTranscriptFiles()); } catch (_) { return []; }
+  if (!newest) return [];
+  const models = {};
+  try {
+    countClaudeModelsSince(newest, sinceMs, models, false);
+    for (const sub of claudeSubagentTranscriptFiles(newest)) {
+      try { countClaudeModelsSince(sub, sinceMs, models, true); } catch (_) {}
+    }
+  } catch (_) {
+    return [];
+  }
+  const rows = Object.entries(models)
+    .map(([name, r]) => {
+      const out = { model: sanitizeDeclaredValue(name), turns: r.turns };
+      if (r.tokens > 0) out.tokens = Math.min(r.tokens, USAGE_MAX_TOKENS);
+      if (r.subagentTurns > 0) out.subagent_turns = r.subagentTurns;
+      return out;
+    })
+    .filter((r) => r.model && r.turns > 0)
+    .sort((a, b) => (b.turns - a.turns) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0))
+    .slice(0, MODELS_USED_MAX);
+  return rows;
+}
+
+// modelsUsedFields reports the per-task model breakdown beside model_source
+// on the task frames (#25038): { models_used: [{model, turns, tokens?,
+// subagent_turns?}] }. Only the claude-family backends (claude runs the
+// transcript, litellm runs the claude binary through the route) have
+// transcript-read models, and only while a task is in flight; every other
+// case omits the field. An older hub ignores it.
+function modelsUsedFields() {
+  if (BACKEND !== 'claude' && BACKEND !== 'litellm') return {};
+  if (!currentTaskStartedAt) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  let rows;
+  try { rows = claudeModelsUsed(sinceMs); } catch (_) { return {}; }
+  return rows.length ? { models_used: rows } : {};
 }
 
 // ompUsageSince sums omp's per-role token usage since the task began: the
@@ -9025,12 +9183,34 @@ const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
 const LITELLM_MODEL_INFO_TTL_MS = 60_000;
 const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
 let liteLLMModelInfo = new Map();
+// liteLLMModelInfoStatus carries, per alias, why /model/info did or did not
+// resolve it (#25034): ok, alias_ambiguous or alias_invalid_upstream.
+let liteLLMModelInfoStatus = new Map();
 let liteLLMModelInfoExpiresAt = 0;
 let liteLLMModelInfoPending = null;
+// liteLLMLookupError is '' once the last /model/info lookup succeeded, else
+// its failure status (#25034): no_key, http_<code>, timeout, bad_json or
+// error. liteLLMLookupDoneAt is 0 until the first lookup answered either
+// way; liteLLMLookupDeployments counts the deployments the last good answer
+// listed (-1 when the answer carried no deployment list).
+let liteLLMLookupError = '';
+let liteLLMLookupDoneAt = 0;
+let liteLLMLookupDeployments = -1;
+// An endpoint that is set but not a plain http(s) URL is never fetched
+// (#25034); its status is bad_endpoint so the relay can say why nothing was
+// tried instead of looking like it never tried.
+let liteLLMBadEndpoint = false;
+if (LITELLM_ENDPOINT) {
+  try {
+    const u = new URL(LITELLM_ENDPOINT);
+    liteLLMBadEndpoint = !['http:', 'https:'].includes(u.protocol) || !!u.username || !!u.password;
+  } catch (_) { liteLLMBadEndpoint = true; }
+}
 
 function parseLiteLLMModelInfo(doc) {
   const models = new Map();
-  if (!doc || !Array.isArray(doc.data)) return models;
+  const statuses = new Map();
+  if (!doc || !Array.isArray(doc.data)) return { models, statuses };
   for (const deployment of doc.data) {
     if (!deployment || typeof deployment.model_name !== 'string') continue;
     const alias = deployment.model_name;
@@ -9041,17 +9221,24 @@ function parseLiteLLMModelInfo(doc) {
     // truncated into a different model during attribution.
     const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
       !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
-    if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
+    const conflict = models.has(alias) && models.get(alias) !== upstream;
+    // #25034: keep the first cause per alias — an invalid deployment is
+    // stickier than a later disagreement, and neither is fixed by a later
+    // matching one, exactly like the model value beside it.
+    if (!valid) statuses.set(alias, 'alias_invalid_upstream');
+    else if (conflict && statuses.get(alias) !== 'alias_invalid_upstream') statuses.set(alias, 'alias_ambiguous');
+    else if (!statuses.has(alias)) statuses.set(alias, 'ok');
+    if (!valid || conflict) models.set(alias, '');
     else models.set(alias, upstream);
   }
-  return models;
+  return { models, statuses };
 }
 
 // Refresh at authentication and at the work boundary, single-flight across
 // hubs. A failed lookup replaces the old result and is cached too, so a
 // proxy that denies model info cannot stall every idle poll.
 function refreshLiteLLMModelInfo() {
-  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
+  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || liteLLMBadEndpoint || Date.now() < liteLLMModelInfoExpiresAt) return null;
   if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
   let url;
   try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
@@ -9060,11 +9247,48 @@ function refreshLiteLLMModelInfo() {
   url.search = '';
   url.hash = '';
   const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
-  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
-    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+  liteLLMModelInfoPending = getRouterJSONDetailed(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(({ status, doc }) => {
+    // #25034: a 401 with no key configured reads as no_key — the missing
+    // HIVE_LITELLM_API_KEY is the evident cause, and naming it says what to
+    // fix. Every other failure keeps the fetch status it earned.
+    liteLLMLookupError = status === 'ok' ? '' : (status === 'http_401' && !LITELLM_API_KEY ? 'no_key' : status);
+    liteLLMLookupDoneAt = Date.now();
+    liteLLMLookupDeployments = doc && Array.isArray(doc.data) ? doc.data.length : -1;
+    const parsed = parseLiteLLMModelInfo(doc);
+    liteLLMModelInfo = parsed.models;
+    liteLLMModelInfoStatus = parsed.statuses;
     liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
   }).finally(() => { liteLLMModelInfoPending = null; });
   return liteLLMModelInfoPending;
+}
+
+// liteLLMLookupStatus names why the LiteLLM proxy lookup did or did not
+// resolve `model` (#25034): not_litellm, no_endpoint, bad_endpoint, no_key,
+// http_<code>, timeout, bad_json, error, alias_missing, alias_ambiguous,
+// alias_invalid_upstream or ok. '' only before a first lookup could run,
+// when there is nothing to report yet. The outcome is logged once per change
+// at normal level with the alias, the status and the number of deployments
+// seen; the key and the response body are never logged.
+function liteLLMLookupStatus(model) {
+  let status;
+  if (BACKEND !== 'litellm') status = 'not_litellm';
+  else if (!LITELLM_ENDPOINT) status = 'no_endpoint';
+  else if (liteLLMBadEndpoint) status = 'bad_endpoint';
+  else if (liteLLMLookupError) status = liteLLMLookupError;
+  else if (liteLLMModelInfoStatus.has(model)) status = liteLLMModelInfoStatus.get(model);
+  else if (liteLLMLookupDoneAt) status = 'alias_missing';
+  else return '';
+  logLiteLLMLookup(model, status);
+  return status;
+}
+
+let liteLLMLookupLoggedKey = '';
+function logLiteLLMLookup(alias, status) {
+  const key = `${alias} ${status}`;
+  if (liteLLMLookupLoggedKey === key) return;
+  liteLLMLookupLoggedKey = key;
+  const seen = liteLLMLookupDeployments >= 0 ? ` (${liteLLMLookupDeployments} deployment(s) in /model/info)` : '';
+  console.log(`LiteLLM model lookup for ${alias}: ${status}${seen}`);
 }
 
 // reportedModelSource is the provenance of the model sent to the hub
@@ -9095,6 +9319,9 @@ function reportedModelSource() {
 // alias is not evidence, while a proxy can explicitly configure that same name.
 // The proxy_config answer is the configured primary: a request LiteLLM
 // rerouted through a fallback model group is not visible in /model/info.
+// When none of them resolves the alias, resolved_model_status says why the
+// LiteLLM lookup did not (#25034), so an unresolved alias is diagnosable
+// without access to the proxy.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
@@ -9109,8 +9336,15 @@ function modelSourceFields() {
   const recorded = routerUsageResolvedFields(model);
   if (recorded.resolved_model) return { ...out, ...recorded };
   const configured = liteLLMModelInfo.get(model);
-  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
-  return out;
+  if (configured) {
+    // #25034: the resolution is reported (and logged) with its status too.
+    const okStatus = liteLLMLookupStatus(model) || 'ok';
+    return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config', resolved_model_status: okStatus };
+  }
+  // #25034: when nothing resolved the alias, say why the lookup did not —
+  // the status rides beside model_source on every frame that carries it.
+  const status = liteLLMLookupStatus(model);
+  return status ? { ...out, resolved_model_status: status } : out;
 }
 
 // --- Router request-log adapters (#23795) -----------------------------------
@@ -9270,34 +9504,47 @@ function routerUsagePagination(adapter, doc) {
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
 function getRouterJSON(url, headers, requestOptions) {
+  return getRouterJSONDetailed(url, headers, requestOptions).then(r => (r.status === 'ok' ? r.doc : null));
+}
+
+// getRouterJSONDetailed is getRouterJSON with the failure reason kept
+// (hivecommons/hive#25034): it resolves { status, doc } where status is ok,
+// http_<code> (any non-2xx answer, redirects included), timeout, bad_json (a
+// body over the size cap or one that does not parse) or error (the request
+// itself failed). The body is never logged.
+function getRouterJSONDetailed(url, headers, requestOptions) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const finish = (status, doc) => { if (!done) { done = true; resolve({ status, doc: doc || null }); } };
     let req;
+    let timedOut = false;
+    const failRequest = (err) => finish(timedOut || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) ? 'timeout' : 'error');
     try {
       const mod = url.protocol === 'https:' ? https : http;
       req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
-          finish(null);
+          finish('http_' + res.statusCode);
           return;
         }
         const chunks = [];
         let size = 0;
         res.on('data', (c) => {
           size += c.length;
-          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish(null); return; }
+          if (size > ROUTER_USAGE_MAX_BYTES) { req.destroy(); finish('bad_json'); return; }
           chunks.push(c);
         });
         res.on('end', () => {
-          try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
+          try { finish('ok', JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish('bad_json'); }
         });
-        res.on('error', () => finish(null));
-        res.on('aborted', () => finish(null));
+        res.on('error', () => finish('error'));
+        res.on('aborted', () => finish(timedOut ? 'timeout' : 'error'));
       });
-    } catch (_) { finish(null); return; }
-    req.on('timeout', () => { req.destroy(); finish(null); });
-    req.on('error', () => finish(null));
+    } catch (_) { finish('error'); return; }
+    // A socket timeout must finish here: req.destroy() without an error does
+    // not emit 'error', so the promise cannot wait for one.
+    req.on('timeout', () => { timedOut = true; req.destroy(); finish('timeout'); });
+    req.on('error', failRequest);
   });
 }
 
@@ -9410,6 +9657,8 @@ function progressModelFields() {
   // #23358: the model's provenance, and the upstream a router alias resolved
   // to when its responses recorded one. Additive; an older hub ignores them.
   Object.assign(out, modelSourceFields());
+  // #25038: every model this task's session used, subagents included.
+  Object.assign(out, modelsUsedFields());
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
   // #23658: OOM kills and memory stalls seen during this task.
   Object.assign(out, containerMemoryFields());
@@ -9706,7 +9955,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields() };
 }
 
 function taskDisplay(task) {
@@ -9760,7 +10009,9 @@ function resolveTaskPrompt(task) {
     return branch ? `${withCache}\n\nName your branch exactly ${branch} and open the pull request from it; a PR from any other branch is not credited to this task.` : withCache;
   }
   if (task.kind !== FIX_PR_KIND) return resolved;
-  return `${resolved}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
+  const withPush = lentFixPR(task) ? resolved.replace(/\$HIVE_FIX_PUSH\b/g, () =>
+    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved;
+  return `${withPush}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
 }
 
 // installRepoToolchain runs bin/repo-toolchain.sh against the task's checkout
@@ -9950,6 +10201,66 @@ function fixPRHeldTask(taskId) {
   if (heldBehind) return heldBehind.task;
   if (preemptingFix && preemptingFix.task_id === taskId) return preemptingFix;
   return null;
+}
+
+function lentFixPR(task) {
+  const prs = task?.fix_prs;
+  return task?.kind === FIX_PR_KIND && Array.isArray(prs) && prs.length === 1 &&
+    prs[0]?.lent_push === true ? prs[0] : null;
+}
+
+function fixPushAssignment(taskID) {
+  if (currentTask?.task_id === taskID) return { task: currentTask, hub: currentTaskHub() };
+  const waiting = parallelFixes.get(taskID)
+    || deferredFixes.find(entry => entry.task.task_id === taskID)
+    || heldFixes.find(entry => entry.task.task_id === taskID);
+  if (waiting) return waiting;
+  if (preemptingFix?.task_id === taskID) return { task: preemptingFix, hub: preemptingFix._hub };
+  return null;
+}
+
+function receiveFixPushCredential(hub, msg) {
+  if (shuttingDown || !RELAY_CAPABILITIES.includes('fix_lent_push_v1') ||
+      typeof msg.task_id !== 'string' || !msg.task_id) return;
+  const assignment = fixPushAssignment(msg.task_id);
+  const pr = lentFixPR(assignment?.task);
+  if (!pr || assignment.hub !== hub || msg.task_gen !== assignment.task.task_gen ||
+      typeof msg.repo !== 'string' || typeof pr.repo !== 'string' ||
+      msg.repo.toLowerCase() !== pr.repo.toLowerCase() || msg.number !== pr.number) {
+    console.log('Ignoring lent push credential for an unowned or mismatched task');
+    return;
+  }
+  const old = fixPushOwners.get(msg.task_id);
+  if (old && old.hub !== hub) return;
+  try {
+    if (fixPush.writeRecord(FIX_PUSH_DIR, {
+      task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
+      repo: pr.repo, number: pr.number,
+      head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+      token: msg.github_token, expires_at: msg.token_expires_at,
+    })) {
+      fixPushOwners.set(msg.task_id, assignment);
+      noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
+    } else {
+      console.warn('Ignoring invalid lent push credential');
+    }
+  } catch (_) {
+    console.warn('Could not store lent push credential');
+  }
+}
+
+function dropFixPush(taskID) {
+  try {
+    fixPush.deleteRecord(FIX_PUSH_DIR, taskID);
+    fixPushOwners.delete(taskID);
+  } catch (_) {
+    console.warn('Could not remove lent push credential');
+  }
+}
+
+function sweepFixPushCredentials() {
+  try { fixPush.deleteLeftovers(FIX_PUSH_DIR); }
+  catch (_) { console.warn('Could not sweep lent push credentials'); }
 }
 
 function fixPRWorkspaceDir(task) {
@@ -10240,7 +10551,7 @@ function settleReworkSubagent(taskId, ok, resultOrReason) {
   }
 }
 
-function settlePreemptingFix(ok, reason) {
+function settlePreemptingFix(ok, reason, revoked = false) {
   const fix = preemptingFix;
   if (!fix) return;
   preemptingFix = null;
@@ -10250,14 +10561,16 @@ function settlePreemptingFix(ok, reason) {
     clearTaskFooter();
   }
   const hub = fix._hub || currentTaskHub() || hubs[activeHubIndex];
-  if (ok) {
+  if (revoked) {
+    console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix revoked`);
+  } else if (ok) {
     sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(fix)}: agent reported the fix pushed (preempt mode)` });
   } else {
     // The agent ran, was told to fix the PR, and reported it could not: work
     // attempted and failed on its merits (#22321).
     sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason, failure_kind: 'task' });
   }
-  console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
+  if (!revoked) console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
@@ -10317,7 +10630,8 @@ function startReworkFanout(hub, trigger) {
     return false;
   }
   // Cap: max subagents per task (per fan-out cycle), bounded by remaining concurrency capacity
-  const fixesToFanOut = deferredFixes.slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
+  const fixesToFanOut = deferredFixes.filter(({ task }) => !lentFixPR(task))
+    .slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
   if (fixesToFanOut.length === 0) return false;
 
   console.log(`Rework fan-out: dispatching ${fixesToFanOut.length} deferred fix(es) to subagents (cap per task: ${REWORK_MAX_PER_TASK}, concurrent: ${REWORK_MAX_SUBAGENTS}, remaining: ${remainingCapacity})`);
@@ -10371,7 +10685,7 @@ function startReworkFanout(hub, trigger) {
   tmuxSendKeys(prompt);
 
   // Remove the fanned-out fixes from deferredFixes (they're now in-flight)
-  deferredFixes.splice(0, fixesToFanOut.length);
+  for (const fix of fixesToFanOut) deferredFixes.splice(deferredFixes.indexOf(fix), 1);
 
   return true;
 }
@@ -10915,6 +11229,9 @@ let evalChild = null;
 
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
+  // Start state for the end-of-turn head check: the one-shot child's exit IS
+  // the end of the turn.
+  captureTaskForgeBaseline(task);
   if (!headlessSupportsBackend()) {
     // No non-interactive entry point for this backend: fail LOUDLY rather than
     // stall. This is the #2538 guarantee — a headless run never waits silently.
@@ -11103,8 +11420,16 @@ function runHeadlessTask(task) {
         return;
       }
       setPiInvocationState('succeeded');
-      console.log(`Headless task ${task.task_id} completed (exit 0)`);
-      writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL });
+      // End of turn: compare the forge against the dispatch state before the
+      // claim is released. All three outcomes release; the reason is recorded.
+      const headOutcome = endOfTurnHeadOutcome(task, prFinding);
+      const headSummary = headCheckSummary(headOutcome);
+      const releaseReason = headOutcome && headOutcome.status === 'moved'
+        ? 'head_pushed'
+        : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+      const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
+      console.log(`Headless task ${task.task_id} completed (exit 0) — head check: ${headSummary} (release_reason=${releaseReason})`);
+      writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL, head_sha: headSha, release_reason: releaseReason });
       // #7924: the label goes on with the task credential, so it must be
       // applied BEFORE stopAgentForTaskExit drops it below.
       if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason);
@@ -11115,7 +11440,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -11540,7 +11865,7 @@ function probeTmuxSession() {
 }
 
 function tmuxSessionMissing() {
-  return probeTmuxSession() !== 'present';
+  return probeTmuxSession() === 'gone';
 }
 
 function recreateTmuxSession() {
@@ -11555,7 +11880,14 @@ function recreateTmuxSession() {
     }
     return true;
   } catch (e) {
-    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${e && e.message ? e.message : e}`);
+    const message = e && e.message ? e.message : String(e);
+    // `duplicate session` means the session is ALIVE: the probe that sent us
+    // here lost a race with a slow server, it did not see the session die.
+    // Report that distinctly ('present') so the caller does not announce a
+    // failure or hand the task back — and does not type a second launch
+    // command into a CLI that is already running.
+    if (/duplicate session/i.test(message)) return 'present';
+    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${message}`);
     return false;
   }
 }
@@ -11657,7 +11989,7 @@ function unrecognisedDialogReason() {
 // Returns true when the dialog was present (whatever came of the answer), so
 // the caller skips the rest of this poll.
 function answerClaudeBypassConsent() {
-  if (BACKEND !== 'claude') return false;
+  if (!isClaudeFamilyBackend()) return false;
   // A shell pane can still show the dialog's last frame above the prompt;
   // keys sent to the shell would recall and run history.
   if (paneIsRunningShell()) return false;
@@ -11684,7 +12016,7 @@ function answerClaudeBypassConsent() {
 // apply. Typing the launch line directly (not relaunchCLI) mirrors the
 // #7863 recreate path: this runs inside the readiness wait that is armed.
 function handleClaudeExitedAtConsent() {
-  if (BACKEND !== 'claude' || claudeConsentGaveUp) return null;
+  if (!isClaudeFamilyBackend() || claudeConsentGaveUp) return null;
   // The pane is a shell that still shows the dialog's last frame: claude left
   // at the prompt. It does not matter whether this poll ever saw the dialog
   // live (the container's own startup loop may have answered it first).
@@ -11724,20 +12056,54 @@ function waitForCLI() {
   let relaunchedAfterExit = false;
   let needsLoginTicks = 0;
   let unrecognisedDialogTicks = 0;
+  // Say the "probe timed out, not gone" line once per run of unresponsive
+  // polls, not every CLI_READY_POLL_MS.
+  let sessionUnresponsiveLogged = false;
   return new Promise((resolve, reject) => {
     const start = Date.now();
     // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
-      if (tmuxSessionMissing()) {
+      //
+      // #24851 follow-up: an UNRESPONSIVE probe (has-session itself timed out
+      // under load) is not a missing session. Treating the two alike made the
+      // relay claim a live session "no longer exists", try to recreate it, hit
+      // `duplicate session`, and repeat that pair every poll forever — a task
+      // held with nothing in the log. Wait for the server instead: the next
+      // poll re-probes, and a server that never answers still trips
+      // CLI_READY_TIMEOUT_MS below and hands the task back.
+      const sessionProbe = probeTmuxSession();
+      if (sessionProbe === 'unresponsive' && !sessionUnresponsiveLogged) {
+        sessionUnresponsiveLogged = true;
+        console.error(`tmux server is unresponsive (has-session timed out) while waiting for the CLI; keeping the session and retrying, not recreating it (#24851).`);
+      } else if (sessionProbe !== 'unresponsive') {
+        sessionUnresponsiveLogged = false;
+      }
+      if (sessionProbe === 'gone') {
         console.error(`tmux session '${TMUX_SESSION}' no longer exists — the pane's shell was ended (an attached client closing it, or the server dying). The relay owns the session now: recreating it (#7863).`);
-        if (recreateTmuxSession()) {
+        const recreated = recreateTmuxSession();
+        if (recreated === true) {
           try {
             typeLaunchCommand();
             console.error(`Recreated tmux session '${TMUX_SESSION}' and relaunched ${BACKEND}; waiting for it to become ready.`);
           } catch (e) {
             console.error(`Recreated tmux session '${TMUX_SESSION}' but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
+          }
+        } else if (recreated === 'present') {
+          // The session was there all along. If its pane is still a bare shell
+          // this relay owns it and can type the launch; if a CLI is already
+          // drawing in it, typing the launch again would land in that CLI's
+          // input box, so leave it for the classifier on the next poll.
+          let shellPane = false;
+          try { shellPane = paneIsRunningShell(); } catch (_) {}
+          if (shellPane) {
+            try {
+              typeLaunchCommand();
+              console.error(`tmux session '${TMUX_SESSION}' was present after all; launched ${BACKEND} into its shell pane.`);
+            } catch (e) {
+              console.error(`tmux session '${TMUX_SESSION}' was present but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
+            }
           }
         } else if (currentTask && taskExitDepth === 0) {
           // taskExitDepth: when this check runs synchronously from inside a
@@ -12087,6 +12453,166 @@ function fetchRemoteSha(repoRoot, branch, timeoutMs) {
     return sha;
   } catch (e) {
     return null;
+  }
+}
+
+// ── End of turn with a moved head: the authoritative completion signal ──────
+//
+// The operator's contract: a task releases its claim and moves on when its
+// TURN ENDS, and the head check decides whether work was produced. It is not
+// released on a mid-turn push (an agent that commits and keeps committing
+// keeps the item until its turn is over), and not on a self-report alone.
+//
+// Start state is captured from what the hub already handed us:
+//   - fix-pr: the head_sha the hub queued for each PR;
+//   - issue: any PR the hub linked at dispatch (usually none).
+// At end of turn the FORGE is re-read through the hub/App credential — never
+// the local checkout — and compared:
+//   - fix-pr: a head different from the queued head means a commit landed;
+//   - issue: a PR that now exists, or a linked PR whose head moved, is a head.
+//
+// Three outcomes all release the claim:
+//   - moved    -> record `pushed <old> -> <new>`;
+//   - unchanged-> record `no head produced` (the case that used to sit for an
+//                 hour and then be booked as a silent success);
+//   - unknown  -> record `head unknown` (forge unreadable) and release anyway,
+//                 once, with no retry loop.
+//
+// HIVE_VERDICT remains a fallback marker: an agent that finishes by reporting
+// instead of pushing still completes. The head comparison is the primary
+// check, and the idle-grace heuristic is only how the turn's END is detected —
+// it no longer declares success silently.
+let taskForgeBaseline = null;
+
+// shortSHA renders a commit id for a log/summary line.
+function shortSHA(sha) {
+  const s = String(sha || '');
+  return s ? s.slice(0, 12) : 'none';
+}
+
+// captureTaskForgeBaseline records the observable starting state at dispatch.
+function captureTaskForgeBaseline(task) {
+  taskForgeBaseline = null;
+  if (!task || task.kind === 'eval' || isLocalOnlyTask(task)) return;
+  if (task.kind === FIX_PR_KIND) {
+    const prs = Array.isArray(task.fix_prs) && task.fix_prs.length
+      ? task.fix_prs
+      : [{ repo: task.repo, number: task.number, head_sha: task.head_sha }];
+    taskForgeBaseline = {
+      kind: 'fix-pr',
+      prs: prs.filter(p => p && p.repo && p.number).map(p => ({
+        repo: p.repo,
+        number: p.number,
+        head: String(p.head_sha || '').trim().toLowerCase(),
+      })),
+    };
+    return;
+  }
+  // An issue task: a PR the hub linked at dispatch is the starting state. The
+  // hub does not link PRs to issue tasks today, so this is normally null and
+  // any PR found at end of turn is new work.
+  const linked = typeof task.pr_url === 'string' && /^https:\/\//.test(task.pr_url)
+    ? { url: task.pr_url, head: String(task.head_sha || '').trim().toLowerCase() }
+    : null;
+  taskForgeBaseline = { kind: 'issue', repo: task.repo, number: task.number, pr: linked };
+}
+
+// prNumberFromURL reads the pull-request number out of a GitHub URL.
+function prNumberFromURL(url) {
+  const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(String(url || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+// readForgePRHead reads one PR's current head from the forge. Returns
+// { head, state, url } or { unknown: true } when the forge cannot be read.
+// This is the hub/App-credential view, not the local checkout.
+function readForgePRHead(repo, number, task) {
+  if (!repo || !number) return { unknown: true };
+  if (task && task.forge === 'forgejo') {
+    try {
+      const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${number}`);
+      const head = pr && pr.head && typeof pr.head.sha === 'string' ? pr.head.sha.toLowerCase() : '';
+      if (!head) return { unknown: true };
+      return { head, state: pr.state, url: pr.html_url || '' };
+    } catch (_) {
+      return { unknown: true };
+    }
+  }
+  try {
+    const raw = execSync(
+      `gh pr view ${shellQuote(String(number))} --repo ${shellQuote(repo)} --json headRefOid,state,url`,
+      { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const meta = JSON.parse(raw);
+    const head = String(meta.headRefOid || '').trim().toLowerCase();
+    if (!head) return { unknown: true };
+    return { head, state: meta.state, url: meta.url };
+  } catch (_) {
+    return { unknown: true };
+  }
+}
+
+// endOfTurnHeadOutcome compares the task's start state with the forge now.
+// Call it ONLY once the turn is over: it is the end-of-turn judgement.
+// prFinding is the issue task's resolved PR (resolveTaskPR), if any.
+function endOfTurnHeadOutcome(task, prFinding) {
+  const base = taskForgeBaseline;
+  if (!base) return { status: 'unknown' };
+  if (base.kind === 'fix-pr') {
+    if (!base.prs || base.prs.length === 0) return { status: 'unknown' };
+    let moved = null;
+    let unknown = false;
+    for (const p of base.prs) {
+      const now = readForgePRHead(p.repo, p.number, task);
+      if (now.unknown) { unknown = true; continue; }
+      // An empty baseline head (the hub queued no head_sha) is not evidence of
+      // a push: without a starting point the movement judgement is unknown,
+      // not moved, so the release reason stays honest.
+      if (!p.head) { unknown = true; continue; }
+      if (now.head !== p.head) {
+        moved = { from: p.head, to: now.head, repo: p.repo, number: p.number };
+      }
+    }
+    if (moved) return { status: 'moved', ...moved };
+    return { status: unknown ? 'unknown' : 'unchanged' };
+  }
+  // Issue task: an existing linked PR whose head moved, or a PR that now
+  // exists (the task opened one), is a moved head.
+  if (base.pr) {
+    const now = readForgePRHead(base.repo, prNumberFromURL(base.pr.url), task);
+    if (now.unknown) return { status: 'unknown' };
+    // No baseline head means the movement judgement is unknown, not moved.
+    if (!base.pr.head) return { status: 'unknown' };
+    if (now.head !== base.pr.head) {
+      return { status: 'moved', from: base.pr.head, to: now.head, repo: base.repo, number: prNumberFromURL(base.pr.url) };
+    }
+    return { status: 'unchanged' };
+  }
+  if (prFinding && prFinding.url) {
+    if (prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_UNKNOWN) {
+      // The pane cited a PR but the forge could not confirm it: detection
+      // failed, which is its own recorded outcome.
+      return { status: 'unknown' };
+    }
+    // resolveTaskPR just read this PR from the forge at turn end. Use
+    // that same verified head so attribution and release agree.
+    const head = prFinding.evidence && prFinding.evidence.headSha;
+    if (!head) return { status: 'unknown' };
+    return { status: 'moved', from: '', to: head, repo: base.repo, number: prNumberFromURL(prFinding.url) };
+  }
+  return { status: 'unchanged' };
+}
+
+// headCheckSummary is the one-line record of the end-of-turn head verdict.
+function headCheckSummary(outcome) {
+  if (!outcome) return 'head unknown';
+  switch (outcome.status) {
+    case 'moved':
+      return `pushed ${shortSHA(outcome.from)} -> ${shortSHA(outcome.to)}`;
+    case 'unchanged':
+      return 'no head produced';
+    default:
+      return 'head unknown';
   }
 }
 
@@ -12933,8 +13459,8 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 // moved since, to a commit made after the task started, is the fix. A head
 // still at the queued SHA, or moved to a commit older than the task (a push
 // before dispatch), is refuted; a lookup that cannot compare them is UNKNOWN. Rules 1 and 3 still apply,
-// except that an operator reroute (rerouted_from) grants another
-// contributor's PR to this one, so its author is not compared.
+// except that an operator reroute or a lent push grants another contributor's
+// PR to this one, so its author is not compared.
 function prAttributionEvidence(meta, opts) {
   const o = opts || {};
   if (!meta || typeof meta !== 'object') {
@@ -12958,7 +13484,8 @@ function prAttributionEvidence(meta, opts) {
         reason: `this fix-pr task's target PR, but it merged ${meta.mergedAt}, before this task started` };
     }
     const author = meta.author && typeof meta.author === 'object' ? (meta.author.login || '') : '';
-    if (!fixTarget.rerouted_from && knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
+    if (!fixTarget.rerouted_from && fixTarget !== lentFixPR(o.task) &&
+        knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
       return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
         reason: `this fix-pr task's target PR, but authored by ${author}, not ${knownLogin}` };
     }
@@ -13170,7 +13697,11 @@ function verifyTaskPR(url, opts) {
       reason: `could not query GitHub for ${url}: ${prLookupErrorDetail(e)}`,
     };
   }
-  return prAttributionEvidence(meta, opts);
+  const evidence = prAttributionEvidence(meta, opts);
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
+    evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
+  }
+  return evidence;
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site
@@ -15333,6 +15864,8 @@ function failCurrentTask(reason, opts) {
     ...effectiveSelectionFields(),
     // #23795: the router's resolved_model rides the terminal report too.
     ...modelSourceFields(),
+    // #25038: every model this task's session used, subagents included.
+    ...modelsUsedFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -15696,7 +16229,7 @@ function markIssueAlreadyDone(task, reason) {
   console.log(`Applied the '${ALREADY_DONE_WORKFLOW_LABEL}' label to ${task.repo}#${task.number} (#8477): ${reason || '(no reason given)'} — a human removes it if work remains`);
 }
 
-function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [] }) {
+function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [], headSha = '', releaseReason = '' }) {
   if (!currentTask) return;
   // hivecommons/hive#14832: the agent ended the task because its own runtime
   // cannot run commands. That is not a completion: hand it back as an
@@ -15735,7 +16268,13 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+  // The task's own result signal travels with the completion so the hub can
+  // record HOW it ended, not merely that it did: the pushed head (when there
+  // is one) and the release reason. A task that finished without a head is
+  // released with reason "no_head" — recorded, never silently held or dropped.
+  const effectiveReleaseReason = releaseReason || (prURL ? 'head_pushed' : 'no_head');
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
+  taskForgeBaseline = null;
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.
@@ -15825,6 +16364,9 @@ function startProgressReporting() {
   if (progressInterval) clearInterval(progressInterval);
   if (taskTimeoutHandle) clearTimeout(taskTimeoutHandle);
   if (!taskAssignedAt) taskAssignedAt = Date.now();
+  // A new task starts a new start state; the previous task's says nothing
+  // about this one.
+  captureTaskForgeBaseline(currentTask);
   lastProgressTick = Date.now();
   // Every task starts with a clean stall clock — the previous task's pane
   // fingerprint says nothing about this one.
@@ -16746,6 +17288,13 @@ function progressTick() {
     })
     : null;
 
+  // The end-of-turn head check (operator contract). It runs ONLY here, where
+  // the turn is over — a verdict, or the bounded idle grace — never on a
+  // mid-turn poll, so an agent that commits and keeps committing keeps its
+  // item until its turn ends. The forge is re-read through the hub/App
+  // credential; the comparison decides the release reason.
+  const headOutcome = finalizing ? endOfTurnHeadOutcome(currentTask, prFinding) : null;
+
   // #7862: and its one chance to back a `complete` with the PR it implies.
   // A PR opened in the agent's own fork: its one chance to reopen it upstream.
   // Ahead of #7862, whose "no PR exists" would be the vaguer of the two.
@@ -16771,6 +17320,14 @@ function progressTick() {
     // Successful completion clears this work item's crash-retry budget.
     cliRestartCounts.delete(taskKey(currentTask));
     const prURL = prFinding.url;
+    // The authoritative end-of-turn verdict: whether a head was produced. All
+    // three outcomes release the claim; the reason is what the hub records.
+    const headSummary = headCheckSummary(headOutcome);
+    const releaseReason = headOutcome && headOutcome.status === 'moved'
+      ? 'head_pushed'
+      : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+    const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
+    console.log(`Task ${currentTask.task_id}: end-of-turn head check — ${headSummary} (release_reason=${releaseReason})`);
     // #6717 item 4: make the weakest completion the loudest line in the log.
     // A chrome_idle completion with no verdict AND no PR is the exact shape of
     // the false completion in that issue, and the relay used to record it in
@@ -16823,7 +17380,8 @@ function progressTick() {
       console.log(`Task ${currentTask.task_id}: ${unaddressedNotes.length} advisor note(s) under the final verdict were not addressed before completion — recording them (#7879)`);
       completionSummary += `\n\n${UNADDRESSED_ADVISOR_NOTES_HEADING}:\n${unaddressedNotes.map(n => `- ${n}`).join('\n')}`;
     }
-    finishCurrentTask({ completionSignal, summary: completionSummary, tmuxLines, prURL, noWork, verdict: completionVerdict, unaddressedNotes });
+    completionSummary += `\n\nHead check: ${headSummary}`;
+    finishCurrentTask({ completionSignal, summary: completionSummary, tmuxLines, prURL, noWork, verdict: completionVerdict, unaddressedNotes, headSha, releaseReason });
   } else if (paneState === PANE_STATE_IDLE_COMPLETE) {
     // Idle chrome, no verdict, grace not yet elapsed (#5376). Report progress
     // and wait — this is the tick or two in which a momentary misread (a
@@ -17603,6 +18161,10 @@ function handleMessage(data, hub) {
       }));
       break;
 
+    case 'fix_push_credential':
+      receiveFixPushCredential(hub, msg);
+      break;
+
     case 'token_refresh':
       if (!currentTask || currentTaskHub() !== hub) {
         console.log(`Ignoring token_refresh from ${hub.url} — it does not own the active task`);
@@ -17650,7 +18212,33 @@ function handleMessage(data, hub) {
       break;
     }
 
-    case 'task_revoke':
+    case 'task_revoke': {
+      const assignment = fixPushAssignment(msg.task_id);
+      if (lentFixPR(assignment?.task)) {
+        if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
+        dropFixPush(msg.task_id);
+        if (assignment.task === preemptingFix) {
+          tmuxSendKeys('The hive revoked the lent rework task. Stop working on it; do not push.');
+          settlePreemptingFix(false, 'revoked', true);
+          break;
+        }
+        const parallel = parallelFixes.get(msg.task_id);
+        if (parallel) {
+          thawParallelFix(parallel);
+          parallel.released = true;
+          parallel.timer?.clear();
+          parallelFixes.delete(msg.task_id);
+          parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+          if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+          break;
+        }
+        const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
+        const i = queue.indexOf(assignment);
+        if (i !== -1) {
+          queue.splice(i, 1);
+          break;
+        }
+      }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
         break;
@@ -17723,6 +18311,7 @@ function handleMessage(data, hub) {
       if (hub.disabled) chooseHubForNextTask('task_revoke');
       if (CONTRIBUTOR_MODE === MODE_HEADLESS) requestWork(hubs[activeHubIndex], 'task_revoke_headless');
       break;
+    }
 
     case 'task_unavailable':
       // #7732: the hub's explicit "nothing for you" answers the outstanding
@@ -18040,6 +18629,7 @@ function connect() {
 }
 
 function cleanup() {
+  for (const taskID of fixPushOwners.keys()) dropFixPush(taskID);
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
   if (githubLoginCheckTimer) { clearInterval(githubLoginCheckTimer); githubLoginCheckTimer = null; }
   if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
@@ -18131,6 +18721,7 @@ if (!CHECK_ADMISSION) {
 // handlers must be synchronous; a bare unlink is, and it is a no-op when
 // cleanup() already dropped the credential (or none was ever written).
   process.on('exit', () => {
+    for (const taskID of fixPushOwners.keys()) dropFixPush(taskID);
     try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
@@ -18506,6 +19097,10 @@ if (CHECK_ADMISSION) {
     observedClaudeEffort,
     detectClaudeModel,
     claudeUsageSince,
+    // #25038: the per-task model breakdown and its readers.
+    claudeModelsUsed,
+    claudeSubagentTranscriptFiles,
+    modelsUsedFields,
     auditTranscriptFile,
     claudeProjectDirName,
     observedCopilotEffort,
@@ -18590,6 +19185,12 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // Operator contract (#25060 follow-up): a pushed head ends the task.
+    captureTaskForgeBaseline,
+    endOfTurnHeadOutcome,
+    headCheckSummary,
+    readForgePRHead,
+    getTaskForgeBaseline: () => taskForgeBaseline,
     // #22607: console diagnostics emit-time context, for routing tests.
     __consoleContext: () => consoleContext(),
     __inConsoleHub: (hub, fn) => inConsoleHub(hub, fn),
@@ -18617,6 +19218,8 @@ if (CHECK_ADMISSION) {
     REWORK_FAILED_MARKER,
     activeReworkSubagents,
     deferredFixes,
+    startReworkFanout,
+    FIX_PUSH_DIR,
     scanPaneForReworkMarkers,
     relaySupportsParallelFixes,
     fixPRIdentity,
@@ -18767,6 +19370,7 @@ if (CHECK_ADMISSION) {
     relocateRetiredHiveURL,
     normalizeRetiredHiveURL,
     hubWsURL,
+    contributeStatusURL,
     hiveNameSlug,
     hiveDisplayName,
     hubPublicURL,
@@ -18883,6 +19487,7 @@ if (CHECK_ADMISSION) {
   // against our own predecessor.
   waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
+  sweepFixPushCredentials();
   writeRelayPidFile();
   writeRelayStatus();
   // Launch-time auto-update check. On a re-exec this process becomes the

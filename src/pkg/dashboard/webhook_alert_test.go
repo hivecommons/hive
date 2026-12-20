@@ -15,7 +15,8 @@ func webhookTestServer(t *testing.T) *Server {
 	t.Helper()
 	s := NewServer(0, slog.Default())
 	s.deps = &Dependencies{Config: &config.Config{
-		Project: config.ProjectConfig{Org: "acme", Repos: []string{"widget"}},
+		Project:   config.ProjectConfig{Org: "acme", Repos: []string{"widget"}},
+		Dashboard: config.DashboardConfig{PublicURL: "https://hive.example.org"},
 	}}
 	return s
 }
@@ -381,5 +382,40 @@ func TestWebhookPayloadUnreachableReason(t *testing.T) {
 		if !strings.Contains(got, tc.want) {
 			t.Errorf("%q: got %q, want it to contain %q", tc.url, got, tc.want)
 		}
+	}
+}
+
+// A hive with no public URL at all has given GitHub nowhere to deliver to: no
+// webhook banner until a delivery is rejected.
+func TestWebhookAlertNoPublicURLNeverDelivered(t *testing.T) {
+	for _, withSecret := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no secret", true: "secret"}[withSecret], func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			isolateWebhookStateForDashboard(t, func() time.Time { return now })
+			if withSecret {
+				if _, err := github.GenerateWebhookSecret(); err != nil {
+					t.Fatalf("generate webhook secret: %v", err)
+				}
+			}
+			s := webhookTestServer(t)
+			s.deps.Config.Dashboard.PublicURL = ""
+
+			s.reconcileWebhookAlerts()
+			now = now.Add(webhookNoDeliveriesAfter + time.Minute)
+			s.reconcileWebhookAlerts()
+			if systemAlertByID(s, webhookNotConfiguredAlertID) != nil || systemAlertByID(s, webhookNoDeliveriesAlertID) != nil {
+				t.Fatal("a hive with no public URL raised a webhook banner")
+			}
+			snap := s.webhookHealthSnapshot()
+			if snap.ReasonCode != github.WebhookReasonNotReachable || !strings.Contains(snap.Reason, "no public URL configured") {
+				t.Fatalf("reason = %q %q, want %q naming the missing URL", snap.ReasonCode, snap.Reason, github.WebhookReasonNotReachable)
+			}
+			rejected := now
+			snap = github.WebhookHealthSnapshot()
+			snap.LastRejectedAt = &rejected
+			if got := s.webhookNotReachableReason(snap, ""); got != "" {
+				t.Fatalf("reason after a rejected delivery = %q, want none", got)
+			}
+		})
 	}
 }

@@ -44,9 +44,15 @@ type Scheduler struct {
 	// heldFixSkipLogged is "kind repo#number" -> head last logged by
 	// logHeldFixSkip, so a held PR's skipped fix is logged once per head.
 	heldFixSkipLogged sync.Map
-	kickSeq           atomic.Uint64
-	promptResolver    *promptsrc.Resolver
-	agentsMdFetcher   AgentsMdFetcher
+	// bundleAudited is the event_key of the work bundling decisions this
+	// process has audited, so a decision the next kick repeats is not
+	// audited again (workbundle_audit.go, #25157). Bounded by
+	// bundleAuditedCap; guarded by bundleAuditedMu.
+	bundleAuditedMu sync.Mutex
+	bundleAudited   map[string]struct{}
+	kickSeq         atomic.Uint64
+	promptResolver  *promptsrc.Resolver
+	agentsMdFetcher AgentsMdFetcher
 	// remoteAgents caches the materialised AGENTS.md root per "owner/repo"
 	// for the GitHub fallback in remoteAgentsRepoRoot (#17090).
 	remoteAgents   map[string]remoteAgentsMd

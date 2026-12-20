@@ -235,11 +235,15 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 // (hivecommons/hive#22615): relays once answered a runner shutdown with an
 // empty "ci: re-run" commit, which queued a full new run on PRs that gated
 // nothing and starved the stack PR that did.
+// The runner-queue count skips runs queued more than 24 hours, as
+// github.ProbeCIPressure does (hivecommons/hive#25505, #22974).
 const fixPRCIRetriggerRules = "\nCI infrastructure failures (runner shutdown or lost, cancelled run, timeout before any step ran) are not yours to fix with a commit. " +
 	"NEVER push an empty, no-op or amend-only commit to restart CI. If every failing check was cancelled or cut off by a runner shutdown (infrastructure, not this change), do NOT push an empty or \"retrigger CI\" commit: the hive re-runs the failed jobs itself; verify the failure is real before changing code. " +
 	"For a failure that is yours, re-run only the failed jobs of that run through the API (`gh run rerun <run-id> --failed`, i.e. POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs), and only when: " +
 	"(1) no other open PR carries this PR's head (a stack PR) — if one does, stop: the stack PR's CI is the one that matters; " +
-	"(2) the repository's runner queue is not saturated — check `gh api 'repos/{owner}/{repo}/actions/runs?status=queued&per_page=1' --jq .total_count` and, if it is 20 or more, do not re-run: report the PR as waiting on runners and stop. " +
+	"(2) the repository's runner queue is not saturated — count only runs queued in the last 24 hours, because GitHub can leave a run that never started listed as queued for good (hivecommons/hive#25505): " +
+	"`gh api 'repos/{owner}/{repo}/actions/runs?status=queued&per_page=100' --jq '[.workflow_runs[] | select(((.run_started_at // .created_at) | fromdateiso8601) > (now - 86400))] | length'`; " +
+	"if it is 20 or more, do not re-run: report the PR as waiting on runners and stop. Never use the raw `total_count` for this check. " +
 	"If you cannot re-run (no permission), leave one PR comment naming the run and stop.\n" +
 	"If the PR is a layer of a GitHub native stack, never rebase, force-push or update-branch that one layer: GitHub re-stacks after a lower layer merges, or use `gh stack rebase` / `gh stack push` for the whole stack. A failure that also fails on a lower layer belongs to that lower layer.\n"
 
@@ -584,6 +588,9 @@ func nudgeFixRepo(n automerge.ContributorNudge) string {
 }
 
 // Resolve implements automerge.ContributorNudgeSink: the PR left stage 072.
+// It keeps the PR's rework requeue budget: the budget is per head, and a PR
+// that leaves 072 and comes back on the same head must not get a fresh one
+// (hivecommons/hive#25169).
 func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number int) {
 	full := owner + "/" + repo
 	key := fixqueue.Key(full, number)
@@ -595,7 +602,6 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 			owners[user] = true
 		}
 	}
-	h.forgetFixRecoveryLocked(key)
 	h.fixQueueMu.Unlock()
 	if sched == nil || len(owners) == 0 {
 		return
@@ -1282,6 +1288,8 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	res := fixRunResult{
 		Outcome:          outcomeCompleted,
 		CompletionSignal: msg.CompletionSignal,
+		HeadSHA:          msg.HeadSHA,
+		ReleaseReason:    msg.ReleaseReason,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
 		LentPush:         lentKey != nil,
@@ -2062,7 +2070,11 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	}
 	key := fixqueue.Key(repo, number)
 	sched := h.fixQueue()
-	for _, d := range sched.InFlight("") {
+	// LiveInFlight, not InFlight: a dispatch whose lease expired — or that
+	// nobody ever leased inside the acceptance window — is not work in
+	// progress and must not read as the lane holding the rework
+	// (hivecommons/hive#25168).
+	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true

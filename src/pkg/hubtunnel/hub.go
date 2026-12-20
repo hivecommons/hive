@@ -195,27 +195,39 @@ func (r *Registry) ProxyHandler(authorize func(req *http.Request, hiveID string)
 			http.Error(w, http.StatusText(st), st)
 			return
 		}
-		if !r.Connected(hiveID) {
-			http.Error(w, "hive offline", http.StatusBadGateway)
-			return
-		}
-		r.event(hiveID, "tunnel_request", req.Method+" /"+tail)
-		proxy := &httputil.ReverseProxy{
-			Rewrite: func(pr *httputil.ProxyRequest) {
-				pr.Out.URL = &url.URL{Scheme: "http", Host: "spoke", Path: "/" + tail, RawQuery: req.URL.RawQuery}
-				pr.Out.Host = "spoke"
-				pr.Out.Header.Del("X-Forwarded-For")
-				pr.Out.Header.Del(AskActorHeader)
-			},
-			Transport: &http.Transport{
-				DialContext:           func(ctx context.Context, _, _ string) (net.Conn, error) { return r.Dial(ctx, hiveID) },
-				DisableKeepAlives:     true,
-				ResponseHeaderTimeout: 60 * time.Second,
-			},
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-				http.Error(w, "hive unreachable over tunnel", http.StatusBadGateway)
-			},
-		}
-		proxy.ServeHTTP(w, req)
+		r.Forward(w, req, hiveID, "/"+tail, nil)
 	})
+}
+
+// Forward sends req to the hive's spoke as path over its tunnel. The caller
+// has already authorized the request. modifyResponse, when set, may edit the
+// spoke's response before the hub writes it.
+func (r *Registry) Forward(w http.ResponseWriter, req *http.Request, hiveID, path string, modifyResponse func(*http.Response) error) {
+	if r.Disabled {
+		http.NotFound(w, req)
+		return
+	}
+	if !r.Connected(hiveID) {
+		http.Error(w, "hive offline", http.StatusBadGateway)
+		return
+	}
+	r.event(hiveID, "tunnel_request", req.Method+" "+path)
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL = &url.URL{Scheme: "http", Host: "spoke", Path: path, RawQuery: req.URL.RawQuery}
+			pr.Out.Host = "spoke"
+			pr.Out.Header.Del("X-Forwarded-For")
+			pr.Out.Header.Del(AskActorHeader)
+		},
+		Transport: &http.Transport{
+			DialContext:           func(ctx context.Context, _, _ string) (net.Conn, error) { return r.Dial(ctx, hiveID) },
+			DisableKeepAlives:     true,
+			ResponseHeaderTimeout: 60 * time.Second,
+		},
+		ModifyResponse: modifyResponse,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "hive unreachable over tunnel", http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, req)
 }

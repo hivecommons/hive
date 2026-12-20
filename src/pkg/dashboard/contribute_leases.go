@@ -956,6 +956,13 @@ func (h *ContributeWSHub) renewLease(identity, taskID string, now time.Time) err
 // item key, if any — the takeover path for a relay whose socket is down and
 // therefore has no connection to yank (#8380). Returns whether one was found.
 func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
+	return h.revokeLeaseForKeyWithReason(identity, key, leaseRevokedReason)
+}
+
+// revokeLeaseForKeyWithReason is revokeLeaseForKey with the release reason the
+// claim ledger and integration store record. The rework call (claims_rework.go)
+// uses it so an expired call's task ends under the same reason as its claim.
+func (h *ContributeWSHub) revokeLeaseForKeyWithReason(identity, key, reason string) bool {
 	if identity == "" || key == "" {
 		return false
 	}
@@ -971,7 +978,7 @@ func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
 	if taskID == "" {
 		return false
 	}
-	h.revokeLease(identity, taskID)
+	h.revokeLeaseWithReason(identity, taskID, reason)
 	return true
 }
 
@@ -1233,6 +1240,39 @@ func (h *ContributeWSHub) clearLeaseClaim(identity, taskID string) {
 	l.claimPosted = false
 	if err := h.saveLeasesLocked(); err != nil {
 		h.logger.Warn("[contribute-ws] lease claim clear not persisted", "task", taskID, "error", err)
+	}
+}
+
+// clearLeaseClaimsForKey is clearLeaseClaim for a caller that holds only the
+// contributor identity and the item key: the claim liveness reaper has no
+// connection and therefore no task id. Every lease the identity still holds on
+// key keeps its resumable window but loses the claim mirror, exactly as the
+// disconnect release does, so the runs API stops showing a claim the ledger no
+// longer holds.
+func (h *ContributeWSHub) clearLeaseClaimsForKey(identity, key string) {
+	if h == nil || identity == "" || key == "" {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	cleared := false
+	for _, l := range h.leases {
+		if l == nil || l.identity != identity || leaseClaimKey(l) != key {
+			continue
+		}
+		if l.claimedBy == "" && l.claimExpiresAt.IsZero() {
+			continue
+		}
+		l.claimedBy = ""
+		l.claimExpiresAt = time.Time{}
+		l.claimPosted = false
+		cleared = true
+	}
+	if !cleared {
+		return
+	}
+	if err := h.saveLeasesLocked(); err != nil {
+		h.logger.Warn("[contribute-ws] lease claim clear not persisted", "holder_id", identity, "key", key, "error", err)
 	}
 }
 

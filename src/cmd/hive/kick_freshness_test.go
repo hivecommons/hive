@@ -412,3 +412,21 @@ func (gateFetcher) Issue(context.Context, string, int) (forgestate.Item, error) 
 func (gateFetcher) PR(context.Context, string, int) (forgestate.Item, error) {
 	return forgestate.Item{}, forgestate.ErrNotFound
 }
+
+func TestFreshenKickMessages_AllReposStale(t *testing.T) {
+	now := time.Now()
+	snapshot := &github.ActionableResult{
+		GeneratedAt: now.Add(-time.Minute),
+		TotalByRepo: map[string]github.RepoCounts{"acme/web": {}, "acme/other": {}},
+	}
+	snapshot.MarkAllStale()
+	guard := func(context.Context, string, int, bool) error { return github.ErrSnapshotStaleForDecision }
+	in := freshKickMsgs([]string{"acme/web#1"})
+	if out := freshenKickMessages(context.Background(), guard, snapshot, in, nil); len(out) != 1 || len(out[0].IssueRefs) != 1 {
+		t.Fatalf("hive-wide outage withheld last-good refs: %+v", out)
+	}
+	snapshot.StaleRepos = []string{"acme/web"}
+	if out := freshenKickMessages(context.Background(), guard, snapshot, in, nil); len(out) != 0 {
+		t.Fatalf("partial outage allowed stale refs: %+v", out)
+	}
+}

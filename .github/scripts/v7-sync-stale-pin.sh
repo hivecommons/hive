@@ -42,7 +42,7 @@
 # overrides the lookup with the pinned commit's subject line (tests).
 # `--apply` additionally reads CRUX_TOKEN (a credential that can write
 # hivecommons/crux), CRUX_REMOTE (default https://github.com/hivecommons/crux),
-# and the test seams GO_BIN, GH_BIN, NOTICE_GENERATOR.
+# and the test seams GO_BIN, GH_BIN, GIT_BIN (the port push), NOTICE_GENERATOR.
 #
 # Without `--apply` the script is read-only: it inspects the merge in progress
 # and writes nothing outside its mktemp directory.
@@ -307,6 +307,7 @@ PORT_BOT_EMAIL='hive-release@hive.kubestellar.io'
 CRUX_REMOTE="${CRUX_REMOTE:-https://github.com/hivecommons/crux}"
 GO_BIN="${GO_BIN:-go}"
 GH_BIN="${GH_BIN:-gh}"
+GIT_BIN="${GIT_BIN:-git}"
 NOTICE_GENERATOR="${NOTICE_GENERATOR:-src/scripts/generate-notice.sh}"
 
 apply_cycle() {
@@ -373,9 +374,17 @@ apply_cycle() {
     # (the test harness's local bare repository).
     local push_opts=()
     if [ -n "${CRUX_TOKEN:-}" ]; then
-      push_opts=(-c "http.https://github.com/.extraheader=Authorization: Bearer ${CRUX_TOKEN}")
+      # GitHub's git smart-HTTP endpoint takes Basic auth, not Bearer: a
+      # Bearer extraheader is answered with 401 and git, with no terminal to
+      # prompt on, dies with "could not read Username" (runs 50640050078 /
+      # 50640449794). Same shape as changelog-fragment-guard.yml and
+      # refresh-only-head.sh; the header only matches https://github.com
+      # remotes, so the harness's file remote ignores it.
+      local crux_auth
+      crux_auth="$(printf 'x-access-token:%s' "${CRUX_TOKEN}" | base64 | tr -d '\n')"
+      push_opts=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${crux_auth}")
     fi
-    git -C "${crux}" "${push_opts[@]}" push -q origin "HEAD:refs/heads/${branch}" 2>>"${err}" \
+    "${GIT_BIN}" -C "${crux}" "${push_opts[@]}" push -q origin "HEAD:refs/heads/${branch}" 2>>"${err}" \
       || apply_fail port "cannot push ${branch} to ${CRUX_REMOTE} (set CRUX_TOKEN to a credential that can write ${CRUX_REPO}): $(head -n 2 "${err}" | tr '\n' ' ')"
 
     pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr create \

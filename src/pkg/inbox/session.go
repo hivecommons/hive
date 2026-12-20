@@ -158,7 +158,7 @@ func RenderSessionFile(it Item, c Content, o SessionFileOptions) []byte {
 	if o.InboxURL != "" {
 		b.WriteString("- Inbox: " + o.InboxURL + "\n")
 	}
-	if !it.RecordedAt.IsZero() {
+	if hasOwnRecordedAt(it) {
 		b.WriteString("- Recorded: " + it.RecordedAt.UTC().Format(sessionProvenanceTimeLayout) + "\n")
 	}
 	if it.DurationMS > 0 {

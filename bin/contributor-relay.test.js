@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
@@ -78,11 +78,20 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       return JSON.stringify({ result: { process_info: { foreground_processes: [{ name: backend }] } } });
     }
     if (/\btmux has-session\b/.test(cmd)) {
+      // #24851: a probe that TIMED OUT is not a probe that saw the session die.
+      // execSync reports the timeout as code ETIMEDOUT, which is what
+      // probeTmuxSession() reads as 'unresponsive'.
+      if (sessionProbeTimeout) {
+        const err = new Error('Command failed: tmux has-session');
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }
       if (tmuxSessionGone()) throw new Error('no server running on /tmp/tmux-1000/default');
       return '';
     }
     if (/\btmux new-session\b/.test(cmd)) {
       tmuxNewSessions.push({ cmd, env: { ...(opts?.env || process.env) } });
+      if (newSessionError) throw new Error(newSessionError);
       if (newSessionFails) throw new Error('tmux: cannot create session');
       sessionGone = false;
       return '';
@@ -287,6 +296,12 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     if (bin === 'git') {
       if (commands.length < MAX_RECORDED_COMMANDS) commands.push(`git ${args.join(' ')}`);
       if (gitStatus instanceof Error) throw gitStatus;
+      // A test may answer specific git reads (HEAD, upstream, ...) so the
+      // pushed-head signal can be driven without a real checkout.
+      if (typeof gitReplies === 'function') {
+        const answer = gitReplies(args);
+        if (answer !== null && answer !== undefined) return answer;
+      }
       if (args.includes('status')) return gitStatus;
       return '';
     }
@@ -314,6 +329,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       execFile: fakeExecFile,
       spawn: fakeSpawn,
       execFileSync: fakeExecFileSync,
+      spawnSync: (bin, args) => {
+        assert.deepStrictEqual([bin, args], ['git', ['--version']]);
+        return { stdout: 'git version 2.45.0\n' };
+      },
     },
     ws: class FakeWebSocket {
       static get OPEN() { return 1; }
@@ -1468,6 +1487,150 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
     assert.strictEqual(complete.pr_url, 'https://github.com/foo/bar/pull/9');
     assert.strictEqual(complete.completion_signal, 'chrome_idle',
       'a completion inferred from chrome must be labelled as such');
+  } finally { teardown(relay); }
+});
+
+// --- Operator contract: end of turn with a moved head is the completion
+// signal (hivecommons/hive#25060 follow-up) --------------------------------
+//
+// The relay releases when the TURN ends, not on a mid-turn push and not on a
+// self-report alone. The start state comes from what the hub handed the task
+// (fix-pr: the queued head_sha); at end of turn the FORGE is re-read through
+// the hub/App credential and compared. Three outcomes all release:
+// moved -> head_pushed, unchanged -> no_head, unreadable -> head_unknown.
+
+const FIX_PR_HEAD_OLD = 'a'.repeat(40);
+const FIX_PR_HEAD_NEW = 'b'.repeat(40);
+const FIX_PR_URL = 'https://github.com/foo/bar/pull/9';
+
+function fixPRTask(headSha = FIX_PR_HEAD_OLD) {
+  return {
+    task_id: 'ct-head-check',
+    task_gen: 1,
+    kind: 'fix-pr',
+    repo: 'foo/bar',
+    number: 9,
+    title: 'fix the red PR',
+    fix_prs: [{ repo: 'foo/bar', number: 9, head_sha: headSha }],
+  };
+}
+
+// armHeadCheckTask installs the task and the start state exactly as dispatch
+// would, with the prompt already delivered and no stale verdict baseline.
+function armHeadCheckTask(relay, task) {
+  relay.setCliReady(true);
+  relay.setCurrentTask(task);
+  relay.captureTaskForgeBaseline(task);
+  relay.setTaskPromptDelivered(true);
+  relay.setDeliveredVerdictBaseline(null);
+}
+
+const HEAD_CHECK_VERDICT_PANE = `HIVE_VERDICT: complete — fixed it\nThe PR is ${FIX_PR_URL}\nGemini 3.7 Flash · high`;
+
+function prMetaFor(state) {
+  return () => ({
+    headRefOid: state.head,
+    state: 'OPEN',
+    url: FIX_PR_URL,
+    author: { login: 'worker' },
+  });
+}
+
+test('end of turn with a moved head releases, records pushed old -> new, and asks for the next task', () => {
+  const state = { head: FIX_PR_HEAD_OLD };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    state.head = FIX_PR_HEAD_NEW; // the agent pushed during the turn
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the turn ended (verdict) and the head moved: the task must complete');
+    assert.strictEqual(complete.release_reason, 'head_pushed');
+    assert.strictEqual(complete.head_sha, FIX_PR_HEAD_NEW);
+    assert.match(complete.summary, new RegExp(`pushed ${FIX_PR_HEAD_OLD.slice(0, 12)} -> ${FIX_PR_HEAD_NEW.slice(0, 12)}`),
+      'the record must say which head replaced which');
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'releasing must immediately ask for the next task');
+  } finally { teardown(relay); }
+});
+
+test('a commit-then-continue does NOT release mid-turn', () => {
+  // The relay must not complete on a push alone: this tick sees a WORKING
+  // pane (the agent is still going) and the forge already at the new head.
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_WORKING_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.setTaskAgentActivityObserved(true);
+    relay.__crashTick();
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'),
+      'a mid-turn push must not release the item');
+    assert.ok(relay.getCurrentTask(), 'the agent keeps its item until the turn ends');
+  } finally { teardown(relay); }
+});
+
+test('turn end with no head releases and records no head produced', () => {
+  const state = { head: FIX_PR_HEAD_OLD }; // unchanged at the forge
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the verdict still ends the task');
+    assert.strictEqual(complete.release_reason, 'no_head');
+    assert.strictEqual(complete.head_sha, undefined);
+    assert.match(complete.summary, /no head produced/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'the item is released back to the queue, never held');
+  } finally { teardown(relay); }
+});
+
+test('an unreadable forge releases with head unknown and does not loop', () => {
+  const relay = loadRelay({
+    backend: 'agy',
+    paneText: HEAD_CHECK_VERDICT_PANE,
+    prMeta: () => new Error('gh: could not query GitHub'),
+  });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.__crashTick();
+    const completions = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completions.length, 1, 'detection failure must not retry in a loop');
+    assert.strictEqual(completions[0].release_reason, 'head_unknown');
+    assert.match(completions[0].summary, /head unknown/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'));
+  } finally { teardown(relay); }
+});
+
+test('a fix-pr queued without a head_sha releases as head unknown, not pushed', () => {
+  // No baseline means the movement judgement cannot be made: a readable forge
+  // head must not be reported as a push with an empty `from`.
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask('')); // the hub queued no head_sha
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the verdict still ends the task');
+    assert.strictEqual(complete.release_reason, 'head_unknown');
+    assert.match(complete.summary, /head unknown/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'the item is released back to the queue, never held');
+  } finally { teardown(relay); }
+});
+
+test('an issue task that opens a PR counts as a moved head', () => {
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    const task = { task_id: 'ct-issue-pr', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 421, title: 'ship it' };
+    armHeadCheckTask(relay, task); // no PR existed at dispatch
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete);
+    assert.strictEqual(complete.release_reason, 'head_pushed');
+    assert.strictEqual(complete.head_sha, FIX_PR_HEAD_NEW);
+    assert.match(complete.summary, /pushed none -> /);
   } finally { teardown(relay); }
 });
 
@@ -5090,6 +5253,60 @@ function attachHubSinks(relay) {
   return { hubs, sentA, sentB };
 }
 
+test('#25022 lent credentials stay bound to the task and issuing hub', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_REWORK_FANOUT: '1' } });
+  try {
+    const { hubs: [owner, other], sentA } = attachHubSinks(relay);
+    const task = {
+      kind: 'fix-pr', task_id: 'lent-42', task_gen: 12, host: 'github.com',
+      prompt: 'Run $HIVE_FIX_PUSH --pr base/project#42',
+      fix_prs: [{
+        repo: 'base/project', number: 42, lent_push: true,
+        head_repo: 'fork/project', head_ref: 'fix/branch', head_sha: 'a'.repeat(40),
+      }],
+    };
+    const token = 'ghs_test_lent_push';
+    const frame = {
+      type: 'fix_push_credential', task_id: task.task_id, task_gen: task.task_gen,
+      repo: 'base/project', number: 42, github_token: token,
+      token_expires_at: new Date(Date.now() + 600000).toISOString(),
+    };
+    const receive = (msg, hub = owner) => relay.handleMessage(JSON.stringify(msg), hub);
+    fs.writeFileSync(relay.GH_TOKEN_CACHE, 'the primary key', { mode: 0o600 });
+    receive(frame);
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    relay.deferredFixes.push({ task, hub: owner });
+    relay.setCliReady(true);
+    assert.equal(relay.startReworkFanout(owner, 'test'), false);
+    assert.equal(relay.deferredFixes[0].task, task);
+    assert.match(relay.resolveTaskPrompt(task), /fix-push\.js' --pr base\/project#42/);
+    receive(frame, other);
+    receive({ ...frame, task_gen: 13 });
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    receive(frame);
+    assert.equal(fs.readFileSync(relay.GH_TOKEN_CACHE, 'utf8'), 'the primary key');
+    const file = path.join(relay.FIX_PUSH_DIR, 'hive-fix-push-lent-42.json');
+    assert.ok(fs.existsSync(file));
+
+    fs.writeFileSync(`${file}.result`, JSON.stringify({ result: 'refused', detail: `refused ${token}` }), { mode: 0o600 });
+    const done = { type: 'task_complete', task_id: task.task_id, task_gen: task.task_gen, seq: 1 };
+    relay.sendTo(other, done);
+    assert.ok(fs.existsSync(file));
+    relay.sendTo(owner, done);
+    const report = sentA.find(msg => msg.type === 'task_complete');
+    assert.equal(report.lent_push_result, 'refused');
+    assert.equal(report.lent_push_detail, 'refused ***');
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+
+    receive(frame);
+    receive({ type: 'task_revoke', task_id: task.task_id }, other);
+    assert.ok(fs.existsSync(file));
+    receive({ type: 'task_revoke', task_id: task.task_id });
+    assert.deepEqual(relay.deferredFixes, []);
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+  } finally { teardown(relay); }
+});
+
 function withImmediateTimers(fn) {
   const origSetTimeout = global.setTimeout;
   global.setTimeout = (cb) => { cb(); return 0; };
@@ -6251,11 +6468,16 @@ test('#13456 reasoning: the relay drains the spool into rows with identity, toke
     assert.strictEqual(state.task_id, 'act-1');
     assert.ok(!JSON.stringify(state).includes('ghs_activitysecret') && !JSON.stringify(state).includes('SECRET PROMPT'), 'the shim state carries no token or prompt');
     const at = Date.now();
-    fs.writeFileSync(path.join(sessions, 's1', 'events.jsonl'), [
+    const sessionFile = path.join(sessions, 's1', 'events.jsonl');
+    fs.writeFileSync(sessionFile, [
       JSON.stringify({ type: 'session.start', timestamp: new Date(at - 4000).toISOString(), data: { sessionId: 's1', context: { cwd: process.cwd() } } }),
       JSON.stringify({ type: 'user.message', timestamp: new Date(at - 3000).toISOString(), data: { content: 'SECRET PROMPT TEXT' } }),
       JSON.stringify({ type: 'assistant.message', timestamp: new Date(at - 2000).toISOString(), data: { content: 'Pushing the fix branch before opening the PR.', toolRequests: [{ toolCallId: 'call_1', arguments: { command: 'git push origin fix' } }] } }),
     ].join('\n') + '\n');
+    // #22887: a just-written file's mtime can fall below the relay's start, and
+    // copilotTranscriptFiles (#25225) skips anything older; stamp it ahead.
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(sessionFile, later, later);
     assert.ok(relayAudit.recordShimCommand({ state, op: 'git', args: ['push', 'origin', 'fix'], startedAt: at, durationMs: 10, exit: 0, cwd: state.checkout, pid: 7 }));
     assert.ok(relayAudit.recordShimCommand({ state, op: 'git', args: ['fetch', 'origin'], startedAt: at, durationMs: 5, exit: 0, cwd: state.checkout, pid: 8 }));
     assert.ok(!relayAudit.recordShimCommand({ state, op: 'git', args: ['status'], startedAt: at, durationMs: 1, exit: 0, cwd: state.checkout, pid: 9 }));
@@ -8672,6 +8894,100 @@ test('#25107: a headless claude run reads the project of its task workspace', ()
   try {
     assert.strictEqual(relay.claudeProjectDirName(workspace), claudeProjectName(workspace));
     assert.strictEqual(relay.detectClaudeModel(), 'claude-workspace-model');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// #25038: models_used — every model the task's own session used, main
+// thread and subagents, each with its turn count, output tokens and subagent
+// turn count. The reported model stays the main thread's.
+function claudeModelsFixture() {
+  const fx = makeClaudeFixture([
+    claudeUsageTurnAt('claude-main-model', { input_tokens: 100, output_tokens: 11 }, '2026-12-08T10:05:00Z'),
+    claudeUsageTurnAt('claude-main-model', { input_tokens: 100, output_tokens: 22 }, '2026-12-08T10:06:00Z'),
+  ]);
+  const session = path.basename(fx.file, '.jsonl');
+  writeClaudeSession(fx.projectsDir, path.join(claudeProjectName(process.cwd()), session, 'subagents'), 'agent-1.jsonl', [
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 5 }, '2026-12-08T10:07:00Z'),
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 6 }, '2026-12-08T10:08:00Z'),
+    claudeUsageTurnAt('claude-subagent-model', { input_tokens: 50, output_tokens: 7 }, '2026-12-08T10:09:00Z'),
+  ], new Date(Date.now() + 90000));
+  return { fx, session };
+}
+
+test('#25038: models_used lists the main model and the subagent model with their counts', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.modelsUsedFields(), { models_used: [
+      { model: 'claude-subagent-model', turns: 3, tokens: 18, subagent_turns: 3 },
+      { model: 'claude-main-model', turns: 2, tokens: 33 },
+    ] });
+    // The reported model stays the main thread's, not the subagent's.
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-main-model');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: subagent turns written after the main thread\'s last turn do not change the model', () => {
+  const { fx } = claudeModelsFixture();
+  // A later subagent turn on another model still must not move the model.
+  const session = path.basename(fx.file, '.jsonl');
+  writeClaudeSession(fx.projectsDir, path.join(claudeProjectName(process.cwd()), session, 'subagents'), 'agent-2.jsonl', [
+    claudeUsageTurnAt('claude-later-subagent', { input_tokens: 10, output_tokens: 1 }, '2026-12-08T10:30:00Z'),
+  ], new Date(Date.now() + 120000));
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-main-model');
+    const rows = relay.modelsUsedFields().models_used;
+    assert.ok(rows.some(r => r.model === 'claude-later-subagent' && r.subagent_turns === 1),
+      'the later subagent model is in models_used');
+    assert.ok(!rows.some(r => r.model === 'claude-main-model' && r.subagent_turns),
+      'the main model carries no subagent turns');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: models_used counts only the task\'s own session, not an older one in the project', () => {
+  const { fx } = claudeModelsFixture();
+  writeClaudeSession(fx.projectsDir, claudeProjectName(process.cwd()), 'older.jsonl', [
+    claudeUsageTurnAt('claude-older-model', { input_tokens: 900, output_tokens: 90 }, '2026-12-08T10:05:30Z'),
+  ], new Date(Date.now() + 30000));
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    const rows = relay.modelsUsedFields().models_used;
+    assert.ok(!rows.some(r => r.model === 'claude-older-model'),
+      'an older session in the same project is not counted');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25038: models_used is omitted with no task start, or on a backend without transcript models', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  const omp = loadRelay({ backend: 'omp', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.deepStrictEqual(relay.modelsUsedFields(), {}, 'no task start, no breakdown');
+    omp.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(omp.modelsUsedFields(), {}, 'omp has no transcript model reader');
+  } finally {
+    teardown(relay); teardown(omp);
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('#25038: a task_progress tick carries models_used beside model_source', () => {
+  const { fx } = claudeModelsFixture();
+  const relay = loadRelay({ backend: 'claude', model: '', cliStates: ['working'], env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTask({ task_id: 'mu-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    relay.__stallTick();
+    const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
+    assert.ok(prog, 'the tick must send a task_progress');
+    assert.deepStrictEqual(prog.models_used, [
+      { model: 'claude-subagent-model', turns: 3, tokens: 18, subagent_turns: 3 },
+      { model: 'claude-main-model', turns: 2, tokens: 33 },
+    ]);
   } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -15349,6 +15665,46 @@ test('pane-classifier: classifyReadiness reads backend-specific ready/login/onbo
   assert.strictEqual(paneClassifier.classifyReadiness('$ ', 'goose'), 'starting');
 });
 
+// Regression: AGENT_BACKEND=litellm is the claude binary pointed at a LiteLLM
+// proxy (config/backends.conf: `litellm) echo "claude"`), so the pane it draws
+// is Claude Code's pane. Both classifiers used to branch only on the literal
+// 'claude'/'fakeclaude', so a litellm relay fell through to the generic
+// shell-shaped branch: readiness called a `$` shell prompt 'ready' before the
+// CLI was up, and classifyPane could never see claude's `⏵⏵` idle footer, so a
+// finished turn stayed WORKING and the relay held the task with nothing in the
+// log after "Task credential refreshed".
+test('pane-classifier: litellm classifies as the claude UI it actually draws', () => {
+  const idleClaudePane = [
+    '✻ Worked for 12s',
+    '',
+    '  Opened the pull request.',
+    '',
+    '❯ ',
+    '────────────────────────────────────────',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+  ].join('\n');
+  const busyClaudePane = [
+    '✻ Puttering… (12m 12s · ↓ 20.1k tokens)',
+    '',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt',
+  ].join('\n');
+
+  // A finished turn is IDLE_COMPLETE for litellm exactly as for claude.
+  assert.strictEqual(paneClassifier.classifyPane(idleClaudePane, 'claude'), paneClassifier.PANE_STATE_IDLE_COMPLETE);
+  assert.strictEqual(paneClassifier.classifyPane(idleClaudePane, 'litellm'), paneClassifier.PANE_STATE_IDLE_COMPLETE);
+  // A turn still running stays WORKING for both (claude's busy marker wins).
+  assert.strictEqual(paneClassifier.classifyPane(busyClaudePane, 'litellm'), paneClassifier.PANE_STATE_WORKING);
+  // Claude's persistent footer alone is enough for readiness on both names;
+  // the generic branch required a `>`/`$`/`❯` line ending and said 'starting'.
+  assert.strictEqual(paneClassifier.classifyReadiness('  ⏵⏵ bypass permissions on (shift+tab to cycle)', 'claude'), 'ready');
+  assert.strictEqual(paneClassifier.classifyReadiness('  ⏵⏵ bypass permissions on (shift+tab to cycle)', 'litellm'), 'ready');
+  // A bare shell prompt is NOT a ready CLI under either name. The generic
+  // branch read the trailing `$` as readiness and let the relay type a task
+  // prompt into the shell before Claude Code had started.
+  assert.strictEqual(paneClassifier.classifyReadiness('andan02@mac hive-relay-v6$ ', 'claude'), 'starting');
+  assert.strictEqual(paneClassifier.classifyReadiness('andan02@mac hive-relay-v6$ ', 'litellm'), 'starting');
+});
+
 test('pane-classifier: copilot 1.0.88 footer chrome ("/ commands" without "for help") is ready/idle, "Working … esc interrupt" is busy', () => {
   const fixture = (name) => fs.readFileSync(path.join(PANE_FIXTURES_DIR, `${name}.pane.txt`), 'utf8');
   assert.strictEqual(paneClassifier.classifyReadiness(fixture('copilot_1_0_88_idle'), 'copilot'), 'ready');
@@ -16026,6 +16382,11 @@ test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', 
       task: { ...task, fix_prs: [{ ...task.fix_prs[0], rerouted_from: 'someone-else' }] },
     });
     assert.strictEqual(rerouted.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a reroute grants another contributor\'s PR');
+    const lent = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), {
+      ...opts,
+      task: { ...task, fix_prs: [{ ...task.fix_prs[0], lent_push: true }] },
+    });
+    assert.strictEqual(lent.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a lent key grants another contributor\'s PR');
 
     // Any other PR on a fix-pr task's pane is judged by the ordinary rules.
     const other = relay.prAttributionEvidence(
@@ -16156,6 +16517,7 @@ const UTAH131_META = (taskStartedAt) => ({
   [UTAH131_SHIPPED]: {
     url: UTAH131_SHIPPED, author: { login: 'Danathar' },
     createdAt: new Date(taskStartedAt + 20 * 60 * 1000).toISOString(), mergedAt: null, state: 'OPEN',
+    headRefOid: FIX_PR_HEAD_NEW,
   },
 });
 const UTAH131_PANE = [
@@ -16195,6 +16557,8 @@ test('#7789 the PR the agent shipped is credited even when a researched PR sits 
     assert.strictEqual(completed.length, 1);
     assert.strictEqual(completed[0].pr_url, UTAH131_SHIPPED,
       'the PR this task opened must be credited, whatever the agent read before opening it');
+    assert.strictEqual(completed[0].head_sha, FIX_PR_HEAD_NEW);
+    assert.strictEqual(completed[0].release_reason, 'head_pushed');
     assert.strictEqual(completed[0].verdict, undefined,
       'the retracted no_work_needed must not be reported: the task shipped');
     assert.ok(logged.some(l => l.includes(`Detected PR for ct-foo/bar-131: ${UTAH131_SHIPPED}`)),
@@ -17906,6 +18270,27 @@ test('concurrent instances: the pid record names its instance, and auth_response
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// awaitRelayLikeChildArgv blocks until a just-spawned stand-in relay's
+// /proc/<pid>/cmdline names contributor-relay. spawn() returns once the
+// child's close-on-exec pipe closes, which the kernel does before it lays out
+// the new image's argv: in that window cmdline reads empty, the relay's real
+// liveness probe judges the live child dead, and a test asserting it is
+// treated as live flakes. Where /proc is absent the probe falls back to the
+// harness's `ps` stub, so there is nothing to wait for.
+function awaitRelayLikeChildArgv(child) {
+  const cmdline = `/proc/${child.pid}/cmdline`;
+  if (!fs.existsSync('/proc/self/cmdline')) return;
+  const deadline = Date.now() + 5000;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  while (Date.now() < deadline) {
+    let argv = '';
+    try { argv = fs.readFileSync(cmdline, 'utf8'); } catch (_) {}
+    if (argv.includes('contributor-relay')) return;
+    Atomics.wait(nap, 0, 0, 5);
+  }
+  throw new Error(`stand-in relay ${child.pid} never showed its argv in ${cmdline}`);
+}
+
 test('concurrent instances: claiming a record held by a live relay is refused; a stale record is replaced', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-claim-'));
   const pidFile = path.join(dir, 'contributor-relay.acme.pid');
@@ -17915,6 +18300,7 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
     // A real process whose command line names contributor-relay, so the
     // liveness check cannot be satisfied by a recycled pid.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const heldPid = child.pid;
     fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
     const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -17976,6 +18362,7 @@ test('concurrent instances: replacing a stale record claims exclusively and neve
 
     // A live record from another process: refused, and left on disk.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
     fs.writeFileSync(pidFile, live);
     const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -18036,6 +18423,7 @@ test('concurrent instances: the stale-record replace unlinks only what it judged
       // A lock naming a live holder is waited out, not stolen: the record is
       // left on the path for the holder's claim, and the lock stands.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       relay.__setPidLockTimings({ waitMs: 5 });
       fs.writeFileSync(pidFile, stale);
@@ -18091,6 +18479,7 @@ test('concurrent instances: racing stealers and a wedged releaser cannot delete 
       // A real process whose command line names contributor-relay, so the
       // re-judged capture sees a holder the liveness probe reports as live.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       const fresh = `${child.pid}\n`;
 
@@ -18861,6 +19250,33 @@ test('#6967 a supported backend reads the published pool-keyed reading (healthy 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('#25129 copilot is a guard-supported backend', () => {
+  const dir = poolDir6967();
+  publishReading6967(dir, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'monthly-premium-requests', kind: 'monthly', pct_remaining: 55 }] }));
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '', HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: '300' } });
+  try {
+    assert.strictEqual(relay.readContributorQuotaReading().state, 'available');
+    assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+  } finally {
+    teardown(relay);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('#25129 copilot without a valid allowance stays unprovisioned with an explicit pool dir', () => {
+  for (const raw of ['', '0', 'abc', '-1', '1.5', '9223372036854775808']) {
+    const dir = poolDir6967();
+    const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: raw } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned', `allowance ${JSON.stringify(raw)}`);
+      assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+    } finally {
+      teardown(relay);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test('#6967 a supported backend holds on a below-reserve published reading', () => {
   const dir = poolDir6967();
   publishReading6967(dir, 'codex', JSON.stringify({ state: 'available', limits: [{ id: 'five_hour', kind: 'five_hour', pct_remaining: 5 }] }));
@@ -18908,11 +19324,11 @@ test('#6967 a probe-error reading (state unknown) published by Go holds, never a
 });
 
 test('#6967 an unsupported backend keeps unprovisioned/admit even with a pool dir (AC#7)', () => {
-  // copilot has no quota adapter; the flip must not strand it holding. With a
+  // pi has no quota adapter; the flip must not strand it holding. With a
   // pool dir set but no reading, it stays `unprovisioned` and admits, exactly
   // as before — the guard is unavailable, not on.
   const dir = poolDir6967();
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
+  const relay = loadRelay({ backend: 'pi', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend never adopts the published-reading hold');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -19093,12 +19509,12 @@ test('#7002 unknown readings still hold', () => {
 });
 
 test('#6987 an unsupported backend is unchanged under the default derivation (AC#7)', () => {
-  // copilot has no adapter. Even with a reading sitting in the derived dir, an
+  // pi has no adapter. Even with a reading sitting in the derived dir, an
   // unsupported backend never adopts it: it stays unprovisioned/admit, so the
   // default-on change never strands a backend with no adapter (#6833 criterion 8).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987-'));
-  publishDefaultReading6987(base, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultReading6987(base, 'pi', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend ignores the published reading and stays guard-unavailable');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -19273,12 +19689,12 @@ test('#22729 a stale reading in an EXPLICIT pool dir still holds', () => {
 });
 
 test('#6987 the marker never affects an unsupported backend', () => {
-  // copilot has no adapter, so no publisher will ever feed its pool; even a
+  // pi has no adapter, so no publisher will ever feed its pool; even a
   // fresh marker (e.g. leftover from a mis-keyed write) must not hold it
   // (#6833 criterion 8 — unchanged behaviour for backends with no adapter).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987b-'));
-  publishDefaultMarker6987(base, 'copilot');
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultMarker6987(base, 'pi');
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
   teardown(relay);
@@ -21040,6 +21456,34 @@ test('#7907 with the settle at zero (the harness default) a verdict is judged on
 // relaunched within a single readiness poll; and when it cannot be recreated
 // the current task is failed as `environment` on that same poll, not ten
 // minutes later.
+
+// #24851 follow-up: a has-session PROBE that times out is not proof the
+// session died. The old tmuxSessionMissing() treated 'unresponsive' as
+// missing, so a loaded machine produced "session no longer exists" → new-
+// session → "duplicate session" → repeat, forever, while the pane was alive.
+// One poll must therefore probe but never recreate.
+test('#7863/#24851 a timed-out session probe does not recreate a live session', () => {
+  const { relay } = captureStartupWithImmediateTimers(
+    { sessionProbeTimeout: true, cliStates: ['starting'] }, 1);
+  try {
+    assert.ok(relay.__commands.some(c => /tmux has-session/.test(c)),
+      'the readiness poll never probed the session');
+    assert.ok(!relay.__commands.some(c => /tmux new-session/.test(c)),
+      `a timed-out probe must not trigger a recreate, got: ${JSON.stringify(relay.__commands.filter(c => /new-session/.test(c)))}`);
+  } finally {
+    teardown(relay);
+  }
+});
+
+test('#7863/#24851 `duplicate session` on recreate means the session is present, not a failure', () => {
+  const relay = loadRelay({ sessionMissing: true, newSessionError: 'tmux: duplicate session: contributor' });
+  try {
+    assert.strictEqual(relay.recreateTmuxSession(), 'present',
+      'a duplicate-session error must be reported as present, not as a recreate failure');
+  } finally {
+    teardown(relay);
+  }
+});
 
 test('#7863 a vanished tmux session is recreated and the CLI relaunched within one readiness poll', () => {
   const { relay } = captureStartupWithImmediateTimers({ sessionMissing: true, cliStates: ['starting'] }, 1);
@@ -23610,6 +24054,17 @@ test('tls-mismatch: the altname error is recognised by code or by message, nothi
   } finally { teardown(relay); }
 });
 
+test('relay status retains the spoke tunnel prefix', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    for (const suffix of ['/contribute', '/api/contribute/ws']) {
+      const url = relay.contributeStatusURL({ sourceURL: 'wss://hub.example.org/h/byo-alice--home' + suffix });
+      assert.strictEqual(url.href, 'https://hub.example.org/h/byo-alice--home/api/contribute/status');
+    }
+    assert.strictEqual(relay.contributeStatusURL({ sourceURL: 'wss://spoke.example.org/contribute' }).href, 'https://spoke.example.org/api/contribute/status');
+  } finally { teardown(relay); }
+});
+
 test('tls-mismatch: hub registry lookup is only for hosted hives, and resolves by id or vanity label to a different host', () => {
   const relay = loadRelay({ backend: 'claude' });
   try {
@@ -25677,7 +26132,7 @@ test('#23358 a litellm route is router_alias and its recorded response model is 
   }
 });
 
-for (const scenario of ['single upstream', 'response evidence', 'different upstreams', 'incomplete deployment', 'HTTP error', 'redirect', 'timeout']) {
+for (const scenario of ['single upstream', 'response evidence', 'different upstreams', 'incomplete deployment', 'long upstream', 'missing alias', 'HTTP error', 'no key', 'redirect', 'timeout']) {
   test(`#24853 LiteLLM model info: ${scenario}`, async () => {
     const http = require('http');
     const seen = [];
@@ -25689,27 +26144,51 @@ for (const scenario of ['single upstream', 'response evidence', 'different upstr
         res.writeHead(302, { Location: '/should-not-follow' }).end();
         return;
       }
-      res.statusCode = scenario === 'HTTP error' ? 403 : 200;
+      res.statusCode = scenario === 'HTTP error' ? 403 : scenario === 'no key' ? 401 : 200;
+      if (scenario === 'missing alias') {
+        res.end(JSON.stringify({ data: [entry('openai/other', 'unrelated')] }));
+        return;
+      }
       const second = scenario === 'different upstreams' ? 'openai/other'
-        : scenario === 'incomplete deployment' ? undefined : 'openai/glm-5.3';
+        : scenario === 'incomplete deployment' ? undefined
+        : scenario === 'long upstream' ? 'a'.repeat(65) : 'openai/glm-5.3';
       res.end(JSON.stringify({ data: [entry('openai/glm-5.3'), entry(second), entry('openai/other', 'unrelated')] }));
     });
     await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
     const hasResponse = scenario === 'response evidence';
+    const noKey = scenario === 'no key';
     const fx = makeClaudeFixture([assistantTurn(hasResponse ? 'glm-5.2' : 'team/glm')]);
     const later = new Date(Date.now() + 60000);
     fs.utimesSync(fx.file, later, later);
     const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
       HIVE_LITELLM_ENDPOINT: `http://127.0.0.1:${proxy.address().port}/v1/`,
-      HIVE_LITELLM_API_KEY: 'local-test-key',
+      ...(noKey ? {} : { HIVE_LITELLM_API_KEY: 'local-test-key' }),
       HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir,
     } });
+    const logs = [];
+    const origLog = console.log;
+    console.log = (...a) => logs.push(a.join(' '));
     try {
       const hub = relay.getHubs()[0];
       await relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
       relay.requestWork(hub, 'test_litellm_model_info');
       relay.setCurrentTask({ task_id: 'proxy-model-info', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1 });
       relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+      // #25034: every frame that carries model_source also carries why the
+      // lookup did or did not resolve the alias, except when recorded
+      // response evidence already resolved it.
+      const wantStatus = {
+        'single upstream': 'ok',
+        'response evidence': undefined,
+        'different upstreams': 'alias_ambiguous',
+        'incomplete deployment': 'alias_invalid_upstream',
+        'long upstream': 'alias_invalid_upstream',
+        'missing alias': 'alias_missing',
+        'HTTP error': 'http_403',
+        'no key': 'no_key',
+        redirect: 'http_302',
+        timeout: 'timeout',
+      }[scenario];
       for (const type of ['auth_response', 'ready', 'task_complete']) {
         const frame = relay.__sent.find(m => m.type === type);
         assert.ok(frame, `missing ${type}`);
@@ -25717,16 +26196,72 @@ for (const scenario of ['single upstream', 'response evidence', 'different upstr
         const resolved = hasResponse ? 'glm-5.2' : scenario === 'single upstream' ? 'openai/glm-5.3' : undefined;
         assert.strictEqual(frame.resolved_model, resolved, type);
         assert.strictEqual(frame.resolved_model_source, scenario === 'single upstream' ? 'proxy_config' : undefined, type);
+        assert.strictEqual(frame.resolved_model_status, wantStatus, type);
         assert.ok(!JSON.stringify(frame).includes('local-test-key'));
       }
-      assert.deepStrictEqual(seen, [['GET', '/model/info', 'Bearer local-test-key']]);
+      assert.deepStrictEqual(seen, [['GET', '/model/info', noKey ? undefined : 'Bearer local-test-key']]);
+      // #25034: the outcome is logged once per change at normal level, with
+      // the alias and the status, and never the key or the response body.
+      const lookupLines = logs.filter(l => l.includes('LiteLLM model lookup'));
+      if (wantStatus === undefined) {
+        assert.strictEqual(lookupLines.length, 0, `expected no lookup log line, got: ${lookupLines.join(' | ')}`);
+      } else {
+        assert.strictEqual(lookupLines.length, 1, `expected one lookup log line, got: ${lookupLines.join(' | ')}`);
+        assert.ok(lookupLines[0].includes(wantStatus), lookupLines[0]);
+        assert.ok(lookupLines[0].includes('team/glm'), lookupLines[0]);
+        assert.ok(!lookupLines[0].includes('local-test-key'), lookupLines[0]);
+        assert.ok(!lookupLines[0].includes('Bearer'), lookupLines[0]);
+      }
     } finally {
+      console.log = origLog;
       teardown(relay);
       fs.rmSync(fx.root, { recursive: true, force: true });
       await new Promise(resolve => proxy.close(resolve));
     }
   });
 }
+
+// #25034: a litellm relay with no usable endpoint configuration still names
+// why nothing was tried, instead of looking like a relay that never tried.
+for (const scenario of [
+  { name: 'no endpoint', env: {}, want: 'no_endpoint' },
+  { name: 'bad endpoint', env: { HIVE_LITELLM_ENDPOINT: 'ftp://proxy.example.test/v1' }, want: 'bad_endpoint' },
+]) {
+  test(`#25034 LiteLLM lookup status without a usable endpoint: ${scenario.name}`, () => {
+    const fx = makeClaudeFixture([assistantTurn('team/glm')]);
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(fx.file, later, later);
+    const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
+      ...scenario.env,
+      HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir,
+    } });
+    try {
+      assert.strictEqual(relay.modelSourceFields().resolved_model_status, scenario.want);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+    }
+  });
+}
+
+// #25034: a router alias on a backend that is not litellm says so, since the
+// proxy-config lookup only exists for the litellm route.
+test('#25034 a non-litellm router alias reports not_litellm', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const agentDir = fs.mkdtempSync(path.join(scratchRoot, 'pi-notlitellm-'));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({
+    providers: { '9router': { baseUrl: 'http://router.example.test/v1', api: 'openai-completions', models: [{ id: 'hive-free' }] } },
+  }));
+  const relay = loadRelay({ backend: 'pi', model: '9router/hive-free', env: { PI_CODING_AGENT_DIR: agentDir } });
+  try {
+    assert.strictEqual(relay.reportedModelSource(), 'router_alias');
+    assert.strictEqual(relay.modelSourceFields().resolved_model_status, 'not_litellm');
+  } finally {
+    teardown(relay);
+    fs.rmSync(agentDir, { recursive: true, force: true });
+  }
+});
 
 test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
@@ -25932,7 +26467,7 @@ test('#23795 disabled, the router log is never read and nothing changes', async 
     await relay.refreshRouterServedModel('9router/hive-free');
     relay.progressModelFields();
     assert.strictEqual(log.seen.length, 0, 'no request without AGENT_ROUTER_USAGE_URL');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -25948,7 +26483,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
   try {
     down.relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await down.relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(down.relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(down.relay);
     fs.rmSync(down.agentDir, { recursive: true, force: true });
@@ -25959,7 +26494,7 @@ test('#23795 an unreachable router reports nothing, and another router\'s alias 
     assert.strictEqual(other.relay.reportedModelSource(), 'router_alias');
     await other.relay.refreshRouterServedModel('other/hive-free');
     assert.strictEqual(log.seen.length, 0, 'an alias of another provider is not this router\'s');
-    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(other.relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(other.relay);
     await log.close();
@@ -26002,7 +26537,7 @@ test('#23795 without exclusive-router or caller ownership the log is never read'
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
     assert.strictEqual(log.seen.length, 0, 'a shared router log must not be read without ownership');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -26039,7 +26574,7 @@ test('#23795 a configured caller the log cannot name reports nothing', async () 
   try {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' },
       'ownership unknown is never guessed from a shared log');
   } finally {
     teardown(relay);
@@ -26057,7 +26592,7 @@ test('#23795 a log page that fails after the first discards the whole reading', 
   try {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' });
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' });
   } finally {
     teardown(relay);
     await log.close();
@@ -26082,7 +26617,7 @@ test('#23795 a log longer than the bounded read reports nothing', async () => {
     relay.setCurrentTaskStartedAt(ROUTER_TASK_START);
     await relay.refreshRouterServedModel('9router/hive-free');
     assert.strictEqual(log.seen.length > 5, false, 'the read is bounded');
-    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias' },
+    assert.deepStrictEqual(relay.modelSourceFields(), { model_source: 'router_alias', resolved_model_status: 'not_litellm' },
       'a window the bounded read cannot cover is never ranked');
   } finally {
     teardown(relay);
@@ -26749,9 +27284,9 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
-// #25126: copilot has no built-in quota reader, so the unprovisioned warning
-// must say so and name the three ways out instead of the generic message.
-test('#25126 copilot unprovisioned warning names the missing reader and the three options', () => {
+// #25126/#25129: an unprovisioned Copilot relay names the built-in
+// allowance option alongside the existing ways to proceed.
+test('#25126 copilot unprovisioned warning names the missing reading and the four options', () => {
   const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
   const warn = console.warn;
   const log = console.log; console.log = () => {};
@@ -26761,9 +27296,9 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
-    for (const needle of ['--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
+    for (const needle of ['HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE=<n>', '--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
       assert.ok(copilot[0].includes(needle), `warning must mention ${needle}: ${copilot[0]}`);
     }
   } finally { teardown(held); }
@@ -26772,7 +27307,7 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
     assert.ok(copilot[0].includes('may consume paid premium requests'), copilot[0]);
   } finally { console.warn = warn; console.log = log; teardown(admit); }

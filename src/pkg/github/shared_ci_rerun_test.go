@@ -78,6 +78,7 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 	commentsRE := regexp.MustCompile(`^/repos/org/repo/issues/(\d+)/comments$`)
 	rerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun-failed-jobs$`)
 	fullRerunRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/rerun$`)
+	jobsAttemptRE := regexp.MustCompile(`^/repos/org/repo/actions/runs/(\d+)/attempts/(\d+)/jobs$`)
 	updated := "2026-10-15T00:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -175,6 +176,9 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "workflow_runs": runs})
+		case jobsAttemptRE.MatchString(r.URL.Path) && r.Method == http.MethodGet:
+			// No job logs to read: runRedOnGitTransport answers false.
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "jobs": []any{}})
 		case rerunRE.MatchString(r.URL.Path) && r.Method == http.MethodPost:
 			id, _ := strconv.ParseInt(rerunRE.FindStringSubmatch(r.URL.Path)[1], 10, 64)
 			f.reruns = append(f.reruns, id)

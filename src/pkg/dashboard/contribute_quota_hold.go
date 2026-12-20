@@ -135,12 +135,14 @@ var (
 	// limit", the same with one or two names from its own set ("weekly",
 	// "5-hour", "Opus weekly", "monthly spend", "usage credit"), "You've hit
 	// your org's monthly spend limit"
-	// (or channel's, or usage), "You're out of usage credits", and Codex's
+	// (or channel's, or usage), "You're out of usage credits", Codex's "Your API project has reached its
+	// spend limit", and Codex's
 	// "You've hit your usage limit.". Any other limit (rate, context window,
 	// max-turns) is not a quota.
 	providerQuotaHitLimitRE = regexp.MustCompile(`(?i)^(?:ERROR:\s+|[■●⚠]\s*)?(?:` +
 		`You[’']ve hit your (?:(?:org|channel)[’']s monthly (?:spend|usage) |(?:(?:5-hour|weekly|session|daily|monthly|usage|spend|credits?|opus|sonnet|haiku|fable) ){0,2})limit\b|` +
-		`You[’']re out of usage credits\b)`)
+		`You[’']re out of usage credits\b|` +
+		`Your API project has reached its spend limit\b)`)
 	// providerQuotaRelayHoldRE is the reason a relay that parked itself on a
 	// quota banner reports.
 	providerQuotaRelayHoldRE = regexp.MustCompile(`(?i)^provider quota exhausted for \S`)

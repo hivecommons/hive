@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/crux/effects"
@@ -54,6 +55,14 @@ const (
 // merged pull request only proves its author could open one, which takes no
 // write, so closing someone's issue needs a permission the API vouches for.
 // trustedAuthor warns once per author when it refuses that answer.
+// selfWriteWarned remembers the repo/login/permission states whose "lacks
+// write" warning was already logged. A Sweeper is rebuilt for every pass, so
+// the memory lives at package level: the warning fires once per state per
+// process instead of on every sweep (#25478). The check itself still runs
+// each sweep, so a fixed permission is noticed, and a changed login or
+// permission warns again.
+var selfWriteWarned sync.Map
+
 var writeAccess = map[string]bool{"write": true, "admin": true, "owner": true}
 
 // releaseAccess are the levels that may release a merge with the automerge
@@ -95,8 +104,21 @@ type Sweeper struct {
 	ContributorLogins []string
 	MergeMethod       string
 	MaxMerges         int
+	// Org is the forge organization the swept repos live under
+	// (project.org). The repos are named by their short form
+	// (config.ForgejoSweepRepos), while a mutation claim must carry
+	// owner/name (crux/effects Claim.Validate), so the sweep combines the
+	// two for its claims. Empty leaves a repo name untouched.
+	Org string
 	// Mutation is the boundary merges and comments go through.
 	Mutation effects.Boundary
+	// OnMerged, when set, is called with the claim-form repo (owner/name),
+	// number, merge method and head sha once the boundary has merged a pull
+	// request, so the process records the same pr_merged audit event the
+	// GitHub merge paths write (client.RecordPRMergedAudit). Without it a
+	// forge-sweep merge reaches the forge but never the merged ledger, so
+	// the dashboard's merge feed and the PR-throughput counters miss it.
+	OnMerged func(repo string, number int, method, sha string)
 	// Gate is the unsolicited write-back gate the close-on-merge sweep asks
 	// before it comments on and closes an issue (writeback.KindIssueClose).
 	// Nil allows, as a nil *writeback.Gate does; cmd/hive always sets it.
@@ -106,6 +128,19 @@ type Sweeper struct {
 	ForgeName string
 	Logger    *slog.Logger
 	Now       func() time.Time
+}
+
+// claimRepo returns the repo as a mutation claim names it: owner/name. The
+// sweep walks repos by their short name (config.ForgejoSweepRepos), while the
+// effects boundary rejects a claim whose Repo carries no "/" (Claim.Validate
+// in crux/effects), so before this every forge-sweep merge and close-comment
+// was denied as "mutation-denied" without ever reaching the forge. A repo
+// that already carries an owner, or an empty Org, passes through unchanged.
+func (s *Sweeper) claimRepo(repo string) string {
+	if strings.Contains(repo, "/") || strings.TrimSpace(s.Org) == "" {
+		return repo
+	}
+	return strings.TrimSpace(s.Org) + "/" + repo
 }
 
 // MergeOutcome is one pull request's automerge verdict.
@@ -281,7 +316,7 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 		method = DefaultMergeMethod
 	}
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
-		Repo:   repo,
+		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindPullRequestMerge,
 		Target: strconv.Itoa(number),
 		Inputs: map[string]string{"method": method, "expect_sha": pr.HeadSHA},
@@ -299,6 +334,9 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 	switch {
 	case err == nil:
 		o.Merged = true
+		if s.OnMerged != nil {
+			s.OnMerged(s.claimRepo(repo), number, method, pr.HeadSHA)
+		}
 		return o
 	case errors.Is(err, forge.ErrConflict):
 		return skip("head-moved-or-conflict")
@@ -404,7 +442,10 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 				selfChecked = true
 				perm, err := api.Permission(ctx, repo, self)
 				selfTrusted = err == nil && writeAccess[perm]
-				if !selfTrusted {
+				warnKey := repo + "\x00" + self + "\x00" + perm + "\x00" + fmt.Sprint(err)
+				if selfTrusted {
+					selfWriteWarned.Delete(repo + "\x00" + self)
+				} else if prev, _ := selfWriteWarned.Swap(repo+"\x00"+self, warnKey); prev != warnKey {
 					s.log().Warn("forgejo close-on-merge: the hive's own user lacks write on the repo; check forgejo.login", "repo", repo, "login", self, "permission", perm, "error", err)
 				}
 			}
@@ -518,7 +559,7 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 	}
 	body := fmt.Sprintf("%s\nClosing: #%d merged and names this issue with a closing keyword, but %s left it open (it closes issues only for merges into the default branch).", marker, pr, nonEmpty(s.ForgeName, "Forgejo"))
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
-		Repo:   repo,
+		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindIssueComment,
 		Target: strconv.Itoa(issue),
 		Inputs: map[string]string{"body": effects.StableDigest(body)},

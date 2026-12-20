@@ -32,6 +32,7 @@ Most production scripts are installed under `/usr/local/bin` by `bin/hive-deploy
 | `kick-agents.sh` | Kick sender | Sends work orders directly to named tmux sessions (`scanner`, `ci-maintainer`, `architect`, `outreach`, or `all`), handles backend rate-limit switching, and calls `run-pipeline.sh`. |
 | `kick-governor.sh` | Scheduler | Legacy adaptive governor that measures issue/PR backlog, chooses surge/busy/quiet/idle cadences, records kick audit entries, and calls `kick-agents.sh`. |
 | `reviewer-farm.sh` | Local farm | Starts N background reviewer workers in detached tmux sessions on an operator machine. Every cycle re-checks `GET /api/contribute/role-trust` and refuses to start or continue unless the hive explicitly grants the caller the reviewer role in its contributor settings. Workers pull the gated review queue, claim a PR atomically, and run one reviewer turn. |
+| `clanker-run.sh` | Local launcher | Starts, reports (`--status`) or stops (`--stop`, `--stop --all`) several local Clanker role groups in one command (`--role reviewer --count 4 --role scanner --count 2`). Wraps the existing entry points (the reviewer farm's worker loop and `just contribute-hive <backend> local`), gives each runner its own `HIVE_CONTRIBUTOR_INSTANCE` of `<role>-<n>`, and refuses to double-start an instance whose own pid record is live. Tests: `clanker-run.test.sh`. |
 | `reviewer-claim.sh` | Local farm | Atomic `mkdir`-based claim ledger shared by the workers so two local Clankers never review the same PR. Claims expire after a configurable TTL and are listed and pruned from the same tool. |
 | `agent-healthcheck.sh` | Health | Watches an agent log's mtime, kills stalled tmux sessions for supervisor respawn, and escalates after repeated failed respawns. |
 | `kick-outcome-tracker.sh` | Metrics | Correlates governor kicks with queue, MTTR, and token outcomes after a cooldown period. |
@@ -119,6 +120,7 @@ Most production scripts are installed under `/usr/local/bin` by `bin/hive-deploy
 
 | Script | Covers |
 |---|---|
+| `clanker-run.test.sh` | `clanker-run.sh`: multi-role start at per-group quantities, distinct instance records, refusal to double-start a live instance, `--status`, `--stop` and `--stop --all`, and rejection of invalid roles, counts and backends. Runs with `HIVE_CLANKER_NO_TMUX=1` against stub entry points. |
 | `contributor-agent.test.sh` | Contributor-agent regression for knowledge export handling. |
 | `contributor-relay.test.js` | Contributor relay task/restart/headless behavior; loads `contributor-relay.js` with stubs, plus direct-require coverage of `lib/pane-classifier.js`. |
 | `vibe-kanban-mirror.test.js` | `vibe-kanban-mirror.js` against a fake MCP stdio server (`testdata/vibe-kanban-mcp/`): status mapping, default-off, `--dry-run`, idempotent `--once` reruns, and shadow pick-up observation. |

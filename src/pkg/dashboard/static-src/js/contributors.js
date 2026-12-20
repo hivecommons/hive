@@ -142,6 +142,9 @@
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -149,6 +152,11 @@
     // however many grants the hive has.
     let _clankerAgent = null;
     let _clankerGrantsByLogin = new Map();
+    // Per (login, role) runner cap from the server's grant_limits, and the
+    // live runner count from its runners block. Both are nested Maps so a card
+    // reads its own numbers without scanning the hive's whole grant list.
+    let _clankerGrantLimits = new Map();
+    let _clankerRunners = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -221,14 +229,19 @@
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
         _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
         _clankerGrantsByLogin = new Map();
+        _clankerGrantLimits = new Map();
+        _clankerRunners = new Map();
         if (_clankerAgent) {
           const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
           Object.keys(grants).forEach(login => {
             const roles = Array.isArray(grants[login]) ? grants[login] : [];
             _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
           });
+          _clankerGrantLimits = contributorClankerNumberMap(_clankerAgent.grant_limits, true);
+          _clankerRunners = contributorClankerNumberMap(_clankerAgent.runners, false);
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);
@@ -464,6 +477,37 @@
       return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
     }
 
+    // contributorClankerNumberMap flattens the server's login -> role -> number
+    // blocks (grant_limits, runners) into nested Maps. positiveOnly drops the
+    // zero entries grant_limits omits anyway, so "no entry" reads as the
+    // documented default: no cap.
+    function contributorClankerNumberMap(block, positiveOnly) {
+      const out = new Map();
+      if (!block || typeof block !== 'object') return out;
+      Object.keys(block).forEach(login => {
+        const perRole = block[login];
+        if (!perRole || typeof perRole !== 'object') return;
+        const roles = new Map();
+        Object.keys(perRole).forEach(role => {
+          const n = Math.max(0, Math.floor(Number(perRole[role]) || 0));
+          if (positiveOnly && n === 0) return;
+          roles.set(String(role).toLowerCase(), n);
+        });
+        if (roles.size) out.set(String(login).toLowerCase(), roles);
+      });
+      return out;
+    }
+
+    function contributorClankerLimit(login, role) {
+      const roles = _clankerGrantLimits.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
+    function contributorClankerRunning(login, role) {
+      const roles = _clankerRunners.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
     function contributorClankerSection(c, login) {
       if (!login || !contributorCanGrantClankerRole()) return '';
       const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
@@ -495,6 +539,18 @@
           note = 'may run this role in a ClankeR';
         }
         const inputId = esc(contributorClankerInputID(login, role));
+        const limit = contributorClankerLimit(login, role);
+        const running = contributorClankerRunning(login, role);
+        // The cap control exists only for a granted role: a cap on an
+        // ungranted role would be inert, and the server drops such a grant
+        // anyway. Blank means no cap, the default.
+        const capControl = isGranted
+          ? '<span class="clanker-runner-cap">max ' +
+            '<input type="number" min="0" step="1" data-ux-tier="advanced" value="' + (limit > 0 ? limit : '') + '"' +
+            ' placeholder="no cap" aria-label="Maximum runners of ' + roleEsc + ' for ' + esc(login) + '"' +
+            ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
+            ' runners, running ' + running + '</span>'
+          : '';
         return '<div class="clanker-role-option contrib-clanker-row">' +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
@@ -503,6 +559,7 @@
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          capControl +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()
@@ -543,18 +600,24 @@
     // contributorClankerWrite PUTs the whole grant list through the settings
     // endpoint (there is no third endpoint). The list is rebuilt from the
     // server's flattened map, so a save never drops another identity's grant.
-    async function contributorClankerWrite(login, role, granted) {
+    async function contributorClankerWrite(login, role, granted, maxRunners) {
       login = String(login || '').trim().toLowerCase();
       role = String(role || '').trim().toLowerCase();
       if (!login || !role || !_clankerAgent) return;
+      // A cap edit keeps the grant; a toggle keeps whatever cap it had. An
+      // undefined maxRunners means "unchanged", so 0 is a real value here.
+      const nextLimit = maxRunners === undefined ? contributorClankerLimit(login, role) : Math.max(0, Math.floor(Number(maxRunners) || 0));
       const grants = [];
       _clankerGrantsByLogin.forEach((roles, otherLogin) => {
         roles.forEach(r => {
           if (otherLogin === login && r === role) return;
-          grants.push({ login: otherLogin, role: r });
+          const limit = contributorClankerLimit(otherLogin, r);
+          grants.push(limit > 0 ? { login: otherLogin, role: r, max_runners: limit } : { login: otherLogin, role: r });
         });
       });
-      if (granted) grants.push({ login: login, role: role });
+      if (granted) {
+        grants.push(nextLimit > 0 ? { login: login, role: role, max_runners: nextLimit } : { login: login, role: role });
+      }
       grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
       try {
         const res = await fetch('/api/config/governor/hub', {
@@ -570,6 +633,9 @@
         const roles = _clankerGrantsByLogin.get(login) || new Set();
         if (granted) roles.add(role); else roles.delete(role);
         if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        const limits = _clankerGrantLimits.get(login) || new Map();
+        if (granted && nextLimit > 0) limits.set(role, nextLimit); else limits.delete(role);
+        if (limits.size) _clankerGrantLimits.set(login, limits); else _clankerGrantLimits.delete(login);
         renderContributors(_cachedContributors);
         restoreContributorClankerFocus(login, role);
       } catch (e) {
@@ -579,6 +645,12 @@
 
     function setContributorClankerGrant(login, role, granted) {
       contributorClankerWrite(login, role, granted === true);
+    }
+
+    // setContributorClankerMaxRunners saves the cap for one granted role. 0 or
+    // an empty input clears it back to "no cap".
+    function setContributorClankerMaxRunners(login, role, raw) {
+      contributorClankerWrite(login, role, true, Math.max(0, Math.floor(Number(raw) || 0)));
     }
 
     function removeContributorClankerGrant(login, role) {
@@ -920,10 +992,12 @@
         logins.map(row).join('') + '</ul>';
     }
 
-    // One online contributor in the left menu's hover: face, login, relay id,
-    // then the two numbers the operator asked for - what they are working on
-    // right now and how much they have completed. The counts come from the
-    // pool status map (api_contribute.go), so no extra request is made.
+    // One online contributor in the left menu's hover: face, login, then the
+    // two numbers the operator asked for - what they are working on right now
+    // and how much they have completed. The relay id is a debugging key, not
+    // something to read in the row, so it stays in the actor-card title only.
+    // The counts come from the pool status map (api_contribute.go), so no
+    // extra request is made.
     //
     // A count the server does not report is omitted rather than rendered as
     // 0: "unknown" and "none" are different answers, and a contributor who
@@ -949,9 +1023,17 @@
       const facts = [];
       if (Number.isFinite(work)) facts.push(work + ' working');
       if (Number.isFinite(done)) facts.push(done + ' completed');
-      return '<li>' + face +
+      // The shared actor card (actor-card.js) rides the row as its hover:
+      // id, tier and the person counts from the tracker's People block.
+      const actor = typeof actorCardForLogin === 'function'
+        ? actorCardForLogin(login, Object.assign({},
+          id ? { id } : {},
+          Number.isFinite(work) ? { working: work } : {},
+          Number.isFinite(done) ? { completed: done } : {}))
+        : null;
+      const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
+      return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
-        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
         '</li>';
     }

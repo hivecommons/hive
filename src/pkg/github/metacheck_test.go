@@ -46,13 +46,17 @@ func TestIsIgnorableCICheck(t *testing.T) {
 		"Test (chromium, shard 2/4)",
 		"coverage-report",
 		"mutation",
+		"mobile-shots",
+		"render-evidence",
+		"dupl (report only)",
+		"Some Check (Report Only)",
 	}
 	for _, name := range ignorable {
 		if !isIgnorableCICheck(name) {
 			t.Errorf("isIgnorableCICheck(%q) = false, want true (non-required check)", name)
 		}
 	}
-	required := []string{"build-gate", "build", "test", "docker", "unit-test", "TypeScript & ESLint", "mutation-report"}
+	required := []string{"build-gate", "build", "test", "docker", "unit-test", "TypeScript & ESLint", "mutation-report", "report only", "dupl", "mobile-shots-gate", "render-evidence-gate"}
 	for _, name := range required {
 		if isIgnorableCICheck(name) {
 			t.Errorf("isIgnorableCICheck(%q) = true, want false (required check must still gate)", name)

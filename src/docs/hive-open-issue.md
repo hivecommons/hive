@@ -227,7 +227,9 @@ needs no human and no separate claim call. Only a real conflict is refused: a
 parent another principal already holds (`reason=parent_claimed`) is not broken
 down by this agent, the holder's own children are allowed, and a breakdown
 already in progress continues without a fresh claim check. A concurrent
-decomposition that loses the claim race is refused the same way. Without this,
+decomposition that loses the claim race is refused the same way. If the claim
+gate refuses to admit the parent (for example, because of a hold or never-claim
+label), the breakdown is refused with `reason=parent_claim_refused`. Without this,
 a spec can be split while nobody holds it and two agents build the same
 feature ([#23961](https://github.com/hivecommons/hive/issues/23961)).
 
@@ -673,6 +675,12 @@ never as individual work. Kicks apply the same rule: such children are
 withheld from every other lane's list (named in its in-flight note) and from
 the contributor relay's offers, and a work package is listed ahead of single
 issues — only a human-filed, priority-labelled issue precedes it.
+
+An agent gives its own claim back with a `comment` request that has `/unclaim`
+on its own line or at the end of a line. The hive posts the comment, releases
+the claim at once and makes the issue available again. It releases only the
+claim held by the agent that asked, never one held by a person, a contributor
+or another agent.
 
 ### Filing your own next step
 

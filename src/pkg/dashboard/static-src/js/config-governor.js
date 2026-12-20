@@ -1517,14 +1517,14 @@
             </div>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
+            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-close-preview" class="fs-xs"></pre>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
+            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>
@@ -2589,6 +2589,19 @@
         <div class="config-field">
           <label>Critical Percent ${settingHelpMark('settings', 'budget', 'Critical Percent', `When token usage exceeds this percentage of the total budget, the governor enters budget-critical mode: downgrading models to cheaper alternatives and potentially skipping non-essential kicks. Default is 90%.`)}</label>
           <input type="number" value="${b.criticalPct || 90}" data-change-action="gh45">
+        </div>
+        <div class="config-field">
+          <label>Budget pace advice ${yamlHint('governor.budget.pace_offload')}</label>
+          <select data-ux-tier="intermediate" data-change-action="budgetPaceMode"><option value="recommend" ${b.paceOffload === 'off' ? '' : 'selected'}>Show</option><option value="off" ${b.paceOffload === 'off' ? 'selected' : ''}>Off</option></select>
+          <div class="config-help">Suggests a role a contributor could take when the budget will run out early. The hive never moves a role by itself.</div>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Suggest above pace ${yamlHint('governor.budget.pace_offload_policy.upper_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceUpperRatio || 1.2}" data-ux-tier="advanced" data-change-action="budgetPaceUpper"></div>
+          <div class="config-field"><label>Back on pace below ${yamlHint('governor.budget.pace_offload_policy.lower_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceLowerRatio || 1}" data-ux-tier="advanced" data-change-action="budgetPaceLower"></div>
+        </div>
+        <div class="config-field">
+          <label>Never suggest these roles ${yamlHint('governor.budget.pace_offload_policy.never_offload[]')}</label>
+          <input type="text" value="${esc((b.paceNeverOffload || []).join(', '))}" data-ux-tier="advanced" data-change-action="budgetPaceNever">
         </div>
         <div class="config-field" style="margin-top:14px">
           <label>Per-Agent Exemptions ${settingHelpMark('settings', 'budget', 'Per-Agent Exemptions', `Exempt agents keep getting kicked even while an exhausted budget suppresses everyone else. Toggles apply immediately (no Save needed). The governor panel's global "ignore budget" checkbox bypasses enforcement for ALL agents; these exemptions are per-agent.`)}</label>

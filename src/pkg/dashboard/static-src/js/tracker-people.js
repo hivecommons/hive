@@ -37,8 +37,16 @@
     // An icon's own <title> wins over its link's title= on hover, so the card
     // shows over the icon and the link keeps its reason tooltip.
     function stageTrackerWithPersonCard(svgHtml, login, data) {
+      if (!svgHtml) return '';
+      // ONE card for every face (actor-card.js): identity, stable id, kind
+      // facts and stats. The #22383 per-person counts remain only as the
+      // fallback when the card has nothing to say.
+      if (typeof actorCardAttach === 'function' && typeof actorCardForLogin === 'function') {
+        const actor = actorCardForLogin(login);
+        if (typeof actorCardText === 'function' && actorCardText(actor)) return actorCardAttach(svgHtml, actor);
+      }
       const card = stageTrackerPersonCardText(login, stageTrackerPerson(login, data));
-      if (!card || !svgHtml) return svgHtml || '';
+      if (!card) return svgHtml;
       const html = String(svgHtml);
       // A clanker face (clankerFace) is an <img>, which cannot hold an SVG
       // <title>: the card replaces the face's own title attribute instead.

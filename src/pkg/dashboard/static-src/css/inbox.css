@@ -161,6 +161,14 @@
          squeezed grid column beside the hidden list. The id qualifier wins
          over the two-row mail grid declared below. */
       #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
+      /* The empty reading pane has no slot on a phone. The shell renders the
+         pane (has-reading-pane) before anything is opened; the desktop rules
+         below reserve a column for it, which would halve the list here. The
+         id qualifier outranks them, so the list keeps the single pane until an
+         item opens and has-reading takes it over above. */
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }
+      #inbox-section .inbox-mail.no-rail.has-reading-pane:not(.has-reading) { grid-template-columns: minmax(0, 1fr); }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }
@@ -182,11 +190,17 @@
        carries those two rows through subgrid, so no offset constant is
        involved and an absent date heading simply shrinks the header. */
     .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
-    /* Three panes: rail, message list, reading pane (rail drops without a
-       folder payload; the reading pane appears for the opened item). */
+    /* Three panes: rail, message list, reading pane. The reading pane's
+       column is reserved whenever the pane is rendered, empty state included
+       (has-reading-pane), so its empty state occupies the slot the item
+       content will and nothing moves on the first selection. The rail drops
+       without a folder payload; has-reading marks the opened item and drives
+       the phone layout. The shell sets has-reading-pane whenever it sets
+       has-reading, so the selector lists below name both only so the
+       pane's slot never depends on which marker the shell emitted. */
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
-    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
-    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
     .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
     .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
     .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
@@ -196,14 +210,19 @@
     .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
     .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
     /* The reading pane starts where the first item does: the list column's
-       second row, not the controls row. */
-    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
-    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
+       second row, not the controls row. This holds for the empty state too,
+       so an unopened item never drops the pane into the rail's column under
+       the list. */
+    .inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-    .inbox-reading-empty { align-self: center; margin: var(--sp-8) var(--sp-0); }
+    /* The empty state starts at the top of the pane's content area, the same
+       place the opened item's title does; no extra top margin, so selecting
+       the first item does not shift the pane's content. */
+    .inbox-reading-empty { align-self: center; margin: var(--sp-0); }
     .inbox-reading-section { margin-top: var(--sp-2); }
     .inbox-reading-text { white-space: pre-wrap; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .inbox-reading-pre { font-family: inherit; font-size: var(--fs-sm); max-height: 40em; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }

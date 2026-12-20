@@ -301,10 +301,10 @@ func (s labelPlanSink) KickedPlan(epic *beads.Bead) {
 
 func (s labelPlanSink) FailedPlan(epic *beads.Bead) {
 	if s.dashSrv != nil {
-		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts), planning.ArchitectAgentName)
+		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts)+" reason="+strconv.Quote(planning.DecomposeFailedReason(epic)), planning.ArchitectAgentName)
 	}
 	s.logger.Warn("plan-from-label: architect produced no plan after max attempts — epic marked stuck; re-request it from the dashboard",
-		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts)
+		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts, "reason", planning.DecomposeFailedReason(epic))
 }
 
 func (s labelPlanSink) QueuedPlan(epic *beads.Bead, paused bool) {
@@ -587,14 +587,21 @@ func runEvalCycle(
 	// that walk every item — those belong to the reconcile pass. The first
 	// cycle has no snapshot yet and enumerates regardless of source.
 	cachedSnapshot := cachedSnapshotFor(source, lastActionable)
-	if cachedSnapshot != nil {
+	if cachedSnapshot != nil || source == evalSourceCached {
 		budgetDecision.SkipOptional = true
 		budgetDecision.SkipUnstick = true
-		budgetDecision.SkippedSteps = append(budgetDecision.SkippedSteps, cachedSnapshotSkippedStep)
-	} else if source == evalSourceCached {
-		logger.Info("eval cycle: no cached snapshot yet; enumerating")
 	}
-	ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
+	if cachedSnapshot == nil && source == evalSourceCached {
+		logger.Info("eval cycle: cached snapshot absent or stale; enumerating")
+	}
+	// Deferred because the enumeration-failure fallback below also assigns
+	// cachedSnapshot; the step name must be recorded for that path too.
+	defer func() {
+		if cachedSnapshot != nil {
+			budgetDecision.SkippedSteps = append(budgetDecision.SkippedSteps, cachedSnapshotSkippedStep)
+		}
+		ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
+	}()
 
 	// CI pressure signal (#22649), observe only: probed with the optional
 	// steps so a conserving budget sheds its 2 list calls per repo.
@@ -644,6 +651,13 @@ func runEvalCycle(
 	}
 
 	var actionable *github.ActionableResult
+	// enumFallback marks a cycle planning from the last-good snapshot after a
+	// failed enumeration. The snapshot is normally wholly stale (unless a
+	// concurrent pass just published a fresh one, which is only extra
+	// conservatism here), so the per-item
+	// freshness guard cannot confirm anything; the claim ledger is then the
+	// only protection against re-offering an already-claimed issue.
+	enumFallback := false
 	if cachedSnapshot != nil {
 		actionable = cachedSnapshot
 		logger.Info("eval cycle planning from cached snapshot",
@@ -651,6 +665,7 @@ func runEvalCycle(
 			"issues", actionable.Issues.Count, "prs", actionable.PRs.Count, "hold", actionable.Hold.Total,
 			"stale", actionable.Stale())
 	} else {
+		enumStarted := time.Now()
 		enumCtx, enumSpan := tracing.StartSpan(ctx, "governor.enumerate_actionable")
 		fresh, err := enumerateActionableForCycle(github.WithRESTCaller(enumCtx, "hive:enumerate_actionable"), cfg, ghClient, logger)
 		enumSpan.End()
@@ -660,16 +675,28 @@ func runEvalCycle(
 		var ok bool
 		actionable, ok = actionableAfterGitHubEnumerate(cfg, fresh, err, logger)
 		if !ok {
-			if kept := keepLastGoodAfterFailedEnumerate(lastActionable, logger); kept != nil && dashSrv != nil {
+			kept := keepLastGoodAfterFailedEnumerate(lastActionable, logger, enumStarted)
+			if kept == nil {
+				observeKickFreshnessBlackout(dashSrv, nil, true)
+				return
+			}
+			if dashSrv != nil && kept.Stale() {
 				dashSrv.MarkStatusStale(kept.StaleSince)
 			}
-			return
+			// The fresh attempt failed. Fall back to the same lean planning
+			// path as a cached wake; never publish this copy as a new listing.
+			cachedSnapshot = kept.Clone()
+			actionable = cachedSnapshot
+			budgetDecision.SkipOptional = true
+			budgetDecision.SkipUnstick = true
+			enumFallback = true
+			ctx = github.WithIrreversibleGuard(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now))
 		}
 
 		// If a non-default or additive work source is configured, overlay its
 		// issues onto the actionable result. PRs always come from GitHub. A
 		// cached cycle keeps the overlay the reconcile pass already applied.
-		if workSourceOverlayEnabled(cfg.Governor.WorkSource) {
+		if cachedSnapshot == nil && workSourceOverlayEnabled(cfg.Governor.WorkSource) {
 			var ws worksource.WorkSource
 			actionable.Issues, ws = workSourceIssuesForConfiguredCycle(ctx, cfg, ghClient, actionable.Issues, logger)
 			reportWorkSourceDisplayStats(dashSrv, ws)
@@ -765,6 +792,16 @@ func runEvalCycle(
 	if !budgetDecision.SkipOptional {
 		applyDuplicatePRGuard(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
+	}
+	if enumFallback || (source == evalSourceCached && cachedSnapshot == nil) {
+		// A cached wake whose snapshot was wholly stale enumerated fresh
+		// (SkipOptional was forced by the cached source), so the full guard
+		// above was skipped; the read-only claim filters still must run.
+		// Read-only claim filters only (no GitHub or ledger writes): the
+		// fallback snapshot is wholly stale and the per-item freshness guard
+		// cannot confirm it, so the recorded claims are what stop an
+		// already-claimed issue being re-offered.
+		applyReadOnlyClaimGuards(cfg, actionable, logger)
 	}
 	// Every cycle, cached ones included: heal issue stage records the
 	// claim ledger says an open PR covers but the store still holds below
@@ -1057,7 +1094,7 @@ func runEvalCycle(
 	gov.SetContributorCoverage(contributorRoleCoverage(dashSrv, time.Now()))
 
 	// Budget pace offload (#24945): report who could take a hive agent role
-	// and log the pace recommendation when it changes. Show-only for now.
+	// and log the pace recommendation when it changes. Advice only: nothing acts on it.
 	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
 	gov.ObservePaceOffload()
 
@@ -1359,16 +1396,24 @@ func runEvalCycle(
 	// the governor kick owns the agent and the fix kick times out every
 	// cycle (hivecommons/hive#13100).
 	for _, agent := range pendingKickAgentsFromMessages(messages) {
-		if governorKickFairness.GovernorFirst(agent) {
-			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle",
-				"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit)
+		if !governorKickFairness.GovernorFirst(agent) {
+			continue
+		}
+		attrs := []any{"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit}
+		if governorKickFairness.WarnOnce(agent) {
+			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle", attrs...)
+		} else {
+			logger.Debug("governor kick still goes first: waiting for the agent's lane", attrs...)
 		}
 	}
-	messages = orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst)
+	messages = orderStarvedReviewKicksFirst(orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst), reviewKickByMessage, reviewLaneFairness.ReviewFirst)
 	// Freshness bound before a kick (#13375): a ref older than
 	// github.DecisionFreshnessBound in a cache-served or last-good snapshot
-	// is confirmed with one targeted GET; a stale repo's refs are withheld.
+	// is confirmed with one targeted GET; during a hive-wide stale snapshot
+	// last-good refs can still be dispatched for agent-side verification.
+	plannedKicks := len(messages)
 	messages = freshenKickMessages(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now), actionable, messages, logger)
+	observeKickFreshnessBlackout(dashSrv, actionable, plannedKicks > 0 && len(messages) == 0)
 	// #4294: drop EVERY assembled kick while the provider is refusing on a
 	// spending limit. Placed after all three sources have contributed —
 	// governor-due agents, the CEL union, and the review swarm — because gating
@@ -1558,6 +1603,15 @@ func runEvalCycle(
 	// shows them this cycle.
 	if agentMgr != nil {
 		syncSupervisorFaultBeads(agentMgr.AllStatuses(), beadStores, time.Now(), logger)
+	}
+
+	// Daemon-side plan ingest (hivecommons/hive#25156): turn any architect plan
+	// file for a pending epic into children BEFORE the label trigger decides
+	// whether to re-kick, so a plan written this cycle is never re-requested.
+	// It reads local files and writes beads only, so it is not behind the
+	// plan-from-label config or approval desk: the epic was already requested.
+	if planning.PlanningAllowedAtLevel(inferACMMLevel(cfg)) {
+		ingestArchitectPlans(beadStores, dashSrv, logger)
 	}
 
 	// Phase 4 Part B: `plan`/`epic` label trigger. An actionable issue carrying a
@@ -2033,7 +2087,7 @@ func runEvalCycle(
 	if deferredAdvisoryPost != nil {
 		deferredAdvisoryPost()
 	}
-	governorKickFairness.ObserveCycle(messages, deliveredKicks, reviewKickByMessage)
+	observeKickLanes(messages, deliveredKicks, reviewKickByMessage)
 	persistReviewDispatchState(reviewPlan, deliveredReviewKicks, logger)
 
 	// A review gate holding green heads on a subsystem that cannot clear them

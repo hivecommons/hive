@@ -134,9 +134,13 @@
     // Pure: the gutter controls of a row. Selection state is never written
     // here (the reconcile keys rows on their HTML); stageTrackerApplySelection
     // sets aria-checked / .ham-selected on the live node.
+    // The star state is baked in so the reconcile rebuilds only that row.
     function stageTrackerRowToolsHtml(item) {
       const ref = stageTrackerRefOf(item);
-      return `<span class="ham-row-tools"><button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
+      const starKey = ref.toLowerCase();
+      const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
+      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
     // the anchor over the rows' current order (Cmd/Ctrl+Shift keeps what was
@@ -540,6 +544,16 @@
     // which issue loses its marker, who may then claim it, and that a note
     // naming the operator is posted there.
     function stageTrackerFiledForHelpReleaseConfirm(items, who) {
+      const list = (items || []).filter(Boolean);
+      if (list.length > 1) {
+        // Bulk (hivecommons/hive#25437): one line per issue and its filer;
+        // a PR row names the issue it is held for.
+        const names = list.map(it => {
+          const filer = String(it.filed_for_help || 'its filer');
+          return it.kind === 'pr' ? (it.repo || '') + '#' + (Number(it.filed_for_help_issue) || 0) + ' (' + filer + ', holding ' + stageTrackerRefOf(it) + ')' : stageTrackerRefOf(it) + ' (' + filer + ')';
+        }).join(', ');
+        return { title: 'Let filers work on these (' + list.length + ')', message: 'Remove the filed-for-help marker from ' + names + ' as ' + who + '? Each filer filed its issue without --claim, which kept it off that issue. A note naming you is posted on each issue. Each filer may claim its issue on its next pass, and the merge gate stops holding each listed PR on its next pass.', confirmLabel: 'Let filers work on these' };
+      }
       const it = (items || [])[0] || {};
       const filer = String(it.filed_for_help || 'its filer');
       const pr = it.kind === 'pr';
@@ -1019,6 +1033,13 @@
       // and the menu when the whole selection is triage, as on one row.
       const triage = stageTrackerSelectionTriage(items, per);
       if (triage) { if (triage.lead) out.unshift(triage); else out.push(triage); }
+      // "Let filers work on these (N)" (hivecommons/hive#25437, #24141 P2):
+      // offered only when every selected row offers its own "Let <filer> work
+      // on this"; enabled only when each of those is enabled (the first
+      // reason otherwise). Each row is released by its own request, as on one row.
+      if (items.length && per.every(p => p.flat['decide:release-filed-for-help'])) {
+        out.push(Object.assign({ id: 'decide:release-filed-for-help', label: 'Let filers work on these (' + items.length + ')', hint: 'per issue' }, judge('decide:release-filed-for-help')));
+      }
       for (const id of STAGE_TRACKER_SEL_ACTIONS) out.push(Object.assign({ id, label: STAGE_TRACKER_ACTION_LABELS[id] + (id === 'needs-human' ? '…' : id === 'copy' ? 's' : '') }, judge(id)));
       return out;
     }
@@ -1862,6 +1883,7 @@
       if (id.indexOf('decide:') === 0) {
         const body = { decision: id.slice('decide:'.length), comment: payload.comment || '', type };
         if (payload.supersededBy) body.superseded_by = payload.supersededBy;
+        if (id === 'decide:merge-now' && item.head) body.head = String(item.head);
         if (payload.chosen) body.chosen = payload.chosen;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body };
       }
@@ -1876,7 +1898,7 @@
       let msg = label + ': ' + (id === 'decide:delegate' || id === 'decide:delegate-all' ? stageTrackerDelegateTally(results) : ok + '/' + n + ' done');
       if (id === 'accept-triage' && n > 1) msg = 'Accepted ' + ok + (fails.length ? ' of ' + n : '') + ' issue' + (ok === 1 && !fails.length ? '' : 's');
       const debounced = results.some(r => r.ok && r.data && (r.data.status === 'debounced' || r.data.status === 'in-progress'));
-      if (debounced) msg += ' (a rescan was already running — the next one is queued by the hive)';
+      if (debounced) msg += ' (a rescan is running or recently finished; results appear on refresh)';
       if (fails.length) {
         msg += '. Failed: ' + fails.slice(0, STAGE_TRACKER_MENU_FAIL_LINES).map(r => stageTrackerRefOf(r.item) + ' — ' + r.error).join('; ');
         if (fails.length > STAGE_TRACKER_MENU_FAIL_LINES) msg += '; +' + (fails.length - STAGE_TRACKER_MENU_FAIL_LINES) + ' more';
@@ -2019,6 +2041,9 @@
             data = await r.json().catch(() => ({}));
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
+          // The hive-wide rescan answers 202 and runs in the background: wait
+          // for it to settle so a scan that fails after the 202 is a failure here too.
+          if (id === 'retry' && typeof reposRescanSettle === 'function') data = await reposRescanSettle(data, {});
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
           if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');
@@ -2227,6 +2252,10 @@
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     const STAGE_TRACKER_PLAN_TITLE_MAX = 48;
+    // Rendered size of a Clanker face in the preview, in CSS pixels. Same
+    // visual language as the activity monitor's rows (13px) but a touch larger:
+    // the dialog is a deliberate read, not a dense row.
+    const STAGE_TRACKER_PLAN_ACTOR_PX = 20;
     const STAGE_TRACKER_PLAN_RAILS = 'Rails: never merges, never touches held items, never grants secrets; the sentinel label stays with a person.';
     const STAGE_TRACKER_PLAN_MERGE_WHY = 'Not mergeable as it is';
     // Pure: the decision sentence without a stale "Hive would:" prefix —
@@ -2251,6 +2280,83 @@
     // The finding is the row's sentinel preface, or, when the row predates
     // the alert, the plan's own sentinel_finding: the chip and the danger
     // primary follow the server's sentinel label either way.
+    // Pure: the contributors the server could prove touched this item, in the
+    // order it sent them (newest first). A malformed entry is dropped rather
+    // than drawn as an empty face.
+    function stageTrackerPlanClankers(pl) {
+      const list = pl && Array.isArray(pl.clankers) ? pl.clankers : [];
+      return list.filter(a => a && typeof a === 'object' && (a.login || a.initials)).map(a => ({
+        login: String(a.login || ''),
+        contributorId: String(a.contributorId || ''),
+        initials: String(a.initials || ''),
+        role: String(a.role || ''),
+        action: String(a.action || ''),
+        head: String(a.head || ''),
+        at: String(a.at || ''),
+        count: Number(a.count) || 0,
+      }));
+    }
+    // "security · reviewed · head abc1234 · 3 actions"
+    function stageTrackerPlanActorFacts(a) {
+      const facts = [];
+      if (a.role) facts.push(a.role);
+      if (a.action) facts.push(a.action);
+      if (a.head) facts.push('head ' + a.head);
+      if (a.count > 1) facts.push(a.count + ' actions');
+      return facts;
+    }
+    // The hover: who, their relay identity, then the role and the LAST action
+    // they took, so five perspectives from one person stay one face while still
+    // naming what that face did.
+    function stageTrackerPlanActorTitle(a) {
+      const facts = stageTrackerPlanActorFacts(a);
+      // The shared actor card (actor-card.js) when it is on the page, so these
+      // faces open the same hover as every other avatar. Guarded: this branch
+      // and the card PR land independently, and the sentence below is the
+      // correct fallback until both are in.
+      const cardFn = typeof window !== 'undefined' ? window.actorCardText : null;
+      if (typeof cardFn === 'function') {
+        const card = cardFn({
+          kind: 'clanker',
+          login: a.login,
+          id: a.contributorId,
+          role: a.role,
+          extra: facts.filter(f => f !== a.role).join(' · '),
+        });
+        if (card) return card;
+      }
+      const who = a.login || a.initials;
+      return who + (a.contributorId ? ' (' + a.contributorId + ')' : '') + (facts.length ? ' · ' + facts.join(' · ') : '');
+    }
+    // The accessible name of a face: the image has an empty alt and the
+    // initials are aria-hidden, so the li itself names who and in what role.
+    function stageTrackerPlanActorLabel(a) {
+      const who = a.login || a.initials || '?';
+      return a.role ? who + ', ' + a.role : who;
+    }
+    // A face: the contributor's avatar only when the hive resolved BOTH a login
+    // and that login's contributor id. An unresolved actor has no URL to ask
+    // for, so it gets an initials tile instead - never a broken image.
+    function stageTrackerPlanActorFace(a, esc) {
+      const px = STAGE_TRACKER_PLAN_ACTOR_PX;
+      if (a.login && a.contributorId && typeof ghAvatarURL === 'function' && typeof avatarImg === 'function') {
+        return avatarImg(ghAvatarURL(a.login, px * 2), px, 'flex:0 0 auto');
+      }
+      const initials = a.initials || String(a.login || '').slice(0, 2).toUpperCase() || '?';
+      return '<span class="ham-plan-actor-initials" aria-hidden="true">' + esc(initials) + '</span>';
+    }
+    function stageTrackerPlanClankersHtml(list, esc) {
+      if (!Array.isArray(list) || !list.length) return '';
+      return '<div class="ham-plan-actors-block">'
+        + '<div class="ham-plan-label">Who has been on this' + (list.length > 1 ? ' (' + list.length + ')' : '') + '</div>'
+        + '<ul class="ham-plan-actors" aria-label="Who has been on this item">'
+        + list.map(a => '<li class="ham-plan-actor" title="' + esc(stageTrackerPlanActorTitle(a)) + '" aria-label="' + esc(stageTrackerPlanActorLabel(a)) + '">'
+          + stageTrackerPlanActorFace(a, esc)
+          + (a.role || a.action ? '<span class="ham-plan-actor-role">' + esc(a.role || a.action) + '</span>' : '')
+          + '</li>').join('')
+        + '</ul></div>';
+    }
+
     function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
       copy = copy || {};
@@ -2288,6 +2394,10 @@
         finding,
         decisions,
         ruledOut,
+        // Who the hive can prove touched this item. Only one item's history is
+        // shown: a batch preview would have to name which face belongs to
+        // which item, and the dialog's subject is the batch, not one PR.
+        clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
@@ -2334,7 +2444,7 @@
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + '</div>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
@@ -2779,7 +2889,7 @@
           if (items.some(stageTrackerNeedsRebase)) {
             return (await stageTrackerAsk(id, 'confirm', { title: STAGE_TRACKER_REBASE_MERGE_LABEL, message: preface + refs + ' is behind ' + base + ' (needs a rebase), so GitHub would refuse a plain merge. Record your approval as ' + who + ' and have the hive rebase it onto ' + base + ', wait for CI, then merge it with your approval on record? You get a toast when it lands or if the rebase conflicts.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve & rebase-merge', danger: true })) ? {} : null;
           }
-          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges: if its head changed, or its checks could not be read, never ran, or are still running or failed (the DCO sign-off included), nothing is merged and you are told why.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
         }
         case 'decide:queue-merge':
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
@@ -3371,6 +3481,16 @@
           const here = (Array.isArray(it.linked_prs) ? it.linked_prs : []).filter(lp => lp && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(it.number)) && stageTrackerLinkedPROpen(lp, it));
           return here.length === 1 && carries(here[0]) ? stageTrackerLinkedPRItem(it, here[0]) : it;
         }).filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+      } else if (id === 'decide:release-filed-for-help') {
+        // "Let <filer> work on this" acts on the item whose decision card
+        // offers it, the same item the row's lead button is drawn from
+        // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
+        // 010 with no decision target, so the generic decide:* mapping
+        // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
       } else if (id.indexOf('decide:') === 0) {
         // A row decides its parked PR when it has one (the issue's stage is
         // only mirrored from it); dedupe when the PR row is selected too.

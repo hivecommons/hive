@@ -278,6 +278,16 @@ type contributeEffectiveModelRow struct {
 	// run record: Runs plus environment and unspecified failures) that did
 	// not fail for setup reasons. 0 when nothing was attempted.
 	SetupReliability float64 `json:"setup_reliability"`
+	// Mixed-model evidence (hivecommons/hive#25038). TurnCount is the
+	// assistant turns the row's runs reported in models_used;
+	// OtherModelTurns how many of those ran on a model other than the row's
+	// (subagents, mid-run switches), and OtherModelTurnShare their share.
+	// Omitted when no run reported a breakdown; the score and every rate
+	// keep crediting the row's model alone — these only let a reader see
+	// when a row's runs were not one model all the way through.
+	TurnCount           int     `json:"turn_count,omitempty"`
+	OtherModelTurns     int     `json:"other_model_turns,omitempty"`
+	OtherModelTurnShare float64 `json:"other_model_turn_share,omitempty"`
 	// failureAttribution is the resolved scoring mode (see
 	// normalizeEffectiveModelsFailureAttribution); it picks which failed-run
 	// count and denominator effectiveModelScore reads. Unexported: it is a
@@ -423,9 +433,15 @@ type effectiveRunStats struct {
 	wReworkNoPushRuns      float64
 	// usage aggregates the detailed per-role token usage the row's runs
 	// reported (#22331 family); runs without usage lower its coverage only.
-	usage    runUsageAccum
-	backends map[string]bool
-	sources  map[string]*governorPRModelSource
+	usage runUsageAccum
+	// turnsTotal / turnsOther aggregate the runs' models_used turn counts
+	// (#25038): every reported turn, and the ones that ran on a model other
+	// than the record's own (a subagent's, or a mid-run switch). Both stay 0
+	// when no run reported a breakdown, which reads as unknown.
+	turnsTotal int
+	turnsOther int
+	backends   map[string]bool
+	sources    map[string]*governorPRModelSource
 }
 
 func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.Request) {
@@ -779,6 +795,19 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 		// counts so a usage-known run is exactly a run the row already
 		// counts, and an environment failure never reports model work.
 		st.usage.add(rec)
+		// #25038: the run's model breakdown, for the row's mixed-model
+		// note. A turn on any model other than the record's own canonical
+		// model — the rollup key — counts as other-model evidence; the
+		// score and every rate keep crediting the row's model alone.
+		for _, mu := range rec.ModelsUsed {
+			if mu.Turns <= 0 {
+				continue
+			}
+			st.turnsTotal += mu.Turns
+			if modelfamily.Canonical(mu.Model) != model {
+				st.turnsOther += mu.Turns
+			}
+		}
 		if rec.PRVerified {
 			st.VerifiedPRRuns++
 		}
@@ -948,6 +977,15 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 			row.ModelVersions = append(row.ModelVersions, v)
 		}
 		sort.Strings(row.ModelVersions)
+	}
+	// #25038: mixed-model evidence, kept only when a run reported a
+	// breakdown, so nil still means unknown.
+	if st.turnsTotal > 0 {
+		row.TurnCount = st.turnsTotal
+		row.OtherModelTurns = st.turnsOther
+		if st.turnsOther > 0 {
+			row.OtherModelTurnShare = float64(st.turnsOther) / float64(st.turnsTotal)
+		}
 	}
 	// Half-life weighted counts behind the score (#22346): the raw counts
 	// above are unchanged; the score reads these only when weighting is on.

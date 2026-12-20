@@ -139,3 +139,24 @@ func (c *Engine) carryAdmissionToCopy(obs stageObservation, login string, supers
 	}
 	c.info("stage labels: approval carried to the hive's copy", "repo", obs.Display, "pr", obs.Number, "superseded_by", superseding, "head", copyHead, "by", login)
 }
+
+// carryAdoptionInstructionsToCopy records the operator's Adopt now comment on
+// the hive's copy as a person's change request, the record a dashboard
+// direction writes, so the copy is held and its author agent is given the
+// instructions instead of merging the author's commits as they are.
+func (c *Engine) carryAdoptionInstructionsToCopy(obs stageObservation, login, text string, superseding int, copyHead string, now time.Time) {
+	text = strings.TrimSpace(text)
+	if c == nil || c.humanChangeRequests == nil || login == "" || text == "" || superseding <= 0 || strings.TrimSpace(copyHead) == "" {
+		return
+	}
+	req := review.HumanChangeRequest{
+		Repo: obs.Owner + "/" + obs.Repo, Number: superseding, HeadSHA: strings.TrimSpace(copyHead),
+		Source: review.HumanChangeRequestSourceDecision, SourceID: int64(obs.Number), Actor: login,
+		Body: text, Kind: review.HumanChangeRequestKindChanges, RecordedAt: now,
+	}
+	if err := c.humanChangeRequests.Record(req); err != nil {
+		c.warn("stage labels: carrying the Adopt now instructions to the hive's copy failed", "repo", obs.Display, "pr", obs.Number, "superseded_by", superseding, "by", login, "error", err)
+		return
+	}
+	c.info("stage labels: Adopt now instructions carried to the hive's copy", "repo", obs.Display, "pr", obs.Number, "superseded_by", superseding, "head", copyHead, "by", login)
+}

@@ -1,7 +1,7 @@
 # Migrating a deployment from v4 to v5
 
 This guide is for operators running a Hive deployment built from the `v4` line
-who need to move it to `v5`, the supported stable line.
+who need to move it to `v5` (the line `stable` pointed at after the 2026-09-21 cut-over; `stable`, `candidate`, and `latest` now serve v6 builds, so check the channel notes below).
 
 Every claim below is sourced from this repository or from the public tracker
 issues linked inline. Where the repository does not document a path — notably a
@@ -9,9 +9,11 @@ Helm chart — this guide says so rather than inventing one.
 
 ## The short version
 
-v5 is the current stable line. Since the 2026-09-21 cut-over, `stable`,
-`candidate`, and `latest` resolve to v5 builds; `edge` resolves to v6; and v4
-publishes only `v4-latest` plus immutable short-SHA tags
+v5 was the stable line after the 2026-09-21 cut-over, when `stable`,
+`candidate`, and `latest` resolved to v5 builds. Since the #23260 re-cut,
+`stable`, `candidate`, and `edge` serve v6 builds and `latest` follows the `v6`
+`stable` digest (v5 may still write `latest` briefly between promotions,
+#25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
 ([#7721](https://github.com/hivecommons/hive/issues/7721),
 [release channels](release-channels.md)).
 
@@ -31,10 +33,10 @@ What changes most operators must care about:
 
 | Area | v4 | v5 |
 | --- | --- | --- |
-| Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` points at v5 and advances by digest after soak |
-| Candidate channel | v4 | v5 |
-| Edge channel | v5 before the cut-over | v6 active-development builds |
-| Global `latest` tag | v4 before the cut-over | v5; prefer `stable` or a digest for production |
+| Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` was repointed to v5 at the cut-over; it now advances by digest after soak from the v6 candidate |
+| Candidate channel | v4 | v5 at the cut-over; v6 since the #23260 re-cut |
+| Edge channel | v5 before the cut-over | v6 active-development builds (the newest line) |
+| Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 may briefly write it, #25245); prefer `stable` or a digest for production |
 | v4 tags | `v4-latest`, short SHA, and release channels before the cut-over | `v4-latest` and short SHA only; no release channel |
 | v4 PR intake | normal stable-line intake before freeze | only `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` passes `freeze-gate` |
 | `/data` | persistent state volume | same volume; no v5.0.0 `/data` schema migration is recorded |
@@ -47,14 +49,15 @@ Migrate if any of these describe your deployment:
   or a local image built from the `v4` branch.
 - Your Kubernetes, Docker Compose, or Podman assets were copied from the v4
   branch and still point at v4 tags.
-- You were tracking `edge` only to get early v5 builds. `edge` is now v6, so
-  switch to `stable` or `candidate` for v5.
+- You were tracking `edge` only to get early v5 builds. `edge` is now v6, and
+  `stable` and `candidate` have followed v6 since the #23260 re-cut, so pin a
+  `v5-latest` tag or a v5 digest if you need to stay on v5.
 - You still send feature PRs to `v4`. Post-freeze v4 PRs need one of the
   freeze-gate labels named above and should be security/critical only; ordinary
   feature/docs/operability work should target `v5`.
 
 If you already track `stable`, your next normal roll moved you to v5 after the
-2026-09-21 channel re-base. Still run the verification steps below so you know
+2026-09-21 channel re-base, and later rolls moved you to v6 after the #23260 re-cut. Still run the verification steps below so you know
 which digest is actually serving.
 
 ## Timeline

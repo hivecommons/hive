@@ -54,6 +54,11 @@ const (
 	// VerdictRequiresHuman: the swarm answered requires_human for this head.
 	// A person owes a decision (085), not a review wait (050).
 	VerdictRequiresHuman
+	// VerdictAdvisory: the swarm reviewed this head and its verdict would
+	// hold the PR, but the lane treats it as advisory
+	// (auto_merge.trusted_bot_skip_review). The review is done; it neither
+	// blocks the head nor asks a person a question.
+	VerdictAdvisory
 )
 
 // ReviewersPausedReason does not infer a pause's cause from configuration:
@@ -827,7 +832,7 @@ func routeProgress(e Evidence) Route {
 	//
 	// A decision park (DecisionParked) is not waiting on the reviewer: a
 	// person was asked, so it stays at 085 below whatever the verdict.
-	if !e.DecisionParked && !e.WorkflowRunsHeld && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved)) {
+	if !e.DecisionParked && !e.WorkflowRunsHeld && len(e.ForkGuard) == 0 && (e.Verdict == VerdictPending || (e.HeadFresh && e.Verdict != VerdictRequiresHuman && e.Verdict != VerdictApproved && e.Verdict != VerdictAdvisory)) {
 		reason := "no reviewer verdict for this head yet"
 		if e.ReviewPaused {
 			reason = ReviewersPausedReason
@@ -913,7 +918,7 @@ func routeProgress(e Evidence) Route {
 		wait = append(wait, "checks could not be read")
 	case e.Checks.Pending > 0:
 		wait = append(wait, fmt.Sprintf("%d check(s) still running", e.Checks.Pending))
-	case e.HeadFresh && e.Verdict == VerdictApproved:
+	case e.HeadFresh && (e.Verdict == VerdictApproved || e.Verdict == VerdictAdvisory):
 		// An approved head nothing has reported on: without this wait a
 		// repository whose required set is unknown would read it as 090.
 		wait = append(wait, "no check has reported on this head yet")
@@ -1011,6 +1016,8 @@ func summarize(e Evidence) string {
 		parts = append(parts, "no reviewer configured")
 	case e.Verdict == VerdictRequiresHuman:
 		parts = append(parts, "verdict requires_human @"+ShortSHA(e.Head))
+	case e.Verdict == VerdictAdvisory:
+		parts = append(parts, "review advisory @"+ShortSHA(e.Head)+" (read its findings before merging)")
 	default:
 		parts = append(parts, "verdict pending @"+ShortSHA(e.Head))
 	}

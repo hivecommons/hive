@@ -11,8 +11,8 @@ import (
 
 // Editable close and park notices for the clanker-requested policy
 // (hivecommons/hive#23935). The operator's text (hive-wide, or a repository
-// override) is rendered with two placeholders: {linked_issues} and
-// {relay_setup_url}. The hive's own marker is always prepended outside the
+// override) is rendered with three placeholders: {linked_issues},
+// {relay_setup_url} and {contribute_url}. The hive's own marker is always prepended outside the
 // operator's text, so editing the wording can never break the "one notice of
 // each kind per PR" guard. The existing addendum is appended after both.
 
@@ -24,19 +24,34 @@ const clankerLinkedIssuesPlaceholder = "{linked_issues}"
 // setup documentation for this release line.
 const clankerRelaySetupURLPlaceholder = "{relay_setup_url}"
 
-// defaultClankerCloseMessage is the built-in close notice wording. The
-// linked-issues sentence sits on its own line so it can be dropped whole
-// when the PR links no issue.
-const defaultClankerCloseMessage = "Thanks for the pull request. This repository takes changes from people outside the project only through its contributor relay, so this PR has been closed.\n\n" +
-	"It is linked to {linked_issues}.\n\n" +
-	"To contribute through the relay, follow {relay_setup_url}. You can also open an issue describing the change instead, and the project will pick it up from there."
+// clankerContributeURLPlaceholder renders a link to this hive's contributor
+// page. A line that carries it is dropped whole when the hive knows no
+// public origin.
+const clankerContributeURLPlaceholder = "{contribute_url}"
 
-// defaultClankerParkMessage is the built-in park notice wording: today's
-// notice, with the relay link rendered through the placeholder so the custom
-// and default texts share one renderer.
-const defaultClankerParkMessage = "Thanks for the PR. This hive only works changes from outside the project when they come through its contributor relay, " +
-	"so this PR is parked with the `{label}` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" +
-	clankerRequestedPointer
+// clankerContributeLinkText is the link text for the contributor page.
+const clankerContributeLinkText = "this hive's contributor page"
+
+// clankerNoticeIssueFirst opens both built-in notices: an issue is what the
+// project wants from an author who is not in the contributor pool.
+const clankerNoticeIssueFirst = "Thanks for the pull request. **Please submit the problem or idea as an issue instead.** Once a maintainer accepts the issue, it goes into the queue to be worked on.\n\n" +
+	"Pull requests here are created by a shared pool of contributors, who are handed accepted issues to work on through the project's contributor relay. "
+
+// clankerNoticeJoinPool closes both built-in notices. The contributor page
+// sentence sits on its own line so it can be dropped whole when the hive
+// knows no public origin.
+const clankerNoticeJoinPool = "Want to join the pool? Start on {contribute_url}: sign in with GitHub there and connect your relay.\n\n" +
+	"For full instructions, see {relay_setup_url}."
+
+// defaultClankerCloseMessage is the built-in close notice wording.
+const defaultClankerCloseMessage = clankerNoticeIssueFirst +
+	"This PR didn't come through the relay, so it has been closed.\n\n" +
+	clankerNoticeJoinPool
+
+// defaultClankerParkMessage is the built-in park notice wording.
+const defaultClankerParkMessage = clankerNoticeIssueFirst +
+	"This PR didn't come through the relay, so it is parked with the `{label}` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" +
+	clankerNoticeJoinPool
 
 // clankerRelaySetupLink renders the relay setup placeholder as a markdown
 // link.
@@ -95,6 +110,21 @@ func clankerDropPlaceholderLines(text, placeholder string) string {
 	return strings.TrimSpace(strings.Join(kept, "\n"))
 }
 
+// FillClankerContributeURL fills the {contribute_url} placeholder in a
+// rendered notice with a markdown link to contributeURL. When contributeURL
+// is empty, every line that carries the placeholder is dropped. A text
+// without the placeholder is returned unchanged.
+func FillClankerContributeURL(text, contributeURL string) string {
+	if !strings.Contains(text, clankerContributeURLPlaceholder) {
+		return text
+	}
+	u := strings.TrimSpace(contributeURL)
+	if u == "" {
+		return clankerDropPlaceholderLines(text, clankerContributeURLPlaceholder)
+	}
+	return strings.ReplaceAll(text, clankerContributeURLPlaceholder, "["+clankerContributeLinkText+"]("+u+")")
+}
+
 // renderClankerNotice renders one notice kind from the operator's custom
 // text (or the built-in wording), the linked issue numbers and the addendum.
 // The marker is always the first line, outside the editable text.
@@ -117,8 +147,8 @@ func renderClankerNotice(marker, custom, builtIn string, linked []int, addendum 
 
 // ClankerNoticeDefaultText returns the built-in notice template for kind,
 // with its placeholders unfilled, for the dashboard's notice editor and its
-// reset control. The close template carries {linked_issues} and
-// {relay_setup_url}; the park template carries {label} and the relay link.
+// reset control. Both templates carry {contribute_url} and
+// {relay_setup_url}; the park template also carries {label}.
 func ClankerNoticeDefaultText(kind config.ClankerAction) string {
 	if kind == config.ClankerActionClose {
 		return defaultClankerCloseMessage
@@ -127,13 +157,14 @@ func ClankerNoticeDefaultText(kind config.ClankerAction) string {
 }
 
 // RenderClankerNoticePreview renders a notice exactly as it would be posted,
-// for the dashboard's preview control. It posts nothing.
-func RenderClankerNoticePreview(kind config.ClankerAction, custom string, linked []int, addendum string) string {
+// for the dashboard's preview control. It posts nothing. contributeURL is
+// this hive's contributor page, or "" when the hive knows no public origin.
+func RenderClankerNoticePreview(kind config.ClankerAction, custom string, linked []int, addendum, contributeURL string) string {
 	switch kind {
 	case config.ClankerActionClose:
-		return renderClankerNotice(ClankerRequestedCloseNoticeMarker, custom, defaultClankerCloseMessage, linked, addendum)
+		return FillClankerContributeURL(renderClankerNotice(ClankerRequestedCloseNoticeMarker, custom, defaultClankerCloseMessage, linked, addendum), contributeURL)
 	default:
-		return renderClankerNotice(ClankerRequestedNoticeMarker, custom, defaultClankerParkMessagePlaceholder(), linked, addendum)
+		return FillClankerContributeURL(renderClankerNotice(ClankerRequestedNoticeMarker, custom, defaultClankerParkMessagePlaceholder(), linked, addendum), contributeURL)
 	}
 }
 
@@ -145,7 +176,7 @@ func defaultClankerParkMessagePlaceholder() string {
 
 // clankerCloseNotice is the one-shot comment on a closed PR.
 func clankerCloseNotice(p config.ClankerPolicy, linked []int) string {
-	return renderClankerNotice(ClankerRequestedCloseNoticeMarker, p.CloseMessage, defaultClankerCloseMessage, linked, p.Addendum)
+	return FillClankerContributeURL(renderClankerNotice(ClankerRequestedCloseNoticeMarker, p.CloseMessage, defaultClankerCloseMessage, linked, p.Addendum), p.ContributeURL)
 }
 
 // clankerParkNotice is the one-shot comment on a parked PR.
@@ -154,5 +185,5 @@ func clankerParkNotice(p config.ClankerPolicy, linked []int) string {
 	if strings.TrimSpace(text) == "" {
 		text = strings.ReplaceAll(defaultClankerParkMessage, "{label}", p.Label)
 	}
-	return renderClankerNotice(ClankerRequestedNoticeMarker, text, "", linked, p.Addendum)
+	return FillClankerContributeURL(renderClankerNotice(ClankerRequestedNoticeMarker, text, "", linked, p.Addendum), p.ContributeURL)
 }

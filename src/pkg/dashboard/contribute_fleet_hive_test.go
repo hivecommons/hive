@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -98,6 +100,84 @@ func TestFleetHiveWorkIncludesOnlyItemHoldingAgents(t *testing.T) {
 		if r.PromptPreview != "" || len(r.Labels) > 0 || r.GitHubUsername != "" || r.ContributorID != "" {
 			t.Errorf("hive row carries contributor-only fields: %+v", r)
 		}
+	}
+}
+
+// hivecommons/hive#25451: a fix the planner dispatched hours ago stayed on
+// Fleet work as "fixing PR" while the agent worked on something else.
+func TestFleetHiveWorkHidesStaleFixDispatch(t *testing.T) {
+	now := time.Now()
+	ds := review.DispatchState{Fixes: []review.PendingFix{
+		{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "fresh", Dispatched: now.Add(-30 * time.Minute)},
+		{Repo: "hivecommons/hive", Number: 25338, Agent: "scanner", HeadSHA: "old", Dispatched: now.Add(-11 * time.Hour)},
+		{Repo: "hivecommons/hive", Number: 25339, Agent: "scanner", HeadSHA: "old2", Dispatched: now.Add(-4 * time.Hour)},
+		{Repo: "hivecommons/hive", Number: 25340, Agent: "scanner", HeadSHA: "nodate"},
+		{Repo: "hivecommons/hive", Number: 25341, Agent: "scanner", HeadSHA: "future", Dispatched: now.Add(time.Hour)},
+	}}
+	rows := fleetHiveWork(fleetHiveStatus(now), ds, fleetHiveStages)
+	var fresh *FleetWorkItem
+	for i := range rows {
+		switch rows[i].Number {
+		case 25382:
+			fresh = &rows[i]
+		case 25338, 25339, 25340, 25341:
+			t.Errorf("stale, undated or future fix dispatch got a row: %+v", rows[i])
+		}
+	}
+	if fresh == nil {
+		t.Fatalf("fresh fix dispatch #25382 has no row: %+v", rows)
+	}
+	if fresh.Activity != FleetActivityRework || fresh.WorkKind != FleetWorkKindRework ||
+		fresh.StartedAt != now.Add(-30*time.Minute).UTC().Format(time.RFC3339) {
+		t.Errorf("fresh fix row: %+v", *fresh)
+	}
+}
+
+// A fix whose commit was already pushed stayed on Fleet work as "fixing PR"
+// for up to two hours, so one busy scanner showed five PRs at once.
+func TestFleetHiveWorkHidesPushedFixDispatch(t *testing.T) {
+	now := time.Now()
+	orig := fleetHiveDispatchState
+	fleetHiveDispatchState = func() (review.DispatchState, error) {
+		return review.DispatchState{Fixes: []review.PendingFix{
+			{Repo: "hivecommons/hive", Number: 25458, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-70 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25461, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-65 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25464, Agent: "scanner", HeadSHA: "same", Dispatched: now.Add(-61 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25465, Agent: "scanner", HeadSHA: "unseen", Dispatched: now.Add(-41 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "before", Dispatched: now.Add(-50 * time.Minute)},
+			{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "after", Dispatched: now.Add(-13 * time.Minute)},
+		}}, nil
+	}
+	t.Cleanup(func() { fleetHiveDispatchState = orig })
+
+	s := covApiServer(t)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{
+			{Repo: "hive", Number: 25458, HeadSHA: "after"},
+			{Repo: "hivecommons/hive", Number: 25464, HeadSHA: "SAME"},
+			{Repo: "hivecommons/hive", Number: 25382, HeadSHA: "after"},
+		}},
+		Hold: ghpkg.HoldResult{Items: []ghpkg.HoldItem{
+			{Repo: "hivecommons/hive", Number: 25461, Type: "pr", HeadSHA: "after"},
+		}},
+	}}
+	s.statusMu.Lock()
+	s.status = fleetHiveStatus(now)
+	s.statusMu.Unlock()
+
+	got := map[int]string{}
+	for _, row := range s.hiveFleetWork(nil) {
+		if row.Activity == FleetActivityRework {
+			got[row.Number] = row.StartedAt
+		}
+	}
+	want := map[int]string{
+		25464: now.Add(-61 * time.Minute).UTC().Format(time.RFC3339), // head unchanged: still being fixed
+		25465: now.Add(-41 * time.Minute).UTC().Format(time.RFC3339), // head not in the snapshot: keep the row
+		25382: now.Add(-13 * time.Minute).UTC().Format(time.RFC3339), // fixed, then sent out again on the new head
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fix rows = %v, want %v (pushed fixes #25458 and #25461 must have no row)", got, want)
 	}
 }
 

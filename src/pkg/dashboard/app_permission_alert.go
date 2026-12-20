@@ -252,6 +252,7 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 	manifest, hubStatus := s.fetchHubPermissionManifest(ctx)
 	hiveVersion, _ := fleetReportBuildInfo()
 	required, merged := apphealth.RequiredPermissionsWithManifest(cfg, manifest, info.AppSlug, hiveVersion)
+	required = s.withoutUnusableHookPermission(required)
 	hub := "none"
 	if manifest != nil {
 		hub = fmt.Sprintf("v%d", manifest.Version)
@@ -309,4 +310,24 @@ func (s *Server) runAppPermissionPreflight(ctx context.Context) {
 		}
 	}
 	s.reconcileAppPermissionAlerts(missing, gapCtx)
+}
+
+// withoutUnusableHookPermission drops organization_hooks from the required
+// permissions while this hive polls by design (owner_chose_polling or
+// not_reachable): the permission only serves one-click webhook creation, which
+// such a hive has no use for. It runs after the hub manifest merge because the
+// manifest can name the permission too.
+func (s *Server) withoutUnusableHookPermission(required []apphealth.PermissionRequirement) []apphealth.PermissionRequirement {
+	switch s.webhookHealthSnapshot().ReasonCode {
+	case ghpkg.WebhookReasonOwnerChosePolling, ghpkg.WebhookReasonNotReachable:
+	default:
+		return required
+	}
+	out := make([]apphealth.PermissionRequirement, 0, len(required))
+	for _, r := range required {
+		if r.Permission != apphealth.PermissionOrganizationHooks {
+			out = append(out, r)
+		}
+	}
+	return out
 }

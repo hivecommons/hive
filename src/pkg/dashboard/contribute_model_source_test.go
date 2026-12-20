@@ -53,7 +53,7 @@ func TestSanitizeResolvedModelOnlyForRouterAlias(t *testing.T) {
 	}
 }
 
-func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username, source, resolved string) (*websocket.Conn, map[string]string) {
+func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username, source, resolved string, status ...string) (*websocket.Conn, map[string]string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/contribute/register", strings.NewReader(`{"github_username":"`+username+`"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -68,11 +68,15 @@ func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username,
 		t.Fatalf("dial: %v", err)
 	}
 	readMsg(t, conn) // auth_challenge
-	conn.WriteJSON(WSMessage{
+	msg := WSMessage{
 		Type: "auth_response", RegistrationToken: reg["registration_token"],
 		CLIBackend: "omp", Model: "9router/hive-free",
 		ModelSource: source, ResolvedModel: resolved,
-	})
+	}
+	if len(status) > 0 {
+		msg.ResolvedModelStatus = status[0]
+	}
+	conn.WriteJSON(msg)
 	readMsg(t, conn) // auth_ok
 	return conn, reg
 }
@@ -119,8 +123,121 @@ func TestFleetExposesModelSource(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25034: a relay that reports why its LiteLLM /model/info
+// lookup did not resolve the alias gets that status stored on the live
+// connection and the profile, and served back by the fleet snapshot and the
+// contributors API — so an unresolved router alias is diagnosable without
+// access to the proxy. The status is kept only for a router_alias, like
+// resolved_model itself.
+func TestAuthResponseStoresResolvedModelStatus(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	conn, reg := authWithModelSource(t, s, ts, "modelstatus", modelSourceRouterAlias, "", "http_403")
+	defer conn.Close()
+
+	holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+	holder.mu.Lock()
+	gotStatus, profStatus := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus
+	holder.mu.Unlock()
+	if gotStatus != "http_403" || profStatus != "http_403" {
+		t.Fatalf("conn/profile status = %q/%q, want http_403/http_403", gotStatus, profStatus)
+	}
+
+	fleet := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+	fw := httptest.NewRecorder()
+	s.mux.ServeHTTP(fw, fleet)
+	if want := `"resolved_model_status":"http_403"`; !strings.Contains(fw.Body.String(), want) {
+		t.Errorf("fleet snapshot lacks %s: %s", want, fw.Body.String())
+	}
+
+	cw := httptest.NewRecorder()
+	s.mux.ServeHTTP(cw, httptest.NewRequest(http.MethodGet, "/api/contributors", nil))
+	if want := `"resolved_model_status":"http_403"`; !strings.Contains(cw.Body.String(), want) {
+		t.Errorf("contributors API lacks %s: %s", want, cw.Body.String())
+	}
+}
+
+// A status reported beside a source that is not router_alias is dropped, the
+// same rule resolved_model follows: a direct-provider model never carries
+// lookup diagnostics.
+func TestResolvedModelStatusOnlyForRouterAlias(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	conn, reg := authWithModelSource(t, s, ts, "modelstatusother", modelSourceObserved, "", "http_403")
+	defer conn.Close()
+
+	holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+	holder.mu.Lock()
+	gotStatus, profStatus := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus
+	holder.mu.Unlock()
+	if gotStatus != "" || profStatus != "" {
+		t.Fatalf("non-router_alias status = %q/%q, want empty", gotStatus, profStatus)
+	}
+}
+
+// A terminal frame's status travels through the same guard that preserves
+// recorded response evidence (hivecommons/hive#25034): the frame names why
+// the proxy lookup did not resolve, not which upstream served, so the
+// resolved model an earlier frame recorded survives while the status lands
+// on the connection, the profile and the booked run.
+func TestTerminalFrameStatusPreservesRecordedEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		authStatus   string
+		frameStatus  string
+		wantResolved string
+		wantStatus   string
+	}{
+		{"status lands beside preserved evidence", "", "http_403", "gpt-6.1-terra", "http_403"},
+		{"status updates on change", "http_403", "alias_ambiguous", "gpt-6.1-terra", "alias_ambiguous"},
+	} {
+		path := scratchRunLog(t)
+		s, ts := setupWSTest(t)
+		user := "terminalmodelstatus"
+		conn, reg := authWithModelSource(t, s, ts, user, modelSourceRouterAlias, "gpt-6.1-terra", tc.authStatus)
+		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+		holder.mu.Lock()
+		holder.currentTask = &WSTaskAssign{TaskID: "t-status-alias", Kind: "issue", Repo: "acme/widgets", Number: 1}
+		holder.mu.Unlock()
+		if err := conn.WriteJSON(WSMessage{
+			Type: "task_complete", Result: "completed", TaskID: "t-status-alias",
+			ModelSource: modelSourceRouterAlias, ResolvedModelStatus: tc.frameStatus,
+		}); err != nil {
+			t.Fatalf("%s: send task_complete: %v", tc.name, err)
+		}
+		var rec *TaskRunRecord
+		waitFor(t, func() bool {
+			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+			if err != nil {
+				return false
+			}
+			for i := range recs {
+				if recs[i].TaskID == "t-status-alias" {
+					rec = &recs[i]
+					return true
+				}
+			}
+			return false
+		}, "status run record")
+		holder.mu.Lock()
+		gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
+		holder.mu.Unlock()
+		if gotStatus != tc.wantStatus || profStatus != tc.wantStatus {
+			t.Errorf("%s: conn/profile status = %q/%q, want %q", tc.name, gotStatus, profStatus, tc.wantStatus)
+		}
+		if profResolved != tc.wantResolved || rec.ResolvedModel != tc.wantResolved {
+			t.Errorf("%s: recorded evidence not preserved: profile %q run %q, want %q", tc.name, profResolved, rec.ResolvedModel, tc.wantResolved)
+		}
+		if rec.ResolvedModelStatus != tc.wantStatus {
+			t.Errorf("%s: booked status = %q, want %q", tc.name, rec.ResolvedModelStatus, tc.wantStatus)
+		}
+		conn.Close()
+		ts.Close()
+	}
+}
+
 func TestTaskRunRecordModelSourceRoundTrip(t *testing.T) {
-	in := TaskRunRecord{Model: "9router/hive-free", ModelSource: modelSourceRouterAlias, ResolvedModel: "gpt-6.1-terra"}
+	in := TaskRunRecord{Model: "9router/hive-free", ModelSource: modelSourceRouterAlias, ResolvedModel: "gpt-6.1-terra", ResolvedModelStatus: "http_403"}
 	b, err := json.Marshal(in)
 	if err != nil {
 		t.Fatal(err)
@@ -129,8 +246,8 @@ func TestTaskRunRecordModelSourceRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.ModelSource != in.ModelSource || out.ResolvedModel != in.ResolvedModel {
-		t.Errorf("round trip = %q/%q", out.ModelSource, out.ResolvedModel)
+	if out.ModelSource != in.ModelSource || out.ResolvedModel != in.ResolvedModel || out.ResolvedModelStatus != in.ResolvedModelStatus {
+		t.Errorf("round trip = %q/%q/%q", out.ModelSource, out.ResolvedModel, out.ResolvedModelStatus)
 	}
 	legacy, _ := json.Marshal(TaskRunRecord{Model: "m"})
 	if strings.Contains(string(legacy), "model_source") || strings.Contains(string(legacy), "resolved_model") {
@@ -421,23 +538,29 @@ func TestFixTaskTerminalFrameProvenanceInActivitySnapshot(t *testing.T) {
 
 func TestModelSourceLabel(t *testing.T) {
 	cases := []struct {
-		name, model, source, resolved, want string
+		name, model, source, resolved, status, want string
 	}{
-		{"alias unresolved", "9router/hive-free", "router_alias", "", "9router/hive-free · router alias (upstream unknown)"},
-		{"alias resolved", "9router/hive-free", "router_alias", "gpt-5.6-terra", "9router/hive-free → gpt-5.6-terra"},
-		{"alias source case and space", "r/x", " Router_Alias ", " up ", "r/x → up"},
-		{"observed", "gpt-5.6-terra", "observed", "", "gpt-5.6-terra"},
-		{"observed ignores resolved", "gpt-5.6-terra", "observed", "other", "gpt-5.6-terra"},
-		{"configured", "m", "configured", "", "m"},
-		{"unknown", "m", "unknown", "", "m · model source unknown"},
-		{"absent", "m", "", "", "m"},
-		{"unrecognized", "m", "bogus", "x", "m · model source unknown"},
-		{"no model", "", "router_alias", "x", ""},
+		{"alias unresolved", "9router/hive-free", "router_alias", "", "", "9router/hive-free · router alias (upstream unknown)"},
+		{"alias resolved", "9router/hive-free", "router_alias", "gpt-5.6-terra", "", "9router/hive-free → gpt-5.6-terra"},
+		{"alias source case and space", "r/x", " Router_Alias ", " up ", "", "r/x → up"},
+		{"alias unresolved with http status", "team/glm", "router_alias", "", "http_403", "team/glm · router alias (upstream unknown: proxy answered 403 to /model/info)"},
+		{"alias unresolved no key", "team/glm", "router_alias", "", "no_key", "team/glm · router alias (upstream unknown: no HIVE_LITELLM_API_KEY is set and the proxy answered 401)"},
+		{"alias unresolved ambiguous", "team/glm", "router_alias", "", "alias_ambiguous", "team/glm · router alias (upstream unknown: the alias maps to more than one upstream)"},
+		{"alias unresolved unknown status", "team/glm", "router_alias", "", "something_new", "team/glm · router alias (upstream unknown: lookup status something_new)"},
+		{"status ignored once resolved", "team/glm", "router_alias", "openai/glm-5.3", "http_403", "team/glm → openai/glm-5.3"},
+		{"status ignored for observed", "gpt-5.6-terra", "observed", "", "http_403", "gpt-5.6-terra"},
+		{"observed", "gpt-5.6-terra", "observed", "", "", "gpt-5.6-terra"},
+		{"observed ignores resolved", "gpt-5.6-terra", "observed", "other", "", "gpt-5.6-terra"},
+		{"configured", "m", "configured", "", "", "m"},
+		{"unknown", "m", "unknown", "", "", "m · model source unknown"},
+		{"absent", "m", "", "", "", "m"},
+		{"unrecognized", "m", "bogus", "x", "", "m · model source unknown"},
+		{"no model", "", "router_alias", "x", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := modelSourceLabel(tc.model, tc.source, tc.resolved); got != tc.want {
-				t.Errorf("modelSourceLabel(%q, %q, %q) = %q, want %q", tc.model, tc.source, tc.resolved, got, tc.want)
+			if got := modelSourceLabel(tc.model, tc.source, tc.resolved, tc.status); got != tc.want {
+				t.Errorf("modelSourceLabel(%q, %q, %q, %q) = %q, want %q", tc.model, tc.source, tc.resolved, tc.status, got, tc.want)
 			}
 		})
 	}
@@ -452,6 +575,7 @@ func TestCCModelWithSource_Behaviour(t *testing.T) {
 	page := renderContributePage(t)
 	script := extractJSFunc(t, page, "function esc(s){") + "\n" +
 		jsFunc(t, page, "ccModelWithSource") + "\n" +
+		jsFunc(t, page, "ccModelStatusPhrase") + "\n" +
 		jsFunc(t, page, "ccEffortWithSource") + "\n" +
 		jsFunc(t, page, "ccFormatLoadout") + "\n" +
 		jsFunc(t, page, "ccAdvisorLabel") + "\n" +
@@ -470,6 +594,13 @@ const out = {
   override: ccModelWithSource({model_source: 'router_alias'}, 'exec'),
   history: ccFormatLoadout({cli: 'omp', model: 'r/a', model_source: 'router_alias', effort: 'high', effort_source: 'observed'}, 'feed-cli'),
   feedUnknown: ccFormatLoadout({cli: 'omp', model: '9router/hive-free', model_source: 'unknown'}, 'ref'),
+  statusHttp: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: 'http_403'}),
+  statusNoKey: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: 'no_key'}),
+  statusAmbiguous: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: 'alias_ambiguous'}),
+  statusUnknown: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: 'something_new'}),
+  statusEscaped: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: '<b>'}),
+  statusIgnoredWhenResolved: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model: 'openai/glm-5.3', resolved_model_status: 'http_403'}),
+  feedStatus: ccFormatLoadout({cli: 'litellm', model: 'team/glm', model_source: 'router_alias', resolved_model_status: 'alias_missing'}, 'ref'),
 };
 console.log(JSON.stringify(out));
 `
@@ -496,6 +627,15 @@ console.log(JSON.stringify(out));
 		// #23794: a model the relay gave no provenance for is never shown
 		// as a concrete model on the feed line.
 		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,
+		// #25034: an unresolved router alias names why the LiteLLM lookup
+		// did not resolve, in the fleet card and on the feed line alike.
+		"statusHttp":                "team/glm &middot; router alias (upstream unknown: proxy answered 403 to /model/info)",
+		"statusNoKey":               "team/glm &middot; router alias (upstream unknown: no HIVE_LITELLM_API_KEY is set and the proxy answered 401)",
+		"statusAmbiguous":           "team/glm &middot; router alias (upstream unknown: the alias maps to more than one upstream)",
+		"statusUnknown":             "team/glm &middot; router alias (upstream unknown: lookup status something_new)",
+		"statusEscaped":             "team/glm &middot; router alias (upstream unknown: lookup status &lt;b&gt;)",
+		"statusIgnoredWhenResolved": "team/glm &rarr; openai/glm-5.3",
+		"feedStatus":                ` <span class="ref">via litellm CLI with team/glm &middot; router alias (upstream unknown: the alias has no deployment in /model/info)</span>`,
 	}
 	for k, w := range want {
 		if got[k] != w {

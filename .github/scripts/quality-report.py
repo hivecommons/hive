@@ -319,7 +319,7 @@ def outcomes_entry(repo, root, now):
         return unknown("outcomes", source, "no outcomes-*.json file")
     latest = files[-1]
     rel = os.path.relpath(latest, root)
-    url = "https://github.com/%s/blob/v5/%s" % (repo, rel)
+    url = "https://github.com/%s/blob/v6/%s" % (repo, rel)
     try:
         with open(latest, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -389,7 +389,7 @@ def main(argv):
     ap.add_argument("--root", default=".")
     args = ap.parse_args(argv)
     repo = os.environ.get("GITHUB_REPOSITORY") or REPO_DEFAULT
-    branch = os.environ.get("QUALITY_REPORT_BRANCH") or "v5"
+    branch = os.environ.get("QUALITY_REPORT_BRANCH") or "v6"
     report = build(Api(repo), branch, args.root, os.environ.get("QUALITY_ACMM_URL", ""), utcnow())
     write(report, args.out)
     text = summary(report)

@@ -31,6 +31,10 @@ var newForgejoSweepAPI = forge.NewForgejoSweepAPI
 type forgejoSweepDeps struct {
 	// Mutation is the boundary merges and comments go through.
 	Mutation effects.Boundary
+	// OnMerged records a sweep merge as the pr_merged audit event the merged
+	// ledger and the dashboard's merge feed observe; the GitHub merge paths
+	// write the same event (client.RecordPRMergedAudit). Nil skips it.
+	OnMerged func(repo string, number int, method, sha string)
 	// Gate is the unsolicited write-back gate; nil allows.
 	Gate   *writeback.Gate
 	Logger *slog.Logger
@@ -86,6 +90,8 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	s := &forgesweep.Sweeper{
 		ContributorLogins: contributorLogins,
 		Repos:             repos,
+		Org:               cfg.Project.Org,
+		OnMerged:          deps.OnMerged,
 		API:               func(repo string) (forge.SweepAPI, error) { return forgejoSweepAPIForRepo(cfg, repo) },
 		AutoMergeEnabled:  cfg.RepoAutoMergeEnabled,
 		AutoMergeLabel:    cfg.Governor.Labels.AutoMerge,

@@ -550,6 +550,12 @@ func TestPhase6WriteOpPreviews(t *testing.T) {
 			want: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: map[string]any{"totalTokens": 1000000, "criticalPct": 90}},
 		},
 		{
+			name: "budget pace settings",
+			op:   budgetUpdateOp{},
+			args: map[string]any{"paceOffload": "recommend", "paceUpperRatio": 1.5, "paceLowerRatio": 1.1, "paceNeverOffload": []any{"reviewer"}},
+			want: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: map[string]any{"paceOffload": "recommend", "paceUpperRatio": 1.5, "paceLowerRatio": 1.1, "paceNeverOffload": []string{"reviewer"}}},
+		},
+		{
 			name: "contributor trust",
 			op:   contributorTrustOp{},
 			args: map[string]any{"contributor_id": "alice", "tier": "trusted"},
@@ -1147,6 +1153,55 @@ func TestFeatureSettingsSharedCIRerun(t *testing.T) {
 	}
 	if p, err := (featureSettingsOp{}).Preview(context.Background(), map[string]any{"sharedCiRerunEnabled": false}); err != nil || strings.Contains(p.WideningDisclosure, "sharedCiRerunEnabled") {
 		t.Fatalf("turning the rerun sweep off is no widening: %q, %v", p.WideningDisclosure, err)
+	}
+}
+
+// Ask Hive is writable through governor.feature_settings, and the preview
+// names turning it on and choosing hub mode (#25134).
+func TestFeatureSettingsAsk(t *testing.T) {
+	preview, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := preview.Request.Body.(map[string]any); body["askEnabled"] != true || body["askMode"] != "hub" {
+		t.Fatalf("body = %#v", body)
+	}
+	for _, want := range []string{"askEnabled", "askMode hub", "hub.tunnel"} {
+		if !strings.Contains(preview.WideningDisclosure, want) {
+			t.Fatalf("disclosure %q does not mention %q", preview.WideningDisclosure, want)
+		}
+	}
+	// The tunnel trust applies in direct mode too, so turning Ask on names it.
+	direct, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "direct"})
+	if err != nil || !strings.Contains(direct.WideningDisclosure, "hub.tunnel") {
+		t.Fatalf("direct mode disclosure %q does not mention hub.tunnel: %v", direct.WideningDisclosure, err)
+	}
+	// A mode-only update can turn Ask on when ask.enabled is already saved
+	// true, so it names the tunnel authority as well, in either mode.
+	for _, mode := range []string{"direct", "hub", " Direct "} {
+		only, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askMode": mode})
+		if err != nil || !strings.Contains(only.WideningDisclosure, "hub.tunnel") || !strings.Contains(only.WideningDisclosure, "owner role for Ask only") {
+			t.Fatalf("mode-only %q disclosure %q does not name the tunnel authority: %v", mode, only.WideningDisclosure, err)
+		}
+	}
+	// With askEnabled true in the same call the tunnel text is said once.
+	both, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "direct"})
+	if err != nil || strings.Count(both.WideningDisclosure, "owner role for Ask only") != 1 {
+		t.Fatalf("tunnel text should appear once: %q, %v", both.WideningDisclosure, err)
+	}
+	off, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askMode": "off"})
+	if err != nil || strings.Contains(off.WideningDisclosure, "hub.tunnel") {
+		t.Fatalf("mode off alone is no widening: %q, %v", off.WideningDisclosure, err)
+	}
+	for _, mode := range []string{"hub", "direct"} {
+		offWith, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": mode})
+		if err != nil || strings.Contains(offWith.WideningDisclosure, "askMode") || strings.Contains(offWith.WideningDisclosure, "hub.tunnel") {
+			t.Fatalf("askEnabled false with mode %s removes the authority: %q, %v", mode, offWith.WideningDisclosure, err)
+		}
+	}
+	p, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": "off"})
+	if err != nil || strings.Contains(p.WideningDisclosure, "askEnabled") || strings.Contains(p.WideningDisclosure, "askMode") {
+		t.Fatalf("turning Ask off is no widening: %q, %v", p.WideningDisclosure, err)
 	}
 }
 

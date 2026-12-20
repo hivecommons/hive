@@ -326,3 +326,77 @@ func TestRescheduleValidationAndCancellation(t *testing.T) {
 		t.Fatalf("normal slot after cancel armed %q, want A", got)
 	}
 }
+
+func hivePauseRequest(s *HubServer, method, user string, minutes int) *httptest.ResponseRecorder {
+	req := setPathValue(reqWithUser(method, "/hive-pause", fmt.Sprintf(`{"minutes":%d}`, minutes), user), "id", scheduleActionHive)
+	rec := httptest.NewRecorder()
+	s.handleHiveUpgradePause(rec, req)
+	return rec
+}
+
+func TestHiveUpgradePauseHoldsUntilItEnds(t *testing.T) {
+	s, now := scheduleActionFixture(t, AutoUpgradeModeDaily, 17) // past the stagger slot: due now
+	if rec := hivePauseRequest(s, http.MethodPut, "alice", 60); rec.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", rec.Code, rec.Body)
+	}
+	s.triggerAutoUpgrades()
+	h := loadSaaSHive(scheduleActionHive)
+	if s.heartbeatUpgrade[scheduleActionHive] != "" || h.AutoUpgradeLastFired != "" || h.AutoUpgradeHoldReason != "paused by alice until 2026-12-15 18:00 ET" {
+		t.Fatalf("while paused: armed %q, fired %q, hold %q", s.heartbeatUpgrade[scheduleActionHive], h.AutoUpgradeLastFired, h.AutoUpgradeHoldReason)
+	}
+	rec := httptest.NewRecorder()
+	s.handleStartScheduledUpgrade(rec, manualUpgradeReq(scheduleActionHive, "alice"))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "paused by alice") {
+		t.Fatalf("Start now while paused: %d %s", rec.Code, rec.Body)
+	}
+	*now = now.Add(time.Hour)
+	s.triggerAutoUpgrades()
+	h = loadSaaSHive(scheduleActionHive)
+	if s.heartbeatUpgrade[scheduleActionHive] != scheduleTargetA || h.AutoUpgradeLastFired != "2026-12-15" || h.AutoUpgradePause != nil {
+		t.Fatalf("after the pause: armed %q, hive %+v", s.heartbeatUpgrade[scheduleActionHive], h)
+	}
+}
+
+func TestHiveUpgradePauseHoldsInstantModeAndResumes(t *testing.T) {
+	s, _ := scheduleActionFixture(t, AutoUpgradeModeDaily, 8)
+	if rec := hivePauseRequest(s, http.MethodPut, "alice", 60); rec.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", rec.Code, rec.Body)
+	}
+	req := setPathValue(reqWithUser(http.MethodPut, "/auto-upgrade", `{"auto_upgrade":true,"auto_upgrade_mode":"instant"}`, "alice"), "id", scheduleActionHive)
+	rec := httptest.NewRecorder()
+	s.handleToggleAutoUpgrade(rec, req)
+	s.triggerAutoUpgrades()
+	if rec.Code != http.StatusOK || s.registry.Hives[0].Upgrading || s.heartbeatUpgrade[scheduleActionHive] != "" {
+		t.Fatalf("switching to instant ignored the pause: %d %s, hive %+v", rec.Code, rec.Body, s.registry.Hives[0])
+	}
+	if rec := hivePauseRequest(s, http.MethodDelete, "alice", 0); rec.Code != http.StatusOK {
+		t.Fatalf("resume: %d %s", rec.Code, rec.Body)
+	}
+	s.triggerAutoUpgrades()
+	if got := s.heartbeatUpgrade[scheduleActionHive]; got != scheduleTargetA {
+		t.Fatalf("after resume armed %q, want %q", got, scheduleTargetA)
+	}
+}
+
+func TestHiveUpgradePauseValidation(t *testing.T) {
+	s, _ := scheduleActionFixture(t, AutoUpgradeModeDaily, 17)
+	for _, minutes := range []int{-1, 0, maxUpgradePauseMinutes + 1} {
+		if rec := hivePauseRequest(s, http.MethodPut, "alice", minutes); rec.Code != http.StatusBadRequest {
+			t.Errorf("%d minutes: %d %s", minutes, rec.Code, rec.Body)
+		}
+	}
+	if rec := hivePauseRequest(s, http.MethodPut, "bob", 60); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner pause: %d %s", rec.Code, rec.Body)
+	}
+	if loadSaaSHive(scheduleActionHive).AutoUpgradePause != nil {
+		t.Fatal("a refused request saved a pause")
+	}
+	h := loadSaaSHive(scheduleActionHive)
+	h.AutoUpgrade = false
+	if err := saveSaaSHive(h); err != nil {
+		t.Fatal(err)
+	}
+	if rec := hivePauseRequest(s, http.MethodPut, "alice", 60); rec.Code != http.StatusConflict {
+		t.Fatalf("pause with automatic upgrades off: %d %s", rec.Code, rec.Body)
+	}
+}

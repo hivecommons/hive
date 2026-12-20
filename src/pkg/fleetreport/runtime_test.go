@@ -1196,6 +1196,29 @@ func TestIsBenignMessageSentinelAlert(t *testing.T) {
 	}
 }
 
+// TestIsBenignMessageChangesRequestedGate pins hivecommons/hive#25535: the
+// open change-request gate (#20067) refusing an approval, label or merge
+// while a writer's review stays open is the gate working as designed — the
+// sweep maps it onto the human-changes-requested skip reason — and the WARN
+// repeats on every sweep pass, so it must not self-report as
+// unclassified_error_repeated. The failed-review-read refusal and the
+// operator override notice stay reportable.
+func TestIsBenignMessageChangesRequestedGate(t *testing.T) {
+	for _, msg := range []string{"open change request blocks hive approval, label or merge", "  Open change request blocks hive approval, label or merge  "} {
+		if !IsBenignMessage(msg) {
+			t.Errorf("gate refusal %q not benign", msg)
+		}
+	}
+	for _, msg := range []string{
+		"could not read reviews; refusing to approve, label or merge",
+		"open change request overridden by operator decision",
+	} {
+		if IsBenignMessage(msg) {
+			t.Errorf("%q wrongly benign", msg)
+		}
+	}
+}
+
 // TestIsBenignMessageModelIDRewrite pins hivecommons/hive#20716 and
 // hivecommons/hive#20940: the config loader's and the dashboard write paths'
 // model id normalization notices are the intended repair, so a burst of them
@@ -1673,6 +1696,7 @@ func TestRecurringRuntimeMessagesAreClassified(t *testing.T) {
 		"pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote",
 		"review-request watcher: abbreviated verdict head is not the PR's current head; recorded as written",
 		"push-branch-request watcher: DENIED (policy)",
+		"open change request blocks hive approval, label or merge",
 	} {
 		if !IsBenignMessage(m) {
 			t.Errorf("%q not benign", m)

@@ -604,6 +604,14 @@
       window._healthData = data.health || {};
       window._tokensByAgent = (data.tokens || {}).byAgent || {};
       window._lastAgents = data.agents || [];
+      // A full-status render (page load, /api/status poll, the initial SSE
+      // frame, or a full status publish) carries the server-stamped Clanker
+      // runs, so the sidebar self-heals here even while the fast agent-status
+      // stream is quiet. Both lists default to empty: an older spoke that
+      // does not send them must clear stale rows, not keep them.
+      window._lastDoctors = data.doctors || [];
+      window._lastClankerAgents = data.clankerAgents || [];
+      window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';

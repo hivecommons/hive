@@ -430,9 +430,9 @@ func kickDesign(store *beads.Store, kicker DecomposeKicker, epic *beads.Bead, cf
 
 // AutoApproveDrafts approves every decomposed draft plan in the store (Gate 2
 // off). It is the governor-side enforcement of the ACMM pack's
-// plan_auto_approve knob (RFC hivecommons/hive#7993 §4): the architect runs
-// `bd decompose` inside its own container and cannot know the hive's level, so
-// the eval cycle applies the pack's decision after the children land. Epics
+// plan_auto_approve knob (RFC hivecommons/hive#7993 §4): the architect writes
+// the plan file the daemon ingests and cannot know the hive's level, so the
+// eval cycle applies the pack's decision after the children land. Epics
 // still in the design step or still pending decomposition are untouched.
 // Returns the epic IDs it approved.
 func AutoApproveDrafts(store *beads.Store) []string {
@@ -452,7 +452,7 @@ func AutoApproveDraftsExcept(store *beads.Store, skip func(epic *beads.Bead) boo
 		if b.Type != beads.TypeEpic || b.Meta(MetaPlanStatus) != PlanStatusDraft {
 			continue
 		}
-		if DecomposePending(b) || DesignGated(b) {
+		if DecomposeQueued(b) || DesignGated(b) {
 			continue
 		}
 		if skip != nil && skip(b) {

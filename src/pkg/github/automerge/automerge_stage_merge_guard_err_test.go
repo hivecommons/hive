@@ -95,3 +95,49 @@ func TestErroredMergeGuardIsNoStageOpinion(t *testing.T) {
 		t.Fatalf("errored merge-guard classified %+v, want no opinion", v)
 	}
 }
+
+// hivecommons/hive#25548: an admitted fork PR without role labels, queued
+// behind another PR, must keep its stage when the next pass cannot take the
+// destination-merge lock.
+func TestMergeGuardPassDoesNotAskAPersonToMergeAQueuedPR(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 20, 0, 16, 0, 0, time.UTC)}
+	e, _, store := newStageEngine(t, apiURLOf(t, api), clock)
+	const number = 25548
+	pass := func(mergeGuard bool) stagelabels.Stage {
+		t.Helper()
+		api.reset()
+		pr := nudgePR(number, "3f0d42f3")
+		e.recordStage(stageLaneTrusted, "acme/widget", "acme", "widget", pr, "untrusted-author-role", false, nil)
+		if mergeGuard {
+			e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, basePreparationPrefix+"merge-guard", false, hgithub.ErrDestinationMergeBusy)
+		} else {
+			e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, preparationQueued(25538), false, nil)
+			e.noteStageRole("acme", "widget", number, stagelabels.RoleTrusted)
+		}
+		e.noteStageVerdict("acme", "widget", number, ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"})
+		if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		rec, ok := store.Get(stageKey("acme", "widget", number))
+		if !ok {
+			t.Fatal("no stage record")
+		}
+		return rec.Stage
+	}
+	settled := pass(false)
+	if settled == stagelabels.ReadyForHumanMerge {
+		t.Fatalf("queued pass settled at %v, want a hive-owned stage", settled)
+	}
+	for i := 0; i < 3; i++ {
+		clock.advance(20 * time.Minute)
+		if got := pass(true); got != settled {
+			t.Fatalf("round %d: merge-guard pass moved the stage %v -> %v", i+1, settled, got)
+		}
+		clock.advance(2 * time.Minute)
+		if got := pass(false); got != settled {
+			t.Fatalf("round %d: evaluated pass moved the stage %v -> %v", i+1, settled, got)
+		}
+	}
+}

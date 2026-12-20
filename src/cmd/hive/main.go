@@ -2745,6 +2745,19 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			Mutation: b.mutationBoundary,
 			Gate:     b.writebackGate(),
 			Logger:   b.logger,
+			// The dashSrv is built later in boot; resolve it at call time so
+			// every forge-sweep merge writes the pr_merged audit event the
+			// merged ledger observes, exactly as the GitHub merge paths do
+			// (client.RecordPRMergedAudit). Without this a forge-sweep merge
+			// reaches the forge but the dashboard's merge feed never sees it.
+			OnMerged: func(repo string, number int, method, sha string) {
+				if b.dashSrv == nil {
+					return
+				}
+				b.dashSrv.AuditLogRecord("hive", github.AuditActionPRMerged,
+					"method="+method+", sha="+sha+", path="+github.PRAuditPathForge,
+					"governor", repo, number)
+			},
 		}, forgejoSweepInterval)
 		startGiteaForgejoHint(b.ctx, func() *config.Config { return b.cfg }, b.logger, giteaForgejoHintInterval)
 	}
@@ -4073,6 +4086,7 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // inception watcher loops.
 func (b *boot) bootDashboardAPI() {
 	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetPaceUsageGauge(b.paceUsageGauge)
 	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
 		b.dashSrv.AuditBoostEvent(ev)
 		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
@@ -5702,6 +5716,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			b.reporterName,
 			b.processStartedAt.UTC().Format(time.RFC3339),
 			gitShort,
+			b.cfg.HeartbeatForge(),
 		)
 		deps.startHeartbeat(b.ctx, b.hubURL, func() *spoke.HeartbeatPayload {
 			if !b.cfg.Hub.Enabled {
@@ -5988,6 +6003,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ForgeKind:    heartbeatForge.Kind,
 				ForgeBaseURL: heartbeatForge.BaseURL,
 				ForgeLogin:   heartbeatForge.Login,
+				// Every repo off GitHub: the hub must not push its cluster's
+				// GitHub App identity onto this hive (#25413).
+				NoGitHubRepos: heartbeatForge.NoGitHubRepos,
 				// Read after Health above, so it reflects this beat's probe.
 				ForgeUnreachable:         b.dashSrv.ForgeUnreachable(),
 				GitHubAppRequired:        b.dashSrv.IsGitHubAppRequired(),
@@ -6373,9 +6391,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						NoCadenceAgents:   b.gov.NoCadenceAgents(),
 						// Plain config reads like Repos above, so this beat does
 						// not redraw a Forgejo hive as github.com (#20181).
-						ForgeKind:    hbForge.Kind,
-						ForgeBaseURL: hbForge.BaseURL,
-						ForgeLogin:   hbForge.Login,
+						ForgeKind:     hbForge.Kind,
+						ForgeBaseURL:  hbForge.BaseURL,
+						ForgeLogin:    hbForge.Login,
+						NoGitHubRepos: hbForge.NoGitHubRepos,
 					}
 
 				}, targetSHA, b.logger)

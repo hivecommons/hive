@@ -619,3 +619,28 @@ func TestPlaudPageRecordsNameTimestampForTimelessNote(t *testing.T) {
 		t.Errorf("UpdatedAt = %v, want %v so the fact's synthesized time is real, never the sync time", p.UpdatedAt, want)
 	}
 }
+
+// The recorded-time chain names the field it used, so the fact keeps both the
+// date and its origin: start, then created, then modified, then the timestamp
+// Plaud puts in the name. A file with none of them has no time at all.
+func TestPlaudFileRecordedTimeSources(t *testing.T) {
+	start := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		file       plaudFile
+		wantSource string
+		wantTime   time.Time
+	}{
+		{"start wins", plaudFile{StartAt: start, CreatedAt: start.Add(time.Hour), Name: "2026-12-02 12:02:14"}, plaudRecordedAtStart, start},
+		{"created next", plaudFile{CreatedAt: start, ModifiedAt: start.Add(time.Hour), Name: "2026-12-02 12:02:14"}, plaudRecordedAtCreated, start},
+		{"modified next", plaudFile{ModifiedAt: start, Name: "2026-12-02 12:02:14"}, plaudRecordedAtModified, start},
+		{"name last", plaudFile{Name: "2026-12-02 12:02:14"}, plaudRecordedAtName, time.Date(2026, 12, 2, 12, 2, 14, 0, time.UTC)},
+		{"nothing", plaudFile{Name: "Renamed note"}, "", time.Time{}},
+	}
+	for _, tc := range cases {
+		gotTime, gotSource := plaudFileRecordedTime(tc.file)
+		if gotSource != tc.wantSource || !gotTime.Equal(tc.wantTime) {
+			t.Errorf("%s: got (%v, %q), want (%v, %q)", tc.name, gotTime, gotSource, tc.wantTime, tc.wantSource)
+		}
+	}
+}

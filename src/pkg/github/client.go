@@ -58,9 +58,8 @@ type Client struct {
 	blockedOwnerReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
-	// issueFolds counts agent findings the issue-request watcher folded into
-	// an open twin since process start (IssueFoldCount, #24287).
-	issueFolds atomic.Int64
+	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
+	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker
@@ -339,6 +338,9 @@ type Client struct {
 	// carries no live marker: the 🔒 comment is budgeted and can be
 	// suppressed, and a claim the ledger holds must still read as a claim.
 	issueClaimLedger func(repo string, number int) (issueclaim.Claim, bool)
+	// issueClaimLedgerReady reports whether a ledger really backs
+	// issueClaimLedger (SetIssueClaimLedgerReady); nil means it always does.
+	issueClaimLedgerReady func() bool
 	// prClaimLookup resolves the duplicate-PR claim ledger's record for an
 	// issue (SetPRClaimLookup). An out-of-cycle fact on an issue the ledger
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
@@ -362,6 +364,9 @@ type Client struct {
 	// the same demand snapshot. Nil keeps the legacy label-first path for
 	// clients with no ledger (standalone use, tests).
 	issueClaimCommit IssueClaimCommit
+	// issueClaimRelease drops an agent's own claim when its relayed comment
+	// says `/unclaim` (issue_agent_unclaim.go). Nil releases nothing.
+	issueClaimRelease IssueClaimRelease
 	// issueClaimBundle is the claim-time correlation gate
 	// (issue_claim_bundle.go, hivecommons/hive#22416): a `claim` on a child
 	// whose work bundle is formable lands on the family root instead. Nil
@@ -428,6 +433,12 @@ type Client struct {
 	// change rather than once per enumeration. Guarded by issueClaimMu.
 	issueClaimCache map[string]issueClaimCacheEntry
 	issueClaimMu    sync.Mutex
+	// stageRevisions remembers the stage the issue reconciler wrote per item,
+	// so an out-of-cycle stage fact derived from an overtaken snapshot cannot
+	// put a stage back in the same cycle (stage_revision.go,
+	// hivecommons/hive#25097). Guarded by stageRevisionMu.
+	stageRevisions  map[string]stageRevisionStamp
+	stageRevisionMu sync.Mutex
 	// personComments remembers the newest person comment read for a
 	// reporter_triage issue at a given updated_at (issue_person_comment.go).
 	personComments issuePersonComments
@@ -681,6 +692,12 @@ type Client struct {
 	// query between enumerations. Zero value is ready to use.
 	stackConsolidationsMu sync.RWMutex
 	stackConsolidations   map[string]StackConsolidationIndex
+	// stackRecordMu serialises rememberStackConsolidations, so an index
+	// update and the audit rows describing it are one step: two concurrent
+	// enumerations cannot interleave their rows (#25157). Writers only; it
+	// is taken before stackConsolidationsMu, so StackCarriedIn readers never
+	// wait on the audit write.
+	stackRecordMu sync.Mutex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
@@ -825,6 +842,10 @@ type Client struct {
 	// re-installs it while the PR-request watcher goroutine may be reading it.
 	hiveIdentityMu sync.RWMutex
 	hiveIdentity   HiveIdentity
+	// relayOwnPRs remembers the open PRs ("repo#number") whose body carried a
+	// contributor relay's footer, because a later body edit can drop it
+	// (hivecommons/hive#25677).
+	relayOwnPRs sync.Map
 	// commitTrees memoizes "owner/repo@commitSHA" -> tree SHA for the
 	// duplicate-payload guard (pr_duplicate_tree.go, #5111). A commit's tree
 	// can never change, so unlike defaultBranches this cache has no staleness
@@ -1876,6 +1897,67 @@ func (p PullRequest) OnlyNonRequiredChecksFailing() bool {
 	return f != nil && f.RequiredChecksKnown && f.RequiredChecksAllReported && len(f.FailingRequiredChecks) == 0
 }
 
+// HasFailingGatingCheck reports that the head is DEFINITELY red: at least one
+// check has completed in failure/action_required and that check is one the
+// merge policy actually gates on. It is the predicate the review lane uses to
+// send a head to rework instead of spending a reviewer on it.
+//
+// It differs from HasFailingRequiredCheck in two ways, both deliberate:
+//
+//   - A check the merge policy ignores by name never makes the head red:
+//     Playwright, coverage reporting, the "(report only)" dupl job and the
+//     other advisory checks isIgnorableCICheck lists. Those carry
+//     continue-on-error or a report-only contract, so GitHub shows them red
+//     while nothing about them blocks a merge (#25259: `dupl (report only)`
+//     alone classified #25259 and #25332 as failing CI).
+//   - A known-empty required set means nothing is required, so a failure
+//     outside it is not gating. HasFailingRequiredCheck fails closed there
+//     (RequiredChecksAllReported is false for an empty set), which is right
+//     for "can this merge" but wrong for "is this head red".
+//
+// When the required set is unknown it still inspects the failing names rather
+// than failing closed on everything, so an unprotected branch with a real
+// failing test run still reads red.
+func (p PullRequest) HasFailingGatingCheck() bool {
+	return len(p.FailingGatingChecks()) > 0
+}
+
+// FailingGatingChecks names the completed failing checks that make the head
+// definitely red (HasFailingGatingCheck). Empty means the head is not red for
+// review purposes, whether because nothing failed, because every failure is a
+// non-required or ignorable check, or because the checks are still running.
+// The names are what the review queue and the dispatch log show beside
+// "rework-required".
+func (p PullRequest) FailingGatingChecks() []string {
+	if !p.HasFailingCheck() {
+		return nil
+	}
+	// A known required set is authoritative: its failures are the gate, and
+	// an ignorable name inside it still never gates.
+	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
+		return nonIgnorableChecks(f.FailingRequiredChecks)
+	}
+	// The required set is unknown, or known and fully reported with nothing
+	// required failing: filter the observed failures by name.
+	if p.OnlyNonRequiredChecksFailing() {
+		return nil
+	}
+	return nonIgnorableChecks(p.FailingChecks)
+}
+
+// nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
+// and returns the rest. It returns nil (not an empty slice) when none remain,
+// so callers can use len() as the predicate.
+func nonIgnorableChecks(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if !isIgnorableCICheck(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Mergeable is a tri-state mergeability verdict for a pull request.
 type Mergeable string
 
@@ -2043,6 +2125,12 @@ func ItemPatchKey(repo string, number int, isPR bool) string {
 // last-good enumeration rather than fetched this pass.
 func (r *ActionableResult) Stale() bool {
 	return r != nil && len(r.StaleRepos) > 0
+}
+
+// AllStale reports whether every repo's share of the result was served from
+// the last-good enumeration, i.e. nothing in it was fetched this pass.
+func (r *ActionableResult) AllStale() bool {
+	return r.Stale() && len(r.StaleRepos) == len(r.TotalByRepo)
 }
 
 type RepoCounts struct {
@@ -2633,6 +2721,11 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			continue
 		}
 
+		// A `hive-pause/` label stamped by another hive id is a stale foreign
+		// hold: it does not gate the issue (isHeld ignores it), and it is
+		// named once here so an operator can remove it (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		c.ReportStaleHivePauseHolds(c.logger, repo, issue.GetNumber(), labels)
+
 		if c.isHeld(labels) {
 			breakdown.Hold++
 			held = append(held, HoldItem{
@@ -3032,6 +3125,11 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)
 		scopeContract := reviewScopeContract(pr.GetTitle(), pr.GetBody(), owner+"/"+repoName, runKey, planRef, headRef, c.linearScopeTeams(owner+"/"+repoName))
+
+		// Same stale foreign pause report as the issue loop: a pause label
+		// another hive id stamped must not gate the PR and must be visible
+		// once so it can be cleaned (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		c.ReportStaleHivePauseHolds(c.logger, repo, pr.GetNumber(), labels)
 
 		if c.isHeld(labels) {
 			breakdown.Hold++
@@ -3864,8 +3962,21 @@ func isIgnorableCICheck(name string) bool {
 		// ("never blocks a PR", continue-on-error: true). A cancelled run
 		// must not wedge an otherwise-green PR (#22711).
 		return true
+	case "mobile-shots", "render-evidence":
+		// The dashboard screenshot jobs (dashboard-mobile-shots.yml and
+		// dashboard-render-evidence.yml) are reporting-only and
+		// continue-on-error: their workflows say they never block a merge
+		// (#25580).
+		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// A check whose name ends in "(report only)" says it never gates a merge:
+	// dupl's job in .github/workflows/dupl.yml is named "dupl (report only)"
+	// and runs with continue-on-error. Its red conclusion must not hold a PR at
+	// check-failure when the required set is unknown (#25259).
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "(report only)") {
 		return true
 	}
 	return chromiumShardCheckRE.MatchString(name)
@@ -4340,6 +4451,11 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
 		return res, fmt.Errorf("ensuring %s label: %w", label, err)
 	}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+		}
+	}
 	body := fmt.Sprintf("Approved by @%s for Hive auto-merge on green CI.", queuedBy)
 	if note = strings.TrimSpace(note); note != "" {
 		body += "\n\n" + note
@@ -4392,8 +4508,21 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		}
 		c.info("auto-merge queue: the PR is the hive's own, approval left as a comment instead of a review", "repo", full, "pr", number, "queued_by", queuedBy, "head", headSHA)
 	}
-	if err := c.AddLabels(ctx, full, number, []string{label}); err != nil {
-		return res, fmt.Errorf("adding %s label: %w", label, err)
+	// Tide needs both `lgtm` and `approved` on the head. The queue used to
+	// apply only the configured merge label (`lgtm` on a Prow repo) and bind
+	// the prow/lgtm status, so a queue-merge decision left Tide pending
+	// "Needs approved, lgtm labels" forever: the row claimed it was queued
+	// for merge and nothing could merge it (hivecommons/hive#25635). The
+	// operator's decision is an approval, so the App records the approve
+	// plugin's `approved` label beside `lgtm` for the head it was made on.
+	// Prow removes the label when the head moves, so this never outlives the
+	// reviewed head.
+	labels := []string{label}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		labels = append(labels, prowApprovedLabel)
+	}
+	if err := c.AddLabels(ctx, full, number, labels); err != nil {
+		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
 	}
 	if strings.EqualFold(label, prowLgtmLabel) {
 		if err := c.bindProwLgtm(ctx, owner, repoName, number, headSHA, queuedBy); err != nil {
@@ -5070,6 +5199,23 @@ func HasHoldLabelWith(labels, extraHoldLabels []string) bool {
 		if strings.EqualFold(strings.TrimSpace(label), HumanMergePathLabel) {
 			for _, extra := range extraHoldLabels {
 				if strings.EqualFold(strings.TrimSpace(extra), HumanMergePathLabel) {
+					return true
+				}
+			}
+			continue
+		}
+		// A per-hive pause label gates only the hive it names, matched
+		// exactly against this hive's own `hive-pause/<id>` spelling. Any
+		// other pause label was stamped by a hive that is not this one — most
+		// often one that no longer exists — so nothing here will ever lift it
+		// and honouring it freezes the item forever (rows 18524, 20809, 21298,
+		// 24964, 2026-12-18). The generic substring rule below must never see
+		// it either: a hosted hive id contains the literal "hold"
+		// ("placeHOLDer"), so `hive-pause/hosted-...-placeholder-x` otherwise
+		// reads as a generic `hold` on every hive.
+		if strings.HasPrefix(lower, HiveHoldLabelPrefix) {
+			for _, exact := range exactHoldLabels {
+				if strings.EqualFold(strings.TrimSpace(label), exact) {
 					return true
 				}
 			}
@@ -6846,26 +6992,51 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // issues themselves and among every remaining row, so the SLA order is
 // unchanged outside the one class that is deliberately front-loaded.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := effectivePriorityLabels()
-	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
-		if issues[i].EndUser != issues[j].EndUser {
-			return issues[i].EndUser
-		}
-		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
-		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
-		if leftTier != rightTier {
-			return leftTier < rightTier
-		}
-		if leftTier == 0 {
-			leftRank := actionableIssuePriorityRank(issues[i], order)
-			rightRank := actionableIssuePriorityRank(issues[j], order)
-			if leftRank != rightRank {
-				return leftRank < rightRank
-			}
-		}
-		return issues[i].AgeMinutes > issues[j].AgeMinutes
+		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+}
+
+// ActionableIssueRank is one issue's position in the operator's claim order:
+// end-user first (the customers `end-user` tag), then the priority tier (a
+// human-filed issue carrying a priority label leads, then other human work,
+// then hive-filed work a person acknowledged, then the rest), then the mapped
+// priority label itself, and finally age — oldest first.
+//
+// It is EXPORTED so the other offer surfaces (the Clanker lane endpoint and the
+// relay websocket selector) read the SAME order instead of re-deriving it.
+// There is exactly one ranking of an actionable issue.
+type ActionableIssueRank struct {
+	EndUser      bool
+	Tier         int
+	PriorityRank int
+	AgeMinutes   int
+}
+
+// ActionableIssueRankOf computes the rank of one issue with the live priority
+// configuration.
+func ActionableIssueRankOf(issue Issue) ActionableIssueRank {
+	tier := actionableIssueRankTier(issue, effectivePriorityLabels())
+	rank := ActionableIssueRank{EndUser: issue.EndUser, Tier: tier, AgeMinutes: issue.AgeMinutes}
+	if tier == 0 {
+		rank.PriorityRank = actionableIssuePriorityRank(issue, effectivePriorityOrder())
+	}
+	return rank
+}
+
+// Less reports whether r is offered before other: end user, then tier, then
+// priority label, then older first.
+func (r ActionableIssueRank) Less(other ActionableIssueRank) bool {
+	if r.EndUser != other.EndUser {
+		return r.EndUser
+	}
+	if r.Tier != other.Tier {
+		return r.Tier < other.Tier
+	}
+	if r.PriorityRank != other.PriorityRank {
+		return r.PriorityRank < other.PriorityRank
+	}
+	return r.AgeMinutes > other.AgeMinutes
 }
 
 func makeLabelSet(labels []string) map[string]struct{} {

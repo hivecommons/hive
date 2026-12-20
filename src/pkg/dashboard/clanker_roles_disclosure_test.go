@@ -61,6 +61,8 @@ const _clankerAgent = {
 const _clankerGrantsByLogin = new Map([['alice', new Set(['brainstorm', 'reviewer'])]]);
 function contributorCanGrantClankerRole() { return true; }
 function contributorClankerGranted(login) { return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set(); }
+function contributorClankerLimit() { return 0; }
+function contributorClankerRunning() { return 0; }
 
 const card = { trust_tier: 'trusted' };
 const login = 'Alice';

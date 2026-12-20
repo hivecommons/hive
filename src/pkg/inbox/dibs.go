@@ -96,7 +96,7 @@ func DibsBody(it Item, c Content) string {
 		b.WriteString("\n\n")
 	}
 	fmt.Fprintf(&b, "_Source: %s_\n", c.Provenance)
-	if !it.RecordedAt.IsZero() {
+	if hasOwnRecordedAt(it) {
 		fmt.Fprintf(&b, "_Recorded: %s_\n", it.RecordedAt.UTC().Format(time.RFC3339))
 	}
 	text := c.Transcript
