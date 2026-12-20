@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.4)
+
+### Fixed
+
+- A PR waiting for a reviewer's re-review stays at needs-decision while its checks re-run, instead of dropping to reviewed and withdrawing the request ([#25639](https://github.com/hivecommons/hive/issues/25639)).
+
 ## 2026-12-20 (v6.348.3)
 
 ### Fixed
