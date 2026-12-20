@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.8)
+
+### Fixed
+
+- A pull request no longer goes back to its contributor after the maintainer who requested changes approves the same commit; the stage pass now lets that reviewer's later approval replace their own change request. (#25653)
+
 ## 2026-12-20 (v6.348.7)
 
 ### Fixed
