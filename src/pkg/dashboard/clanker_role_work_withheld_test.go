@@ -264,12 +264,8 @@ func TestStageTrackerMarksWithheldIssues(t *testing.T) {
 	if items[0].Withheld.Filtered != filterAdmission {
 		t.Fatalf("#7 filtered = %q, want %q", items[0].Withheld.Filtered, filterAdmission)
 	}
-	if !strings.Contains(items[0].Caption, "claimed by @Karibhou") || strings.Contains(items[0].Caption, "waiting for the scanner") {
-		t.Fatalf("#7 caption = %q, want the withheld reason instead of waiting-for-the-scanner", items[0].Caption)
-	}
-	if items[0].Actor != "" {
-		t.Fatalf("#7 actor = %q, want cleared: nobody is being handed this", items[0].Actor)
-	}
+	// The row's own caption is the stage engine's; the withheld reason rides
+	// the payload (the board draws its chip from it), not a caption rewrite.
 	if items[1].Withheld != nil {
 		t.Fatalf("#8 (offerable) wrongly withheld: %+v", items[1].Withheld)
 	}

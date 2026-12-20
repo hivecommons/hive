@@ -1871,8 +1871,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if unmintableRepoSeen {
 			// #14003: retain the recorded failure on later ready requests,
-			// not only in the selection call that discovered it.
-			return h.taskUnavailable(taskUnavailableRepoUnmintable)
+			// not only in the selection call that discovered it. #25647: the
+			// filtered counts ride along, so the relay's "N listed items were
+			// not offered to you" summary accounts for every item — the
+			// unmintable repository's issues AND the claimed / tracker drops
+			// of the same pass. Measured live, this bare answer is what made
+			// an eligible item in a second repo invisible.
+			msg := h.taskUnavailable(taskUnavailableRepoUnmintable)
+			msg.Filtered = filtered
+			return msg
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -90,7 +89,10 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 		// A row that already says why it is parked keeps its own story: the
 		// hold pill, the human gate, the enumeration bucket and the advisory
 		// note are each a stronger, row-specific signal than the ladder's.
-		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil {
+		// A dependency refusal is the convergence surface's own vocabulary —
+		// its caption already names the blockers — so it is left to it.
+		if it.Hold != nil || it.NeedsHuman || it.OnHold || it.Bucket != "" || it.Advisory != nil ||
+			isConvergenceWithheldReason(w.Reason) {
 			continue
 		}
 		it.Withheld = &StageTrackerWithheld{
@@ -98,14 +100,6 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			Filtered: withheldFilteredKey(w.Reason),
 			Short:    withheldShortPhrase(w),
 			Detail:   w.Detail,
-		}
-		// The actionable caption is the one that claims workability
-		// ("waiting for the scanner to pick it up"): with the ladder
-		// refusing the item it must not. The stage itself is untouched —
-		// display only, exactly like Umbrella / OwnerOnly.
-		if it.Stage == stagelabels.Actionable.Number() {
-			it.Caption = "Not offerable right now — " + it.Withheld.Short
-			it.Actor = ""
 		}
 	}
 }
