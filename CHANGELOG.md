@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.347.0)
+
+### Added
+
+- hub: a tunnelled self-hosted hive's dashboard is now served on a host of its own, `https://<hive-id>.<HIVE_HUB_TUNNEL_DASHBOARD_DOMAIN>/`, admitted only for its owner through a single-use hub handoff and a host-only gate cookie, and no longer under the hub's `/h/<hive-id>/` path, so a hive's pages can never share the hub's or another hive's cookies and storage ([#25544](https://github.com/hivecommons/hive/issues/25544)).
+
 ## 2026-12-20 (v6.346.2)
 
 ### Fixed
