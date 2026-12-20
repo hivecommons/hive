@@ -360,7 +360,6 @@ governor.budget.coins.<key>.budget # TODO #11854
 governor.budget.coins.<key>.label # TODO #11854
 governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
-governor.budget.pace_offload # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.max_roles # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.min_elapsed_pct # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.min_step_minutes # advice-only budget pace; yaml-only
