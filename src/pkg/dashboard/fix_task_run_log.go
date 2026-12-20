@@ -194,6 +194,7 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 		ResolvedModel:       c.resolvedModel,
 		ResolvedModelSource: c.resolvedModelSource,
 		ResolvedModelStatus: c.resolvedModelStatus,
+		ModelsUsed:          c.modelsUsed,
 		AdvisorModel:        c.advisorModel,
 		AdvisorEffort:       c.advisorEffort,
 		RunConfig:           h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
