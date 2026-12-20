@@ -503,7 +503,9 @@ func TestUnregisteredClankerRoleWarnsOnConfiguredFloor(t *testing.T) {
 	s := presenceTestServer(t,
 		[]string{"reviewer"},
 		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
-	s.deps.Config.Agents["reviewer"].Replicas = 2
+	reviewer := s.deps.Config.Agents["reviewer"]
+	reviewer.Replicas = 2
+	s.deps.Config.Agents["reviewer"] = reviewer
 	now := time.Now()
 
 	unreg := s.unregisteredClankerRoles(now)
