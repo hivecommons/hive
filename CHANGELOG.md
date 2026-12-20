@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.1)
+
+### Fixed
+
+- Squash merges made by the hive now credit everyone who wrote a commit on the branch with a `Co-authored-by` line, so a contributor whose commits were adopted into someone else's PR keeps credit for the landed change; a person the message already credits is recognised under any address shape and not named twice ([#25525](https://github.com/hivecommons/hive/issues/25525)).
+
 ## 2026-12-20 (v6.342.0)
 
 ### Added
