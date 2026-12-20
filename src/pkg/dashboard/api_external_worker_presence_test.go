@@ -485,12 +485,14 @@ func TestUnregisteredClankerRoleQuietWhenIdle(t *testing.T) {
 		t.Fatalf("an idle granted role with an empty lane warned: %+v", unreg)
 	}
 
-	// Two actionable issues in the scanner lane (the role's own name is the
-	// fallback keyword) are runnable work: the warning must come back and
-	// count them, not page the lane at one.
+	// Two issues in the scanner lane are runnable work: the warning must
+	// come back and count them, not page the lane at one. The scanner lane
+	// reads the board's actionable band (#25683), so the issues carry
+	// stage/010-actionable the way real scanner work does — a title keyword
+	// alone no longer routes work to the scanner.
 	setStatusIssues(s,
-		map[string]any{"number": float64(1), "title": "scanner keeps crashing", "author": "bob"},
-		map[string]any{"number": float64(2), "title": "fix the scanner queue", "author": "bob"})
+		map[string]any{"number": float64(1), "title": "scanner keeps crashing", "author": "bob", "labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "fix the widget queue", "author": "bob", "labels": []any{"stage/010-actionable"}})
 	unreg := s.unregisteredClankerRoles(now)
 	if len(unreg) != 1 || unreg[0].Role != "scanner" {
 		t.Fatalf("unregistered roles = %+v, want scanner once its lane has work", unreg)
