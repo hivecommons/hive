@@ -102,7 +102,7 @@ func TestMergeNowRefusesPendingDCO(t *testing.T) {
 // same summary as merge-now's CI gate, where the DCO sign-off is counted
 // apart from the CI checks. A red sign-off must refuse queue-merge too — the
 // sweep's merge gate refuses on it, so queueing would park the row in the
-// merge band on a head that can never merge (hivecommons/hive#25338).
+// merge band on a head that can never merge (hivecommons/hive#25635).
 func TestQueueMergeRefusesFailingDCO(t *testing.T) {
 	mock := &repoItemDecisionMock{prForeign: true, prDCORed: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
 	srv := newRepoItemDecisionServer(t, mock)

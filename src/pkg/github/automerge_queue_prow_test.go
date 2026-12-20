@@ -114,7 +114,7 @@ func TestQueuePRAutoMergeBindsProwLgtm(t *testing.T) {
 				t.Fatalf("comments = %d, want 0", rec.comments)
 			}
 			// Tide needs both labels: applying only lgtm left the PR at
-			// stage/080 unable to merge (hivecommons/hive#25338).
+			// stage/080 unable to merge (hivecommons/hive#25635).
 			if !slices.Contains(rec.labels, label) || !slices.Contains(rec.labels, prowApprovedLabel) {
 				t.Fatalf("labels applied = %v, want %s and approved", rec.labels, label)
 			}

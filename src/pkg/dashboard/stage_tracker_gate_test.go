@@ -277,7 +277,7 @@ func TestStageTrackerHumanGateAnsweredVia(t *testing.T) {
 	}
 }
 
-// TestStageTrackerMergeQueueWaitNamesTideBlocker is hivecommons/hive#25338:
+// TestStageTrackerMergeQueueWaitNamesTideBlocker is hivecommons/hive#25635:
 // a PR at the merge gate whose only non-passing status is Tide's pending
 // "Not mergeable. Needs approved, lgtm labels." must say which label is
 // missing, not only "waiting on the merge queue". When the labels are all
@@ -294,7 +294,7 @@ func TestStageTrackerMergeQueueWaitNamesTideBlocker(t *testing.T) {
 			}}
 	}
 	row := func(labels ...string) StageTrackerItem {
-		return StageTrackerItem{Repo: "hivecommons/hive", Number: 25338, Kind: "pr", Stage: 80, Head: head,
+		return StageTrackerItem{Repo: "hivecommons/hive", Number: 25635, Kind: "pr", Stage: 80, Head: head,
 			Labels: labels, CIActivity: stageTrackerCIActivity(github.PullRequest{HeadSHA: head, CIActivity: tide()}, now)}
 	}
 
@@ -319,7 +319,7 @@ func TestStageTrackerMergeQueueWaitNamesTideBlocker(t *testing.T) {
 // TestStageTrackerActivityKeepsTide: the CI tally stays green (Tide is a
 // merge bot, not a test), while the row can still read Tide's pending
 // status. Without this, the gate had no way to tell a green head waiting on
-// labels from one waiting on a check (hivecommons/hive#25338).
+// labels from one waiting on a check (hivecommons/hive#25635).
 func TestStageTrackerActivityKeepsTide(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	const head = "47598f58eb89a09f9bc94895773c88849cdf2cf2"

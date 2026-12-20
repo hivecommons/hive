@@ -4505,7 +4505,7 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// apply only the configured merge label (`lgtm` on a Prow repo) and bind
 	// the prow/lgtm status, so a queue-merge decision left Tide pending
 	// "Needs approved, lgtm labels" forever: the row claimed it was queued
-	// for merge and nothing could merge it (hivecommons/hive#25338). The
+	// for merge and nothing could merge it (hivecommons/hive#25635). The
 	// operator's decision is an approval, so the App records the approve
 	// plugin's `approved` label beside `lgtm` for the head it was made on.
 	// Prow removes the label when the head moves, so this never outlives the

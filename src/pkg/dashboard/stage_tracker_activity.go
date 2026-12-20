@@ -70,7 +70,7 @@ type StageTrackerActivity struct {
 	// successful. Prow states the missing merge prerequisites in its
 	// description ("Not mergeable. Needs approved, lgtm labels."), so the
 	// merge-gate row can name the real blocker instead of saying only
-	// "waiting on the merge queue" (hivecommons/hive#25338).
+	// "waiting on the merge queue" (hivecommons/hive#25635).
 	Tide *StageTrackerTide `json:"tide,omitempty"`
 }
 

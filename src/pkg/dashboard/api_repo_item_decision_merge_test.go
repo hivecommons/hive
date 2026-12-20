@@ -82,7 +82,7 @@ func TestRepoItemDecisionQueueMergeApprovesForTheSweep(t *testing.T) {
 		t.Fatalf("approval must carry the dashboard note: %v", mock.reviews[0]["body"])
 	}
 	// Tide needs lgtm AND approved: applying only the auto-merge label left
-	// the PR at stage/080 with tide pending forever (#25338).
+	// the PR at stage/080 with tide pending forever (#25635).
 	if len(mock.added) != 2 || !slices.Contains(mock.added, srv.deps.GHClient.AutoMergeLabel()) || !slices.Contains(mock.added, prowApprovedLabelForTest) {
 		t.Fatalf("labels added = %v, want the auto-merge label and approved", mock.added)
 	}
@@ -98,7 +98,7 @@ const prowApprovedLabelForTest = "approved"
 // TestRepoItemDecisionQueueMergeRefusesRedHead: a queue-merge on a head whose
 // CI is already failing records and labels nothing, answers 409 and names the
 // red check. The row must not claim the item is queued when the queue could
-// never merge it (#25338).
+// never merge it (#25635).
 func TestRepoItemDecisionQueueMergeRefusesRedHead(t *testing.T) {
 	mock := &repoItemDecisionMock{prForeign: true, prRedCI: true, prLabels: []string{"stage/080-awaiting-merge-admission"}}
 	srv := newRepoItemDecisionServer(t, mock)

@@ -753,7 +753,7 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		// approval and put the row in the merge band on the strength of
 		// checks that cannot pass without a fix. Refuse before anything is
 		// admitted, labelled or posted, and name the red checks
-		// (hivecommons/hive#25338). Pending checks are fine: the queue waits
+		// (hivecommons/hive#25635). Pending checks are fine: the queue waits
 		// for them.
 		red, err := gh.PRRedChecks(ctx, repoFull, number)
 		if err != nil {

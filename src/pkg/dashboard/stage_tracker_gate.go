@@ -86,7 +86,7 @@ func stageTrackerMergeQueueMissingLabels(labels []string) []string {
 // pending status says what the merge still needs; when the row's labels show
 // one of Tide's labels is missing, that label is named first, then Tide's own
 // words. A row nothing can name keeps the historical "the merge queue"
-// (hivecommons/hive#25338).
+// (hivecommons/hive#25635).
 func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
 	text := "the merge queue"
 	var tide *StageTrackerTide
@@ -548,7 +548,7 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 // build naming an item that sits at the merge gate and still cannot merge,
 // with the reason the row carries. The fall-back loop used to be invisible:
 // the row said "waiting on the merge queue" and no log said which label or
-// check was missing (hivecommons/hive#25338).
+// check was missing (hivecommons/hive#25635).
 func (s *Server) stageTrackerLogMergeQueueBlockers(items []StageTrackerItem) {
 	if s == nil || s.deps == nil || s.deps.Logger == nil {
 		return

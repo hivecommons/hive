@@ -14,7 +14,7 @@ per-perspective verdicts on the head. `tide?` (on `ci_activity` only) is Prow's
 Tide commit status on the head while it has not concluded success, as
 `{state, conclusion?, description?, url?}`; it stays out of the check counts, and
 the merge-gate row reads Tide's description and names a missing `lgtm` /
-`approved` label from it ([#25338](https://github.com/hivecommons/hive/issues/25338)). `checks_stuck?` names the pending checks
+`approved` label from it ([#25635](https://github.com/hivecommons/hive/issues/25635)). `checks_stuck?` names the pending checks
 that have been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER`
 (default `2h`) and `stuck_since?` is when the oldest of them started: such a
 check is not running in any useful sense, and when every pending check is stuck

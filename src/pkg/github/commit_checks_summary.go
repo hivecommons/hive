@@ -72,7 +72,7 @@ func SummarizeCommitChecksRequired(ctx context.Context, client *gh.Client, owner
 // PRRedChecks names the red gating checks on a PR's current head. A merge
 // decision reads it before it records any approval: a queue-merge on a head
 // whose CI is already failing must refuse and name the check instead of
-// claiming the item is queued (hivecommons/hive#25338). Pending checks are
+// claiming the item is queued (hivecommons/hive#25635). Pending checks are
 // not red: the merge queue is allowed to wait for them. Merge-metadata
 // contexts (tide, …) never count as red, but a DCO sign-off that concluded
 // failure does: the merge gate refuses on it like any other red check, so
