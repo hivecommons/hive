@@ -28543,7 +28543,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (item.kind === 'issue' && Array.isArray(item.linked_prs) && item.linked_prs.length) lines.push('Covering PR: ' + item.linked_prs.map(lp => Number(lp.number) || 0).sort((x, y) => x - y).map(n => '#' + n).join(', '));
       else if (item.kind === 'issue' && item.linked_pr) lines.push('Covering PR: #' + item.linked_pr + (typeof stageTrackerLineageClause === 'function' ? stageTrackerLineageClause(item) : ''));
       // Why the hive is not handing this issue to a contributor while its
-      // stage reads as workable (hivecommons/hive#25647).
+      // stage reads as workable (the 2026-12-20 role-work incident).
       if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Held back from offer: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
       let actorLine = stageTrackerActorTip(item).replace(/^ · /, '');
       // The 035 next-move why is the caption again in lower case ("a human
@@ -28642,7 +28642,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
     // An issue the hive withholds from contributor offer while its stage
-    // still reads as workable (hivecommons/hive#25647): the server's
+    // still reads as workable: the server's
     // `withheld` carries the ladder's refusal. The chip says why in the
     // operator's own scan ("covered by #152", "tracker", "claimed by
     // @Karibhou") and its hover carries the ladder's sentence plus the

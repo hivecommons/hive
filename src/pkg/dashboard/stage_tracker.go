@@ -424,7 +424,7 @@ type StageTrackerItem struct {
 	// (contribute_offerability.go) refuses for every contributor right now —
 	// a live claim, an open covering PR, a tracker, a cooldown — while the
 	// row's stage still reads as workable (labels lag the ledger;
-	// hivecommons/hive#25647). The board must not claim an item is workable
+	// measured live 2026-12-20). The board must not claim an item is workable
 	// when the hive withholds it: the row wears a "held back · …" chip and
 	// its tooltip names the reason. Absent on rows that already say why they
 	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a

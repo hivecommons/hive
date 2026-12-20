@@ -12,7 +12,8 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// The #25647 regression suite. Measured live on a hosted hive (2026-12-20):
+// The role-work offerable-depth regression suite. Measured live on a hosted
+// hive (2026-12-20):
 // GET /api/contribute/role-work?role=scanner returned a claimed issue and an
 // issue covered by an open PR as its items, the cluster autoscaler kept
 // scanner replicas up for them, and the dispatcher refused both - while an
@@ -271,6 +272,65 @@ func TestStageTrackerMarksWithheldIssues(t *testing.T) {
 	}
 	if items[2].Withheld == nil || items[2].Withheld.Reason != withheldReasonTracker || items[2].Withheld.Short != "tracker" {
 		t.Fatalf("#9 withheld = %+v, want the tracker reason", items[2].Withheld)
+	}
+}
+
+// TestRoleWorkLaneTotalCountsPastTheWithheldPageCap pins the totals' honesty:
+// the withheld array is one page (capped at clankerLaneWorkMaxLimit rows),
+// but lane_total and total count every withheld item, so a lane with more
+// withheld work than one page still reports its true depth instead of
+// silently shrinking.
+func TestRoleWorkLaneTotalCountsPastTheWithheldPageCap(t *testing.T) {
+	s := roleWorkTestServer(t)
+	// One disabled repository holding more actionable issues than the
+	// withheld page carries: every one of them is withheld for the same
+	// repository-level reason.
+	s.deps.Config.Hub.DisabledRepos = []string{"myorg/repo1"}
+	issues := make([]any, 0, clankerLaneWorkMaxLimit+5)
+	for i := 1; i <= clankerLaneWorkMaxLimit+5; i++ {
+		issues = append(issues, map[string]any{
+			"number": float64(i), "title": "bug in a disabled repository", "author": "bob",
+		})
+	}
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = issues
+	s.statusMu.Unlock()
+
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Items) != 0 || resp.OfferableTotal != 0 {
+		t.Fatalf("items = %d (offerable_total %d), want nothing offerable in a disabled repository", len(resp.Items), resp.OfferableTotal)
+	}
+	if len(resp.Withheld) != clankerLaneWorkMaxLimit {
+		t.Fatalf("withheld page = %d rows, want the %d-row cap", len(resp.Withheld), clankerLaneWorkMaxLimit)
+	}
+	want := clankerLaneWorkMaxLimit + 5
+	if resp.LaneTotal != want || resp.Total != want {
+		t.Fatalf("lane_total = %d, total = %d, want %d: the totals must count past the page cap", resp.LaneTotal, resp.Total, want)
+	}
+	if resp.Withheld[0].Reason != withheldReasonDisabledRepo || resp.Withheld[0].Filtered != filterDisabledRepo {
+		t.Fatalf("withheld row = %+v, want the disabled-repository reason", resp.Withheld[0])
+	}
+}
+
+// TestWithheldShortPhraseCoversTheWholeVocabulary pins that every reason
+// code the withheld panel can emit renders a short phrase, so a future code
+// cannot reach the lane and the board in a different register than the
+// Withheld panel (the completeness rule withheldReasonTags already carries).
+func TestWithheldShortPhraseCoversTheWholeVocabulary(t *testing.T) {
+	if len(withheldReasonLabels) == 0 {
+		t.Fatal("no reason vocabulary to check")
+	}
+	for reason := range withheldReasonLabels {
+		if got := withheldShortPhrase(AdmissionWithheldItem{Reason: reason}); strings.TrimSpace(got) == "" {
+			t.Fatalf("reason %q renders an empty short phrase", reason)
+		}
 	}
 }
 

@@ -10,7 +10,8 @@ import (
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
-// The ONE admission ladder (hivecommons/hive#25647's family of defects).
+// The ONE admission ladder (the role-work offerable-depth defect, measured
+// live on a hosted hive 2026-12-20).
 //
 // Three surfaces answer "is this item offerable to a contributor right now?":
 // the websocket dispatcher (selectTask), the Operations ready-work queue

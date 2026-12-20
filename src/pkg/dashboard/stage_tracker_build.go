@@ -773,7 +773,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
-	// #25647: an issue the ONE admission ladder withholds must not read as
+	// The 2026-12-20 role-work incident: an issue the ONE admission ladder
+	// withholds must not read as
 	// workable on the board. Runs after link resolution so covered rows keep
 	// their nested PRs, and before the human counts so a withheld row is not
 	// also counted as waiting on a person.

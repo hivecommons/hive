@@ -330,7 +330,8 @@ const (
 	filterRoleMismatch               = "role_mismatch"
 	filterConfigFilter               = "denied_by_filter"
 	filterAssignedToOthers           = "assigned_to_others"
-	// filterRepoOutOfScope (#25647's silent-drop half): the connection's
+	// filterRepoOutOfScope (the silent-drop half of the 2026-12-20 role-work
+	// incident): the connection's
 	// acknowledged repo scope excludes the repository. Counted so a scoped
 	// relay's "N listed items were not offered to you" arithmetic accounts for
 	// every item it can see rather than silently omitting the out-of-scope
@@ -1251,7 +1252,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 		}
 		if !inScope {
-			// #25647: counted, not silent. A scoped relay's refused-ready
+			// Counted, not silent (the 2026-12-20 role-work incident). A scoped
+			// relay's refused-ready
 			// summary must account for every listed item; an out-of-scope
 			// repository dropped without a count made an eligible item in a
 			// second repo invisible - neither offered nor named as withheld.
@@ -1295,7 +1297,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// #7869: the App could not mint a token scoped to this repo moments ago
 			// (renamed / deleted / dropped from the installation). Offering its items
 			// would fail the same way; skip the whole repo until the cooldown lapses.
-			// #25647: the skip is COUNTED, never silent - measured live, an
+			// The skip is COUNTED, never silent - measured live (2026-12-20), an
 			// eligible unclaimed issue in an unmintable second repo was neither
 			// offered nor named in the relay's "N listed items were not offered
 			// to you" summary, so it was never dispatched and nobody could tell
@@ -1314,7 +1316,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// nothing is booked against its issues. Logged once per hold, not on
 		// every scan.
 		if hold, held, first := h.contributorRepoPushHoldSkip(contributorFlapIdentity(c), repo.Full, time.Now()); held {
-			// Counted like every other drop (#25647): the message names the
+			// Counted like every other drop: the message names the
 			// held repositories, and the filtered count says how many items
 			// they hold so the relay's arithmetic is total.
 			issuesSeen += len(repo.ActionableIssues)
@@ -1871,7 +1873,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if unmintableRepoSeen {
 			// #14003: retain the recorded failure on later ready requests,
-			// not only in the selection call that discovered it. #25647: the
+			// not only in the selection call that discovered it. The 2026-12-20
+			// role-work incident's own shape: the
 			// filtered counts ride along, so the relay's "N listed items were
 			// not offered to you" summary accounts for every item — the
 			// unmintable repository's issues AND the claimed / tracker drops

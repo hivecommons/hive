@@ -9,7 +9,8 @@ import (
 )
 
 // StageTrackerWithheld is the ONE admission ladder's refusal projected onto a
-// board row (hivecommons/hive#25647): the hive withholds this issue from
+// board row (the 2026-12-20 role-work incident): the hive withholds this
+// issue from
 // every contributor right now, and this is why — while the row's own stage
 // still reads as workable, because the stage labels lag the ledger.
 type StageTrackerWithheld struct {
@@ -29,7 +30,8 @@ type StageTrackerWithheld struct {
 
 // stageTrackerApplyWithheld runs the ONE admission ladder over the tracker's
 // actionable issue rows and records each refusal on the row
-// (hivecommons/hive#25647). Measured live: a contributor-claimed issue and an
+// (measured live 2026-12-20, on a hosted hive): a contributor-claimed
+// issue and an
 // issue covered by an open PR sat at stage/010-actionable reading "waiting
 // for the scanner" while the dispatcher refused both — the operator read the
 // board as available work and could not tell why the scanners idled.
@@ -107,7 +109,7 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 // stageTrackerCoveredIssueWord names the issues a PR row's own "Unassigned"
 // chevron is holding back: "covers #25244, #25245". The operator reading
 // "Unassigned · next: …" beside a non-empty role-work lane concluded the work
-// was available; naming the covered issues says why it is not (#25647).
+// was available; naming the covered issues says why it is not.
 // "" when the PR closes no listed issues.
 func stageTrackerCoveredIssueWord(it *StageTrackerItem) string {
 	if it == nil || len(it.LinkedIssues) == 0 {

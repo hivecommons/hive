@@ -362,7 +362,8 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 			out.Since = nil
 		}
 		out.Caption = prProgressUnassignedWord
-		// #25647: the badge must not claim an item is workable when the
+		// The 2026-12-20 role-work incident: the badge must not claim an item
+		// is workable when the
 		// hive withholds it. A row carrying the ladder's refusal shows the
 		// reason ("covered by #152", "claimed by @Karibhou") alongside
 		// "Unassigned" — and drops the "next:" promise, because nobody is

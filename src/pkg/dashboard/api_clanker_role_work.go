@@ -192,7 +192,7 @@ type clankerRoleWorkItem struct {
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and
-// why. Measured live (hivecommons/hive#25647, 2026-12-20): the issue lane
+// why. Measured live (2026-12-20, on a hosted hive): the issue lane
 // reported its RAW size, so a scanner role advertised a claimed issue and an
 // issue covered by an open PR as offerable work, the cluster autoscaler kept
 // scanner replicas up for them, and the dispatcher then refused both - the
@@ -238,7 +238,7 @@ type clankerRoleWorkResponse struct {
 	Source      string          `json:"source,omitempty"`
 	Reason      string          `json:"reason,omitempty"`
 	Limit       int             `json:"limit"`
-	// Total is the RAW lane size: offerable plus withheld (#25647). Kept for
+	// Total is the RAW lane size: offerable plus withheld. Kept for
 	// callers that read the old field; the two numbers below say the same
 	// thing by name.
 	Total int `json:"total"`
@@ -248,10 +248,11 @@ type clankerRoleWorkResponse struct {
 	// out - the number a queue-depth autoscaler may scale on.
 	OfferableTotal int `json:"offerable_total"`
 	// Withheld are the lane items the ONE admission ladder refuses, each with
-	// its reason. Items + Withheld is the whole lane: nothing in the lane is
-	// silently dropped (the one documented exception: an item released after
-	// a push and still settling is owned by CI/review and appears in
-	// neither until its head moves or the settle window lapses).
+	// its reason. Nothing in the lane is silently dropped: items + withheld
+	// is the whole lane, and lane_total counts every withheld item even past
+	// this array's 200-row page cap. (The one item that appears in neither
+	// list is one released after a push and still settling: CI/review own it
+	// until its head moves or the settle window lapses.)
 	Withheld []clankerRoleWorkWithheld `json:"withheld"`
 	// ClaimTTLS is how long a claim taken from this lane lasts without
 	// renewal, so a worker renews at a third of it instead of assuming the
@@ -766,11 +767,11 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = resp.Total
 		resp.OfferableTotal = resp.Total
 	case clankerLaneIssues:
-		items, withheldRows, offerable := s.clankerUnclaimedItems(role, limit)
+		items, withheldRows, offerable, withheldTotal := s.clankerUnclaimedItems(role, limit)
 		resp.Items = items
 		resp.Withheld = withheldRows
 		resp.OfferableTotal = offerable
-		resp.LaneTotal = offerable + len(withheldRows)
+		resp.LaneTotal = offerable + withheldTotal
 		resp.Total = resp.LaneTotal
 	}
 	jsonResponse(w, resp)
@@ -779,20 +780,23 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 // clankerUnclaimedItems is the issue lane's whole unclaimed set, in the one
 // operator order (unclaimed_order.go): actionable issues, PRs that failed CI
 // and PRs that failed review together - now split by the ONE admission ladder
-// into what is actually offerable and what the hive withholds (#25647).
+// into what is actually offerable and what the hive withholds.
 // limit bounds the items page; the withheld page is bounded at
-// clankerLaneWorkMaxLimit; the returned offerable count is the PRE-limit
-// depth, so a queue-depth autoscaler reads the whole lane, not one page.
-// Items settled after a push are left out until their head moves or the
-// settlement lapses (CI/review own them meanwhile).
-func (s *Server) clankerUnclaimedItems(role string, limit int) ([]clankerRoleWorkItem, []clankerRoleWorkWithheld, int) {
-	items, withheld := s.clankerIssueLaneItems(role, 0)
+// clankerLaneWorkMaxLimit. The two returned counts are the PRE-limit depths -
+// offerable and withheld - so the totals describe the whole lane, not one
+// page: a queue-depth autoscaler and lane_total read the true numbers even
+// when either list is truncated for the payload. Items settled after a push
+// are left out until their head moves or the settlement lapses (CI/review own
+// them meanwhile).
+func (s *Server) clankerUnclaimedItems(role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal int) {
+	items, withheld = s.clankerIssueLaneItems(role, 0)
 	items = append(items, s.clankerFixLaneItems(role)...)
 	// The operator's explicit queue pin is the top key on both surfaces
 	// (#queue-reorder), then the shared end-user/priority/age order.
 	s.sortUnclaimedByOperatorPin(items)
 	sortUnclaimedItems(items)
-	offerable := len(items)
+	offerableTotal = len(items)
+	withheldTotal = len(withheld)
 	if limit > 0 && len(items) > limit {
 		items = items[:limit]
 	}
@@ -805,7 +809,7 @@ func (s *Server) clankerUnclaimedItems(role string, limit int) ([]clankerRoleWor
 	if withheld == nil {
 		withheld = []clankerRoleWorkWithheld{}
 	}
-	return items, withheld, offerable
+	return items, withheld, offerableTotal, withheldTotal
 }
 
 // sortUnclaimedByOperatorPin applies the operator's persisted queue override
@@ -880,7 +884,7 @@ func (s *Server) clankerFixLaneItems(role string) []clankerRoleWorkItem {
 // reads, applies the same lane matcher, and now applies the same withholding
 // predicates - a claimed issue, an issue covered by an open PR, a tracker, a
 // cooldown or a repository-level refusal appears in the withheld list with
-// its reason instead of inflating the lane (#25647). limit 0 means the whole
+// its reason instead of inflating the lane. limit 0 means the whole
 // lane (the unclaimed-set builder sorts before it pages); a positive limit
 // truncates the items page.
 //
