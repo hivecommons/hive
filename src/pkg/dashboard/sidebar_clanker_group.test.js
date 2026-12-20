@@ -343,8 +343,10 @@ test('an instance row keeps its id and its active items on one line', () => {
   assert.doesNotMatch(body, /oc-clanker-instance-head/, 'the id is not on its own header row');
   const [working, idle] = instances;
   // id, then the middot separator, then the item — all inside the one row.
+  // The separator search starts at the id TEXT: the id's title attribute
+  // carries its own middot ("worker-1 · connected …") before the text.
   const idAt = working.indexOf('>worker-1<');
-  const sepAt = working.indexOf('·');
+  const sepAt = working.indexOf('·', idAt);
   const itemAt = working.indexOf('acme/widgets#42');
   assert.ok(idAt !== -1 && sepAt !== -1 && itemAt !== -1, 'the working row carries id, separator and item: ' + working);
   assert.ok(idAt < sepAt && sepAt < itemAt, 'id, separator and item are in order on one line: ' + working);
@@ -352,7 +354,8 @@ test('an instance row keeps its id and its active items on one line', () => {
   assert.match(working, /<span class="oc-clanker-item-state">working<\/span>/, 'the state word rides the same line');
   assert.match(idle, />worker-2</);
   assert.match(idle, /<span class="oc-clanker-idle">idle<\/span>/, 'an idle instance says idle on the same line');
-  assert.ok(idle.indexOf('·') > idle.indexOf('>worker-2<'), 'the idle marker follows the separator');
+  const idleIdAt = idle.indexOf('>worker-2<');
+  assert.ok(idle.indexOf('·', idleIdAt) > idleIdAt, 'the idle marker follows the separator');
 });
 
 // ── Expandable left-menu rows (#25223) ────────────────────────────────────
