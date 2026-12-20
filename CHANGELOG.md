@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.2)
+
+### Fixed
+
+- A contributor agent whose PR is opened under the hive's bot account keeps its task when it rewrites the PR description, so filling in test results no longer ends the task early (#25677).
+
+## 2026-12-20 (v6.349.1)
+
+### Changed
+
+- The built-in close and park notices for pull requests from unapproved authors now ask for an issue first, then explain that pull requests come from the shared contributor pool and how to join it; custom notices are unchanged. (#25666)
+
+### Fixed
+
+- On a repository with hive auto-merge off, a trusted bot's pull request whose review is advisory (`auto_merge.trusted_bot_skip_review`) now stays at `stage/090-ready-for-human-merge` instead of showing `stage/070-fixing` with nobody fixing it ([#25656](https://github.com/hivecommons/hive/issues/25656)).
+
+## 2026-12-20 (v6.349.0)
+
+### Added
+
+- My Hives and the hub dashboard now link to a self-hosted hive's tunnelled dashboard (`hub.tunnel_dashboard`) and sign its owner in on the hive, so a hive on a private network no longer needs a public address or a second sign-in; a tunnel that is down shows as unreachable (#25648).
+
 ## 2026-12-20 (v6.348.10)
 
 ### Fixed
