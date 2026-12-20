@@ -27263,7 +27263,7 @@
           "Contribute"
         ],
         "summary": "List external Clanker workers and unregistered granted roles",
-        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Never authority.",
+        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items, plus notAuthorized and the hub's authorizationReason when the gate refuses the row); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat that also has a reason to want a runner — runnable lane work, a configured replica floor, or a grant that caps max_runners. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier; a worker the gate refuses stays listed, marked notAuthorized with the hub's own authorizationReason, and stops covering its role in unregistered. Never authority.",
         "responses": {
           "200": {
             "description": "ok, display_only, workers and unregistered."

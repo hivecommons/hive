@@ -1057,11 +1057,14 @@ func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Req
 	}
 	login := strings.TrimSpace(req.Login)
 	role := normalizeAgentRole(req.Role)
-	action := normalizeAgentRole(req.Action)
-	if action != "authorize" && action != "block" {
+	// The action verb is not a role name: parse it with the plain string
+	// helpers rather than the role-named normalizer.
+	action := strings.TrimSpace(req.Action)
+	if !strings.EqualFold(action, "authorize") && !strings.EqualFold(action, "block") {
 		jsonError(w, "action must be authorize or block", http.StatusBadRequest)
 		return
 	}
+	action = strings.ToLower(action)
 	cfg := s.laneConfig()
 	if cfg == nil {
 		jsonError(w, "hive configuration unavailable", http.StatusInternalServerError)
