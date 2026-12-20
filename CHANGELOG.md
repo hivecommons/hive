@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.0)
+
+### Added
+
+- Added `pkg/contributorqueue`, the claim/submit state machine the contributor MCP will serve (not yet wired to a GitHub store): external agents list, claim (atomic compare-and-set with a 30m heartbeat lease, a per-writer per-agent cap and the trust tier each task advertises enforced server-side, wearing the shared `hive/claimed-by-human` label and a `hive:claim kind=contributor` record the issue reconciler honours, rolled back if its label writes fail), heartbeat, submit, release and park Hive issues through stage-label transitions keyed off `pkg/stagelabels`, with every action landing as a label or ledger comment on the issue, illegal transitions refused with the current stage, `needs_human` parking at `stage/045-needs-decision`, and a claim whose writer restarted or whose lease lapsed unattended still readable from, and reclaimable through, the issue's own ledger ([#25286](https://github.com/hivecommons/hive/issues/25286)). A contributor marker counts only in a comment by the configured relay author (`Options.LedgerAuthor`), its expiry is clamped to the record's own start plus the TTL, claims are ordered by the marker's start instant rather than comment position, a stale reclaim is stamped strictly after the lapsed record so the hive reads the new claim, and `submit_work` requires an `#N` or an `<owner>/<repo>/issues/N` link to the claimed issue's own repository.
+- Add a rework call with a short acceptance window: when an item's PR has failed CI or had changes requested at its current head, the hub offers the rework to the current claim holder for `hub.rework_accept_window_s` (default 60s, floor 15s, ceiling 10m, `0` turns it off) and, if the holder does not renew or re-claim the item inside the window, releases the claim and returns the item to the ready pool — whether or not the holder is still online. This ends the measured case where claims on CI-failing heads sat 12-36 hours, and a dead agent's claim was never released, because every existing releaser needed the holder to be gone. Acceptance reuses the ordinary claim renew/re-claim path, the release goes through the ledger's revision-guarded release, and `GET /api/claims` now shows each open call as "rework offered to @x, 43s left" with `rework_unclaimed_total` counting the releases. ([#25423](https://github.com/hivecommons/hive/issues/25423), [#25464](https://github.com/hivecommons/hive/pull/25464))
+
+### Fixed
+
+- A connected contributor can now accept a rework call with the relay `rework_accept` frame; previously only hub upkeep wrote its claim, so every call ended in a release.
+
 ## 2026-12-19 (v6.341.1)
 
 ### Fixed
