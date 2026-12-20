@@ -98,6 +98,8 @@ Hive's own test, October 23, 2026. Two of 63 attack inputs got through. This sma
 
 The filter made mistakes too: it removed safe text in **1 of 12 harmless test cases**.
 
+These figures are the October 23, 2026 snapshot that the links above pin. The test set has grown since, with new attack families and harmless cases; [the current results](src/docs/ioscan-red-team.md#results) give lower rates on the larger set.
+
 [Permissions](src/docs/acmm-policy-matrix.md) · [Test details](src/docs/ioscan-red-team.md).
 
 ## Auditability

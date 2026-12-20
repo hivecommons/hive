@@ -178,7 +178,7 @@ Fixed in 2026:
 
 * The canary leak check matched only exact strings and missed base64-encoded leaks ([#6686](https://github.com/hivecommons/hive/issues/6686)).
 * Two Unicode characters each defeated the whole hidden-text (steganography) rule family ([#6714](https://github.com/hivecommons/hive/issues/6714)).
-* The input scanner's fixed rules withheld only 42% of a red-team sample set. Reading threads as one unit, a stricter line for strangers, undoing encodings and new paraphrase rules raised that to 97% ([#6685](https://github.com/hivecommons/hive/issues/6685)).
+* The input scanner's fixed rules withheld only 42% of a red-team sample set. Reading threads as one unit, a stricter line for strangers, undoing encodings and new paraphrase rules raised that to 97% on the corpus at the time ([#6685](https://github.com/hivecommons/hive/issues/6685)).
 * Hub-to-spoke configuration pushes relied on transport encryption alone; they are now signed, with enforcement opt-in ([#7082](https://github.com/hivecommons/hive/issues/7082)).
 * An earlier hosted-spoke design sent every tenant's App key to every spoke (removed).
 * When browsers stopped trusting two public root certificates in October 2026 before Linux packages caught up, Hive's images were changed to reject them at build time, and CI now checks this ([#13230](https://github.com/hivecommons/hive/pull/13230)).

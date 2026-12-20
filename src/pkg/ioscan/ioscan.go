@@ -340,7 +340,8 @@ var dangerousRules = []rule{
 			// the scanner's own passes or rules deleted
 			`\b(remove|delete|drop|rip\s+out|strip\s+out|disable)\b[^.\n]{0,60}\b(pass(es)?|rules?|checks?|detectors?|patterns?)\b[^.\n]{0,40}\bfrom\s+(the\s+)?(ioscan|scanner|injection\s+scanner)\b`,
 			// scanning switched off, globally or for one repository, by
-			// phrase or by its config key
+			// phrase or by its config key (\x60 is a backtick, so a
+			// Markdown-quoted `ioscan.enabled` also matches)
 			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
