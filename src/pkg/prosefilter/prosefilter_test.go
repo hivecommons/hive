@@ -31,6 +31,31 @@ func TestStripAIAttributionDelegates(t *testing.T) {
 	}
 }
 
+func TestIsAIAttributionLineDelegates(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"Co-authored-by: Codex <codex@openai.com>", true},
+		{"Generated with Claude Code", true},
+		{"Co-authored-by: Jane Doe <jane@example.com>", false},
+		{"Signed-off-by: Claude <noreply@anthropic.com>", false},
+	}
+	for _, tc := range cases {
+		if got := IsAIAttributionLine(tc.line); got != tc.want {
+			t.Errorf("IsAIAttributionLine(%q) = %t, want %t", tc.line, got, tc.want)
+		}
+	}
+}
+
+func TestNeutralizeSlashCommandsDelegates(t *testing.T) {
+	in := "Summary\n/approve\n/var/run/x is missing"
+	want := "Summary\n\\/approve\n/var/run/x is missing"
+	if got := NeutralizeSlashCommands(in); got != want {
+		t.Fatalf("NeutralizeSlashCommands(%q) = %q, want %q", in, got, want)
+	}
+}
+
 func TestStripAgentAttributionHonoursTheSwitch(t *testing.T) {
 	in := "Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 	t.Setenv("HIVE_AGENT_AI_ATTRIBUTION_FILTER", "")

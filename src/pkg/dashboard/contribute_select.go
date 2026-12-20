@@ -850,7 +850,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if h.server.deps != nil {
 				cfg = h.server.deps.Config
 			}
-			if lane := resolveClankerLane(cfg, requestedRole); lane.Kind == clankerLaneNone {
+			lane := resolveClankerLane(cfg, requestedRole)
+			// A ci_queue role has work, but it is pull requests served by
+			// GET /api/contribute/role-work, never issues from this
+			// selector. Refuse here with a reason that names the route, so
+			// a relay authenticating with the role is not handed CI-labelled
+			// issues by keyword (the issue match refuses the lane kind too).
+			if lane.Kind == clankerLaneCIQueue {
+				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
+			}
+			if lane.Kind == clankerLaneNone {
 				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
 					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)
 				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,

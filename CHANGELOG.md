@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.342.0)
+
+### Added
+
+- Added `pkg/contributorqueue`, the claim/submit state machine the contributor MCP will serve (not yet wired to a GitHub store): external agents list, claim (atomic compare-and-set with a 30m heartbeat lease, a per-writer per-agent cap and the trust tier each task advertises enforced server-side, wearing the shared `hive/claimed-by-human` label and a `hive:claim kind=contributor` record the issue reconciler honours, rolled back if its label writes fail), heartbeat, submit, release and park Hive issues through stage-label transitions keyed off `pkg/stagelabels`, with every action landing as a label or ledger comment on the issue, illegal transitions refused with the current stage, `needs_human` parking at `stage/045-needs-decision`, and a claim whose writer restarted or whose lease lapsed unattended still readable from, and reclaimable through, the issue's own ledger ([#25286](https://github.com/hivecommons/hive/issues/25286)). A contributor marker counts only in a comment by the configured relay author (`Options.LedgerAuthor`), its expiry is clamped to the record's own start plus the TTL, claims are ordered by the marker's start instant rather than comment position, a stale reclaim is stamped strictly after the lapsed record so the hive reads the new claim, and `submit_work` requires an `#N` or an `<owner>/<repo>/issues/N` link to the claimed issue's own repository.
+- Add a rework call with a short acceptance window: when an item's PR has failed CI or had changes requested at its current head, the hub offers the rework to the current claim holder for `hub.rework_accept_window_s` (default 60s, floor 15s, ceiling 10m, `0` turns it off) and, if the holder does not renew or re-claim the item inside the window, releases the claim and returns the item to the ready pool — whether or not the holder is still online. This ends the measured case where claims on CI-failing heads sat 12-36 hours, and a dead agent's claim was never released, because every existing releaser needed the holder to be gone. Acceptance reuses the ordinary claim renew/re-claim path, the release goes through the ledger's revision-guarded release, and `GET /api/claims` now shows each open call as "rework offered to @x, 43s left" with `rework_unclaimed_total` counting the releases. ([#25423](https://github.com/hivecommons/hive/issues/25423), [#25464](https://github.com/hivecommons/hive/pull/25464))
+
+### Fixed
+
+- A connected contributor can now accept a rework call with the relay `rework_accept` frame; previously only hub upkeep wrote its claim, so every call ended in a release.
+
+## 2026-12-19 (v6.341.1)
+
+### Fixed
+
+- Contributor containers started with `just contribute-hive` now get the host's time zone, so times the agent CLIs print in the tmux window match the host clock instead of UTC (#25504).
+
+## 2026-12-19 (v6.341.0)
+
+### Added
+
+- A ClankeR can now take CI work the same way a reviewer ClankeR takes the review queue: the `ci-maintainer` role resolves to a new `ci_queue` lane on `GET /api/contribute/role-work?role=ci-maintainer`, listing open pull requests whose checks are failing or unstable, newest first. Each item carries the repo, PR number, head SHA, author, the failing check names, their run ids, a checks log link, the CI state (`red` or `unstable`), the PR's labels and stage, and whether another worker already holds it, so a CI ClankeR can start without a second lookup. Claim, renew and release reuse the existing atomic one-holder-per-item store and its claim TTL (default 60 seconds, floor 15 seconds), and the lane is re-read at claim time, so a PR that turns green between listing and claim is refused instead of handed out once a newer enumeration has landed since the listing (inside one cycle it stays claimable, so the claimant re-checks `head_sha` and the checks before pushing). The lane reads held PRs too, withholds a red the hive has already triaged as unrepairable (checks still running, external or transient failures, a shared-ci incident, or a base branch that is itself red) or that the hive's own fixer is already on, and reports the hive's queued-fix position so a ClankeR does not start on a PR the hive is already fixing (a fix the hive kicks after a ClankeR claims is not blocked). Each page also says how current its snapshot is (`snapshot_stale`, `snapshot_generated_at`, `snapshot_stale_repos`, `snapshot_stale_since`, `snapshot_restored_at`), so a worker served a last-good or just-restored snapshot re-checks the head on the forge instead of reading a stale red as live, and `checks_url` links the PR's own forge rather than assuming github.com. The lane sits behind the unchanged `hub.clanker_agent_roles` and `hub.clanker_agent_grants` gate ([#25147](https://github.com/hivecommons/hive/pull/25147)).
+
+### Changed
+
+- The `ci-maintainer` role is re-pointed from the issue lane to the new `ci_queue` lane ([#25147](https://github.com/hivecommons/hive/pull/25147)). An existing `hub.clanker_agent_grants` entry for `ci-maintainer` now receives red and unstable pull requests from `GET /api/contribute/role-work?role=ci-maintainer` instead of CI-labelled issues, and a relay that connects over the contribute websocket with `role: ci-maintainer` is refused issue work with `agent_role_no_work_lane` naming that route. Migration: a Clanker that took CI-labelled issues under this grant must read the role-work lane instead; the hive's own `ci-maintainer` agent keeps those issues. The grantee pushes the fix to the PR's head with their own login, so the grant should go to a login with `write` on the repository (or the PR's author); a grant alone issues no push credential.
+
 ## 2026-12-19 (v6.340.0)
 
 ### Added
