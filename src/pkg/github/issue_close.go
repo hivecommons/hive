@@ -24,6 +24,12 @@ var ErrClosesOnNextRun = errors.New("a bot or App opened this issue with the <!-
 type IssueCloseOptions struct {
 	OverrideReason          string
 	SuppressOverrideComment bool
+	// CloseComment is a note posted on the item right before it closes, when
+	// the reporter-confirmation override comment below did not already carry
+	// the reason. The agent close relay sets it from the agent's reason, so
+	// a close never happens without the explanation the agent wrote
+	// (hivecommons/hive#25711). Empty posts nothing.
+	CloseComment string
 	// StateReason, when set, is sent as GitHub's state_reason ("completed" or
 	// "not_planned"). Empty leaves GitHub's default.
 	StateReason string
@@ -156,6 +162,11 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 			"issue", number,
 			"reason", reason,
 			"override_reason", overrideReason)
+	}
+	if note := strings.TrimSpace(opts.CloseComment); note != "" && reason == "" {
+		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, number, &gh.IssueComment{Body: gh.Ptr(note)}); err != nil {
+			return false, fmt.Errorf("posting the close reason on %s/%s#%d: %w", owner, repoName, number, err)
+		}
 	}
 
 	req := &gh.IssueRequest{State: gh.Ptr("closed")}
