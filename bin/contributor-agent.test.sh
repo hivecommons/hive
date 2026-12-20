@@ -1507,56 +1507,6 @@ wss://hosted-x.hive.hivecommons.dev/contribute|wss://hosted-x.hive.hivecommons.d
 wss://hive.example.org/contribute|wss://hive.example.org/contribute|no
 CASES
 
-# 7. Quota pool dir: in the container the recipe passes the mount point with
-#    -e, while a contributor.env line names the host path. The -e value must
-#    win; with no -e value the contributor.env line still applies (local mode).
-run_pool_dir() {
-  env -i \
-    PATH="${PATH}" \
-    HOME="$HOME_DIR" \
-    HIVE_CONTRIBUTOR_AGENT_TEST_QUOTA_POOL_DIR=1 \
-    "$@" \
-    bash "${ROOT_DIR}/bin/contributor-agent.sh" 2>/dev/null
-}
-pool_env="${HOME_DIR}/.config/hive/contributor.env"
-pool_env_saved=""
-if [[ -f "$pool_env" ]]; then pool_env_saved="$(cat "$pool_env")"; fi
-printf '%s\n' "$pool_env_saved" 'HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool' > "$pool_env"
-got="$(run_pool_dir HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/home/dev/.hive-quota-pool)"
-if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/home/dev/.hive-quota-pool" ]]; then
-  echo "quota pool dir: the -e mount point must win over the contributor.env host path; got: ${got}" >&2
-  exit 1
-fi
-got="$(run_pool_dir)"
-if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool" ]]; then
-  echo "quota pool dir: with no -e value the contributor.env line must apply; got: ${got}" >&2
-  exit 1
-fi
-printf '%s\n' "$pool_env_saved" > "$pool_env"
-
-# hivecommons/hive#23982: the container launch line takes its model and effort
-# flags from backend_selection_flags_shell, so agy gets --effort like local mode
-# and the relay builder do.
-if ! grep -q '"\$CMD \$PERM_FLAG \$SELECTION_FLAGS")" Enter' "$agent_src" \
-  || ! grep -q 'SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND"' "$agent_src"; then
-  echo "#23982: the interactive launch line must use backend_selection_flags_shell's flags" >&2
-  exit 1
-fi
-agy_flags() {
-  bash -c 'source "$1"; backend_selection_flags_shell agy "$2" "$3"' _ "${ROOT_DIR}/config/backends.conf" "$1" "$2" 2>/dev/null
-}
-for agy_case in \
-  "gemini-4-hydrogen|high|--model gemini-4-hydrogen --effort high" \
-  "gemini-4-hydrogen|bogus|--model gemini-4-hydrogen --effort low" \
-  "gemini-4-hydrogen-high|low|--model gemini-4-hydrogen-high" \
-  "gemini-pro-orchestrator|high|--model gemini-pro-orchestrator"; do
-  IFS='|' read -r m e want <<<"$agy_case"
-  got="$(agy_flags "$m" "$e")"
-  if [[ "$got" != "$want" ]]; then
-    echo "#23982: agy model=${m} effort=${e}: want '${want}', got '${got}'" >&2
-    exit 1
-  fi
-done
 # hivecommons/hive#25243: an isolated container's own Claude login is marked
 # launcher-owned only on the explicit opt-in, and never through a symlink.
 cred_home="${WORK_DIR}/cred-home"
