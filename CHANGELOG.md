@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.7)
+
+### Fixed
+
+- A hive agent that gives an issue back with `/unclaim` now releases its claim at once: before, the comment was posted but the issue stayed locked for every lane and contributor until the 2-hour claim expired (#25645).
+
 ## 2026-12-20 (v6.348.6)
 
 ### Fixed
