@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.350.4)
+
+### Fixed
+
+- The no-PR park safety net now logs a write-back burst, duplicate or rate-cap hold at debug instead of warning once per issue, so one sweep parking many stalled issues no longer files an `unclassified_error_repeated` self-report; policy holds still warn ([#25698](https://github.com/hivecommons/hive/issues/25698)).
+
 ## 2026-12-20 (v6.350.3)
 
 ### Fixed
