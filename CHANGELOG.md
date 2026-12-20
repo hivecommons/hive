@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.7)
+
+### Fixed
+
+- A hive agent that gives an issue back with `/unclaim` now releases its claim at once: before, the comment was posted but the issue stayed locked for every lane and contributor until the 2-hour claim expired (#25645).
+
+## 2026-12-20 (v6.348.6)
+
+### Fixed
+
+- The `stage/080 item cannot merge yet` line that names each merge-gate item's blocker is now logged at Debug rather than Info, so the stage tracker, which rebuilds on every webhook, no longer floods the hive log with it; the merge-gate row's Tide reason and the CI detail now share one Tide-selection rule and cannot disagree ([#25635](https://github.com/hivecommons/hive/issues/25635)).
+
+## 2026-12-20 (v6.348.5)
+
+### Fixed
+
+- A queue-merge decision now records Prow's `approved` label beside `lgtm` (and refuses a head whose CI is already red or whose DCO sign-off failed, naming the check) instead of leaving the PR at the merge gate with Tide pending and the row claiming it was queued; the merge-gate row names the missing label or pending Tide status so a fall-back is no longer silent (hivecommons/hive#25635).
+- A GitHub 502, 503 or 504 while the sentinel sweep lists a repository's open PRs no longer files an `unclassified_error_repeated` fleet report; the warning stays in local logs and the sweep reads the repository again next pass.
+
+## 2026-12-20 (v6.348.4)
+
+### Fixed
+
+- A PR waiting for a reviewer's re-review stays at needs-decision while its checks re-run, instead of dropping to reviewed and withdrawing the request ([#25639](https://github.com/hivecommons/hive/issues/25639)).
+
 ## 2026-12-20 (v6.348.3)
 
 ### Fixed

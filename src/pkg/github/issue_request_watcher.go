@@ -1542,6 +1542,16 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		c.notifyAgentStart(req.Agent, req.Repo, req.Number, startSignal)
 	}
 
+	// The agent gave the issue back in its own comment: release its claim now
+	// instead of at the end of the claim's TTL. Read req.Body, not the posted
+	// text, where the command is escaped (hivecommons/hive#25645).
+	if kind == "comment" && c.issueClaimRelease != nil && agentUnclaimLine.MatchString(req.Body) {
+		if c.issueClaimRelease(req.Repo, req.Number, req.Agent) {
+			c.logger.Info("issue-request watcher: agent released its own issue claim",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("agent", req.Agent))
+		}
+	}
+
 	// Notify agent activity hook for all successful relay writes.
 	// This drives the dashboard's responsive agent-list indicators (hivecommons/hive#22386).
 	c.notifyAgentActivity(req, kind, resp, nowFn())

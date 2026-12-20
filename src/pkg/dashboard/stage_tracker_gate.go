@@ -544,9 +544,10 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 	return nil
 }
 
-// stageTrackerLogMergeQueueBlockers writes one line per item per tracker
-// build naming an item that sits at the merge gate and still cannot merge,
-// with the reason the row carries. The fall-back loop used to be invisible:
+// stageTrackerLogMergeQueueBlockers writes one Debug line per item per
+// tracker build (the build reruns on every webhook, so Info would flood)
+// naming an item that sits at the merge gate and still cannot merge, with
+// the reason the row carries. The fall-back loop used to be invisible:
 // the row said "waiting on the merge queue" and no log said which label or
 // check was missing (hivecommons/hive#25635).
 func (s *Server) stageTrackerLogMergeQueueBlockers(items []StageTrackerItem) {
@@ -561,7 +562,7 @@ func (s *Server) stageTrackerLogMergeQueueBlockers(items []StageTrackerItem) {
 		if gate == nil || gate.WaitingOn == nil || gate.WaitingOn.Kind != gateWaitMergeQueue {
 			continue
 		}
-		s.deps.Logger.Info("stage/080 item cannot merge yet",
+		s.deps.Logger.Debug("stage/080 item cannot merge yet",
 			"repo", it.Repo, "number", it.Number, "head", it.Head, "reason", gate.WaitingOn.Text)
 	}
 }
