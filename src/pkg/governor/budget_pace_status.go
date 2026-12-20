@@ -62,6 +62,25 @@ func (g *Governor) SetPaceOffloadRoster(roster []PaceContributor) {
 	g.paceRoster = cp
 }
 
+// PaceGaugeReading is how much of a subscription window is used, with the
+// window it was measured over.
+type PaceGaugeReading struct {
+	PctUsed     float64
+	WindowStart time.Time
+	WindowEnd   time.Time
+}
+
+// PaceUsageGauge reads the subscription window the pace is measured against
+// when no token budget is set; false when no provider states one.
+type PaceUsageGauge func(now time.Time) (PaceGaugeReading, bool)
+
+// SetPaceUsageGauge installs the gauge.
+func (g *Governor) SetPaceUsageGauge(gauge PaceUsageGauge) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.paceUsageGauge = gauge
+}
+
 // PaceOffloadStatus computes the live pace and the recommended step. It
 // changes nothing.
 func (g *Governor) PaceOffloadStatus() PaceOffloadStatus {
@@ -77,7 +96,7 @@ func (g *Governor) PaceOffloadStatus() PaceOffloadStatus {
 		in.WindowStart = g.budget.ResetAt
 		in.WindowEnd = g.budget.ResetAt.Add(g.budgetWindowDuration())
 	}
-	gauge := g.boostUsageGauge
+	gauge := g.paceUsageGauge
 	roleSpend := g.paceRoleSpendLocked()
 	roster := make([]PaceContributor, len(g.paceRoster))
 	copy(roster, g.paceRoster)
@@ -86,7 +105,10 @@ func (g *Governor) PaceOffloadStatus() PaceOffloadStatus {
 	policy := budgetCfg.PaceOffloadPolicy.Effective()
 	in.MinElapsedFraction = policy.MinElapsedFraction()
 	if in.Limit <= 0 && gauge != nil {
-		in.GaugePct, in.GaugeOK = gauge()
+		if reading, ok := gauge(now); ok {
+			in.GaugePct, in.GaugeOK = reading.PctUsed, true
+			in.GaugeWindowStart, in.GaugeWindowEnd = reading.WindowStart, reading.WindowEnd
+		}
 	}
 
 	st := PaceOffloadStatus{
@@ -176,10 +198,8 @@ func (g *Governor) paceRoleSpendLocked() map[string]int64 {
 func noPaceReason(in BudgetPaceInput, policy config.PaceOffloadPolicy) string {
 	switch {
 	case in.Limit <= 0 && !in.GaugeOK:
-		return "no token budget is set (governor.budget.total_tokens is 0) and no subscription usage gauge is available"
-	case in.Limit <= 0:
-		return "with no token budget the subscription usage gauge is the budget, but the gauge does not report its provider window yet, so it has no pace"
-	case in.WindowStart.IsZero():
+		return "no token budget is set (governor.budget.total_tokens is 0) and no subscription usage reading states its window length and reset time"
+	case in.Limit > 0 && in.WindowStart.IsZero():
 		return "the budget window has not opened yet"
 	}
 	return fmt.Sprintf("less than %d%% of the budget window has passed", policy.MinElapsedPct)

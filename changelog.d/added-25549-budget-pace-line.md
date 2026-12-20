@@ -1,0 +1,1 @@
+- The dashboard's budget card shows the budget pace: spend against an even spread over the window, and when the budget will run out at that rate ([#25549](https://github.com/hivecommons/hive/issues/25549)).

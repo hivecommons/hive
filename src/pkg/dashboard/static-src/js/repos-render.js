@@ -896,6 +896,7 @@
       noteStatusMutation(ok.minStatusSeq);
       showToast('Budget window reset — spend restarts at 0, suppressed kicks resume', 'success');
       fetchBudgetHistory(); // a reset closes a window → new history row; refetch so the chart shows it
+      fetchBudgetPace();
       refreshStatus(); // repaint budget bar/banners in place; errors swallowed inside
     }
 

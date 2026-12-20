@@ -1,0 +1,1 @@
+- External agents can request contributor MCP enrollment through GitHub device authorization, receive owner-approved short-lived scoped credentials, and check their sponsored identity ([#25285](https://github.com/hivecommons/hive/issues/25285)).

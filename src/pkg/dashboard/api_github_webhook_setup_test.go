@@ -423,3 +423,27 @@ func TestWebhookCreate_RepoScopeHitsRepoEndpoint(t *testing.T) {
 		t.Fatal("want exactly one POST, to the repo endpoint")
 	}
 }
+
+// With no configured URL the Settings request's public host is the payload
+// URL, so one-click creation stays offered.
+func TestWebhookSetup_CreateOfferedOnRequestHost(t *testing.T) {
+	isolateWebhookStateForDashboard(t, time.Now)
+	t.Setenv(ghpkg.WebhookSecretEnvVar, "mounted")
+	srv := newFullServer(t)
+	srv.deps.Config.Project.Org = "projectbluefin"
+	srv.deps.Config.Project.Repos = []string{"bluefin"}
+	srv.deps.Config.Dashboard.PublicURL = ""
+	srv.deps.Config.Hub.DashboardURL = ""
+	srv.deps.GHAppAuth = &ghpkg.AppAuth{}
+	orig := webhookPermissionProbe
+	defer func() { webhookPermissionProbe = orig }()
+	webhookPermissionProbe = func(context.Context, *ghpkg.AppAuth) (*ghpkg.InstallationInfo, error) {
+		return &ghpkg.InstallationInfo{Permissions: map[string]string{ghpkg.PermissionOrganizationHooks: "write"}}, nil
+	}
+	if _, body := webhookSetupGet(t, srv, true, "hive.dan.example"); !body.CreateAvailable {
+		t.Fatalf("create_available = false on a public request host: %+v", body)
+	}
+	if _, body := webhookSetupGet(t, srv, true, "192.168.1.20:3001"); body.CreateAvailable {
+		t.Fatal("create_available = true on a private request host")
+	}
+}

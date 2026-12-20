@@ -69,9 +69,12 @@ var clankerWarningMessages = map[github.ClankerRequestedCause]string{
 	github.ClankerCauseMissingEvents: "PRs were found whose opening never arrived as a GitHub event; clears once a PR arrives through event delivery.",
 }
 
-// clankerWebhookEverReceived reports whether this hive has received any
-// GitHub event delivery since it started; a variable so tests can pin it.
-var clankerWebhookEverReceived = func() bool { return github.WebhookHealthSnapshot().LastEventAt != nil }
+// clankerWebhookEverReceived reports whether this hive has ever accepted a
+// GitHub event delivery, including before a restart; a variable so tests can
+// pin it.
+var clankerWebhookEverReceived = func(s *Server) bool {
+	return s.webhookEverDelivered(github.WebhookHealthSnapshot())
+}
 
 // ClankerRequestedStatus builds the block for every repository where the
 // policy is active; nil when it is active nowhere.
@@ -102,7 +105,7 @@ func (s *Server) ClankerRequestedStatus(now time.Time) *ClankerRequestedStatus {
 	if len(repos) == 0 {
 		return nil
 	}
-	out := &ClankerRequestedStatus{Repos: repos, BackstopOnly: !clankerWebhookEverReceived()}
+	out := &ClankerRequestedStatus{Repos: repos, BackstopOnly: !clankerWebhookEverReceived(s)}
 	if s.audit != nil {
 		longest := clankerActivityWindows[len(clankerActivityWindows)-1].d
 		rows := s.audit.ActionsWithPrefixSince(now.Add(-longest), "clanker_requested_", "")

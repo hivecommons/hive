@@ -462,6 +462,13 @@ const partialWorkPhrases = `still[ \t]+(?:open|to[ \t]+(?:do|come))|first[ \t]+(
 // own reference supplies it.
 var refsLineLeaveOpenPattern = regexp.MustCompile(`(?i)\b(?:stays?|staying|remains?|remaining|left|leaves?|leaving|keeps?|keeping|kept|still)\s+(?:\w+\s+){0,2}?open\b|(?:\bnot|n't)\s+(?:auto-?)?close\b|\b(?:partial(?:ly)?|` + partialWorkPhrases + `)\b`)
 
+// RefsNoteSaysStaysOpen reports whether a `Refs #N` line carries wording that
+// leaves the issue open, such as "(partial)" or "remains open". Adoption uses
+// it so a copy keeps what the original said about its issue.
+func RefsNoteSaysStaysOpen(line string) bool {
+	return refsLineLeaveOpenPattern.MatchString(stripClosingFalsePositiveText(line))
+}
+
 // refsLineSaysStaysOpen reports whether line, the body line carrying the
 // `Refs #issue` a repair would rewrite, says the issue stays open.
 func refsLineSaysStaysOpen(line string, issue int) bool {

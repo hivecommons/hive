@@ -11147,10 +11147,10 @@ html[data-ff="phone"] .hive-row-menu {
       <div class="gh-app-desc" id="clanker-requested-banner-list"></div>
     </div>
   </div>
-  <div id="clanker-requested-note" class="gh-app-install-banner" hidden>
+  <div id="clanker-requested-note" class="gh-app-install-banner operator-issue" hidden>
     <span class="fs-2xl">&#8505;&#65039;</span>
     <div class="gh-app-body">
-      <div class="gh-app-desc">This hive receives no GitHub event delivery, so the clanker-requested policy handles PRs through the backstop poll alone.</div>
+      <div class="gh-app-desc">GitHub has never sent this hive an event, so it finds new PRs by checking on a timer. The clanker-requested policy, which handles PRs from unapproved authors, still works but acts with a delay.</div>
     </div>
   </div>
   <div id="issues-disabled-banner" class="gh-app-install-banner perm-issue" hidden>
@@ -53112,6 +53112,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       noteStatusMutation(ok.minStatusSeq);
       showToast('Budget window reset — spend restarts at 0, suppressed kicks resume', 'success');
       fetchBudgetHistory(); // a reset closes a window → new history row; refetch so the chart shows it
+      fetchBudgetPace();
       refreshStatus(); // repaint budget bar/banners in place; errors swallowed inside
     }
 
@@ -53230,6 +53231,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return parts.join('; ') + '. Period length is governor.budget.period_days.';
     }
 
+    // Budget pace (GET /api/governor/budget-pace): spend against an even
+    // spread over the window. Advice only; the hive does not move roles.
+    let _budgetPace = null; // null until the first fetch
+    async function fetchBudgetPace() {
+      try {
+        const r = await fetch('/api/governor/budget-pace');
+        if (!r.ok) return;
+        _budgetPace = await r.json();
+      } catch { /* non-critical; the line stays hidden until the next fetch */ }
+    }
+
+    function budgetPaceLine() {
+      const st = _budgetPace;
+      const p = st && st.pace;
+      if (budgetIgnored || !st || st.mode === 'off' || !st.pace_ok || !p) return '';
+      const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
+      let text = `Pace: ${(Number(p.ratio) || 0).toFixed(2)}× · ${pct(p.used_fraction)} used, ${pct(p.elapsed_fraction)} of the window gone`;
+      if (p.exhausts_before_reset) text += ` · on track to run out ${formatDashboardDateTime(p.projected_exhaustion)}`;
+      const rec = st.recommendation || {};
+      const tip = rec.action === 'offload'
+        ? `${rec.contributor} is online and could take the ${rec.role} role. The hive does not move roles by itself.`
+        : '1.00× spends the budget evenly over the window; higher runs out early.';
+      return `<div class="budget-pace-line ${p.exhausts_before_reset ? 'text-warn' : 'text-muted'}" style="font-size:var(--fs-xs);margin-top:3px" title="${esc(tip)}">${esc(text)}</div>`;
+    }
+
     function renderBudgetBar(budget) {
       if (!budget || (!budget.BUDGET_WEEKLY && !budget.COIN_BUDGET && !budget.USD_BUDGET)) return '';
       const PCT_SAFE = 50;
@@ -53304,6 +53330,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <span>Projected: ${useCoinPrimary ? '—' : fmtTokens(used + burnRate * hoursLeft)} (${useCoinPrimary ? Math.round(pctUsed) : projPct}%)</span>
         </div>
         <div style="font-size:var(--fs-xs);margin-top:3px">${govAction}</div>
+        ${budgetPaceLine()}
         ${budgetHistoryChart()}
       </div>`;
     }
@@ -97453,6 +97480,19 @@ function burnAreaChart() {
           <label>Critical Percent ${settingHelpMark('settings', 'budget', 'Critical Percent', `When token usage exceeds this percentage of the total budget, the governor enters budget-critical mode: downgrading models to cheaper alternatives and potentially skipping non-essential kicks. Default is 90%.`)}</label>
           <input type="number" value="${b.criticalPct || 90}" data-change-action="gh45">
         </div>
+        <div class="config-field">
+          <label>Budget pace advice ${yamlHint('governor.budget.pace_offload')}</label>
+          <select data-ux-tier="intermediate" data-change-action="budgetPaceMode"><option value="recommend" ${b.paceOffload === 'off' ? '' : 'selected'}>Show</option><option value="off" ${b.paceOffload === 'off' ? 'selected' : ''}>Off</option></select>
+          <div class="config-help">Suggests a role a contributor could take when the budget will run out early. The hive never moves a role by itself.</div>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Suggest above pace ${yamlHint('governor.budget.pace_offload_policy.upper_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceUpperRatio || 1.2}" data-ux-tier="advanced" data-change-action="budgetPaceUpper"></div>
+          <div class="config-field"><label>Back on pace below ${yamlHint('governor.budget.pace_offload_policy.lower_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceLowerRatio || 1}" data-ux-tier="advanced" data-change-action="budgetPaceLower"></div>
+        </div>
+        <div class="config-field">
+          <label>Never suggest these roles ${yamlHint('governor.budget.pace_offload_policy.never_offload[]')}</label>
+          <input type="text" value="${esc((b.paceNeverOffload || []).join(', '))}" data-ux-tier="advanced" data-change-action="budgetPaceNever">
+        </div>
         <div class="config-field" style="margin-top:14px">
           <label>Per-Agent Exemptions ${settingHelpMark('settings', 'budget', 'Per-Agent Exemptions', `Exempt agents keep getting kicked even while an exhausted budget suppresses everyone else. Toggles apply immediately (no Save needed). The governor panel's global "ignore budget" checkbox bypasses enforcement for ALL agents; these exemptions are per-agent.`)}</label>
           <div id="budget-exempt-list"><div class="var-empty">Loading exemptions...</div></div>
@@ -116500,6 +116540,7 @@ function burnAreaChart() {
           ['history', () => fetchTrendHistory().then(() => fetchHistory()).then(() => { dashboardSetInterval('history', fetchHistory, HISTORY_REFRESH_MS); })],
           ['budget-ignore', () => fetch('/api/budget-ignore').then(r => r.json()).then(d => { budgetIgnored = d.ignored; }).catch(console.error)],
           ['budget-history', () => fetchBudgetHistory().then(() => { dashboardSetInterval('budget-history', fetchBudgetHistory, HISTORY_REFRESH_MS); })],
+          ['budget-pace', () => fetchBudgetPace().then(() => { dashboardSetInterval('budget-pace', fetchBudgetPace, HISTORY_REFRESH_MS); })],
           ['nous-status', () => ensureNousPolling()],
           ['public-knowledge', () => fetchPublicKnowledgeSetting()],
           ['knowledge-stats', () => fetchKnowledgeStats().then(() => { dashboardSetInterval('knowledge-stats', fetchKnowledgeStats, KB_POLL_MS); })],
@@ -116740,6 +116781,10 @@ function burnAreaChart() {
       gh43: function (event, A) { markDirty('budget','totalTokens',Number(this.value)); },
       gh44: function (event, A) { markDirty('budget','periodDays',Number(this.value)); },
       gh45: function (event, A) { markDirty('budget','criticalPct',Number(this.value)); },
+      budgetPaceMode: function (event, A) { markDirty('budget','paceOffload',this.value); },
+      budgetPaceUpper: function (event, A) { markDirty('budget','paceUpperRatio',Number(this.value)); },
+      budgetPaceLower: function (event, A) { markDirty('budget','paceLowerRatio',Number(this.value)); },
+      budgetPaceNever: function (event, A) { markDirty('budget','paceNeverOffload',this.value.split(',').map(s=>s.trim()).filter(Boolean)); },
       gh85: function (event, A) { markDirty('budget','usd',Number(this.value)); },
       gh86: function (event, A) { markDirty('budget','coinBudget',Number(this.value)); },
       gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus(); },

@@ -68,8 +68,9 @@ var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*((?:fixes|closes|resolves|
 var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+/[\w.-]+)?#(\d+)\s*$`)
 
 // adoptRefsNotePattern matches a Refs line with a note after the issue
-// number. The copy carries the bare reference so the issue keeps its
-// "covered by" link. The number must end before the note starts.
+// number. The copy carries the reference so the issue keeps its
+// "covered by" link, plus "(partial)" when the note leaves the issue open.
+// The number must end before the note starts.
 var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
 // adoptionGrace returns the grace that applies to the record's first nudge.
@@ -397,12 +398,25 @@ func (c *Engine) adoptionDiffFilesPR(ctx context.Context, obs stageObservation) 
 // head moved after the lane observed it.
 const adoptionReasonHeadChanged = "head-changed-since-eval"
 
-// adoptionCloses extracts closing-keyword lines and Refs from the original body.
+// adoptionCloses extracts closing-keyword lines and Refs from the original
+// body. A Refs line whose note says the issue stays open ("Refs #N (partial)")
+// is carried as "Refs #N (partial)": a bare Refs on the copy would be read as
+// a forgotten closing keyword and rewritten to Fixes
+// (EnsureIssueStagePRLink), closing an issue the author left open.
 func adoptionCloses(body string) []string {
+	partial := map[string]bool{}
+	for _, m := range adoptRefsNotePattern.FindAllStringSubmatch(body, -1) {
+		if hgithub.RefsNoteSaysStaysOpen(m[0]) {
+			partial[strings.ToLower(m[1])] = true
+		}
+	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(line string) {
 		line = strings.TrimSpace(line)
+		if f := strings.Fields(line); len(f) == 2 && strings.EqualFold(f[0], "refs") && partial[strings.ToLower(f[1])] {
+			line = "Refs " + f[1] + " (partial)"
+		}
 		if line == "" || seen[strings.ToLower(line)] {
 			return
 		}
@@ -418,7 +432,7 @@ func adoptionCloses(body string) []string {
 		}
 	}
 	for _, m := range adoptHiveRunPattern.FindAllStringSubmatch(body, -1) {
-		if len(m) == 2 {
+		if len(m) == 2 && !partial["#"+m[1]] {
 			add("Fixes #" + m[1])
 		}
 	}

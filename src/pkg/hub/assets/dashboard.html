@@ -11851,6 +11851,11 @@
       if (h.upgradeRescheduledAt) {
         html += action('Cancel move', 'Restore the normal slot for today', 'cancelScheduledUpgrade');
       }
+      if (h.upgradePausedUntil && Date.parse(h.upgradePausedUntil) > Date.now()) {
+        html += action('Resume upgrades', 'Automatic upgrades are paused by ' + (h.upgradePausedBy || 'an owner') + ' until ' + new Date(h.upgradePausedUntil).toLocaleString(), 'resumeHiveUpgrades');
+      } else if (h.autoUpgrade) {
+        html += action('Pause upgrades', 'Hold automatic upgrades for this hive for a set number of hours', 'pauseHiveUpgrades');
+      }
       return html;
     }
 
@@ -11896,6 +11901,43 @@
 
     function cancelScheduledUpgrade(id, button) {
       return changeUpgradeSchedule(id, button, 'DELETE');
+    }
+
+    async function hiveUpgradePauseRequest(id, button, method, minutes) {
+      var opts = {method: method};
+      if (minutes) {
+        opts.headers = {'Content-Type': 'application/json'};
+        opts.body = JSON.stringify({minutes: minutes});
+      }
+      button.disabled = true;
+      try {
+        var res = await fetch('/api/saas/hives/' + encodeURIComponent(id) + '/upgrade-pause', opts);
+        // A reply that is not JSON (a proxy error page while the hub restarts)
+        // still reports its HTTP status instead of a parse error.
+        var data = await res.json().catch(function() { return {}; });
+        var fallback = res.ok ? 'Upgrade pause updated' : 'Could not change the upgrade pause (HTTP ' + res.status + ')';
+        hiveToast(data.message || data.error || fallback, res.ok ? 'success' : 'error');
+        loadHives();
+      } catch (e) {
+        hiveToast('Could not change the upgrade pause: ' + e.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function pauseHiveUpgrades(id, button) {
+      var hours = await hivePrompt({
+        title: 'Pause automatic upgrades',
+        label: 'Hours to pause for, from 1 to 168. Upgrades resume on their own afterwards. Upgrade now still works.',
+        placeholder: '4',
+        confirmLabel: 'Pause upgrades',
+        validate: function(value) { return (/^\d{1,3}$/.test(value) && +value >= 1 && +value <= 168) || 'Enter a whole number of hours from 1 to 168.'; }
+      });
+      if (hours !== null) return hiveUpgradePauseRequest(id, button, 'PUT', Number(hours) * 60);
+    }
+
+    function resumeHiveUpgrades(id, button) {
+      return hiveUpgradePauseRequest(id, button, 'DELETE');
     }
 
     async function toggleAutoUpgrade(id, enabled) {

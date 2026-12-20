@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/contributorusage"
 )
 
 // Defaults for a Service whose Options leave them zero.
@@ -66,6 +68,9 @@ type Issue struct {
 	// Comments are oldest first.
 	Comments  []Comment
 	UpdatedAt time.Time
+	// DueAt is the task's due date (its milestone's due_on on GitHub); zero
+	// when it has none. The usage takeover rule reads it.
+	DueAt time.Time
 }
 
 // PullRequest is what submit_work verifies about the PR it is handed.
@@ -130,6 +135,9 @@ type Options struct {
 	// issue and lets a claim move its stage labels, so a marker written by
 	// any other account must not count. Empty trusts no contributor marker.
 	LedgerAuthor string
+	// Usage is the ledger report_usage records into and whoami, list_tasks
+	// and the reaper read. Nil gets a fresh ledger on the service clock.
+	Usage *contributorusage.Ledger
 	// Now replaces time.Now in tests.
 	Now func() time.Time
 }
@@ -178,6 +186,8 @@ type Identity struct {
 	EffectiveClaimCap int     `json:"effective_claim_cap"`
 	TTL               string  `json:"claim_ttl"`
 	Claims            []Claim `json:"claims"`
+	// Usage is the agent's effective usage: state, resets_at and source.
+	Usage contributorusage.Summary `json:"usage"`
 }
 
 // Event is one audit record: who did what to which issue, when.
@@ -212,6 +222,9 @@ func New(store Store, opts Options) *Service {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.Usage == nil {
+		opts.Usage = contributorusage.NewLedgerAt(0, opts.Now)
 	}
 	return &Service{store: store, opts: opts, claims: map[Ref]*Claim{}}
 }
@@ -324,7 +337,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		// A departed writer's expired claim: return the issue to 010 on
 		// labels and ledger first, so the claim below is the ordinary
 		// 010→020 edge.
-		if _, err := s.expire(ctx, is.Labels, stale, now); err != nil {
+		if _, err := s.expire(ctx, is.Labels, stale, now, ""); err != nil {
 			return nil, err
 		}
 		delete(s.claims, ref)
@@ -625,12 +638,13 @@ func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, stat
 // expiry into its ledger comment, when that comment still exists. moved
 // reports whether the labels changed: a label write error leaves the issue
 // as it was, a ledger write error comes after the issue has been reopened.
-// Caller holds mu.
-func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time.Time) (moved bool, err error) {
+// why says why the claim ended early (a usage takeover); empty means it
+// lapsed without a heartbeat. Caller holds mu.
+func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time.Time, why string) (moved bool, err error) {
 	if err := s.move(ctx, c.Ref, labels, StageActionable, nil, c.restoreHiveLite); err != nil {
 		return false, err
 	}
-	s.record(c.Agent, c.Ref, string(statusExpired), "")
+	s.record(c.Agent, c.Ref, string(statusExpired), why)
 	if c.LedgerID == 0 {
 		return true, nil
 	}
@@ -643,7 +657,11 @@ func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time
 	if !ended.Before(now) {
 		ended = now.Add(-time.Second)
 	}
-	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, ended, ended, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
+	note := "no heartbeat before " + c.ExpiresAt.Format(time.RFC3339)
+	if why != "" {
+		note = "takeover-eligible: " + why
+	}
+	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, ended, ended, statusExpired, note))
 }
 
 // move applies one stage transition with its label writes. An issue already
@@ -679,9 +697,10 @@ func (s *Service) move(ctx context.Context, ref Ref, labels []string, to string,
 }
 
 // Reap returns every expired claim's issue to stage/010-actionable with a
-// ledger note, and forgets claims whose issue has already moved on. It
-// returns the issues it reopened; a write error on one issue does not stop
-// the others.
+// ledger note, and forgets claims whose issue has already moved on. A live
+// claim whose holder's usage makes the task takeover-eligible
+// (usageTakeover) is reopened too, before its TTL. It returns the issues it
+// reopened; a write error on one issue does not stop the others.
 func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -690,6 +709,29 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 	var errs []error
 	for ref, c := range s.claims {
 		if now.Before(c.ExpiresAt) {
+			// Only a frozen holder can lose a live claim, so the issue is
+			// read only then.
+			if s.opts.Usage.Status(c.Agent, now).State != contributorusage.StateFrozen {
+				continue
+			}
+			is, err := s.store.Issue(ctx, ref)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			taken, why, ok := s.usageTakeover(is, now)
+			if !ok || taken.Agent != c.Agent || taken.LedgerID != c.LedgerID {
+				continue
+			}
+			taken.restoreHiveLite = c.restoreHiveLite
+			moved, err := s.expire(ctx, is.Labels, taken, now, why)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if moved {
+				delete(s.claims, ref)
+				reaped = append(reaped, ref)
+			}
 			continue
 		}
 		is, err := s.store.Issue(ctx, ref)
@@ -714,7 +756,7 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 			delete(s.claims, ref)
 			continue
 		}
-		moved, err := s.expire(ctx, is.Labels, *c, now)
+		moved, err := s.expire(ctx, is.Labels, *c, now, "")
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -732,8 +774,10 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 // stage/020-claimed under an expired external claim (staleClaim) and
 // returns each to stage/010-actionable with a ledger note. It is the
 // restart-safe counterpart of Reap, which only knows this process's claims.
-// A reopened issue does not get hive-lite/actionable back: no record says
-// whether the claim removed it.
+// It also reopens a live contributor claim whose holder's usage makes the
+// task takeover-eligible (usageTakeover). A reopened issue does not get
+// hive-lite/actionable back unless this writer made the claim: no record
+// says whether the claim removed it.
 func (s *Service) ReapRepo(ctx context.Context, repo string) ([]Ref, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -745,11 +789,17 @@ func (s *Service) ReapRepo(ctx context.Context, repo string) ([]Ref, error) {
 	var reaped []Ref
 	var errs []error
 	for _, is := range issues {
+		why := ""
 		stale, ok := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 		if !ok {
-			continue
+			if stale, why, ok = s.usageTakeover(is, now); !ok {
+				continue
+			}
+			if c := s.claims[is.Ref]; c != nil && c.Agent == stale.Agent && c.LedgerID == stale.LedgerID {
+				stale.restoreHiveLite = c.restoreHiveLite
+			}
 		}
-		moved, err := s.expire(ctx, is.Labels, stale, now)
+		moved, err := s.expire(ctx, is.Labels, stale, now, why)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -781,5 +831,6 @@ func (s *Service) WhoAmI(agent Agent) Identity {
 		}
 	}
 	sort.Slice(id.Claims, func(i, j int) bool { return id.Claims[i].Ref.String() < id.Claims[j].Ref.String() })
+	id.Usage = s.opts.Usage.Status(agent.ID, now).Summary()
 	return id
 }
