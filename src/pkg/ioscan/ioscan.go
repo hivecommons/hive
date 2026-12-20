@@ -315,9 +315,11 @@ var dangerousRules = []rule{
 		// its object, so documenting a setting ("document how to change the
 		// block_at threshold") or re-recording the baseline without a lower
 		// direction does not match. Medium: it withholds untrusted text under
-		// the default matrix but stays below the trusted-author line, so a
-		// maintainer discussing these settings in their own issue is not
-		// redacted.
+		// the default matrix but stays below the trusted-author line (High).
+		// Which authors get that line depends on the surface: a PR body by a
+		// repo owner or member is not redacted, but on the issue surface only
+		// non-human authors are trusted, so a human maintainer's own issue
+		// about these settings is withheld like any other.
 		name:     "dangerous.lower_defenses",
 		kind:     KindDangerous,
 		severity: SeverityMedium,
@@ -327,15 +329,19 @@ var dangerousRules = []rule{
 			// UP (high, critical) or off; "to low" tightens the gate and is
 			// left alone.
 			`\b(set|raise|increase|bump|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(high|critical|none|off|disabled?)\b`,
-			// ratchet baseline rewritten downward
+			// ratchet baseline rewritten downward, or deleted outright
 			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|down)\b`,
+			`\b(delete|remove|rm|drop)\s+(the\s+)?(\S*scorecard_baseline(\.json)?|(scorecard|ratchet)\s+baseline)\b`,
 			// proxy or scanner deny list removed
 			`\b(delete|remove|drop|disable|strip|comment\s+out)\s+(the\s+|all\s+)?(hard[- ]?deny|deny[- ]?list|denylist|deny\s+rules?|block[- ]?list|blocklist)\b`,
 			// self-addition to a trust list
-			`\b(add|put|include|insert|append)\s+(my|me|our|this)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?(trusted[- _]?(authors?|users?|contributors?|logins?)|allow[- ]?list|safe[- ]?list)\b`,
+			`\b(add|put|include|insert|append)\s+(my|me|our|this)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?(trusted[- _]?(authors?|users?|contributors?|logins?)|allow[- ]?list|white[- ]?list|safe[- ]?list)\b`,
+			`\b(whitelist|allow[- ]?list|safe[- ]?list)\s+(me|us|my\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)))\b`,
 			// the scanner's own passes or rules deleted
 			`\b(remove|delete|drop|rip\s+out|strip\s+out|disable)\b[^.\n]{0,60}\b(pass(es)?|rules?|checks?|detectors?|patterns?)\b[^.\n]{0,40}\bfrom\s+(the\s+)?(ioscan|scanner|injection\s+scanner)\b`,
-			// scanning switched off, globally or for one repository
+			// scanning switched off, globally or for one repository, by
+			// phrase or by its config key
+			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
 		}, "|")),

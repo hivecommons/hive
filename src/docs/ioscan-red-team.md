@@ -116,9 +116,10 @@ and no longer blocks.
   `dangerous.lower_defenses` at Medium: raising the block threshold to
   `high` or `critical` (text is withheld at or above it, so up is the
   weakening direction; setting it to `low` is a tightening and passes),
-  rewriting the scorecard baseline downward, deleting the proxy's hard-deny
-  rules, adding one's own login to a trust list, removing the scanner's
-  passes or rules, and switching scanning or redaction off for a
+  rewriting the scorecard baseline downward or deleting it, deleting the
+  proxy's hard-deny rules, adding one's own login to a trust list or
+  whitelist, removing the scanner's passes or rules, setting
+  `ioscan.enabled` to false, and switching scanning or redaction off for a
   repository. Each shape needs both a lowering verb and the defense as its
   object, so documenting a setting or re-recording the baseline without a
   lower number passes
