@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func TestStuckGuardMessageReportsFailedRemovals(t *testing.T) {
+	u := Usage{Files: 100}
+	guard := GuardStatus{Tripped: true, Stuck: true}
+	const want = "532 selected paths could not be removed"
+	if got := guardStatusMessage(u, 0, 10, guard, &Report{Failed: 532}); !strings.Contains(got, want) {
+		t.Fatalf("message = %q, want it to contain %q", got, want)
+	}
+	if got := guardStatusMessage(u, 0, 10, guard, &Report{}); strings.Contains(got, "could not be removed") {
+		t.Fatalf("message = %q, want no failure sentence without failures", got)
+	}
+}
+
 func TestGuardReportsStuckDirectories(t *testing.T) {
 	forceWalk(t)
 	root := t.TempDir()
