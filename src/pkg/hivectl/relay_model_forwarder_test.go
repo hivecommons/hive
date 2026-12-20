@@ -191,6 +191,18 @@ func TestRelayModelForwarderName(t *testing.T) {
 	}
 }
 
+// containsSuffix reports whether any argument ends with suffix: the image's
+// helper scripts are passed by their full in-image path
+// (/usr/local/bin/lib/...), which contains' exact match would never see.
+func containsSuffix(parts []string, suffix string) bool {
+	for _, p := range parts {
+		if strings.HasSuffix(p, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestLaunchRelayContainerRunsModelForwarder pins the #25178 port into the
 // checkout-free launcher: the plan's forward=yes starts the image's --serve
 // helper as a detached --network host container, the endpoint helper is told
@@ -210,10 +222,10 @@ func TestLaunchRelayContainerRunsModelForwarder(t *testing.T) {
 	}
 	var forwarder, endpoint []string
 	for _, call := range h.fake.all() {
-		if contains(call, "local-model-forwarder.js") && contains(call, "--serve") {
+		if containsSuffix(call, "/local-model-forwarder.js") && contains(call, "--serve") {
 			forwarder = call
 		}
-		if contains(call, "local-model-endpoint.js") {
+		if containsSuffix(call, "/local-model-endpoint.js") {
 			endpoint = call
 		}
 	}
@@ -223,7 +235,7 @@ func TestLaunchRelayContainerRunsModelForwarder(t *testing.T) {
 	for _, want := range []string{
 		"-d", "--name=hive-model-forwarder-acme-relay",
 		"--network", "host",
-		"/usr/local/bin/local-model-forwarder.js", "--serve",
+		"/usr/local/bin/lib/local-model-forwarder.js", "--serve",
 		"--bind", "172.17.0.1", "--target-host", "127.0.0.1", "--target-port", "11434",
 	} {
 		if !contains(forwarder, want) {
@@ -293,7 +305,7 @@ func TestLaunchRelayContainerMapsHostAliasForDocker(t *testing.T) {
 		t.Errorf("container argv lacks the host alias mapping:\n%v", run)
 	}
 	for _, call := range h.fake.all() {
-		if contains(call, "local-model-forwarder.js") {
+		if containsSuffix(call, "/local-model-forwarder.js") {
 			t.Errorf("no forwarder was planned, but one ran: %v", call)
 		}
 	}
