@@ -1111,13 +1111,14 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	// weakLabelRole is the tier the PR already carries as seen by lanes
 	// with no owning opinion this pass.
 	weakLabelRole := stagelabels.RoleNone
-	// mergeableUnknown: a lane saw GitHub's mergeable_state still
-	// "unknown" and stopped before it evaluated the head (ClassifyStage).
-	mergeableUnknown := false
-	var unknownObs stageObservation
+	// unevaluated: a lane stopped before it evaluated the head, because
+	// GitHub's mergeable_state was still "unknown" or because another sweep
+	// held the destination-merge lock (ClassifyStage).
+	unevaluated := false
+	var unevaluatedObs stageObservation
 	for _, o := range list {
-		if o.Reason == prstage.StageReasonMergeableUnknown {
-			mergeableUnknown, unknownObs = true, o
+		if o.Reason == prstage.StageReasonMergeableUnknown || o.Reason == prstage.StageReasonBaseRefreshMergeGuard {
+			unevaluated, unevaluatedObs = true, o
 		}
 		v := ClassifyStage(o)
 		if v.Rank > best.Rank {
@@ -1162,10 +1163,10 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 			// them has nothing to say about the stage. Leave it as is. A
 			// weak 085 (requires_human verdict, #13115) is deliberately
 			// kept: the decision is owed whoever the author is (except on a
-			// mergeable-unknown pass, below, where it waits one pass).
+			// pass that did not evaluate the head, below, where it waits one pass).
 			best = stageVerdict{}
 		}
-		if mergeableUnknown {
+		if unevaluated {
 			// The lane that evaluates the head said nothing this pass, so
 			// another lane's weak opinion (the trusted-author lane's
 			// untrusted-author-role 090 candidate) does not replace the
@@ -1176,10 +1177,10 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	}
 	if best.Rank == stageRankNone {
 		bestObs = list[0]
-		if mergeableUnknown {
+		if unevaluated {
 			// Abstain under the reason that held the stage, not the first
 			// lane's (the dashboard's simulate view shows it).
-			bestObs = unknownObs
+			bestObs = unevaluatedObs
 		}
 	}
 	return best, role, bestObs
