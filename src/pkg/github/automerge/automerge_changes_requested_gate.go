@@ -70,6 +70,25 @@ func changesRequestedSkipReason(err error) (reason string, ok bool) {
 	return autoMergeReasonHumanChangesRequested, true
 }
 
+// changeRequestGateReason refines the merge gate's human-changes-requested
+// refusal for head. The gate refuses on any open change request, but one on
+// an older commit the author has pushed past waits on its reviewer, not on
+// the author (hivecommons/hive#25579). Any other reason, and a failed
+// review read, is returned unchanged.
+func (c *Engine) changeRequestGateReason(ctx context.Context, owner, repo string, number int, head, reason string) string {
+	if reason != autoMergeReasonHumanChangesRequested {
+		return reason
+	}
+	standing, err := c.hasOutstandingChangesRequested(ctx, owner, repo, number, head)
+	if err != nil {
+		return reason
+	}
+	if refined := standing.reason(reason); refined != "" {
+		return refined
+	}
+	return reason
+}
+
 // autoMergeReasonChangesRequestedUnreadable is the skip reason when the
 // gate could not read the PR's reviews.
 const autoMergeReasonChangesRequestedUnreadable = "changes-requested-gate-unreadable"

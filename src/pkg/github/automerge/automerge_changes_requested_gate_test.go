@@ -44,16 +44,25 @@ func TestSweepDoesNotMergeOverOpenChangeRequest(t *testing.T) {
 		reviews     []map[string]any
 		permissions map[string]string
 		wantMerge   bool
+		wantReason  string
 	}{
 		{
 			name:        "open change request from a writer blocks the merge",
 			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha6", "not yet")},
 			permissions: writer,
+			wantReason:  "re-review-requested:maint",
 		},
 		{
 			name:        "a later comment does not clear it",
 			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha6", "not yet"), laterReview(43, "maint", "COMMENTED")},
 			permissions: writer,
+			wantReason:  "re-review-requested:maint",
+		},
+		{
+			name:        "a change request on the head stays the author's turn",
+			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha7", "not yet")},
+			permissions: writer,
+			wantReason:  autoMergeReasonHumanChangesRequested,
 		},
 		{
 			name:        "approval from the same reviewer releases it",
@@ -92,8 +101,8 @@ func TestSweepDoesNotMergeOverOpenChangeRequest(t *testing.T) {
 			if mergeCalls != 0 || event.MergeSHA != "" {
 				t.Fatalf("merge calls = %d, event = %+v; want no merge over an open change request", mergeCalls, event)
 			}
-			if reason != autoMergeReasonHumanChangesRequested {
-				t.Fatalf("reason = %q, want %q", reason, autoMergeReasonHumanChangesRequested)
+			if reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
 			}
 		})
 	}

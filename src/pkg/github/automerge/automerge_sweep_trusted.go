@@ -466,7 +466,7 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	})
 	if err != nil {
 		if reason, ok := mergeGateSkipReason(err); ok {
-			return AutoMergeSweepEvent{}, reason, nil
+			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
 			if !branchUpdateAllowed {
