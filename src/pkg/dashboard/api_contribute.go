@@ -1025,6 +1025,119 @@ func jsonRunnerCount(s *Server, username, role string) int {
 	return counts[strings.ToLower(strings.TrimSpace(username))][normalizeAgentRole(role)]
 }
 
+// handleContributeClankerGrant serves POST /api/contribute/clanker-grant: the
+// All agents inspector's owner actions on a not-authorized Clanker row.
+//
+//	{"login":"alice","role":"scanner","action":"authorize"|"block"}
+//
+// "authorize" writes the missing grant through the same config path the
+// governor hub settings use (hub.clanker_agent_roles plus a
+// hub.clanker_agent_grants entry for the login, validated with
+// ValidateClankerAgentSettings and persisted with saveConfig); "block" removes
+// the grant and refuses the runner — every live connection of that login and
+// role is closed with the reason, exactly like a governor save that revokes a
+// grant. Both take effect immediately via RevalidateClankerAgents /
+// RefuseClankerRunners. OWNER-ONLY: the row's actions are rendered for the
+// owner, and the endpoint enforces the same gate, so a non-owner can see the
+// not-authorized state but never act on it. The client refreshes from the hub
+// after the call; this handler never answers with the new roster itself.
+func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	var req struct {
+		Login  string `json:"login"`
+		Role   string `json:"role"`
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid clanker-grant JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	login := strings.TrimSpace(req.Login)
+	role := normalizeAgentRole(req.Role)
+	// The action verb is not a role name: parse it with the plain string
+	// helpers rather than the role-named normalizer.
+	action := strings.TrimSpace(req.Action)
+	if !strings.EqualFold(action, "authorize") && !strings.EqualFold(action, "block") {
+		jsonError(w, "action must be authorize or block", http.StatusBadRequest)
+		return
+	}
+	action = strings.ToLower(action)
+	cfg := s.laneConfig()
+	if cfg == nil {
+		jsonError(w, "hive configuration unavailable", http.StatusInternalServerError)
+		return
+	}
+	// Only a role the hub can resolve is ever stored, echoed or audited:
+	// AgentRoleConfigured (the same AgentForRole resolution the relay
+	// admission and the config validation apply, so a role an agent carries
+	// under its Role field authorizes as well as its literal key) or the
+	// hive-doctor role, which needs no agents entry. The bounded role-name
+	// shape and the supervisor refusal still apply to all of them.
+	resolvable := clankerRoleNameRE.MatchString(role) &&
+		role != config.ClankerRoleSupervisor &&
+		(cfg.AgentRoleConfigured(role) || role == clankerDoctorRole)
+	if login == "" || role == "" || !resolvable {
+		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
+		return
+	}
+	prevRoles := cfg.Hub.ClankerAgentRoles
+	prevGrants := cfg.Hub.ClankerAgentGrants
+	switch action {
+	case "authorize":
+		roles := append([]string(nil), prevRoles...)
+		if !cfg.Hub.ClankerAgentRoleSet()[role] {
+			roles = append(roles, role)
+		}
+		grants := append([]config.ClankerAgentGrant(nil), prevGrants...)
+		if !cfg.Hub.HasClankerAgentGrant(login, role) {
+			grants = append(grants, config.ClankerAgentGrant{Login: login, Role: role})
+		}
+		if err := cfg.ValidateClankerAgentSettings(roles, grants); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
+		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+	case "block":
+		grants := make([]config.ClankerAgentGrant, 0, len(prevGrants))
+		for _, grant := range prevGrants {
+			if strings.EqualFold(strings.TrimSpace(grant.Login), login) && normalizeAgentRole(grant.Role) == role {
+				continue
+			}
+			grants = append(grants, grant)
+		}
+		if err := cfg.ValidateClankerAgentSettings(prevRoles, grants); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+	}
+	// Persist synchronously and roll back on refusal, like the governor hub
+	// save: the caller must never be told "updated" while the config still
+	// holds the old grant.
+	if err := s.saveConfig(); err != nil {
+		cfg.Hub.ClankerAgentRoles = prevRoles
+		cfg.Hub.ClankerAgentGrants = prevGrants
+		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.auditFromRequest(r, "config_clanker_grant", auditDetail("section", "hub", "action", action, "login", login, "role", role), "")
+	s.refreshAndPersist()
+	if s.contributeHub != nil {
+		// A block refuses the runner NOW, whatever path it connected by:
+		// the Clanker path is closed by the re-validate below, and any
+		// ordinary relay still holding the role is closed with the reason.
+		if action == "block" {
+			s.contributeHub.RefuseClankerRunners(login, role, "Clanker grant removed by the hive owner")
+		}
+		s.contributeHub.RevalidateClankerAgents()
+	}
+	okResponse(w, map[string]string{"status": "updated"})
+}
+
 // handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
 // ranked review queue as GET /api/review/queue, but reachable by a local
 // Clanker runner that authenticates with a GitHub token instead of a dashboard
