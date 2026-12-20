@@ -740,7 +740,7 @@
 
     // One active item: repo#number, title and the state word. Titles and refs
     // are escaped exactly like the neighbouring rows; no innerHTML of server
-    // text.
+    // text. Inline markup: it shares the instance row's line.
     function _clankerActiveItemHTML(item) {
       const repo = String((item && item.repo) || '');
       const number = Number((item && item.number) || 0) || 0;
@@ -751,14 +751,18 @@
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
         (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
       const url = _clankerActiveItemURL(item);
-      if (!url) return '<div class="oc-clanker-active-item">' + inner + '</div>';
+      if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
         ' title="' + esc((title ? title + ' - ' : '') + ref) + '">' + inner + '</a>';
     }
 
-    // One instance row. Its id (contributor id + ordinal) is what tells two
-    // instances of the same role+person apart. An instance with no active
-    // items stays visible with a quiet idle marker. External presence
+    // One instance row, ONE line: the instance id and the work it holds right
+    // now sit together ("c-…-1 · acme/widgets#42 working", "c-…-2 · idle"),
+    // indented under the role row that expands. Its id (contributor id +
+    // ordinal) is what tells two instances of the same role+person apart.
+    // Active items only: a relay's completed work is never stored on the
+    // connection and an external announcement carries only what the worker
+    // holds now, so there is no history to filter out. External presence
     // announcements render identically apart from an honest transport marker.
     function _clankerInstanceHTML(instance, index) {
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
@@ -769,13 +773,13 @@
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
       const body = items.length
-        ? items.map(_clankerActiveItemHTML).join('')
-        : '<div class="oc-clanker-idle">idle - no active items</div>';
+        ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
+        : '<span class="oc-clanker-idle">idle</span>';
       return '<div class="oc-clanker-instance">' +
-        '<div class="oc-clanker-instance-head">' +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
-        '</div>' + body + '</div>';
+        '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+        body + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in

@@ -29,14 +29,16 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 		`localStorage.getItem('hive-sidebar-collapsed')`,
 		`saved[key] = collapsed;`,
 		`localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved))`,
-		// One row per instance, then one row per active item.
+		// One row per instance: the id and its active items (or the idle
+		// marker) share that one line, separated by a middot.
 		`'<div class="oc-clanker-instance">'`,
 		`'<span class="oc-clanker-instance-id" title="'`,
-		`'<div class="oc-clanker-active-item">'`,
+		`'<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>'`,
+		`'<span class="oc-clanker-active-item">'`,
 		`'<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"'`,
 		`' <span class="oc-clanker-item-title">' + esc(title) + '</span>'`,
 		// Idle instances are shown, not hidden.
-		`'<div class="oc-clanker-idle">idle - no active items</div>'`,
+		`'<span class="oc-clanker-idle">idle</span>'`,
 		// Both transports render; only a non-relay carries the marker.
 		`transport !== 'relay'`,
 		`'<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">'`,

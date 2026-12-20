@@ -96,6 +96,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("POST /api/self-upgrade", s.handleSelfUpgrade)
 	s.mux.HandleFunc("POST /api/upgrade/announce", s.handleUpgradeAnnounce)
 	s.mux.HandleFunc("POST /api/release-channel", s.handleReleaseChannelSwitch)
+	s.mux.HandleFunc("PUT /api/upgrade-pause", s.handleUpgradePause)
+	s.mux.HandleFunc("DELETE /api/upgrade-pause", s.handleUpgradePause)
 	// Self-service, owner-only spoke backup (encrypted; includes the bead
 	// ledger the fleet-wide hub backup excludes — see issue #2318).
 	s.mux.HandleFunc("GET /api/backup/status", s.handleBackupStatus)

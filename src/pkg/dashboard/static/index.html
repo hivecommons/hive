@@ -360,13 +360,13 @@
     .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
     .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
-    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); }
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-2) var(--sp-6); }
     .oc-clanker-instances.collapsed { display: none; }
-    .oc-clanker-instance { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
-    .oc-clanker-instance-head { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
     .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-    .oc-clanker-transport { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
-    .oc-clanker-active-item { display: block; padding: var(--sp-0) 0; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+    .oc-clanker-instance-sep { flex: 0 0 auto; color: var(--muted); }
+    .oc-clanker-transport { flex-shrink: 0; padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-active-item { display: inline; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
     a.oc-clanker-active-item:hover .oc-clanker-item-ref { text-decoration: underline; }
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
@@ -20339,7 +20339,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // One active item: repo#number, title and the state word. Titles and refs
     // are escaped exactly like the neighbouring rows; no innerHTML of server
-    // text.
+    // text. Inline markup: it shares the instance row's line.
     function _clankerActiveItemHTML(item) {
       const repo = String((item && item.repo) || '');
       const number = Number((item && item.number) || 0) || 0;
@@ -20350,14 +20350,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
         (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
       const url = _clankerActiveItemURL(item);
-      if (!url) return '<div class="oc-clanker-active-item">' + inner + '</div>';
+      if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
         ' title="' + esc((title ? title + ' - ' : '') + ref) + '">' + inner + '</a>';
     }
 
-    // One instance row. Its id (contributor id + ordinal) is what tells two
-    // instances of the same role+person apart. An instance with no active
-    // items stays visible with a quiet idle marker. External presence
+    // One instance row, ONE line: the instance id and the work it holds right
+    // now sit together ("c-…-1 · acme/widgets#42 working", "c-…-2 · idle"),
+    // indented under the role row that expands. Its id (contributor id +
+    // ordinal) is what tells two instances of the same role+person apart.
+    // Active items only: a relay's completed work is never stored on the
+    // connection and an external announcement carries only what the worker
+    // holds now, so there is no history to filter out. External presence
     // announcements render identically apart from an honest transport marker.
     function _clankerInstanceHTML(instance, index) {
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
@@ -20368,13 +20372,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
       const body = items.length
-        ? items.map(_clankerActiveItemHTML).join('')
-        : '<div class="oc-clanker-idle">idle - no active items</div>';
+        ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
+        : '<span class="oc-clanker-idle">idle</span>';
       return '<div class="oc-clanker-instance">' +
-        '<div class="oc-clanker-instance-head">' +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
-        '</div>' + body + '</div>';
+        '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+        body + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in

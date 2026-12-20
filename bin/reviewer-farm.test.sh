@@ -24,6 +24,11 @@ export HIVE_REVIEWER_FARM_STATE="$tmp/state"
 export HIVE_REVIEWER_FARM_POLL_SEC=1
 export HIVE_REVIEWER_FARM_CLAIM_TTL=1800
 export HIVE_REVIEWER_TOKEN=test-token
+# The file-seam cases below never talk to a hive for gate or queue, but the
+# presence heartbeat still posts to HIVE_URL. Port 1 refuses instantly, so a
+# beat fails fast (and logged-once) instead of hanging on a slow timeout; the
+# real-HTTP cases override this with a stub server.
+export HIVE_URL="${HIVE_URL:-http://127.0.0.1:1}"
 
 pass=0
 fail=0
@@ -233,17 +238,22 @@ set -e
 if [[ "$rc" == "0" ]]; then ok "worker with no queue exits 0"; else bad "worker with no queue exited $rc, want 0"; fi
 
 # ── 7. the real auth_curl path: worker loads a token from a 0600 file ──────
-# A stub HTTP server serves the gate and the queue, and records the
-# Authorization header. No GATE_FILE/QUEUE_FILE override is set here, so a
-# worker that never calls load_token fails under set -u.
+# A stub HTTP server serves the gate, the queue and the presence heartbeat,
+# and records the Authorization header. No GATE_FILE/QUEUE_FILE override is
+# set here, so a worker that never calls load_token fails under set -u.
 port_file="$tmp/port"
 auth_file="$tmp/auth.txt"
+presence_log="$tmp/presence.jsonl"
 cat >"$tmp/stub-server.py" <<'PY'
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port_file, auth_file = sys.argv[1], sys.argv[2]
+# Optional: a file recording every worker-presence POST (one JSON object per
+# line: auth header, path, parsed body) and the status code to answer with.
+presence_file = sys.argv[3] if len(sys.argv) > 3 else ""
+presence_rc = int(sys.argv[4]) if len(sys.argv) > 4 else 200
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -270,13 +280,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        if not presence_file or not self.path.startswith("/api/contribute/worker-presence"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {"raw": raw}
+        with open(presence_file, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({
+                "auth": self.headers.get("Authorization", ""),
+                "path": self.path,
+                "body": body,
+            }) + "\n")
+        data = b'{"ok":true}'
+        self.send_response(presence_rc)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
 server = HTTPServer(("127.0.0.1", 0), Handler)
 with open(port_file, "w", encoding="utf-8") as fh:
     fh.write(str(server.server_address[1]))
 server.serve_forever()
 PY
-rm -f "$port_file" "$auth_file"
-python3 -I "$tmp/stub-server.py" "$port_file" "$auth_file" &
+rm -f "$port_file" "$auth_file" "$presence_log"
+python3 -I "$tmp/stub-server.py" "$port_file" "$auth_file" "$presence_log" 200 &
 stub_pid=$!
 for _ in $(seq 1 50); do
   [[ -s "$port_file" ]] && break
@@ -311,6 +345,61 @@ else
   fi
   if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "real-HTTP worker ran the reviewer agent once"; else bad "real-HTTP worker did not run the agent"; fi
   if grep -q '^Bearer file-token$' "$auth_file"; then ok "worker loaded the token from the 0600 file"; else bad "worker did not present the file token"; fi
+  # Presence is announced for the worker's whole life, not only while it holds
+  # a claim: an idle beat before the queue is read, the claimed PR during the
+  # turn, and a final empty beat when the turn ends. Without the idle beats a
+  # farm whose queue is empty never appears in the hive's "All agents" list.
+  if [[ -s "$presence_log" ]] \
+    && grep -q '"instance": "worker-6"' "$presence_log" \
+    && grep -q '"role": "reviewer"' "$presence_log" \
+    && grep -q '"items": \[\]' "$presence_log" \
+    && grep -q '"repo": "acme/widget"' "$presence_log" \
+    && grep -q '"number": 9' "$presence_log"; then
+    ok "worker announces idle and claimed presence over HTTP"
+  else
+    bad "worker did not announce presence: $(cat "$presence_log" 2>/dev/null)"
+  fi
+  if [[ "$(tail -n 1 "$presence_log" 2>/dev/null)" == *'"items": []'* ]]; then
+    ok "the final presence beat clears the claimed item"
+  else
+    bad "the last presence beat still reported an item"
+  fi
+  if grep -q '"auth": "Bearer file-token"' "$presence_log"; then ok "presence beats carry the file token"; else bad "presence beat was not authenticated"; fi
+fi
+
+# ── 7b. a refused presence heartbeat is logged, never swallowed ────────────
+# curl exits 0 on an HTTP 403 unless the status is checked, so a farm whose
+# presence is refused (revoked grant, expired login) used to run silently
+# while the hub showed "no runner registered". The refusal must appear in the
+# worker log exactly because presence must never stop the farm.
+port_file2="$tmp/port2"
+presence_403="$tmp/presence-403.jsonl"
+rm -f "$port_file2" "$presence_403"
+python3 -I "$tmp/stub-server.py" "$port_file2" "$auth_file" "$presence_403" 403 &
+stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$port_file2" ]] && break
+  sleep 0.1
+done
+if [[ ! -s "$port_file2" ]]; then
+  bad "403 stub server did not start"
+else
+  port2="$(cat "$port_file2")"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  set +e
+  HIVE_URL="http://127.0.0.1:$port2" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-empty.json" \
+    "$FARM" worker 15 --once >"$tmp/w15.log" 2>&1
+  rc=$?
+  set -e
+  kill "$stub_pid" 2>/dev/null || true
+  wait "$stub_pid" 2>/dev/null || true
+  stub_pid=""
+  if [[ "$rc" == "0" ]] && grep -q 'worker-15 presence heartbeat failed (HTTP 403' "$tmp/w15.log"; then
+    ok "a refused presence heartbeat is logged and does not stop the worker"
+  else
+    bad "refused presence heartbeat was swallowed or failed the worker (rc=$rc)"
+  fi
 fi
 
 # ── 8. untrusted identity is refused before any worker starts ──────────────

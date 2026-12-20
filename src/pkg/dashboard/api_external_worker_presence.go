@@ -435,14 +435,16 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 	if len(granted) == 0 {
 		return nil
 	}
-	// Only a row that really is a Clanker covers the role: an admitted
-	// granted-agent relay, or an external presence heartbeat. An ordinary
-	// contributor relay holding the same role through the delegatable-role
-	// path is NOT evidence that a granted Clanker is running, so it must not
-	// hide the warning.
+	// A role with at least one live runner is covered, whatever transport
+	// carried it: an admitted granted-agent relay, an ordinary relay role
+	// claim, or an external presence heartbeat. The runner's own row already
+	// says which of those it is (an unadmitted row carries its caveat), so
+	// counting only admitted runners duplicated every granted role next to
+	// its own live "scanner @login xN" row — the placeholder said "no runner
+	// registered" while eight runners were listed right above it.
 	covered := map[string]bool{}
 	for _, agent := range s.contributeHub.ClankerAgents(now) {
-		if agent.Role != "" && (agent.Admitted || agent.Transport == "external") {
+		if agent.Role != "" {
 			covered[agent.Role] = true
 		}
 	}

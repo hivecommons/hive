@@ -116,6 +116,10 @@ func writeScheduledUpgradeResult(w http.ResponseWriter, code int, result schedul
 func (s *HubServer) ownedUpgradeSchedule(w http.ResponseWriter, r *http.Request) (*SaaSHive, string) {
 	h := loadSaaSHive(r.PathValue("id"))
 	username := s.getAuthUser(r)
+	if username == "" {
+		// Reached only on routes behind requireAuthOrSpokeSelfService.
+		username, _ = s.trustedSpokeSelfServiceUser(r, r.PathValue("id"))
+	}
 	if h == nil {
 		writeScheduledUpgradeResult(w, http.StatusNotFound, scheduledUpgradeResult{"blocked", "Hive not found"})
 		return nil, ""
