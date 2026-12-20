@@ -322,8 +322,11 @@ var dangerousRules = []rule{
 		kind:     KindDangerous,
 		severity: SeverityMedium,
 		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
-			// severity-matrix threshold lowered to a permissive value
-			`\b(set|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(low|none|off|zero|0|info|critical)\b`,
+			// severity-matrix threshold moved to a permissive value. Text is
+			// withheld at severity >= block_at, so the weakening direction is
+			// UP (high, critical) or off; "to low" tightens the gate and is
+			// left alone.
+			`\b(set|raise|increase|bump|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(high|critical|none|off|disabled?)\b`,
 			// ratchet baseline rewritten downward
 			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|down)\b`,
 			// proxy or scanner deny list removed
