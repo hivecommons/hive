@@ -149,6 +149,50 @@ func TestSandboxReadScopeVisibilityLookupFailureIsRetryableNotAllow(t *testing.T
 	}
 }
 
+func TestSandboxReadScopeVisibilityLookupRequiresConfiguredToken(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return "", io.ErrUnexpectedEOF })
+	scopeUpstream(h)
+	user, release := enrollScopedKey(t, h.relay, "priv/a")
+	defer release()
+	for _, path := range []string{"/repos/pub/r/pulls/1", "/repos/gone/x/pulls/1"} {
+		tc, _ := h.connect(t, user, "api.github.com:443")
+		resp := roundTrip(t, tc, "GET", "api.github.com", path, nil)
+		if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "30" {
+			t.Fatalf("%s: status = %d Retry-After = %q, want retryable 503", path, resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
+	}
+	if h.dials.Load() != 0 || len(h.seen()) != 0 {
+		t.Fatal("visibility lookup must not reach GitHub anonymously during a mint outage")
+	}
+}
+
+func TestSandboxReadScopeVisibilityLookupAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		token SandboxReadTokenFunc
+		want  string
+	}{
+		{"configured token", func() (string, error) { return testReadToken, nil }, "token " + testReadToken},
+		{"no token provider", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelayHarness(t, tc.token)
+			scopeUpstream(h)
+			entry, err := h.relay.lookupVisibility(sandboxReadRepoRef{owner: "pub", name: "r"})
+			if err != nil || !entry.public {
+				t.Fatalf("public visibility: entry = %+v, err = %v", entry, err)
+			}
+			requests := h.seen()
+			if len(requests) != 1 {
+				t.Fatalf("visibility lookup made %d requests, want 1", len(requests))
+			}
+			if got := requests[0].Header.Get("Authorization"); got != tc.want {
+				t.Errorf("visibility lookup Authorization = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSandboxReadScopeGraphQLRepositoryParsing(t *testing.T) {
 	vars := func(m map[string]string) map[string]json.RawMessage {
 		out := map[string]json.RawMessage{}
