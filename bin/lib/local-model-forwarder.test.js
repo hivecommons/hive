@@ -84,6 +84,25 @@ test('a model server that answers nowhere on loopback fails the plan', async () 
   );
 });
 
+test('plan and serve agree on which bind addresses are legal', async () => {
+  // A loopback-only server behind a bridge gateway outside RFC1918/ULA (a
+  // daemon-configured CGNAT range that IS a host address): plan must fail
+  // HERE, with this message — not print forward=yes for a bind serve would
+  // refuse after the launcher has committed.
+  const cgnatInterfaces = { lo: LINUX_INTERFACES.lo, cgnat0: [{ address: '100.64.0.1', family: 'IPv4' }] };
+  await assert.rejects(
+    plan('http://127.0.0.1:11434', 'docker',
+      planDeps({ gateway: '100.64.0.1', interfaces: cgnatInterfaces, reachable: { '127.0.0.1:11434': true } })),
+    /not an address the forwarder may bind/,
+  );
+  // A server that ANSWERS on such a gateway (bound to 0.0.0.0) still needs
+  // no forwarder: the alias endpoint reaches it directly.
+  const gwReachable = await plan('http://127.0.0.1:11434', 'docker',
+    planDeps({ gateway: '100.64.0.1', interfaces: cgnatInterfaces, reachable: { '100.64.0.1:11434': true, '127.0.0.1:11434': true } }));
+  assert.equal(gwReachable.forward, false);
+  assert.match(gwReachable.reason, /already reaches/);
+});
+
 test('a default https port is forwarded when the URL names none', async () => {
   const result = await plan('https://localhost/', 'docker', planDeps({ reachable: { '127.0.0.1:443': true } }));
   assert.deepEqual(result, { forward: true, bind: '172.17.0.1', targetHost: '127.0.0.1', targetPort: 443 });

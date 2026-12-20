@@ -42,6 +42,11 @@ test('the forwarder port override replaces the URL port after the alias rewrite'
     'http://host.docker.internal:40000/');
   assert.equal(containerEndpoint('http://[::1]:8080/', alias, [], 40001),
     'http://host.docker.internal:40001/');
+  // The override belongs to the alias rewrite: a URL that already names a
+  // reachable (non-loopback) host keeps its own port even when a port is
+  // passed — the gateway forwarder does not exist for it.
+  assert.equal(containerEndpoint('http://192.168.1.20:8000/v1', alias, [], 40002),
+    'http://192.168.1.20:8000/v1');
 });
 
 test('each backend maps to its base-URL variable', () => {

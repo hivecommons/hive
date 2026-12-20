@@ -2919,14 +2919,17 @@ contribute-hive backend="" mode="docker": check-version
         # server already listens on the gateway, the plan says no and the
         # alias endpoint stands.
         MODEL_SERVER_FORWARD_PORT=""
+        # plan_field reads one KEY=VALUE line out of the forwarder plan's
+        # output; the plan prints each key at most once.
+        plan_field() { printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n "s/^$1=//p"; }
         if [[ "$(uname -s)" == "Linux" ]]; then
           if ! MODEL_SERVER_PLAN="$(node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --plan "${HIVE_LOCAL_MODEL_URL}" "${RUNTIME}")"; then
             exit 1
           fi
-          if [[ "$(printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n 's/^forward=//p')" == "yes" ]]; then
-            MODEL_SERVER_PLAN_BIND="$(printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n 's/^bind=//p')"
-            MODEL_SERVER_PLAN_TARGET_HOST="$(printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n 's/^target_host=//p')"
-            MODEL_SERVER_PLAN_TARGET_PORT="$(printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n 's/^target_port=//p')"
+          if [[ "$(plan_field forward)" == "yes" ]]; then
+            MODEL_SERVER_PLAN_BIND="$(plan_field bind)"
+            MODEL_SERVER_PLAN_TARGET_HOST="$(plan_field target_host)"
+            MODEL_SERVER_PLAN_TARGET_PORT="$(plan_field target_port)"
             MODEL_SERVER_FORWARDER_OUT="$(mktemp "${TMPDIR:-/tmp}/hive-model-forwarder.XXXXXX")"
             node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --serve \
               --bind "${MODEL_SERVER_PLAN_BIND}" --target-host "${MODEL_SERVER_PLAN_TARGET_HOST}" \
@@ -2941,6 +2944,10 @@ contribute-hive backend="" mode="docker": check-version
               sleep 0.1
             done
             if [[ -z "${MODEL_SERVER_FORWARD_PORT}" ]]; then
+              # Kill BEFORE waiting: a forwarder still alive but silent past
+              # the poll budget would otherwise be waited on forever — the
+              # poll above is bounded, this wait must be too.
+              kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
               wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
               echo "ERROR: the local model gateway forwarder did not start:" >&2
               cat "${MODEL_SERVER_FORWARDER_OUT}" >&2
@@ -2950,6 +2957,9 @@ contribute-hive backend="" mode="docker": check-version
             fi
           fi
         fi
+        # The forwarder port argument is deliberately UNQUOTED: a quoted empty
+        # third argument would fail local-model-endpoint.js's port check on
+        # every launch without a forwarder; the value is numeric or absent.
         if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}" ${MODEL_SERVER_FORWARD_PORT:-})"; then
           if [[ -n "${MODEL_SERVER_FORWARDER_PID}" ]]; then
             kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true

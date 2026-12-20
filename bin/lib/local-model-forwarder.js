@@ -11,6 +11,14 @@
 // — and exits with the launcher (SIGTERM from its cleanup trap, or the
 // parent-death watch when the launcher is killed without one).
 //
+// Exposure note (review of #25178): the gateway address is reachable from
+// every container on the runtime's default bridge and, under the Linux weak
+// host model (default arp_ignore=0), the host answers ARP for it on the LAN,
+// so LAN peers can also reach the forwarder's port for the launch's lifetime.
+// That is the same exposure the old "bind the server to a private address"
+// advice carried, narrowed by the random port and the launch-owned lifetime;
+// the model server's own key still authenticates every client end to end.
+//
 //   node local-model-forwarder.js --plan <url> <runtime>
 //     Prints `forward=no` plus a reason, or `forward=yes` plus `bind=`,
 //     `target_host=` and `target_port=` lines for the launcher to feed
@@ -29,6 +37,10 @@ const { isLoopbackHost, isPrivateAddress, parseEndpoint } = require('./local-mod
 const PROBE_TIMEOUT_MS = 1000;
 const PARENT_POLL_MS = 1000;
 const EXIT_REFUSED = 2;
+// A listen failure after the bind passed validation is a runtime error, not a
+// refused configuration: keep it a distinct code from EXIT_REFUSED so the
+// launcher's "did not start" report names which one happened.
+const EXIT_LISTEN_FAILED = 1;
 // Podman's netavark default network is `podman`; older releases called it
 // `bridge`. Both are tried so the gateway lookup survives either name.
 const PODMAN_DEFAULT_NETWORKS = ['podman', 'bridge'];
@@ -82,6 +94,18 @@ function addressOnHost(address, interfaces) {
   return false;
 }
 
+// legalForwarderBind is the ONE rule for which bind addresses the forwarder
+// may listen on: neither wildcard, and nothing outside the private ranges
+// (loopback included, as local-model-endpoint's isPrivateAddress defines it).
+// plan and serve both answer through it so they cannot disagree: a bridge
+// gateway outside RFC1918/ULA (a daemon-configured CGNAT range, a link-local
+// netavark gateway) with a loopback-only server used to plan `forward=yes`
+// that serve then refused, hard-failing a launch after it had committed.
+function legalForwarderBind(bind) {
+  const addr = stripBrackets(bind);
+  return addr !== '0.0.0.0' && addr !== '::' && isPrivateAddress(addr);
+}
+
 // plan decides whether the launcher must start a forwarder for rawUrl on this
 // host. Every host-dependent input (platform, interfaces, TCP probe, gateway
 // lookup) is injectable for tests. It throws when the model server is not
@@ -119,6 +143,15 @@ async function plan(rawUrl, runtime, opts = {}) {
     // to the bridge itself), so the container reaches it through the alias.
     return { forward: false, reason: 'the gateway already reaches the model server' };
   }
+  if (!legalForwarderBind(gateway)) {
+    // The server needs a forwarder (it answered nowhere on the gateway) and
+    // this bridge is outside the ranges the forwarder may bind — the same
+    // rule serve enforces, checked here so the launch fails with this
+    // message instead of a forwarder that serve refuses to start.
+    throw new Error(
+      `the container network's gateway ${gateway} is not an address the forwarder may bind; `
+      + 'reconfigure the runtime\'s bridge to a private range, or bind the model server to an address the container can reach');
+  }
   // The server is loopback-only (or down). Find the loopback address that
   // actually answers, in the URL's own order first, so the forwarder targets
   // the interface the server really bound — a `localhost` URL on a host that
@@ -142,7 +175,7 @@ async function plan(rawUrl, runtime, opts = {}) {
 // SIGINT (the launcher's cleanup trap), or its parent's death (a launcher
 // killed without a cleanup trap must not leak the forwarder).
 function serve({ bind, port = 0, targetHost, targetPort }) {
-  if (bind === '0.0.0.0' || bind === '::' || !isPrivateAddress(bind)) {
+  if (!legalForwarderBind(bind)) {
     console.error(`ERROR: the forwarder binds the container network's gateway address only, never ${bind}`);
     process.exitCode = EXIT_REFUSED;
     return;
@@ -158,7 +191,7 @@ function serve({ bind, port = 0, targetHost, targetPort }) {
   });
   server.on('error', (e) => {
     console.error(`ERROR: the forwarder could not listen on ${bind}: ${e.message}`);
-    process.exit(1);
+    process.exit(EXIT_LISTEN_FAILED);
   });
   server.listen(port, bind, () => {
     process.stdout.write(`port=${server.address().port}\n`);
@@ -223,6 +256,6 @@ async function main(argv) {
   return EXIT_REFUSED;
 }
 
-module.exports = { addressOnHost, defaultGatewayOf, plan, serve, stripBrackets, tcpReachable };
+module.exports = { addressOnHost, defaultGatewayOf, legalForwarderBind, plan, serve, stripBrackets, tcpReachable };
 
 if (require.main === module) main(process.argv.slice(2)).then(code => { if (code !== null) process.exitCode = code; });

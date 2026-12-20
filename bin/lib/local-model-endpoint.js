@@ -73,11 +73,15 @@ function parseEndpoint(raw, addresses = []) {
 
 function containerEndpoint(raw, alias, addresses = [], port = 0) {
   const url = parseEndpoint(raw, addresses);
-  if (isLoopbackHost(url.hostname)) url.hostname = alias;
-  // The port override is the gateway forwarder's random port: it replaces the
-  // URL's own port, which names where the server listens on the host's
-  // loopback, not where the forwarder listens for the container.
-  if (port) url.port = String(port);
+  if (isLoopbackHost(url.hostname)) {
+    url.hostname = alias;
+    // The port override is the gateway forwarder's random port, and it
+    // belongs to the alias rewrite: it names where the forwarder listens for
+    // the container, which exists only for a loopback server rewritten to
+    // the alias. A URL that already names a reachable host keeps its own
+    // port even when a port argument is passed.
+    if (port) url.port = String(port);
+  }
   return url.toString();
 }
 
