@@ -92,6 +92,7 @@ func (s *Server) handleKnowledgeTOC(w http.ResponseWriter, r *http.Request) {
 	if agentScope, ok := s.knowledgeAgentScope(r); ok {
 		facts = agentScope.Filter(facts)
 	}
+	facts = s.filterHiddenInboxFacts(r, facts)
 	toc := knowledge.BuildTOC(facts, scope, limit)
 	resp := map[string]interface{}{
 		"enabled":   true,
@@ -126,6 +127,10 @@ func (s *Server) handleKnowledgeEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if agentScope, ok := s.knowledgeAgentScope(r); ok && !agentScope.InScope(*fact) {
+		jsonError(w, "knowledge entry not found", http.StatusNotFound)
+		return
+	}
+	if len(s.filterHiddenInboxFacts(r, []knowledge.Fact{*fact})) == 0 {
 		jsonError(w, "knowledge entry not found", http.StatusNotFound)
 		return
 	}
