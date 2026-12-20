@@ -1344,6 +1344,9 @@ the recommendation; it does not yet assign roles. Read it at
 (`total_tokens: 0`), the pace uses the longest account-wide window the
 subscription reports, usually the weekly one, and `source` is `usage_gauge`.
 
+The mode, both ratios and `never_offload` can also be set in **Settings →
+Governor → Budget** or with the admin MCP's `budget.update`.
+
 ## Queue-effect classes, Drain mode and the auto-balancer
 
 Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`. Set `agents.<name>.queue_effect` to override it (see [Queue categories and mode policies](#queue-categories-and-mode-policies)).
