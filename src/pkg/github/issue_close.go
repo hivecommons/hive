@@ -164,7 +164,7 @@ func (c *Client) closeIssue(ctx context.Context, repo string, number int, opts I
 			"override_reason", overrideReason)
 	}
 	if note := strings.TrimSpace(opts.CloseComment); note != "" && reason == "" {
-		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, number, &gh.IssueComment{Body: gh.Ptr(note)}); err != nil {
+		if _, _, err := c.client.Issues.CreateComment(ctx, owner, repoName, number, &gh.IssueComment{Body: gh.Ptr(note)}); err != nil { // writeback:solicited the agent asked to close this item with this reason
 			return false, fmt.Errorf("posting the close reason on %s/%s#%d: %w", owner, repoName, number, err)
 		}
 	}
