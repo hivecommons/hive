@@ -331,6 +331,14 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		if reviewReason := c.mergeReviewGate(ctx, displayRepo, owner, repo, lane, number, pr, evaluatedHeadSHA, priorApprover, priorChecked); reviewReason != "" {
 			return AutoMergeSweepEvent{}, reviewReason, nil
 		}
+		// An open change request refuses the merge below, so ask before the
+		// refresh: otherwise a PR that cannot merge takes the base-preparation
+		// slot and holds ready PRs behind it (hivecommons/hive#25673). The
+		// merge call still asks again.
+		if err := c.gateChangesRequested(ctx, owner, repo, number, "merge"); err != nil {
+			reason, _ := changesRequestedSkipReason(err)
+			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
+		}
 		if ev, reason, stop, err := c.currentBaseGate(ctx, displayRepo, owner, repo, number, baseBranch, evaluatedHeadSHA, branchUpdateAllowed, autoMergeReasonBehindBudgetExhausted, pr, stageLaneSelf); stop {
 			return ev, reason, err
 		}
