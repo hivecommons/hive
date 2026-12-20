@@ -14,9 +14,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
 # "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
-# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
-# entrypoint features such as the krun VM console (#12278, #13248). Pin another
-# tag with HIVE_CONTRIBUTOR_IMAGE.
+# so misses v6 relay fixes (#23985). :latest now follows the v6 :stable digest,
+# but v5's docker.yml still writes it until a v5-side change lands (#25245), so
+# it can be a v5 build lacking v6 entrypoint features such as the krun VM console
+# (#12278, #13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
