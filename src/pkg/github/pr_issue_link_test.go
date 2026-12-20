@@ -487,6 +487,21 @@ func TestEnsureIssueStagePRLinkKeepsPartialContributorDescriptions(t *testing.T)
 	}
 }
 
+// An adopted copy that carries its original's partial note keeps Refs, so
+// merging the copy does not close the issue.
+func TestEnsureIssueStagePRLinkKeepsAdoptedPartialRefs(t *testing.T) {
+	body := "Supersedes #5 (adopted with Adopt now; original commits by @someone preserved).\n\nRefs #7 (partial)\n\nThis branch is #5's head `3a8787e356f0` as pushed by @someone, unchanged.\n"
+	f := &issueStagePRLinkFixture{body: body, base: "v6", defaultBranch: "v6", author: "hive[bot]"}
+	c := newIssueStagePRLinkClient(t, f)
+	got, err := c.EnsureIssueStagePRLink(context.Background(), "hivecommons/hive", 7, &IssueClaimContext{PRNumber: 1, Reference: true})
+	if err != nil {
+		t.Fatalf("EnsureIssueStagePRLink: %v", err)
+	}
+	if got.EditedBody || f.patches.Load() != 0 || got.Skipped != "partial-reference" {
+		t.Fatalf("result=%+v patches=%d patched=%q, want partial-reference no-op", got, f.patches.Load(), f.patchedBody)
+	}
+}
+
 func TestEnsureIssueStagePRLinkLeavesPartialPRBodyAlone(t *testing.T) {
 	f := &issueStagePRLinkFixture{body: "## Fix\n\nPart of #7; leaves follow-up work open.", base: "v5", defaultBranch: "v5", author: "hive[bot]"}
 	c := newIssueStagePRLinkClient(t, f)
