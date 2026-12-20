@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.348.2)
+
+### Changed
+
+- The docs, the budget pace status and the admin MCP now say that `governor.budget.pace_offload` is advice only, and point to contributor-first lanes for letting contributors take a role ([#25552](https://github.com/hivecommons/hive/issues/25552)).
+
 ## 2026-12-20 (v6.348.1)
 
 ### Fixed
