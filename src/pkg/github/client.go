@@ -3955,6 +3955,12 @@ func isIgnorableCICheck(name string) bool {
 		// ("never blocks a PR", continue-on-error: true). A cancelled run
 		// must not wedge an otherwise-green PR (#22711).
 		return true
+	case "mobile-shots", "render-evidence":
+		// The dashboard screenshot jobs (dashboard-mobile-shots.yml and
+		// dashboard-render-evidence.yml) are reporting-only and
+		// continue-on-error: their workflows say they never block a merge
+		// (#25580).
+		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
 		return true

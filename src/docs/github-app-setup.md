@@ -140,7 +140,7 @@ teaching every caller a permission name:
 | `contents` | read | the hive has `project.repos` | reading repository contents and checks |
 | `checks` | read | the hive has `project.repos` | reading CI check runs and statuses |
 | `workflows` | write | `auto_merge.contributor_lane` is enabled (default on) | merging or pushing changes under `.github/workflows/` |
-| `organization_hooks` | write | webhooks are configured on this hive | the one-click **Create webhook for me** action |
+| `organization_hooks` | write | webhooks are configured on this hive, and it is not polling by design (`owner_chose_polling` or `not_reachable`) | the one-click **Create webhook for me** action |
 
 The same remedy is used by the `412` returned when **Create webhook for me**
 finds the installation lacks `organization_hooks`/`repository_hooks` write, so

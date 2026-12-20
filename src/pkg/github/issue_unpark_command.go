@@ -427,6 +427,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 		maxActions = DefaultIssueUnparkSweepMaxActions
 	}
 	result := &IssueUnparkSweepResult{}
+	opts.Audit = auditWithUnparkedHook(opts.Audit)
 	if opts.HumanChangeRequests != nil {
 		c.ReconcileSelfDecisionChangeRequests(opts.HumanChangeRequests)
 	}

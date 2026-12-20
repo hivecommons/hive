@@ -160,7 +160,11 @@ func (c *Client) RecordOperatorIssueModelReply(ctx context.Context, repo string,
 	if !hasIssueParkingLabel(labels) {
 		return IssueUnparkEvent{}, ErrIssueNotParked
 	}
-	return c.applyIssueModelReply(ctx, owner, name, number, labels, actor, eff, text, operatorDecisionMarkerID, "the hive dashboard")
+	event, err := c.applyIssueModelReply(ctx, owner, name, number, labels, actor, eff, text, operatorDecisionMarkerID, "the hive dashboard")
+	if err == nil {
+		notifyIssueUnparked(event)
+	}
+	return event, err
 }
 
 // modelReplyEffect resolves verb against the replies the model offers for

@@ -44,6 +44,7 @@ var sandboxReadRepoFree = map[string]bool{
 }
 
 var errSandboxReadScopeUnresolved = errors.New("the request cannot be tied to one repository")
+var errSandboxReadCredentialUnavailable = errors.New(sandboxReadCredentialUnavailable)
 
 // sandboxReadRepoRef names one repository, by owner/name or by numeric id.
 type sandboxReadRepoRef struct {
@@ -416,6 +417,10 @@ func (r *SandboxReadRelay) repoAllowed(kick *sandboxReadKick, ref sandboxReadRep
 // a bad token or any other failure is an error, never a cached "private".
 func (r *SandboxReadRelay) lookupVisibility(ref sandboxReadRepoRef) (sandboxReadVisibilityEntry, error) {
 	e := sandboxReadVisibilityEntry{at: r.now()}
+	tok := r.readToken()
+	if tok == "" && r.opts.Token != nil {
+		return e, errSandboxReadCredentialUnavailable
+	}
 	conn, err := r.dialUpstream(sandboxReadAPIHost)
 	if err != nil {
 		return e, fmt.Errorf("visibility lookup: %w", err)
@@ -429,7 +434,7 @@ func (r *SandboxReadRelay) lookupVisibility(ref sandboxReadRepoRef) (sandboxRead
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "hive-sandbox-read-relay")
 	req.Header.Set("Connection", "close")
-	if tok := r.readToken(); tok != "" {
+	if tok != "" {
 		req.Header.Set("Authorization", "token "+tok)
 	}
 	if err := req.Write(conn); err != nil {
@@ -482,6 +487,9 @@ func (r *SandboxReadRelay) scopeDecision(kick *sandboxReadKick, host string, req
 	}
 	for _, ref := range refs {
 		ok, public, lerr := r.repoAllowed(kick, ref)
+		if errors.Is(lerr, errSandboxReadCredentialUnavailable) {
+			return sandboxReadCredentialUnavailable, true, false
+		}
 		if lerr != nil {
 			r.p.logger.Warn("sandbox read relay: cannot determine repository visibility", "agent", kick.agent, "error", lerr)
 			return "could not determine whether " + ref.String() + " is readable; retry shortly", true, false

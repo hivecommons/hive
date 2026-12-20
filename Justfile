@@ -14,9 +14,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
 # "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
-# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
-# entrypoint features such as the krun VM console (#12278, #13248). Pin another
-# tag with HIVE_CONTRIBUTOR_IMAGE.
+# so misses v6 relay fixes (#23985). :latest now follows the v6 :stable digest,
+# but v5's docker.yml still writes it until a v5-side change lands (#25245), so
+# it can be a v5 build lacking v6 entrypoint features such as the krun VM console
+# (#12278, #13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
@@ -3132,6 +3133,17 @@ contribute-hive backend="" mode="docker": check-version
           exit 1
         fi
       fi
+      # Give the container the host's time zone, so clocks the agent CLIs
+      # print match the host's (hivecommons/hive#25504).
+      HOST_TZ="${TZ:-}"
+      if [[ -z "$HOST_TZ" && -L /etc/localtime ]]; then
+        HOST_TZ="$(readlink -f /etc/localtime 2>/dev/null || true)"
+        HOST_TZ="${HOST_TZ#*/zoneinfo/}"
+      fi
+      HOST_TZ="${HOST_TZ#:}"
+      case "$HOST_TZ" in
+        ""|/*|*..*|*[!A-Za-z0-9_+/-]*) HOST_TZ="" ;;
+      esac
       "$RUNTIME" run -d \
         --name "${CONTAINER_NAME}" \
         ${RUNTIME_FLAGS} \
@@ -3150,6 +3162,7 @@ contribute-hive backend="" mode="docker": check-version
         -e HIVE_USE_CONTRIBUTOR_GH=true \
         -e HIVE_CONTAINER_NAME="${CONTAINER_NAME}" \
         -e HIVE_CONTAINER_RUNTIME="${RUNTIME}" \
+        ${HOST_TZ:+-e TZ="${HOST_TZ}"} \
         "${KRUN_ENV_ARGS[@]}" \
         -e HIVE_CONTRIBUTOR_ENV="/home/dev/.config/hive/contributor.env" \
         "${INSTANCE_STATE_ARGS[@]}" \

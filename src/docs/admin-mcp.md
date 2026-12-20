@@ -1285,6 +1285,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
 | Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
+| ClankeR role grants          | `contribute.clanker_grant` (one contributor's grant to run one hive agent role) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -2276,6 +2277,15 @@ What the previews show and check:
 The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
+
+`contribute.clanker_grant` gives, changes or removes one contributor's grant to
+run one hive agent role in a ClankeR (`hub.clanker_agent_grants`), through the
+owner-only `PUT /api/config/governor/hub`. Pass `login`, `role` and `granted`.
+`max_runners` caps that contributor's runners of the role (`0` means no cap;
+leave it out to keep the current cap). If ClankeRs may not run the role yet,
+pass `permit_role: true` to add it to `hub.clanker_agent_roles`. Removing a
+grant disconnects that contributor's live runners of the role. To see the
+current grants, use `settings_read` section `governor`.
 
 `contribute.admission` changes the contributor model filter, model notice,
 and reasoning effort floor (Governor → Hub) through the owner-only

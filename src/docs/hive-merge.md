@@ -2577,6 +2577,20 @@ report them. If the branch's commits cannot be read at merge time, the hive
 falls back to GitHub's default message rather than risk dropping a sign-off.
 Switch it off with `auto_merge.credit_issue_authors: false` (#14581).
 
+Every hive squash also credits the people who wrote the branch commits, as
+GitHub does when it writes the squash message: each human commit author other
+than the PR author gets a `Co-authored-by` trailer, so a contributor whose
+commits were adopted into someone else's PR stays credited. This does not
+depend on `auto_merge.credit_issue_authors`. Bots, AI tools and commits GitHub
+cannot link to an account are skipped, and a person the message already
+credits is recognised under any address shape — noreply or personal — and not
+named twice.
+
+GitHub acts on a closing keyword anywhere in a commit message, even inside
+backticks. When the hive builds the squash message it rewrites a reference
+quoted in code, so `Fixes #12` given as an example lands as `Fixes issue 12`
+and closes nothing. A closing trailer outside code is kept.
+
 ### Issues close only after the merge
 
 The hive never closes an issue for a pull request that has not merged. The
