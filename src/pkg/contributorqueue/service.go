@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/contributorusage"
+	"github.com/hivecommons/hive/pkg/hivelitequeue"
 )
 
 // Defaults for a Service whose Options leave them zero.
@@ -138,6 +139,14 @@ type Options struct {
 	// Usage is the ledger report_usage records into and whoami, list_tasks
 	// and the reaper read. Nil gets a fresh ledger on the service clock.
 	Usage *contributorusage.Ledger
+	// HiveLite, when set, names the hive-lite spokes among the agent's
+	// repositories. On a spoke every tool also speaks hive-lite's relay
+	// lease: claim_task takes the lease before the ledger write (and leaves
+	// hive-lite/actionable alone, since removing it reads as closed to
+	// hive-lite), heartbeat extends it, submit_work reports the PR through it
+	// so hive-lite adopts it, and release_task and report_blocked give it
+	// back. list_tasks offers only what hive-lite would lease.
+	HiveLite HiveLiteFunc
 	// Now replaces time.Now in tests.
 	Now func() time.Time
 }
@@ -153,6 +162,10 @@ type Claim struct {
 	// restoreHiveLite records that the claim removed hive-lite/actionable,
 	// so a release or reap puts it back.
 	restoreHiveLite bool
+	// lease is the hive-lite relay lease a spoke claim holds. It is this
+	// writer's memory: a claim rebuilt after a restart has none, and
+	// hive-lite ends the orphaned lease itself after its ClaimTTL.
+	lease *hivelitequeue.Lease
 }
 
 // Task is one item list_tasks offers.
@@ -347,6 +360,22 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if err != nil {
 		return nil, err
 	}
+	// On a hive-lite spoke the lease comes first: it is what keeps
+	// hive-lite's workers off the item, so without it there is no claim.
+	lc := s.leaseClient(agent, ref.Repo)
+	var lease *hivelitequeue.Lease
+	if lc != nil {
+		if lease, err = lc.Claim(ctx, hivelitequeue.Ref{Repo: ref.Repo, Number: ref.Number}); err != nil {
+			return nil, err
+		}
+	}
+	// giveBack returns the lease when the claim fails after taking it.
+	giveBack := func(err error) error {
+		if lease == nil {
+			return err
+		}
+		return errors.Join(err, lc.Release(ctx, lease, "contributor claim failed", false))
+	}
 
 	// The ledger comment is the claim record, so it lands first: a failure
 	// here has written nothing, and a failure after it withdraws the
@@ -355,13 +384,13 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	expiry := now.Add(ttl)
 	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, now, expiry, statusClaimed, ""))
 	if err != nil {
-		return nil, err
+		return nil, giveBack(err)
 	}
 	// Compare after set: a claim another writer landed between our read and
 	// our comment is older than ours, so it wins and ours is withdrawn.
 	again, err := s.store.Issue(ctx, ref)
 	if err != nil {
-		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "re-read failed", false, nil))
+		return nil, giveBack(errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "re-read failed", false, nil)))
 	}
 	if who, _, ok := firstLiveMarker(again, s.opts.LedgerAuthor, now); ok && who != agent.ID {
 		lost := &ErrClaimed{Ref: ref, Holder: who}
@@ -370,25 +399,28 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 			// restarted writer would read us as the holder. Say so rather
 			// than record the loss as if the withdrawal had landed.
 			s.record(agent.ID, ref, "claim-lost-withdraw-failed", who)
-			return nil, errors.Join(lost, err)
+			return nil, giveBack(errors.Join(lost, err))
 		}
 		s.record(agent.ID, ref, "claim-lost", who)
-		return nil, lost
+		return nil, giveBack(lost)
 	}
 
-	restore := hasLabel(is.Labels, HiveLiteActionableLabel)
+	// Off a spoke the pool label comes off so hive-lite does not work the
+	// item in parallel. On a spoke the lease does that, and the label stays:
+	// hive-lite reads its removal as the item closing.
+	restore := lc == nil && hasLabel(is.Labels, HiveLiteActionableLabel)
 	if restore {
 		remove = append(remove, HiveLiteActionableLabel)
 	}
 	if err := s.store.AddIssueLabels(ctx, ref, StageClaimed, ClaimedByLabel); err != nil {
-		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", false, nil))
+		return nil, giveBack(errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", false, nil)))
 	}
 	for i, l := range remove {
 		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
-			return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove[:i]))
+			return nil, giveBack(errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove[:i])))
 		}
 	}
-	c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: id, restoreHiveLite: restore}
+	c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: id, restoreHiveLite: restore, lease: lease}
 	s.claims[ref] = c
 	s.record(agent.ID, ref, "claim", expiry.Format(time.RFC3339))
 	cp := *c
@@ -507,6 +539,15 @@ func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, n
 	if note = strings.TrimSpace(note); note != "" {
 		line = strings.TrimSpace(line + ": " + note)
 	}
+	// A lost hive-lite lease means its workers may take the item, so the
+	// ledger is not extended past it.
+	if c.lease != nil {
+		if lc := s.leaseClient(agent, ref.Repo); lc != nil {
+			if err := lc.Heartbeat(ctx, c.lease, line); err != nil {
+				return time.Time{}, err
+			}
+		}
+	}
 	// The ledger is authoritative: the in-memory expiry moves only once
 	// the write has landed.
 	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, now, next, statusHeartbeat, line)); err != nil {
@@ -522,7 +563,10 @@ func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, n
 func (s *Service) Release(ctx context.Context, agent Agent, ref Ref, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.end(ctx, agent, ref, StageActionable, statusReleased, reason, nil, true)
+	giveBack := func(lc LeaseClient, l *hivelitequeue.Lease) error {
+		return lc.Release(ctx, l, reason, false)
+	}
+	return s.end(ctx, agent, ref, StageActionable, statusReleased, reason, nil, true, giveBack)
 }
 
 // ReportBlocked ends the claim with a structured reason. With needsHuman
@@ -538,12 +582,15 @@ func (s *Service) ReportBlocked(ctx context.Context, agent Agent, ref Ref, reaso
 	if note = strings.TrimSpace(note); note != "" {
 		detail += ": " + note
 	}
+	fail := func(lc LeaseClient, l *hivelitequeue.Lease) error {
+		return lc.Fail(ctx, l, reason, note)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if needsHuman {
-		return s.end(ctx, agent, ref, StageNeedsDecision, statusBlocked, detail, []string{NeedsHumanLabel}, false)
+		return s.end(ctx, agent, ref, StageNeedsDecision, statusBlocked, detail, []string{NeedsHumanLabel}, false, fail)
 	}
-	return s.end(ctx, agent, ref, StageActionable, statusBlocked, detail, nil, true)
+	return s.end(ctx, agent, ref, StageActionable, statusBlocked, detail, nil, true, fail)
 }
 
 var (
@@ -587,9 +634,17 @@ func (s *Service) Submit(ctx context.Context, agent Agent, ref Ref, prURL, summa
 	if tests = strings.TrimSpace(tests); tests != "" {
 		note.WriteString("\n\nTests: " + tests)
 	}
+	// hive-lite adopts only a PR reported through the lease, so on a spoke
+	// the report must land before the claim ends.
+	report := func(lc LeaseClient, l *hivelitequeue.Lease) error {
+		if err := lc.Submit(ctx, l, prURL, summary); err != nil {
+			return fmt.Errorf("reporting %s to hive-lite: %w", prURL, err)
+		}
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.end(ctx, agent, ref, StageCoveredByPR, statusSubmitted, note.String(), nil, false); err != nil {
+	if err := s.end(ctx, agent, ref, StageCoveredByPR, statusSubmitted, note.String(), nil, false, report); err != nil {
 		return nil, err
 	}
 	return &Submission{Ref: ref, Agent: agent.ID, PRURL: prURL, Stage: StageCoveredByPR}, nil
@@ -613,8 +668,11 @@ func referencesIssue(pr PullRequest, number int, repo string) bool {
 
 // end finishes the agent's claim on ref by moving the issue to stage `to`,
 // dropping the external-claim label, optionally restoring hive-lite's pool
-// label, and writing the outcome into the ledger comment. Caller holds mu.
-func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, status ledgerStatus, note string, extra []string, restore bool) error {
+// label, and writing the outcome into the ledger comment. A claim holding a
+// hive-lite lease ends it through lease first; a failure there leaves the
+// claim live for a retry, except a lease hive-lite already ended, which
+// only a Submit (whose PR then goes unadopted) refuses. Caller holds mu.
+func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, status ledgerStatus, note string, extra []string, restore bool, lease func(LeaseClient, *hivelitequeue.Lease) error) error {
 	if !ValidAgentID(agent.ID) {
 		return ErrBadAgentID
 	}
@@ -622,6 +680,16 @@ func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, stat
 	c, is, err := s.live(ctx, agent.ID, ref, now)
 	if err != nil {
 		return err
+	}
+	if c.lease != nil && lease != nil {
+		if lc := s.leaseClient(agent, ref.Repo); lc != nil {
+			if err := lease(lc, c.lease); err != nil && (status == statusSubmitted || !leaseGone(err)) {
+				return err
+			}
+			// The lease is over: a retry after a later write fails must
+			// not report it again.
+			c.lease = nil
+		}
 	}
 	if err := s.move(ctx, ref, is.Labels, to, extra, restore && c.restoreHiveLite); err != nil {
 		return err

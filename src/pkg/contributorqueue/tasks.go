@@ -27,10 +27,16 @@ func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit
 	}
 	issues = append(issues, claimed...)
 	now := s.opts.Now()
+	// On a hive-lite spoke a claim needs hive-lite's lease, so only what
+	// hive-lite would lease is offered.
+	var leasable map[Ref]bool
+	if s.leaseClient(agent, repo) != nil {
+		leasable = hiveLiteOfferable(issues, now)
+	}
 	var tasks []Task
 	seen := map[Ref]bool{}
 	for _, is := range issues {
-		if seen[is.Ref] || s.offerable(is, now) != nil {
+		if seen[is.Ref] || s.offerable(is, now) != nil || leasable != nil && !leasable[is.Ref] {
 			continue
 		}
 		seen[is.Ref] = true

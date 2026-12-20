@@ -72,7 +72,8 @@ const (
 	// release, report_blocked without needs_human, or a Reap by the writer
 	// that made the claim restores it. ReapRepo and a claim rebuilt after a
 	// restart do not: nothing on the issue records whether the claim took
-	// the label off.
+	// the label off. On a hive-lite spoke (Options.HiveLite) the label is
+	// never touched: the relay lease keeps hive-lite's workers off instead.
 	HiveLiteActionableLabel = "hive-lite/actionable"
 	// HoldLabelPrefix opens the hive-scoped hold labels.
 	HoldLabelPrefix = "hive-pause/"
