@@ -163,14 +163,7 @@ func loadKickTranscript(t kickTranscriptTarget) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		text, err := render(src, t.since)
-		if err != nil {
-			return "", fmt.Errorf("parsing %s transcript: %w", t.backend, err)
-		}
-		if strings.TrimSpace(text) == "" {
-			return "", fmt.Errorf("%s transcript has no entries for this kick", t.backend)
-		}
-		return text, nil
+		return renderKickTranscript(render, src, t, "")
 	}
 	h, ok := CaptureResumeHandleIn(t.agentName, t.uid, t.backend, t.workDir, time.Now())
 	if !ok || !h.TranscriptExists() {
@@ -189,12 +182,23 @@ func loadKickTranscript(t kickTranscriptTarget) (string, error) {
 		return "", fmt.Errorf("opening %s transcript: %w", t.backend, err)
 	}
 	defer func() { _ = f.Close() }()
-	text, err := render(f, t.since)
+	return renderKickTranscript(render, f, t, h.Transcript)
+}
+
+// renderKickTranscript renders src for the kick, failing when it does not
+// parse or has nothing for this kick. where names the transcript file in the
+// errors; it is empty for a store-backed source.
+func renderKickTranscript(render func(io.Reader, time.Time) (string, error), src io.Reader, t kickTranscriptTarget, where string) (string, error) {
+	name := t.backend + " transcript"
+	if where != "" {
+		name += " " + where
+	}
+	text, err := render(src, t.since)
 	if err != nil {
-		return "", fmt.Errorf("parsing %s transcript %s: %w", t.backend, h.Transcript, err)
+		return "", fmt.Errorf("parsing %s: %w", name, err)
 	}
 	if strings.TrimSpace(text) == "" {
-		return "", fmt.Errorf("%s transcript %s has no entries for this kick", t.backend, h.Transcript)
+		return "", fmt.Errorf("%s has no entries for this kick", name)
 	}
 	return text, nil
 }

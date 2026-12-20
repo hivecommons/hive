@@ -251,8 +251,11 @@ read the logs of the last several runs — not just the latest —
   rendered as plain text:
   timestamped turns, every tool call with its full arguments (the shell
   command on a `$ ` line) and its full output. Only entries since the kick
-  started are included. A missing, stale or unparseable transcript falls back
-  to the scrollback with one warning in the hive log, and the header's
+  started are included. A Bob tool call the session stopped before running is
+  listed at the end, marked `not run`. A missing, stale or unparseable
+  transcript falls back to the scrollback with one warning in the hive log (in
+  `auto`, a Bob agent with no task store — bobshell 1.x — falls back silently,
+  like a backend without a reader), and the header's
   `source:` line says which was used. A transcript over
   `HIVE_KICK_LOG_MAX_BYTES` keeps its head and tail around a
   `[… N bytes omitted …]` marker. The default, `scrollback`, is unchanged.

@@ -39,9 +39,11 @@ const (
 	// bobTranscriptQueryTimeout bounds the node:sqlite read. It runs on the
 	// archive path, which already shells out to tmux under the manager lock.
 	bobTranscriptQueryTimeout = 10 * time.Second
-	// bobTranscriptMaxOutput bounds the rows read back from node.
-	bobTranscriptMaxOutput = 64 << 20
 )
+
+// bobTranscriptMaxOutput bounds the rows read back from node; a variable so a
+// test can reach the cap without a 64 MiB store.
+var bobTranscriptMaxOutput = 64 << 20
 
 // bobTranscriptQueryScript prints the messages of the newest top-level task
 // recorded for the working directory (any directory when it is empty), from
@@ -78,16 +80,20 @@ var bobTranscriptQuery = func(ctx context.Context, dbPath, dir string, sinceMs i
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	out, rerr := io.ReadAll(io.LimitReader(stdout, bobTranscriptMaxOutput+1))
+	out, rerr := io.ReadAll(io.LimitReader(stdout, int64(bobTranscriptMaxOutput)+1))
+	if rerr == nil && len(out) > bobTranscriptMaxOutput {
+		// Nothing reads the rest of the pipe: stop node now rather than
+		// leave it blocked on a full pipe until the timeout kills it.
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, fmt.Errorf("bob task store rows exceed %d bytes", bobTranscriptMaxOutput)
+	}
 	werr := cmd.Wait()
 	if rerr != nil {
 		return nil, rerr
 	}
 	if werr != nil {
 		return nil, fmt.Errorf("reading bob task store: %w: %s", werr, strings.TrimSpace(stderr.String()))
-	}
-	if len(out) > bobTranscriptMaxOutput {
-		return nil, fmt.Errorf("bob task store rows exceed %d bytes", bobTranscriptMaxOutput)
 	}
 	return out, nil
 }
@@ -121,7 +127,9 @@ func loadBobTranscriptRows(t kickTranscriptTarget) (io.Reader, error) {
 	// for the database or its WAL/shared-memory companions.
 	info, err := os.Lstat(dbPath)
 	if err != nil {
-		return nil, errors.New("no bob task store found")
+		// bobshell 1.x keeps no task store: for it there is no reader, so
+		// auto mode falls back silently, as for any readerless backend.
+		return nil, fmt.Errorf("%w %q: no bob task store at %s", errNoKickTranscriptReader, "bob", dbPath)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("bob task store %s is not a regular file", dbPath)
@@ -226,10 +234,20 @@ func emptyToolArgs(raw json.RawMessage) bool {
 // renderBobTranscript renders bobTranscriptQueryScript's rows as plain text:
 // user and assistant turns, every tool call with its full arguments and every
 // tool result with the output Bob recorded (and where Bob spilled an output
-// too large to keep inline). The system prompt is not rendered.
+// too large to keep inline). A call the assistant declared but that never ran
+// is listed at the end, marked not run. The system prompt is not rendered.
 func renderBobTranscript(r io.Reader, since time.Time) (string, error) {
 	var w transcriptWriter
 	rendered := map[string]bool{}
+	// declared holds calls the assistant announced with empty arguments,
+	// awaiting the tool message that carries them; any left at the end never
+	// ran (the session stopped first) and are rendered as declared.
+	type declaredCall struct {
+		ts       time.Time
+		id, name string
+		args     json.RawMessage
+	}
+	var declared []declaredCall
 	call := func(ts time.Time, id, name string, args json.RawMessage) {
 		if id != "" {
 			if rendered[id] {
@@ -263,9 +281,11 @@ func renderBobTranscript(r io.Reader, since time.Time) (string, error) {
 				w.entry(ts, "assistant:", text)
 			}
 			for _, tc := range msg.ToolCalls {
-				if !emptyToolArgs(tc.Arguments) {
-					call(ts, tc.ID, tc.Name, tc.Arguments)
+				if emptyToolArgs(tc.Arguments) {
+					declared = append(declared, declaredCall{ts, tc.ID, tc.Name, tc.Arguments})
+					continue
 				}
+				call(ts, tc.ID, tc.Name, tc.Arguments)
 			}
 		case "tool":
 			var id, name string
@@ -291,6 +311,12 @@ func renderBobTranscript(r io.Reader, since time.Time) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+	for _, d := range declared {
+		if d.id == "" || !rendered[d.id] {
+			call(d.ts, d.id, d.name, d.args)
+			w.entry(d.ts, "tool result: "+d.name+" ("+d.id+") not run", "no result recorded")
+		}
 	}
 	return w.String(), nil
 }
