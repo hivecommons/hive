@@ -69,7 +69,7 @@ func TestKnowledgeEntryHidesPrivateInboxFact(t *testing.T) {
 }
 
 func TestVaultFactsHidesPrivateInboxFact(t *testing.T) {
-	assertKnowledgeRouteHidden(t, "/api/vaults/privacy-vault/facts")
+	assertKnowledgeRouteHidden(t, "/api/knowledge/vaults/privacy-vault/facts")
 }
 
 func TestKnowledgeTOCHidesPrivateInboxFact(t *testing.T) {
