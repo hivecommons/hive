@@ -1326,6 +1326,20 @@ type FrontendClankerAgent struct {
 	// through the ordinary delegatable-role path is still a runner on
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
+	// NotAuthorized reports that the hub would REFUSE this runner's role
+	// claim today: the role is missing from hub.clanker_agent_roles, the
+	// login holds no hub.clanker_agent_grants entry, the profile is missing
+	// its agent_role_grants entry, or the trust tier is below the role's
+	// floor. The row stays visible so "connected" and "allowed" stay
+	// distinguishable (a revoked Clanker-path relay is closed and therefore
+	// disappears; this marks the runners that LINGER: ordinary relay role
+	// claims and external presence workers). Display only — it grants
+	// nothing and never covers the role in the unregistered computation.
+	NotAuthorized bool `json:"notAuthorized,omitempty"`
+	// AuthorizationReason is the hub's own refusal for this runner, verbatim
+	// (the same string roleClaimAllowedForRunner returns), so the UI can name
+	// the missing gate instead of guessing. Empty when authorized.
+	AuthorizationReason string `json:"authorizationReason,omitempty"`
 	// InstanceID names THIS instance among the ones the same person runs for
 	// the same role: the contributor id plus a one-based ordinal
 	// (c-<hex>-1, c-<hex>-2) in connection order. The ordinal is recomputed

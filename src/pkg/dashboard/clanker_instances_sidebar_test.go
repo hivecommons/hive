@@ -20,11 +20,12 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 		`' data-action="ocToggleClankerInstances"'`,
 		`' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"'`,
 		`' aria-controls="' + esc(domKey) + '"'`,
-		// Aggregate content is unchanged: role, @login, ×N and the badge.
+		// Aggregate content is unchanged: role, @login, ×N and the badge,
+		// with the not-authorized lock pill last when a row carries one.
 		`<span class="oc-clanker-owner">@' + esc(login) + '</span>`,
 		`'<span class="oc-clanker-count">×' + esc(String(n)) + '</span>'`,
 		`aria-label="Runs in a ClankeR">ClankeR</span>'`,
-		`badge + '</button>' +`,
+		`badge + unauthPill + '</button>' +`,
 		// Expanded state persists through the sidebar's existing mechanism.
 		`localStorage.getItem('hive-sidebar-collapsed')`,
 		`saved[key] = collapsed;`,
@@ -42,8 +43,11 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 		// Both transports render; only a non-relay carries the marker.
 		`transport !== 'relay'`,
 		`'<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">'`,
-		// The toggle is wired into the shared action delegation.
+		// The toggle is wired into the shared action delegation, and so are
+		// the owner's not-authorized actions.
 		`case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;`,
+		`case 'ocClankerAuthorize': ocClankerAuthorize(el); break;`,
+		`case 'ocClankerBlock': ocClankerBlock(el); break;`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("generated sidebar is missing Clanker-instance wiring %q (run make dashboard-gen)", want)

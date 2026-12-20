@@ -360,7 +360,7 @@
     .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
     .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
-    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-2) var(--sp-6); }
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-0) 8px; padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); }
     .oc-clanker-instances.collapsed { display: none; }
     .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
     .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -373,6 +373,11 @@
     .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
+    .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-auth-reason { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    .oc-clanker-auth-actions { display: flex; gap: var(--sp-1); flex: 0 0 auto; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
@@ -20371,12 +20376,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
+      // The hub's own refusal word for this runner, verbatim: it names the
+      // missing gate (grant, allow-list, trust floor) instead of the UI
+      // guessing. Only a not-authorized runner carries one.
+      const unauthReason = String((instance && instance.authorizationReason) || '');
+      const unauthBadge = instance && instance.notAuthorized
+        ? '<span class="oc-clanker-instance-unauth" title="' + esc(unauthReason || 'the hub will not admit this runner for this role') + '">not authorized</span>'
+        : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
         : '<span class="oc-clanker-idle">idle</span>';
       return '<div class="oc-clanker-instance">' +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
+        unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
         body + '</div>';
     }
@@ -20397,6 +20410,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         try { localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved)); } catch (_) {}
       }
     }
+
+    // Owner actions on a not-authorized Clanker row: Authorize writes the
+    // missing grant through the hub's config path, Block revokes it and
+    // refuses the live runner. Both POST /api/contribute/clanker-grant
+    // (owner-gated server side) and then ask for a full status refresh, so
+    // the row re-renders from what the hub now says rather than from an
+    // optimistic flip. A failure re-syncs the same way: the buttons carry no
+    // local state of their own.
+    async function ocClankerRunnerAuthAction(el, action) {
+      const key = String((el && el.dataset && el.dataset.clankerAgent) || '');
+      const split = key.indexOf(':');
+      if (split <= 0) return;
+      const role = key.slice(0, split);
+      const login = key.slice(split + 1);
+      if (el) el.disabled = true;
+      try {
+        const resp = await fetch('/api/contribute/clanker-grant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ login: login, role: role, action: action })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        if (typeof showToast === 'function') {
+          showToast(action === 'authorize'
+            ? 'Grant written for ' + role + ' — refreshing from the hub'
+            : 'Runner refused for ' + role + ' — refreshing from the hub', 'success');
+        }
+      } catch (err) {
+        if (typeof showToast === 'function') {
+          showToast('Clanker grant action failed: ' + (err && err.message ? err.message : err), 'error');
+        }
+      } finally {
+        if (el) el.disabled = false;
+        if (typeof refreshStatus === 'function') refreshStatus();
+      }
+    }
+
+    function ocClankerAuthorize(el) { return ocClankerRunnerAuthAction(el, 'authorize'); }
+
+    function ocClankerBlock(el) { return ocClankerRunnerAuthAction(el, 'block'); }
 
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
@@ -20478,6 +20531,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // each child instance carries its own transport marker.
             const externalCount = group.filter(function(m) { return m && m.transport === 'external'; }).length;
             const external = externalCount === n;
+            // LIVE BUT NOT AUTHORIZED: the hub would refuse this person's
+            // role claim today (revoked grant, missing allow-list entry,
+            // trust floor). Distinct from "no runner registered", which
+            // means nothing is connected at all. The server stamps each row
+            // with its refusal reason; the pill's hover and the group's own
+            // hover carry it verbatim so the owner can see WHICH gate is
+            // missing without a second round trip.
+            const unauthorizedCount = group.filter(function(m) { return m && m.notAuthorized; }).length;
+            const unauthorizedReasons = [];
+            group.forEach(function(m) {
+              if (!m || !m.notAuthorized) return;
+              const reason = String(m.authorizationReason || 'the hub will not admit this runner for this role');
+              if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
+            });
             const instance = n === 1 ? String((first && first.instance) || '') : '';
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
@@ -20511,6 +20578,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
             if (itemsText) tip += '\n' + itemsText;
+            if (unauthorizedCount > 0) {
+              tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
+                ' - the hub would refuse this role claim today:' +
+                unauthorizedReasons.map(function(reason) { return '\n  ' + reason; }).join('');
+            }
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids. An
@@ -20530,6 +20602,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const badge = external
               ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
               : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
+            const unauthTitle = unauthorizedReasons.length
+              ? unauthorizedReasons.join('\n')
+              : 'the hub will not admit this runner for this role';
+            const unauthPill = unauthorizedCount > 0
+              ? '<span class="oc-clanker-unauthorized" role="img" aria-label="Live but not authorized: the hub will refuse this role claim" title="' + esc(unauthTitle) + '">🔒 ' +
+                (unauthorizedCount === n ? 'not authorized' : esc(String(unauthorizedCount)) + ' not authorized') + '</span>'
+              : '';
+            // Owner actions for a not-authorized row. They sit OUTSIDE the
+            // disclosure button (buttons cannot nest) as a sibling bar the
+            // owner can reach without expanding; a non-owner sees the state
+            // and no actions. Both buttons end in a hub refresh, never an
+            // optimistic flip of the row.
+            const authRow = unauthorizedCount > 0 && window._hiveRole === 'owner'
+              ? '<div class="oc-clanker-auth-row">' +
+                '<span class="oc-clanker-auth-reason" title="' + esc(unauthTitle) + '">' + esc(unauthTitle) + '</span>' +
+                '<span class="oc-clanker-auth-actions">' +
+                '<button type="button" class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="ocClankerAuthorize" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Write the missing grant so ' + esc(login) + ' may run ' + esc(role) + '">Authorize</button>' +
+                '<button type="button" class="hv-btn btn-danger" data-ux-tier="advanced" data-action="ocClankerBlock" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Revoke ' + esc(login) + '\'s grant and refuse the runner">Block</button>' +
+                '</span></div>'
+              : '';
             // One DOM/persistence key per person+role: a group is the group,
             // whatever mix of transports its instances arrived by.
             const domKey = _clankerDomKey(role, login);
@@ -20538,7 +20630,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
-            return '<div class="oc-clanker-group">' +
+            return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
@@ -20555,7 +20647,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + '</button>' +
+              badge + unauthPill + '</button>' +
+              authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
               '</div>';
@@ -39443,6 +39536,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       Object.assign(_stageTrackerPRTitle, stageTrackerPRTitles(d));
       _stageTrackerMerged = stageTrackerMergedNext(_stageTrackerMerged, d, fresh, nowMs, _stageTrackerCelebratePending);
       stageTrackerMergedCountDraw(false, Array.isArray(fresh) && fresh.length > 0);
+      // A banner that fired before the ledger's recent list landed its merge
+      // heals its title line here: the toast is built once, at discovery,
+      // but the title can arrive a payload later.
+      if (typeof stageTrackerMergeBannerFillTitles === 'function') stageTrackerMergeBannerFillTitles();
     }
     // The node is cached on the function itself (not a module var) so a
     // lifted copy of it (tests) is self-contained; a detached chip stays
@@ -40210,8 +40307,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let box = document.getElementById('merge-banners');
       if (!box) { box = document.createElement('div'); box.id = 'merge-banners'; box.className = 'merge-banners'; box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
       const repo = stageTrackerMergeBannerRepo(b);
-      const recent = repo ? ((_stageTrackerMerged.server && _stageTrackerMerged.server.recent) || []).find(e => stageTrackerMergeBannerRepo(e).toLowerCase() === repo.toLowerCase() && stageTrackerMergeBannerNumber(e) === stageTrackerMergeBannerNumber(b)) : null;
-      const info = Object.assign({ title: _stageTrackerPRTitle[b.key] || '', merged_by: '', lane: '', url: '' }, recent || {}, b, { repo });
+      const recent = stageTrackerMergeBannerRecent(b, repo);
+      // The title is seeded from every source that can already know it: the
+      // tab's PR-title map, this tab's local merge ledger, then the server's
+      // recent entry. A merge discovered the instant it happened can predate
+      // all of them (the PR row is already gone from the payload and the
+      // ledger lists it a sweep later), so the banner also heals in place —
+      // stageTrackerMergeBannerFillTitle — once a later payload carries it.
+      const info = Object.assign({ title: _stageTrackerPRTitle[b.key] || ((_stageTrackerMerged.local || {})[b.key] || {}).title || '', merged_by: '', lane: '', url: '' }, recent || {}, b, { repo });
       // The ledger's merged_at is when it merged; b.at is only when this tab
       // noticed, the same instant for every merge one poll turns up.
       if (recent && recent.at > 0 && !b.preview) info.at = recent.at;
@@ -40224,6 +40327,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const el = document.createElement('div');
       el.className = 'merge-banner';
       el.setAttribute('role', 'status');
+      if (b.key) el.setAttribute('data-merge-key', b.key);
+      // The title line falls back to the repo when nothing knew the title
+      // yet; the flag tells the healer (below) the line is still waiting.
+      el.setAttribute('data-merge-title-pending', String(info.title || '').trim() ? '0' : '1');
       if (b.rowKey) el.setAttribute('data-ham-row', b.rowKey);
       // The banner itself is the dismiss target (a tap on a phone, a click
       // anywhere on a desktop); its links carry data-stop so they still act.
@@ -40237,6 +40344,62 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerMergeBannerList(box) {
       return Array.prototype.filter.call(box.children, c => c.classList && c.classList.contains('merge-banner'));
+    }
+    // The hub's merged-ledger entry for one banner merge, when the list
+    // already carries it. Exact repo spelling first (two repos can share a
+    // short name, and a banner must never borrow another repo's metadata);
+    // when nothing matches exactly, a SHORT-name match is accepted only
+    // while it is unambiguous, so a ledger that records "hive" still titles
+    // a banner keyed "hivecommons/hive" — the same tolerance the chip's
+    // identity comparison applies, minus the collisions.
+    function stageTrackerMergeBannerRecent(b, repo) {
+      const num = stageTrackerMergeBannerNumber(b);
+      if (!repo || !num) return null;
+      const list = (_stageTrackerMerged.server && _stageTrackerMerged.server.recent) || [];
+      for (const e of list) {
+        if (stageTrackerMergeBannerRepo(e).toLowerCase() === repo.toLowerCase() && stageTrackerMergeBannerNumber(e) === num) return e;
+      }
+      const want = stageTrackerMergedIdent(repo, num);
+      let candidate = null;
+      for (const e of list) {
+        if (stageTrackerMergeBannerNumber(e) !== num) continue;
+        if (stageTrackerMergedIdent(stageTrackerMergeBannerRepo(e), num) !== want) continue;
+        if (candidate) return null; // ambiguous: two repos share the short name
+        candidate = e;
+      }
+      return candidate;
+    }
+    // Heal a banner whose title line is still empty: the toast is built the
+    // instant a merge is discovered — from a row transition or from the
+    // server list — which can be before the merged ledger's recent entry
+    // lands, and the PR's own row is already gone from the payload, so no
+    // source knew the title yet. Once a later payload carries it (the
+    // ledger's entry, this tab's local ledger, or the PR-title map), the
+    // visible title line and its hover are patched in place; the countdown
+    // bar and the links are untouched.
+    function stageTrackerMergeBannerFillTitle(el) {
+      if (!el || typeof el.querySelector !== 'function' || typeof el.getAttribute !== 'function') return;
+      const key = String(el.getAttribute('data-merge-key') || '');
+      if (!key || el.getAttribute('data-merge-title-pending') !== '1') return;
+      const titleEl = el.querySelector('.merge-banner-title');
+      if (!titleEl) return;
+      const i = key.indexOf('/pr#');
+      if (i < 0) return;
+      const repo = key.slice(0, i), number = Number(key.slice(i + 4)) || 0;
+      const entry = stageTrackerMergeBannerRecent({ number }, repo) || (_stageTrackerMerged.local || {})[key] || null;
+      const title = String((entry && entry.title) || _stageTrackerPRTitle[key] || '').trim();
+      if (!title) return;
+      titleEl.textContent = title;
+      el.setAttribute('data-merge-title-pending', '0');
+      const textEl = el.querySelector('.merge-banner-text');
+      if (textEl && typeof textEl.setAttribute === 'function') {
+        textEl.setAttribute('title', (title + ' ' + String(textEl.getAttribute('title') || '')).trim());
+      }
+    }
+    function stageTrackerMergeBannerFillTitles() {
+      const box = typeof document !== 'undefined' && document ? document.getElementById('merge-banners') : null;
+      if (!box) return;
+      stageTrackerMergeBannerList(box).forEach(stageTrackerMergeBannerFillTitle);
     }
     function stageTrackerMergeBannerMatches(query) {
       return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !!window.matchMedia(query).matches;
@@ -80985,6 +81148,8 @@ function burnAreaChart() {
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
         case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
+        case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;
         case 'applyCadenceTemplate': applyCadenceTemplate(el.dataset.arg0 || el.dataset.template); break;
         case 'nousSetMode': nousSetMode(el.dataset.mode || el.dataset.arg0); break;
