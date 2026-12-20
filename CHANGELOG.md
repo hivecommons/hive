@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.347.1)
+
+### Changed
+
+- The GitHub proxy's `proxy client TLS handshake failed` and `transparent proxy TLS handshake failed` warnings now name the agent, the host and a `tls_failure` class (`client_rejected_certificate`, `client_alert`, `record_integrity`, `not_tls`, `protocol`). A `proxy_tls_handshake_failed` self-report then shows whether the client distrusted the proxy CA or the failure lies elsewhere ([#25620](https://github.com/hivecommons/hive/issues/25620)).
+
+## 2026-12-20 (v6.347.0)
+
+### Added
+
+- hub: a tunnelled self-hosted hive's dashboard is now served on a host of its own, `https://<hive-id>.<HIVE_HUB_TUNNEL_DASHBOARD_DOMAIN>/`, admitted only for its owner through a single-use hub handoff and a host-only gate cookie, and no longer under the hub's `/h/<hive-id>/` path, so a hive's pages can never share the hub's or another hive's cookies and storage ([#25544](https://github.com/hivecommons/hive/issues/25544)).
+
+## 2026-12-20 (v6.346.2)
+
+### Fixed
+
+- The review-stall self-report's "no reviewer became free" finding now names `review.trusted_approval_satisfies` as a third remedy beside adding a reviewer replica and enabling autoscale — a trusted maintainer's approval on a held head stands in for the missing verdict, so an operator whose green PR already carries one learns a config key clears the stall without more reviewer capacity — and the report's resolved-config line shows the knob's current value ([#25614](https://github.com/hivecommons/hive/issues/25614)).
+
+## 2026-12-20 (v6.346.1)
+
+### Fixed
+
+- A hive-authored PR whose change request is on an older commit now waits at needs-decision and asks that reviewer to re-review, instead of showing "the hive is fixing it" with nothing left to fix. If the reviews cannot be read to tell, the PR reports `changes-requested-gate-unreadable` rather than "the hive is fixing it" (#25579).
+- The "All agents" inspector now groups external presence-heartbeat workers under one top-level row per role and contributor (e.g. one "reviewer @login ×5" row) exactly like relay instances, instead of one row per worker, and a mixed relay+heartbeat group keeps the ClankeR badge while saying how many of its instances are display-only heartbeats ([#25611](https://github.com/hivecommons/hive/issues/25611)).
+
 ## 2026-12-20 (v6.346.0)
 
 ### Added

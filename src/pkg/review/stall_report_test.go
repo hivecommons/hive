@@ -97,6 +97,17 @@ func TestReviewStallEvidenceNamesAction(t *testing.T) {
 			t.Fatalf("starved evidence missing %q:\n%s", want, ev)
 		}
 	}
+	// The no-free-reviewer action names every remedy, including the one that
+	// costs no reviewer capacity: a trusted maintainer's approval standing in
+	// for the verdict under review.trusted_approval_satisfies (#24888). The
+	// action predates that knob, so it used to advise capacity alone
+	// (hivecommons/hive#25614).
+	if !strings.Contains(ev, "review.trusted_approval_satisfies: true") {
+		t.Fatalf("starved evidence does not name the trusted-approval remedy:\n%s", ev)
+	}
+	if !strings.Contains(starved.ReviewStallAction(), "review.trusted_approval_satisfies: true") {
+		t.Fatalf("next step does not name the trusted-approval remedy: %q", starved.ReviewStallAction())
+	}
 }
 
 // TestGroupReviewStallsFilesOneIssuePerCause is the consolidation: two repos
