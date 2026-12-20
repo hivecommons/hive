@@ -113,6 +113,8 @@ func TestV4OwnerOnlyHandlerGapsRejectUnverifiedOwners(t *testing.T) {
 		{"run stage reset", http.MethodPost, "/api/runs/myorg%2Frepo1%238350/reset", srv.handleRunReset},
 		{"self upgrade", http.MethodPost, "/api/self-upgrade", srv.handleSelfUpgrade},
 		{"self restart", http.MethodPost, "/api/self-restart", srv.handleSelfRestart},
+		{"upgrade pause", http.MethodPut, "/api/upgrade-pause", srv.handleUpgradePause},
+		{"upgrade resume", http.MethodDelete, "/api/upgrade-pause", srv.handleUpgradePause},
 		{"variable delete", http.MethodDelete, "/api/config/variables/VAR", srv.handleVariableDelete},
 		{"variable upsert", http.MethodPut, "/api/config/variables/VAR", srv.handleVariableUpsert},
 		{"agent variable delete", http.MethodDelete, "/api/config/agent/scanner/variables/VAR", srv.handleAgentVariableDelete},

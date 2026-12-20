@@ -87,11 +87,14 @@ CLAIM_TTL="${HIVE_REVIEWER_FARM_CLAIM_TTL:-1800}"
 RENEW_SEC="${HIVE_REVIEWER_FARM_RENEW_SEC:-$(( CLAIM_TTL / 3 ))}"
 (( RENEW_SEC < 30 )) && RENEW_SEC=30
 QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
-# Presence heartbeat: announce each worker (and the PR it holds) to the hive so
-# "All agents" lists a farm worker that has no relay socket. The TTL is short
-# and the heartbeat interval is well inside it; a stopped worker disappears on
-# its own. Presence is display-only and best-effort: a failed POST is logged
-# once and never stops the farm.
+# Presence heartbeat: announce each worker to the hive for its WHOLE life, not
+# only while it holds a claim, so "All agents" lists a farm worker that has no
+# relay socket — idle workers show as runners with no active items, and a
+# worker holding a PR shows it. The TTL is short and the heartbeat interval is
+# well inside it (a beat only on each poll cycle would lapse whenever
+# POLL_SEC outlives the TTL); a stopped worker disappears on its own. Presence
+# is display-only and best-effort: a failed POST is logged once per worker and
+# never stops the farm.
 PRESENCE_SEC="${HIVE_REVIEWER_FARM_PRESENCE_SEC:-30}"
 PRESENCE_TTL="${HIVE_REVIEWER_FARM_PRESENCE_TTL:-120}"
 (( PRESENCE_SEC < 5 )) && PRESENCE_SEC=5
@@ -147,46 +150,89 @@ presence_body() {
 }
 
 # presence_post <instance> <body> — best-effort heartbeat. The token goes to
-# curl on stdin, never on the command line. A failure is logged once per worker
-# and swallowed: presence being down must never stop a farm.
+# curl on stdin, never on the command line. The HTTP status is checked (curl
+# without --fail exits 0 on a 401 or 403, so a refused heartbeat used to be
+# indistinguishable from a stored one and a farm could run for days showing
+# "no runner registered" with nothing in its log). A failure is logged once
+# per worker and swallowed: presence being down must never stop a farm.
 presence_post() {
-  local instance="$1" body="$2"
-  if printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${TOKEN:-}" |
-      curl -sS --connect-timeout 2 --max-time 5 --config - -X POST \
-        "$HIVE_URL/api/contribute/worker-presence" --data-binary "$body" >/dev/null 2>&1; then
+  local instance="$1" body="$2" code
+  code="$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${TOKEN:-}" |
+    curl -sS --connect-timeout 2 --max-time 5 --config - -X POST \
+      -w '%{http_code}' -o /dev/null \
+      "$HIVE_URL/api/contribute/worker-presence" --data-binary "$body" 2>/dev/null)" || code="000"
+  if [[ "$code" == "200" ]]; then
     return 0
   fi
   if [[ "${PRESENCE_WARNED:-}" != "$instance" ]]; then
-    log "$instance presence heartbeat failed; continuing (presence is display-only)"
+    log "$instance presence heartbeat failed (HTTP $code from $HIVE_URL); continuing (presence is display-only)"
     PRESENCE_WARNED="$instance"
   fi
   return 0
 }
 
-# start_presence <instance> <repo> <number> — announce the active PR now and
-# refresh every PRESENCE_SEC until the turn ends.
-start_presence() {
-  local instance="$1" repo="$2" number="$3"
+# presence_item_file <instance> — the per-worker file holding "repo number" for
+# the item the worker holds right now. Empty (or absent) means idle. The
+# presence loop re-reads it on every beat, so the worker only writes it when
+# its work changes and a beat always reports the current item.
+presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
+
+# presence_set_item <instance> <repo> <number> — record the claimed PR. The
+# write is tmp-plus-mv so a concurrent beat never reads a half-written row.
+presence_set_item() {
+  local f
+  f="$(presence_item_file "$1")"
+  printf '%s %s\n' "$2" "$3" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
+# presence_clear_item <instance> — the turn ended or never started: report
+# idle from the next beat on.
+presence_clear_item() {
+  : >"$(presence_item_file "$1")" 2>/dev/null || true
+}
+
+# presence_beat <instance> — one heartbeat for the worker's current state: the
+# claimed PR while a turn runs, "no active items" while idle.
+presence_beat() {
+  local instance="$1" line repo="" number=0
+  line="$(cat "$(presence_item_file "$instance")" 2>/dev/null || true)"
+  if [[ -n "$line" ]]; then
+    repo="${line%% *}"
+    number="${line##* }"
+  fi
   presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" review)"
+}
+
+# start_presence_loop <instance> — announce the worker for its whole life, not
+# only while it holds a claim: an idle farm must still show its runners, and a
+# beat only on each poll cycle would lapse whenever POLL_SEC outlives the
+# presence TTL. The loop re-reads the item file on every beat.
+start_presence_loop() {
+  local instance="$1"
+  presence_beat "$instance"
   (
     while sleep "$PRESENCE_SEC"; do
-      presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" review)"
+      # Re-read the token each beat so a rotation heals the heartbeat without
+      # a farm restart; a missing token just fails the beat (logged once).
+      load_token >/dev/null 2>&1 || true
+      presence_beat "$instance"
     done
   ) &
   PRESENCE_PID=$!
 }
 
-# stop_presence <instance> — stop the refresher and clear the item list with a
-# final heartbeat, so a finished worker stays visible as idle only until its
-# TTL lapses.
-stop_presence() {
+# stop_presence_loop <instance> — stop the refresher and clear the reported
+# item with a final heartbeat, so a stopped worker shows idle immediately and
+# disappears when its TTL lapses.
+stop_presence_loop() {
   local instance="$1"
   if [[ -n "${PRESENCE_PID:-}" ]]; then
     kill "$PRESENCE_PID" 2>/dev/null || true
     wait "$PRESENCE_PID" 2>/dev/null || true
     PRESENCE_PID=""
   fi
-  presence_post "$instance" "$(presence_body "$instance" "" 0 "")"
+  presence_clear_item "$instance"
+  presence_beat "$instance"
 }
 
 gate_json() {
@@ -440,12 +486,11 @@ worker_once() {
   CURRENT_NUMBER="$chosen_number"
   log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
 
-  # Announce this worker and the PR it holds. The hive lists it in "All
-  # agents" with its active item; presence is display-only and never a claim.
-  PRESENCE_INSTANCE="$wid"
-  export HIVE_WORKER_ROLE="$ROLE"
-  export HIVE_WORKER_INSTANCE="$wid"
-  start_presence "$wid" "$chosen_repo" "$chosen_number"
+  # Announce the claimed PR at once; the presence loop keeps it fresh and
+  # clears it when the turn ends. The hive lists this worker in "All agents"
+  # with its active item; presence is display-only and never a claim.
+  presence_set_item "$wid" "$chosen_repo" "$chosen_number"
+  presence_beat "$wid"
 
   # Keep the claim fresh for the whole turn. Without this a review longer than
   # CLAIM_TTL would be pruned and another worker could claim the same PR.
@@ -462,10 +507,10 @@ worker_once() {
   local review_rc=0
   run_review "$chosen_repo" "$chosen_number" "$chosen_sha" || review_rc=$?
 
-  # The turn is over (finished or failed): clear the reported item. The row
-  # itself lapses with its TTL if the worker stops.
-  stop_presence "$wid"
-  PRESENCE_INSTANCE=""
+  # The turn is over (finished or failed): clear the reported item at once so
+  # the row shows idle. The row itself lapses with its TTL if the worker stops.
+  presence_clear_item "$wid"
+  presence_beat "$wid"
 
   if [[ -n "$RENEW_PID" ]]; then
     kill "$RENEW_PID" 2>/dev/null || true
@@ -490,9 +535,8 @@ worker_once() {
 }
 
 cleanup_worker() {
-  if [[ -n "${PRESENCE_INSTANCE:-}" ]]; then
-    stop_presence "$PRESENCE_INSTANCE"
-    PRESENCE_INSTANCE=""
+  if [[ -n "${WORKER_ID:-}" && -n "${PRESENCE_PID:-}" ]]; then
+    stop_presence_loop "worker-$WORKER_ID"
   elif [[ -n "${PRESENCE_PID:-}" ]]; then
     kill "$PRESENCE_PID" 2>/dev/null || true
     wait "$PRESENCE_PID" 2>/dev/null || true
@@ -524,12 +568,17 @@ run_worker() {
   CURRENT_NUMBER=""
   RENEW_PID=""
   PRESENCE_PID=""
-  PRESENCE_INSTANCE=""
   mkdir -p "$LOG_DIR" "$PID_DIR"
   printf '%s\n' "$$" >"$WORKER_PID_FILE"
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
+  # The worker is visible to the hive for its whole life, not only while it
+  # holds a claim: hive-review-verdict.sh refreshes this same instance after a
+  # verdict (HIVE_WORKER_INSTANCE), and an idle farm still lists its runners.
+  export HIVE_WORKER_ROLE="$ROLE"
+  export HIVE_WORKER_INSTANCE="worker-$id"
+  presence_clear_item "worker-$id"
   release_stale_claims "worker-$id"
   while :; do
     # The token is read here, not only in start/gate: a worker started on its
@@ -540,6 +589,12 @@ run_worker() {
       [[ -n "$once" ]] && return 1
       sleep "$POLL_SEC"
       continue
+    fi
+    # Start the presence heartbeat once the token exists: every beat carries
+    # the worker's current item, so the hive lists the runner whether it is
+    # idle or reviewing.
+    if [[ -z "$PRESENCE_PID" ]]; then
+      start_presence_loop "worker-$id"
     fi
     worker_once "$id" || true
     if [[ -n "$once" ]]; then

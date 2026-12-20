@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.344.0)
+
+### Added
+
+- The contributor MCP queue now works on hive-lite spoke repositories (reef, school) through hive-lite's own lease. On a repository named by `Options.HiveLite`, a claim takes the relay lease first and leaves `hive-lite/actionable` in place, so hive-lite's workers and an external agent never hold the same item and hive-lite no longer closes and restarts the item. A spoke claim's expiry is capped at the lease length, heartbeats renew the lease, `submit_work` reports the PR so hive-lite adopts it, release, block and the reaper (lapse or usage takeover) hand the lease back, `list_tasks` shows only what the spoke would lease, and a claim whose lease is lost returns to `stage/010-actionable` ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
+## 2026-12-20 (v6.343.1)
+
+### Fixed
+
+- A commit message that only quotes a closing keyword in backticks no longer closes an unrelated issue when the hive squash-merges the PR ([#25586](https://github.com/hivecommons/hive/issues/25586)).
+
 ## 2026-12-20 (v6.343.0)
 
 ### Added

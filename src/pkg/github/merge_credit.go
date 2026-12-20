@@ -342,15 +342,31 @@ func uncreditedAuthors(commits []*gh.RepositoryCommit, authors []IssueAuthorCred
 	return out
 }
 
+// defuseQuotedClosingRefs rewrites a closing reference quoted in a code span
+// or fence ("`Fixes #12`" becomes "`Fixes issue 12`"). A commit message is
+// not Markdown: GitHub closes the issue on the quoted form too. A reference
+// outside code is the author's own closing trailer and is kept.
+func defuseQuotedClosingRefs(message string) string {
+	defuse := func(code string) string {
+		return gitHubClosingRefPattern.ReplaceAllStringFunc(code, func(ref string) string {
+			i := strings.LastIndex(ref, "#")
+			return strings.TrimRight(ref[:i], " \t") + " issue " + ref[i+1:]
+		})
+	}
+	message = fencedCodeBlockPattern.ReplaceAllStringFunc(message, defuse)
+	return inlineCodeSpanPattern.ReplaceAllStringFunc(message, defuse)
+}
+
 // squashCreditMessage rebuilds GitHub's default squash body from the branch
 // commits — a single commit's body, or one `* subject` paragraph per commit
 // with its body — and appends the credit trailers after it. Merge-from-base
 // commits are left out, as GitHub leaves them out. Every line the commits
 // carried, Signed-off-by included, is kept where it was; the post-merge DCO
-// monitor scans the whole body, not just the final trailer block. The one
-// exception is AI tool attribution (a Co-authored-by naming Claude, Copilot
-// and the like, or a "Generated with" footer): it is dropped, so it never
-// lands on the default branch (hivecommons/hive#20620).
+// monitor scans the whole body, not just the final trailer block. Two
+// exceptions: AI tool attribution (a Co-authored-by naming Claude, Copilot
+// and the like, or a "Generated with" footer) is dropped, so it never lands
+// on the default branch (hivecommons/hive#20620), and a closing keyword
+// quoted in code is defused (defuseQuotedClosingRefs).
 func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCredit) string {
 	var messages []string
 	for _, rc := range commits {
@@ -358,7 +374,7 @@ func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCred
 			continue
 		}
 		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
-		if msg = strings.TrimSpace(msg); msg != "" {
+		if msg = strings.TrimSpace(defuseQuotedClosingRefs(msg)); msg != "" {
 			messages = append(messages, msg)
 		}
 	}

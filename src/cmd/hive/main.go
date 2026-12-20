@@ -2745,6 +2745,19 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			Mutation: b.mutationBoundary,
 			Gate:     b.writebackGate(),
 			Logger:   b.logger,
+			// The dashSrv is built later in boot; resolve it at call time so
+			// every forge-sweep merge writes the pr_merged audit event the
+			// merged ledger observes, exactly as the GitHub merge paths do
+			// (client.RecordPRMergedAudit). Without this a forge-sweep merge
+			// reaches the forge but the dashboard's merge feed never sees it.
+			OnMerged: func(repo string, number int, method, sha string) {
+				if b.dashSrv == nil {
+					return
+				}
+				b.dashSrv.AuditLogRecord("hive", github.AuditActionPRMerged,
+					"method="+method+", sha="+sha+", path="+github.PRAuditPathForge,
+					"governor", repo, number)
+			},
 		}, forgejoSweepInterval)
 		startGiteaForgejoHint(b.ctx, func() *config.Config { return b.cfg }, b.logger, giteaForgejoHintInterval)
 	}

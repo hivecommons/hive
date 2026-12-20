@@ -163,10 +163,13 @@ type TaskRunRecord struct {
 	// ModelSource / ResolvedModel are the provenance of Model and, for a
 	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
 	// Empty on records written before the fields existed; resolved_model is
-	// kept only for router_alias.
+	// kept only for router_alias. ResolvedModelStatus is why the relay's
+	// LiteLLM lookup did not resolve the alias (hivecommons/hive#25034);
+	// empty on records written before the field existed.
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
