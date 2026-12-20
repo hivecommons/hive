@@ -90,6 +90,17 @@ func (t *StageTrackerTide) Pending() bool {
 // stageTrackerTideOnHead returns the newest Tide status on the head, or nil
 // when the head carries none or the only one observed succeeded.
 func stageTrackerTideOnHead(a *github.PRCIActivity) *StageTrackerTide {
+	newest := stageTrackerNewestPendingTide(a)
+	if newest == nil {
+		return nil
+	}
+	return &StageTrackerTide{State: newest.State, Conclusion: newest.Conclusion, Description: strings.TrimSpace(newest.Description), URL: newest.URL}
+}
+
+// stageTrackerNewestPendingTide returns the newest Tide check on the PR's
+// head, or nil when there is none or it already succeeded. It is the one
+// selection rule both the row's tide field and the CI detail read.
+func stageTrackerNewestPendingTide(a *github.PRCIActivity) *github.PRActivityCheck {
 	if a == nil {
 		return nil
 	}
@@ -106,7 +117,7 @@ func stageTrackerTideOnHead(a *github.PRCIActivity) *StageTrackerTide {
 	if newest == nil || (newest.State == "completed" && newest.Conclusion == "success") {
 		return nil
 	}
-	return &StageTrackerTide{State: newest.State, Conclusion: newest.Conclusion, Description: strings.TrimSpace(newest.Description), URL: newest.URL}
+	return newest
 }
 
 // StageTrackerPerspective is one perspective's current verdict on the head
@@ -443,17 +454,8 @@ func stageTrackerAttachTide(out *StageTrackerActivity, a *github.PRCIActivity, w
 	if len(waiting) == 0 || out.State == "passing" {
 		return
 	}
-	var tide *github.PRActivityCheck
-	for i := range a.Checks {
-		check := &a.Checks[i]
-		if !strings.EqualFold(check.Name, stageTrackerTideContext) || (check.Head != "" && !strings.EqualFold(check.Head, a.Head)) {
-			continue
-		}
-		if tide == nil || (check.Since != nil && (tide.Since == nil || check.Since.After(*tide.Since))) {
-			tide = check
-		}
-	}
-	if tide == nil || (tide.State == "completed" && tide.Conclusion == "success") {
+	tide := stageTrackerNewestPendingTide(a)
+	if tide == nil {
 		return
 	}
 	if desc := strings.TrimSpace(tide.Description); desc != "" {
