@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.347.2)
+
+### Fixed
+
+- The operator hint for a `proxy_tls_handshake_failed` self-report no longer sends every case to the spoke's CA bundle: it now points at the warning's `tls_failure` field, since only `client_rejected_certificate` is a trust problem and `record_integrity` (`bad record MAC`) lies with the agent's TLS client or the path to the proxy ([#25620](https://github.com/hivecommons/hive/issues/25620)).
+
 ## 2026-12-20 (v6.347.1)
 
 ### Changed
