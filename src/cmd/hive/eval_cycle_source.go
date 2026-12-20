@@ -155,6 +155,9 @@ func (b *boot) applyWebhookItemsFunc() func([]github.WebhookItemSnapshot) {
 		// claim and must also clear the contributor hub's completion cooldown
 		// (hivecommons/hive#24084).
 		github.SetIssueReopenCooldownHook(b.clearReopenedIssueCooldown)
+		// A maintainer's answer to a parked issue ends the cooldown the
+		// parked task booked (hivecommons/hive#25536).
+		github.SetIssueUnparkedHook(b.clearDecidedIssueCooldown)
 	}
 	return func(snaps []github.WebhookItemSnapshot) { b.snapshotPatch.apply(snaps) }
 }
