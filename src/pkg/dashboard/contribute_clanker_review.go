@@ -108,6 +108,32 @@ func (h *ContributeWSHub) releaseClankerReviewClaim(offer clankerReviewOffer) {
 	h.server.clankerLaneClaims().Release(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
 }
 
+// renewClankerReviewClaims extends the lane claims of the offers this
+// connection is working on. The heartbeat calls it, so a claim lives as long
+// as its relay is connected and lapses on its own after a disconnect.
+func (h *ContributeWSHub) renewClankerReviewClaims(c *ContributorConnection) {
+	if h == nil || h.server == nil || c == nil {
+		return
+	}
+	c.mu.Lock()
+	connID := c.connID
+	c.mu.Unlock()
+	if connID == "" {
+		return
+	}
+	var offers []clankerReviewOffer
+	h.clankerReviewMu.Lock()
+	for _, offer := range h.clankerReviewOffers {
+		if offer.ConnID == connID {
+			offers = append(offers, offer)
+		}
+	}
+	h.clankerReviewMu.Unlock()
+	for _, offer := range offers {
+		h.server.clankerLaneClaims().Renew(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
+	}
+}
+
 // releaseClankerReviewOffer forgets an offer and releases its claim. Used
 // when the assign frame cannot be sent and when the relay declines it.
 func (h *ContributeWSHub) releaseClankerReviewOffer(taskID string) {
@@ -166,6 +192,13 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 	if busy || login == "" {
 		return h.taskUnavailable(taskUnavailableNoMatchingWork)
 	}
+	// The connection-level gates of selectTask apply to reviews too.
+	if reason := repoScopeGateReason(c); reason != "" {
+		return h.taskUnavailable(reason)
+	}
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
 
 	// A relay asks for work only when it holds none, so an offer still booked
 	// for this connection was lost on the relay side: free its claim.
@@ -201,6 +234,10 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 	if cfg == nil || h.server == nil {
 		return h.taskUnavailable(taskUnavailableHubNotReady)
 	}
+	if cfg.Hub.ContributeSuspended {
+		return h.taskUnavailable(taskUnavailableContributionSuspended)
+	}
+	repoScope := acknowledgedRepoScope(c)
 	claims := h.server.clankerLaneClaims()
 	var chosen *ghpkg.ReviewQueueEntry
 	for i := range queue {
@@ -211,14 +248,21 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		if strings.EqualFold(entry.Author, login) {
 			continue
 		}
+		if !repoScope.allows(repoScopeID(repoScopeDefaultForge, repoScopeDefaultHost, entry.Repo)) {
+			continue
+		}
 		if ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, entry.Repo); !ok {
 			continue
 		}
 		if skips[clankerReviewSkipKey(login, entry.Repo, entry.Number, entry.HeadSHA)] {
 			continue
 		}
-		_, status, _ := claims.Claim(clankerReviewRole, entry.Repo, entry.Number, string(clankerLaneReviewQueue), login)
-		if status != "claimed" && status != "renewed" {
+		// A live claim means someone is reviewing this PR, also when the
+		// holder is another relay of this login.
+		if _, held := claims.liveClaim(clankerReviewRole, entry.Repo, entry.Number); held {
+			continue
+		}
+		if _, status, _ := claims.Claim(clankerReviewRole, entry.Repo, entry.Number, string(clankerLaneReviewQueue), login); status != "claimed" {
 			continue
 		}
 		chosen = &entry

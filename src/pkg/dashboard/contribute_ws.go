@@ -7232,6 +7232,7 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 			closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
 			return
 		}
+		h.renewClankerReviewClaims(c)
 		h.maybeRefreshToken(c)
 		h.maybeRefreshFixPushKeys(c)
 

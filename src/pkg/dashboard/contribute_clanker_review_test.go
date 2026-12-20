@@ -319,3 +319,80 @@ func TestClankerReviewFailedResultSkipsHead(t *testing.T) {
 		t.Fatalf("the failed head was offered again within the skip window: %+v", again)
 	}
 }
+
+// Two relays of one login never review the same PR.
+func TestClankerReviewSameLoginRelaysGetDifferentPRs(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"), reviewEntry(clankerReviewTestRepo, 12, "bbb222"))
+	first := hub.selectTaskOrEval(clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1))
+	second := hub.selectTaskOrEval(clankerReviewerConn(hub, "c2", "reviewer", true, capClankerReviewV1))
+	if first == nil || first.Type != clankerReviewAssignType || first.Number != 11 {
+		t.Fatalf("first relay: want #11, got %+v", first)
+	}
+	if second == nil || second.Type != clankerReviewAssignType || second.Number != 12 {
+		t.Fatalf("second relay: want #12, got %+v", second)
+	}
+}
+
+// The heartbeat keeps the claim alive past its lifetime while the relay works.
+func TestClankerReviewClaimRenewedByHeartbeat(t *testing.T) {
+	hub, s := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
+	claims := s.clankerLaneClaims()
+	now := time.Now()
+	claims.now = func() time.Time { return now }
+	step := claims.claimTTL() * 3 / 4
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.ws = newDrainTestPeer(t).serverWS
+	if msg := hub.selectTaskOrEval(conn); msg == nil || msg.Type != clankerReviewAssignType {
+		t.Fatalf("no offer: %+v", msg)
+	}
+	now = now.Add(step)
+	ticks := make(chan time.Time, 1)
+	ticks <- time.Now()
+	close(ticks)
+	hub.heartbeatLoopWithTicks(conn, ticks, time.Hour)
+	now = now.Add(step)
+	if _, ok := claims.liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); !ok {
+		t.Fatal("the claim expired while its relay was connected and working")
+	}
+}
+
+func TestClankerReviewerGetsNothingWhileContributionsSuspended(t *testing.T) {
+	hub, s := clankerReviewTestHub(t)
+	s.deps.Config.Hub.ContributeSuspended = true
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
+	msg := hub.selectTaskOrEval(clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableContributionSuspended {
+		t.Fatalf("want task_unavailable %s, got %+v", taskUnavailableContributionSuspended, msg)
+	}
+}
+
+// The contributor's own repository scope filters the review queue.
+func TestClankerReviewerHonoursContributorRepoScope(t *testing.T) {
+	hub, s := clankerReviewTestHub(t)
+	const inScope = "myorg/repo2"
+	s.deps.Config.Review.ExternalVerdicts.Grants[0].Repos = []string{clankerReviewTestRepo, inScope}
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"), reviewEntry(inScope, 12, "bbb222"))
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.repoScope = &contributorRepoScope{
+		version: 1,
+		mode:    repoScopeModeSelected,
+		repos:   map[string]struct{}{repoScopeID(repoScopeDefaultForge, repoScopeDefaultHost, inScope): {}},
+	}
+	msg := hub.selectTaskOrEval(conn)
+	if msg == nil || msg.Type != clankerReviewAssignType || msg.Repo != inScope || msg.Number != 12 {
+		t.Fatalf("want the in-scope PR %s#12, got %+v", inScope, msg)
+	}
+}
+
+func TestClankerReviewerWithPendingModelGetsNoReview(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.modelPendingSince = time.Now()
+	msg := hub.selectTaskOrEval(conn)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableModelPending {
+		t.Fatalf("want task_unavailable %s, got %+v", taskUnavailableModelPending, msg)
+	}
+}

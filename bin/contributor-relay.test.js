@@ -25448,7 +25448,7 @@ test('clanker review: the review agent environment has no GitHub token', () => {
   try {
     const hub = relay.getHubs()[0];
     clankerReviewAssign(relay, hub);
-    const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-checkout$/.test(c.opts.cwd));
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-crv-0123456789abcdef-[^/]+$/.test(c.opts.cwd));
     assert.ok(run, `the review agent was not spawned: ${JSON.stringify(relay.__execFileCalls.map(c => c.bin))}`);
     for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT']) {
       assert.ok(!Object.hasOwn(run.opts.env, name), `${name} reached the review agent`);
@@ -25458,6 +25458,16 @@ test('clanker review: the review agent environment has no GitHub token', () => {
     assert.ok(gitCalls.some(c => c.includes('remote set-url --push') && c.includes('no-push-allowed-in-review://invalid')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
     assert.ok(gitCalls.some(c => c.includes('checkout') && c.includes(CLANKER_REVIEW_HEAD)), `head not pinned: ${gitCalls.join(' | ')}`);
   } finally { process.env = previous; teardown(relay); }
+});
+
+test('clanker review: the review agent starts outside the PR checkout', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  try {
+    clankerReviewAssign(relay, relay.getHubs()[0]);
+    const runs = relay.__execFileCalls.filter(c => c.opts && c.opts.cwd && c.opts.cwd.includes('review-crv-0123456789abcdef-'));
+    assert.strictEqual(runs.length, 1, 'expected exactly one review agent');
+    assert.ok(!runs[0].opts.cwd.includes('review-checkout'), `started inside the PR checkout: ${runs[0].opts.cwd}`);
+  } finally { teardown(relay); }
 });
 
 test('clanker review: result frame carries the verdict and comment files', () => {
