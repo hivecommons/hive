@@ -1321,14 +1321,14 @@ governor:
   budget:
     pace_offload: recommend      # off | recommend (on is accepted and means the same as recommend)
     pace_offload_policy:
-      upper_ratio: 1.2           # offload while actual / expected spend is above this
-      lower_ratio: 1.0           # hand back below this; must be below upper_ratio
-      max_roles: 2               # roles offloaded at once
-      min_step_minutes: 30       # minimum time between two automatic steps
-      never_offload: [ci-maintainer] # roles kept on the hive
-      stopped: false             # kill switch for automatic steps
+      upper_ratio: 1.2           # recommend an offload while actual / expected spend is above this
+      lower_ratio: 1.0           # recommend taking back below this; must be below upper_ratio
+      max_roles: 2               # most roles the recommendation names at once
+      min_step_minutes: 30       # minimum time between two recommended steps
+      never_offload: [ci-maintainer] # roles never recommended for offload
+      stopped: false             # stops the recommendation; nothing acts either way
       min_elapsed_pct: 5         # no pace before this much of the window has passed
-      role_cooldown_steps: 4     # step cool-downs before a handed-back role goes again
+      role_cooldown_steps: 4     # step cool-downs before a role is recommended again after a take-back
 ```
 
 The pace compares the spend so far with the spend expected at this point of the
