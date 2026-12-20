@@ -364,7 +364,6 @@ governor.budget.pace_offload # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.max_roles # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.min_elapsed_pct # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.min_step_minutes # advice-only budget pace; yaml-only
-governor.budget.pace_offload_policy.never_offload[] # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.role_cooldown_steps # advice-only budget pace; yaml-only
 governor.budget.pace_offload_policy.stopped # advice-only budget pace; yaml-only
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
