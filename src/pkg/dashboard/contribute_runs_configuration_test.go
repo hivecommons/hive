@@ -91,6 +91,7 @@ function rel() { return 'now'; }
 		jsFunc(t, page, "ccScenarioLabel") + "\n" +
 		jsFunc(t, page, "ccAuthorLink") + "\n" +
 		jsFunc(t, page, "ccPRAuthorNote") + "\n" +
+		jsFunc(t, page, "ccModelsUsedNote") + "\n" +
 		jsFunc(t, page, "ccRenderRuns") + "\nconst data = " + rr.Body.String() + `;
 const rendered = {};
 for (const run of data.runs) {

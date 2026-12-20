@@ -8405,24 +8405,22 @@ function recordTimestampMs(obj) {
   return Number.isFinite(t) ? t : null;
 }
 
-// sumUsageSince scans a JSONL transcript backwards (newest first, the same
-// minimal-read direction as lastJsonlMatch) and sums the token-count fields
-// of the records that belong to this task: a record with a timestamp counts
-// when it is at or after sinceMs, and the scan STOPS at the first record
-// stamped before the task began (transcripts are append-only and
-// chronological, so everything after it is older). A record without a
-// timestamp counts only while no pre-task record has been seen. classify
-// names the role a record belongs to ('executor' | 'prewalk' | 'advisor', ''
-// to skip it); usageOf extracts the record's token block. Returns per-role
-// sums keyed by role, only for roles that saw at least one count, or null
-// when the file holds nothing usable.
-function sumUsageSince(file, sinceMs, classify, usageOf) {
+// forEachRecordSince scans a JSONL transcript backwards (newest first, the
+// same minimal-read direction as lastJsonlMatch) and hands visit every
+// record that belongs to this task: a record with a timestamp counts when it
+// is at or after sinceMs, and the scan STOPS at the first record stamped
+// before the task began (transcripts are append-only and chronological, so
+// everything after it is older). A record without a timestamp counts only
+// while no pre-task record has been seen. The read is bounded to the last
+// USAGE_SCAN_MAX_BYTES of the file; unparseable lines (the first is usually
+// a mid-line cut) are skipped. Throws only on open/read errors, like the
+// usage sum it was extracted from (#25038).
+function forEachRecordSince(file, sinceMs, visit) {
   const fd = fs.openSync(file, 'r');
   try {
     let end = fs.fstatSync(fd).size;
     const floor = Math.max(0, end - USAGE_SCAN_MAX_BYTES);
     let carry = Buffer.alloc(0);
-    const totals = {};
     let pastStart = false;
     const fold = (line) => {
       let obj;
@@ -8430,15 +8428,7 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
       const at = recordTimestampMs(obj);
       if (at !== null && at < sinceMs) { pastStart = true; return; }
       if (pastStart) return;
-      const block = usageOf(obj);
-      if (!block) return;
-      const role = classify(obj);
-      if (!role) return;
-      const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-      t.input += block.input;
-      t.output += block.output;
-      t.cacheRead += block.cacheRead;
-      t.cacheWrite += block.cacheWrite;
+      visit(obj);
     };
     while (end > floor) {
       const start = Math.max(floor, end - MODEL_DETECT_TAIL_BYTES);
@@ -8458,10 +8448,30 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
       end = start;
     }
     if (!pastStart && carry.length) fold(carry);
-    return Object.keys(totals).length ? totals : null;
   } finally {
     fs.closeSync(fd);
   }
+}
+
+// sumUsageSince sums the token-count fields of the records that belong to
+// this task (#22331): classify names the role a record belongs to
+// ('executor' | 'prewalk' | 'advisor', '' to skip it); usageOf extracts the
+// record's token block. Returns per-role sums keyed by role, only for roles
+// that saw at least one count, or null when the file holds nothing usable.
+function sumUsageSince(file, sinceMs, classify, usageOf) {
+  const totals = {};
+  forEachRecordSince(file, sinceMs, (obj) => {
+    const block = usageOf(obj);
+    if (!block) return;
+    const role = classify(obj);
+    if (!role) return;
+    const t = totals[role] || (totals[role] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    t.input += block.input;
+    t.output += block.output;
+    t.cacheRead += block.cacheRead;
+    t.cacheWrite += block.cacheWrite;
+  });
+  return Object.keys(totals).length ? totals : null;
 }
 
 // claudeUsageSince sums the executor's token usage over the relay's own
@@ -8472,6 +8482,114 @@ function claudeUsageSince(sinceMs) {
   const newest = newestByMtime(claudeTranscriptFiles());
   if (!newest) return null;
   return sumUsageSince(newest, sinceMs, () => 'executor', recordUsageBlock);
+}
+
+// claudeSubagentTranscriptFiles lists the subagent transcripts Claude Code
+// wrote for one main session file <dir>/<session>.jsonl: the agent-*.jsonl
+// files under <dir>/<session>/subagents/ (#25038, the layout claude_scanner.go
+// documents; a subagent's turns never appear in the main file). Bounded like
+// claudeTranscriptFiles: only files written since this relay started, so a
+// subagent transcript left by an earlier session on the same project is
+// never counted.
+function claudeSubagentTranscriptFiles(mainFile) {
+  if (!mainFile || !mainFile.endsWith('.jsonl')) return [];
+  const startedMs = Date.parse(relayStartedAt);
+  const dir = path.join(mainFile.slice(0, -'.jsonl'.length), 'subagents');
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  const files = [];
+  for (const f of names) {
+    if (!f.endsWith('.jsonl')) continue;
+    const file = path.join(dir, f);
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile() && st.mtimeMs >= startedMs) files.push(file);
+    } catch (_) {}
+  }
+  return files;
+}
+
+// MODELS_USED_MAX bounds the models_used report: more models than this in one
+// task means something other than real subagent traffic, and the hub bounds
+// its side the same way.
+const MODELS_USED_MAX = 8;
+
+// recordOutputTokens reads one transcript record's output-token count, or
+// null when it carries none (claude nests it under message.usage; the same
+// field claudeUsageSince sums for the executor).
+function recordOutputTokens(obj) {
+  const holder = obj && obj.message && typeof obj.message === 'object' ? obj.message.usage : null;
+  if (!holder || typeof holder !== 'object') return null;
+  return usageNumber(holder.output_tokens ?? holder.outputTokens);
+}
+
+// countClaudeModelsSince folds one transcript's in-window assistant turns
+// into per-model counts (#25038): every record carrying a message.model
+// counts one turn for that model, plus its output tokens where recorded.
+// subagent marks the file as a subagent transcript, so those turns are also
+// counted as subagent turns on their model. Placeholder models ("<synthetic>",
+// see looksLikeModelName) count for nothing.
+function countClaudeModelsSince(file, sinceMs, models, subagent) {
+  forEachRecordSince(file, sinceMs, (obj) => {
+    const m = obj && obj.message && obj.message.model;
+    if (!looksLikeModelName(m)) return;
+    const row = models[m] || (models[m] = { turns: 0, tokens: 0, subagentTurns: 0 });
+    row.turns++;
+    if (subagent) row.subagentTurns++;
+    const out = recordOutputTokens(obj);
+    if (out !== null) row.tokens += out;
+  });
+}
+
+// claudeModelsUsed is every model the task's own claude session used
+// (#25038): the newest main session file's models plus every subagent
+// transcript under that session's subagents/ directory, each with its
+// assistant-turn count, output tokens and subagent-turn count. The main
+// model itself stays what detectClaudeModel reports (the main thread's last
+// turn); this breakdown only says what else worked on the task. Sorted by
+// turns descending, capped at MODELS_USED_MAX rows; [] when the task has no
+// session yet. Never throws.
+function claudeModelsUsed(sinceMs) {
+  if (!Number.isFinite(sinceMs)) return [];
+  let newest = null;
+  try { newest = newestByMtime(claudeTranscriptFiles()); } catch (_) { return []; }
+  if (!newest) return [];
+  const models = {};
+  try {
+    countClaudeModelsSince(newest, sinceMs, models, false);
+    for (const sub of claudeSubagentTranscriptFiles(newest)) {
+      try { countClaudeModelsSince(sub, sinceMs, models, true); } catch (_) {}
+    }
+  } catch (_) {
+    return [];
+  }
+  const rows = Object.entries(models)
+    .map(([name, r]) => {
+      const out = { model: sanitizeDeclaredValue(name), turns: r.turns };
+      if (r.tokens > 0) out.tokens = Math.min(r.tokens, USAGE_MAX_TOKENS);
+      if (r.subagentTurns > 0) out.subagent_turns = r.subagentTurns;
+      return out;
+    })
+    .filter((r) => r.model && r.turns > 0)
+    .sort((a, b) => (b.turns - a.turns) || (a.model < b.model ? -1 : a.model > b.model ? 1 : 0))
+    .slice(0, MODELS_USED_MAX);
+  return rows;
+}
+
+// modelsUsedFields reports the per-task model breakdown beside model_source
+// on the task frames (#25038): { models_used: [{model, turns, tokens?,
+// subagent_turns?}] }. Only the claude-family backends (claude runs the
+// transcript, litellm runs the claude binary through the route) have
+// transcript-read models, and only while a task is in flight; every other
+// case omits the field. An older hub ignores it.
+function modelsUsedFields() {
+  if (BACKEND !== 'claude' && BACKEND !== 'litellm') return {};
+  if (!currentTaskStartedAt) return {};
+  const sinceMs = Date.parse(currentTaskStartedAt);
+  if (!Number.isFinite(sinceMs)) return {};
+  let rows;
+  try { rows = claudeModelsUsed(sinceMs); } catch (_) { return {}; }
+  return rows.length ? { models_used: rows } : {};
 }
 
 // ompUsageSince sums omp's per-role token usage since the task began: the
@@ -9539,6 +9657,8 @@ function progressModelFields() {
   // #23358: the model's provenance, and the upstream a router alias resolved
   // to when its responses recorded one. Additive; an older hub ignores them.
   Object.assign(out, modelSourceFields());
+  // #25038: every model this task's session used, subagents included.
+  Object.assign(out, modelsUsedFields());
   Object.assign(out, advisorFields(), prewalkFields(), roleStateFields());
   // #23658: OOM kills and memory stalls seen during this task.
   Object.assign(out, containerMemoryFields());
@@ -9835,7 +9955,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields() };
 }
 
 function taskDisplay(task) {
@@ -11320,7 +11440,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -15744,6 +15864,8 @@ function failCurrentTask(reason, opts) {
     ...effectiveSelectionFields(),
     // #23795: the router's resolved_model rides the terminal report too.
     ...modelSourceFields(),
+    // #25038: every model this task's session used, subagents included.
+    ...modelsUsedFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -16151,7 +16273,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // is one) and the release reason. A task that finished without a head is
   // released with reason "no_head" — recorded, never silently held or dropped.
   const effectiveReleaseReason = releaseReason || (prURL ? 'head_pushed' : 'no_head');
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
   taskForgeBaseline = null;
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
@@ -18975,6 +19097,10 @@ if (CHECK_ADMISSION) {
     observedClaudeEffort,
     detectClaudeModel,
     claudeUsageSince,
+    // #25038: the per-task model breakdown and its readers.
+    claudeModelsUsed,
+    claudeSubagentTranscriptFiles,
+    modelsUsedFields,
     auditTranscriptFile,
     claudeProjectDirName,
     observedCopilotEffort,
