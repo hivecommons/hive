@@ -105,6 +105,42 @@ func TestReviewStallSelfReportResolvedConfigAndNextStep(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25614: the no-free-reviewer stall's next step advised
+// reviewer capacity alone (replica, autoscale) because it was written before
+// review.trusted_approval_satisfies existed (#24888 landed a week after the
+// action text, #22934). The report must name that knob's remedy and show its
+// resolved value, so an operator whose held head already carries a maintainer
+// approval learns one config key clears the stall without more capacity.
+func TestReviewStallSelfReportNoFreeReviewerNamesTrustedApprovalRemedy(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.HiveID = "hive-a"
+	cfg.Review.RequireApproval = true
+	head := "fe50127291eb"
+	wait := review.ReviewWait{Repo: "cncf/endusers", Number: 2137, HeadSHA: head, Reason: review.ReviewWaitNoFreeReviewer}
+	plan := review.DispatchPlan{
+		Waiting: []review.ReviewWait{wait},
+		State: review.DispatchState{Waits: []review.ReviewWaitRecord{{
+			Repo: "cncf/endusers", Number: 2137, HeadSHA: head,
+			Reason: review.ReviewWaitNoFreeReviewer, Cycles: 6,
+		}}},
+	}
+	payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
+	appendReviewStallSelfReports(cfg, greenStallActionable(), plan, payload, nil)
+	if len(payload.FleetReport.Reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(payload.FleetReport.Reports))
+	}
+	body := payload.FleetReport.Reports[0].Body
+	for _, want := range []string{
+		"review.trusted_approval_satisfies=false",
+		"review.trusted_approval_satisfies: true",
+		"add a replica to a fixed reviewer pool",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("report body missing %q:\n%s", want, body)
+		}
+	}
+}
+
 // hivecommons/hive#23203: with dispatch off the dispatch plan's Waiting list
 // is empty, so the report used to say "review queue depth: 0" while holding a
 // green head. The depth must count the repo's review-pending PRs instead.
