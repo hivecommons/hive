@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -245,5 +246,70 @@ func TestPatchIDEqualIgnoresHunkHeadersOnly(t *testing.T) {
 	}
 	if patchIDEqual(a, nil) || !patchIDEqual(nil, nil) {
 		t.Fatal(fmt.Sprintf("empty handling wrong: %v %v", patchIDEqual(a, nil), patchIDEqual(nil, nil)))
+	}
+}
+
+// hivecommons/hive#25637: two perspectives answered the PR's current head
+// from rows dispatched at two earlier heads, one of them before the PR
+// description was edited. Both verdicts must land in one aggregate.
+func TestRecordReviewVerdictAcrossHeadMoveUsesCurrentBodyDigest(t *testing.T) {
+	reportDir := filepath.Join(t.TempDir(), "reports")
+	c, _ := headMoveGitHub(t, headMoveH2, nil)
+	current := review.PullRequestBodyDigest("t", "b")
+	dispatched := time.Now().UTC().Add(-time.Hour)
+
+	style := pendingVerdict("o/r", 1, review.PerspectiveStyle, "reviewer")
+	style.HeadSHA, style.BodyDigest, style.Dispatched = headMoveH1, "digest-before-the-edit", dispatched
+	correctness := pendingVerdict("o/r", 1, review.PerspectiveCorrectness, "reviewer")
+	correctness.HeadSHA, correctness.BodyDigest, correctness.Dispatched = headMoveH3, current, dispatched
+	withVerdictDispatchState(t, review.DispatchState{Recent: []review.RecentReview{confirmedRecent(style), confirmedRecent(correctness)}})
+
+	for _, p := range []string{"style", "correctness"} {
+		raw := validVerdictJSONWithHead(t, "o/r", 1, p, "approve", headMoveH2)
+		c.recordReviewVerdict(context.Background(), ReviewRequest{Repo: "o/r", Number: 1, Agent: "reviewer", Report: raw}, reportDir)
+	}
+
+	got := recordedReports(t, reportDir)
+	if len(got) != 2 {
+		t.Fatalf("reports = %+v, want 2", got)
+	}
+	for _, r := range got {
+		if r.HeadSHA != headMoveH2 || r.BodyDigest != current {
+			t.Errorf("%s stored at head %s digest %q, want %s and %q", r.Perspective, r.HeadSHA, r.BodyDigest, headMoveH2, current)
+		}
+	}
+	artifact, err := review.Collect(reportDir, review.AggregateOptions{})
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(artifact.Items) != 1 || len(artifact.Items[0].Perspectives) != 2 {
+		t.Fatalf("aggregates = %+v, want one holding both perspectives", artifact.Items)
+	}
+}
+
+// The pending row that followed the verdict to the current head carries the
+// current digest too, so a second delivery of the verdict keeps it.
+func TestRecordReviewVerdictAcrossHeadMoveMovesRowBodyDigest(t *testing.T) {
+	reportDir := filepath.Join(t.TempDir(), "reports")
+	c, _ := headMoveGitHub(t, headMoveH2, nil)
+	current := review.PullRequestBodyDigest("t", "b")
+	row := pendingVerdict("o/r", 1, review.PerspectiveCorrectness, "reviewer")
+	row.HeadSHA, row.BodyDigest = headMoveH1, "digest-before-the-edit"
+	withVerdictDispatchState(t, review.DispatchState{Pending: []review.PendingReview{row}})
+	raw := validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)
+
+	for i := 0; i < 2; i++ {
+		c.recordReviewVerdict(context.Background(), ReviewRequest{Repo: "o/r", Number: 1, Agent: "reviewer", Report: raw}, reportDir)
+		got := recordedReports(t, reportDir)
+		if len(got) != 1 || got[0].BodyDigest != current {
+			t.Fatalf("delivery %d: reports = %+v, want one with digest %q", i+1, got, current)
+		}
+	}
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		t.Fatalf("LoadDispatchState: %v", err)
+	}
+	if len(state.Pending) != 1 || state.Pending[0].HeadSHA != headMoveH2 || state.Pending[0].BodyDigest != current {
+		t.Fatalf("pending = %+v, want one row at %s with digest %q", state.Pending, headMoveH2, current)
 	}
 }
