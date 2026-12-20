@@ -842,6 +842,10 @@ type Client struct {
 	// re-installs it while the PR-request watcher goroutine may be reading it.
 	hiveIdentityMu sync.RWMutex
 	hiveIdentity   HiveIdentity
+	// relayOwnPRs remembers the open PRs ("repo#number") whose body carried a
+	// contributor relay's footer, because a later body edit can drop it
+	// (hivecommons/hive#25677).
+	relayOwnPRs sync.Map
 	// commitTrees memoizes "owner/repo@commitSHA" -> tree SHA for the
 	// duplicate-payload guard (pr_duplicate_tree.go, #5111). A commit's tree
 	// can never change, so unlike defaultBranches this cache has no staleness
