@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.346.0)
+
+### Added
+
+- The spoke heartbeat's `hub_tunnel` report now says whether the owner also set `hub.tunnel_dashboard`, so the hub can tell which tunnelled hives carry their dashboard before it offers a link; older hives that omit it count as off ([#25544](https://github.com/hivecommons/hive/issues/25544)).
+
 ## 2026-12-20 (v6.345.0)
 
 ### Added
