@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-20 (v6.349.3)
+
+### Fixed
+
+- A pull request the hive opened that still has a reviewer's open change request no longer has its branch updated again and again, so it stops holding the base-refresh slot while approved pull requests wait behind it ([#25673](https://github.com/hivecommons/hive/issues/25673)).
+
 ## 2026-12-20 (v6.349.2)
 
 ### Fixed
