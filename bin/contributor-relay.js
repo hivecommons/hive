@@ -121,6 +121,7 @@ const {
   paneUnknownAPIErrorLine,
   environmentFailureReason,
   classifyPane,
+  paneShowsBackgroundWork,
 } = require('./lib/pane-classifier.js');
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
@@ -14997,6 +14998,14 @@ const PANE_STALL_CONFIRM_TICKS = Math.max(1, Number(process.env.HIVE_PANE_STALL_
 // non-compliance is measurable rather than guessed at.
 const CHROME_IDLE_GRACE_TICKS = Math.max(1, Number(process.env.HIVE_CHROME_IDLE_GRACE_TICKS) || 3);
 
+// hivecommons/hive#25699: the longer window used while claude's own chrome
+// says a background shell or monitor it started is still running. That turn is
+// over but the work is not: the CLI gives the agent another turn when the
+// command exits. Ending the task first kills the agent mid-work. Still bounded,
+// because a finished agent can leave a shell behind (#5162): 12 checks is about
+// 22 minutes, inside the 30-minute MAX_TASK_DURATION_MS progress lease.
+const BACKGROUND_WAIT_GRACE_TICKS = Math.max(CHROME_IDLE_GRACE_TICKS, 12);
+
 // How many CONSECUTIVE ticks the pane has classified IDLE_COMPLETE with no
 // completion verdict in sight. Reset on task start and on any tick that does
 // not see an unverdicted idle pane.
@@ -15074,7 +15083,7 @@ function resetTaskAgentActivity(baselineLines) {
 // regression test drives this directly, without a pane) omit the argument
 // and get the pre-#6775 behaviour, which is safe: production always supplies
 // one.
-function recordChromeIdleTick(idleWithoutVerdict, currentFingerprint) {
+function recordChromeIdleTick(idleWithoutVerdict, currentFingerprint, requiredTicks = CHROME_IDLE_GRACE_TICKS) {
   if (!idleWithoutVerdict) {
     chromeIdleTicks = 0;
     chromeIdleFingerprint = null;
@@ -15096,12 +15105,12 @@ function recordChromeIdleTick(idleWithoutVerdict, currentFingerprint) {
       logChromeIdleRestart(chromeIdleFingerprint, currentFingerprint);
       chromeIdleTicks = 1;
       chromeIdleFingerprint = currentFingerprint;
-      return chromeIdleTicks >= CHROME_IDLE_GRACE_TICKS;
+      return chromeIdleTicks >= requiredTicks;
     }
     chromeIdleFingerprint = currentFingerprint;
   }
   chromeIdleTicks++;
-  return chromeIdleTicks >= CHROME_IDLE_GRACE_TICKS;
+  return chromeIdleTicks >= requiredTicks;
 }
 
 function resetChromeIdleGrace() {
@@ -17165,7 +17174,11 @@ function progressTick() {
   // producing output cannot pretend to be idle just because classifyPane()
   // misread a busy frame (pi's progress percentages were the observed case).
   const idleWithoutVerdict = paneState === PANE_STATE_IDLE_COMPLETE && (!completionVerdict || secondVerdictPending);
-  const chromeIdleGraceElapsed = recordChromeIdleTick(idleWithoutVerdict, paneFingerprint(tmuxLines));
+  // #25699: an agent waiting on its own background command gets the longer window.
+  const chromeIdleLimit = paneShowsBackgroundWork(tmuxLines.join('\n'), BACKEND)
+    ? BACKGROUND_WAIT_GRACE_TICKS
+    : CHROME_IDLE_GRACE_TICKS;
+  const chromeIdleGraceElapsed = recordChromeIdleTick(idleWithoutVerdict, paneFingerprint(tmuxLines), chromeIdleLimit);
 
   // ── The chrome-idle veto (#6717) ──────────────────────────────────────────
   //
@@ -17368,7 +17381,7 @@ function progressTick() {
       ? `Agent returned to idle (reported ${noWork.verdict})`
       : (verdictCompletes
         ? 'Agent reported the task complete (HIVE_VERDICT)'
-        : `Agent returned to idle (no verdict emitted; pane idle for ${CHROME_IDLE_GRACE_TICKS} consecutive checks)`);
+        : `Agent returned to idle (no verdict emitted; pane idle for ${chromeIdleLimit} consecutive checks)`);
     // #7879: review notes under the verdict being finalized are, by
     // construction, ones the agent will not get another turn for. Record
     // them — in the summary the hub keeps, and on the PR if there is one —
@@ -17395,7 +17408,7 @@ function progressTick() {
     // failure, which is exactly the #4127/#4182 shape and strictly worse than
     // the false completion this change is removing. The grace counter above is
     // the bound here; the stall clock is not.
-    console.log(`Task ${currentTask.task_id}: pane looks idle but no HIVE_VERDICT yet — ${chromeIdleTicks}/${CHROME_IDLE_GRACE_TICKS} checks before completing on chrome alone`);
+    console.log(`Task ${currentTask.task_id}: pane looks idle but no HIVE_VERDICT yet — ${chromeIdleTicks}/${chromeIdleLimit} checks before completing on chrome alone`);
     send({ type: 'task_progress', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, status: 'working', tmux_output: tmuxLines, ...progressModelFields() });
   } else if (paneState === PANE_STATE_BLOCKED_ON_HUMAN) {
     // #5281: before reporting a blocked pane to a human who may not be there,
@@ -18988,6 +19001,7 @@ if (CHECK_ADMISSION) {
     PANE_STALL_CONFIRM_TICKS,
     // Completion-signal surface (kubestellar/hive#5376).
     CHROME_IDLE_GRACE_TICKS,
+    BACKGROUND_WAIT_GRACE_TICKS,
     HIVE_VERDICT_COMPLETE,
     HIVE_VERDICT_NO_WORK,
     HIVE_VERDICT_BLOCKED,

@@ -588,6 +588,7 @@ func (s *Server) applyRepoHoldToStatus(repoFull string, number int, itemType str
 	// The broadcast below builds the Overview card under the write lock;
 	// its dispatch cache may read a file, so it is refreshed first.
 	s.cardFixDispatch(time.Now().UTC())
+	clankerRows := s.clankerStatusRows(time.Now().UTC())
 	s.statusMu.Lock()
 	s.statusMutationEpoch++
 	minStatusSeq := s.statusSeq + 1
@@ -681,7 +682,7 @@ func (s *Server) applyRepoHoldToStatus(repoFull string, number int, itemType str
 		status.TimeZone = dashboardTimeZoneName()
 	}
 	s.lastFullBroadcast = time.Now()
-	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC()))
+	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC(), clankerRows))
 	s.statusMu.Unlock()
 
 	if err != nil {
