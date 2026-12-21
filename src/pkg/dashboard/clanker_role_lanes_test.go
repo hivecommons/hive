@@ -499,7 +499,8 @@ func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 // one-holder-per-login behaviour.
 func TestRoleWorkClaimSerializesOneLoginsWorkerInstances(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(7), "title": "ordinary bug", "author": "bob", "url": "https://x/7"},
+		map[string]any{"number": float64(7), "title": "ordinary bug", "author": "bob", "url": "https://x/7",
+			"labels": []any{"stage/010-actionable"}},
 	)
 	claimWith := func(instance string) *httptest.ResponseRecorder {
 		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
@@ -766,8 +767,10 @@ func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
 // the advertised cadence would lose its claim to a second worker.
 func TestClankerLaneServerStoreFollowsLiveConfigTTL(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
-		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2"},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2",
+			"labels": []any{"stage/010-actionable"}},
 	)
 	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
 	store := s.clankerLaneClaims()
