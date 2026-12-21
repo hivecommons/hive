@@ -143,6 +143,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			t := rec.StageSinceAt()
 			it.StageSince = &t
 			it.Reason = rec.Reason
+			// The reason describes the head the stage pass last saw
+			// (Record.ActivityHead). When the PR has since been pushed, it is
+			// about an older commit: the caption may still show it, but the
+			// one human-need rule must read it as no reason (human_need.go),
+			// as the ownership pass's stageReasonFor already does.
+			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -883,6 +889,17 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
 }
 
+// stageTrackerReasonOnOtherHead reports that a store record's reason was
+// observed on a different head than the row's: the stage pass notes the head
+// it saw in Record.ActivityHead, and when both that and the PR's head are
+// known and differ, the reason describes an older commit. It is the same gate
+// stageReasonFor and prParkReasonFor (ownership_review_refusal.go) apply
+// before feeding a reason to the ownership decision.
+func stageTrackerReasonOnOtherHead(rec stagelabels.Record, head string) bool {
+	seen, current := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(head)
+	return seen != "" && current != "" && !strings.EqualFold(seen, current)
+}
+
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an
 // ownership decision (stageTrackerHumanCounts); it mirrors the dashboard's
 // stageTrackerItemOnHold fallback: the row wears the hold pill.
@@ -891,39 +908,46 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header. When a row carries
-// the ownership decision (stageTrackerSetFinisher), that decision alone
-// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
-// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
-// per-item flags, the payload totals and the chips cannot disagree. A held
-// row that is not the operator's turn counts as on hold whether or not it is
-// waiting on someone else: no row wearing the hold pill drops out of both
-// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
-// caller that must skip every held row (the automated pickers) checks the
-// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
-// never NeedsHuman, and a row that is not NeedsHuman carries no
-// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
-// below.
+// flag and returns the three totals for the payload header. One rule decides
+// NeedsHuman for every row (stageTrackerHumanNeed, human_need.go) — the same
+// rule the server's your-turn decision and the status payload use — and the
+// result is the same field the SPA's chip and filter read (dashboard
+// stageTrackerItemNeedsHuman / stageTrackerItemOnHold), so the per-item
+// flags, the payload totals and the chips cannot disagree. A machine wait in
+// flight (CI running, the review gate waiting on a verdict, a fixer lane
+// about to pick a red check up) is not NeedsHuman: the row keeps its stage,
+// caption and reason and reads as waiting elsewhere. A held row that is not
+// the operator's turn counts as on hold whether or not it is waiting on
+// someone else: no row wearing the hold pill drops out of both chips. A held
+// NeedsHuman row with a stored decision is not OnHold, so a caller that must
+// skip every held row (the automated pickers) checks the hold pill itself
+// (stageTrackerOnHold), never OnHold alone; a decision-less held row keeps
+// its hold pill either way. An advisory is never NeedsHuman, and a row that
+// is not NeedsHuman carries no NeedsHumanWhy. Rows without a decision keep
+// the stage/modifier predicates below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
+		// One rule decides every row (human_need.go): a machine wait in
+		// flight is not Needs human, whether the row carries a stored
+		// your-turn decision or falls back to its stage and modifiers.
+		items[i].NeedsHuman = stageTrackerHumanNeed(items[i]) == HumanNeedPerson
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
+		// A held row that is not the operator's turn counts as on hold
+		// whether or not it waits on someone else, so no held row drops out
+		// of both chips. A decision-less held row keeps its hold pill even
+		// when the row also needs a person (a hive hold states both).
 		if o := items[i].Ownership; o != nil {
-			// An advisory waits on nobody whatever the decision says: the
-			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
-			// (hivecommons/hive#15381).
-			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
 			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
-			if !items[i].NeedsHuman {
-				// The reason rides only a row that needs a human: the SPA
-				// shows it on needs_human rows alone, so a reason on a row
-				// the decision says is not the operator's turn would claim
-				// a wait the flag denies.
-				items[i].NeedsHumanWhy = nil
-			}
 		} else {
-			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
+		if !items[i].NeedsHuman {
+			// The reason rides only a row that needs a human: the SPA
+			// shows it on needs_human rows alone, so a reason on a row
+			// the rule says is not a person's wait would claim a need the
+			// flag denies.
+			items[i].NeedsHumanWhy = nil
 		}
 		if items[i].NeedsHuman {
 			needsHuman++
