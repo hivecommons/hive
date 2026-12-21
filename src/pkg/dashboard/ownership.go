@@ -303,7 +303,15 @@ type ownershipEnv struct {
 	// prParkReason reads the stage store's reason for a PR it has at
 	// stage/085-needs-decision, "" otherwise (prParkReasonFor). Nil reads
 	// none, and an 085 PR keeps its parking decision.
-	prParkReason          func(pr github.PullRequest) string
+	prParkReason func(pr github.PullRequest) string
+	// stageReason reads the stage store's current reason for a PR at any
+	// stage (stageReasonFor), "" when the store has no record for its head.
+	// It feeds the one human-need rule (human_need.go) so a machine wait in
+	// flight is not counted as human work.
+	stageReason func(pr github.PullRequest) string
+	// fixerLane reports whether an enabled fixer lane serves the repository,
+	// so a red check has a machine owner.
+	fixerLane             func(repo string) bool
 	reviewerLaneAvailable func(repo string) bool
 	escalatedAt           func(repo string, number int) time.Time
 	// laneCanOpenPR reports whether the running agent serving a routed lane
@@ -1265,6 +1273,10 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				pr := entry.pr
 				pr.Repo = nonEmpty(pr.Repo, repoName)
 				decision := decidePROwnershipGated(pr, entry.verdict, held, cfg, env)
+				// The one human-need rule (human_need.go): a machine wait in
+				// flight is not the operator's work. The decision keeps its
+				// reason code and text, so the row's caption and reason stay.
+				decision = transientWaitDecision(decision, env.humanNeedFactsForPR(pr))
 				// Policy refusals block the PR. Missing an opt-in label is
 				// expected on people's PRs, so keep their recorded-stage decision.
 				if entry.wire.SuppressedStage != "" && !suppressedByOptInOnly(entry.wire.SuppressedStageReason) {
@@ -1342,6 +1354,8 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
+	env.stageReason = stageReasonFor(org)
+	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, repo) }
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}
@@ -1391,6 +1405,33 @@ func selfAuthorizationHoldActive(cfg *config.Config, repo string) bool {
 		return true
 	}
 	return cfg.SelfAuthorizationHoldEnabledForRepoAtLevel(repo, cfg.ACMMLevelOrZero())
+}
+
+// fixerLaneAvailable reports whether an enabled, unpaused agent lane that
+// serves repo is a fixer: the configured review fixer, one of its fallbacks,
+// or the default fixer lane. It is the "a fixer lane exists" fact the one
+// human-need rule (human_need.go) reads for a red check.
+func fixerLaneAvailable(cfg *config.Config, repo string) bool {
+	if cfg == nil {
+		return false
+	}
+	names := append([]string{cfg.Review.FixerAgent}, cfg.Review.EffectiveFixerFallbackAgents()...)
+	names = append(names, review.DefaultFixerAgent)
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		for agentName, agentCfg := range cfg.Agents {
+			if !strings.EqualFold(agentName, name) || !agentCfg.Enabled || agentCfg.Paused {
+				continue
+			}
+			if cfg.AgentServesRepo(agentName, repo) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // reviewerLaneAvailable reports whether an agent that runs the reviewer lane

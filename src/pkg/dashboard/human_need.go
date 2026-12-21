@@ -1,0 +1,254 @@
+package dashboard
+
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// One rule for "does this item need a person now". The board derived that
+// answer in more than one place — the server's your-turn decision
+// (decidePROwnershipGated), the Activity monitor's needs_human flag
+// (stageTrackerHumanCounts) and the status payload the inbox and the
+// Overview count (computeCriticalPath and the governor) — and each read a
+// different fact. A machine wait still in flight (CI running, the hive's own
+// review gate waiting on a verdict, a fixer about to pick a red check up)
+// read as a person's work on one surface and not on another, so the
+// operator's needs-human figure never reached zero while nothing needed them.
+//
+// ClassifyHumanNeed is now the only classification: every surface asks it
+// with the item's stage reason and the few facts that change the answer.
+// Transient waits stay on the board with their own stage, caption and reason
+// text; they are simply not counted as a human need. A genuine ask (a
+// decision, a sentinel confirmation, a permission or push refusal the hive
+// cannot supersede) is unchanged.
+
+// HumanNeed is what an item is waiting on right now.
+type HumanNeed int
+
+const (
+	// HumanNeedNone: no person is needed and no machine wait explains it.
+	HumanNeedNone HumanNeed = iota
+	// HumanNeedTransient: a machine wait in flight (CI, the review gate, a
+	// fixer lane, a fallback). The item is moving; it is not human work.
+	HumanNeedTransient
+	// HumanNeedPerson: a person must act for the item to move.
+	HumanNeedPerson
+)
+
+func (h HumanNeed) String() string {
+	switch h {
+	case HumanNeedTransient:
+		return "transient"
+	case HumanNeedPerson:
+		return "person"
+	default:
+		return "none"
+	}
+}
+
+// HumanNeedFacts are the facts beside the reason that can change the
+// classification. Every field defaults to the conservative answer (false
+// means "no machine fallback is known"), so a caller that cannot read a fact
+// never hides a human need.
+type HumanNeedFacts struct {
+	// Reason is the stage/lane reason the item carries right now, e.g.
+	// "check-pending" or "review-gate:awaiting-review-approval".
+	Reason string
+	// SelfAuthored: the item's author is this hive (its App, a clanker or a
+	// relay lane), so a change request is the hive's own fix to make.
+	SelfAuthored bool
+	// FixerLane: an enabled fixer lane serves this repository (or the
+	// review fix fallbacks are configured for it), so a red check has a
+	// machine owner.
+	FixerLane bool
+	// FallbackReady: the fallback a refusal waits on has fired or is about
+	// to (a fixer lane can carry the step; adoption can push the branch).
+	FallbackReady bool
+	// CanSupersedePush: the hive may push to (or adopt) the branch a fork
+	// or workflow refusal names, so that refusal is machine-recoverable.
+	CanSupersedePush bool
+}
+
+// Stage reasons the classifier reads. They are the tokens the stage engine
+// and the merge lanes already write into the stage store and the stage
+// labels, not new vocabulary.
+const (
+	humanNeedReasonCheckPending        = "check-pending"
+	humanNeedReasonCheckPendingPrefix  = "required-check-pending:"
+	humanNeedReasonStatusPending       = "status-pending"
+	humanNeedReasonReviewGateApproval  = "review-gate:awaiting-review-approval"
+	humanNeedReasonReviewGateNoBundle  = "review-gate:no-review-bundle"
+	humanNeedReasonCheckFailingPrefix  = "check-failing:"
+	humanNeedReasonRequiredFailPrefix  = "required-check-failing:"
+	humanNeedReasonOptionalFailPrefix  = "optional-check-failing:"
+	humanNeedReasonContributorChanges  = "contributor-lane:changes-requested"
+	humanNeedReasonChangesRequested    = "changes-requested"
+	humanNeedReasonVerdictChangesFirst = "reviewer-verdict:changes_requested"
+	humanNeedReasonVerdictChangesAlt   = "reviewer-verdict:request_changes"
+	humanNeedReasonAuthorPermission    = "author-permission-missing"
+	humanNeedReasonUntrustedAuthorRole = "untrusted-author-role"
+	humanNeedReasonUntrustedMerger     = "untrusted-merger"
+	humanNeedReasonForkNonMember       = "fork-non-member"
+	humanNeedReasonWorkflowPermission  = "workflow-permission"
+	humanNeedReasonDecision            = "decision"
+	humanNeedReasonNeedsDecision       = "needs-decision"
+	humanNeedReasonLinkedDecisionPre   = "linked-issue:needs-decision:"
+	humanNeedReasonNeedsHumanSuffix    = ":needs-human"
+	humanNeedReasonSentinel            = "sentinel"
+	humanNeedReasonSentinelAlert       = "sentinel-alert"
+	humanNeedReasonNeedsRebase         = "needs-rebase"
+)
+
+// ClassifyHumanNeed is the single rule. It reads the item's reason (with any
+// `:human-approved@login` suffix removed) and the facts above.
+func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
+	reason, _ := stagelabels.HumanApprovedReason(strings.TrimSpace(f.Reason))
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	if lower == "" {
+		return HumanNeedNone
+	}
+	switch {
+	// A check still running, or the hive's own review gate waiting on its
+	// verdict, is the pipeline moving. Both are transient whatever the
+	// author: they end by themselves.
+	case lower == humanNeedReasonCheckPending,
+		strings.HasPrefix(lower, humanNeedReasonCheckPendingPrefix),
+		lower == humanNeedReasonStatusPending,
+		strings.HasPrefix(lower, humanNeedReasonReviewGateApproval),
+		strings.HasPrefix(lower, humanNeedReasonReviewGateNoBundle):
+		return HumanNeedTransient
+	// A red check belongs to a fixer lane when one exists; without one a
+	// person fixes it, exactly as before.
+	case strings.HasPrefix(lower, humanNeedReasonCheckFailingPrefix),
+		strings.HasPrefix(lower, humanNeedReasonRequiredFailPrefix),
+		strings.HasPrefix(lower, humanNeedReasonOptionalFailPrefix):
+		if f.FixerLane {
+			return HumanNeedTransient
+		}
+		return HumanNeedPerson
+	// A change request on the hive's own item is the hive's next head; on
+	// anyone else's it is a person's review to act on.
+	case lower == humanNeedReasonContributorChanges,
+		lower == humanNeedReasonChangesRequested,
+		lower == humanNeedReasonVerdictChangesFirst,
+		lower == humanNeedReasonVerdictChangesAlt:
+		if f.SelfAuthored {
+			return HumanNeedTransient
+		}
+		return HumanNeedPerson
+	// A missing App permission is a person's until the recorded fallback
+	// takes it (a fixer lane, adoption); then it is the fallback moving.
+	case lower == humanNeedReasonAuthorPermission:
+		if f.FallbackReady {
+			return HumanNeedTransient
+		}
+		return HumanNeedPerson
+	// A fork or workflow push refusal stays a person's unless the hive can
+	// push to or adopt the branch itself.
+	case lower == humanNeedReasonForkNonMember,
+		lower == humanNeedReasonWorkflowPermission,
+		lower == humanNeedReasonUntrustedAuthorRole,
+		lower == humanNeedReasonUntrustedMerger:
+		if f.CanSupersedePush {
+			return HumanNeedTransient
+		}
+		return HumanNeedPerson
+	// Genuine asks. A linked-issue decision carries its own needs-human
+	// suffix; the rest are named decisions or confirmations.
+	case lower == humanNeedReasonDecision,
+		lower == humanNeedReasonNeedsDecision,
+		strings.HasPrefix(lower, humanNeedReasonNeedsDecision+":"),
+		strings.HasPrefix(lower, humanNeedReasonLinkedDecisionPre) && strings.HasSuffix(lower, humanNeedReasonNeedsHumanSuffix),
+		lower == humanNeedReasonSentinel,
+		lower == humanNeedReasonSentinelAlert,
+		lower == humanNeedReasonNeedsRebase:
+		return HumanNeedPerson
+	}
+	return HumanNeedNone
+}
+
+// humanNeedDowngradableOwnership reports the your-turn reason codes whose
+// wait the stage reason may override. They are the codes the merge gate,
+// the review gate and the stale safety net produce from the item's current
+// pipeline state; a decision, a sentinel flag or a labelled escalation is
+// never downgraded this way.
+func humanNeedDowngradableOwnership(code string) bool {
+	switch code {
+	case OwnershipReasonReviewDecision,
+		OwnershipReasonHandMerge,
+		OwnershipReasonHivePRFixStalled,
+		OwnershipReasonStaleSafetyNet:
+		return true
+	}
+	return false
+}
+
+// transientWaitDecision applies the one rule to a your-turn decision whose
+// reason code is pipeline-derived: when the item's stage reason is a machine
+// wait in flight, the decision keeps its reason code and reason text (so
+// nothing is hidden) and stops being your turn. It then waits on that
+// machine step, which is what the row's own stage and caption already say.
+func transientWaitDecision(o Ownership, facts HumanNeedFacts) Ownership {
+	if !o.YourTurn || !humanNeedDowngradableOwnership(o.ReasonCode) {
+		return o
+	}
+	if ClassifyHumanNeed(facts) != HumanNeedTransient {
+		return o
+	}
+	o.YourTurn = false
+	o.InboxRank = 0
+	o.WaitingElsewhere = true
+	return o
+}
+
+// humanNeedFactsForPR reads the facts the rule needs for a pull request.
+func (e ownershipEnv) humanNeedFactsForPR(pr github.PullRequest) HumanNeedFacts {
+	f := HumanNeedFacts{SelfAuthored: prAgentRole(pr) != "" || pr.HiveAttributed}
+	if e.stageReason != nil {
+		f.Reason = e.stageReason(pr)
+	}
+	if e.fixerLane != nil {
+		f.FixerLane = e.fixerLane(pr.Repo)
+	}
+	// The recorded fallback for a permission refusal is the fixer lane; and
+	// a branch the hive may modify (a fork PR with maintainer edit) can be
+	// pushed by adoption.
+	f.FallbackReady = f.FixerLane
+	f.CanSupersedePush = pr.MaintainerCanModify
+	return f
+}
+
+// stageTrackerHumanNeed applies the same rule to one tracker row. A stored
+// decision is authoritative for who can move the row, but a transient stage
+// reason still withholds the Needs human flag: the row shows its own stage
+// and caption and is moving, not waiting on a person. A row without a
+// decision keeps the stage/modifier predicates (and never gains a human need
+// from a bare reason).
+func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
+	if it.Advisory != nil {
+		return HumanNeedNone
+	}
+	if o := it.Ownership; o != nil {
+		if !o.YourTurn {
+			return HumanNeedNone
+		}
+		// A concrete instruction the row already names (a confirmed CI
+		// reporting stall, a stalled 070 nothing will fix, a person's
+		// blocker) is a person's, whatever the reason token says.
+		if stageTrackerNeedsHumanWhyFor(it) != nil {
+			return HumanNeedPerson
+		}
+		// An explicit human gate the item wears outranks the stage reason:
+		// a person labelled it needs-human or needs-decision.
+		if !hasOwnHumanGate(it) && ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
+			return HumanNeedTransient
+		}
+		return HumanNeedPerson
+	}
+	if stageTrackerNeedsHumanWhyFor(it) != nil || stageTrackerNeedsHuman(it) {
+		return HumanNeedPerson
+	}
+	return HumanNeedNone
+}
