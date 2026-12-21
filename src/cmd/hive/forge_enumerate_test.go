@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/forge"
+	"github.com/hivecommons/hive/pkg/forgesweep"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/issueclaim"
@@ -512,7 +514,7 @@ func TestForgeClosingRefs(t *testing.T) {
 		{"zero and invalid", "fixes #0", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := forgeClosingRefs(tc.text)
+			got := forgesweep.ClosingRefs(tc.text)
 			if len(got) != len(tc.want) {
 				t.Fatalf("forgeClosingRefs(%q) = %v, want %v", tc.text, got, tc.want)
 			}
@@ -526,14 +528,18 @@ func TestForgeClosingRefs(t *testing.T) {
 }
 
 func TestEnumerateForgeRepoAppliesClaimFacts(t *testing.T) {
+	now := time.Now()
 	lister := &fakeClaimLister{
 		issues: []forge.Issue{
 			{Repo: "acme/widgets", Number: 1, Title: "Claimed by agent", State: "open",
-				Author: "alice", Labels: []string{"hive-ok", "hive/claimed-by-architect"}},
+				Author: "alice", Labels: []string{"hive-ok", "hive/claimed-by-architect"},
+				UpdatedAt: now.Add(-time.Minute)},
 			{Repo: "acme/widgets", Number: 2, Title: "Held by assignee", State: "open",
-				Author: "alice", Labels: []string{"hive-ok"}, Assignees: []string{"bob"}},
+				Author: "alice", Labels: []string{"hive-ok"}, Assignees: []string{"bob"},
+				UpdatedAt: now.Add(-time.Minute)},
 			{Repo: "acme/widgets", Number: 3, Title: "Covered by PR", State: "open",
-				Author: "alice", Labels: []string{"hive-ok"}},
+				Author: "alice", Labels: []string{"hive-ok"},
+				UpdatedAt: now.Add(-time.Minute)},
 		},
 		crs: []forge.ChangeRequest{
 			{Repo: "acme/widgets", Number: 10, Title: "fix: the widget", State: "open",
@@ -541,7 +547,7 @@ func TestEnumerateForgeRepoAppliesClaimFacts(t *testing.T) {
 		},
 	}
 	gate := forgeIssueGate{filter: config.IssueFilterConfig{RequireLabels: []string{"hive-ok"}}}
-	enum, err := enumerateForgeRepo(context.Background(), lister, "acme/widgets", gate, time.Now(), nil)
+	enum, err := enumerateForgeRepo(context.Background(), lister, "acme/widgets", gate, now, nil)
 	if err != nil {
 		t.Fatalf("enumerateForgeRepo: %v", err)
 	}
@@ -561,6 +567,58 @@ func TestEnumerateForgeRepoAppliesClaimFacts(t *testing.T) {
 	is := byNumber[3]
 	if is.ClaimContext == nil || is.ClaimContext.PRNumber != 10 || !is.ClaimContext.Closing || is.ClaimContext.PRAuthor != "carol" {
 		t.Errorf("issue 3 claim context = %+v, want PR 10 by carol closing", is.ClaimContext)
+	}
+	if is.ClaimContext.Decision != github.ClaimDecisionCoveredByOpenPR || !is.ClaimContext.CoveredLabelSynthesized {
+		t.Errorf("issue 3 decision = %q synthesized = %v, want %q synthesized", is.ClaimContext.Decision, is.ClaimContext.CoveredLabelSynthesized, github.ClaimDecisionCoveredByOpenPR)
+	}
+	if !slices.Contains(is.Labels, github.CoveredByPRLabel) {
+		t.Errorf("issue 3 labels = %v, want the synthesised %s", is.Labels, github.CoveredByPRLabel)
+	}
+	// The stage the engine derives from these facts: covered by an open PR,
+	// not stuck at actionable.
+	if b := (&fakeClaimDeriver{}).bucketFor(byNumber[3]); b != "claimed_by_pr" {
+		t.Errorf("issue 3 derived bucket = %q, want claimed_by_pr", b)
+	}
+}
+
+// fakeClaimDeriver is a thin mirror of the bucket choice
+// issueFactsForRef makes from the claim fields, so the test asserts the
+// walk, not just the fields.
+type fakeClaimDeriver struct{}
+
+func (f *fakeClaimDeriver) bucketFor(is github.Issue) string {
+	if is.ClaimContext != nil && is.ClaimContext.PRNumber > 0 && !is.ClaimContext.MergedPR &&
+		is.ClaimContext.Decision == github.ClaimDecisionCoveredByOpenPR {
+		return "claimed_by_pr"
+	}
+	if is.ClaimedBy != "" {
+		return "claimed"
+	}
+	return ""
+}
+
+func TestEnumerateForgeRepoClaimExpiryBounds(t *testing.T) {
+	lister := &fakeClaimLister{
+		issues: []forge.Issue{
+			// No UpdatedAt: the assignee cannot be bounded, so no claim.
+			{Repo: "acme/widgets", Number: 1, Title: "Unbounded", State: "open",
+				Author: "alice", Labels: []string{"hive-ok"}, Assignees: []string{"bob"}},
+			// A claim whose TTL has lapsed releases the issue.
+			{Repo: "acme/widgets", Number: 2, Title: "Stale", State: "open",
+				Author: "alice", Labels: []string{"hive-ok", "hive/claimed-by-scanner"},
+				UpdatedAt: time.Now().Add(-2 * issueclaim.DefaultTTL)},
+		},
+		crs: []forge.ChangeRequest{},
+	}
+	gate := forgeIssueGate{filter: config.IssueFilterConfig{RequireLabels: []string{"hive-ok"}}}
+	enum, err := enumerateForgeRepo(context.Background(), lister, "acme/widgets", gate, time.Now(), nil)
+	if err != nil {
+		t.Fatalf("enumerateForgeRepo: %v", err)
+	}
+	for _, is := range enum.issues {
+		if is.ClaimedBy != "" {
+			t.Errorf("issue %d asserted claim %q, want none (unbounded or lapsed)", is.Number, is.ClaimedBy)
+		}
 	}
 }
 

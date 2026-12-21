@@ -88,7 +88,8 @@ type Claim struct {
 	// ExpiresAt is when the claim lapses on its own. A claim past this instant
 	// is not live and must not withhold the issue.
 	ExpiresAt time.Time
-	// Source says where the claim was read from: SourceMarker, SourceAssignee
+	// Source says where the claim was read from: SourceMarker, SourceAssignee,
+	// SourceLabel
 	// or SourceLease.
 	Source string
 	// Kind is the marker's kind= value (human, agent, contributor, external)
