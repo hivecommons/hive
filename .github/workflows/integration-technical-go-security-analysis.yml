@@ -266,7 +266,7 @@ jobs:
         echo "args=$args" >> "$GITHUB_OUTPUT"
     - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
       with:
-        version: v2.13.1
+        version: v2.16.0
         working-directory: src
         args: ${{ steps.lintsel.outputs.args }}
         skip-cache: true
