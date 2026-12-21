@@ -112,8 +112,11 @@ func TestUnpublishedContextNamesClosest(t *testing.T) {
 // rewrite its reason.
 func TestStoreRecordsUnsatisfiable(t *testing.T) {
 	t.Cleanup(func() { Replace(nil) })
+	// pluk also publishes a plain `unit` context, so the required `unit` is
+	// satisfied and must not be recorded alongside the matrix-detail drift.
+	published := append(plukPublished(), PublishedContext{Name: "unit", Workflow: ".github/workflows/ci.yml", Event: "pull_request"})
 	Replace([]Finding{
-		Evaluate("HiveCommons/Pluk", []string{"test (22)", "unit"}, true, plukPublished()),
+		Evaluate("HiveCommons/Pluk", []string{"test (22)", "unit"}, true, published),
 		Evaluate("acme/widget", []string{"unit"}, true, []PublishedContext{{Name: "unit"}}),
 	})
 	if !Unsatisfiable("hivecommons/pluk", "test (22)") {
@@ -128,5 +131,34 @@ func TestStoreRecordsUnsatisfiable(t *testing.T) {
 	findings := Findings()
 	if len(findings) != 1 || findings[0].Repo != "HiveCommons/Pluk" {
 		t.Fatalf("findings = %+v, want only pluk", findings)
+	}
+}
+
+// TestSummaryRendersEachShape pins the one-liner the dashboard health rows
+// show for every finding shape: unknown with and without a detail, and drift
+// with a closest published context and with nothing close at all.
+func TestSummaryRendersEachShape(t *testing.T) {
+	if got := (Finding{Repo: "acme/widget", Unknown: true}).Summary(); got != "branch protection could not be read" {
+		t.Errorf("bare unknown summary = %q, want the generic sentence", got)
+	}
+	if got := (Finding{Repo: "acme/widget", Unknown: true, Detail: "403 from the protection endpoint"}).Summary(); got != "403 from the protection endpoint" {
+		t.Errorf("unknown summary = %q, want its detail", got)
+	}
+	// `zzz` shares no prefix with anything pluk published, so it exercises
+	// both the "(nothing published)" clause and the no-closest
+	// recommendation; `test (22)` exercises the matrix-detail clause.
+	f := Evaluate("acme/widget", []string{"test (22)", "zzz"}, true, plukPublished())
+	want := `test (22) -> test (ubuntu-latest, 22); zzz -> (nothing published)`
+	if got := f.Summary(); got != want {
+		t.Errorf("drift summary = %q, want %q", got, want)
+	}
+	var none Mismatch
+	for _, m := range f.Mismatches {
+		if m.Required == "zzz" {
+			none = m
+		}
+	}
+	if none.ClosestPublished != "" || none.Kind != KindUnpublished || !strings.Contains(none.Recommendation, "no workflow has published it") {
+		t.Errorf("zzz mismatch = %+v, want the no-closest unpublished recommendation", none)
 	}
 }
