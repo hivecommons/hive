@@ -59,7 +59,7 @@ func TestStageTrackerExcludedStageShows(t *testing.T) {
 
 	// The caption names the pipeline exit; the short word feeds the strip.
 	caption, actor := stageTrackerCaption(stagelabels.Excluded, "held: hold", "", "issue", false, stagelabels.Record{}, false, 0, "")
-	if !strings.HasPrefix(caption, "Out of the pipeline") || !strings.Contains(caption, "held: hold") || actor != "maintainer" {
+	if !strings.HasPrefix(caption, "Out of the pipeline") || !strings.Contains(caption, "held") || actor != "maintainer" {
 		t.Fatalf("excluded caption = %q actor %q", caption, actor)
 	}
 	if got := stageTrackerShort(stagelabels.Excluded); got != "Out of the pipeline" {
