@@ -17,6 +17,15 @@ type TrajectoryCounters struct {
 	SkippedByReason map[string]int                   `json:"skippedByReason"`
 	RanByReason     map[string]int                   `json:"ranByReason"`
 	Agents          map[string]TrajectoryAgentReview `json:"agents"`
+
+	// Reviews that ran but gave no verdict (hivecommons/hive#25869). The
+	// Recent pair covers the lane's latest reviews; NoVerdictWarning is the
+	// lane's own judgement that too many of those failed.
+	NoVerdict         int            `json:"noVerdict"`
+	NoVerdictByReason map[string]int `json:"noVerdictByReason"`
+	RecentReviews     int            `json:"recentReviews"`
+	RecentNoVerdict   int            `json:"recentNoVerdict"`
+	NoVerdictWarning  bool           `json:"noVerdictWarning"`
 }
 
 // TrajectoryAgentReview is one agent's last lane decision.
@@ -69,4 +78,8 @@ func writeTrajectoryMetrics(b *strings.Builder, hiveID string, writeHeader func(
 	writeHeader("hive_trajectory_ran_total",
 		"Trajectory reviews that ran, by the reason the skip predicate declined to skip.", "counter")
 	writeReasonSeries(b, "hive_trajectory_ran_total", hiveID, c.RanByReason)
+
+	writeHeader("hive_trajectory_no_verdict_total",
+		"Trajectory reviews that ran but gave no verdict, by reason: cut-off (hit max_tokens), unparsable or error. The lane fails open on these.", "counter")
+	writeReasonSeries(b, "hive_trajectory_no_verdict_total", hiveID, c.NoVerdictByReason)
 }
