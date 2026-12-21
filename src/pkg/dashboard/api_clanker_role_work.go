@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,9 +29,9 @@ import (
 //   GET  /api/contribute/role-work?role=NAME&limit=N
 //        the items the role's lane currently offers, each with its claim state.
 //        A role with no lane is refused (409) with the table's reason.
-//   POST /api/contribute/role-work/claim   {role, repo, number}
-//   POST /api/contribute/role-work/renew   {role, repo, number}
-//   POST /api/contribute/role-work/release {role, repo, number, outcome}
+//   POST /api/contribute/role-work/claim   {role, repo, number, instance?}
+//   POST /api/contribute/role-work/renew   {role, repo, number, instance?}
+//   POST /api/contribute/role-work/release {role, repo, number, instance?, outcome}
 //
 // Grants are unchanged: every call resolves the caller with
 // resolveVerifiedContributorIdentity and passes localClankerGate, which is the
@@ -49,7 +50,10 @@ import (
 // The claim lifecycle here (claimed / renewed / released) is claim
 // bookkeeping, not a result store. It is in-memory, like the reviewer farm's
 // claim files, so a restart forgets live claims; an item is then re-offered,
-// which is the same recovery the reviewer lane already has.
+// which is the same recovery the reviewer lane already has. A caller that
+// runs several workers behind one login sends its worker id as `instance` on
+// every claim, renew and release: the holder becomes login#instance, so the
+// registry serializes the fleet's workers, not just its logins.
 
 const (
 	// clankerLaneClaimTTL is the fallback claim lifetime, used when the hive
@@ -274,10 +278,21 @@ type clankerRoleWorkResponse struct {
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
 type clankerRoleClaimRequest struct {
-	Role    string `json:"role"`
-	Repo    string `json:"repo"`
-	Number  int    `json:"number"`
-	Outcome string `json:"outcome,omitempty"`
+	Role   string `json:"role"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	// Instance is the caller's worker instance (a reviewer-farm worker, a
+	// scanner worker): the machine-unique id of ONE process claiming under the
+	// caller's login. A farm runs many workers behind one shared GitHub login,
+	// and the claim store keys ownership on the holder, so without the
+	// instance every pod's claim arrives as the same holder and a second
+	// worker's claim of the same item answers "renewed" instead of "held" —
+	// both then run the same turn. With the instance, each worker is its own
+	// holder while the gate, the grant lookup and the capacity limit stay
+	// keyed on the login. Optional: a caller that sends none keeps today's
+	// one-holder-per-login behaviour.
+	Instance string `json:"instance,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
 	// Reason is the releasing relay's own account of how the task ended, on a
 	// release: "head_pushed" when the agent pushed a head, "no_head" when it
 	// finished without one, or any short free-form note. It is recorded, and
@@ -1021,6 +1036,28 @@ func (s *Server) laneAdmissionHub() *ContributeWSHub {
 	return &ContributeWSHub{server: s}
 }
 
+// clankerLaneInstanceRE bounds a caller-supplied worker instance: the same
+// plain-name contract the presence roster applies. An instance lands in the
+// claim store, the lane's claimed_by field and the release audit, so it must
+// never carry caller-controlled punctuation or unbounded length.
+var clankerLaneInstanceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// laneClaimHolder returns the claim-store holder for a caller: the verified
+// login, plus the caller's worker instance when it sent one
+// ("alice#worker-7"). Farms run many workers behind one shared GitHub login,
+// so the login alone cannot tell two workers apart — a second claim of the
+// same item from that login would land on the existing claim and answer
+// "renewed", and both workers would run the same turn. The instance makes
+// each worker its own holder; the gate, the capacity lookup and the grant
+// lookup stay keyed on the plain login.
+func laneClaimHolder(username, instance string) string {
+	instance = strings.TrimSpace(instance)
+	if instance == "" {
+		return username
+	}
+	return username + "#" + instance
+}
+
 func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clankerRoleClaimRequest, bool) {
 	var req clankerRoleClaimRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
@@ -1030,8 +1067,17 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	}
 	req.Role = normalizeAgentRole(req.Role)
 	req.Repo = strings.TrimSpace(req.Repo)
+	req.Instance = strings.TrimSpace(req.Instance)
 	if req.Role == "" || req.Repo == "" || req.Number <= 0 {
 		jsonError(w, "claim requests need role, repo and a positive number", http.StatusBadRequest)
+		return req, false
+	}
+	// An instance the store cannot key on safely is refused rather than
+	// silently dropped: dropping it would collapse every worker of the login
+	// onto one holder and re-create the duplicate-turn race the field exists
+	// to close.
+	if req.Instance != "" && !clankerLaneInstanceRE.MatchString(req.Instance) {
+		jsonError(w, "invalid instance: must be 1-64 characters of letters, digits, dots, underscores or dashes", http.StatusBadRequest)
 		return req, false
 	}
 	return req, true
@@ -1246,12 +1292,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// relay holds one item; a relay with subagents may hold as many as it can
 	// run, so one relay can keep several lanes busy.
 	limit := s.clankerLaneCapacity(username, role)
-	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), username, limit)
-	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit}
+	holder := laneClaimHolder(username, req.Instance)
+	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit)
+	extra := map[string]any{
+		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
+		// The live claim lifetime, so a worker renews at a fraction of what
+		// the store actually applies instead of guessing a compiled-in value.
+		"claim_ttl_s": int(claims.claimTTL() / time.Second),
+	}
 	if status == "at_cap" {
 		extra["max_runners"] = limit
 		extra["running"] = running
-		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this relay (its advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", username, running, role, limit)
+		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this relay (its advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", holder, running, role, limit)
 	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
@@ -1273,8 +1325,12 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
-	claim, status, blocked := claims.Renew(role, repo, req.Number, username)
-	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": repo, "number": req.Number})
+	holder := laneClaimHolder(username, req.Instance)
+	claim, status, blocked := claims.Renew(role, repo, req.Number, holder)
+	writeClaimResult(w, status, claim, blocked, map[string]any{
+		"role": role, "repo": repo, "number": req.Number,
+		"claim_ttl_s": int(claims.claimTTL() / time.Second),
+	})
 }
 
 // handleClankerRoleWorkRelease serves POST /api/contribute/role-work/release.
@@ -1298,7 +1354,8 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		return
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
-	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, username, req.Outcome, req.Reason, req.HeadSHA)
+	holder := laneClaimHolder(username, req.Instance)
+	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),

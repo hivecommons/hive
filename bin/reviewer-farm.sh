@@ -7,6 +7,29 @@
 # pulls the ranked review queue from the hive, atomically claims one PR, and
 # runs one reviewer turn for it.
 #
+# The claim is TWO locks, and the hive's is the authority across machines:
+# the local mkdir ledger serializes the workers on this machine, then the
+# hive's serialised role-work claim (POST /api/contribute/role-work/claim,
+# with this worker's instance id) serializes the whole fleet. Without the hub
+# claim, N machines each read the same ranked queue, each pick the same
+# top-ranked PR and each run the full turn, and the hive refuses the
+# duplicates only when the verdicts arrive (measured live: 14 workers on one
+# PR while other PRs sat unreviewed). A 409 from the hub means another
+# machine's worker owns the PR: the worker releases its local claim and takes
+# the next row. If the hub claim endpoint is unreachable (or is an older hive
+# that ignores the worker instance), the worker falls back to today's
+# local-only behaviour with one logged warning, never a failed turn.
+#
+# The hub claim is a full lifecycle, not just an acquisition. The renewer
+# keeps it fresh at a third of the TTL the hive granted for as long as THIS
+# worker lives (it stops itself within one tick when its worker is killed,
+# so an orphan cannot hold a PR forever); a worker that dies mid-turn stops
+# renewing, the claim lapses with the hub's claim TTL, and another machine's
+# worker takes the PR over immediately, no operator action. The worker
+# exports HIVE_LANE_CLAIM_INSTANCE so hive-review-verdict.sh names the same
+# instance with the verdict: a STALE holder whose PR was taken over gets its
+# late verdict refused (409 stale holder) instead of racing the new holder.
+#
 # Authorization (default deny): the hive must explicitly grant the caller the
 # requested role. A contributor who is trusted for ordinary relay work, or a
 # role that merely appears in hub.contribute_delegatable_roles, is not enough.
@@ -36,7 +59,12 @@
 #                                   repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
-#   HIVE_REVIEWER_FARM_CLAIM_TTL    claim expiry seconds (default 1800)
+#   HIVE_REVIEWER_FARM_CLAIM_TTL    local claim expiry seconds (default 1800)
+#   HIVE_REVIEWER_FARM_INSTANCE_HOST machine name folded into the hub claim's
+#                                   instance id (default: $HOSTNAME / hostname).
+#                                   Worker ids repeat across machines, so the
+#                                   machine name is what makes one worker's
+#                                   hub claim unique across the fleet.
 #   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
 #                                   Default: agent-launch.sh --exec claude -p
 #   HIVE_REVIEWER_FARM_FANOUT       1 makes each worker fan out one read-only
@@ -211,7 +239,12 @@ start_presence_loop() {
   local instance="$1"
   presence_beat "$instance"
   (
+    # Like the claim renewer, the presence loop must not outlive its worker:
+    # a SIGKILLed worker leaves this subshell orphaned, and an orphan that
+    # kept beating would list a dead worker as a live runner forever.
+    parent=$$
     while sleep "$PRESENCE_SEC"; do
+      kill -0 "$parent" 2>/dev/null || exit 0
       # Re-read the token each beat so a rotation heals the heartbeat without
       # a farm restart; a missing token just fails the beat (logged once).
       load_token >/dev/null 2>&1 || true
@@ -304,6 +337,164 @@ reviewable_rows() {
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
     | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
+}
+
+# ── the hub claim: the fleet-wide authority ─────────────────────────────────
+#
+# The local ledger cannot serialize workers across machines, and every pod in
+# this fleet presents the SAME reviewer login, so the hub's role-work claim
+# must key on the worker INSTANCE, not the login alone (the hub composes the
+# holder as login#instance). The calls below mirror bin/scanner-worker.sh: the
+# token goes to curl through a config on stdin, a non-2xx is a decision to
+# read (409 held is how another machine's worker says "mine"), and a 409 or a
+# transport failure is never allowed to fail a turn on its own.
+
+# farm_instance <id> — the hub claim's instance part for worker <id>. Worker
+# ids repeat across machines (worker-1 on every pod), so the machine name is
+# prefixed; in Kubernetes $HOSTNAME is the pod name, unique per pod.
+farm_instance() {
+  local host="${HIVE_REVIEWER_FARM_INSTANCE_HOST:-${HOSTNAME:-$(hostname 2>/dev/null || printf 'host')}}"
+  printf '%s-worker-%s' "$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)" "$1"
+}
+
+# post_json <url> <body> — POST body with the token in a curl config on
+# stdin. The response body lands in POST_BODY and the HTTP status in
+# POST_HTTP_CODE, both plain globals: post_json is always called OUTSIDE
+# command substitution, because an assignment made inside a $(...) subshell
+# never reaches the caller. A transport failure sets 000 and returns 1. The
+# HTTP status is checked by the caller, not curl: the claim endpoint answers
+# 409 with a reasoned body the worker must read.
+post_json() {
+  local url="$1" body="$2" out
+  POST_BODY=""
+  POST_HTTP_CODE="000"
+  if ! out="$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${TOKEN:-}" |
+    curl -sS --connect-timeout 5 --max-time 15 --config - -X POST \
+      --write-out '\n%{http_code}' --data-binary "$body" "$url" 2>/dev/null)"; then
+    return 1
+  fi
+  POST_HTTP_CODE="${out##*$'\n'}"
+  POST_BODY="${out%$'\n'*}"
+}
+
+claim_request_body() { # <repo> <number> <instance>
+  jq -cn --arg role "$ROLE" --arg repo "$1" --argjson number "$2" --arg instance "$3" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance}'
+}
+
+release_request_body() { # <repo> <number> <instance> <outcome>
+  jq -cn --arg role "$ROLE" --arg repo "$1" --argjson number "$2" --arg instance "$3" --arg outcome "$4" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}'
+}
+
+# hub_claim <repo> <number> <instance> — claim repo#number through the hive's
+# role-work registry. Sets HUB_CLAIM_RESULT:
+#   ok          this worker holds the hub claim (HUB_CLAIM_JSON carries it)
+#   conflict    another holder owns the item (409 held / settling / not_in_lane)
+#   at_cap      this worker already holds its claim capacity; retry next cycle
+#   unavailable the hub claim cannot be relied on right now (unreachable, an
+#               older hive that ignores the worker instance, a refusal); the
+#               caller falls back to the local claim with one warning
+hub_claim() {
+  local repo="$1" number="$2" instance="$3" body resp status holder
+  HUB_CLAIM_RESULT="unavailable"
+  HUB_CLAIM_JSON=""
+  HUB_CLAIM_WARN_KIND=""
+  HUB_CLAIM_WARN_DETAIL=""
+  body="$(claim_request_body "$repo" "$number" "$instance")"
+  if ! post_json "$HIVE_URL/api/contribute/role-work/claim" "$body"; then
+    HUB_CLAIM_WARN_KIND="unreachable"
+    HUB_CLAIM_WARN_DETAIL="the claim endpoint was unreachable (HTTP $POST_HTTP_CODE)"
+    return 0
+  fi
+  resp="$POST_BODY"
+  case "$POST_HTTP_CODE" in
+    200) ;;
+    409) HUB_CLAIM_RESULT="conflict"; return 0 ;;
+    429) HUB_CLAIM_RESULT="at_cap"; return 0 ;;
+    *)
+      HUB_CLAIM_WARN_KIND="http-$POST_HTTP_CODE"
+      HUB_CLAIM_WARN_DETAIL="the claim endpoint answered HTTP $POST_HTTP_CODE"
+      return 0
+      ;;
+  esac
+  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+  case "$status" in
+    claimed|renewed) ;;
+    held|settling|not_in_lane) HUB_CLAIM_RESULT="conflict"; return 0 ;;
+    at_cap) HUB_CLAIM_RESULT="at_cap"; return 0 ;;
+    *)
+      HUB_CLAIM_WARN_KIND="status-${status:-none}"
+      HUB_CLAIM_WARN_DETAIL="the claim answer had status '${status:-none}'"
+      return 0
+      ;;
+  esac
+  holder="$(printf '%s' "$resp" | jq -r '.claim.holder // ""' 2>/dev/null || printf '')"
+  if [[ "$holder" != *"#$instance" ]]; then
+    # The hive granted the claim but keyed it on the shared login alone: it is
+    # an older hive without instance-aware holders, so it cannot serialize
+    # this fleet. Give the useless claim back (it would count against the
+    # login's capacity and idle other workers) and fall back.
+    hub_release "$repo" "$number" "$instance" abandoned >/dev/null 2>&1 || true
+    HUB_CLAIM_WARN_KIND="instance-unaware"
+    HUB_CLAIM_WARN_DETAIL="the hive's claim answer names holder '${holder:-unknown}' rather than this worker's instance, so it does not serialize workers sharing one login (an older hive?)"
+    return 0
+  fi
+  HUB_CLAIM_JSON="$resp"
+  HUB_CLAIM_RESULT="ok"
+}
+
+# hub_release <repo> <number> <instance> <outcome> — best-effort release of
+# this worker's hub claim. Never fails a turn.
+hub_release() {
+  local repo="$1" number="$2" instance="$3" outcome="$4" body
+  body="$(release_request_body "$repo" "$number" "$instance" "$outcome")"
+  post_json "$HIVE_URL/api/contribute/role-work/release" "$body" >/dev/null 2>&1 || true
+}
+
+# hub_renew <repo> <number> <instance> — renew this worker's hub claim.
+# Returns 0 while the claim is live (renewed) or the hub could not be asked
+# (the claim may still be live; keep trying); returns 1 only when the hive
+# positively no longer recognizes this worker's claim, so the renew loop stops
+# instead of fighting another holder.
+hub_renew() {
+  local repo="$1" number="$2" instance="$3" body resp status
+  body="$(claim_request_body "$repo" "$number" "$instance")"
+  if ! post_json "$HIVE_URL/api/contribute/role-work/renew" "$body"; then
+    return 0
+  fi
+  resp="$POST_BODY"
+  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+  [[ "$status" == "renewed" || "$status" == "claimed" ]]
+}
+
+# hub_renew_sec <claim-json> — the renewal interval for the hub claim: a third
+# of the lifetime the hive just granted (the claim answer carries the live
+# claim_ttl_s), floored at 5s so a short hub TTL is still renewed inside
+# itself. Prints nothing when the answer carried no usable lifetime.
+hub_renew_sec() {
+  local secs
+  secs="$(printf '%s' "$1" | jq -r '.claim_ttl_s // empty' 2>/dev/null || true)"
+  if [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 15 )); then
+    secs=$(( secs / 3 ))
+    (( secs < 5 )) && secs=5
+    printf '%s\n' "$secs"
+    return 0
+  fi
+  return 1
+}
+
+# hub_warn_once <wid> <kind> <message> — one log line per worker and per
+# kind, so a hub that is down for a day does not fill the log, while a NEW
+# reason (unreachable vs instance-unaware vs at_cap) still gets its own line.
+HUB_CLAIM_WARNED=""
+hub_warn_once() {
+  local wid="$1" kind="$2" msg="$3"
+  if [[ "$HUB_CLAIM_WARNED" == *"$kind"* ]]; then
+    return 0
+  fi
+  HUB_CLAIM_WARNED+="$kind "
+  log "$wid $msg"
 }
 
 build_prompt() {
@@ -454,7 +645,8 @@ release_stale_claims() {
 }
 
 worker_once() {
-  local id="$1" wid="worker-$1"
+  local id="$1" wid="worker-$1" instance
+  instance="$(farm_instance "$id")"
   if ! gate_check; then
     log "$wid refused: $GATE_REASON"
     return 0
@@ -466,16 +658,44 @@ worker_once() {
   fi
   "$BIN_DIR/reviewer-claim.sh" prune "$CLAIM_TTL" || true
 
-  local repo number sha chosen_repo="" chosen_number="" chosen_sha=""
+  local repo number sha chosen_repo="" chosen_number="" chosen_sha="" hub_claimed=0
   while IFS=$'\t' read -r repo number sha; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if "$BIN_DIR/reviewer-claim.sh" held "$repo" "$number"; then
       continue
     fi
-    if "$BIN_DIR/reviewer-claim.sh" claim "$repo" "$number" "$wid" >/dev/null 2>&1; then
-      chosen_repo="$repo"; chosen_number="$number"; chosen_sha="$sha"
-      break
+    if ! "$BIN_DIR/reviewer-claim.sh" claim "$repo" "$number" "$wid" >/dev/null 2>&1; then
+      continue
     fi
+    # The local ledger only serializes this machine. Claim through the hub
+    # before the turn: it is the one registry every machine shares.
+    hub_claim "$repo" "$number" "$instance"
+    case "$HUB_CLAIM_RESULT" in
+      ok)
+        hub_claimed=1
+        ;;
+      conflict)
+        # Another machine's worker owns this PR. Release the local claim so
+        # it does not shadow the hub's answer, and take the next row.
+        "$BIN_DIR/reviewer-claim.sh" release "$repo" "$number" "$wid" || true
+        log "$wid skipped $repo#$number: another holder has it in the hive"
+        continue
+        ;;
+      at_cap)
+        # This worker already holds its claim capacity (or an older hub is
+        # capping the shared login). Nothing this cycle; retry after the poll.
+        "$BIN_DIR/reviewer-claim.sh" release "$repo" "$number" "$wid" || true
+        hub_warn_once "$wid" at_cap "the hive answered at_cap (this worker or the shared login already holds its claim capacity)"
+        return 0
+        ;;
+      unavailable)
+        hub_warn_once "$wid" "${HUB_CLAIM_WARN_KIND:-unknown}" "$HUB_CLAIM_WARN_DETAIL"
+        # Fall back to today's behaviour: the local claim stands, the turn
+        # runs, and the warning (once per worker) says what is not protected.
+        ;;
+    esac
+    chosen_repo="$repo"; chosen_number="$number"; chosen_sha="$sha"
+    break
   done < <(printf '%s' "$queue" | reviewable_rows)
 
   if [[ -z "$chosen_repo" ]]; then
@@ -488,12 +708,18 @@ worker_once() {
   if ! gate_check; then
     log "$wid refused after claim: $GATE_REASON; releasing $chosen_repo#$chosen_number"
     "$BIN_DIR/reviewer-claim.sh" release "$chosen_repo" "$chosen_number" "$wid" || true
+    if [[ "$hub_claimed" == "1" ]]; then
+      hub_release "$chosen_repo" "$chosen_number" "$instance" abandoned
+    fi
     return 0
   fi
 
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
-  log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
+  CURRENT_HUB_CLAIMED="$hub_claimed"
+  local claim_note=""
+  [[ "$hub_claimed" == "1" ]] && claim_note=" (hub claim held)"
+  log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}$claim_note"
 
   # Announce the claimed PR at once; the presence loop keeps it fresh and
   # clears it when the turn ends. The hive lists this worker in "All agents"
@@ -502,12 +728,30 @@ worker_once() {
   presence_beat "$wid"
 
   # Keep the claim fresh for the whole turn. Without this a review longer than
-  # CLAIM_TTL would be pruned and another worker could claim the same PR.
+  # CLAIM_TTL would be pruned and another worker could claim the same PR. The
+  # hub claim is renewed at a third of the lifetime the hive granted (its
+  # answer carries the live claim_ttl_s), which can be far shorter than the
+  # local TTL.
   RENEW_PID=""
-  if (( CLAIM_TTL > 0 )); then
+  local renew_sec="$RENEW_SEC" hub_sec
+  if [[ "$hub_claimed" == "1" ]]; then
+    if hub_sec="$(hub_renew_sec "$HUB_CLAIM_JSON")"; then
+      renew_sec="$hub_sec"
+    fi
+  fi
+  if (( CLAIM_TTL > 0 )) || [[ "$hub_claimed" == "1" ]]; then
     (
-      while sleep "$RENEW_SEC"; do
+      # The renewer must not outlive its worker: a worker killed with SIGKILL
+      # (no trap runs) leaves this subshell orphaned, and an orphan that kept
+      # renewing would hold the hub claim — and so the PR — away from the
+      # whole fleet forever. The parent check stops it within one tick.
+      parent=$$
+      while sleep "$renew_sec"; do
+        kill -0 "$parent" 2>/dev/null || exit 0
         "$BIN_DIR/reviewer-claim.sh" renew "$chosen_repo" "$chosen_number" "$wid" >/dev/null 2>&1 || exit 0
+        if [[ "$hub_claimed" == "1" ]]; then
+          hub_renew "$chosen_repo" "$chosen_number" "$instance" || exit 0
+        fi
       done
     ) &
     RENEW_PID=$!
@@ -529,15 +773,25 @@ worker_once() {
 
   if [[ "$review_rc" == "0" ]]; then
     log "$wid finished $chosen_repo#$chosen_number"
-    # Keep the claim in place until the queue reports the verdict or the TTL
-    # expires, so a second worker cannot re-review before the verdict lands.
+    if [[ "$hub_claimed" == "1" ]]; then
+      # The verdict is recorded and the queue reads the verdict artifact live,
+      # so the hub claim can go back now; the LOCAL claim stays in place until
+      # the queue reports the verdict or the TTL expires (unchanged), which
+      # keeps the same-machine race closed.
+      hub_release "$chosen_repo" "$chosen_number" "$instance" completed
+    fi
     CURRENT_REPO=""
     CURRENT_NUMBER=""
+    CURRENT_HUB_CLAIMED=0
   else
     log "$wid reviewer turn failed for $chosen_repo#$chosen_number; releasing the claim"
     "$BIN_DIR/reviewer-claim.sh" release "$chosen_repo" "$chosen_number" "$wid" || true
+    if [[ "$hub_claimed" == "1" ]]; then
+      hub_release "$chosen_repo" "$chosen_number" "$instance" failed
+    fi
     CURRENT_REPO=""
     CURRENT_NUMBER=""
+    CURRENT_HUB_CLAIMED=0
     return 1
   fi
   return 0
@@ -558,6 +812,11 @@ cleanup_worker() {
   fi
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "worker-${WORKER_ID:-unknown}" || true
+    if [[ "${CURRENT_HUB_CLAIMED:-0}" == "1" ]]; then
+      # A signal ended the turn mid-flight: give the hub claim back too, so
+      # the PR is offerable again immediately instead of after the hub TTL.
+      hub_release "$CURRENT_REPO" "$CURRENT_NUMBER" "$(farm_instance "${WORKER_ID:-unknown}")" abandoned
+    fi
   fi
   rm -f "${WORKER_PID_FILE:-}" 2>/dev/null || true
 }
@@ -575,6 +834,7 @@ run_worker() {
   WORKER_PID_FILE="$PID_DIR/worker-$id.pid"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
+  CURRENT_HUB_CLAIMED=0
   RENEW_PID=""
   PRESENCE_PID=""
   mkdir -p "$LOG_DIR" "$PID_DIR"
@@ -587,6 +847,10 @@ run_worker() {
   # verdict (HIVE_WORKER_INSTANCE), and an idle farm still lists its runners.
   export HIVE_WORKER_ROLE="$ROLE"
   export HIVE_WORKER_INSTANCE="worker-$id"
+  # The hub-side claim holder's instance for this worker (see farm_instance).
+  # hive-review-verdict.sh sends it with the verdict so the hub can refuse a
+  # STALE holder's late verdict after another worker took the PR over.
+  export HIVE_LANE_CLAIM_INSTANCE="$(farm_instance "$id")"
   presence_clear_item "worker-$id"
   release_stale_claims "worker-$id"
   while :; do

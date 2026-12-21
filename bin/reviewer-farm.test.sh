@@ -146,6 +146,13 @@ invocations="$(wc -l <"$INVOCATIONS" | tr -d ' ')"
 if [[ "$invocations" == "1" ]]; then ok "two workers review one unreviewed PR exactly once"; else bad "workers invoked the agent $invocations times, want 1"; fi
 if "$CLAIM" list | grep -q 'acme_widget_7'; then ok "the claim names the unreviewed queue row"; else bad "wrong PR was claimed"; fi
 if "$CLAIM" list | grep -q 'acme_widget_8'; then bad "an already-reviewed PR was claimed"; else ok "the already-reviewed row was never claimed"; fi
+# These file-seam cases cannot reach a hub (HIVE_URL is port 1), so the worker
+# falls back to the local claim — today's behaviour — and says so once.
+if grep -q 'hub claim unavailable' "$tmp/w1.log" "$tmp/w2.log"; then
+  ok "an unreachable hub claim falls back with a logged warning"
+else
+  bad "an unreachable hub claim was silent or fatal"
+fi
 
 # ── 3b. a restarted worker releases its own stale claims first ─────────────
 : >"$INVOCATIONS"
@@ -595,6 +602,306 @@ if grep -q 'stopped worker pid' "$tmp/hand-stop.out"; then
   ok "stop reports the hand-started worker it terminated"
 else
   bad "stop did not report the hand-started worker"
+fi
+
+# ── 13. the hub claim serializes workers across machines ───────────────────
+# The incident this closes: N machines, one shared reviewer login, one ranked
+# queue — every machine's local mkdir ledger is its own, so each worker picked
+# the same top PR and ran the full turn. The stub hub below has a REAL claim
+# registry keyed on (repo, number) with login#instance holders, and its single
+# thread serializes the two claim POSTs, so exactly one worker wins PR #7; the
+# other must read the 409 and take PR #8. Two workers run with SEPARATE state
+# dirs (two machines: the local ledger cannot arbitrate) and distinct
+# HIVE_REVIEWER_FARM_INSTANCE_HOST values (two pods reusing worker id 41).
+cat >"$tmp/stub-hub.py" <<'PY'
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port_file, events_file, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+# mode "race": a real claim registry; holders are login#instance, so two
+# workers sharing one login still conflict. mode "oldhub": claims always
+# succeed and name the bare login, an older hive without instance-aware
+# holders. The 4th argument is the claim TTL in seconds (default 1800): a
+# claim nobody renews is dropped once it lapses, so another worker can take
+# the item over with no operator action.
+ttl = float(sys.argv[4]) if len(sys.argv) > 4 else 1800.0
+claims = {}  # (repo, number) -> [login#instance holder, expiry epoch]
+LOGIN = "reviewer-login"
+
+def drop_expired():
+    now = time.time()
+    for k in [k for k, v in claims.items() if v[1] <= now]:
+        del claims[k]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _event(self, kind, body):
+        with open(events_file, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"kind": kind, "body": body}) + "\n")
+
+    def do_GET(self):
+        if self.path.startswith("/api/contribute/role-trust"):
+            self._json(200, {"allowed": True, "role": "reviewer", "github_username": LOGIN})
+        elif self.path.startswith("/api/contribute/review-queue"):
+            self._json(200, {"items": [
+                {"position": 1, "repo": "acme/widget", "number": 7,
+                 "head_sha": "aaa", "reviewed": False},
+                {"position": 2, "repo": "acme/widget", "number": 8,
+                 "head_sha": "bbb", "reviewed": False},
+            ]})
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        if self.path.startswith("/api/contribute/worker-presence"):
+            self._json(200, {"ok": True})
+            return
+        if not self.path.startswith("/api/contribute/role-work"):
+            self._json(404, {"error": "not found"})
+            return
+        if mode == "oldhub" and self.path.endswith("/claim"):
+            self._event("claim", body)
+            self._json(200, {"ok": True, "status": "claimed",
+                             "claim": {"holder": LOGIN,
+                                       "expires_at": "2030-01-01T00:00:00Z"},
+                             "claim_ttl_s": int(ttl)})
+            return
+        drop_expired()
+        key = (body.get("repo", ""), int(body.get("number") or 0))
+        holder = LOGIN + "#" + body.get("instance", "")
+        if self.path.endswith("/claim"):
+            self._event("claim", dict(body, holder=holder))
+            owner = claims.get(key)
+            if owner is None or owner[0] == holder:
+                claims[key] = [holder, time.time() + ttl]
+                self._json(200, {"ok": True,
+                                 "status": "claimed" if owner is None else "renewed",
+                                 "claim": {"holder": holder,
+                                           "expires_at": "2030-01-01T00:00:00Z"},
+                                 "claim_ttl_s": int(ttl)})
+            else:
+                self._event("conflict", dict(body, holder=holder, owner=owner[0]))
+                self._json(409, {"ok": False, "status": "held", "held_by": owner[0],
+                                 "reason": "already claimed by " + owner[0]})
+        elif self.path.endswith("/renew"):
+            owner = claims.get(key)
+            if owner is not None and owner[0] == holder:
+                owner[1] = time.time() + ttl
+                self._json(200, {"ok": True, "status": "renewed", "claim_ttl_s": int(ttl)})
+            elif owner is None:
+                self._json(200, {"ok": False, "status": "not_held"})
+            else:
+                self._json(409, {"ok": False, "status": "held", "held_by": owner[0]})
+        elif self.path.endswith("/release"):
+            self._event("release", dict(body, holder=holder))
+            if claims.get(key) is not None and claims[key][0] == holder:
+                del claims[key]
+                self._json(200, {"ok": True, "status": "released"})
+            else:
+                self._json(200, {"ok": False, "status": "not_held"})
+        else:
+            self._json(404, {"error": "not found"})
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+
+# The race agent waits until the hub has recorded claims from BOTH workers
+# (both are then inside their turns, holding different PRs), and records
+# which PR its prompt reviews.
+race_agent="$tmp/race-agent.sh"
+cat >"$race_agent" <<'STUB'
+#!/bin/bash
+for _ in $(seq 1 100); do
+  n="$(grep -c '"kind": "claim"' "$RACE_EVENTS" 2>/dev/null || true)"
+  [ "${n:-0}" -ge 2 ] && break
+  sleep 0.1
+done
+printf '%s' "$1" | grep -o 'acme/widget#[0-9]*' | head -1 >>"$INVOCATIONS"
+STUB
+chmod +x "$race_agent"
+
+race_events="$tmp/race-events.jsonl"
+export RACE_EVENTS="$race_events"
+rm -f "$race_events" "$tmp/race-port"
+python3 -I "$tmp/stub-hub.py" "$tmp/race-port" "$race_events" race &
+stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$tmp/race-port" ]] && break
+  sleep 0.1
+done
+if [[ ! -s "$tmp/race-port" ]]; then
+  bad "race stub hub did not start"
+else
+  race_port="$(cat "$tmp/race-port")"
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/race-state-a/claims" "$tmp/race-state-b/claims"
+  mkdir -p "$tmp/race-state-a/claims" "$tmp/race-state-b/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-a \
+    HIVE_REVIEWER_FARM_STATE="$tmp/race-state-a" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$race_agent" \
+    HIVE_URL="http://127.0.0.1:$race_port" \
+    "$FARM" worker 41 --once >"$tmp/race-a.log" 2>&1 &
+  race_a=$!
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-b \
+    HIVE_REVIEWER_FARM_STATE="$tmp/race-state-b" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$race_agent" \
+    HIVE_URL="http://127.0.0.1:$race_port" \
+    "$FARM" worker 41 --once >"$tmp/race-b.log" 2>&1 &
+  race_b=$!
+  wait "$race_a" "$race_b"
+  kill "$stub_pid" 2>/dev/null || true
+  wait "$stub_pid" 2>/dev/null || true
+  stub_pid=""
+  pr7="$(grep -cx 'acme/widget#7' "$INVOCATIONS" 2>/dev/null || true)"
+  pr8="$(grep -cx 'acme/widget#8' "$INVOCATIONS" 2>/dev/null || true)"
+  if [[ "$pr7" == "1" && "$pr8" == "1" ]]; then
+    ok "two workers on two machines review two different PRs, not one PR twice"
+  else
+    bad "hub race: PR#7 reviewed ${pr7:-0} time(s) and PR#8 ${pr8:-0}, want 1 each"
+  fi
+  if grep -q '"kind": "conflict"' "$race_events" 2>/dev/null; then
+    ok "the hub refused the second worker's claim of the same PR with a conflict"
+  else
+    bad "the hub never answered a conflicting claim"
+  fi
+fi
+
+# ── 14. an older hive that ignores the worker instance falls back ──────────
+# Rollout skew: the image carries this script, the hub does not yet key claims
+# on the worker instance, so its claim answer names the bare shared login and
+# cannot serialize the fleet. The worker must detect that, give the useless
+# claim back (it would count against the login's capacity), warn once, and
+# still run the turn.
+oldhub_events="$tmp/oldhub-events.jsonl"
+rm -f "$oldhub_events" "$tmp/oldhub-port"
+python3 -I "$tmp/stub-hub.py" "$tmp/oldhub-port" "$oldhub_events" oldhub &
+stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$tmp/oldhub-port" ]] && break
+  sleep 0.1
+done
+if [[ ! -s "$tmp/oldhub-port" ]]; then
+  bad "oldhub stub hub did not start"
+else
+  oldhub_port="$(cat "$tmp/oldhub-port")"
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/oldhub-state/claims"; mkdir -p "$tmp/oldhub-state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    HIVE_REVIEWER_FARM_STATE="$tmp/oldhub-state" \
+    HIVE_URL="http://127.0.0.1:$oldhub_port" \
+    "$FARM" worker 42 --once >"$tmp/oldhub-w.log" 2>&1
+  kill "$stub_pid" 2>/dev/null || true
+  wait "$stub_pid" 2>/dev/null || true
+  stub_pid=""
+  if grep -q 'finished acme/widget#7' "$tmp/oldhub-w.log" \
+    && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+    ok "an instance-unaware hub still gets its review turn"
+  else
+    bad "an instance-unaware hub stopped the worker"
+  fi
+  if grep -q 'hub claim unavailable' "$tmp/oldhub-w.log" \
+    && grep -q 'falling back to the local claim only' "$tmp/oldhub-w.log"; then
+    ok "an instance-unaware hub is reported once with the fallback warning"
+  else
+    bad "the instance-unaware hub was not reported"
+  fi
+  if grep -q '"kind": "release"' "$oldhub_events" 2>/dev/null; then
+    ok "the useless claim from an instance-unaware hub is given back"
+  else
+    bad "the worker kept a claim an older hub could not arbitrate"
+  fi
+fi
+
+# ── 15. a dead worker's hub claim lapses and another worker takes over ─────
+# The claim lifecycle: A claims, A is SIGKILLed mid-turn (no trap runs, so
+# only the renewer's parent-liveness check and the hub TTL can end the
+# claim), the claim lapses with the stub's 15s TTL — the floor the farm
+# honours, so it renews at 5s while alive — and B, another machine sharing
+# the login, claims the SAME PR and completes the review. No operator
+# action, no manual cleanup.
+takeover_events="$tmp/takeover-events.jsonl"
+rm -f "$takeover_events" "$tmp/takeover-port"
+python3 -I "$tmp/stub-hub.py" "$tmp/takeover-port" "$takeover_events" race 15 &
+stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$tmp/takeover-port" ]] && break
+  sleep 0.1
+done
+if [[ ! -s "$tmp/takeover-port" ]]; then
+  bad "takeover stub hub did not start"
+else
+  takeover_port="$(cat "$tmp/takeover-port")"
+  cat >"$tmp/sleep-agent.sh" <<'STUB'
+#!/bin/bash
+# A reviewer turn that outlives its worker: the worker is killed while this
+# sleeps, so the claim's survival depends entirely on the renewer's parent
+# check and the hub TTL.
+sleep 20
+STUB
+  chmod +x "$tmp/sleep-agent.sh"
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/takeover-state-a/claims" "$tmp/takeover-state-b/claims"
+  mkdir -p "$tmp/takeover-state-a/claims" "$tmp/takeover-state-b/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-a \
+    HIVE_REVIEWER_FARM_STATE="$tmp/takeover-state-a" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$tmp/sleep-agent.sh" \
+    HIVE_URL="http://127.0.0.1:$takeover_port" \
+    "$FARM" worker 51 --once >"$tmp/takeover-a.log" 2>&1 &
+  takeover_a=$!
+  # Wait until A actually holds the claim.
+  for _ in $(seq 1 100); do
+    grep -q '"kind": "claim"' "$takeover_events" 2>/dev/null && break
+    sleep 0.1
+  done
+  kill -9 "$takeover_a" 2>/dev/null || true
+  wait "$takeover_a" 2>/dev/null || true
+  # The orphaned renewer stops within its 5s tick (its worker is gone), and
+  # the claim itself lapses with the 15s TTL.
+  sleep 17
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-c \
+    HIVE_REVIEWER_FARM_STATE="$tmp/takeover-state-b" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$race_agent" \
+    HIVE_URL="http://127.0.0.1:$takeover_port" \
+    "$FARM" worker 51 --once >"$tmp/takeover-b.log" 2>&1
+  kill "$stub_pid" 2>/dev/null || true
+  wait "$stub_pid" 2>/dev/null || true
+  stub_pid=""
+  if grep -qx 'acme/widget#7' "$INVOCATIONS" \
+    && grep -q '"instance": "pod-c-worker-51"' "$takeover_events"; then
+    ok "a dead worker's claim lapses with the TTL and another worker takes the PR over"
+  else
+    bad "the PR stayed held (or was never retaken) after its worker died; renewer parent guard or TTL takeover is broken"
+  fi
+  if ! grep -q '"kind": "conflict"' "$takeover_events"; then
+    ok "the takeover needed no conflict: the lapsed claim was simply gone"
+  else
+    bad "the takeover went through a conflict the lapsed claim should not have caused"
+  fi
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

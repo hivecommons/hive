@@ -330,3 +330,81 @@ func TestExternalReviewVerdictSingleObjectPathUnchanged(t *testing.T) {
 		t.Fatalf("posted %d reviews, want 1", posted)
 	}
 }
+
+// staleHolderVerdictBody builds a verdict request naming the farm worker
+// instance that claimed the review lane item, so the route can check the
+// claim before recording.
+func staleHolderVerdictBody(t *testing.T, instance, perspective string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"repo":     "o/r",
+		"number":   50,
+		"head_sha": externalVerdictRouteHead,
+		"body":     "Reviewed the change.",
+		"report":   externalVerdictRouteReport("o/r", 50, perspective),
+		"role":     "reviewer",
+		"instance": instance,
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	return string(raw)
+}
+
+// TestExternalReviewVerdictRefusedForStaleLaneHolder pins the takeover
+// lifecycle of a review claim: a farm worker claims the lane item, dies
+// without releasing, its claim lapses with the lane TTL, another worker of
+// the SAME login takes the item over with no operator action — and the dead
+// worker's LATE verdict is refused as a stale holder instead of racing the
+// new holder's turn and double-posting. The new holder's own verdict is
+// accepted, and a verdict with no instance keeps today's claim-free
+// behaviour.
+func TestExternalReviewVerdictRefusedForStaleLaneHolder(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	st := srv.clankerLaneClaims()
+
+	// Worker A of the login claims the item.
+	if _, status, _, _ := st.ClaimCapped("reviewer", "o/r", 50, "review_queue", "granted#worker-a", 0); status != "claimed" {
+		t.Fatalf("worker A claim = %q, want claimed", status)
+	}
+
+	// A dies without releasing. Its claim lapses with the lane TTL; the
+	// clock moves past it, and worker B of the same login takes the item
+	// over the moment it lapses — no operator action, no manual cleanup.
+	future := time.Now().Add(clankerLaneClaimTTL + time.Minute)
+	previous := st.now
+	st.now = func() time.Time { return future }
+	if _, status, _, _ := st.ClaimCapped("reviewer", "o/r", 50, "review_queue", "granted#worker-b", 0); status != "claimed" {
+		t.Fatalf("takeover after the lane TTL = %q, want claimed", status)
+	}
+	// Back to the present: B's claim (taken under the moved clock) is live.
+	st.now = previous
+
+	// A's late verdict is refused as a stale holder, before anything is
+	// posted or recorded.
+	w := postExternalVerdictAsReviewer(srv, staleHolderVerdictBody(t, "worker-a", "correctness"))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "stale holder") {
+		t.Fatalf("stale holder verdict = %d %s, want 409 naming the stale holder", w.Code, w.Body.String())
+	}
+	if posted != 0 {
+		t.Fatalf("a stale holder's verdict posted %d reviews, want 0", posted)
+	}
+
+	// The live holder's verdict goes through.
+	w = postExternalVerdictAsReviewer(srv, staleHolderVerdictBody(t, "worker-b", "correctness"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("live holder verdict = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if posted != 1 {
+		t.Fatalf("posted %d reviews, want the live holder's 1", posted)
+	}
+
+	// A verdict with no instance keeps today's claim-free behaviour: it is
+	// not refused by the claim check (a new perspective at the same head is
+	// simply recorded).
+	w = postExternalVerdictAsReviewer(srv, staleHolderVerdictBody(t, "", "security"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("claim-free verdict = %d %s, want 200", w.Code, w.Body.String())
+	}
+}

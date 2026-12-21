@@ -3,6 +3,8 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -34,6 +36,17 @@ type externalVerdictHTTPRequest struct {
 	HeadSHA string          `json:"head_sha"`
 	Body    string          `json:"body"`
 	Report  json.RawMessage `json:"report"`
+	// Instance and Role identify the reviewer-farm worker that claimed this
+	// item's review lane (POST /api/contribute/role-work/claim): the hub
+	// composes the claim holder as login#instance. Both are optional; a
+	// verdict that sends them is checked against the lane claim so a STALE
+	// holder — a worker whose claim expired after it died and whose item was
+	// taken over by another worker — has its late verdict refused instead of
+	// racing the new holder's turn. A verdict without an instance keeps
+	// today's behaviour, and an item nobody holds is claim bookkeeping, not a
+	// verdict precondition.
+	Instance string `json:"instance,omitempty"`
+	Role     string `json:"role,omitempty"`
 }
 
 // resolveExternalReviewerIdentity returns the server-verified GitHub login of
@@ -72,6 +85,26 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	if login == "" {
 		jsonError(w, "GitHub identity required to submit a review verdict", http.StatusUnauthorized)
 		return
+	}
+	// A verdict that names the worker instance it claimed the review lane
+	// with is checked against that claim: when another worker holds a live
+	// claim (this one died, its claim expired after the lane TTL, and the
+	// item was taken over), the late verdict is refused as a stale holder
+	// instead of racing the new holder's turn. A verdict without an instance
+	// is not checked, and an item nobody holds is fine either way — the claim
+	// is bookkeeping, never a verdict precondition.
+	if req.Instance != "" {
+		role := normalizeAgentRole(req.Role)
+		if role == "" {
+			role = "reviewer"
+		}
+		holder := laneClaimHolder(login, req.Instance)
+		if claims := s.clankerLaneClaims(); claims != nil {
+			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) {
+				jsonError(w, "stale holder: the "+role+" lane claim for "+req.Repo+"#"+strconv.Itoa(req.Number)+" is held by "+claim.Holder+"; this worker's claim expired and another worker took the item over", http.StatusConflict)
+				return
+			}
+		}
 	}
 	if s.deps == nil || s.deps.GHClient == nil {
 		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)

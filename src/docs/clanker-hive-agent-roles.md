@@ -208,29 +208,55 @@ ever.
 
 Claims are keyed by role, repository and item number, and are held without
 renewal for `hub.clanker_lane_claim_ttl_s` seconds (default 60, floor 15; the
-lane answer's `claim_ttl_s` reports the live value). The claim is the only
-thing keeping an item away from other workers, so the lifetime is short: a
-worker that dies without releasing strands its items for at most this long. A
-running worker renews at a third of `claim_ttl_s`. A hive.yaml hot reload
-applies a changed value to the next claim or renew.
+lane answer's `claim_ttl_s` reports the live value, and so does every claim
+and renew answer). The claim is the only thing keeping an item away from
+other workers, so the lifetime is short: a worker that dies without releasing
+strands its items for at most this long. A running worker renews at a third
+of `claim_ttl_s`. A hive.yaml hot reload applies a changed value to the next
+claim or renew.
+
+A caller that runs several workers behind one login (a reviewer farm, a
+scanner worker fleet) sends its worker id as `instance` on every claim, renew
+and release. The holder is then `login#instance`, so the registry serializes
+the fleet's workers and not just its logins: without it, every pod's claim of
+the same item arrives as the same holder, the second claim answers `renewed`
+instead of `held`, and both run the same turn. A caller that sends no
+instance keeps the one-holder-per-login behaviour. The instance is 1-64
+characters of letters, digits, dots, underscores or dashes; anything else is
+refused with `400` rather than silently dropped.
+
+The claim has a full lifecycle, not just an acquisition:
+
+- A worker that dies mid-turn stops renewing, and its claim is gone the
+  moment the TTL lapses: the next claim of that item succeeds immediately —
+  expiry-based takeover, no operator action and no manual cleanup. The TTL
+  is the only bound on how long a dead holder can keep an item away, which
+  is why it is short by default.
+- A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
+  carries its `instance` and `role`, and the hive checks them against the
+  lane claim: a STALE holder — a worker whose claim expired after it died
+  and whose item another worker took over — has its late verdict refused
+  with `409 stale holder` instead of racing the new holder's turn. The live
+  holder's verdict is accepted, and a verdict with no instance keeps
+  today's claim-free behaviour.
 
 ```bash
 # take, or renew your own, one item
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1"}' \
   "$HIVE_URL/api/contribute/role-work/claim"
 
 # extend your claim while the turn runs
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1"}' \
   "$HIVE_URL/api/contribute/role-work/renew"
 
 # release it when the turn ends
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42,"outcome":"completed"}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1","outcome":"completed"}' \
   "$HIVE_URL/api/contribute/role-work/release"
 ```
 
@@ -284,10 +310,17 @@ no hive restart and no farm restart. After the gate, a worker reads the gated
 review queue from `GET /api/contribute/review-queue`, atomically claims one PR,
 runs one reviewer turn, and releases the claim if the turn fails.
 
-The farm's claim is a local `mkdir` ledger under its state directory. It
-serializes the workers on that machine. The hive's `role-work` claim registry
-is a separate mechanism, so two farms on different machines are not serialized
-by it; the hive's own review state for the head is what stops a repeat.
+The farm's claim is TWO locks. The local `mkdir` ledger under its state
+directory serializes the workers on that machine; the hive's `role-work`
+claim (`POST /api/contribute/role-work/claim`, carrying the worker's instance
+id, see [Claim an item](#claim-an-item)) serializes the whole fleet. The
+worker takes the local lock first, then the hub's: a `409 held` means a worker
+on another machine owns the PR, so it releases the local lock and takes the
+next row. If the hub claim endpoint is unreachable, or the hive is old enough
+to ignore the worker instance, the worker falls back to the local-only
+behaviour with one logged warning rather than failing the turn — which is
+also why the fallback is loud: while it lasts, workers on other machines may
+still pick the same PR.
 
 A worker offers a queue row when its current head is unreviewed (`reviewed`
 false), or when the hive marks it `review_incomplete`: every perspective that
@@ -314,12 +347,15 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval |
-| `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | claim expiry in seconds |
+| `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
+| `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
 
-The claim is renewed at a third of its TTL while a reviewer turn runs, never
-faster than every 30 seconds, so a long turn is not pruned and claimed by
-another worker.
+The local claim is renewed at a third of its TTL while a reviewer turn runs,
+never faster than every 30 seconds, so a long turn is not pruned and claimed
+by another worker. The hub claim is renewed at a third of the lifetime the
+hive granted (the claim answer carries the live `claim_ttl_s`), which can be
+far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
