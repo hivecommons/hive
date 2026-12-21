@@ -48,3 +48,66 @@ func TestDecisionForAdoptionRowOfferDoesNotClaimMaintainer(t *testing.T) {
 		t.Fatalf("maintainer ask changed: question=%q reason=%q", d.Question, d.BlockerReason)
 	}
 }
+
+// One adopt offer per row, on the co-occurring payload a 072 ask row really
+// sends: the policy ask (adoption.action decide:adopt) and the takeover clock
+// (takeover.adopt_now) are two spellings of the same offer, and both decision
+// options read "Adopt now" while posting different payloads (the takeover's
+// adds force). The popover lists the takeover's entry alone; the policy
+// duplicate returns once the takeover's offer is spent or not live.
+func TestDecisionForAdoptionOneAdoptOfferWithLiveTakeover(t *testing.T) {
+	now := time.Date(2026, 12, 21, 23, 30, 0, 0, time.UTC)
+	since := now.Add(-26 * time.Hour)
+	base := StageTrackerItem{
+		Kind: "pr", Repo: "hivecommons/hive", Number: 25866, Author: "hanthor",
+		Head: "abc123", Stage: stagelabels.ReturnedToContributor.Number(), StageSince: &since,
+		Adoption: &StageTrackerAdoption{Author: "hanthor", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorMaintainer,
+			Action: decisionActionAdopt, Policy: config.AdoptionMaintainerPolicyAsk, Since: &since},
+	}
+	adoptOptions := func(d *StageTrackerDecision) (actions []string, enabled []string) {
+		for _, o := range d.Options {
+			if o.Action == decisionActionAdopt || o.Action == decisionActionAdoptNow {
+				actions = append(actions, o.Action)
+				if o.Enabled {
+					enabled = append(enabled, o.Action)
+				}
+			}
+		}
+		return actions, enabled
+	}
+
+	// The takeover offer is live: only its decide:adopt-now is listed.
+	live := base
+	live.Takeover = &StageTrackerTakeover{Author: "hanthor", AdoptNow: true, GraceElapsed: true}
+	actions, enabled := adoptOptions(decisionForAdoption(live, false, now))
+	if len(actions) != 1 || actions[0] != decisionActionAdoptNow {
+		t.Fatalf("live takeover: adopt options = %v, want exactly [%s]", actions, decisionActionAdoptNow)
+	}
+	if len(enabled) != 1 || enabled[0] != decisionActionAdoptNow {
+		t.Fatalf("live takeover: enabled adopt options = %v, want [%s]", enabled, decisionActionAdoptNow)
+	}
+
+	// Spent (forced_by records the press): the takeover lists none, so the
+	// policy ask is the one offer again.
+	spent := base
+	spent.Takeover = &StageTrackerTakeover{Author: "hanthor", AdoptNow: true, ForcedBy: "clubanderson", GraceElapsed: true}
+	actions, _ = adoptOptions(decisionForAdoption(spent, false, now))
+	if len(actions) != 1 || actions[0] != decisionActionAdopt {
+		t.Fatalf("spent takeover: adopt options = %v, want exactly [%s]", actions, decisionActionAdopt)
+	}
+
+	// Not live (a disabled reason, no forced press): the policy ask is the
+	// one offer; the takeover's disabled duplicate is not listed either.
+	off := base
+	off.Takeover = &StageTrackerTakeover{Author: "hanthor", AdoptNowReason: takeoverAdoptNowDisabledOff, GraceElapsed: true}
+	actions, _ = adoptOptions(decisionForAdoption(off, false, now))
+	if len(actions) != 1 || actions[0] != decisionActionAdopt {
+		t.Fatalf("takeover off: adopt options = %v, want exactly [%s]", actions, decisionActionAdopt)
+	}
+
+	// No takeover at all: the ask keeps its own entry (the #14524 shape).
+	actions, _ = adoptOptions(decisionForAdoption(base, false, now))
+	if len(actions) != 1 || actions[0] != decisionActionAdopt {
+		t.Fatalf("no takeover: adopt options = %v, want exactly [%s]", actions, decisionActionAdopt)
+	}
+}

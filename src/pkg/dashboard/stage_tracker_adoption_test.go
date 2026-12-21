@@ -80,10 +80,22 @@ func TestStageTrackerAdoptionAskOffersAdopt(t *testing.T) {
 		t.Fatalf("caption keeps the bare clause: %q", it.Caption)
 	}
 	// The ask hold is a decision a person owes: decision_needed carries the
-	// question and leads with Adopt under the same action id (#14995).
+	// question and leads with Adopt under the same action id (#14995). This
+	// fixture's takeover clock also ran out (takeover.adopt_now, nothing
+	// spent or holding it), so the one adopt offer is the takeover's
+	// decide:adopt-now — the policy duplicate is not listed beside it.
 	d := it.DecisionNeeded
-	if d == nil || len(d.Options) == 0 || d.Options[0].Action != "decide:adopt" || !d.Options[0].Enabled {
+	if d == nil || len(d.Options) == 0 || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled {
 		t.Fatalf("decision_needed = %+v", d)
+	}
+	adopt := 0
+	for _, o := range d.Options {
+		if o.Action == decisionActionAdopt || o.Action == decisionActionAdoptNow {
+			adopt++
+		}
+	}
+	if adopt != 1 {
+		t.Fatalf("decision lists %d adopt options, want the one takeover entry: %+v", adopt, d.Options)
 	}
 	if !strings.HasPrefix(d.Question, "@hanthor maintains this repository and has been offline for 26h; adopt the PR?") || d.BlockerReason != "adoption:author-is-maintainer" || d.Since == nil || !d.Since.Equal(now.Add(-26*time.Hour)) {
 		t.Fatalf("decision question = %q reason=%q since=%v", d.Question, d.BlockerReason, d.Since)
@@ -567,6 +579,21 @@ assert.ok(!ids(plain, w).includes('decide:adopt'), 'plain 072 row must not offer
 assert.ok(!ids(none, w).includes('decide:adopt'));
 const ro = stageTrackerRowActions(ask, { write: false, user: '' }).find(a => a.id === 'decide:adopt');
 assert.ok(ro && ro.enabled === false && ro.why, 'read-only Adopt is listed but disabled');
+// Both payload spellings on one row — a 072 ask whose takeover clock also
+// ran out: the server lists the policy decide:adopt and the takeover's
+// decide:adopt-now among the decision options, and the row menu renders
+// the takeover affordance itself. One Adopt now entry survives (the
+// takeover's, the force path); the policy duplicate is suppressed on the
+// server-option path too, not only the hand-built one.
+const both = JSON.parse(JSON.stringify(ask));
+both.takeover = { author: 'hanthor', adopt_now: true, grace_elapsed: true };
+both.decision_needed = { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', options: [
+  { action: 'decide:adopt', label: 'Adopt now', enabled: true },
+  { action: 'decide:adopt-now', label: 'Adopt now', enabled: true },
+  { action: 'decide:reroute', label: 'Reroute to another clanker', enabled: true },
+] };
+const adoptIds = (item, ctx) => ids(item, ctx).filter(id => id === 'decide:adopt' || id === 'decide:adopt-now');
+assert.deepEqual(adoptIds(both, w), ['decide:adopt-now'], 'both payload spellings offer adoption once, via the takeover entry: ' + ids(both, w));
 assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt now');
 `,
 	}, "\n")

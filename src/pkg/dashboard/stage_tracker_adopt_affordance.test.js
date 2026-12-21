@@ -108,6 +108,8 @@ test('one chip: the badge draws the shared word and class for both spellings', (
   assert.ok(!ctx.stageTrackerAdoptionChipHtml(waiting).includes('ham-adopt'), 'a waiting row keeps its status chip, not the offer');
   assert.ok(ctx.stageTrackerAdoptionChipHtml(waiting).includes('ham-badge-adoption'), 'the status chip keeps the warn tint');
   assert.equal(ctx.stageTrackerAdoptionChipHtml({ kind: 'pr', repo: 'o/r', number: 9 }), '');
+  // The plain-chip aria-label reads the constant, not a second literal.
+  assert.ok(ctx.stageTrackerAdoptionChipHtml(byPolicy).includes('aria-label="Adopt now — waiting on @ann'), 'the pill aria-label reads the shared word: ' + ctx.stageTrackerAdoptionChipHtml(byPolicy));
 });
 
 test('one inline button: the shared word, tone and class family', () => {
@@ -148,4 +150,9 @@ test('one code path: the label is defined once and the old variants are gone', (
   assert.ok(strip.includes("adopt: STAGE_TRACKER_ADOPT_LABEL, 'adopt-now': STAGE_TRACKER_ADOPT_LABEL"), 'the acted badge reads the constant');
   // The two payload spellings never draw two menu entries.
   assert.ok(actions.includes('adoptsNow') && actions.includes('!adoptsNow'), 'the row action dedupes the two adopt ids');
+  // ...on the server-option path too: stageTrackerLeadActions skips the
+  // policy decide:adopt when the takeover offer is live, and a server
+  // decide:adopt-now on a row that renders the hand-built takeover entry.
+  assert.ok(actions.includes("o.action === 'decide:adopt' && adoptTakenOver"), 'the policy server option is skipped when the takeover offer is live');
+  assert.ok(actions.includes("o.action === 'decide:adopt-now' && rowHasTakeover"), 'the takeover server option is skipped on a row that renders the hand-built entry');
 });

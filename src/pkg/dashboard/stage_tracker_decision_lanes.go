@@ -202,8 +202,14 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if it.Takeover != nil && it.Takeover.AdoptNowReason == takeoverAdoptNowDisabledWorkflowPath {
 		adoptOK, adoptWhy = false, takeoverAdoptNowDisabledWorkflowPath
 	}
-	d.Options = []StageTrackerDecisionOption{
-		decisionOption(decisionActionAdopt, decisionLabelAdoptNow, adoptOK, adoptWhy),
+	// One adopt offer per row. When the takeover payload also offers
+	// adoption (adopt_now, not yet spent), takeoverDecisionOptions lists
+	// decide:adopt-now below — the same word on the force path — so the
+	// policy duplicate is not listed beside it; two identically worded
+	// options would post different payloads ({"decision":"adopt"} waits for
+	// the sweep, the takeover's adds force:true).
+	if it.Takeover == nil || !it.Takeover.AdoptNow || it.Takeover.ForcedBy != "" {
+		d.Options = append(d.Options, decisionOption(decisionActionAdopt, decisionLabelAdoptNow, adoptOK, adoptWhy))
 	}
 	d.Options = append(d.Options, takeoverDecisionOptions(it.Takeover, held)...)
 	d.Options = append(d.Options, decisionHoldOption(held))

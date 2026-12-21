@@ -506,12 +506,32 @@
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
       const d = dec && dec.item && dec.item.decision_needed;
       const server = d && Array.isArray(d.options) ? d.options : [];
+      // The item whose payloads say what this row offers: the decision's
+      // own item (an ask may belong to a nested PR drawn on its issue
+      // row), else the row itself.
+      const src = (dec && dec.item) || item;
+      // One adopt entry per row, on the server-option path too. The ask
+      // lane lists the policy decide:adopt and, when the takeover payload
+      // also offers adoption, the takeover's decide:adopt-now among the
+      // decision options, while the row menu renders the takeover
+      // affordance itself below (stageTrackerTakeoverActions). So the
+      // policy decide:adopt is skipped when the takeover offer is live
+      // (the takeover entry is the one that renders), and a server
+      // decide:adopt-now is skipped on any row that carries a takeover
+      // payload (the hand-built entry below, with its consequence note,
+      // is the one that renders). Before, a row carrying both payload
+      // spellings drew two or three "Adopt now" entries posting different
+      // payloads.
+      const adoptTakenOver = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(src);
+      const rowHasTakeover = typeof stageTrackerTakeoverOf === 'function' && !!stageTrackerTakeoverOf(item);
       const out = [];
       for (const o of server) {
         // A server-marked lead (`lead`) heads the menu even when the
         // Decide… submenu lists the same verb generically: the row's
         // answer is this one, with its consequence.
         if (!o || !o.action || STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        if (o.action === 'decide:adopt' && adoptTakenOver) continue;
+        if (o.action === 'decide:adopt-now' && rowHasTakeover) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));

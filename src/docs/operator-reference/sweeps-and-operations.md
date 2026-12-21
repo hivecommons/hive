@@ -163,7 +163,9 @@ decision on hivecommons/hive#14524 — the PR a contributor's clanker opened is 
 hive's to stand in for when that hive disconnects, maintainer or not).
 `ask` holds a maintainer's PR for an owner: the activity monitor row says
 "waiting on @author (maintainer, offline 26h) — adopt?" and offers **Adopt now**
-(decision API `adopt`, which sets `adoption/supersede` for the next sweep);
+(decision API `adopt`, which sets `adoption/supersede` for the next sweep; on a
+row whose takeover clock has also run out, the one **Adopt now** offered is the
+takeover's below, `adopt` + `force: true`);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
 Dashboard: Settings → Labels → "When the PR author maintains the
