@@ -253,7 +253,7 @@ func (s *Server) prReadRepoAllowed(login, repo string) (bool, string) {
 	if !cfg.RepoOnGitHub(repo) {
 		return false, fmt.Sprintf("repository %q is not served through GitHub by this hive, so there is no App credential to read it with", repo)
 	}
-	return cfg.Review.ExternalVerdicts.Allowed(login, repo)
+	return cfg.Review.ExternalVerdicts.Allowed(login, repo, cfg.ManagedRepos())
 }
 
 // splitRepoSlug splits "owner/name" exactly once. A slug with any other shape

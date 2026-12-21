@@ -39,7 +39,7 @@ func TestReviewExternalVerdictsPutRoundTrip(t *testing.T) {
 	if grant.Login != "octocat" || grant.Role != config.ExternalVerdictRoleReviewer || len(grant.Repos) != 2 || grant.Repos[0] != "acme/widgets" {
 		t.Fatalf("grant did not round-trip: %+v", grant)
 	}
-	if ok, reason := ev.Allowed("octocat", "acme/widgets"); !ok {
+	if ok, reason := ev.Allowed("octocat", "acme/widgets", nil); !ok {
 		t.Fatalf("the saved grant does not admit its login: %s", reason)
 	}
 
@@ -197,7 +197,7 @@ func TestReviewExternalVerdictsPutNormalizesStoredCaseAndCanDisable(t *testing.T
 	if len(ev.Grants) != 1 || ev.Grants[0].Login != "octocat" || ev.Grants[0].Role != config.ExternalVerdictRoleReviewer {
 		t.Fatalf("grant was not normalized: %+v", ev.Grants)
 	}
-	if ok, reason := ev.Allowed("OctoCat", "acme/widgets"); !ok {
+	if ok, reason := ev.Allowed("OctoCat", "acme/widgets", nil); !ok {
 		t.Fatalf("normalized grant no longer admits the case-insensitive login: %s", reason)
 	}
 
@@ -351,7 +351,7 @@ func TestReviewExternalVerdictsPutRefusesNonOwner(t *testing.T) {
 // so the runtime decision is pinned too.
 func TestReviewExternalVerdictsEnabledWithNoGrantsAdmitsNobody(t *testing.T) {
 	ev := config.ExternalVerdictsConfig{Enabled: true}
-	if ok, reason := ev.Allowed("octocat", "acme/widgets"); ok {
+	if ok, reason := ev.Allowed("octocat", "acme/widgets", nil); ok {
 		t.Fatal("enabled with no grants admitted a login")
 	} else if !strings.Contains(reason, "no external review verdict grant") {
 		t.Fatalf("refusal does not explain the missing grant: %q", reason)

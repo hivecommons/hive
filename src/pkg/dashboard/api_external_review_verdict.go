@@ -81,11 +81,17 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// grant added or removed in the dashboard applies without a hive restart.
 	// A missing config fails closed.
 	cfg := s.deps.Config
+	// The managed set is resolved once per request, so an @managed grant
+	// follows project.repos without a restart and without enumerating it.
+	var managedRepos []string
+	if cfg != nil {
+		managedRepos = cfg.ManagedRepos()
+	}
 	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
 		if cfg == nil {
 			return false, "no hive config loaded; external review verdicts are refused"
 		}
-		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
+		return cfg.Review.ExternalVerdicts.Allowed(login, repo, managedRepos)
 	})
 	// The owner exemption to the self-review rule is installed from the live
 	// config too, so an owner added or removed applies without a restart. A

@@ -299,9 +299,23 @@ review:
 ```
 
 The block is off and empty by default. A grant names one login, the role
-`reviewer` (the only role a verdict grant may name), and an explicit non-empty
-list of repositories. An empty list authorises nothing. Turning `enabled` on
-with no grants still admits nobody.
+`reviewer` (the only role a verdict grant may name), and a non-empty list of
+repository scopes. A scope is one of:
+
+| Scope | Covers |
+| --- | --- |
+| `owner/name` | that one repository |
+| `owner/*` | every repository under that owner |
+| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time |
+| `*` | every repository the hive is asked about; use it only on a single-tenant hive |
+
+Matching is case-insensitive on the repository and exact on the login: a scope
+never widens which login holds a grant, and a login with no grant is still
+refused. A grant's scopes are tried exact first, then `owner/*`, then
+`@managed`, then `*`. Prefer `@managed` or `owner/*` over enumerating
+repositories: a repository added to the hive then extends review delivery with
+no grant edit, and removing it revokes delivery. An empty list authorises
+nothing. Turning `enabled` on with no grants still admits nobody.
 
 Submit one perspective per request:
 
