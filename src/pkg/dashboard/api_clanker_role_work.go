@@ -886,12 +886,18 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.Items = append(resp.Items, item)
 		}
+		// The totals are the PRE-page depths, the same rule the issue lane's
+		// clankerUnclaimedItems applies: the withheld array is one page capped
+		// at clankerLaneWorkMaxLimit, but lane_total counts every withheld
+		// head, so a hub with more judged heads than one page reports its true
+		// depth instead of silently shrinking.
+		withheldTotal := len(withheldRows)
 		if len(withheldRows) > clankerLaneWorkMaxLimit {
 			withheldRows = withheldRows[:clankerLaneWorkMaxLimit]
 		}
 		resp.Withheld = withheldRows
 		resp.OfferableTotal = offerableTotal
-		resp.LaneTotal = offerableTotal + len(withheldRows)
+		resp.LaneTotal = offerableTotal + withheldTotal
 		resp.Total = resp.LaneTotal
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)

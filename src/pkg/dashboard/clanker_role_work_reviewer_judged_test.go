@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -175,5 +176,62 @@ func TestClaimInReviewQueueLaneRefusesJudgedHead(t *testing.T) {
 		map[string]any{"role": "reviewer", "repo": "repo1", "number": 2})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("claim of partial head #2 = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestReviewerLaneTotalCountsPastTheWithheldPageCap pins the totals' honesty,
+// the same rule the issue lane's TestRoleWorkLaneTotalCountsPastTheWithheldPageCap
+// carries: the withheld array is one page capped at clankerLaneWorkMaxLimit
+// rows, but lane_total and total count every withheld head, so a hub with more
+// judged heads than one page still reports its true depth instead of silently
+// shrinking.
+func TestReviewerLaneTotalCountsPastTheWithheldPageCap(t *testing.T) {
+	total := clankerLaneWorkMaxLimit + 5
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
+	opened := time.Now().Add(-3 * time.Hour)
+	verdictsPath := filepath.Join(t.TempDir(), "review-verdicts.json")
+	aggs := make([]review.Aggregate, 0, total)
+	prs := make([]ghpkg.PullRequest, 0, total)
+	for i := 1; i <= total; i++ {
+		head := fmt.Sprintf("h%d", i)
+		aggs = append(aggs, review.Aggregate{
+			Repo: "myorg/repo1", Number: i, HeadSHA: head, Verdict: review.VerdictApprove,
+			Confidence: review.Confidence{Score: review.ConfidenceMax},
+		})
+		prs = append(prs, ghpkg.PullRequest{
+			Repo: "repo1", Number: i, Title: "settled head", Author: "alice",
+			HeadSHA: head, CIStatus: "success", CreatedAt: opened,
+		})
+	}
+	if err := review.WriteArtifact(verdictsPath, review.Artifact{Items: aggs}); err != nil {
+		t.Fatalf("WriteArtifact: %v", err)
+	}
+	s := reviewQueueTestServer(t, verdictsPath)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		GeneratedAt: opened,
+		PRs:         ghpkg.PRResult{Items: prs},
+	}}
+	cfg := s.deps.Config
+	cfg.Agents["reviewer"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted",
+	})
+
+	resp := decodeReviewerRoleWork(t, s)
+	if len(resp.Items) != 0 || resp.OfferableTotal != 0 {
+		t.Fatalf("items = %d (offerable_total %d), want nothing offerable: every head is judged",
+			len(resp.Items), resp.OfferableTotal)
+	}
+	if len(resp.Withheld) != clankerLaneWorkMaxLimit {
+		t.Fatalf("withheld page = %d rows, want the %d-row cap", len(resp.Withheld), clankerLaneWorkMaxLimit)
+	}
+	if resp.LaneTotal != total || resp.Total != total {
+		t.Fatalf("lane_total = %d, total = %d, want %d: the totals must count past the page cap",
+			resp.LaneTotal, resp.Total, total)
+	}
+	if resp.Withheld[0].Reason != withheldReasonReviewSettled {
+		t.Fatalf("withheld row = %+v, want the review_settled reason", resp.Withheld[0])
 	}
 }
