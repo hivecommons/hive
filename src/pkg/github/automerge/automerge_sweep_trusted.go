@@ -1220,7 +1220,11 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 	// (auto_merge.require_current_base, a missing required check) never
 	// reaches here with reason "behind", and a conflicting head is repaired by
 	// its own path, which carries an approval across the clean merge.
-	if reason == "behind" && c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
+	// A native merge queue's rejected head is updated to retry admission, and
+	// a fork head's update can need a maintainer's workflow permission: both
+	// are genuinely required and keep today's behavior.
+	if reason == "behind" && !fork && !c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr) &&
+		c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
 		c.info("automerge update-branch skipped: the head has an approving verdict and only waits on merge admission; an update would discard it",
 			"repo", displayRepo, "pr", number, "head", headSHA, "reason", reason)
 		return AutoMergeSweepEvent{}, "behind", nil

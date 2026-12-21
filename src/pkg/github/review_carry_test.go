@@ -30,6 +30,7 @@ func TestReviewCarriedAcrossCommits(t *testing.T) {
 	m1 := prCommit13086("m1", "a", "base1")
 	m2 := prCommit13086("m2", "m1", "base2")
 	b := prCommit13086("b", "a")
+	mb := prCommit13086("mb", "b", "base1")
 	a2 := prCommit13086("a2", "base1")
 	// The second parent is itself a PR commit: not a base merge.
 	secondPRParent := prCommit13086("m3", "a", "b")
@@ -46,7 +47,7 @@ func TestReviewCarriedAcrossCommits(t *testing.T) {
 		{"several clean base merges carry", []*gh.RepositoryCommit{a, m1, m2}, "a", "m2", clean, true},
 		{"conflict resolution does not carry", []*gh.RepositoryCommit{a, m1}, "a", "m1", dirty, false},
 		{"an unknown cleanliness does not carry", []*gh.RepositoryCommit{a, m1}, "a", "m1", nil, false},
-		{"an extra non-merge commit does not carry", []*gh.RepositoryCommit{a, b, m1}, "a", "m1", clean, false},
+		{"an extra non-merge commit does not carry", []*gh.RepositoryCommit{a, b, mb}, "a", "mb", clean, false},
 		{"a rebase or squash does not carry", []*gh.RepositoryCommit{a2, m1}, "a", "m1", clean, false},
 		{"a merge whose second parent is a PR commit does not carry", []*gh.RepositoryCommit{a, b, secondPRParent}, "a", "m3", clean, false},
 		{"the same head is not a move", []*gh.RepositoryCommit{a, m1}, "a", "a", clean, false},
