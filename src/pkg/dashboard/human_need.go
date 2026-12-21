@@ -139,7 +139,8 @@ func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
 		}
 		return HumanNeedPerson
 	// A missing App permission is a person's until the recorded fallback
-	// takes it (a fixer lane, adoption); then it is the fallback moving.
+	// takes it (adoption, a branch the hive may push); then it is the
+	// fallback moving.
 	case lower == humanNeedReasonAuthorPermission:
 		if f.FallbackReady {
 			return HumanNeedTransient
