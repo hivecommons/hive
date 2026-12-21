@@ -1440,37 +1440,22 @@ func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
 	return best
 }
 
-// countUnclaimedLaneItems counts the items no live claim holds: the OFFERABLE
-// depth. A scaler — and the unregistered-role warning that names waiting
-// work — reads this, never the raw lane size: an item a live runner already
-// holds is not waiting for anyone, and counting it would keep replicas up
-// for work that is being done.
-func countUnclaimedLaneItems(items []clankerRoleWorkItem) int {
-	n := 0
-	for _, it := range items {
-		if it.ClaimedBy == "" {
-			n++
-		}
-	}
-	return n
-}
-
 // clankerRoleLaneDemand counts the runnable work a role's OWN lane offers
-// right now — OFFERABLE items only, so a scaler raising or lowering replicas
-// from it scales with the work that is actually waiting: the review queue's
-// unclaimed depth for a review-lane role, the CI queue's for a CI-lane role,
-// and the unclaimed actionable issues matching the role's lane filters for an
-// issue-lane role. The lane-agnostic fix queue (red PRs and change-requested
-// PRs) is deliberately NOT counted: it is offered to every issue lane, so
-// counting it would make every granted role "busy" whenever any PR is red —
-// the exact false "no runner registered" warning this feeds was reported on
-// roles whose own lanes are empty and whose runners the autoscaler
+// right now: the review queue's depth for a review-lane role, the CI queue's
+// for a CI-lane role, and the actionable issues matching the role's lane
+// filters for an issue-lane role. The lane-agnostic fix queue (red PRs and
+// change-requested PRs) is deliberately NOT counted: it is offered to every
+// issue lane, so counting it would make every granted role "busy" whenever any
+// PR is red — the exact false "no runner registered" warning this feeds was
+// reported on roles whose own lanes are empty and whose runners the autoscaler
 // deliberately keeps at zero. None of the three reads touches the forge —
 // they are the same snapshots GET /api/contribute/role-work serves — but the
 // review lane's is the dearest (reviewQueueSnapshot re-reads the
 // verdict/dispatch artifacts and re-ranks the queue), which is why this is
 // only consulted for a granted role with no live authorized runner, never per
-// roster row.
+// roster row. The OFFERABLE depth (items no live claim holds, and no admission
+// ladder refusal) is #25681's contribute_offerability.go surface: a scaler
+// reads that, not this raw count.
 func (s *Server) clankerRoleLaneDemand(role string) int {
 	if s == nil {
 		return 0
@@ -1481,21 +1466,10 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 		if err != nil {
 			return 0
 		}
-		claims := s.clankerLaneClaims()
-		n := 0
-		for _, entry := range snapshot.Queue {
-			if claims != nil {
-				if _, held := claims.liveClaim(role, entry.Repo, entry.Number); held {
-					continue
-				}
-			}
-			n++
-		}
-		return n
+		return len(snapshot.Queue)
 	case clankerLaneCIQueue:
-		// The whole lane (limit 0), not a page of one.
-		items, _, _ := s.clankerCIQueueItems(role, 0)
-		return countUnclaimedLaneItems(items)
+		_, total, _ := s.clankerCIQueueItems(role, 1)
+		return total
 	case clankerLaneIssues:
 		// The whole lane, not a page of one: the count rides the warning's
 		// reason ("N item(s) are waiting in its lane"), so a capped page

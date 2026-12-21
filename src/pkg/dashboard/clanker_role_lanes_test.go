@@ -767,10 +767,8 @@ func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
 // the advertised cadence would lose its claim to a second worker.
 func TestClankerLaneServerStoreFollowsLiveConfigTTL(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
-			"labels": []any{"stage/010-actionable"}},
-		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2",
-			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2"},
 	)
 	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
 	store := s.clankerLaneClaims()

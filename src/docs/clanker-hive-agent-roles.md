@@ -109,14 +109,11 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
-`limit`, `total`, `offerable`, `claim_ttl_s`, and `items`. `claim_ttl_s` is
-how many seconds a claim taken from this lane lasts without renewal; renew
-at a third of it rather than at a compiled-in interval. `offerable` is how
-many items on the page no live claim holds — the depth a scaler reads, never
-the raw lane size, because work a live runner already holds is not waiting
-for anyone. Each item has `source`, `role`, `repo`,
-`number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
-a live claim, `claimed_by` and `claim_expires_at`.
+`limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
+seconds a claim taken from this lane lasts without renewal; renew at a third
+of it rather than at a compiled-in interval. Each item has `source`, `role`,
+`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
+worker holds a live claim, `claimed_by` and `claim_expires_at`.
 
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
@@ -218,7 +215,9 @@ registry. The contract that client implements, for every role's lane
 1. **Scale.** A scaler reads a role's offerable depth (lane items no live
    claim holds), never the raw lane size, and a role at zero replicas loses
    nothing: a claim is bookkeeping with a TTL, the work itself stays in the
-   lane.
+   lane. The offerable depth itself is the lane answer's `offerable_total`
+   (hivecommons/hive#25681); this contract's claims are what make an item
+   held rather than offerable.
 2. **Claim.** Acquire through the hub before doing any work: exactly one
    runner can hold an item, keyed `login#instance` so the many workers
    sharing one login serialize too.
