@@ -27809,6 +27809,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const done = n('perspectives_done');
       const count = 'Review' + (total ? ' ' + done + '/' + total : '');
       const actor = matches && a.actor ? String(a.actor) : '';
+      // How long a reviewer has held the PR, or how long a review has sat
+      // queued with nobody on it (the server's elapsed word). It is what
+      // separates "someone is on it" from "this queue is not draining".
+      const elapsed = matches && a.elapsed ? ' · ' + String(a.elapsed) : '';
       const code = item.code_activity;
       const push = item.push;
       const newHead = !!((code && code.head === item.head && code.state === 'pushed') || (push && push.state === 'pushed' && push.sha === item.head) || (typeof stageTrackerHiveOwesReReview === 'function' && stageTrackerHiveOwesReReview(item)));
@@ -27832,10 +27836,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (typeof stageTrackerGateAnswered === 'function' && stageTrackerGateAnswered(item)) return count + ' · ' + stageTrackerGateAnsweredWord(item);
           return count + (mine ? ' · needs your sign-off' : ' · needs owner sign-off');
         }
-        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress');
+        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress') + elapsed;
         case 'adjudicating': return count + ' · ' + (actor ? actor + ' adjudicating' : 'adjudicating');
-        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + stageTrackerQueueAheadWord(a);
-        case 'unassigned': return count + ' · queued' + stageTrackerQueueAheadWord(a);
+        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + elapsed + stageTrackerQueueAheadWord(a);
+        case 'unassigned': return count + ' · queued' + elapsed + stageTrackerQueueAheadWord(a);
         // Derived from the PR's own state when no reviewer has touched the
         // head (stage_tracker_review_fallback.go): the words are the
         // statement itself (hivecommons/hive#16661).
