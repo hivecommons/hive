@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.359.2)
+
+### Fixed
+
+- Delegated PR decisions now tell administrators to verify branch protection when that is what the reviewer asked, instead of asking them to rotate a secret. The owner decision is still required.
+
 ## 2026-12-21 (v6.359.1)
 
 ### Changed
