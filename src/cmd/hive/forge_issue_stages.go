@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,8 +42,8 @@ func forgeStageLabelerFor(cfg *config.Config, gate *writeback.Gate) func(stageen
 			return nil, fmt.Errorf("forge issue stages: no write-back gate")
 		}
 		repo := ref.FullRepo()
-		if ref.Kind != stagelabels.IssueItem || !cfg.IsManagedRepo(repo) || cfg.IsRepoPaused(repo) || ref.Source != cfg.ForgeKindForRepo(repo) {
-			return nil, fmt.Errorf("forge issue stages: not an active issue on %s: %s", ref.Source, ref)
+		if (ref.Kind != stagelabels.IssueItem && ref.Kind != stagelabels.PRItem) || !cfg.IsManagedRepo(repo) || cfg.IsRepoPaused(repo) || ref.Source != cfg.ForgeKindForRepo(repo) {
+			return nil, fmt.Errorf("forge issue stages: not an active item on %s: %s", ref.Source, ref)
 		}
 		f, err := nonGitHubForgeForRepo(cfg, repo)
 		if err != nil {
@@ -198,4 +201,130 @@ func reconcileForgeIssueStages(ctx context.Context, cfg *config.Config, result *
 	r.(stageengine.ModeSwitch).SetMode(stageEngineConfiguredMode(cfg))
 	_, err := r.ReconcileBatch(ctx, batch)
 	return errors.Join(err, store.Save())
+}
+
+// syncForgePRStages applies the PR stage vocabulary (050 review-pending
+// through 100 merge-queue) to the forge change requests the enumeration saw,
+// from the facts the hive already holds: the CI status the enumeration read,
+// the review verdicts on disk, and the merge-eligible list the sweep
+// published. The label is what the HAM renders; the GitHub client's PR
+// stage machinery does not run on a forge-only hive (#25723), so without
+// this every forge PR sits at stage 0 forever.
+func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.ActionableResult, gate *writeback.Gate, logger *slog.Logger) {
+	if result == nil || cfg == nil || gate == nil || !cfg.Governor.Labels.Stage.IsEnabled() {
+		return
+	}
+	approved := forgeApprovedVerdicts()
+	eligible := forgeMergeEligibleNumbers()
+	writes := 0
+
+	sync := func(repo string, number int, author string, labels []string, ciState string) {
+		owner, name, _ := strings.Cut(repo, "/")
+		if owner == "" || name == "" {
+			owner, name = cfg.Project.Org, repo
+		}
+		ref := stageengine.Ref{Source: cfg.ForgeKindForRepo(repo), Owner: owner, Repo: name, Number: number, Kind: stagelabels.PRItem}
+		if !cfg.IsManagedRepo(ref.FullRepo()) {
+			return
+		}
+		// The stage from the facts the hive holds.
+		var stage stagelabels.Stage
+		switch {
+		case eligible[number]:
+			stage = stagelabels.MergeQueue
+		case approved[number] && ciState == "success":
+			stage = stagelabels.AwaitingMergeAdmission
+		case approved[number]:
+			stage = stagelabels.Reviewed
+		case ciState == "failure":
+			stage = stagelabels.Fixing
+		default:
+			stage = stagelabels.ReviewPending
+		}
+		want := stage.Label()
+		if want == "" {
+			return
+		}
+		// Skip if the PR already carries a stage label (the reconciler
+		// owns moves between stages; this pass only sets the first one).
+		for _, l := range labels {
+			if strings.HasPrefix(strings.ToLower(l), "stage/") {
+				return
+			}
+		}
+		w, err := forgeStageLabelerFor(cfg, gate)(ref)
+		if err != nil {
+			return
+		}
+		if err := w.AddLabels(ctx, owner, name, number, []string{want}); err == nil {
+			writes++
+		}
+	}
+
+	for _, pr := range result.PRs.Items {
+		sync(pr.Repo, pr.Number, pr.Author, pr.Labels, pr.CIStatus)
+	}
+	for _, pr := range result.PRs.Held {
+		sync(pr.Repo, pr.Number, pr.Author, pr.Labels, pr.CIStatus)
+	}
+	if writes > 0 {
+		logger.Info("forge PR stages: labels applied", "writes", writes)
+	}
+}
+
+// forgeApprovedVerdicts reports the PR numbers with all five review
+// perspectives recorded, from the review-report files the reviewer wrote.
+func forgeApprovedVerdicts() map[int]bool {
+	out := map[int]bool{}
+	entries, err := os.ReadDir("/data/review-reports")
+	if err != nil {
+		return out
+	}
+	counts := map[int]int{}
+	for _, e := range entries {
+		m := strings.Split(e.Name(), "-")
+		if len(m) < 2 {
+			continue
+		}
+		num, err := strconv.Atoi(m[len(m)-2])
+		if err != nil || num <= 0 {
+			continue
+		}
+		counts[num]++
+	}
+	for num, count := range counts {
+		if count >= 5 {
+			out[num] = true
+		}
+	}
+	return out
+}
+
+// forgeMergeEligibleNumbers reads the merge-eligible list the sweep published.
+func forgeMergeEligibleNumbers() map[int]bool {
+	out := map[int]bool{}
+	data, err := os.ReadFile("/var/run/hive-metrics/merge-eligible.json")
+	if err != nil {
+		return out
+	}
+	var payload struct {
+		MergeEligible []struct {
+			Number int `json:"number"`
+		} `json:"merge_eligible"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return out
+	}
+	for _, e := range payload.MergeEligible {
+		out[e.Number] = true
+	}
+	return out
+}
+
+// forgeStageGate returns the write-back gate the stage writers consult,
+// or nil when boot has not bound one yet.
+func forgeStageGate() *writeback.Gate {
+	forgeIssueStages.Lock()
+	defer forgeIssueStages.Unlock()
+	return forgeIssueStages.gate
 }

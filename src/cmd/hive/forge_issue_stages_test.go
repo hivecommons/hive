@@ -175,3 +175,39 @@ func TestForgeStageSelectorLazyResolve(t *testing.T) {
 		t.Fatalf("resolver error: %v", err)
 	}
 }
+
+func TestForgePRStageLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		approved bool
+		eligible bool
+		ci       string
+		want     string
+	}{
+		{"review pending", false, false, "pending", "stage/050-review-pending"},
+		{"reviewed", true, false, "pending", "stage/060-reviewed"},
+		{"awaiting admission", true, false, "success", "stage/080-awaiting-merge-admission"},
+		{"merge queue", true, true, "success", "stage/100-merge-queue"},
+		{"fixing", false, false, "failure", "stage/070-fixing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stage stagelabels.Stage
+			switch {
+			case tc.eligible:
+				stage = stagelabels.MergeQueue
+			case tc.approved && tc.ci == "success":
+				stage = stagelabels.AwaitingMergeAdmission
+			case tc.approved:
+				stage = stagelabels.Reviewed
+			case tc.ci == "failure":
+				stage = stagelabels.Fixing
+			default:
+				stage = stagelabels.ReviewPending
+			}
+			got := stage.Label()
+			if got != tc.want {
+				t.Errorf("stage label = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
