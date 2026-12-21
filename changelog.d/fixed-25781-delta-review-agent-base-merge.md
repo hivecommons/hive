@@ -1,1 +1,0 @@
-- A delta re-review after a hive agent merges the base branch into its own pull request with git no longer asks reviewers to judge the base's files as the PR's change, so reviewers stop asking for the base's work to be split out of the PR and the fixer is not kicked over code that is not the PR's ([#25781](https://github.com/hivecommons/hive/issues/25781)).
