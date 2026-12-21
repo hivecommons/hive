@@ -118,6 +118,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	attempts := s.stageTrackerMergeAttempts()
 	workers := stageTrackerWorkersFromStatus(status)
 	isClankerOwner := stageTrackerIsClankerOwner()
+	churnStash := s.cardStashSnapshot()
 	adoptionClock := s.stageTrackerAdoptionClock()
 	rerouteCandidates := s.stageTrackerRerouteCandidates()
 	pushStaleAfter := s.stageTrackerWaitingPushStale()
@@ -509,6 +510,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if advisory == nil {
 			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
+			stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
