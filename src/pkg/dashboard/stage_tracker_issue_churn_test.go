@@ -63,3 +63,18 @@ func TestStageTrackerIssueChurnLeavesOtherRowsAlone(t *testing.T) {
 		}
 	}
 }
+
+// The churn row's reason reads as a person's check, and its decision leads
+// with the close so the maintainer's answer is inline, not behind the menu.
+func TestStageTrackerIssueChurnHumanReasonAndDecision(t *testing.T) {
+	it := churnTestRow(stagelabels.Actionable)
+	stageTrackerApplyIssueChurn(&it, churnTestStash(contributorAdmissionReasonIssueChurn), "acme/widgets")
+	a := stageTrackerStageActor(it, nil, time.Now())
+	if got := stageTrackerHumanReason(it, &a); got != "check if it is finished" {
+		t.Fatalf("human reason = %q, want %q", got, "check if it is finished")
+	}
+	d := stageTrackerDecisionNeededWith(it, nil, "", time.Now(), blockerOptionsContext{})
+	if d == nil || len(d.Options) == 0 || !d.Options[0].Lead || d.Options[0].Action != decisionActionCloseIssue {
+		t.Fatalf("decision = %+v, want a lead close-issue option", d)
+	}
+}
