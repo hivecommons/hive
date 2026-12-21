@@ -27099,6 +27099,18 @@
       }
     },
     "/api/contribute/review-verdict": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Review verdict route capabilities",
+        "description": "Read-only capability probe for the external review verdict route. It records nothing, posts nothing and reads no state; it names only the protocol options the route honours, so an off-pod reviewer client (bin/hive-review-verdict.sh) can decide how to deliver a perspective set before it submits anything. post_comment true means POST on this path accepts post_comment:false, recording a perspective verdict without posting and posting the ONE aggregated comment when the head's coverage completes. A client that does not get this answer falls back to the single combined array submission.",
+        "responses": {
+          "200": {
+            "description": "{ok: true, post_comment: true}: the route honours post_comment:false and posts the aggregated comment when coverage completes"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Contribute"
@@ -27126,6 +27138,10 @@
                   "body": {
                     "type": "string",
                     "description": "Review comment text; neutralised before posting"
+                  },
+                  "post_comment": {
+                    "type": "boolean",
+                    "description": "Omitted or true posts the comment-only review, the historic behaviour. false records the perspective verdict exactly as a posting call does (same head binding, validator, duplicate guard and receipts) and posts nothing, so a reviewer that judges one perspective at a time advances the Activity Monitor's perspective counter step by step; the submission that completes the head's coverage posts the ONE aggregated comment. A suppressed submission may omit body but still needs a complete verdict object."
                   },
                   "report": {
                     "oneOf": [
