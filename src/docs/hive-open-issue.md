@@ -548,8 +548,8 @@ The watcher prefixes the body with the marker `<!-- hive:blocked-on
 pr=o/r#13092 -->`, strips any `@login` mention from it (the PR's author is not
 asked to do the hive's work; address them only in a review comment on their
 own PR), adds the `blocked` label and removes `help wanted`. A `blocked` issue
-is filed under the enumeration's filtered bucket, derives no stage label,
-and every automated claim producer — governor kicks, the contributor relay,
+is filed under the enumeration's filtered bucket, derives `stage/005-excluded`
+(the reason names the blocker, `blocked …`), and every automated claim producer — governor kicks, the contributor relay,
 `hive-open-issue claim` — is refused on it (`blocked: o/r#13092`). The
 blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,

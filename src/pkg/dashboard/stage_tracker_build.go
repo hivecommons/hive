@@ -433,8 +433,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stage = s.stageTrackerAcceptedTriageStage(stage, rec, ok, issue.Labels)
 		// A held issue is "Open · on hold" whatever stage label or store
 		// record the hold caught it with; the reconciler drops both on its
-		// next cycle (hivecommons/hive#13012).
-		if len(holdLabels(issue.Labels, status.HiveID)) > 0 {
+		// next cycle (hivecommons/hive#13012). 005-excluded is the one
+		// exception: it IS the hold's explicit stage, written by the same
+		// reconciler, so the row keeps it and stays in a lane instead of
+		// reading as stageless.
+		if len(holdLabels(issue.Labels, status.HiveID)) > 0 && stage != stagelabels.Excluded {
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
@@ -758,6 +761,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerReviewPresenceState(it.ReviewActivity, status, currentPR.Repo, it.Number, now)
 			stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 			stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(it, currentPR, reviewerLane))
+		}
+		// A review an external reviewer has claimed reads as work in flight
+		// (assigned to the holder), not as an unassigned queue entry: the
+		// claim is the only record of it before the first verdict lands
+		// (stage_tracker_review_claim.go).
+		if claim, ok := s.reviewClaimOn(activityItem.Repo, it.Number); ok {
+			stageTrackerApplyReviewClaim(it.ReviewActivity, claim, now)
 		}
 		activityItem.CIActivity, activityItem.ReviewActivity = it.CIActivity, it.ReviewActivity
 		activityItem.Deferral = stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL)

@@ -1398,6 +1398,8 @@ func stageTrackerBranchFrom(number int) int {
 // stageTrackerShort is the segment caption: short enough for a ~26px strip.
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
+	case stagelabels.Excluded:
+		return "Out of the pipeline"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:
