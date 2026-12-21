@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -210,5 +211,36 @@ func TestOwnerQualifiedClaimFilterAndBackfillAgree(t *testing.T) {
 	}
 	if srv.prReads != 0 {
 		t.Fatalf("backfill read the PR %d times, want none (the two already agree)", srv.prReads)
+	}
+}
+
+// hivecommons/pluk#601 on the hivecommons hive (2026-12-21): the eval cycle
+// loads its ledger without a canonicalizer, so a verdict claim recorded as
+// "hivecommons/pluk" was invisible to the guard's bare "pluk" lookup while
+// BackfillCoveredByLedger still found it. The guard pass itself must key the
+// ledger by the configured spelling (#25787).
+func TestApplyDuplicatePRGuardKeysVerdictClaimByConfiguredSpelling(t *testing.T) {
+	srv := prClaimServer(t, nil, http.StatusUnauthorized)
+	client := NewClientForTest(srv.URL, "hivecommons", []string{"pluk"}, testLogger())
+	// Built the way production builds it (getClaimLedger -> LoadClaimLedger):
+	// no SetRepoCanonicalizer call here.
+	ledger := NewClaimLedger(filepath.Join(t.TempDir(), "claims.json"), testLogger())
+	if err := ledger.Record(IssueClaim{
+		Repo: "hivecommons/pluk", Issue: 601, PRNumber: 612, PRRepo: "hivecommons/pluk",
+		PRAuthor: "hivecommons-hive[bot]", PRState: PRStateOpen, ExternalAuthor: true, Reference: true,
+		Source: ClaimSourceVerdict, SourceReporter: "relay-user",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := &ActionableResult{Issues: IssueResult{Count: 1, Items: []Issue{
+		{Repo: "pluk", Number: 601, Title: "[dedupe] Consolidation checklist"},
+	}}}
+
+	got := ApplyDuplicatePRGuard(context.Background(), client, ledger, HiveIdentity{AIAuthor: "hivecommons-hive[bot]"}, result, nil, testLogger())
+	if got != 1 || len(result.Issues.Items) != 0 {
+		t.Fatalf("guard suppressed %d and kept %d; want 1 and 0: the guard pass must key the owner-qualified verdict claim on pluk#601 by the configured spelling", got, len(result.Issues.Items))
+	}
+	if claim, ok := ledger.Lookup("pluk", 601); !ok || claim.Repo != "pluk" || claim.PRNumber != 612 {
+		t.Fatalf("Lookup(pluk, 601) = %+v, %v; want the #612 claim keyed \"pluk\"", claim, ok)
 	}
 }
