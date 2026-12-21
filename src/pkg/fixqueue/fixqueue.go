@@ -198,6 +198,11 @@ const (
 	// ReasonUnspecified marks a removal through the plain Remove, whose
 	// caller gave no cause.
 	ReasonUnspecified = "unspecified"
+	// ReasonHolderNotLive is the sweep's reason for releasing a dispatch whose
+	// holder has no live presence: the item was booked in flight for a worker
+	// that is no longer reporting, so it is nobody's work and returns to the
+	// queue (hivecommons/hive#25724).
+	ReasonHolderNotLive = "holder-not-live"
 )
 
 // Status is the global view exposed on the profile API.
@@ -968,6 +973,83 @@ func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []D
 		}
 		out = append(out, d.public())
 	}
+	return out
+}
+
+// InFlightHolder is the liveness predicate a stale-in-flight sweep applies to
+// a dispatch's holder: true means the named worker still has live presence.
+// A nil predicate disables the presence leg (a scheduler with no hub to ask).
+type InFlightHolder func(holder string) bool
+
+// SweepStaleInFlight releases every dispatch nobody is working and returns
+// what it released. "Being worked" is the same reading LiveInFlight uses —
+// a live lease, or a dispatch handed out inside unleasedGrace — PLUS a live
+// holder: the dispatch names a holder and, when alive is non-nil, that holder
+// still has live presence. Anything else is not in flight (hivecommons/hive#25724):
+//
+//   - a lease that lapsed while its holder was absent (the existing expired
+//     lease sweep handles the lease, this handles the record);
+//   - a dispatch handed out and never leased past the acceptance window;
+//   - a dispatch whose lease is still open but whose holder's presence
+//     expired mid-item (a dropped relay whose socket teardown has not run).
+//
+// The released items go back to the global queue with no attempt counted and
+// no backoff: nothing about the PR failed, and the next dispatch may offer it
+// immediately. A dispatch that IS being worked — live by the scheduler's
+// reading AND held by a live worker — is kept, so the sweep never opens the
+// duplicate-work hole it exists to close. skip, when non-nil, names dispatch
+// IDs a caller knows are mid-send and must not be recalled. owned, when
+// non-nil, answers whether a live relay lane still owns the dispatch (by ID
+// and by the relay the lease was bound to): presence is per-holder, and one
+// login can run several relay lanes, so a holder that is online through one
+// lane must not keep a dispatch the dropped lane owned (a nil owned keeps the
+// holder-presence reading alone).
+func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duration, alive InFlightHolder, skip func(id string) bool, owned func(id, relayID string) bool) []Dispatch {
+	if unleasedGrace <= 0 {
+		unleasedGrace = DefaultLeaseTTL
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Dispatch
+	kept := s.inflight[:0:0]
+	for _, d := range s.inflight {
+		if skip != nil && skip(d.id) {
+			kept = append(kept, d)
+			continue
+		}
+		relayID := ""
+		if d.lease != nil {
+			relayID = d.lease.RelayID
+		}
+		worked := d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "" &&
+			(alive == nil || alive(d.holder)) &&
+			(owned == nil || owned(d.id, relayID))
+		if worked {
+			kept = append(kept, d)
+			continue
+		}
+		pub := d.public()
+		pub.Reason = ReasonHolderNotLive
+		if d.lease != nil && d.lease.ReleasedAt.IsZero() {
+			d.lease.Reason = ReasonHolderNotLive
+			d.lease.ReleasedAt = now
+			d.lease.ReleasedBy = "scheduler"
+		}
+		pub.Lease = d.lease
+		if d.mode == ModePreempt {
+			// The primary was never parked: no focus window.
+			s.preempted = false
+		}
+		for _, it := range d.items {
+			s.queue = append(s.queue, it)
+		}
+		sortQueue(s.queue)
+		// Same event word the relay-message Release uses: the dispatch leaves
+		// in flight, and ReasonHolderNotLive says why.
+		s.log("release", "", pub, len(s.queue))
+		out = append(out, pub)
+	}
+	s.inflight = kept
 	return out
 }
 

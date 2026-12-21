@@ -7749,7 +7749,26 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// long fix is never requeued mid-run (#24787 review) — but only while the
 	// holder keeps reporting progress: a quiet holder is revoked and its
 	// dispatch requeued (hivecommons/hive#24852).
-	h.sweepExpiredFixLeases(h.fixQueue())
+	//
+	// The sweep also clears dispatches whose HOLDER has no live presence, on
+	// the same tick (hivecommons/hive#25724). A raw in-flight record outlives
+	// the relay that never leased it, and one whose lease is still open but
+	// whose holder's presence expired is not work in progress either: the
+	// lane must not keep the PR withheld as in_flight and Release to the fix
+	// queue must not refuse it.
+	h.releaseOrphanedFixes(h.fixQueue(), now)
+
+	// The REST lane's claim registry has the same failure mode: a claim's TTL
+	// can outlive the worker's presence, and a claim whose holder is gone must
+	// not keep the item withheld. Sweep it on this tick so the next poll offers
+	// the item, even before a lane listing asks.
+	if h.server != nil {
+		if claims := h.server.clankerLaneClaims(); claims != nil {
+			for _, rec := range claims.SweepStaleHolders(now) {
+				h.server.logClankerLaneStaleRelease(rec)
+			}
+		}
+	}
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those
 	// BEFORE the prune below can drop them.
