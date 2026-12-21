@@ -176,3 +176,79 @@ func TestRulesNameActorAndOutcome(t *testing.T) {
 		t.Errorf("ExhaustedReason = %q", ExhaustedReason("author-permission-missing(detail)"))
 	}
 }
+
+// TestRuleForPrefixAndEmpty: a reason carrying a detail matches its table
+// row, and an empty reason gets the needs-human default rather than a panic
+// or a no-op.
+func TestRuleForPrefixAndEmpty(t *testing.T) {
+	if r := RuleFor("contributor-lane:no_dca/abc123"); r.Action != Reroute || r.Budget != 2 {
+		t.Fatalf("no_dca detail matched %+v, want the reroute rule", r)
+	}
+	if r := RuleFor(" author-permission-missing(x) "); r.Action != Adopt || r.Budget != 1 {
+		t.Fatalf("parenthesised reason matched %+v, want the adopt rule", r)
+	}
+	if r := RuleFor("   "); r.Action != NeedsHuman || !r.NeverAuto {
+		t.Fatalf("empty reason matched %+v, want the needs-human default", r)
+	}
+	if got := Cycles([]stagelabels.Hop{{Stage: stagelabels.NeedsDecision, Reason: "x", Head: "h"}}, "", "h"); got != 0 {
+		t.Fatalf("Cycles with an empty reason = %d, want 0", got)
+	}
+}
+
+// TestNoDCOBudgetReroutesThenEscalates: the reroute rule waits two cycles,
+// reroutes once, and a recurrence after the reroute asks a person instead of
+// rerouting again.
+func TestNoDCOBudgetReroutesThenEscalates(t *testing.T) {
+	reason, head := ReasonContributorNoDCO, "abc123"
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.ReturnedToContributor, reason, head, time.Now()),
+		hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, reason, head, time.Now()),
+		hop(stagelabels.NeedsDecision, stagelabels.ReturnedToContributor, reason, head, time.Now()),
+	}
+	rec := stagelabels.Record{History: history}
+	if action, stall, ok := Next(rec, reason, head); ok || action != "" || stall.Cycles != 1 || stall.Spent {
+		t.Fatalf("at one cycle Next = (%q, ok=%v, %+v), want no action before the budget", action, ok, stall)
+	}
+	history = append(history, hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, reason, head, time.Now()))
+	rec = stagelabels.Record{History: history}
+	action, stall, ok := Next(rec, reason, head)
+	if !ok || action != Reroute || !stall.Spent || stall.Cycles != 2 {
+		t.Fatalf("at budget Next = (%q, ok=%v, %+v), want reroute", action, ok, stall)
+	}
+	rec.StallReason, rec.StallHead, rec.StallAction = reason, head, string(Reroute)
+	if action, _, ok := Next(rec, reason, head); !ok || action != NeedsHuman {
+		t.Fatalf("after reroute Next = (%q, ok=%v), want one needs-human escalation", action, ok)
+	}
+	if !ShouldAct(stagelabels.Record{History: history}, reason, head) {
+		t.Fatal("ShouldAct = false at the budget")
+	}
+	if ShouldAct(stagelabels.Record{}, reason, head) {
+		t.Fatal("ShouldAct = true with no history")
+	}
+	if got, want := ExhaustedReason(reason), ExhaustedReasonPrefix+reason; got != want {
+		t.Fatalf("ExhaustedReason = %q, want %q", got, want)
+	}
+}
+
+// TestEvaluateReportsAppliedAction: Evaluate reads the record's ledger, and a
+// terminal needs-human ledger entry answers no action while still reporting
+// Applied.
+func TestEvaluateReportsAppliedAction(t *testing.T) {
+	reason, head := ReasonAuthorPermissionMissing, "abc123"
+	rec := stagelabels.Record{
+		History:     crux210History(),
+		StallReason: reason,
+		StallHead:   head,
+		StallAction: stagelabels.StallActionNeedsHuman,
+	}
+	stall := Evaluate(rec, reason, head)
+	if !stall.Applied || stall.AppliedAction != NeedsHuman || !stall.Spent {
+		t.Fatalf("Evaluate = %+v, want applied needs-human and spent", stall)
+	}
+	if action, _, ok := Next(rec, reason, head); ok {
+		t.Fatalf("Next = %q, want no action on a terminal ledger", action)
+	}
+	if ShouldAct(rec, reason, head) {
+		t.Fatal("ShouldAct = true on a terminal ledger")
+	}
+}
