@@ -126,7 +126,11 @@ assert.ok(pill.includes('title="' + esc(tip) + '"'), pill);
 assert.ok(STAGE_TRACKER_HUMAN_MODS.includes('unauthorized') && STAGE_TRACKER_MOTION_HUMAN_MODS.includes('unauthorized'));
 assert.ok(stageTrackerNeedsAttention(item));
 // unauthorized outranks the needs-* chips but yields to hold, a human instruction.
-assert.ok(stageTrackerChipsHtml({ stage: 85, modifiers: ['needs-decision', 'unauthorized'] }).includes('>hive bot lacks permission +1<'));
+// needs-decision is never a chip of its own (the one human pill carries it),
+// so the unauthorized pill stands alone with no count suffix.
+const unauthorizedOnly = stageTrackerChipsHtml({ stage: 85, modifiers: ['needs-decision', 'unauthorized'] });
+assert.ok(unauthorizedOnly.includes('>hive bot lacks permission<'), unauthorizedOnly);
+assert.ok(!unauthorizedOnly.includes('+1') && !unauthorizedOnly.includes('needs human'), 'no second needs-* chip: ' + unauthorizedOnly);
 assert.ok(stageTrackerChipsHtml({ stage: 10, modifiers: ['unauthorized', 'hold'] }).includes('>hold +1<'));
 // The 085 chevron names the human step owed; without a step the generic word stays.
 assert.strictEqual(stageTrackerUnauthorizedWord(item), 'Waiting for a maintainer · approve workflow runs on GitHub');

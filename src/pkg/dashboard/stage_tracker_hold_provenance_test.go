@@ -168,7 +168,10 @@ const item = { repo: 'hivecommons/hive', kind: 'pr', number: 15020, stage: 85, m
 assert.strictEqual(stageTrackerHoldPill(item), hold.pill);
 const pill = stageTrackerChipsHtml(item);
 assert.ok(pill.includes('ham-mod-hold'), pill);
-assert.ok(pill.includes('>Held by hive · reporter trust (issue #15017 by @Karibhou, contributor) +1<'), pill);
+// The consolidated one-pill design folds the needs-human modifier into this
+// pill instead of stacking a second chip, so the count suffix is gone: the
+// hold pill's own word is the whole label.
+assert.ok(pill.includes('>Held by hive · reporter trust (issue #15017 by @Karibhou, contributor)</button>'), pill);
 assert.ok(pill.includes('ham-decision-trigger') && pill.includes('data-ham-decision="hivecommons/hive/pr#15020"'), pill);
 const tip = stageTrackerHoldTip(item, Date.parse('2026-10-20T18:04:14Z'));
 assert.ok(tip.startsWith(hold.pill), tip);
