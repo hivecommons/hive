@@ -12,6 +12,7 @@ import (
 	"time"
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // projectbluefin/testsuite#1059, scanner (ISSUES_PRS_MERGE, merger tier) on
@@ -62,7 +63,7 @@ func TestWorkflowsParkCheckedAgainstTierAndInstallation(t *testing.T) {
 	const (
 		self    = "comment"
 		handoff = "label:" + WorkflowsLaneLabel + ",comment"
-		park    = "label:owner-call,comment"
+		park    = "label:owner-call,label:" + stagelabels.Excluded.Label() + ",comment"
 	)
 	write := map[string]string{"workflows": "write"}
 	read := map[string]string{"workflows": "read"}

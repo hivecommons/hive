@@ -1279,7 +1279,7 @@ func TestSweepIssueUnparkCommandsNeedsHumanByApplier(t *testing.T) {
 			labels:      []string{"needs-human", "hold"},
 			timeline:    []unparkWireTimelineEvent{labeledAt(1, hiveBot, "needs-human", base), labeledAt(2, "maintainer", "hold", base)},
 			wantRemoved: []string{"needs-human"},
-			wantAdded:   []string{HumanAckLabel},
+			wantAdded:   []string{HumanAckLabel, stagelabels.Excluded.Label()},
 			wantReply:   "any `hold` label is left exactly as it was. `needs-human` cleared",
 			wantUnpark:  true,
 		},

@@ -601,8 +601,8 @@ func TestSweepLabelDrivenHiveApproveLiftsHiveNeedsHuman(t *testing.T) {
 	if got := strings.Join(rec.removed[42], ","); got != "needs-decision,needs-human" {
 		t.Fatalf("removed = %q, want the hive's needs-human and needs-decision", got)
 	}
-	if len(rec.added[42]) != 1 || rec.added[42][0] != HumanAckLabel {
-		t.Fatalf("added = %v", rec.added[42])
+	if len(rec.added[42]) != 2 || rec.added[42][0] != HumanAckLabel || rec.added[42][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("added = %v, want the ack and the preserved-hold stage", rec.added[42])
 	}
 	if len(rec.posted[42]) != 1 || !strings.Contains(rec.posted[42][0], "`needs-decision`, `needs-human` removed") || strings.Contains(rec.posted[42][0], "Left in place") {
 		t.Fatalf("reply must list needs-human among the removed labels, got %v", rec.posted[42])
