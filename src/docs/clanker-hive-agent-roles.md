@@ -473,9 +473,17 @@ registry is what a worker renews or releases.
 the whole lane (`offerable_total` + every withheld item; the `withheld`
 array itself is one page, capped at 200 rows); `total` equals `lane_total`.
 Scale replicas on `offerable_total`, never on `total` — a lane can be large
-while nothing in it is offerable. The one item that appears in neither list
-is one released after a push and still settling: CI/review own it until its
-head moves or the settle window lapses.
+while nothing in it is offerable. On the issue lane `actionable_total` is the
+board's own count (every row of every `repo.ActionableIssues` list): every one
+of those rows appears in `items` or `withheld`, so the lane can say "10
+actionable, 0 offerable" honestly instead of omitting rows it refuses. The
+reserved reasons `blocked`, `needs_human`, `meta_tracker` and
+`partially_addressed` name the standing labels that make an actionable issue a
+person's work, `role_mismatch` names an issue outside the role's band, and
+`settled_after_push` names an item CI/review own until its head moves or the
+settle window lapses. Accounting reasons (`closed_row`, `unreadable_row`,
+`duplicate_row`) keep a malformed board row in the totals rather than letting
+it disappear.
 
 `limit` defaults to 50 and is capped at 200. A caller with no credential, or
 one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A

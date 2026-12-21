@@ -121,8 +121,26 @@ func TestScannerLaneReturnsTheBoardsActionableBand(t *testing.T) {
 			t.Errorf("lane omitted %s, which the board shows as actionable-and-uncovered", key)
 		}
 	}
-	if resp.Total != len(want) {
-		t.Fatalf("lane total = %d, want %d (offerable band only)", resp.Total, len(want))
+	// The lane offers the board's actionable band, but its totals describe the
+	// WHOLE actionable set: every row is offered or withheld with a reason
+	// (#25812). Here the covered #25677 and the unstaged #108 are withheld, so
+	// six actionable rows split 4 offerable + 2 withheld.
+	if resp.OfferableTotal != len(want) {
+		t.Fatalf("offerable_total = %d, want %d (the actionable band)", resp.OfferableTotal, len(want))
+	}
+	if resp.ActionableTotal != 6 || resp.Total != 6 || resp.LaneTotal != 6 {
+		t.Fatalf("actionable_total = %d, total = %d, lane_total = %d, want 6/6/6 (4 offerable + 2 withheld)",
+			resp.ActionableTotal, resp.Total, resp.LaneTotal)
+	}
+	withheld := roleWorkWithheldByNumber(resp)
+	for _, n := range []int{108, 25677} {
+		w, ok := withheld[n]
+		if !ok {
+			t.Fatalf("#%d is actionable on the board but absent from items and withheld: %+v", n, resp.Withheld)
+		}
+		if w.Reason != filterRoleMismatch {
+			t.Fatalf("#%d withheld reason = %q, want %q", n, w.Reason, filterRoleMismatch)
+		}
 	}
 }
 

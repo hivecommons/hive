@@ -358,6 +358,15 @@ func withheldFilteredKey(reason string) string {
 		// A train member waiting for its front is not offered to any worker
 		// until its turn: the same class as the other exclusions.
 		return filterExcluded
+	case withheldReasonBlocked, withheldReasonNeedsHuman, withheldReasonMetaTracker,
+		withheldReasonPartiallyAddressed, withheldReasonClosedRow,
+		withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
+		// Standing-label and accounting refusals are exclusions, not claims.
+		return filterExcluded
+	case withheldReasonSettledAfterPush:
+		// Released after a push: CI/review own the item, the same reason the
+		// dispatcher counts an in-flight refusal under.
+		return filterInFlight
 	}
 	if filteredMapKeys[reason] {
 		return reason
@@ -442,6 +451,24 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
 		return "nothing to do"
+	case withheldReasonBlocked:
+		return "blocked"
+	case withheldReasonNeedsHuman:
+		return "needs a human"
+	case withheldReasonMetaTracker:
+		return "meta-tracker"
+	case withheldReasonPartiallyAddressed:
+		return "partially addressed"
+	case withheldReasonSettledAfterPush:
+		return "pushed; owned by CI/review"
+	case withheldReasonClosedRow:
+		return "closed row"
+	case withheldReasonUnreadableRow:
+		return "unreadable row"
+	case withheldReasonDuplicateRow:
+		return "duplicate row"
+	case withheldReasonUnclassified:
+		return "unclassified"
 	// The repository-level refusal codes repoRefusal and selectTask count
 	// under the same keys (the filteredMap vocabulary): a wire key that
 	// reaches a lane or board row must render words in the same register as
