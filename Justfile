@@ -2893,9 +2893,13 @@ contribute-hive backend="" mode="docker": check-version
       # Local model server (#25051 H19): reach a model server on this machine
       # through the runtime's host alias, never host networking. The launcher
       # re-checks the saved URL (a public host is refused) and rewrites a
-      # loopback host to the alias; the key travels by name so its value stays
-      # out of the runtime argv.
+      # loopback host to the alias; on a Linux host, where the alias reaches
+      # the container network's gateway and not the host's loopback, a small
+      # gateway forwarder bridges that last hop (#25178). The key travels by
+      # name so its value stays out of the runtime argv.
       MODEL_SERVER_ARGS=()
+      MODEL_SERVER_FORWARDER_PID=""
+      MODEL_SERVER_FORWARDER_OUT=""
       if [[ -n "${HIVE_LOCAL_MODEL_URL:-}" ]]; then
         case "$BACKEND" in
           claude|codex|opencode) ;;
@@ -2903,7 +2907,83 @@ contribute-hive backend="" mode="docker": check-version
         esac
         MODEL_SERVER_ALIAS="host.docker.internal"
         [[ "$RUNTIME" == "podman" ]] && MODEL_SERVER_ALIAS="host.containers.internal"
-        if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}")"; then
+        # Linux loopback forwarder (#25178): on a Linux host the alias lands
+        # on the container network's gateway address, which a model server
+        # bound only to loopback does not answer. When the plan says so, a
+        # small forwarder owned by this launch listens on the gateway address
+        # (never 0.0.0.0, never a public interface) on a random port and
+        # copies the bytes of every connection that presents the model server
+        # key to the loopback endpoint; cleanup_container stops it
+        # with the container, and its parent-death watch covers a launcher
+        # killed without a cleanup. Where the runtime translates the alias
+        # itself (Docker Desktop, rootless runtimes, podman machine) or the
+        # server already listens on the gateway, the plan says no and the
+        # alias endpoint stands.
+        MODEL_SERVER_FORWARD_PORT=""
+        # plan_field reads one KEY=VALUE line out of the forwarder plan's
+        # output; the plan prints each key at most once.
+        plan_field() { printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n "s/^$1=//p"; }
+        if [[ "$(uname -s)" == "Linux" ]]; then
+          if ! MODEL_SERVER_PLAN="$(node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --plan "${HIVE_LOCAL_MODEL_URL}" "${RUNTIME}")"; then
+            exit 1
+          fi
+          if [[ "$(plan_field forward)" == "yes" ]]; then
+            # The forwarder authenticates every connection with the relay's
+            # model server key (it answers 401 to a first request without it
+            # and never dials the server for it): the gateway is reachable
+            # from other containers and LAN peers. No key, no forwarder: fail
+            # closed instead of exposing a loopback-only server (#25634). The
+            # key reaches the forwarder through its environment, never argv.
+            # Keep this message in step with relayModelForwarderNoKeyError in
+            # src/pkg/hivectl/relay_model_forwarder.go (hivectl's launcher).
+            if [[ -z "${HIVE_LOCAL_MODEL_KEY_ENV:-}" || -z "${!HIVE_LOCAL_MODEL_KEY_ENV:-}" ]]; then
+              echo "ERROR: the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder," >&2
+              echo "  which would expose it on the container network's gateway (reachable from other containers and LAN peers)." >&2
+              echo "  The forwarder requires the model server key on every connection: name it with" >&2
+              echo "  hivectl hives relay edit <name> --model-server-key-env <VAR> (and export VAR)," >&2
+              echo "  or bind the model server to an address the container can reach." >&2
+              exit 1
+            fi
+            MODEL_SERVER_PLAN_BIND="$(plan_field bind)"
+            MODEL_SERVER_PLAN_TARGET_HOST="$(plan_field target_host)"
+            MODEL_SERVER_PLAN_TARGET_PORT="$(plan_field target_port)"
+            MODEL_SERVER_FORWARDER_OUT="$(mktemp "${TMPDIR:-/tmp}/hive-model-forwarder.XXXXXX")"
+            HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}" \
+              node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --serve \
+              --bind "${MODEL_SERVER_PLAN_BIND}" --target-host "${MODEL_SERVER_PLAN_TARGET_HOST}" \
+              --target-port "${MODEL_SERVER_PLAN_TARGET_PORT}" >"${MODEL_SERVER_FORWARDER_OUT}" 2>&1 &
+            MODEL_SERVER_FORWARDER_PID=$!
+            # Wait (bounded) for the forwarder's port line; one that cannot
+            # bind exits on its own, so its output names the failure.
+            for _ in $(seq 1 100); do
+              MODEL_SERVER_FORWARD_PORT="$(sed -n 's/^port=//p' "${MODEL_SERVER_FORWARDER_OUT}" | head -n1)"
+              [[ -n "${MODEL_SERVER_FORWARD_PORT}" ]] && break
+              kill -0 "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || break
+              sleep 0.1
+            done
+            if [[ -z "${MODEL_SERVER_FORWARD_PORT}" ]]; then
+              # Kill BEFORE waiting: a forwarder still alive but silent past
+              # the poll budget would otherwise be waited on forever — the
+              # poll above is bounded, this wait must be too.
+              kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+              wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+              echo "ERROR: the local model gateway forwarder did not start:" >&2
+              cat "${MODEL_SERVER_FORWARDER_OUT}" >&2
+              rm -f "${MODEL_SERVER_FORWARDER_OUT}"
+              MODEL_SERVER_FORWARDER_OUT=""
+              exit 1
+            fi
+          fi
+        fi
+        # The forwarder port argument is deliberately UNQUOTED: a quoted empty
+        # third argument would fail local-model-endpoint.js's port check on
+        # every launch without a forwarder; the value is numeric or absent.
+        if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}" ${MODEL_SERVER_FORWARD_PORT:-})"; then
+          if [[ -n "${MODEL_SERVER_FORWARDER_PID}" ]]; then
+            kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+            wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+            rm -f "${MODEL_SERVER_FORWARDER_OUT}"
+          fi
           exit 1
         fi
         MODEL_SERVER_ARGS+=(-e "HIVE_LOCAL_MODEL_ENDPOINT=${MODEL_SERVER_ENDPOINT}")
@@ -2915,7 +2995,11 @@ contribute-hive backend="" mode="docker": check-version
           export HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}"
           MODEL_SERVER_ARGS+=(-e HIVE_LOCAL_MODEL_KEY)
         fi
-        echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container)"
+        if [[ -n "${MODEL_SERVER_FORWARD_PORT}" ]]; then
+          echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container, via the gateway forwarder ${MODEL_SERVER_PLAN_BIND}:${MODEL_SERVER_FORWARD_PORT} -> ${MODEL_SERVER_PLAN_TARGET_HOST}:${MODEL_SERVER_PLAN_TARGET_PORT})"
+        else
+          echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container)"
+        fi
       fi
       QUOTA_RESERVE_ARGS=()
       for quota_var in HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT \
@@ -2974,6 +3058,13 @@ contribute-hive backend="" mode="docker": check-version
       CLAUDE_RESTAGE_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        # #25178: the Linux loopback gateway forwarder lives exactly as long
+        # as the relay's container; stop it before the launch ends.
+        if [ -n "${MODEL_SERVER_FORWARDER_PID:-}" ]; then
+          kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+          wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+        fi
+        rm -f "${MODEL_SERVER_FORWARDER_OUT:-}" 2>/dev/null || true
         # #22412: stop re-staging the Claude login before the staging dir goes.
         if [ -n "${CLAUDE_RESTAGE_PID}" ]; then
           kill "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
