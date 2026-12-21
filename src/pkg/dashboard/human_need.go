@@ -176,6 +176,14 @@ func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
 func ownershipNeedsPersonFirst(code string) bool {
 	switch code {
 	case OwnershipReasonCIReportingStalled,
+		// A held PR asks a person to review it and release the hold. The
+		// stage reason it carries was recorded before the hold and stays
+		// frozen while the sweep skips held PRs, so it cannot downgrade the
+		// ask.
+		OwnershipReasonLevelGateHold,
+		OwnershipReasonOutreachHold,
+		OwnershipReasonPolicyHold,
+		OwnershipReasonHoldSourceUnknown,
 		OwnershipReasonHivePRFixStalled,
 		OwnershipReasonReviewAnsweredCheckMissing,
 		OwnershipReasonReviewRequiresHuman,
@@ -226,11 +234,13 @@ func (e ownershipEnv) humanNeedFactsForPR(pr github.PullRequest) HumanNeedFacts 
 	if e.fixerLane != nil {
 		f.FixerLane = e.fixerLane(pr.Repo)
 	}
-	// A branch the hive may modify (a fork PR with maintainer edit) is the
-	// one recorded fallback for a missing author permission: adoption can
-	// push the step itself. Without it the refusal stays a person's.
-	f.FallbackReady = pr.MaintainerCanModify
-	f.CanSupersedePush = pr.MaintainerCanModify
+	// FallbackReady and CanSupersedePush stay false here. The PR's
+	// MaintainerCanModify flag only says the branch is modifiable in
+	// principle: it is the fork author's own checkbox, it does not cover a
+	// diff under .github/workflows/ (the App cannot push that), and adoption
+	// is itself an operator action. None of that is a fallback that has
+	// fired, so a permission or push refusal stays the operator's until a
+	// caller can read a recorded fallback.
 	return f
 }
 

@@ -89,6 +89,29 @@ func TestTransientWaitDecisionKeepsReason(t *testing.T) {
 	if kept := transientWaitDecision(stalled, HumanNeedFacts{Reason: "check-pending"}); !kept.YourTurn {
 		t.Fatalf("a CI reporting stall was downgraded by its reason token: %+v", kept)
 	}
+	// A held PR's ask (review it, then release the hold) is never
+	// downgraded by the stage reason frozen from before the hold.
+	for _, code := range []string{OwnershipReasonLevelGateHold, OwnershipReasonOutreachHold, OwnershipReasonPolicyHold, OwnershipReasonHoldSourceUnknown} {
+		held := yourTurn(code, "Held - review it")
+		if kept := transientWaitDecision(held, HumanNeedFacts{Reason: "review-gate:awaiting-review-approval"}); !kept.YourTurn {
+			t.Fatalf("hold decision %s was downgraded by a frozen transient reason: %+v", code, kept)
+		}
+	}
+}
+
+// MaintainerCanModify is the fork author's checkbox, not a fallback that has
+// fired: a permission or push refusal on such a PR stays the operator's.
+func TestHumanNeedFactsForPRMaintainerCanModifyIsNoFallback(t *testing.T) {
+	for _, reason := range []string{"author-permission-missing", "fork-non-member", "workflow-permission"} {
+		env := ownershipEnv{stageReason: func(github.PullRequest) string { return reason }}
+		facts := env.humanNeedFactsForPR(github.PullRequest{Number: 7, MaintainerCanModify: true})
+		if facts.FallbackReady || facts.CanSupersedePush {
+			t.Fatalf("%s: MaintainerCanModify read as a recorded fallback: %+v", reason, facts)
+		}
+		if got := ClassifyHumanNeed(facts); got != HumanNeedPerson {
+			t.Fatalf("%s on a maintainer-editable PR = %s, want person", reason, got)
+		}
+	}
 }
 
 // A row with a stored decision can still be a transient wait: the stage

@@ -1276,7 +1276,11 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				// The one human-need rule (human_need.go): a machine wait in
 				// flight is not the operator's work. The decision keeps its
 				// reason code and text, so the row's caption and reason stay.
-				decision = transientWaitDecision(decision, env.humanNeedFactsForPR(pr))
+				// A held PR is never downgraded: its stage reason is frozen
+				// from before the hold, and the hold itself is a person's ask.
+				if !held {
+					decision = transientWaitDecision(decision, env.humanNeedFactsForPR(pr))
+				}
 				// Policy refusals block the PR. Missing an opt-in label is
 				// expected on people's PRs, so keep their recorded-stage decision.
 				if entry.wire.SuppressedStage != "" && !suppressedByOptInOnly(entry.wire.SuppressedStageReason) {
