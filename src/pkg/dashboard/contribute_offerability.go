@@ -334,6 +334,10 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
+	case withheldReasonReviewSettled:
+		// Not offered at all: the aggregate verdict already answered this
+		// head. "excluded" is the relay's existing key for that class.
+		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
 		return reason
@@ -396,6 +400,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "assigned to @" + strings.TrimPrefix(w.Assignees[0], "@")
 		}
 		return "assigned to someone else"
+	case withheldReasonReviewSettled:
+		return "already reviewed"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
