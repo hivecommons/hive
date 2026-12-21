@@ -92,7 +92,7 @@ DEFER_COMMENT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --progressive) PROGRESSIVE=1; shift;;
-    --defer-comment|--no-comment) DEFER_COMMENT=1; shift;;
+    --defer-comment) DEFER_COMMENT=1; shift;;
     --repo|-R) REPO="$2"; shift 2;;
     --repo=*) REPO="${1#*=}"; shift;;
     --number|-n) NUMBER="$2"; shift 2;;
@@ -300,11 +300,14 @@ if [ "$PROGRESSIVE" = "1" ]; then
       RESPONSE="$(post_verdict "$ONE" "true" "$BODY")" ||
         die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
       printf '%s\n' "$RESPONSE"
-      if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
-        REASON="$(printf '%s' "$RESPONSE" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
-        echo "hive-review-verdict: final verdict NOT recorded: $REASON" >&2
-        exit 1
+      if [ "$(printf '%s' "$RESPONSE" | jq -r '.status // ""' 2>/dev/null)" = "duplicate" ]; then
+        # A resumed fan-out whose last perspective an earlier turn recorded:
+        # the hive already holds the whole set (and posts any owed comment on
+        # this repeat), so this is not a failure.
+        echo "hive-review-verdict: perspective $((INDEX + 1))/$COUNT already recorded at this head; continuing" >&2
+        RESPONSE='{"ok":true,"status":"duplicate"}'
       fi
+      # A genuine refusal falls through to the single check after the loop.
     else
       STEP="$(post_verdict "$ONE" "false" "")" ||
         die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"

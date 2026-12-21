@@ -438,6 +438,28 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		admitted = append(admitted, reports[i])
 	}
 	if len(admitted) == 0 {
+		// Recovery: every perspective is on file, but an earlier completing
+		// submission may have recorded them and then failed to post the one
+		// aggregated comment. Post it now, once, so the PR is never left
+		// without the comment; otherwise a repeat is refused as before.
+		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
+		if externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) &&
+			!externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead) {
+			state.mu.RLock()
+			recoverPost := state.post
+			state.mu.RUnlock()
+			if recoverPost == nil {
+				recoverPost = c.postCommentOnlyReview
+			}
+			if err := recoverPost(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
+				Event: gh.Ptr("COMMENT"),
+				Body:  gh.Ptr(c.externalReviewBody(login, req.Body, onFile)),
+			}); err != nil {
+				return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedPost, Reason: "the verdicts are recorded but the aggregated review comment could not be posted; re-submit to retry the comment: " + err.Error(), HeadSHA: currentHead, Recorded: true}, err
+			}
+			externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
+			return ExternalVerdictResult{OK: true, Status: ExternalVerdictRecorded, Skipped: skipped, HeadSHA: currentHead, CommentPosted: true, Recorded: true}, nil
+		}
 		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
 			repo, req.Number, reports[0].Perspective, currentHead))
 	}
@@ -568,13 +590,30 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if post == nil {
 		post = c.postCommentOnlyReview
 	}
+	// A plain posting call that completes the head's coverage posts the ONE
+	// aggregated comment over every perspective on file plus its own, not
+	// just its own report. A plain call that does not complete coverage keeps
+	// the historic single-submission comment.
+	postedAggregate := false
 	if postComment {
-		body := c.externalReviewBody(login, req.Body, reports)
+		commentReports := reports
+		if prior := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List()); len(prior) > 0 {
+			merged := externalVerdictMergeReports(prior, reports, c.perspectives.List())
+			if externalVerdictCoverageComplete(merged, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) &&
+				!externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead) {
+				commentReports = merged
+				postedAggregate = true
+			}
+		}
+		body := c.externalReviewBody(login, req.Body, commentReports)
 		if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
 			Event: gh.Ptr("COMMENT"),
 			Body:  gh.Ptr(body),
 		}); err != nil {
 			return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedPost, Reason: "could not post the review: " + err.Error()}, err
+		}
+		if postedAggregate || externalVerdictCoverageComplete(reports, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) {
+			externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
 		}
 	}
 
@@ -620,32 +659,32 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// comment.
 	commentPosted := postComment
 	commentDeferred := false
+	var aggregatePostErr error
 	if !postComment {
 		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
-		if externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) {
+		// The marker keeps over-delivery past a capped asked set from posting
+		// a second aggregated comment: coverage stays complete for every
+		// later perspective, but the comment is owed only once per head.
+		switch {
+		case !externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead)):
+			commentDeferred = true
+		case externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead):
+			// Already posted for this head; nothing is owed.
+		default:
 			body := c.externalReviewBody(login, req.Body, onFile)
 			if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
 				Event: gh.Ptr("COMMENT"),
 				Body:  gh.Ptr(body),
 			}); err != nil {
 				// The verdicts ARE recorded; only the comment is missing.
-				// Reporting a retryable failure would invite a blind
-				// re-submit that the duplicate guard would then refuse, so
-				// this is a Result, not an error.
-				return ExternalVerdictResult{
-					OK:            false,
-					Status:        ExternalVerdictFailedPost,
-					Reason:        "the perspective verdicts were recorded but the aggregated review comment could not be posted; do not retry the verdicts blindly, check the hive log: " + err.Error(),
-					Perspectives:  externalVerdictPerspectives(recorded),
-					Skipped:       skipped,
-					HeadSHA:       currentHead,
-					CommentPosted: false,
-					Recorded:      true,
-				}, nil
+				// Re-submitting any recorded perspective retries the comment
+				// (the duplicate path posts it while no marker exists). The
+				// wake, evidence and notification below still run.
+				aggregatePostErr = err
+			} else {
+				externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
+				commentPosted = true
 			}
-			commentPosted = true
-		} else {
-			commentDeferred = true
 		}
 	}
 	// The same wake the resident watcher gets: recordReviewVerdict notifies the
@@ -664,6 +703,18 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	now := time.Now().UTC()
 	c.recordReviewEvidence(ctx, verdictReq, recorded, nil, now)
 	c.notifyReviewAction(verdictReq, now)
+	if aggregatePostErr != nil {
+		return ExternalVerdictResult{
+			OK:            false,
+			Status:        ExternalVerdictFailedPost,
+			Reason:        "the perspective verdicts were recorded but the aggregated review comment could not be posted; re-submit any recorded perspective to retry only the comment: " + aggregatePostErr.Error(),
+			Perspectives:  externalVerdictPerspectives(recorded),
+			Skipped:       skipped,
+			HeadSHA:       currentHead,
+			CommentPosted: false,
+			Recorded:      true,
+		}, nil
+	}
 	out := ExternalVerdictResult{
 		OK:              true,
 		Status:          ExternalVerdictRecorded,
@@ -935,10 +986,50 @@ func (c *Client) externalVerdictHeadOwed(repo string, number int, head string) [
 			owed = append(owed, p)
 		}
 	}
-	if len(owed) == 0 {
-		return set
-	}
 	return owed
+}
+
+// externalVerdictAggregatedMarker names the file recording that the one
+// aggregated comment was posted for a head.
+func externalVerdictAggregatedMarker(dir, repo string, number int, head string) string {
+	return filepath.Join(review.ReportDir(dir), review.ReportFilePrefix(repo, number)+"aggregated-"+strings.ToLower(strings.TrimSpace(head))+".posted")
+}
+
+func externalVerdictAggregatedPosted(dir, repo string, number int, head string) bool {
+	_, err := os.Stat(externalVerdictAggregatedMarker(dir, repo, number, head))
+	return err == nil
+}
+
+func externalVerdictMarkAggregatedPosted(dir, repo string, number int, head string) {
+	_ = os.WriteFile(externalVerdictAggregatedMarker(dir, repo, number, head), []byte("posted\n"), 0o600)
+}
+
+// externalVerdictMergeReports overlays this call's reports on those on file,
+// ordered by the configured perspectives, unknown ones last.
+func externalVerdictMergeReports(prior, mine []review.PerspectiveReport, order []review.Perspective) []review.PerspectiveReport {
+	by := map[review.Perspective]review.PerspectiveReport{}
+	for _, r := range prior {
+		by[r.Perspective] = r
+	}
+	for _, r := range mine {
+		by[r.Perspective] = r
+	}
+	out := make([]review.PerspectiveReport, 0, len(by))
+	for _, p := range order {
+		if r, ok := by[p]; ok {
+			out = append(out, r)
+			delete(by, p)
+		}
+	}
+	rest := make([]review.Perspective, 0, len(by))
+	for p := range by {
+		rest = append(rest, p)
+	}
+	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
+	for _, p := range rest {
+		out = append(out, by[p])
+	}
+	return out
 }
 
 func externalVerdictPRKey(repo string, number int) string {
