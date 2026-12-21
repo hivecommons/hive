@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -94,6 +96,10 @@ const (
 	clankerLaneSourceFixCI = "fix_ci"
 	// clankerLaneSourceFixReview is a PR whose reviewer asked for changes.
 	clankerLaneSourceFixReview = "fix_review"
+	// clankerLaneSourceRework is an author-owned PR returned to a contributor
+	// at stage/072 that the fix queue never carried
+	// (contribute_author_owned_lane.go).
+	clankerLaneSourceRework = "rework_author_owned"
 )
 
 // Release outcomes/reasons the lane records. They are the relay's own words
@@ -158,12 +164,13 @@ type clankerRoleWorkItem struct {
 	Lane     string `json:"lane,omitempty"`
 	Author   string `json:"author,omitempty"`
 	ClaimKey string `json:"claim_key"`
-	// CIState, FailingChecks, FailingCheckRunIDs, ChecksURL, Labels and Stage
-	// are populated only on the CI lane (clankerLaneCIQueue). They are the
-	// detail a CI worker needs to start: which checks are red on this exact
-	// head, the run id that pins one triage, a log link that survives a run
-	// id not being kept, and the stage/label state so a worker does not
-	// collide with a merge train or a held PR.
+	// CIState, FailingChecks, FailingCheckRunIDs, ChecksURL and Labels are
+	// populated only on the CI lane (clankerLaneCIQueue). They are the detail
+	// a CI worker needs to start: which checks are red on this exact head,
+	// the run id that pins one triage, and a log link that survives a run id
+	// not being kept. Stage is set on the CI lane and on an author-owned
+	// rework item (clankerLaneSourceRework), so a worker sees the stage label
+	// it must not collide with.
 	CIState            string   `json:"ci_state,omitempty"`
 	FailingChecks      []string `json:"failing_checks,omitempty"`
 	FailingCheckRunIDs []int64  `json:"failing_check_run_ids,omitempty"`
@@ -623,6 +630,46 @@ func (st *clankerLaneClaimStore) Releases() []clankerLaneReleaseRecord {
 	return append([]clankerLaneReleaseRecord(nil), st.releaseLog...)
 }
 
+// settledAtHeadAnyRole reports whether ANY role's lane still owns repo#number
+// after a push at currentHead. The board captions an author-owned rework row
+// without a role, so it asks the role-agnostic question: if one role's
+// released-after-push settlement is live for this head, the item is not on
+// offer to a worker in practice, and the caption must not claim it is
+// (hivecommons/hive#25844 review).
+func (st *clankerLaneClaimStore) settledAtHeadAnyRole(repo string, number int, currentHead string) bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	for key, s := range st.settled {
+		_, item, ok := strings.Cut(key, "\x00")
+		if !ok {
+			continue
+		}
+		itemRepo, numText, ok := strings.Cut(item, "#")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(numText)
+		if err != nil || n != number || !laneRepoMatches(itemRepo, normalizeClankerLaneRepo(repo)) {
+			continue
+		}
+		if !now.Before(s.Until) {
+			delete(st.settled, key)
+			continue
+		}
+		currentHead = strings.TrimSpace(currentHead)
+		if s.HeadSHA != "" && currentHead != "" && !strings.EqualFold(s.HeadSHA, currentHead) {
+			delete(st.settled, key)
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // settledFor reports whether the item is still owned by CI/review after a
 // push. currentHead is the head the item carries NOW: a different head means a
 // real new change happened, so the settlement is cleared and the item is
@@ -841,12 +888,31 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		queue := snapshot.Queue
-		resp.Total = len(queue)
-		resp.LaneTotal = len(queue)
-		resp.OfferableTotal = len(queue)
+		// The reviewer lane offers only heads a reviewer can still claim:
+		// the swarm has no aggregate verdict for the current head, or it has
+		// one but the aggregate is still being collected (ReviewIncomplete).
+		// Every other head is a JUDGED head: a settled verdict already
+		// answers it, so re-offering it inflates the lane the cluster
+		// autoscaler scales the reviewer pool on. A judged head must not
+		// vanish, though: it is withheld with its reason so the board can
+		// explain every queue row.
+		//
+		// Do NOT test confidence_score here. It is a MERGEABILITY score capped
+		// at ConfidenceNeedsAttentionCap (3) whenever any perspective returns
+		// requires_human, so a fully covered, fully reviewed head can
+		// legitimately score 3. ReviewIncomplete, not the score, says whether
+		// the aggregate is still owed perspectives.
+		claims := s.clankerLaneClaims()
+		withheldRows := []clankerRoleWorkWithheld{}
+		offerableTotal := 0
 		for _, entry := range queue {
+			if !reviewerLaneHeadClaimable(entry) {
+				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry))
+				continue
+			}
+			offerableTotal++
 			if len(resp.Items) >= limit {
-				break
+				continue
 			}
 			item := clankerRoleWorkItem{
 				Source:   string(clankerLaneReviewQueue),
@@ -858,7 +924,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				URL:      entry.URL,
 				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
 			}
-			if claims := s.clankerLaneClaims(); claims != nil {
+			if claims != nil {
 				if claim, held := claims.liveClaim(role, entry.Repo, entry.Number); held {
 					item.ClaimedBy = claim.Holder
 					item.ClaimExpiresAt = claim.ExpiresAt
@@ -866,12 +932,25 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.Items = append(resp.Items, item)
 		}
+		// The totals are the PRE-page depths, the same rule the issue lane's
+		// clankerUnclaimedItems applies: the withheld array is one page capped
+		// at clankerLaneWorkMaxLimit, but lane_total counts every withheld
+		// head, so a hub with more judged heads than one page reports its true
+		// depth instead of silently shrinking.
+		withheldTotal := len(withheldRows)
+		if len(withheldRows) > clankerLaneWorkMaxLimit {
+			withheldRows = withheldRows[:clankerLaneWorkMaxLimit]
+		}
+		resp.Withheld = withheldRows
+		resp.OfferableTotal = offerableTotal
+		resp.LaneTotal = offerableTotal + withheldTotal
+		resp.Total = resp.LaneTotal
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 		resp.LaneTotal = resp.Total
 		resp.OfferableTotal = resp.Total
 	case clankerLaneIssues:
-		items, withheldRows, offerable, withheldTotal := s.clankerUnclaimedItems(role, limit)
+		items, withheldRows, offerable, withheldTotal := s.clankerUnclaimedItems(r.Context(), role, limit)
 		resp.Items = items
 		resp.Withheld = withheldRows
 		resp.OfferableTotal = offerable
@@ -892,9 +971,11 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 // when either list is truncated for the payload. Items settled after a push
 // are left out until their head moves or the settlement lapses (CI/review own
 // them meanwhile).
-func (s *Server) clankerUnclaimedItems(role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal int) {
+func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal int) {
 	items, withheld = s.clankerIssueLaneItems(role, 0)
-	items = append(items, s.clankerFixLaneItems(role)...)
+	fixItems, fixWithheld := s.clankerFixLaneItems(ctx, role)
+	items = append(items, fixItems...)
+	withheld = append(withheld, fixWithheld...)
 	// The operator's explicit queue pin is the top key on both surfaces
 	// (#queue-reorder), then the shared end-user/priority/age order.
 	s.sortUnclaimedByOperatorPin(items)
@@ -941,15 +1022,19 @@ func (s *Server) sortUnclaimedByOperatorPin(items []clankerRoleWorkItem) {
 // that failed CI and the PRs whose reviewer asked for changes. The fix queue
 // is lane-agnostic by design (pkg/fixqueue: any free relay, any identity), so
 // these are offered to every issue lane rather than filtered by the role's
-// keyword lane.
-func (s *Server) clankerFixLaneItems(role string) []clankerRoleWorkItem {
+// keyword lane. Author-owned rework the queue never carried follows the same
+// rule (contribute_author_owned_lane.go): offered when the owner has no live
+// lane here, withheld as owner_working when the owner's own clanker is on it.
+func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
 	hub := s.contributeHub
 	if hub == nil {
-		return nil
+		return nil, nil
 	}
 	now := time.Now()
 	claims := s.clankerLaneClaims()
-	items := []clankerRoleWorkItem{}
+	items = []clankerRoleWorkItem{}
+	withheld = []clankerRoleWorkWithheld{}
+	queued := map[string]bool{}
 	for _, it := range hub.fixQueue().Queued("") {
 		source := clankerLaneSourceFixCI
 		if it.HumanChangesRequested {
@@ -959,6 +1044,7 @@ func (s *Server) clankerFixLaneItems(role string) []clankerRoleWorkItem {
 			// Released after a push and no new head since: CI/review own it.
 			continue
 		}
+		queued[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)] = true
 		item := clankerRoleWorkItem{
 			Source:       source,
 			Role:         role,
@@ -979,7 +1065,14 @@ func (s *Server) clankerFixLaneItems(role string) []clankerRoleWorkItem {
 		}
 		items = append(items, item)
 	}
-	return items
+	// Author-owned rework the fix queue never carried: a PR returned to an
+	// owner identity's clanker is offered to the shared lane when that clanker
+	// has no live relay here (measured live, 2026-12-21). Items already queued
+	// above are not listed twice.
+	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(ctx, role, queued, now)
+	items = append(items, reworkItems...)
+	withheld = append(withheld, reworkWithheld...)
+	return items, withheld
 }
 
 // clankerIssueLaneItems lists the actionable issues in role's lane, split by
@@ -1236,7 +1329,7 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // repo, or the status snapshot's repo Full). Callers key every claim on that
 // value, so a short name and a qualified name for one repository share one
 // claim and one item cannot be held twice.
-func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
+func (s *Server) claimInLane(ctx context.Context, role, repo string, number int) (string, bool) {
 	if s == nil {
 		return "", false
 	}
@@ -1246,7 +1339,7 @@ func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
 	case clankerLaneCIQueue:
 		return s.claimInCIQueueLane(repo, number)
 	}
-	return s.claimInIssueLane(role, repo, number)
+	return s.claimInIssueLane(ctx, role, repo, number)
 }
 
 // laneRepoMatches reports whether a lane item's repo spelling names the
@@ -1256,6 +1349,35 @@ func laneRepoMatches(have, want string) bool {
 	return have == want || strings.HasSuffix(have, "/"+want)
 }
 
+// reviewerLaneHeadClaimable is the ONE predicate the reviewer lane lists and
+// claims by, so listing and claiming cannot disagree: a head is claimable only
+// when the swarm has no aggregate verdict for its current head (!Reviewed), or
+// it has one that is still being collected (ReviewIncomplete). The local
+// reviewer farm applies the same rule client-side (bin/reviewer-farm.sh,
+// `select(.reviewed != true or .review_incomplete == true)`).
+//
+// ConfidenceScore is deliberately not read: it is a mergeability score capped
+// at 3 by ConfidenceNeedsAttentionCap for any requires_human perspective, so a
+// fully covered head can score 3 (see src/pkg/review/confidence.go).
+func reviewerLaneHeadClaimable(entry ghpkg.ReviewQueueEntry) bool {
+	return !entry.Reviewed || entry.ReviewIncomplete
+}
+
+// reviewerLaneWithheldRow explains a judged head the reviewer lane will not
+// offer: a settled aggregate verdict already answers this exact head.
+func reviewerLaneWithheldRow(entry ghpkg.ReviewQueueEntry) clankerRoleWorkWithheld {
+	return clankerRoleWorkWithheld{
+		Repo:     entry.Repo,
+		Number:   entry.Number,
+		Title:    entry.Title,
+		URL:      entry.URL,
+		Reason:   withheldReasonReviewSettled,
+		Filtered: withheldFilteredKey(withheldReasonReviewSettled),
+		Short:    withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonReviewSettled}),
+		Detail:   withheldReasonLabel(withheldReasonReviewSettled),
+	}
+}
+
 func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) {
 	snapshot, err := s.reviewQueueSnapshot(time.Now())
 	if err != nil {
@@ -1263,9 +1385,15 @@ func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) 
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, entry := range snapshot.Queue {
-		if entry.Number == number && laneRepoMatches(entry.Repo, want) {
-			return entry.Repo, true
+		if entry.Number != number || !laneRepoMatches(entry.Repo, want) {
+			continue
 		}
+		// A judged head is listed as withheld, so it must not be claimable:
+		// the same predicate the listing applied decides the claim.
+		if !reviewerLaneHeadClaimable(entry) {
+			return "", false
+		}
+		return entry.Repo, true
 	}
 	return "", false
 }
@@ -1285,7 +1413,7 @@ func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
 	return "", false
 }
 
-func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) {
+func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number int) (string, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -1311,7 +1439,10 @@ func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) 
 			return r.Full, true
 		}
 	}
-	return "", false
+	// An author-owned rework PR is in the lane without being an actionable
+	// issue: the fix list carries it (contribute_author_owned_lane.go), so the
+	// claim must be accepted here too instead of answering not_in_lane.
+	return s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
 }
 
 // canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's
@@ -1348,7 +1479,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	lane := resolveClankerLane(s.laneConfig(), role)
-	canonicalRepo, inLane := s.claimInLane(role, req.Repo, req.Number)
+	canonicalRepo, inLane := s.claimInLane(r.Context(), role, req.Repo, req.Number)
 	if !inLane {
 		reason := "item is not in the " + role + " lane"
 		if lane.Kind == clankerLaneCIQueue {

@@ -1086,7 +1086,7 @@
     // nested menu toggled by its item). A menu with hints is ham-menu-hinted
     // (wider, hints stacked and wrapping).
     function stageTrackerMenuHtml(actions, head) {
-      return `<div class="ham-menu${stageTrackerMenuHasHints(actions) ? ' ham-menu-hinted' : ''}" role="menu" aria-label="Row actions" tabindex="-1">${head ? `<div class="ham-menu-head">${esc(head)}</div>` : ''}${actions.map(stageTrackerMenuItemHtml).join('')}</div>`;
+      return `<div class="ham-menu${stageTrackerMenuHasHints(actions) ? ' ham-menu-hinted' : ''}" role="menu" aria-label="Row actions" tabindex="-1">${head ? `<div class="ham-menu-head" title="${esc(head)}">${esc(head)}</div>` : ''}${actions.map(stageTrackerMenuItemHtml).join('')}</div>`;
     }
     // Pure: place the menu at the pointer, flipped/clamped to stay on screen.
     function stageTrackerMenuPosition(x, y, w, h, vw, vh) {
@@ -1546,7 +1546,7 @@
       const redundantOf = Number(d.redundant_of) || 0;
       const redundantChip = redundantOf ? `<p class="ham-decision-redundant"><span class="ham-chip" title="${esc('A reviewer found this change already on the base through #' + redundantOf)}">redundant of #${redundantOf}</span></p>` : '';
       return `<div class="ham-decision-pop" role="dialog" aria-label="${esc('Needs human on ' + ref)}" tabindex="-1">
-        <div class="ham-decision-head">${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}</div>
+        <div class="ham-decision-head" title="${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}">${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}</div>
         <h4 class="ham-decision-h">Why Hive is waiting</h4>
         <p class="ham-decision-q">${esc(whyOne)}</p>${redundantChip}
         ${typeof stageTrackerPresenceTip === 'function' && stageTrackerPresenceTip(item, nowMs) ? `<p class="ham-decision-presence">${stageTrackerPresenceDotHtml(item, nowMs)}${esc(stageTrackerPresenceTip(item, nowMs))}</p>` : ''}
@@ -2251,7 +2251,6 @@
     const STAGE_TRACKER_PLAN_TITLE = 'Let hive decide';
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
-    const STAGE_TRACKER_PLAN_TITLE_MAX = 48;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
     // the dialog is a deliberate read, not a dense row.
@@ -2266,10 +2265,6 @@
       text = text.charAt(0).toUpperCase() + text.slice(1);
       return /[.!?]$/.test(text) ? text : text + '.';
     }
-    function stageTrackerPlanTruncate(text, max) {
-      text = String(text || '').trim();
-      return text.length > max ? text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : text;
-    }
     // Pure: one view model for every decision the preview can show — a
     // PR or an issue; direction, adopt, close, approve, recommend-only.
     //   { title, subject, finding, decisions: [{ ref, sentence, why, unchecked, next[], saw[], rule, rationale }],
@@ -2278,8 +2273,8 @@
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
     // The finding is the row's sentinel preface, or, when the row predates
-    // the alert, the plan's own sentinel_finding: the chip and the danger
-    // primary follow the server's sentinel label either way.
+    // the alert, the plan's own sentinel_finding: the danger
+    // primary follows the server's sentinel label either way.
     // Pure: the contributors the server could prove touched this item, in the
     // order it sent them (newest first). A malformed entry is dropped rather
     // than drawn as an empty face.
@@ -2366,7 +2361,10 @@
       let subject = plans.length + ' items';
       if (plans.length === 1) {
         subject = plans[0].ref || ('#' + plans[0].number);
-        if (plans[0].title) subject += ' · ' + stageTrackerPlanTruncate(plans[0].title, STAGE_TRACKER_PLAN_TITLE_MAX);
+        // The subject names the decision in full: never cut the title the
+        // operator is deciding on (the dialog wraps it, the phone sheet
+        // scrolls) — a mid-word "…" hid what was at stake.
+        if (plans[0].title) subject += ' · ' + plans[0].title;
       }
       const decisions = plans.map(pl => ({
         ref: pl.ref || ('#' + pl.number),
@@ -2443,7 +2441,7 @@
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -2597,7 +2595,7 @@
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'
@@ -2672,7 +2670,7 @@
       }).join('');
       const retry = stageTrackerDelegatePlanRetryable(failed);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">'
         + blocks
         + '<p class="ham-plan-error-rails">' + esc(STAGE_TRACKER_PLAN_NO_PREVIEW_NO_DECISION) + '</p>'
@@ -2683,7 +2681,7 @@
     function stageTrackerDelegatePlanSubject(items) {
       items = items || [];
       if (items.length !== 1) return items.length + ' items';
-      return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + stageTrackerPlanTruncate(items[0].title, STAGE_TRACKER_PLAN_TITLE_MAX) : '');
+      return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '');
     }
     // Pure: what the preview shows once load() settles, as { html } for the
     // content (the buttons stay put) plus { view, would } when there is a

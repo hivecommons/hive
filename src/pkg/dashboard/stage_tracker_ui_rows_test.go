@@ -62,7 +62,7 @@ assert.ok(row.includes('<span class="ham-badge ham-title-tag" title="Filed by [s
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 9, kind: 'pr', title: 'Paused', stage: 0, caption: 'No stage recorded yet', labels: ['do-not-merge/hold'], modifiers: ['hold'] }, stages, ctx);
 assert.deepStrictEqual(segStates(row), ['active ham-open-hold ham-human-gated', T, T, T, T, T, 'todo cap']);
 assert.ok(!row.includes('ham-mod-hold">hold</span>') && row.includes('ham-human-gate') && row.includes('Needs human · hold'), row);
-assert.ok(tooltip(row).includes('Open · on hold (do-not-merge/hold) · No stage recorded yet · acme/console'), tooltip(row));
+assert.ok(tooltip(row).includes('Open · hold (do-not-merge/hold) · No stage recorded yet · acme/console'), tooltip(row));
 
 // Open and awaiting triage: the action chip reads "triage needed"; the Open
 // column itself is untouched (owner: the Open column keeps its behaviour —
@@ -181,7 +181,7 @@ row = stageTrackerRowHtml({ repo: 'acme/console', number: 32, kind: 'pr', title:
 assert.ok(!row.includes('ham-open-draft') && !row.includes('>Draft'), 'draft past Open is a chip, not an Open word: ' + row);
 assert.ok(row.includes('ham-mod-draft"'), row);
 assert.strictEqual(stageTrackerHeadline({ stage: 0, modifiers: ['draft'] }), 'Open · draft');
-assert.strictEqual(stageTrackerHeadline({ stage: 0, modifiers: ['hold', 'draft'] }), 'Open · on hold', 'hold leads the headline too');
+assert.strictEqual(stageTrackerHeadline({ stage: 0, modifiers: ['hold', 'draft'] }), 'Open · hold', 'hold leads the headline too');
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 24, kind: 'issue', title: 'Staged', stage: 10, stage_since: new Date(now - 3 * 86400000).toISOString() }, stages, ctx);
 assert.ok(!row.includes('since '), 'a staged item has no Open age');
 assert.strictEqual(stageTrackerCurrentStageHtml({ stage: 0, stage_since: new Date(now - 14 * 3600000).toISOString() }, stages, null, now), '<p class="ham-current-stage">Open · since 14h</p>', 'the compact caption carries it too');

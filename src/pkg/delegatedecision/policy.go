@@ -706,7 +706,15 @@ func Decide(in Input) Decision {
 func decisionComment(text string) Action { return Action{Kind: ActionCommentDecision, Text: text} }
 
 func ownerOnlyDecision(in Input, rationale string) Decision {
-	text := "owner action required: " + ownerAction(in)
+	action := ownerAction(in)
+	// Only the reviewer's question asks anyone to act: a PR title or body can
+	// describe branch protection in passing. A question that also names a
+	// credential keeps the credential advice.
+	if in.Kind == KindPR && strings.Contains(strings.ToLower(in.Question), "branch protection") && !secretsRE.MatchString(in.Question) {
+		action = "verify the repository's branch protection and answer the reviewer's question before releasing the hold"
+		rationale = "a repository administrator must verify branch protection"
+	}
+	text := "owner action required: " + action
 	return Decision{
 		Verdict: VerdictOwnerOnly, Rule: "owner-only", Text: text, Rationale: rationale, KeepsPark: true,
 		Actions: []Action{
