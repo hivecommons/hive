@@ -11,6 +11,49 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.357.0)
+
+### Added
+
+- Every open issue now carries an explicit stage: issues the pipeline holds out on purpose — held, blocked on an unmerged PR, standing meta/tracker issues, work whose remainder a person's recorded decision holds, and issues the project's issue filter sidelined — derive the new `stage/005-excluded` (its reason naming why) instead of no stage at all. Measured on the live hive (2026-12-21), 18-19 open issues sat in no lane, invisible to every stage-reading surface and permanently inflating the "no stage" count; the first sweep after the deploy backfills each of them once, logs every correction, and is idempotent from there. 005 is bookkeeping, never a rung: the claim gate still refuses these issues by their own labels, no move onto it is a regression, it never stalls or nudges, and a held issue still reads "Open · on hold" — now beside its stage instead of blank. Only the terminal states (a closed issue, a merged PR awaiting confirmation) stay stageless.
+- A review an external reviewer has claimed now reads as work in flight on the activity monitor: a PR held by a role-work review-lane claim or a reviewer-farm presence heartbeat reports `review_activity.state` `assigned` with the holder as the actor, before the first perspective verdict lands. Previously such PRs reported `unassigned` (16 on the live hive, 2026-12-21), so an operator could not tell a claimed review from an idle queue entry; unclaimed PRs keep `not_started`/`unassigned`, and settled verdicts are never rewritten. Only a live claim counts: a presence item the runner reports finished, or a worker the live role, grant and trust gate now refuses (a grant revoked or a trust tier downgraded mid-lease), no longer marks the PR as claimed, and the earliest live claim wins when two workers name the same PR.
+
+### Fixed
+
+- A pull request the merge gate holds because a workflow run on its head failed, when no required check is red, now reaches a person instead of showing as "Will merge on its own": it appears in Your turn on the Overview card's Other row, naming the failed run, since nothing in the hive re-runs or fixes that run ([#25791](https://github.com/hivecommons/hive/issues/25791)).
+
+## 2026-12-21 (v6.356.6)
+
+### Changed
+
+- The dashboard now says in plain words why a LiteLLM alias's real model is unknown, for example "real model unknown (their LiteLLM proxy refused the lookup)" in place of "router alias (upstream unknown: proxy answered 403 to /model/info)", shows that reason in red, and names the contributor's fix in its tooltip ([#25789](https://github.com/hivecommons/hive/issues/25789)).
+
+## 2026-12-21 (v6.356.5)
+
+### Fixed
+
+- The dashboard's needs-human figure is now zero when nothing needs a person: one rule classifies an item's wait from its stage reason, so a CI check still running, the hive's own review gate awaiting a verdict, a red check a fixer lane will pick up, and a change request on the hive's own relay are no longer counted as human work (they keep their stage, caption and reason and read as moving), while a decision, a sentinel or needs-rebase confirmation, a held PR, the stale safety net, a missing App permission and a fork or workflow push refusal still are. The inbox, the status payload and the Activity monitor all read the same rule, and a stage reason recorded on an older head no longer counts, so the three can no longer disagree (#25763).
+- An issue an open pull request claims is now always staged `stage/040-covered-by-pr` — the same fact the scanner lane refuses an offer under (`open_pr_claim`, including a hive-authored `Refs #N` claim), read from the same claim ledger the lane reads — instead of sitting at `stage/010-actionable`, and the issue-stage sweep, every-cycle claim backfill and out-of-cycle claim facts now agree on that predicate; closing the PR unmerged returns the issue to `stage/010-actionable` as before. The Overview's Actionable-now count no longer counts a row whose stage says a PR covers it, so the count can no longer advertise work no scanner can take while operators read the scanners as idle (hivecommons/pluk#601, [#611](https://github.com/hivecommons/pluk/issues/611)).
+
+## 2026-12-21 (v6.356.4)
+
+### Fixed
+
+- The stall fallback no longer labels `needs-human` on a pull request that is already waiting on a person (ready for a maintainer's merge, parked on a decision, or already labelled `needs-human`), and so no longer moves a hand-merge PR to "needs decision" or fires again on its own label; a row nobody is asked about is still escalated ([#25793](https://github.com/hivecommons/hive/issues/25793)).
+
+## 2026-12-21 (v6.356.3)
+
+### Fixed
+
+- The dashboard now lists a ready-for-merge pull request whose current commit the hive's review asked to change under Review, instead of "No rule matched", so a person reads the review before merging it (#25802).
+
+## 2026-12-21 (v6.356.2)
+
+### Fixed
+
+- An issue whose claim came from a contributor's no_work_needed verdict (or a cross-repo `Part of owner/repo#N`) no longer flips between `stage/010-actionable` and `stage/040-covered-by-pr` on every full scan: the duplicate-PR guard now keys the claim ledger by the configured repo spelling, which #18839 added but never switched on ([#25787](https://github.com/hivecommons/hive/issues/25787)).
+- The Live activity pane now links each pull request named on a "finished fix attempt" row to that PR on GitHub, the way it already links the issue on a "completed" row (hivecommons/hive#25795).
+
 ## 2026-12-21 (v6.356.1)
 
 ### Security
