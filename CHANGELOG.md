@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.2)
+
+### Fixed
+
+- The "Let hive decide" preview and the Needs human decision popover now show the item's full title instead of cutting it mid-word with an ellipsis, so an operator can read what they are deciding on; long titles wrap, and the popover scrolls rather than leaving the viewport.
+
+## 2026-12-21 (v6.358.1)
+
+### Fixed
+
+- Merges by anyone other than the hive's own sweep on a Forgejo or GitLab forge now reach the merged ledger: the dashboard's closed sweep reads those forges' recently merged pull requests and records them, so the Activity Monitor's merge count and the PR-throughput counters reflect a busy forge the way a GitHub hive's do ([#25602](https://github.com/hivecommons/hive/issues/25602)).
+
+## 2026-12-21 (v6.358.0)
+
+### Added
+
+- The contributor dashboard's Live activity pane now says how long each completed or failed run took ("took 47m"), using the same duration the run log records, and shows a failed run's error message in red ([#25790](https://github.com/hivecommons/hive/issues/25790)).
+
 ## 2026-12-21 (v6.357.0)
 
 ### Added
