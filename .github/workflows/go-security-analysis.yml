@@ -258,7 +258,7 @@ jobs:
       # Installed by version rather than via a marketplace action so the tool
       # itself is pinned and the supply chain is one hop shorter.
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
       - name: Scan
         working-directory: src

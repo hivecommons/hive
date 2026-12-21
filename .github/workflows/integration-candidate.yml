@@ -2604,7 +2604,7 @@ jobs:
     - name: Download Go modules (retry transient proxy resets)
       uses: ./.github/actions/go-mod-download-retry
     - name: Install govulncheck
-      run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
     - name: Scan
       working-directory: src
       run: govulncheck ./... ./crux/...
