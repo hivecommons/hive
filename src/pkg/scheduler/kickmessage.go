@@ -475,6 +475,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 			targetIssues = filterIssuesByRepo(classifiedIssues, repo)
 		}
 		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
+		targetIssues = s.withoutChurnedIssues(agentName, targetIssues)
 		elideStuffed := s.dropStuffedContext(agentName)
 		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed)
 		if idleReason != "" {

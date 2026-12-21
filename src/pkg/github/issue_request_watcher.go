@@ -1369,9 +1369,19 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
+		closeNote := ""
+		if strings.TrimSpace(req.OverrideReason) != "" {
+			// The agent's reason is agent-written text like a comment body:
+			// the same relay filter and attribution trailer apply.
+			closeNote = c.relayBody(req.Agent, req.OverrideReason)
+			if c.attributionTrailerOn() {
+				closeNote = AppendTrailer(closeNote, meta)
+			}
+		}
 		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
 			OverrideReason: req.OverrideReason,
 			StateReason:    req.StateReason,
+			CloseComment:   closeNote,
 		})
 		if err == nil {
 			resp.OK = true

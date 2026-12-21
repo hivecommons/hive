@@ -1208,6 +1208,23 @@ function paneUnknownAPIErrorLine(text) {
   return null;
 }
 
+// The two rows claude draws the count on: the footer ("⏵⏵ auto mode on ·
+// 1 shell · …") and the turn summary ("✻ Worked for 4s · 3 shells, 1 monitor
+// still running"). Both are anchored to claude's glyphs so prose cannot match.
+const CLAUDE_BACKGROUND_WORK = [
+  /^\s*⏵⏵.*·\s*\d+ (?:shells?|monitors?)\b/,
+  /^\s*[✻✶✽] .*\b\d+ (?:shells?|monitors?) still running\b/,
+];
+
+// paneShowsBackgroundWork reports whether claude says a background shell or
+// monitor it started is still running (hivecommons/hive#25699). It says
+// nothing about the turn: classifyPane() still owns that (#5162).
+function paneShowsBackgroundWork(text, backend) {
+  if (normalizePaneBackend(backend) !== 'claude') return false;
+  return String(text || '').split('\n').slice(-15)
+    .some(line => CLAUDE_BACKGROUND_WORK.some(re => re.test(line)));
+}
+
 function classifyPane(text, backend, deps = {}) {
   backend = normalizePaneBackend(backend);
   if (backend === 'codex' && codexQuotaExhaustion(text)) return PANE_STATE_FATAL_API_ERROR;
@@ -1622,4 +1639,5 @@ module.exports = {
   // Failure-reason classification for task_failed (#22321, part of #22313).
   environmentFailureReason,
   classifyPane,
+  paneShowsBackgroundWork,
 };

@@ -772,12 +772,20 @@
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
+      // The hub's own refusal word for this runner, verbatim: it names the
+      // missing gate (grant, allow-list, trust floor) instead of the UI
+      // guessing. Only a not-authorized runner carries one.
+      const unauthReason = String((instance && instance.authorizationReason) || '');
+      const unauthBadge = instance && instance.notAuthorized
+        ? '<span class="oc-clanker-instance-unauth" title="' + esc(unauthReason || 'the hub will not admit this runner for this role') + '">not authorized</span>'
+        : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
         : '<span class="oc-clanker-idle">idle</span>';
       return '<div class="oc-clanker-instance">' +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
+        unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
         body + '</div>';
     }
@@ -798,6 +806,46 @@
         try { localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved)); } catch (_) {}
       }
     }
+
+    // Owner actions on a not-authorized Clanker row: Authorize writes the
+    // missing grant through the hub's config path, Block revokes it and
+    // refuses the live runner. Both POST /api/contribute/clanker-grant
+    // (owner-gated server side) and then ask for a full status refresh, so
+    // the row re-renders from what the hub now says rather than from an
+    // optimistic flip. A failure re-syncs the same way: the buttons carry no
+    // local state of their own.
+    async function ocClankerRunnerAuthAction(el, action) {
+      const key = String((el && el.dataset && el.dataset.clankerAgent) || '');
+      const split = key.indexOf(':');
+      if (split <= 0) return;
+      const role = key.slice(0, split);
+      const login = key.slice(split + 1);
+      if (el) el.disabled = true;
+      try {
+        const resp = await fetch('/api/contribute/clanker-grant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ login: login, role: role, action: action })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        if (typeof showToast === 'function') {
+          showToast(action === 'authorize'
+            ? 'Grant written for ' + role + ' — refreshing from the hub'
+            : 'Runner refused for ' + role + ' — refreshing from the hub', 'success');
+        }
+      } catch (err) {
+        if (typeof showToast === 'function') {
+          showToast('Clanker grant action failed: ' + (err && err.message ? err.message : err), 'error');
+        }
+      } finally {
+        if (el) el.disabled = false;
+        if (typeof refreshStatus === 'function') refreshStatus();
+      }
+    }
+
+    function ocClankerAuthorize(el) { return ocClankerRunnerAuthAction(el, 'authorize'); }
+
+    function ocClankerBlock(el) { return ocClankerRunnerAuthAction(el, 'block'); }
 
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
@@ -879,6 +927,20 @@
             // each child instance carries its own transport marker.
             const externalCount = group.filter(function(m) { return m && m.transport === 'external'; }).length;
             const external = externalCount === n;
+            // LIVE BUT NOT AUTHORIZED: the hub would refuse this person's
+            // role claim today (revoked grant, missing allow-list entry,
+            // trust floor). Distinct from "no runner registered", which
+            // means nothing is connected at all. The server stamps each row
+            // with its refusal reason; the pill's hover and the group's own
+            // hover carry it verbatim so the owner can see WHICH gate is
+            // missing without a second round trip.
+            const unauthorizedCount = group.filter(function(m) { return m && m.notAuthorized; }).length;
+            const unauthorizedReasons = [];
+            group.forEach(function(m) {
+              if (!m || !m.notAuthorized) return;
+              const reason = String(m.authorizationReason || 'the hub will not admit this runner for this role');
+              if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
+            });
             const instance = n === 1 ? String((first && first.instance) || '') : '';
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
@@ -912,6 +974,11 @@
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
             if (itemsText) tip += '\n' + itemsText;
+            if (unauthorizedCount > 0) {
+              tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
+                ' - the hub would refuse this role claim today:' +
+                unauthorizedReasons.map(function(reason) { return '\n  ' + reason; }).join('');
+            }
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids. An
@@ -931,6 +998,26 @@
             const badge = external
               ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
               : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
+            const unauthTitle = unauthorizedReasons.length
+              ? unauthorizedReasons.join('\n')
+              : 'the hub will not admit this runner for this role';
+            const unauthPill = unauthorizedCount > 0
+              ? '<span class="oc-clanker-unauthorized" role="img" aria-label="Live but not authorized: the hub will refuse this role claim" title="' + esc(unauthTitle) + '">🔒 ' +
+                (unauthorizedCount === n ? 'not authorized' : esc(String(unauthorizedCount)) + ' not authorized') + '</span>'
+              : '';
+            // Owner actions for a not-authorized row. They sit OUTSIDE the
+            // disclosure button (buttons cannot nest) as a sibling bar the
+            // owner can reach without expanding; a non-owner sees the state
+            // and no actions. Both buttons end in a hub refresh, never an
+            // optimistic flip of the row.
+            const authRow = unauthorizedCount > 0 && window._hiveRole === 'owner'
+              ? '<div class="oc-clanker-auth-row">' +
+                '<span class="oc-clanker-auth-reason" title="' + esc(unauthTitle) + '">' + esc(unauthTitle) + '</span>' +
+                '<span class="oc-clanker-auth-actions">' +
+                '<button type="button" class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="ocClankerAuthorize" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Write the missing grant so ' + esc(login) + ' may run ' + esc(role) + '">Authorize</button>' +
+                '<button type="button" class="hv-btn btn-danger" data-ux-tier="advanced" data-action="ocClankerBlock" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Revoke ' + esc(login) + '\'s grant and refuse the runner">Block</button>' +
+                '</span></div>'
+              : '';
             // One DOM/persistence key per person+role: a group is the group,
             // whatever mix of transports its instances arrived by.
             const domKey = _clankerDomKey(role, login);
@@ -939,7 +1026,7 @@
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
-            return '<div class="oc-clanker-group">' +
+            return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
@@ -956,7 +1043,8 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + '</button>' +
+              badge + unauthPill + '</button>' +
+              authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
               '</div>';

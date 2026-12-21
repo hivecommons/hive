@@ -1,0 +1,259 @@
+#!/bin/bash
+# bin/lib/lane-claims.sh — the hive's lane-claim client, shared by every
+# Clanker entrypoint (bin/reviewer-farm.sh, bin/scanner-worker.sh, and any
+# future lane worker). SOURCE it; never execute it.
+#
+# THE CONTRACT — one mechanism for every role's lane (issues, review, CI):
+#   1. SCALE     a scaler reads a role's OFFERABLE depth (lane items no live
+#                claim holds), never the raw lane size, and a role at zero
+#                replicas loses nothing: a claim is bookkeeping with a TTL,
+#                the work itself stays in the lane.
+#   2. CLAIM     acquire through the hub before doing any work: exactly one
+#                runner can hold an item. The holder is login#instance, so
+#                many workers sharing one login still serialize.
+#   3. UNIQUE    two runners never work the same item: a lost race answers
+#                409 and the worker picks the next item.
+#   4. RELEASE   the holder releases explicitly on success, failure and
+#                abort, so the item is immediately offerable again.
+#   5. TIMEOUT   the claim is a lease: the holder renews it at a third of
+#                the TTL the hub granted (a heartbeat for as long as the
+#                worker lives), and when the holder disappears the lease
+#                lapses and ANY runner may take the item; a dead holder's
+#                late result is refused as stale so it cannot double-post.
+#
+# This library is MECHANICS ONLY. It classifies every answer and never fails
+# a turn on its own; the POLICY around a classification — fall back to a
+# local ledger, retry the cycle, skip the item — belongs to the entrypoint.
+#
+# Environment the caller provides:
+#   HIVE_URL              hive base URL (no trailing slash)
+#   LANE_CLAIMS_TOKEN     bearer token for the claim calls (falls back to
+#                         $TOKEN). Sent to curl through a config on stdin,
+#                         never on the command line, never logged.
+#   LANE_CLAIMS_ROLE      the agent role claiming (falls back to $ROLE)
+#   LANE_CLAIMS_INSTANCE  this worker's machine-unique instance id;
+#                         lane_claims_instance builds one
+# Optional:
+#   HIVE_LANE_CLAIM_INSTANCE_HOST  machine name lane_claims_instance uses
+
+# lane_claims_instance <worker-id> — the instance id that makes ONE worker
+# process unique across the whole fleet. Worker ids repeat across machines
+# (worker-1 on every pod), so the machine name is prefixed; in Kubernetes
+# $HOSTNAME is the pod name, unique per pod. The hub composes the claim
+# holder as login#instance and bounds the instance to 64 characters of
+# letters, digits, dots, underscores and dashes, so the id is sanitized and
+# the WHOLE composed instance bounded here: an over-long id would be refused
+# 400 on every claim, which the claim classifier reads as "unavailable", and
+# the worker would retry its lane forever without ever taking an item.
+lane_claims_instance() {
+  local host="${HIVE_LANE_CLAIM_INSTANCE_HOST:-${HOSTNAME:-$(hostname 2>/dev/null || printf 'host')}}"
+  host="$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)"
+  # "-worker-" is 8 characters; the worker fragment gets whatever of the 64
+  # the host prefix leaves, so the composed id always fits. The fragment is
+  # sanitized with the same alphabet as the host: the hub refuses anything
+  # outside it.
+  local max=$(( 64 - 8 - ${#host} ))
+  (( max < 1 )) && max=1
+  printf '%s-worker-%s' "$host" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-"$max")"
+}
+
+# lane_claims_post <url> <body> — POST body with the token in a curl config
+# on stdin. The response body lands in LANE_CLAIMS_BODY and the HTTP status
+# in LANE_CLAIMS_HTTP_CODE, both plain globals: this function is always
+# called OUTSIDE command substitution, because an assignment made inside a
+# $(...) subshell never reaches the caller. A transport failure sets 000 and
+# returns 1. The HTTP status is classified by the caller, not curl: the
+# claim endpoint answers 409 with a reasoned body the worker must read.
+lane_claims_post() {
+  local url="$1" body="$2" out
+  LANE_CLAIMS_BODY=""
+  LANE_CLAIMS_HTTP_CODE="000"
+  if ! out="$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "${LANE_CLAIMS_TOKEN:-${TOKEN:-}}" |
+    curl -sS --connect-timeout 5 --max-time 15 --config - -X POST \
+      --write-out '\n%{http_code}' --data-binary "$body" "$url" 2>/dev/null)"; then
+    return 1
+  fi
+  LANE_CLAIMS_HTTP_CODE="${out##*$'\n'}"
+  LANE_CLAIMS_BODY="${out%$'\n'*}"
+}
+
+lane_claims_role() { printf '%s' "${LANE_CLAIMS_ROLE:-${ROLE:-}}"; }
+
+lane_claims_claim_body() { # <repo> <number>
+  jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
+    --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance}'
+}
+
+lane_claims_release_body() { # <repo> <number> <outcome>
+  jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
+    --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
+    --arg outcome "$3" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}'
+}
+
+# lane_claims_claim <repo> <number> — acquire the item through the hub's
+# serialised role-work registry (contract properties 2 and 3). Sets
+# LANE_CLAIM_RESULT:
+#   ok          this worker holds the lease (LANE_CLAIM_JSON carries it)
+#   conflict    another holder owns the item (409 held / settling /
+#               not_in_lane): pick the next item
+#   at_cap      this worker already holds its claim capacity; retry later
+#   unavailable the hub claim cannot be relied on right now (unreachable, a
+#               refused request, or an older hive that keys claims on the
+#               bare login and so cannot serialize one login's workers);
+#               the entrypoint decides the policy
+# LANE_CLAIM_STATUS and LANE_CLAIM_HELD_BY carry the hub's own words (held,
+# settling, not_in_lane, at_cap, claimed, renewed, released, not_held) for
+# entrypoints whose policy distinguishes them.
+lane_claims_claim() {
+  local repo="$1" number="$2" url body resp status holder
+  LANE_CLAIM_RESULT="unavailable"
+  LANE_CLAIM_JSON=""
+  LANE_CLAIM_STATUS=""
+  LANE_CLAIM_HELD_BY=""
+  LANE_CLAIM_WARN_KIND=""
+  LANE_CLAIM_WARN_DETAIL=""
+  url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/claim"
+  body="$(lane_claims_claim_body "$repo" "$number")"
+  if ! lane_claims_post "$url" "$body"; then
+    LANE_CLAIM_WARN_KIND="unreachable"
+    LANE_CLAIM_WARN_DETAIL="the claim endpoint was unreachable (HTTP $LANE_CLAIMS_HTTP_CODE)"
+    return 0
+  fi
+  resp="$LANE_CLAIMS_BODY"
+  case "$LANE_CLAIMS_HTTP_CODE" in
+    200) ;;
+    409)
+      LANE_CLAIM_RESULT="conflict"
+      LANE_CLAIM_STATUS="$(printf '%s' "$resp" | jq -r '.status // "held"' 2>/dev/null || printf 'held')"
+      LANE_CLAIM_HELD_BY="$(printf '%s' "$resp" | jq -r '.held_by // ""' 2>/dev/null || printf '')"
+      return 0
+      ;;
+    429) LANE_CLAIM_RESULT="at_cap"; LANE_CLAIM_STATUS="at_cap"; return 0 ;;
+    *)
+      LANE_CLAIM_WARN_KIND="http-$LANE_CLAIMS_HTTP_CODE"
+      LANE_CLAIM_WARN_DETAIL="the claim endpoint answered HTTP $LANE_CLAIMS_HTTP_CODE"
+      return 0
+      ;;
+  esac
+  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+  LANE_CLAIM_STATUS="$status"
+  case "$status" in
+    claimed|renewed) ;;
+    held|settling|not_in_lane)
+      LANE_CLAIM_RESULT="conflict"
+      LANE_CLAIM_HELD_BY="$(printf '%s' "$resp" | jq -r '.held_by // ""' 2>/dev/null || printf '')"
+      return 0
+      ;;
+    at_cap) LANE_CLAIM_RESULT="at_cap"; return 0 ;;
+    *)
+      LANE_CLAIM_WARN_KIND="status-${status:-none}"
+      LANE_CLAIM_WARN_DETAIL="the claim answer had status '${status:-none}'"
+      return 0
+      ;;
+  esac
+  holder="$(printf '%s' "$resp" | jq -r '.claim.holder // ""' 2>/dev/null || printf '')"
+  if [[ "$holder" != *"#${LANE_CLAIMS_INSTANCE}" ]]; then
+    # The hive granted the claim but keyed it on the shared login alone: it
+    # is an older hive without instance-aware holders, so it cannot
+    # serialize one login's workers. Give the useless claim back (it would
+    # count against the login's capacity and idle other workers) and report
+    # it; the entrypoint decides whether to fall back or retry.
+    lane_claims_release "$repo" "$number" abandoned >/dev/null 2>&1 || true
+    LANE_CLAIM_WARN_KIND="instance-unaware"
+    LANE_CLAIM_WARN_DETAIL="the hive's claim answer names holder '${holder:-unknown}' rather than this worker's instance, so it does not serialize workers sharing one login (an older hive?)"
+    return 0
+  fi
+  LANE_CLAIM_JSON="$resp"
+  LANE_CLAIM_RESULT="ok"
+}
+
+# lane_claims_release <repo> <number> <outcome> — give the lease back
+# (contract property 4). Outcomes are advisory words the hub records:
+# completed, failed, abandoned. Best-effort: never fails a turn.
+lane_claims_release() {
+  local repo="$1" number="$2" outcome="$3" url body
+  LANE_CLAIM_STATUS=""
+  url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome")"
+  lane_claims_post "$url" "$body" || true
+  LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
+}
+
+# lane_claims_renew <repo> <number> — the lease heartbeat (contract property
+# 5). Returns 0 while the claim is live (renewed) or the answer is not a
+# positive refusal (the hub could not be asked, answered a transient 5xx, or
+# returned a body the classifier cannot read: the lease may still be live, so
+# keep beating — one blip must not lapse the claim and hand the item to
+# another machine mid-turn); returns 1 only when the hive POSITIVELY no
+# longer recognizes this worker's claim (held by another holder, or gone), so
+# a renewal loop stops instead of fighting the new holder.
+lane_claims_renew() {
+  local repo="$1" number="$2" url body resp status
+  url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/renew"
+  body="$(lane_claims_claim_body "$repo" "$number")"
+  if ! lane_claims_post "$url" "$body"; then
+    return 0
+  fi
+  resp="$LANE_CLAIMS_BODY"
+  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+  LANE_CLAIM_STATUS="$status"
+  case "$status" in
+    renewed|claimed) return 0 ;;
+    # The hub's own positive refusals: another holder owns the item (held),
+    # or this worker's claim is gone (not_held). Only these stop the
+    # heartbeat.
+    held|not_held) return 1 ;;
+  esac
+  # Anything else — a 500, a 401, a proxy's error page, an unreadable body —
+  # is not the hub refusing the renewal: keep beating. The lease lapses on
+  # its own if the claim really is gone.
+  return 0
+}
+
+# lane_claims_renew_sec <claim-json> — the heartbeat interval: a third of
+# the lifetime the hub just granted (the claim answer carries the live
+# claim_ttl_s), floored at 5s so a short lease is still renewed inside
+# itself. Prints nothing when the answer carried no usable lifetime.
+lane_claims_renew_sec() {
+  local secs
+  secs="$(printf '%s' "$1" | jq -r '.claim_ttl_s // empty' 2>/dev/null || true)"
+  if [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 15 )); then
+    secs=$(( secs / 3 ))
+    (( secs < 5 )) && secs=5
+    printf '%s\n' "$secs"
+    return 0
+  fi
+  return 1
+}
+
+# lane_claims_local_renew_sec <ttl-seconds> — the renewal interval to start
+# from, before any claim answer carries the hub's own claim_ttl_s: a third
+# of the LOCAL ledger's TTL, floored at 30s so a long turn cannot outrun the
+# heartbeat. Both entrypoints compute this through the one helper so the
+# two cannot drift; lane_claims_renew_sec overrides it once the hub speaks.
+lane_claims_local_renew_sec() {
+  local secs=$(( $1 / 3 ))
+  (( secs < 30 )) && secs=30
+  printf '%s\n' "$secs"
+}
+
+# lane_claims_heartbeat_sec <renew-sec> <explicit 0|1> <hub-claimed 0|1> <claim-json>
+# — the interval a worker's renewer actually beats at, shared by both
+# entrypoints so the rule lives in one place. Without a hub claim it is the
+# configured interval. With one, a derived interval is replaced by a third of
+# the hub's granted claim_ttl_s; an explicit (operator or test) interval is
+# honoured but never LONGER than that third, because a heartbeat slower than
+# the hub lease lets the claim lapse mid-turn and another machine take the
+# item over — the race the lease exists to close. A shorter explicit value is
+# kept as given.
+lane_claims_heartbeat_sec() {
+  local sec="$1" explicit="$2" hub_claimed="$3" hub_sec
+  if [[ "$hub_claimed" == "1" ]] && hub_sec="$(lane_claims_renew_sec "$4")"; then
+    if [[ "$explicit" != "1" ]] || ! [[ "$sec" =~ ^[0-9]+$ ]] || (( sec > hub_sec )); then
+      sec="$hub_sec"
+    fi
+  fi
+  printf '%s\n' "$sec"
+}

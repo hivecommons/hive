@@ -228,7 +228,13 @@ func TestHoldGuardReholdApprovalSameSecondAfterRestart(t *testing.T) {
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
 					payload = []map[string]any{{"id": 42, "user": map[string]any{"login": app, "type": "Bot"}, "body": comment, "created_at": commentStamp, "updated_at": commentStamp}}
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/reviews"):
-					payload = []map[string]any{{"id": 1, "user": map[string]any{"login": "merger", "type": "User"}, "state": "APPROVED", "commit_id": head, "submitted_at": "2026-10-22T18:20:00Z"}}
+					// The approval arrives only after the guard has re-held: a trusted APPROVED
+					// review of the live head present on the first pass would be accepted as
+					// the head itself (#25725) and never create the re-hold under test.
+					payload = []map[string]any{}
+					if approvalTick {
+						payload = []map[string]any{{"id": 1, "user": map[string]any{"login": "merger", "type": "User"}, "state": "APPROVED", "commit_id": head, "submitted_at": "2026-10-22T18:20:00Z"}}
+					}
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/7"):
 					payload = map[string]any{"number": 7, "state": "open", "head": map[string]any{"sha": head}, "labels": []map[string]any{{"name": holdguard.ReHoldLabel}}}
 				case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/labels/"):

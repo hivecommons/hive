@@ -109,6 +109,11 @@ type ChangeRequest struct {
 	// these head/base; GitLab calls them source/target. Empty when unknown.
 	SourceBranch string `json:"source_branch,omitempty"`
 	TargetBranch string `json:"target_branch,omitempty"`
+	// Body is the change's description, when the forge's list payload
+	// carries it. The enumeration reads it for closing-keyword linkage
+	// ("Fixes #N") the same way the GitHub paths read a PR body; empty when
+	// the forge does not return one.
+	Body string `json:"body,omitempty"`
 	// HeadSHA is the tip commit of the change (GitHub head SHA / GitLab sha).
 	HeadSHA string `json:"head_sha,omitempty"`
 }

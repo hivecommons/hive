@@ -45,9 +45,12 @@ func companionDashboardError(err error) error {
 }
 
 func (d *meetingsDashboard) CompanionInfo() any {
+	// The notice variant this hive selected (meetings.companion_consent):
+	// the default listening-only notice, or the recording-fixture one.
+	consentVersion, consentText := d.mgr.CompanionConsentNotice()
 	return companionInfo{
-		ConsentVersion:   meetings.CompanionConsentVersion,
-		ConsentText:      meetings.CompanionConsentText,
+		ConsentVersion:   consentVersion,
+		ConsentText:      consentText,
 		SampleRate:       meetings.CompanionSampleRate,
 		Channels:         []string{meetings.CompanionChannelCall, meetings.CompanionChannelMic},
 		MaxChunkBytes:    meetings.CompanionMaxChunkBytes,

@@ -1661,6 +1661,11 @@ func (b *boot) bootGovernor() {
 	// A same-repo, non-fork PR the relay's ownership record says the relay
 	// opened is a stack prerequisite like an App-authored one (#22907): the
 	// person's-PR base gate already trusts the same record.
+	// The churn guard (#7995) withholds an issue from contributors until a
+	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
+		return getClaimLedger(b.logger).Churn(repo, number)
+	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
 	})

@@ -349,6 +349,12 @@ func humanizeStageReason(reason string) string {
 	if rest, ok := strings.CutPrefix(r, "ci-reporting-unverified:"); ok {
 		return "CI reporting unverified — " + rest
 	}
+	if rest, ok := strings.CutPrefix(r, stageengineprstage.CIAwarenessReasonInFlight+":"); ok {
+		// The CI-aware merge gate holds on a workflow run the head's checks
+		// do not cover; an advisory run carries its bound in the reason
+		// ("mutation (advisory, held 12m/30m)") so the caption keeps it.
+		return "waiting for " + rest + " on this head"
+	}
 	if base, approver := stagelabels.HumanApprovedReason(r); approver != "" {
 		clause := humanizeStageReason(base)
 		if clause == "" {

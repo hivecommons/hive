@@ -90,7 +90,7 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		if ok, _ := h.clankerAgentStillAllowed(r.conn); !ok {
 			continue
 		}
-		served = append(served, servedRun{connID: r.connID, row: FrontendClankerAgent{
+		row := FrontendClankerAgent{
 			Login:         r.login,
 			Role:          r.role,
 			Since:         r.since,
@@ -98,7 +98,22 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 			Admitted:      r.admitted,
 			Transport:     ClankerTransportRelay,
 			Items:         r.items,
-		}})
+		}
+		// An ordinary relay role claim is admitted once at auth time and
+		// never re-checked, so a role the config has since stopped
+		// permitting (removed from the delegatable list, agent disabled,
+		// tier floor raised, operator grant removed) keeps its socket and
+		// its row. The hub would refuse the claim today, so the row says
+		// so: NotAuthorized plus the refusal the hub would give, verbatim.
+		// The check is the ORDINARY path's own gate (clankerAgent false),
+		// read with no locks held, like the Clanker re-check above it.
+		if !r.admitted {
+			if ok, reason := h.roleClaimAllowedForRunner(r.conn, r.role, false); !ok {
+				row.NotAuthorized = true
+				row.AuthorizationReason = reason
+			}
+		}
+		served = append(served, servedRun{connID: r.connID, row: row})
 	}
 	// Deterministic order, including between two connections of the same
 	// person and role: the ordinal below must not shuffle between polls.
