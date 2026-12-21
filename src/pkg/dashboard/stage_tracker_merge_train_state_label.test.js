@@ -3,8 +3,14 @@
 // ("merge train · rebase possible"), not only a rail accent and a bare place.
 // The phrases live in one table, STAGE_TRACKER_TRAIN_STATE_PHRASE, keyed by
 // the merge_train.state slug the server sends (prstage.MergeTrainState* in
-// Go); the phrase is visible text, not a tooltip. The functions are lifted
-// straight out of index.html so this runs against the shipped source.
+// Go); the phrase is visible text, not a tooltip. Only the states of a row
+// that RIDES a train are keyed: duplicate-of, claim-conflict and admitted
+// hold a PR out of the train (the server nils merge_train and carries the
+// state on merge_gate or the overlap hint — stageTrackerApplyMergeTrain), so
+// those rows render no chip and their own surfaces — the gate pill, the
+// claim-conflict caption, the overlap badge — carry the words. The functions
+// are lifted straight out of index.html so this runs against the shipped
+// source.
 // Run: node --test src/pkg/dashboard/*.test.js
 const test = require('node:test');
 const assert = require('node:assert');
@@ -52,19 +58,16 @@ const item = (n, state, front, over) => Object.assign({
   merge_train: Object.assign({ id: 'v6#' + front, state, front, head_number: front, position: 2, size: 3, length: 3, overlap_files: ['tracker.css'] }, over || {}),
 }, {});
 
-// Every merge-train state renders its exact phrase, as visible text.
-// [state, rendered phrase, row, table template]
+// Every state a train member's row can carry renders its exact phrase, as
+// visible text. [state, rendered phrase, row, table template]
 const cases = [
   ['front', 'merge train · front', item(101, 'front', 101, { position: 1 }), 'merge train · front'],
   ['queued-behind', 'merge train · rebase possible', item(102, 'queued-behind', 101), 'merge train · rebase possible'],
   ['rebasing', 'merge train · rebasing', item(103, 'rebasing', 101, { attempt: 1, max_attempts: 2 }), 'merge train · rebasing'],
   ['rebase-exhausted', 'merge train · rebase failed · needs a person', item(104, 'rebase-exhausted', 101, { attempt: 2, max_attempts: 2 }), 'merge train · rebase failed · needs a person'],
-  ['duplicate-of', 'merge train · duplicate of #101 · needs a pick', item(105, 'duplicate-of', 101), 'merge train · duplicate of #{front} · needs a pick'],
-  ['claim-conflict', 'merge train · a claim is holding the train · needs a decision', item(106, 'claim-conflict', 101), 'merge train · a claim is holding the train · needs a decision'],
-  ['admitted', 'merge train · joining the next pass', item(107, 'admitted', 101), 'merge train · joining the next pass'],
 ];
 
-test('each merge-train state renders its exact plain phrase', () => {
+test('each train-member state renders its exact plain phrase', () => {
   for (const [state, phrase, it, template] of cases) {
     assert.strictEqual(api.STAGE_TRACKER_TRAIN_STATE_PHRASE[state], template, state + ' table phrase');
     assert.strictEqual(api.stageTrackerTrainStatePhrase(it.merge_train), phrase, state + ' phrased');
@@ -73,17 +76,32 @@ test('each merge-train state renders its exact plain phrase', () => {
     // The phrase is visible text, not only a title/aria attribute.
     const text = chip.replace(/<[^>]+>/g, '');
     assert.strictEqual(text, phrase, state + ' phrase is row text');
+    // No hover of its own: the row's queue pill and strip hover already
+    // carry the train's lines, and the dashboard's hover budget gives a
+    // chip none.
+    assert.ok(!chip.includes('title='), state + ' chip carries no hover');
   }
 });
 
-test('duplicate-of names the front it duplicates', () => {
-  const it = item(205, 'duplicate-of', 15402);
-  assert.strictEqual(api.stageTrackerTrainStatePhrase(it.merge_train), 'merge train · duplicate of #15402 · needs a pick');
-});
-
-test('claim-conflict says a claim is holding the train', () => {
-  const it = item(206, 'claim-conflict', 15793);
-  assert.ok(/a claim is holding the train/.test(api.stageTrackerTrainStatePhrase(it.merge_train)));
+test('a row the lane held out of the train renders no chip', () => {
+  // The three hold states reach the row in the payload the dashboard
+  // actually sends: no merge_train (the server nils it), the state carried
+  // on merge_gate or the overlap hint instead. A phrase keyed for them
+  // would be words nothing can render — the defect this pins shut.
+  const dup = { repo: 'hivecommons/hive', number: 105, kind: 'pr', stage: 72,
+    merge_gate: { state: 'duplicate-of:101', duplicate_of: 101, duplicate_issue: 9 } };
+  assert.strictEqual(api.stageTrackerTrainStateChipHtml(dup), '');
+  const claim = { repo: 'hivecommons/hive', number: 106, kind: 'pr', stage: 85,
+    merge_gate: { state: 'claim-conflict:15793', duplicate_of: 15793 } };
+  assert.strictEqual(api.stageTrackerTrainStateChipHtml(claim), '');
+  const admitted = { repo: 'hivecommons/hive', number: 107, kind: 'pr', stage: 80,
+    overlap: { behind: 101, files: ['tracker.css'], badge: 'train · joins behind #101 next pass',
+      note: "green and approved; takes a seat at the back of the merge train behind #101 on the lane's next pass" } };
+  assert.strictEqual(api.stageTrackerTrainStateChipHtml(admitted), '');
+  for (const state of ['duplicate-of', 'claim-conflict', 'admitted']) {
+    assert.strictEqual(api.STAGE_TRACKER_TRAIN_STATE_PHRASE[state], undefined, state + ' has no phrase');
+    assert.strictEqual(api.stageTrackerTrainStatePhrase({ state, front: 101 }), '', state + ' phrases nothing');
+  }
 });
 
 test('a row that rides no train renders no phrase', () => {
@@ -97,9 +115,9 @@ test('a row that rides no train renders no phrase', () => {
 test('the phrase comes from the single table', () => {
   // The function holds no literal: changing the table changes the words.
   const saved = api.STAGE_TRACKER_TRAIN_STATE_PHRASE['rebasing'];
-  api.STAGE_TRACKER_TRAIN_STATE_PHRASE['rebasing'] = 'merge train · test words {front}';
+  api.STAGE_TRACKER_TRAIN_STATE_PHRASE['rebasing'] = 'merge train · test words';
   try {
-    assert.strictEqual(api.stageTrackerTrainStatePhrase({ state: 'rebasing', front: 9 }), 'merge train · test words 9');
+    assert.strictEqual(api.stageTrackerTrainStatePhrase({ state: 'rebasing', front: 9 }), 'merge train · test words');
   } finally {
     api.STAGE_TRACKER_TRAIN_STATE_PHRASE['rebasing'] = saved;
   }
@@ -116,9 +134,9 @@ test('the rail still renders alongside the phrase', () => {
 });
 
 test('a state a person must resolve draws in the person colour', () => {
-  for (const state of ['rebase-exhausted', 'duplicate-of', 'claim-conflict']) {
-    assert.strictEqual(api.STAGE_TRACKER_TRAIN_STATE_PERSON[state], true, state);
-    assert.ok(api.stageTrackerTrainStateChipHtml(item(500, state, 101)).includes('ham-train-state-person'), state);
+  assert.strictEqual(api.STAGE_TRACKER_TRAIN_STATE_PERSON['rebase-exhausted'], true);
+  assert.ok(api.stageTrackerTrainStateChipHtml(item(500, 'rebase-exhausted', 101)).includes('ham-train-state-person'));
+  for (const state of ['front', 'queued-behind', 'rebasing']) {
+    assert.ok(!api.stageTrackerTrainStateChipHtml(item(501, state, 101)).includes('ham-train-state-person'), state);
   }
-  assert.ok(!api.stageTrackerTrainStateChipHtml(item(501, 'queued-behind', 101)).includes('ham-train-state-person'));
 });
