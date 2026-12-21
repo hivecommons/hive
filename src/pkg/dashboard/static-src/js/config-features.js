@@ -779,7 +779,7 @@
       const trajNoVerdictReasons = trajStats && trajStats.noVerdictByReason ? Object.entries(trajStats.noVerdictByReason).map(([r, n]) => `${esc(r)}: ${n}`).join(', ') : '';
       const trajDegraded = !!(trajStats && trajStats.noVerdictWarning);
       const trajDegradedHtml = trajDegraded
-        ? `<div class="fs-xs mt-2" style="color:var(--amber)">${trajStats.recentNoVerdict} of the last ${trajStats.recentReviews} reviews gave no verdict, so those agents went unchecked. <b>cut-off</b>: the reply hit the token cap — set Reasoning effort to none or raise Max tokens. <b>unparsable</b>: the model did not return the JSON verdict. <b>error</b>: the endpoint failed or timed out.</div>`
+        ? `<div class="config-hint-warn">${trajStats.recentNoVerdict} of the last ${trajStats.recentReviews} reviews gave no verdict, so those agents went unchecked. <b>cut-off</b>: the reply hit the token cap — set Reasoning effort to none or raise Max tokens. <b>unparsable</b>: the model did not return the JSON verdict. <b>error</b>: the endpoint failed or timed out.</div>`
         : '';
       const trajEffort = traj.reasoningEffort || '';
       const trajStatsHtml = trajStats
@@ -1523,14 +1523,14 @@
             </div>
             <div class="config-field m-0">
               <label>Reasoning effort ${yamlHint('governor.trajectory.reasoning_effort')} ${settingHelpMark('trajectory-review', 'configuration', 'Reasoning effort', `Sent as reasoning_effort on every review. Set to none for a model that reasons by default: the verdict is one short JSON object, and reasoning spends the same token cap. Empty omits the field so the endpoint default applies.`)}</label>
-              <select data-change-action="saveTrajectoryField" data-arg0="reasoningEffort" data-arg-types="s,v">
+              <select data-ux-tier="intermediate" data-change-action="saveTrajectoryField" data-arg0="reasoningEffort" data-arg-types="s,v">
                 <option value="" ${trajEffort === '' ? 'selected' : ''}>endpoint default (omit reasoning_effort)</option>
                 ${['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((v) => `<option value="${v}" ${trajEffort === v ? 'selected' : ''}>${v}${v === 'none' ? ' — turn off thinking' : ''}</option>`).join('')}
               </select>
             </div>
             <div class="config-field m-0">
               <label>Max tokens ${yamlHint('governor.trajectory.max_tokens')} ${settingHelpMark('trajectory-review', 'configuration', 'Max tokens', `Caps the reviewer's reply, reasoning included. A reply that hits the cap before the verdict is counted as cut-off. Empty/0 = default (200 when Reasoning effort is none, otherwise 1024).`)}</label>
-              <input type="number" min="0" step="1" value="${traj.maxTokens || ''}" placeholder="${trajEffort === 'none' ? '200' : '1024'}" data-change-action="saveTrajectoryField" data-arg0="maxTokens" data-arg-types="s,N">
+              <input type="number" min="0" step="1" value="${traj.maxTokens || ''}" placeholder="${trajEffort === 'none' ? '200' : '1024'}" data-ux-tier="intermediate" data-change-action="saveTrajectoryField" data-arg0="maxTokens" data-arg-types="s,N">
             </div>
             <div style="grid-column:1 / -1">
               <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">Reviewer endpoint ${yamlHint('governor.trajectory.endpoint')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer endpoint', `OpenAI-compatible base URL for the reviewer (LiteLLM / vLLM / llm-d). Empty = inherit the Governor's LiteLLM endpoint. The API key is inherited from LiteLLM or set in hive.yaml (governor.trajectory.api_key_env/api_key_file); a bare vLLM server needs none.`)}</label>
