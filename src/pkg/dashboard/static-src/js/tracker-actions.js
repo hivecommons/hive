@@ -509,7 +509,11 @@
         // A server-marked lead (`lead`) heads the menu even when the
         // Decide… submenu lists the same verb generically: the row's
         // answer is this one, with its consequence.
-        if (!o || !o.action || STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        // The generic Close issue… every issue row has is not repeated, but a
+        // server-marked lead Close (a churn-withheld or verified-complete
+        // issue, hivecommons/hive#25797) is the row's answer and leads inline.
+        const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
+        if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -773,7 +777,7 @@
       const claimRelease = stageTrackerClaimReleaseAction(item, ctx);
       if (claimRelease) out.push(claimRelease);
       if (!has('needs-human')) out.push({ id: 'needs-human', label: 'Mark needs-human…', enabled: !!ctx.canHuman, why: ctx.canHuman ? '' : STAGE_TRACKER_WHY_ROLE });
-      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed') out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
+      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed' && !out.some(a => a.id === 'decide:close-issue')) out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
       // A row waiting on a filed-for-help marker links the hive-wide
       // alternative to releasing it by hand (hivecommons/hive#24141).
       if ((typeof stageTrackerServerOption === 'function' && stageTrackerServerOption(item, 'decide:release-filed-for-help')) || (item.needs_human_why && item.needs_human_why.source === 'filed-for-help')) out.push({ id: 'open:filed-for-help-setting', label: STAGE_TRACKER_ACTION_LABELS['open:filed-for-help-setting'], hint: 'Settings → Labels · every such issue', enabled: true, why: '' });
