@@ -82,6 +82,13 @@ func TestTransientWaitDecisionKeepsReason(t *testing.T) {
 	if kept := transientWaitDecision(person, HumanNeedFacts{Reason: "decision"}); !kept.YourTurn {
 		t.Fatalf("a decision was downgraded by a machine wait: %+v", kept)
 	}
+	// A decision that names a person from a fact the reason cannot carry (a
+	// required check GitHub never closes out) is kept even though its token
+	// is check-pending.
+	stalled := yourTurn(OwnershipReasonCIReportingStalled, "Re-run the job")
+	if kept := transientWaitDecision(stalled, HumanNeedFacts{Reason: "check-pending"}); !kept.YourTurn {
+		t.Fatalf("a CI reporting stall was downgraded by its reason token: %+v", kept)
+	}
 }
 
 // A row with a stored decision can still be a transient wait: the stage

@@ -169,6 +169,26 @@ func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
 	return HumanNeedNone
 }
 
+// ownershipNeedsPersonFirst reports the decisions that already name a
+// person's step from facts the reason token cannot carry. They are never
+// downgraded by a transient-looking reason.
+func ownershipNeedsPersonFirst(code string) bool {
+	switch code {
+	case OwnershipReasonCIReportingStalled,
+		OwnershipReasonHivePRFixStalled,
+		OwnershipReasonReviewAnsweredCheckMissing,
+		OwnershipReasonReviewRequiresHuman,
+		OwnershipReasonReviewRejected,
+		OwnershipReasonReviewDispatchHold,
+		OwnershipReasonReviewLoopCap,
+		OwnershipReasonAdjudicatorHandedOff,
+		OwnershipReasonAdjudicatorReescalated,
+		OwnershipReasonAdjudicatorRecommendedClose:
+		return true
+	}
+	return false
+}
+
 // transientWaitDecision applies the one rule to a your-turn decision: when
 // the item's stage reason is a machine wait in flight, the decision keeps its
 // reason code and reason text (so nothing is hidden) and stops being your
@@ -178,6 +198,13 @@ func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
 // supersede) is never downgraded, whatever the decision code.
 func transientWaitDecision(o Ownership, facts HumanNeedFacts) Ownership {
 	if !o.YourTurn {
+		return o
+	}
+	// Some decisions name a person from a fact the reason token cannot carry:
+	// the CI reporting stall's token is check-pending, yet a person must
+	// re-run the job; the fix-stalled and review-loop rules have already
+	// decided nothing else will move the item.
+	if ownershipNeedsPersonFirst(o.ReasonCode) {
 		return o
 	}
 	if ClassifyHumanNeed(facts) != HumanNeedTransient {
