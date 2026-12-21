@@ -166,6 +166,14 @@ type IssueStageResult struct {
 	// 010-actionable instead of letting a stale stage/020-claimed stand
 	// (fallBackStaleClaimStage).
 	ClaimStageFallbacks int
+	// StageBackfilled counts writes that gave an open issue its first stage
+	// label — an issue the pass had left stageless (held, blocked, a
+	// standing tracker, work decided for a person, or sidelined by the
+	// issue filter) now derives stage/005-excluded, and an unstaged
+	// actionable issue derives 010/018 as it always did. One count per
+	// issue, on the write that lands the label; the steady state adds
+	// nothing, so the counter is the backfill's own progress meter.
+	StageBackfilled int
 }
 
 // issueStageRESTCaller tags the writes for /api/gh-rate-limits.
@@ -965,6 +973,18 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 		if out.Healed {
 			res.Healed++
+		}
+		// A write that gave a stageless issue its first stage label is the
+		// backfill the operator can watch drain: one count and one log line
+		// per issue, naming what the pass corrected and why. Held, blocked,
+		// tracker and sidelined issues land on 005-excluded; an unstaged
+		// actionable or discussion issue lands on 010/018 as it always did.
+		if err == nil && len(out.Added) > 0 && len(stagelabels.StageLabels(in.Labels)) == 0 {
+			res.StageBackfilled++
+			if logger != nil {
+				logger.Info("issue stage labels: backfilled a stage onto an issue the pass had left stageless",
+					"repo", in.Repo, "issue", in.Number, "stage", want.Stage.String(), "reason", reason)
+			}
 		}
 		if out.Stage == stagelabels.IssueNeedsDecision && slices.Contains(out.Removed, legacyIssueNeedsDecisionStageLabel) {
 			res.NeedsDecisionRestaged++

@@ -26,10 +26,12 @@ func unparkLabelsNow(t *testing.T, c *Client, number int) []string {
 // project.issue_filter admits the issue. projectbluefin/website#926 and
 // fsdk-containers#466 (outside the filter: no triage/accepted) kept
 // stage/045 under a reply saying it was removed: the un-park handed the
-// engine a label view without the park label, the engine derived no stage
-// for a filter-refused issue, and the writer, seeing nothing to change
-// against that view, never re-read the issue. The issue then stayed parked,
-// since stage/045 itself parks an issue at every later sweep.
+// engine a label view without the park label, and the engine once derived
+// no stage for a filter-refused issue, so the writer, seeing nothing to
+// change against that view, never re-read the issue and the issue stayed
+// parked (stage/045 itself parks an issue at every later sweep). The
+// excluded stage now lands on a filter-refused issue, so the writer always
+// has the 045 → 005 change to make and re-reads the issue.
 func TestUnparkDecisionLiftsStageOutsideIssueFilter(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -37,9 +39,9 @@ func TestUnparkDecisionLiftsStageOutsideIssueFilter(t *testing.T) {
 		labelled  bool // label-driven repo with label approval
 		wantStage string
 	}{
-		{"label-driven, refused by the filter", false, true, ""},
+		{"label-driven, refused by the filter", false, true, stagelabels.Excluded.Label()},
 		{"label-driven, admitted by the filter", true, true, stagelabels.Actionable.Label()},
-		{"commands, refused by the filter", false, false, ""},
+		{"commands, refused by the filter", false, false, stagelabels.Excluded.Label()},
 		{"commands, admitted by the filter", true, false, stagelabels.Actionable.Label()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,5 +126,18 @@ func TestUnparkLabelDrivenReplyNeverClaimsAStageStillPresent(t *testing.T) {
 	}
 	if !strings.Contains(reply, "`"+NeedsDecisionStageLabel+"` is still on the issue") {
 		t.Fatalf("reply does not say the stage label is still there:\n%s", reply)
+	}
+}
+
+// 005 is derived bookkeeping, not the park label: a reply that says removing
+// it would admit the issue is wrong, because the next sweep derives it again.
+func TestUnparkReplyExplainsExcludedStageStaying(t *testing.T) {
+	reply := renderUnparkLabelDrivenAcceptedReply("owner", "keep working", nil, nil, stagelabels.Excluded.Label(), nil, false)
+	if !strings.Contains(reply, "outside the pipeline") || strings.Contains(reply, "until that label is removed") {
+		t.Fatalf("the 005 reply reads like a park label:\n%s", reply)
+	}
+	ordinary := renderUnparkLabelDrivenAcceptedReply("owner", "keep working", nil, nil, NeedsDecisionStageLabel, nil, false)
+	if !strings.Contains(ordinary, "until that label is removed") {
+		t.Fatalf("an ordinary park label lost its explanation:\n%s", ordinary)
 	}
 }

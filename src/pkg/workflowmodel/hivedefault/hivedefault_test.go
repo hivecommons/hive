@@ -49,7 +49,11 @@ func TestEveryStageIsAState(t *testing.T) {
 		if got, ok := p.StateForNumber(d.Number); !ok || got != id {
 			t.Errorf("StateForNumber(%d) = %q %v, want %q", d.Number, got, ok, id)
 		}
-		if p.ColumnOf[id] == "" || p.ColumnOf[id] == ColumnOpen || p.ColumnOf[id] == ColumnMerged {
+		// 005-excluded is the one stage that shares the Open column with
+		// the pre-stage state: the monitor's chevron for it is the Open
+		// column (the issue is out of the pipeline, not parked on a rung).
+		openAllowed := d.Stage == stagelabels.Excluded
+		if p.ColumnOf[id] == "" || (!openAllowed && p.ColumnOf[id] == ColumnOpen) || p.ColumnOf[id] == ColumnMerged {
 			t.Errorf("state %q sits in column %q", id, p.ColumnOf[id])
 		}
 		wantKind := workflowmodel.KindIssue
