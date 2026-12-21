@@ -114,7 +114,15 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		holder := laneClaimHolder(login, req.Instance)
 		if claims := s.clankerLaneClaims(); claims != nil {
 			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) && holderBelongsToLogin(claim.Holder, login) {
-				jsonError(w, "stale holder: the "+role+" lane claim for "+req.Repo+"#"+strconv.Itoa(req.Number)+" is held by another worker of "+login+"; this worker's claim expired and a coworker took the item over", http.StatusConflict)
+				// The same {ok, status, reason} shape every other verdict
+				// refusal answers with, so a client reading `.reason` (the
+				// shipped bin/hive-review-verdict.sh) prints this one too.
+				writeJSONStatus(w, http.StatusConflict, map[string]any{
+					"ok":              false,
+					"status":          "stale_holder",
+					"reason":          "stale holder: the " + role + " lane claim for " + req.Repo + "#" + strconv.Itoa(req.Number) + " is held by another worker of " + login + "; this worker's claim expired and a coworker took the item over",
+					"github_username": login,
+				})
 				return
 			}
 		}

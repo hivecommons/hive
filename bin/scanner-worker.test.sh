@@ -539,5 +539,18 @@ else
   bad "scanner claims do not name the worker instance"
 fi
 
+# The lease heartbeat: an explicit RENEW_SEC slower than a third of the hub's
+# claim_ttl_s is clamped to that third, a faster one is kept, and without a
+# hub claim the configured value stands.
+hb_json='{"claim_ttl_s":60}'
+hb_slow="$(bash -c 'source "$1"; lane_claims_heartbeat_sec 600 1 1 "$2"' _ "$TEST_DIR/lib/lane-claims.sh" "$hb_json")"
+hb_fast="$(bash -c 'source "$1"; lane_claims_heartbeat_sec 5 1 1 "$2"' _ "$TEST_DIR/lib/lane-claims.sh" "$hb_json")"
+hb_local="$(bash -c 'source "$1"; lane_claims_heartbeat_sec 600 1 0 "$2"' _ "$TEST_DIR/lib/lane-claims.sh" "$hb_json")"
+if [[ "$hb_slow" == "20" && "$hb_fast" == "5" && "$hb_local" == "600" ]]; then
+  ok "an explicit renew interval never beats the hub lease slower than a third of claim_ttl_s"
+else
+  bad "heartbeat clamp: slow=$hb_slow fast=$hb_fast local=$hb_local, want 20 5 600"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

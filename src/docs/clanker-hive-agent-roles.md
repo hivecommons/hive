@@ -215,12 +215,15 @@ future lane worker — claims through ONE shared client,
 registry. The contract that client implements, for every role's lane
 (issues, review, CI):
 
-1. **Scale.** A scaler reads a role's offerable depth (lane items no live
-   claim holds), never the raw lane size, and a role at zero replicas loses
-   nothing: a claim is bookkeeping with a TTL, the work itself stays in the
-   lane. The offerable depth itself is the lane answer's `offerable_total`
-   (hivecommons/hive#25681); this contract's claims are what make an item
-   held rather than offerable.
+1. **Scale.** A scaler reads a role's offerable depth, the lane answer's
+   `offerable_total` (hivecommons/hive#25681), never the raw lane size, and
+   a role at zero replicas loses nothing: a claim is bookkeeping with a TTL,
+   the work itself stays in the lane. A claim taken through this contract
+   does NOT remove its item from `offerable_total`: the item stays in
+   `items`, marked `claimed_by`/`claim_expires_at`, so the holder can renew
+   or release it (see the lane description above). A scaler that wants the
+   depth no worker is already on subtracts the items carrying a live
+   `claimed_by`.
 2. **Claim.** Acquire through the hub before doing any work: exactly one
    runner can hold an item, keyed `login#instance` so the many workers
    sharing one login serialize too.

@@ -238,3 +238,22 @@ lane_claims_local_renew_sec() {
   (( secs < 30 )) && secs=30
   printf '%s\n' "$secs"
 }
+
+# lane_claims_heartbeat_sec <renew-sec> <explicit 0|1> <hub-claimed 0|1> <claim-json>
+# — the interval a worker's renewer actually beats at, shared by both
+# entrypoints so the rule lives in one place. Without a hub claim it is the
+# configured interval. With one, a derived interval is replaced by a third of
+# the hub's granted claim_ttl_s; an explicit (operator or test) interval is
+# honoured but never LONGER than that third, because a heartbeat slower than
+# the hub lease lets the claim lapse mid-turn and another machine take the
+# item over — the race the lease exists to close. A shorter explicit value is
+# kept as given.
+lane_claims_heartbeat_sec() {
+  local sec="$1" explicit="$2" hub_claimed="$3" hub_sec
+  if [[ "$hub_claimed" == "1" ]] && hub_sec="$(lane_claims_renew_sec "$4")"; then
+    if [[ "$explicit" != "1" ]] || ! [[ "$sec" =~ ^[0-9]+$ ]] || (( sec > hub_sec )); then
+      sec="$hub_sec"
+    fi
+  fi
+  printf '%s\n' "$sec"
+}

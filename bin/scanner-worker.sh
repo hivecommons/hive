@@ -53,10 +53,14 @@
 #   HIVE_SCANNER_LEDGER          local claim ledger shared by every instance on
 #                                this machine (default ~/.local/state/hive/scanner-lane)
 #   HIVE_SCANNER_POLL_SEC        idle poll interval seconds (default 60)
-#   HIVE_SCANNER_CLAIM_TTL       claim expiry seconds (default 1800, the hive's own
-#                                clankerLaneClaimTTL)
-#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the TTL,
-#                                and an explicit value is honoured as given
+#   HIVE_SCANNER_CLAIM_TTL       LOCAL ledger claim expiry seconds (default 1800).
+#                                The hub lease is separate: its lifetime is the
+#                                claim_ttl_s the hive grants (default 60s) and the
+#                                worker renews it at a third of that value
+#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the local
+#                                TTL (a third of the hub's claim_ttl_s once a hub
+#                                claim is held); an explicit value is honoured, but
+#                                never slower than a third of the hub lease
 #   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
@@ -115,7 +119,8 @@ CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
 # Renew at a third of the TTL so a turn longer than the TTL cannot be pruned
 # and re-claimed. An explicit RENEW_SEC is a test/ops override and is kept.
 # RENEW_SEC_EXPLICIT marks an operator- or test-set interval: it is honoured
-# as given, and the hub's own claim_ttl_s never overrides it.
+# as given for the local ledger, but a hub claim never beats slower than a
+# third of the hub's own claim_ttl_s (lane_claims_heartbeat_sec).
 RENEW_SEC_EXPLICIT=0
 if [[ -n "${HIVE_SCANNER_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_SCANNER_RENEW_SEC"
@@ -547,13 +552,10 @@ one_cycle() {
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
   # The lease heartbeat: a third of the lifetime the hub granted when it is
-  # the authority, else the local TTL's third.
-  local renew_sec="$RENEW_SEC" hub_secs
-  if [[ "$hub_claimed" == "1" && "$RENEW_SEC_EXPLICIT" != "1" ]]; then
-    if hub_secs="$(lane_claims_renew_sec "$LANE_CLAIM_JSON")"; then
-      renew_sec="$hub_secs"
-    fi
-  fi
+  # the authority, else the local TTL's third. An explicit RENEW_SEC is
+  # clamped to the hub's third, never left slower than the lease.
+  local renew_sec
+  renew_sec="$(lane_claims_heartbeat_sec "$RENEW_SEC" "$RENEW_SEC_EXPLICIT" "$hub_claimed" "$LANE_CLAIM_JSON")"
   log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}'; renewing every ${renew_sec}s"
 
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"

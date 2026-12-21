@@ -387,6 +387,16 @@ func TestExternalReviewVerdictRefusedForStaleLaneHolder(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "stale holder") {
 		t.Fatalf("stale holder verdict = %d %s, want 409 naming the stale holder", w.Code, w.Body.String())
 	}
+	// The refusal carries the documented {ok, status, reason} shape, so a
+	// client reading `.reason` sees why its verdict was refused.
+	var refusal struct {
+		OK     bool   `json:"ok"`
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil || refusal.OK || refusal.Status != "stale_holder" || !strings.Contains(refusal.Reason, "stale holder") {
+		t.Fatalf("stale holder refusal body = %s (err %v), want ok:false status:stale_holder with the reason", w.Body.String(), err)
+	}
 	if posted != 0 {
 		t.Fatalf("a stale holder's verdict posted %d reviews, want 0", posted)
 	}

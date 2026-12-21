@@ -130,7 +130,8 @@ CLAIM_TTL="${HIVE_REVIEWER_FARM_CLAIM_TTL:-1800}"
 # long turn cannot be pruned and re-claimed by another worker. Never faster
 # than 30s, and only when a positive TTL is configured.
 # RENEW_SEC_EXPLICIT marks an operator- or test-set interval: it is honoured
-# as given, and the hub's own claim_ttl_s never overrides it.
+# as given for the local ledger, but a hub claim never beats slower than a
+# third of the hub's own claim_ttl_s (lane_claims_heartbeat_sec).
 RENEW_SEC_EXPLICIT=0
 if [[ -n "${HIVE_REVIEWER_FARM_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_REVIEWER_FARM_RENEW_SEC"
@@ -621,12 +622,9 @@ worker_once() {
   # answer carries the live claim_ttl_s), which can be far shorter than the
   # local TTL.
   RENEW_PID=""
-  local renew_sec="$RENEW_SEC" hub_sec
-  if [[ "$hub_claimed" == "1" && "$RENEW_SEC_EXPLICIT" != "1" ]]; then
-    if hub_sec="$(lane_claims_renew_sec "$LANE_CLAIM_JSON")"; then
-      renew_sec="$hub_sec"
-    fi
-  fi
+  # An explicit RENEW_SEC is clamped to that third, never left slower.
+  local renew_sec
+  renew_sec="$(lane_claims_heartbeat_sec "$RENEW_SEC" "$RENEW_SEC_EXPLICIT" "$hub_claimed" "$LANE_CLAIM_JSON")"
   if (( CLAIM_TTL > 0 )) || [[ "$hub_claimed" == "1" ]]; then
     (
       # The renewer must not outlive its worker: a worker killed with SIGKILL
