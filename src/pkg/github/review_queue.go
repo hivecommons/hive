@@ -195,6 +195,15 @@ type ReviewQueueEntry struct {
 	ConfidenceScore *int   `json:"confidence_score,omitempty"`
 	ConfidenceBand  string `json:"confidence_band"`
 	CIState         string `json:"ci_state"`
+	// ReviewIncomplete is true when the current head's aggregate is
+	// review.VerdictIncomplete: every perspective that reported approved,
+	// but the head still owes perspectives. Reviewed is already true then
+	// (one perspective is enough for it), so a client that only reads
+	// Reviewed cannot tell a head still being collected from a settled one,
+	// and ConfidenceScore cannot either: findings and a changes_requested
+	// verdict lower it on a fully covered head too. The local reviewer farm
+	// re-offers a head on this field (hivecommons/hive#25740).
+	ReviewIncomplete bool `json:"review_incomplete,omitempty"`
 	// ReviewState says whether the head is in the review lane at all.
 	// ReviewQueueStateReworkRequired means a gating check is red, so the
 	// review swarm leaves the head to the rework/fix lane and spends no
@@ -532,6 +541,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		// An incomplete aggregate is a review still being collected, not a
 		// settled verdict: say what is missing and whether it is dispatched.
 		if agg.Verdict == review.VerdictIncomplete {
+			e.ReviewIncomplete = true
 			e.Reasons = append(e.Reasons, agg.Reasons...)
 			if reason := reviewQueueDispatchReason(&e, pr, full, opts, now); reason != "" {
 				e.Reasons = append(e.Reasons, reason)
