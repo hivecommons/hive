@@ -1,1 +1,0 @@
-- On phones and other screens 900px wide or less, the Live Activity log on the Operations tab now has a drag grip and can be moved between the other cards; its place is remembered per browser, and wide screens keep the fixed right-hand rail ([#25741](https://github.com/hivecommons/hive/issues/25741)).

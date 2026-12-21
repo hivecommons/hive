@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.0)
+
+### Added
+
+- On phones and other screens 900px wide or less, the Live Activity log on the Operations tab now has a drag grip and can be moved between the other cards; its place is remembered per browser, and wide screens keep the fixed right-hand rail ([#25741](https://github.com/hivecommons/hive/issues/25741)).
+
+### Fixed
+
+- A PR whose branch-protection required-check set hive has not read, but whose every observed check run passed (skipped and neutral counting as passed), is now green for merge admission on the dashboard: the tracker's CI track reads `CI green · all N checks passed · required set unknown` and the decide verbs (approve, merge now, queue merge) are offered on it, exactly as the automerge lane already treats it — the merge endpoint enforces the real required checks. Such heads read `CI unknown` and could not be approved or merged from the dashboard while nothing was failing or pending (13 of 32 open PRs on the measured hive sat on this). The green applies only when hive holds no required check names at all (no protection, ruleset or config read named one): a head whose required names lack a producer binding, or whose observed set is known to be partial (a workflow run held for approval or refused at startup), still reads `CI unknown`.
+- A head whose fixer spent the re-engagement cap no longer parks for a person by default. The new reroute policy (`review.fix_exhausted_reroute_attempts`, default 1, negative disables) spends a bounded number of extra fix attempts past the cap on a fixer agent none of the PR's recorded attempts ran on — an explicit reroute to another clanker, held to the workflow-push routing rule — and the head parks at 085 only when that budget is spent too or no untried agent exists, with the 085 comment naming a spent reroute only when the dispatch state records a rerouted attempt (never for an attempt a direction or regression grant allowed) and the rerouted fix prompt naming the agents that already tried. Once the dispatcher has parked a head on the cap since its last fix, readers show it parked, so a head the dispatcher cannot reroute never reads as fixing.
+
 ## 2026-12-21 (v6.354.0)
 
 ### Added
