@@ -855,6 +855,13 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		return "Covered by PR" + prRef + " — " + strings.ToLower(stageTrackerShort(stage)) + " on the PR side", "its PR"
 	}
 	switch stage {
+	case stagelabels.Excluded:
+		// The reason is the whole statement ("held: hold", "blocked on
+		// acme/widgets#7", "outside the pipeline: filtered"): the caption
+		// says the issue is out of the pipeline and why, so a stageless-
+		// looking blank row never comes back. A hold modifier still draws
+		// the "Open · on hold" chevron beside this.
+		return joinClause("Out of the pipeline", clause), "maintainer"
 	case stagelabels.Actionable:
 		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
 	case stagelabels.TriageNeeded:

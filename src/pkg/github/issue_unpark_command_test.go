@@ -1174,9 +1174,10 @@ func TestSweepIssueUnparkCommandsNeedsHumanOnlyApproveLifts(t *testing.T) {
 // bluefin-bling#110: stage/010 written, then removed by the sweep two
 // minutes later as "outside the pipeline: filtered", under an "un-parked"
 // reply). The park lifts, but the engine re-reads the issue against the
-// filter and writes no stage — the result the sweep derives, so nothing is
-// added only to be taken off — and the reply names the label that would
-// admit it instead of promising the queue. The hive never adds that label.
+// filter and writes the excluded stage — the state the sweep derives, so
+// nothing is added only to be taken off, and the row keeps its explicit
+// out-of-pipeline place — and the reply names the label that would admit it
+// instead of promising the queue. The hive never adds that label.
 func TestSweepIssueUnparkCommandsApproveOnFilteredIssue(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1184,7 +1185,7 @@ func TestSweepIssueUnparkCommandsApproveOnFilteredIssue(t *testing.T) {
 		wantAdded string
 		wantNote  bool
 	}{
-		{"refused by the filter", []wireLabel{{Name: "needs-human"}, {Name: "kind/bug"}}, HumanAckLabel, true},
+		{"refused by the filter", []wireLabel{{Name: "needs-human"}, {Name: "kind/bug"}}, HumanAckLabel + "," + stagelabels.Excluded.Label(), true},
 		{"admitted by the filter", []wireLabel{{Name: "needs-human"}, {Name: "triage/accepted"}}, HumanAckLabel + "," + stagelabels.Actionable.Label(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

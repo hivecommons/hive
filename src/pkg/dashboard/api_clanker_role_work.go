@@ -584,6 +584,30 @@ func (st *clankerLaneClaimStore) liveClaim(role, repo string, number int) (clank
 	return claim, ok
 }
 
+// liveReviewClaims returns the live REVIEW-lane claims held on one PR,
+// across every role (a review-lane role's Source is the lane kind the claim
+// was taken from, so a CI-lane or issue-lane claim on the same number never
+// reads as a review). repo may be short or qualified, the same latitude
+// laneRepoMatches gives the claim endpoint. It is how the stage tracker
+// learns a PR a Clanker reviewer claimed is being worked: the claim is the
+// only record of that before the first verdict lands.
+func (st *clankerLaneClaimStore) liveReviewClaims(repo string, number int) []clankerLaneClaim {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	want := normalizeClankerLaneRepo(repo)
+	var out []clankerLaneClaim
+	for _, claim := range st.claims {
+		if claim.Number == number && claim.Source == string(clankerLaneReviewQueue) && laneRepoMatches(claim.Repo, want) {
+			out = append(out, claim)
+		}
+	}
+	return out
+}
+
 // clankerLaneClaims returns the server's lane claim store, building it on
 // first use.
 func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {

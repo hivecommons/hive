@@ -124,6 +124,22 @@ const (
 	// open-ended. Appended for the same persisted-enum reason as
 	// NeedsDecision.
 	OpenForDiscussion
+	// Excluded is stage/005-excluded: an open ISSUE the pipeline holds out
+	// of its lanes on purpose — held, blocked on an unmerged PR, a standing
+	// meta/tracker issue, work already decided for a person, or sidelined
+	// by the issue filter. Before it existed these issues carried NO stage
+	// label, so they appeared in no lane, were invisible to every
+	// stage-reading surface and inflated the "no stage" count forever. 005
+	// is the explicit statement of that state: the reason names why the
+	// issue is out ("held: hold", "blocked: …", "outside the pipeline:
+	// filtered"). It is a bookkeeping stage, never a rung: nothing is
+	// claimable from it that the label gates did not already refuse (the
+	// claim gate reads the hold/blocked/never-claim labels, not this
+	// stage), no move onto it is a regression, and it has no dwell so it
+	// never stalls or nudges. Issue-only, open-ended. Appended to the enum
+	// (not numbered by position) for the same persisted-record reason as
+	// NeedsDecision; its pipeline place is the Table's number 005.
+	Excluded
 )
 
 // Prefix is the stage label family prefix. Every label under it is
@@ -272,6 +288,7 @@ func (s Stage) For(k Item) Stage {
 // Table is THE ordered stage table. Edit it to insert, rename or re-time a
 // stage; nothing else in the hive hard-codes a stage label string.
 var Table = []Definition{
+	{Stage: Excluded, Number: 5, Slug: "excluded", Description: "Open but out of the pipeline: held, blocked, a standing tracker, or work held for a person; the reason names why", Issue: true},
 	{Stage: Actionable, Number: 10, Slug: "actionable", Description: "Triaged; eligible for the hive to pick up", Dwell: 24 * time.Hour, Issue: true},
 	{Stage: TriageNeeded, Number: 15, Slug: "triage-needed", Description: "Actionable but awaiting a maintainer's first look: untrusted author or reporter-trust hold", Dwell: TriageNeededDwell, Issue: true},
 	{Stage: PossiblyExisting, Number: PossiblyExistingNumber, Slug: PossiblyExistingSlug, Description: "Possibly exists · needs author: prior art found; confirm the gap or close before an agent takes it", Issue: true},

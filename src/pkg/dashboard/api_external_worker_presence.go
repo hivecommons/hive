@@ -235,6 +235,36 @@ func (st *externalWorkerPresenceStore) List(now time.Time) []externalWorkerPrese
 	return out
 }
 
+// reviewClaims returns the live presence records whose reported work is a
+// review of one PR (kind "review"), across every role and instance. repo may
+// be short or qualified; a farm's items name owner/name. It is the external
+// ClankeR reviewer's claim path as the stage tracker reads it: a heartbeat
+// that says a worker is on the PR is the record that a review is in flight
+// before any verdict lands.
+func (st *externalWorkerPresenceStore) reviewClaims(repo string, number int) []externalWorkerPresence {
+	now := time.Now()
+	if st != nil {
+		now = st.now()
+	}
+	records := st.List(now)
+	want := strings.ToLower(strings.TrimSpace(repo))
+	want = strings.Trim(want, "/")
+	var out []externalWorkerPresence
+	for _, rec := range records {
+		for _, item := range rec.Items {
+			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Kind), "review") {
+				continue
+			}
+			have := strings.ToLower(strings.TrimSpace(item.Repo))
+			if have == want || strings.HasSuffix(have, "/"+want) {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // workerPresence returns the server's presence store, building it on first use.
 func (s *Server) workerPresence() *externalWorkerPresenceStore {
 	if s == nil {
