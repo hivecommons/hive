@@ -101,6 +101,10 @@
       const done = n('perspectives_done');
       const count = 'Review' + (total ? ' ' + done + '/' + total : '');
       const actor = matches && a.actor ? String(a.actor) : '';
+      // How long a reviewer has held the PR, or how long a review has sat
+      // queued with nobody on it (the server's elapsed word). It is what
+      // separates "someone is on it" from "this queue is not draining".
+      const elapsed = matches && a.elapsed ? ' · ' + String(a.elapsed) : '';
       const code = item.code_activity;
       const push = item.push;
       const newHead = !!((code && code.head === item.head && code.state === 'pushed') || (push && push.state === 'pushed' && push.sha === item.head) || (typeof stageTrackerHiveOwesReReview === 'function' && stageTrackerHiveOwesReReview(item)));
@@ -124,10 +128,10 @@
           if (typeof stageTrackerGateAnswered === 'function' && stageTrackerGateAnswered(item)) return count + ' · ' + stageTrackerGateAnsweredWord(item);
           return count + (mine ? ' · needs your sign-off' : ' · needs owner sign-off');
         }
-        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress');
+        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress') + elapsed;
         case 'adjudicating': return count + ' · ' + (actor ? actor + ' adjudicating' : 'adjudicating');
-        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + stageTrackerQueueAheadWord(a);
-        case 'unassigned': return count + ' · queued' + stageTrackerQueueAheadWord(a);
+        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + elapsed + stageTrackerQueueAheadWord(a);
+        case 'unassigned': return count + ' · queued' + elapsed + stageTrackerQueueAheadWord(a);
         // Derived from the PR's own state when no reviewer has touched the
         // head (stage_tracker_review_fallback.go): the words are the
         // statement itself (hivecommons/hive#16661).
@@ -926,6 +930,9 @@
       if (lastIdle) lines.push(lastIdle.charAt(0).toUpperCase() + lastIdle.slice(1) + (item.last_idle.contributor ? ' (@' + item.last_idle.contributor + ')' : ''));
       if (item.kind === 'issue' && Array.isArray(item.linked_prs) && item.linked_prs.length) lines.push('Covering PR: ' + item.linked_prs.map(lp => Number(lp.number) || 0).sort((x, y) => x - y).map(n => '#' + n).join(', '));
       else if (item.kind === 'issue' && item.linked_pr) lines.push('Covering PR: #' + item.linked_pr + (typeof stageTrackerLineageClause === 'function' ? stageTrackerLineageClause(item) : ''));
+      // Why the hive is not handing this issue to a contributor while its
+      // stage reads as workable (the 2026-12-20 role-work incident).
+      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Held back from offer: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
       let actorLine = stageTrackerActorTip(item).replace(/^ · /, '');
       // The 035 next-move why is the caption again in lower case ("a human
       // decision is owed — workflow path"): said once, the next-move line
@@ -1022,6 +1029,22 @@
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
+    // An issue the hive withholds from contributor offer while its stage
+    // still reads as workable: the server's
+    // `withheld` carries the ladder's refusal. The chip says why in the
+    // operator's own scan ("covered by #152", "tracker", "claimed by
+    // @Karibhou") and its hover carries the ladder's sentence plus the
+    // filtered key the relay prints for the same refusal. It answers the
+    // question the live incident left open: rows read "Unassigned" beside a
+    // non-empty role-work lane while the dispatcher refused every item.
+    function stageTrackerWithheldChipHtml(item) {
+      const w = item && item.withheld;
+      if (!w) return '';
+      const short = String(w.short || w.reason || 'withheld');
+      const label = 'Not offerable: ' + short;
+      const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
+      return `<span class="ham-badge ham-badge-withheld"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(label)}">${esc('held back · ' + short)}</span>`;
+    }
     // An issue an end-user customer filed: the hive's own classification
     // (customers `end-user` tag) arrives as `end_user_issue`, and the server
     // orders these rows ahead of ordinary work. The chip carries the words,
@@ -1094,7 +1117,8 @@
       // stage chip, only for the operator who watches it (the list is
       // per-viewer, from GET /api/pr-follow).
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
-      const lead = person + endUser + sentinel + watch;
+      const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
+      const lead = person + endUser + withheldChip + sentinel + watch;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)

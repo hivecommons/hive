@@ -115,6 +115,40 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`, `re
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
+`items` is what the dispatcher would hand a connection with no narrower
+gates of its own, not the raw lane: the same withholding predicates the
+websocket selector applies — a claim on
+the issue held by another worker (the issue-claim ledger or a live relay
+task; distinct from a LANE claim, see below), an issue covered by an open
+pull request, a tracker or owner-only issue, a cooldown, an issue the
+operator parked with a queue hold (`operator_hold`), a repository the
+contributor rules refuse — move an item out of `items` and into `withheld`,
+each row carrying `repo`, `number`, `reason` (the ladder's code, e.g.
+`open_pr_claim`, `tracker`, `in_flight`), `filtered` (the
+`task_unavailable.filtered` key a relay already prints for the same
+refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
+"tracker", "claimed by @Karibhou") and `detail`, together with the evidence
+for the refusal it names: `title` and `url` always, and, depending on the
+reason, `claim_url` and `claim_author` (an open pull request),
+`claimed_by` (an issue claim or a task in flight) or `cooldown_until`
+(when a cooldown lapses). The dispatcher still keeps
+a few connection-level gates the lane does not count — the connection's
+repo scope and push holds, and the hold an active stacking plan
+(`governor.stacked_prs`) puts on a candidate — so on a stacking-configured
+hive a stack-held item can still appear in `items`; the lane counts what
+every connection is refused, not what one connection is spared. A claim
+taken through the
+lane's OWN claim endpoint is the other kind of "live claim": that item stays
+in `items`, marked `claimed_by`/`claim_expires_at`, because the lane
+registry is what a worker renews or releases.
+`offerable_total` is how many items are actually on offer and `lane_total`
+the whole lane (`offerable_total` + every withheld item; the `withheld`
+array itself is one page, capped at 200 rows); `total` equals `lane_total`.
+Scale replicas on `offerable_total`, never on `total` — a lane can be large
+while nothing in it is offerable. The one item that appears in neither list
+is one released after a push and still settling: CI/review own it until its
+head moves or the settle window lapses.
+
 `limit` defaults to 50 and is capped at 200. A caller with no verified identity
 gets `401`; a role the caller may not run gets `403`.
 
@@ -299,9 +333,23 @@ review:
 ```
 
 The block is off and empty by default. A grant names one login, the role
-`reviewer` (the only role a verdict grant may name), and an explicit non-empty
-list of repositories. An empty list authorises nothing. Turning `enabled` on
-with no grants still admits nobody.
+`reviewer` (the only role a verdict grant may name), and a non-empty list of
+repository scopes. A scope is one of:
+
+| Scope | Covers |
+| --- | --- |
+| `owner/name` | that one repository |
+| `owner/*` | every repository under that owner |
+| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time |
+| `*` | every repository the hive is asked about; use it only on a single-tenant hive |
+
+Matching is case-insensitive on the repository and exact on the login: a scope
+never widens which login holds a grant, and a login with no grant is still
+refused. A grant's scopes are tried exact first, then `owner/*`, then
+`@managed`, then `*`. Prefer `@managed` or `owner/*` over enumerating
+repositories: a repository added to the hive then extends review delivery with
+no grant edit, and removing it revokes delivery. An empty list authorises
+nothing. Turning `enabled` on with no grants still admits nobody.
 
 Submit one perspective per request:
 

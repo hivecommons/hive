@@ -400,6 +400,11 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .ops-card-collapse-toggle{background:none;border:0;color:inherit;font:inherit;padding:var(--sp-0);margin:var(--sp-0)}
 .ops-card-head .section-header-toggle{width:auto}
 .ops-card-collapse-toggle:focus-visible{outline:2px solid var(--cc-accent);outline-offset:3px;border-radius:var(--r-sm)}
+.ops-fold{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:1.55rem;height:1.55rem;margin-left:auto;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--text-muted);font:inherit;line-height:1;cursor:pointer}
+.ops-card-count~.ops-fold{margin-left:var(--sp-2)}
+.ops-fold:hover,.ops-fold:focus-visible{color:var(--text);border-color:var(--line-strong);background:var(--surface-2);outline:none}
+.ops-card.ops-card-folded>:not(.ops-card-head){display:none!important}
+.ops-card.ops-card-folded>.ops-card-head{border-bottom:0}
 .ops-card-title{font-size:var(--fs-base);color:var(--text);font-weight:600}
 .ops-filters{display:flex;gap:var(--sp-2);padding:var(--sp-5) var(--sp-7);border-bottom:1px solid var(--line-subtle);flex-wrap:wrap}
 /* .ops-scope (the Fleet work All/Mine chips, #6945) shares the chip LOOK with the
@@ -2965,6 +2970,8 @@ var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments'
 var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
 var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
 var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
+var OPS_FOLD_KEY='hive.ops.folded';
+var opsCardFoldingInit=false;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -3121,6 +3128,7 @@ function activateTab(t,push){
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
+    try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
     // PR-link lookup never delays the page. A throw must not abort the panels above.
     try{ccTriagePoll();}catch(e){console.error('ccTriagePoll failed',e);}
@@ -6798,6 +6806,8 @@ function renderWork(list){
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
+    var since=w.started_at?rel(w.started_at):'';
+    var started=since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
@@ -6812,7 +6822,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+started+'</div>'+preview+'</div>';
   }).join('');
 }
 // ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
@@ -8437,6 +8447,11 @@ function initOpsCollapsiblePanels(){
     btn.addEventListener('click',function(){ccToggleOpsSection(sectionId);});
   });
 }
+function opsFoldRead(){try{var a=JSON.parse(localStorage.getItem(OPS_FOLD_KEY)||'[]');return Array.isArray(a)?a:[];}catch(e){return [];}}
+function opsFoldWrite(ids){try{if(ids.length)localStorage.setItem(OPS_FOLD_KEY,JSON.stringify(ids));else localStorage.removeItem(OPS_FOLD_KEY);}catch(e){}}
+function opsFoldApply(card,folded){var btn=card.querySelector('.ops-fold'),name=opsLayoutCardName(card);card.classList.toggle('ops-card-folded',folded);if(!btn)return;btn.setAttribute('aria-expanded',folded?'false':'true');btn.setAttribute('aria-label',(folded?'Expand ':'Collapse ')+name+' card');btn.setAttribute('title',folded?'Expand card':'Collapse card');var ch=btn.querySelector('.section-chevron');if(ch)ch.classList.toggle('collapsed',folded);}
+function opsFoldToggle(card){var id=card.getAttribute('data-ops-card'),folded=!card.classList.contains('ops-card-folded'),ids=opsFoldRead().filter(function(x){return x!==id;});if(folded)ids.push(id);opsFoldWrite(ids);opsFoldApply(card,folded);}
+function initOpsCardFolding(){if(opsCardFoldingInit)return;var cards=document.querySelectorAll('.ops-card[data-ops-card]');if(!cards.length)return;opsCardFoldingInit=true;var saved=opsFoldRead();Array.prototype.forEach.call(cards,function(card){var head=card.querySelector(':scope > .ops-card-head');if(!head||head.querySelector('[data-ops-section]'))return;var btn=document.createElement('button');btn.type='button';btn.className='ops-fold';var ch=document.createElement('span');ch.className='section-chevron';ch.setAttribute('aria-hidden','true');ch.textContent='▼';btn.appendChild(ch);head.appendChild(btn);btn.addEventListener('click',function(){opsFoldToggle(card);});opsFoldApply(card,saved.indexOf(card.getAttribute('data-ops-card'))>=0);});}
 
 // ── Ops panel reload-bridge cache ───────────────────────────────────────────────
 // On a page refresh the ready-work queue, opportunistic work, and my-work panels
@@ -8642,6 +8657,18 @@ function ccPRLine(e){
   return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
 }
 
+// hivecommons/hive#25715: a completed run that opened no PR is not a
+// green "completed". An entry with no verdict (an older hub's) or a shipped
+// one keeps the old look; an unknown verdict reads as idle.
+function ccCompletedLook(e){
+  var v=String((e&&e.verdict)||'');
+  if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var l=looks[v]||looks.idle;
+  return {ic:l[0],verb:l[1],ok:false};
+}
+window.ccCompletedLook=ccCompletedLook;
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -8654,7 +8681,7 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'');} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
@@ -8696,7 +8723,7 @@ function ccAchievement(head,sub,ic){
   setTimeout(function(){d.classList.add('cc-ach-out');setTimeout(function(){d.remove();},420);},3600);
 }
 function ccMaybeAchieve(e){
-  if(e.action==='completed'){
+  if(e.action==='completed'&&ccCompletedLook(e).ok){
     var u=e.username||'?';
     ccCompleteStreak[u]=(ccCompleteStreak[u]||0)+1;
     var n=ccCompleteStreak[u];
@@ -9414,8 +9441,9 @@ const html=act.activity.slice().reverse().map((e,i)=>{
 const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const tz=d.toLocaleTimeString([],{timeZoneName:'short'}).split(' ').pop();
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
-const icon=icons[e.action]||'⚡';
-const verb=verbs[e.action]||e.action;
+const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
+const icon=look?look.ic:(icons[e.action]||'⚡');
+const verb=look?look.verb:(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
