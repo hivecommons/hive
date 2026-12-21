@@ -1,1 +1,0 @@
-- A pull request the merge gate holds because a workflow run on its head failed, when no required check is red, now reaches a person instead of showing as "Will merge on its own": it appears in Your turn on the Overview card's Other row, naming the failed run, since nothing in the hive re-runs or fixes that run ([#25791](https://github.com/hivecommons/hive/issues/25791)).
