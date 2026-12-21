@@ -888,13 +888,14 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 // flight (CI running, the review gate waiting on a verdict, a fixer lane
 // about to pick a red check up) is not NeedsHuman: the row keeps its stage,
 // caption and reason and reads as waiting elsewhere. A held row that is not
-// NeedsHuman counts as on hold whether or not it is waiting on someone else:
-// no row wearing the hold pill drops out of both chips. A held NeedsHuman row
-// is not OnHold, so a caller that must skip every held row (the automated
-// pickers) checks the hold pill itself (stageTrackerOnHold), never OnHold
-// alone. An advisory is never NeedsHuman, and a row that is not NeedsHuman
-// carries no NeedsHumanWhy. Rows without a decision keep the stage/modifier
-// predicates below.
+// the operator's turn counts as on hold whether or not it is waiting on
+// someone else: no row wearing the hold pill drops out of both chips. A held
+// NeedsHuman row with a stored decision is not OnHold, so a caller that must
+// skip every held row (the automated pickers) checks the hold pill itself
+// (stageTrackerOnHold), never OnHold alone; a decision-less held row keeps
+// its hold pill either way. An advisory is never NeedsHuman, and a row that
+// is not NeedsHuman carries no NeedsHumanWhy. Rows without a decision keep
+// the stage/modifier predicates below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		// One rule decides every row (human_need.go): a machine wait in
