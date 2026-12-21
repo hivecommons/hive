@@ -180,7 +180,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The claim endpoint applies the same predicate, so a withheld head is refused `not_in_lane` rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -369,7 +369,11 @@ reported approved and the head still owes the rest. `reviewed` alone is not
 enough, because the hive sets it as soon as one perspective is recorded. A head
 every perspective reported on is settled and is not offered again, whatever its
 `confidence_score`; that score is lowered by findings and capped by a
-changes_requested verdict, so it is not a coverage count. Rows with
+changes_requested verdict, so it is not a coverage count. The hive applies the
+same rule on the lane itself: `GET /api/contribute/role-work?role=reviewer`
+offers only the claimable heads, reports the settled ones under `withheld` with
+reason `review_settled`, and its `offerable_total` counts the survivors, so a
+replica autoscaler reads real demand rather than queue size. Rows with
 `pending_since` set (a swarm dispatch in flight), rows outside
 `HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
 authored are skipped. `review_incomplete` is computed by the hive, so a farm
