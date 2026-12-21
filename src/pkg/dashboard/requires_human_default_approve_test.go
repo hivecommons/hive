@@ -181,14 +181,8 @@ func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredAnswerForAPerson(t *testin
 	e := rhEligible()
 	e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
 	e.OwnerAuthored = true
-	store := review.NewHumanChangeRequests("")
-	previous := ownershipDecisionAnswers
-	ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
-	t.Cleanup(func() { ownershipDecisionAnswers = previous })
 	pr := github.PullRequest{Repo: e.Verdict.Repo, Number: e.Verdict.Number}
-	if err := store.Record(decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour))); err != nil {
-		t.Fatal(err)
-	}
+	useDecisionAnswers(t, decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour)))
 	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "contributor", e.Verdict)
 	if !e.Answered {
 		t.Fatal("the recorded approval must read as answered")
@@ -253,14 +247,8 @@ func TestRequiresHumanDefaultApproveSkipsOwnerAuthoredHead(t *testing.T) {
 	answered.DecisionQuestion = "should this merge ahead of the workflow edit?"
 	plain := rhEligible().Verdict
 	plain.HeadSHA = "def456"
-	store := review.NewHumanChangeRequests("")
-	previous := ownershipDecisionAnswers
-	ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
-	t.Cleanup(func() { ownershipDecisionAnswers = previous })
 	pr := github.PullRequest{Repo: answered.Repo, Number: answered.Number}
-	if err := store.Record(decisionAnswer(pr, "abc123", review.HumanChangeRequestKindApprove, rhNow.Add(-time.Hour))); err != nil {
-		t.Fatal(err)
-	}
+	useDecisionAnswers(t, decisionAnswer(pr, "abc123", review.HumanChangeRequestKindApprove, rhNow.Add(-time.Hour)))
 	cands := []requiresHumanCandidate{
 		{Repo: "hivecommons/hive", Number: 21972, Head: "abc123", Author: "owner", Labels: []string{"role/trusted", "dco"}},
 		{Repo: "hivecommons/hive", Number: 21973, Head: "def456", Author: "owner", Labels: []string{"role/trusted", "dco"}},

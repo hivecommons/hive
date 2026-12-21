@@ -87,8 +87,8 @@ func TestAnsweredRequiresHumanLeavesYourTurn(t *testing.T) {
 			if tc.owner {
 				// The owner authored this PR: GitHub refuses their own Approve
 				// review on it, so the answer cannot lift the hold.
-				row.Author = "queen"
-				env.isOwner = func(login string) bool { return login == "queen" }
+				row.Author = "Danathar"
+				env.isOwner = func(login string) bool { return login == "Danathar" }
 			}
 			got := decidePROwnership(row, false, env)
 			if tc.waiting != "" {
@@ -169,10 +169,10 @@ func TestAnsweredReviewOnUnpushableAdoptedBranchStaysYourTurn(t *testing.T) {
 
 // A `/hive decision approve` comment recorded on the head answers the
 // review's question, but the board lifts the hold only by the release rules
-// (#12962), which do not read the comment. On a PR the owner authored the row
-// waits on the second trusted account whose Approve lifts the hold; on
-// anybody else's PR the person who answered can also leave that Approve, so
-// the row keeps their turn and names the recorded answer.
+// (#12962), which do not read the comment. When an owner answers on their own
+// PR the row waits on the second trusted account whose Approve lifts the
+// hold; on anybody else's PR the person who answered can also leave that
+// Approve, so the row keeps their turn and names the recorded answer.
 func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 	pr := withHead12329(hivePR11565("stage/070-fixing"), "head-2")
 	asked := verdict12377(pr, "head-2", review.VerdictRequiresHuman) // recorded now-2h
@@ -192,7 +192,8 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 		name     string
 		verdicts []review.Aggregate
 		reqs     []review.HumanChangeRequest
-		owner    bool // the PR's author holds the owner role
+		owner    bool // the owner who answered also authored the PR
+		other    bool // another owner authored the PR
 		waiting  bool // a second-approver wait rather than the owner's turn
 		lapsed   bool // the bounded wait returned the row to a person
 		named    bool // the reason names the recorded approval
@@ -200,6 +201,7 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 		{name: "approval recorded after the question", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, named: true},
 		{name: "no answer", verdicts: []review.Aggregate{asked}},
 		{name: "approval recorded on the owner's own head", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, owner: true, waiting: true},
+		{name: "somebody else's approval on an owner's head: they can approve it themselves", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, other: true, named: true},
 		{name: "no answer on the owner's own head", verdicts: []review.Aggregate{asked}, owner: true},
 		{name: "the swarm asked again after the approval", verdicts: []review.Aggregate{askedAgain}, reqs: []review.HumanChangeRequest{approval}, owner: true},
 		{name: "a review-backed approval is left to the release ledger", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{reviewApproval}},
@@ -209,11 +211,14 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := answeredEnv(t, tc.verdicts, review.DispatchState{}, tc.reqs...)
-			env.isOwner = func(login string) bool { return login == "queen" }
+			env.isOwner = func(login string) bool { return login == "Danathar" || login == "queen" }
 			row := pr
 			if tc.owner {
 				// The owner authored this PR: GitHub refuses their own Approve
 				// review on it, so the recorded answer cannot lift the hold.
+				row.Author = "Danathar"
+			}
+			if tc.other {
 				row.Author = "queen"
 			}
 			got := decidePROwnership(row, false, env)
@@ -261,6 +266,10 @@ func TestSecondApproverWaitLapsedNeedsAClockAndATime(t *testing.T) {
 		t.Fatal("a missing clock must not lapse the wait")
 	}
 	env.now = ownershipNow11565
+	edge := ownershipNow11565.Add(-reviewSecondApproverWaitWindow)
+	if !env.secondApproverWaitLapsed(review.HumanChangeRequest{RecordedAt: edge}) || env.secondApproverWaitLapsed(review.HumanChangeRequest{RecordedAt: edge.Add(time.Second)}) {
+		t.Fatal("the wait must lapse exactly at the window, not before")
+	}
 	if env.secondApproverWaitLapsed(review.HumanChangeRequest{}) {
 		t.Fatal("an untimed answer must not lapse the wait")
 	}

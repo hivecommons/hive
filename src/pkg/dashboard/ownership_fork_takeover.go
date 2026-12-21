@@ -5,6 +5,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review/pipeline"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -12,8 +13,10 @@ import (
 // labelled fork PR the hive can now supersede. org qualifies a bare
 // repository name the snapshot carries. A nil store, a head with no record,
 // an adopted head, a workflow-path fence, a sentinel alert or an unauthorized
-// step leaves the PR a person's. The ownership pass has already handled
-// holds before calling this hook.
+// step leaves the PR a person's, and so does a hive with adoption off: its
+// engine supersedes nothing. The ownership pass has already handled holds,
+// and what the review and the checks say of the head
+// (forkTakeoverRefusedOnHead), before calling this hook.
 func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string, server *Server) func(github.PullRequest) bool {
 	if store == nil {
 		return nil
@@ -22,6 +25,9 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string,
 		sentinelLabel = config.DefaultSentinelLabel
 	}
 	return func(pr github.PullRequest) bool {
+		if !server.stageAdoptionEnabled() {
+			return false
+		}
 		head := strings.TrimSpace(pr.HeadSHA)
 		if !pr.FromFork || !pr.MaintainerCanModify || head == "" {
 			return false
@@ -57,6 +63,23 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string,
 		}
 		return forkRehomeSupersedeInReach(row, false)
 	}
+}
+
+// forkTakeoverRefusedOnHead reports a head the engine's takeover refuses for
+// what the review or the checks say of it (forkRehomeSupersedeEligible): the
+// verdict hands the head to a person, or every red check refuses the PR only
+// for being from a fork. The engine would refuse that head on every pass, so
+// the row stays a person's instead of waiting on a supersede that never comes.
+// The engine still takes a fork-guarded head whose stage reason is another
+// ask; that reason is not read here, so such a row errs toward the person.
+func (e ownershipEnv) forkTakeoverRefusedOnHead(pr github.PullRequest) bool {
+	if len(pr.ForkGuardChecks()) > 0 {
+		return true
+	}
+	current, _ := pipeline.HeadVerdict(e.reviewVerdicts, github.ReviewQueueEntry{
+		Repo: github.ReviewQueueFullRepo(pr.Repo, e.reviewSwarm.org), Number: pr.Number, HeadSHA: pr.HeadSHA,
+	})
+	return pipeline.RequiresHuman(current) || (current != nil && current.DecisionRequested)
 }
 
 // forkTakeoverRecord reads the stage record under either spelling the

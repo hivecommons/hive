@@ -1030,11 +1030,12 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 		case !hive:
 			// A fork PR the hive once declined to re-home is no longer a
 			// person's once its fork allows maintainer edits and every guard
-			// the tracker can see is clear: the hive's own supersede carries
+			// the tracker can see is clear, the head's review verdict and
+			// fork-guarded checks included: the hive's own supersede carries
 			// the change (hivecommons/hive#25366). The needs-human label the
 			// park set is lifted by that sweep; the row says it waits on the
 			// hive instead of counting as a decision nobody has left to make.
-			if env.forkTakeoverInReach != nil && env.forkTakeoverInReach(pr) {
+			if env.forkTakeoverInReach != nil && !env.forkTakeoverRefusedOnHead(pr) && env.forkTakeoverInReach(pr) {
 				return waitingElsewhereCode(OwnershipReasonForkRehomeTakeover, forkRehomeTakeoverWaitReason)
 			}
 			return yourTurn(OwnershipReasonPersonPRNeedsHuman, "Needs human review")

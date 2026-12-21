@@ -194,11 +194,7 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 // person involved. An unknown author reads as unanswered.
 func requiresHumanQuestionAnswered(repos []string, number int, head, author string, agg review.Aggregate) bool {
 	req, ok := recordedReviewAnswer(repos, number, head, &agg)
-	if !ok {
-		return false
-	}
-	by, author := answerLogin(req.Actor), answerLogin(author)
-	return by != "" && author != "" && by != author
+	return ok && answeredByAnother(req, author)
 }
 
 // answerLogin folds a login for the self-answer check: case, a leading "@"

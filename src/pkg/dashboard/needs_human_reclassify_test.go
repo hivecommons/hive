@@ -147,13 +147,7 @@ func TestChangesRequestedAnswerStillAsks(t *testing.T) {
 		{name: "approval decision", answer: approval, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := review.NewHumanChangeRequests("")
-			previous := ownershipDecisionAnswers
-			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
-			t.Cleanup(func() { ownershipDecisionAnswers = previous })
-			if err := store.Record(tc.answer); err != nil {
-				t.Fatal(err)
-			}
+			useDecisionAnswers(t, tc.answer)
 			_, answered := recordedReviewAnswer([]string{pr.Repo}, pr.Number, "h1", &agg)
 			if answered != tc.want {
 				t.Fatalf("recordedReviewAnswer answered = %v, want %v", answered, tc.want)
@@ -197,10 +191,7 @@ func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := rhEligible()
 			e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
-			store := review.NewHumanChangeRequests("")
-			previous := ownershipDecisionAnswers
-			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
-			t.Cleanup(func() { ownershipDecisionAnswers = previous })
+			var answers []review.HumanChangeRequest
 			if tc.kind != "" {
 				pr := github.PullRequest{Repo: e.Verdict.Repo, Number: e.Verdict.Number}
 				head, at := e.Head, e.Now.Add(-time.Hour)
@@ -210,10 +201,9 @@ func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
 				if tc.otherHead {
 					head = "old-head"
 				}
-				if err := store.Record(decisionAnswer(pr, head, tc.kind, at)); err != nil {
-					t.Fatal(err)
-				}
+				answers = append(answers, decisionAnswer(pr, head, tc.kind, at))
 			}
+			useDecisionAnswers(t, answers...)
 			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "contributor", e.Verdict)
 			if e.Answered != tc.want {
 				t.Fatalf("Answered = %v, want %v", e.Answered, tc.want)
@@ -267,6 +257,54 @@ func TestForkRehomeTakeoverIsNotAPersonDecision(t *testing.T) {
 	}
 }
 
+// The engine refuses the takeover while the head's verdict hands it to a
+// person or only fork-guarded checks are red (forkRehomeSupersedeEligible),
+// so the row keeps its person instead of waiting on a supersede that never
+// comes. A verdict on another head says nothing about this one.
+func TestForkRehomeTakeoverHonoursTheHeadsVerdictAndForkGuard(t *testing.T) {
+	base := withHead12329(personPR11565("needs-human"), "h1")
+	base.FromFork = true
+	guarded := base
+	guarded.FailingChecks = []string{"publish"}
+	guarded.CIFailureExcerpt = "publish: cannot publish an image from a fork"
+	if len(guarded.ForkGuardChecks()) == 0 {
+		t.Fatal("the fixture must read as fork-guarded")
+	}
+	red := base
+	red.FailingChecks = []string{"build"}
+	red.CIFailureExcerpt = "build: exit status 1"
+	asks := verdict12377(base, "h1", review.VerdictChangesRequested)
+	asks.DecisionRequested = true
+	for _, tc := range []struct {
+		name     string
+		pr       github.PullRequest
+		verdicts []review.Aggregate
+		person   bool
+	}{
+		{name: "no verdict", pr: base},
+		{name: "requires_human on the head", pr: base, verdicts: []review.Aggregate{verdict12377(base, "h1", review.VerdictRequiresHuman)}, person: true},
+		{name: "decision requested on the head", pr: base, verdicts: []review.Aggregate{asks}, person: true},
+		{name: "changes requested on the head", pr: base, verdicts: []review.Aggregate{verdict12377(base, "h1", review.VerdictChangesRequested)}},
+		{name: "requires_human on an older head", pr: base, verdicts: []review.Aggregate{verdict12377(base, "h0", review.VerdictRequiresHuman)}},
+		{name: "only fork-guarded checks red", pr: guarded, person: true},
+		{name: "an ordinary check red", pr: red},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := ownershipEnv11565(6)
+			env.reviewVerdicts = tc.verdicts
+			env.forkTakeoverInReach = func(github.PullRequest) bool { return true }
+			got := decidePROwnership(tc.pr, false, env)
+			if tc.person {
+				checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonPersonPRNeedsHuman})
+				return
+			}
+			if got.YourTurn || got.ReasonCode != OwnershipReasonForkRehomeTakeover {
+				t.Fatalf("got %+v, want waiting elsewhere %s", got, OwnershipReasonForkRehomeTakeover)
+			}
+		})
+	}
+}
+
 // forkTakeoverInReachFor honours the same guards the tracker does: a fork
 // that refuses maintainer edits, a head with no refusal record, or a
 // workflow-path fence keeps the row a person's.
@@ -289,6 +327,13 @@ func TestForkTakeoverInReachForGuards(t *testing.T) {
 	hook = forkTakeoverInReachFor(store, "acme", config.DefaultSentinelLabel, nil)
 	if !hook(base) {
 		t.Fatal("a recorded refusal on an editable fork must be taken over")
+	}
+
+	off := false
+	cfg := &config.Config{}
+	cfg.Governor.Labels.Stage.Adoption.Enabled = &off
+	if forkTakeoverInReachFor(store, "acme", config.DefaultSentinelLabel, &Server{deps: &Dependencies{Config: cfg}})(base) {
+		t.Fatal("a hive with adoption off supersedes nothing: the PR must stay a person's")
 	}
 
 	noEdits := base

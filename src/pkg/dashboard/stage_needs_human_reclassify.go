@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -26,8 +27,8 @@ import (
 //     (stageTrackerForkTakeoverInReach).
 //   - a reviewer's requires_human question a person already answered on the
 //     head: the ask is answered, not pending (stageTrackerReviewDecisionAnsweredHere).
-//   - an answered requires_human hold on a PR the hive owner authored, whose only
-//     remaining step is an approval GitHub refuses the author: a second
+//   - a requires_human hold on a PR the hive owner authored and answered, whose
+//     only remaining step is an approval GitHub refuses the author: a second
 //     trusted account's sign-off (OwnershipReasonReviewSecondApprover; the
 //     ownership-side helpers live in the ownership_*.go files that call
 //     them).
@@ -68,10 +69,19 @@ func stageTrackerAuthorWorkOnly(it StageTrackerItem) bool {
 // stageTrackerForkTakeoverInReach reports a row whose recorded blocker is the
 // hive's refusal to re-home a fork head while the hive can now supersede it
 // itself: the same guards the adoption engine re-reads, as far as the row
-// knows them (forkRehomeSupersedeInReach). The row keeps its caption; it is
-// no longer a person's to move.
+// knows them (forkRehomeSupersedeInReach). With adoption off, a review that
+// hands the head to a person, or a fork-guard park, the engine refuses the
+// takeover, so the row stays a person's (forkTakeoverRefusedOnHead is the
+// ownership pass's twin). The row keeps its caption; it is no longer a
+// person's to move.
 func stageTrackerForkTakeoverInReach(it StageTrackerItem) bool {
 	if it.Adoption == nil || it.Adoption.BlockedBy != stagelabels.AdoptBlockedForkRehomeRefused {
+		return false
+	}
+	if it.adoptionOff || strings.HasPrefix(strings.TrimSpace(it.Reason), stageengineprstage.StageReasonForkGuard) {
+		return false
+	}
+	if it.ReviewActivity != nil && it.ReviewActivity.State == "human_decision" && stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
 		return false
 	}
 	return forkRehomeSupersedeInReach(it, stageTrackerOnHold(it))

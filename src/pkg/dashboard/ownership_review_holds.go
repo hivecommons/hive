@@ -169,8 +169,8 @@ func decisionAnswersSince(req review.HumanChangeRequest, since time.Time) bool {
 }
 
 // answeredApprovalReason is the your-turn reason for a requires_human hold
-// whose question a recorded `/hive decision approve` answered on the head of a
-// PR somebody other than the owner authored: the answer is kept, and the row
+// whose question a recorded `/hive decision approve` answered on the head,
+// unless the owner answered on their own PR: the answer is kept, and the row
 // names what lifts the hold — the GitHub Approve review the person who
 // answered can still leave on another author's pull request.
 func answeredApprovalReason(req review.HumanChangeRequest) string {
@@ -228,6 +228,14 @@ func (e ownershipEnv) secondApproverWaitLapsed(answer review.HumanChangeRequest)
 // trusted account must release the hold. Nil is nobody (fail closed).
 func (e ownershipEnv) authorIsOwner(pr github.PullRequest) bool {
 	return e.isOwner != nil && e.isOwner(pr.Author)
+}
+
+// answeredByAnother reports a recorded answer from a known person who is not
+// the PR's author: GitHub accepts their Approve review, so no further account
+// is needed. An unknown login on either side reads as false.
+func answeredByAnother(req review.HumanChangeRequest, author string) bool {
+	by, author := answerLogin(req.Actor), answerLogin(author)
+	return by != "" && author != "" && by != author
 }
 
 // reviewAnsweredMissingCheckOwnership is the decision for a requires_human
@@ -334,7 +342,7 @@ func reportedCheckNames(pr github.PullRequest) []string {
 // admin must reconcile protection with the caller triggers
 // (hivecommons/hive#23468). A recorded `/hive decision approve` does not
 // itself lift the hold, so its reason keeps the hold-lifting instruction
-// answeredSecondApproverReason names.
+// answeredApprovalReason names.
 func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []renamedRequiredCheck, decision bool) string {
 	actor := "A person"
 	if strings.TrimSpace(who) != "" {
@@ -535,12 +543,12 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		if o, ok := e.reviewAnsweredMissingCheckOwnership(pr, holds, h.Since); ok {
 			return o, true
 		}
-		// The second-approver wait is the owner-authored case only: a PR
-		// anybody else authored can be approved by the person who recorded
-		// the answer, so their row keeps asking them for it (#25370's
-		// author-is-owner scope; the unsatisfiable owner-authored case).
+		// The second-approver wait is the owner's own answer on their own
+		// PR only: anywhere else the person who recorded the answer can
+		// leave the approval that lifts the hold, so the row keeps asking
+		// for it (#25370's author-is-owner scope).
 		if answer, answered := e.answeredApproval(pr, holds); answered {
-			if e.authorIsOwner(pr) {
+			if e.authorIsOwner(pr) && !answeredByAnother(answer, pr.Author) {
 				// The wait names no account and no lane asks one, so it is
 				// bounded: after reviewSecondApproverWaitWindow the row comes
 				// back to a person's turn instead of parking off the Needs

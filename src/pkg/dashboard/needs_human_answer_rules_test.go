@@ -35,7 +35,7 @@ func useDecisionAnswers(t *testing.T, reqs ...review.HumanChangeRequest) {
 // recorded it later (hivecommons/hive#25460 review).
 func TestAnswerTimeRuleSharedByRowAndOwnership(t *testing.T) {
 	pr := withHead12329(hivePR11565("stage/070-fixing"), "head-2")
-	pr.Author = "queen"
+	pr.Author = "Danathar" // the owner answers their own PR (decisionAnswer's actor)
 	asked := verdict12377(pr, "head-2", review.VerdictRequiresHuman)
 	since := asked.FirstRecorded()
 	for _, tc := range []struct {
@@ -53,7 +53,7 @@ func TestAnswerTimeRuleSharedByRowAndOwnership(t *testing.T) {
 			answer.CommentedAt = tc.commented
 			useDecisionAnswers(t, answer)
 			env := answeredEnv(t, []review.Aggregate{asked}, review.DispatchState{}, answer)
-			env.isOwner = func(login string) bool { return login == "queen" }
+			env.isOwner = func(login string) bool { return login == "Danathar" }
 
 			_, row := recordedReviewAnswer([]string{pr.Repo}, pr.Number, "head-2", &asked)
 			owned := decidePROwnership(pr, false, env).ReasonCode == OwnershipReasonReviewSecondApprover
@@ -129,6 +129,14 @@ func TestTrackerForkTakeoverInReach(t *testing.T) {
 		{name: "fork refuses maintainer edits", edit: func(it *StageTrackerItem) { it.MaintainerCanModify = false }},
 		{name: "edits workflow files", edit: func(it *StageTrackerItem) { it.WorkflowPath = true }},
 		{name: "sentinel alert", edit: func(it *StageTrackerItem) { it.SentinelAlert = true }},
+		{name: "adoption off", edit: func(it *StageTrackerItem) { it.adoptionOff = true }},
+		{name: "fork-guard park", edit: func(it *StageTrackerItem) { it.Reason = "fork-guard:publish" }},
+		{name: "review hands the head to a person", edit: func(it *StageTrackerItem) {
+			it.ReviewActivity = &StageTrackerActivity{State: "human_decision", Head: "h1"}
+		}},
+		{name: "review handed an older head to a person", edit: func(it *StageTrackerItem) {
+			it.ReviewActivity = &StageTrackerActivity{State: "human_decision", Head: "h0"}
+		}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			it := StageTrackerItem{Kind: "pr", Stage: 72, Head: "h1", AuthorKind: authorKindHuman,

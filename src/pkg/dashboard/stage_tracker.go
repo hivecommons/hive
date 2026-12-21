@@ -675,6 +675,10 @@ type StageTrackerItem struct {
 	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
 	// an answered question is not asked again.
 	reviewAnswered bool
+	// adoptionOff is true when this hive's adoption policy is off, so its
+	// engine supersedes no fork. Unexported:
+	// stageTrackerForkTakeoverInReach reads it.
+	adoptionOff bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the
