@@ -63,7 +63,7 @@ func TestStageTrackerNeedsHumanReasonOnRow(t *testing.T) {
 // Short reasons: the known map first, then the clause after "—".
 assert.strictEqual(stageTrackerNeedsHumanShort(issue612), 'App lacks workflows permission');
 assert.strictEqual(stageTrackerNeedsHumanShort(pr480), 'edits CI workflows');
-assert.strictEqual(stageTrackerNeedsHumanWord(pr480), 'Needs human · edits CI workflows');
+assert.strictEqual(stageTrackerNeedsHumanWord(pr480), 'Needs human', 'the label never glues the reason on');
 assert.strictEqual(stageTrackerNeedsHumanShort({ stage: 85, stage_actor: { kind: 'human', why: 'a human decision is owed — the reviewer asked for a design note. Then more.' } }), 'the reviewer asked for a design note');
 assert.strictEqual(stageTrackerNeedsHumanWord({ stage: 85, modifiers: ['needs-decision'] }), '');
 
@@ -75,7 +75,7 @@ const detour = (/<span class="ham-detour(?: ham-has-holder)?">([^<]*)</.exec(str
 assert.strictEqual(detour, 'Merge queue', 'the visible chevron word is the column, not "Needs human …"');
 assert.ok(!text(strip(row).split('<p class="ham-current-stage">')[0].replace(/<span [^>]*class="config-tooltip[^"]*"[^>]*>[\s\S]*?<\/span>/g, '')).includes('Needs human'), text(strip(row)));
 assert.strictEqual((row.match(/class="ham-human-gate"/g) || []).length, 1, 'one gate control: ' + row);
-assert.ok(row.includes('Needs human · decision') && row.includes('it edits CI workflow files'), 'the gate names the reason and hovers the question: ' + row);
+assert.ok(row.includes('>Needs human<') && row.includes('it edits CI workflow files'), 'the gate wears the one label and hovers the question: ' + row);
 
 // rationguard#431: "blocked" only because its PR waits at 085 reads "decision on #480".
 row = stageTrackerRowHtml(issue431, stages, ctx);
@@ -96,13 +96,14 @@ row = stageTrackerRowHtml(issue612, stages, ctx);
 assert.ok(row.includes('ham-blocker-note'), 'the done decision column keeps the blocker: ' + row);
 assert.ok(text(strip(row)).includes('Blocked · App lacks workflows permission'), text(strip(row)));
 assert.ok(/<li class="ham-seg done[^"]*ham-blocker-note[^"]*"[\s\S]*?aria-label="Next move: human"/.test(strip(row)), 'the blocker note wears the person glyph');
-const pill612 = /<button type="button" class="ham-badge ham-badge-mod ham-mod-needs-human[^"]*ham-decision-trigger"[^>]*>/.exec(row);
-assert.ok(pill612, 'the needs-human pill opens the popover: ' + row);
+const pill612 = /<button type="button" class="ham-gate-status ham-mod-ask ham-decision-trigger"[^>]*>/.exec(row);
+assert.ok(pill612, 'the one needs-human pill opens the popover: ' + row);
+assert.strictEqual((row.match(/class="ham-human-gate/g) || []).length, 1, 'exactly one needs-human pill: ' + row);
 assert.ok(pill612[0].includes('data-ham-decision="hivecommons/docs/issue#612"'), pill612[0]);
 assert.ok(pill612[0].includes('data-ham-tip="Hive can&#39;t do this one: the GitHub App has no'), 'the popover tip is the full reason: ' + pill612[0]);
 // Without a blocker there is no note, and a hive-owned row stays plain.
 const plain = stageTrackerRowHtml(Object.assign({}, issue612, { blocker: null, needs_human: false, needs_human_why: null, human_attention: null, decision_needed: null, modifiers: [] }), stages, ctx);
-assert.ok(!plain.includes('ham-blocker-note') && !plain.includes('ham-needs-human-pill') && !plain.includes('ham-decision-trigger'), plain);
+assert.ok(!plain.includes('ham-blocker-note') && !plain.includes('ham-human-gate') && !plain.includes('ham-decision-trigger'), plain);
 `)
 }
 
@@ -152,9 +153,9 @@ func TestStageTrackerNeedsHumanCaptionSpacing(t *testing.T) {
 func TestStageTrackerNeedsHumanWiredInPage(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`function stageTrackerNeedsHumanReveal(rowKey)`,
+		`function stageTrackerNeedsHumanOnlyHtml(item)`,
+		`function stageTrackerNeedsHumanInnerHtml()`,
 		`.ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }`,
-		`.ham-needs-human-pill { cursor: pointer; font: inherit; }`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing %q", want)
