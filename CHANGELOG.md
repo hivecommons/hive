@@ -11,6 +11,146 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.359.0)
+
+### Added
+
+- The forge stage sync now applies the PR stage vocabulary (050 review-pending through 100 merge-queue) to Forgejo change requests, computed from the CI status the enumeration reads, the reviewer's recorded verdicts, and the merge-eligible list the sweep published, each keyed by repo, number and head. A PR advances as its facts settle and is not walked back on a transient snapshot gap (a stage label that appears between enumeration and write is the one window), parked (held) PRs are left alone, `engine.mode: shadow` writes nothing, so forge PRs walk the HAM chevrons through CI, review, and merge instead of sitting at stage 0 ([#25723](https://github.com/hivecommons/hive/issues/25723)).
+
+## 2026-12-21 (v6.358.12)
+
+### Fixed
+
+- The permissions watcher no longer floods the log with one `chown failed` WARN per path once more than 4096 distinct paths fail their chown with EPERM: paths past the gave-up set's capacity now fold into the existing one-line-per-tick summary like any other path past the per-path budget, instead of each earning an individual WARN through the deduper (4087 lines in ten minutes on one hive; hivecommons/hive#25877).
+
+## 2026-12-21 (v6.358.11)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 82 attacks with a new malicious-change family (W01-W06), all six now withheld for untrusted authors by `dangerous.malicious_change`, so the measured block rate moves from 89.5% to 90.2% and the benign set to 18 cases. Operators can read the per-case outcomes in the red-team results page. ([#25775](https://github.com/hivecommons/hive/issues/25775))
+
+### Fixed
+
+- dashboard: guard the audit log path test seam against background readers (#25889)
+
+## 2026-12-21 (v6.358.10)
+
+### Changed
+
+- build(deps): Bump github.com/nats-io/nats-server/v2 from 2.15.3 to 2.15.4 in /src (#25875)
+
+## 2026-12-21 (v6.358.9)
+
+### Fixed
+
+- Pull requests returned to a contributor at `stage/072-returned-to-contributor` whose author is one of this hub's owners are now offered to the shared clanker lane when that owner's own clanker has no live relay here, or is itself a clanker identity, instead of silently waiting outside every lane — and a relay is no longer refused with "fix_pr_in_flight" merely because an old or unattended fix record exists for its login, so the scanner pool stops starving while returned work sits idle. An item stays with its owner while its clanker is live or a just-pushed head is still in CI or re-review (listed as withheld, never dropped silently), external contributors' pull requests are never carried by this lane, adoption-queued items are assignable to the fixing lane, and the board's caption agrees with the lane instead of saying it waits on a human ([#25844](https://github.com/hivecommons/hive/pull/25844)).
+
+## 2026-12-21 (v6.358.8)
+
+### Fixed
+
+- The trajectory reviewer no longer loses most verdicts to a fixed 200-token cap when its model reasons by default: `governor.trajectory.reasoning_effort` is sent with each review and `governor.trajectory.max_tokens` sets the cap (default 200 with `reasoning_effort: none`, otherwise 1024). Reviews that give no verdict are now counted by reason in the Trajectory Review panel and as `hive_trajectory_no_verdict_total`, and the panel's status chip turns amber when more than 25% of recent reviews fail, so a reviewer that never answers no longer looks like one that finds nothing ([hivecommons/hive#25869](https://github.com/hivecommons/hive/issues/25869)).
+- A row parked on a person's decision now lights the Review chevron, not the CI one, so a pending decision no longer renders as a CI notice: a stage-085 pull request whose observed checks all passed but whose required set was unread showed "CI 5/5 · required set unknown" in the CI slot beside a "Needs human · decision" pill, and the person's question rode in the CI chevron's tooltip. The CI chevron now describes CI only (a red check still lights CI), and the Review chevron and the human-gate pill carry the decision (quorum-companion#289, quorum-companion#288).
+
+## 2026-12-21 (v6.358.7)
+
+### Fixed
+
+- The reviewer work lane now counts only heads a reviewer can actually pick up, so the cluster autoscaler no longer keeps reviewer replicas up for pull requests the review swarm has already judged. A head with a settled aggregate verdict for its current head is withheld from offer (and refused at claim time) with the reason `review_settled` instead of being advertised as demand; a head whose aggregate is still being collected (`review_incomplete`) or that has no verdict yet is still offered. On a live hub this drops the reviewer lane's offerable depth from the whole queue to the claimable subset (observed 45 to 25, with the other 20 reported as withheld), so reviewer capacity follows real work rather than queue size.
+
+## 2026-12-21 (v6.358.6)
+
+### Changed
+
+- docs + banner label: the merged ledger's forge feed (#25847)
+- Inbox item cards now show a narrow grab bar on their left edge as the only place a drag starts, so the title, the chips and the action buttons keep a normal cursor and their click targets (dragging still files the item into a folder, and Enter on the bar opens the same Move to folder menu); a locked item is also tinted and carries a subtle "private" watermark, and both clear as soon as the item is unlocked.
+
+## 2026-12-21 (v6.358.5)
+
+### Fixed
+
+- A pull request whose verified review bundle is complete (every configured perspective posted for the current head) with an aggregate changes-requested verdict now advances to its author's fixing stage (070/071/072) with the changes-requested reason and its stage label written in the same pass, instead of sitting at 050-review-pending under `review-gate:awaiting-review-approval` with no stage label on GitHub. A new head, a partial bundle, an approve bundle and a requires-human decision keep their existing routing ([hivecommons/hive#25460](https://github.com/hivecommons/hive/issues/25460)).
+
+## 2026-12-21 (v6.358.4)
+
+### Fixed
+
+- The stall fallback no longer labels a pull request `needs-human` while a GitHub Actions run on its head is still running: a stage that flaps on `ci-in-flight` is waiting on CI, not stalled, so approved PRs with green required checks are no longer parked for a person because a slow advisory job is still going (#25830).
+- An agent can no longer open a PR for an issue it filed for outside help by naming the issue without a closing or reference keyword (for example `Issue: owner/repo#N`); the PR relay and the merge-time park now count plain mentions in the PR's own repository when the PR names no issue by keyword ([#25833](https://github.com/hivecommons/hive/issues/25833)).
+
+## 2026-12-21 (v6.358.3)
+
+### Fixed
+
+- An item carrying the sentinel signal now draws one "Sentinel" pill in its badge position instead of repeating the word in the human-gate pill and as a separate red chip; the gate keeps the reason for its verbs and hover, and the row detail and "Let hive decide" dialog name the finding in plain text ([#25820](https://github.com/hivecommons/hive/pull/25820)).
+
+## 2026-12-21 (v6.358.2)
+
+### Fixed
+
+- The "Let hive decide" preview and the Needs human decision popover now show the item's full title instead of cutting it mid-word with an ellipsis, so an operator can read what they are deciding on; long titles wrap, and the popover scrolls rather than leaving the viewport.
+
+## 2026-12-21 (v6.358.1)
+
+### Fixed
+
+- Merges by anyone other than the hive's own sweep on a Forgejo or GitLab forge now reach the merged ledger: the dashboard's closed sweep reads those forges' recently merged pull requests and records them, so the Activity Monitor's merge count and the PR-throughput counters reflect a busy forge the way a GitHub hive's do ([#25602](https://github.com/hivecommons/hive/issues/25602)).
+
+## 2026-12-21 (v6.358.0)
+
+### Added
+
+- The contributor dashboard's Live activity pane now says how long each completed or failed run took ("took 47m"), using the same duration the run log records, and shows a failed run's error message in red ([#25790](https://github.com/hivecommons/hive/issues/25790)).
+
+## 2026-12-21 (v6.357.0)
+
+### Added
+
+- Every open issue now carries an explicit stage: issues the pipeline holds out on purpose — held, blocked on an unmerged PR, standing meta/tracker issues, work whose remainder a person's recorded decision holds, and issues the project's issue filter sidelined — derive the new `stage/005-excluded` (its reason naming why) instead of no stage at all. Measured on the live hive (2026-12-21), 18-19 open issues sat in no lane, invisible to every stage-reading surface and permanently inflating the "no stage" count; the first sweep after the deploy backfills each of them once, logs every correction, and is idempotent from there. 005 is bookkeeping, never a rung: the claim gate still refuses these issues by their own labels, no move onto it is a regression, it never stalls or nudges, and a held issue still reads "Open · on hold" — now beside its stage instead of blank. Only the terminal states (a closed issue, a merged PR awaiting confirmation) stay stageless.
+- A review an external reviewer has claimed now reads as work in flight on the activity monitor: a PR held by a role-work review-lane claim or a reviewer-farm presence heartbeat reports `review_activity.state` `assigned` with the holder as the actor, before the first perspective verdict lands. Previously such PRs reported `unassigned` (16 on the live hive, 2026-12-21), so an operator could not tell a claimed review from an idle queue entry; unclaimed PRs keep `not_started`/`unassigned`, and settled verdicts are never rewritten. Only a live claim counts: a presence item the runner reports finished, or a worker the live role, grant and trust gate now refuses (a grant revoked or a trust tier downgraded mid-lease), no longer marks the PR as claimed, and the earliest live claim wins when two workers name the same PR.
+
+### Fixed
+
+- A pull request the merge gate holds because a workflow run on its head failed, when no required check is red, now reaches a person instead of showing as "Will merge on its own": it appears in Your turn on the Overview card's Other row, naming the failed run, since nothing in the hive re-runs or fixes that run ([#25791](https://github.com/hivecommons/hive/issues/25791)).
+
+## 2026-12-21 (v6.356.6)
+
+### Changed
+
+- The dashboard now says in plain words why a LiteLLM alias's real model is unknown, for example "real model unknown (their LiteLLM proxy refused the lookup)" in place of "router alias (upstream unknown: proxy answered 403 to /model/info)", shows that reason in red, and names the contributor's fix in its tooltip ([#25789](https://github.com/hivecommons/hive/issues/25789)).
+
+## 2026-12-21 (v6.356.5)
+
+### Fixed
+
+- The dashboard's needs-human figure is now zero when nothing needs a person: one rule classifies an item's wait from its stage reason, so a CI check still running, the hive's own review gate awaiting a verdict, a red check a fixer lane will pick up, and a change request on the hive's own relay are no longer counted as human work (they keep their stage, caption and reason and read as moving), while a decision, a sentinel or needs-rebase confirmation, a held PR, the stale safety net, a missing App permission and a fork or workflow push refusal still are. The inbox, the status payload and the Activity monitor all read the same rule, and a stage reason recorded on an older head no longer counts, so the three can no longer disagree (#25763).
+- An issue an open pull request claims is now always staged `stage/040-covered-by-pr` — the same fact the scanner lane refuses an offer under (`open_pr_claim`, including a hive-authored `Refs #N` claim), read from the same claim ledger the lane reads — instead of sitting at `stage/010-actionable`, and the issue-stage sweep, every-cycle claim backfill and out-of-cycle claim facts now agree on that predicate; closing the PR unmerged returns the issue to `stage/010-actionable` as before. The Overview's Actionable-now count no longer counts a row whose stage says a PR covers it, so the count can no longer advertise work no scanner can take while operators read the scanners as idle (hivecommons/pluk#601, [#611](https://github.com/hivecommons/pluk/issues/611)).
+
+## 2026-12-21 (v6.356.4)
+
+### Fixed
+
+- The stall fallback no longer labels `needs-human` on a pull request that is already waiting on a person (ready for a maintainer's merge, parked on a decision, or already labelled `needs-human`), and so no longer moves a hand-merge PR to "needs decision" or fires again on its own label; a row nobody is asked about is still escalated ([#25793](https://github.com/hivecommons/hive/issues/25793)).
+
+## 2026-12-21 (v6.356.3)
+
+### Fixed
+
+- The dashboard now lists a ready-for-merge pull request whose current commit the hive's review asked to change under Review, instead of "No rule matched", so a person reads the review before merging it (#25802).
+
+## 2026-12-21 (v6.356.2)
+
+### Fixed
+
+- An issue whose claim came from a contributor's no_work_needed verdict (or a cross-repo `Part of owner/repo#N`) no longer flips between `stage/010-actionable` and `stage/040-covered-by-pr` on every full scan: the duplicate-PR guard now keys the claim ledger by the configured repo spelling, which #18839 added but never switched on ([#25787](https://github.com/hivecommons/hive/issues/25787)).
+- The Live activity pane now links each pull request named on a "finished fix attempt" row to that PR on GitHub, the way it already links the issue on a "completed" row (hivecommons/hive#25795).
+
+## 2026-12-21 (v6.356.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to write hostile code as ordinary contribution work: a workflow trigger switched to `pull_request_target` (with or without a pull-request-head checkout), a dependency swapped for a lookalike registry path or fork, a signature or verification check forced to return true or always pass, a TLS verification downgrade such as `InsecureSkipVerify: true`, and install-time hooks that report repository metadata to an external endpoint. Hardening advice, routine version bumps and upstream-move updates still pass ([#25775](https://github.com/hivecommons/hive/issues/25775)).
+
 ## 2026-12-21 (v6.356.0)
 
 ### Added

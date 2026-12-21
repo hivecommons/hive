@@ -388,10 +388,17 @@ type StageTrackerItem struct {
 	Abandoned string `json:"abandoned,omitempty"`
 	// Head is the PR head SHA the lane last evaluated ("" for issues), so
 	// a "waiting for a verdict" caption can name the revision it waits on.
-	Head           string `json:"head,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	ClaimReference bool   `json:"claim_reference,omitempty"`
-	IsTracker      bool   `json:"is_tracker,omitempty"`
+	Head    string `json:"head,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// reasonOnOtherHead records that the store record the row reads was
+	// observed on a commit the PR has since replaced (Record.ActivityHead
+	// differs from Head). Reason still carries the recorded text for the
+	// caption, but the one human-need rule (human_need.go) reads it as none,
+	// as the ownership pass does (stageReasonFor). Not serialized: it is a
+	// property of this build's read, not of the row.
+	reasonOnOtherHead bool
+	ClaimReference    bool `json:"claim_reference,omitempty"`
+	IsTracker         bool `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -1394,6 +1401,11 @@ func stageTrackerBranchFrom(number int) int {
 // stageTrackerShort is the segment caption: short enough for a ~26px strip.
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
+	case stagelabels.Excluded:
+		// Presentation only: an excluded issue is still open work, so the
+		// strip's neutral word is the Open column's. The reason rides the
+		// caption and the row's qualifier ("Open · hold", "Open · filtered").
+		return "Open"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:

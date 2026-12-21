@@ -32,8 +32,9 @@ func TestRecordOperatorIssueDecisionApproveClearsParkAndReplies(t *testing.T) {
 	if strings.Contains(removed, "hold") {
 		t.Fatalf("hold must be left alone, got %v", rec.removed[7])
 	}
-	if len(rec.added[7]) != 1 || rec.added[7][0] != HumanAckLabel {
-		t.Fatalf("expected %s added, got %v", HumanAckLabel, rec.added[7])
+	// The issue keeps its `hold`, so the reconcile writes the excluded stage.
+	if len(rec.added[7]) != 2 || rec.added[7][0] != HumanAckLabel || rec.added[7][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), rec.added[7])
 	}
 	joined := strings.Join(rec.posted[7], "\n")
 	if !strings.Contains(joined, "Un-parked by @maintainer") || !strings.Contains(joined, "hive dashboard") {

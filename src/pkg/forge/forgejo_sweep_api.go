@@ -59,6 +59,9 @@ type PullFacts struct {
 	Labels    []string
 	HeadSHA   string
 	Base      string
+	// CreatedAt is the change request's creation time, so a caller's
+	// write-back backfill guard can decide on it as it does for issues.
+	CreatedAt time.Time
 }
 
 // LabelAdd is the timeline event that last added a label.
@@ -88,6 +91,9 @@ type MergedPull struct {
 	Body     string
 	Base     string
 	MergedAt time.Time
+	// URL is the pull request's web page, when the adapter's list response
+	// carried one; the merged-ledger sweep copies it onto the ledger entry.
+	URL string
 }
 
 // NewForgejoSweepAPI builds the Forgejo adapter typed as SweepAPI.
@@ -107,6 +113,8 @@ type fjPull struct {
 	Merged    bool       `json:"merged"`
 	Mergeable bool       `json:"mergeable"`
 	MergedAt  *time.Time `json:"merged_at"`
+	HTMLURL   string     `json:"html_url"`
+	CreatedAt time.Time  `json:"created_at"`
 	User      gtUser     `json:"user"`
 	Labels    []gtLabel  `json:"labels"`
 	Head      gtBranch   `json:"head"`
@@ -128,6 +136,7 @@ func (f *forgejoForge) PullFacts(ctx context.Context, repo string, number int) (
 		Labels:    labelNames(pr.Labels),
 		HeadSHA:   pr.Head.SHA,
 		Base:      pr.Base.Ref,
+		CreatedAt: pr.CreatedAt,
 	}, nil
 }
 
@@ -264,6 +273,7 @@ func (f *forgejoForge) RecentlyMergedPulls(ctx context.Context, repo string, lim
 			Body:     pr.Body,
 			Base:     pr.Base.Ref,
 			MergedAt: *pr.MergedAt,
+			URL:      pr.HTMLURL,
 		})
 	}
 	return out, nil

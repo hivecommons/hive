@@ -153,13 +153,25 @@ head moves or the settle window lapses.
 gets `401`; a role the caller may not run gets `403`.
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
-issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`) and PRs
-whose reviewer asked for changes (`source: fix_review`) are offered in ONE
-order. End-user-opened issues and the highest-priority issues lead, then the
-oldest item, using the same ranking `RankActionableIssues` uses
+issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
+whose reviewer asked for changes (`source: fix_review`) and author-owned PRs
+returned to a contributor at `stage/072-returned-to-contributor`
+(`source: rework_author_owned`) are offered in ONE order. A rework item is
+only this hive's **owner's** work: it is offered when that owner has no live
+relay here (a known absence, never a missing presence source) or is a clanker
+identity, withheld as `owner_working` while the owner's own live clanker has
+it, and withheld as `in_flight` while a head the owner just pushed is still in
+CI or re-review, while its lane already holds the rework, or under a hold.
+External contributors' PRs are never carried here: they stay on the nudge
+path's comment-only route and behind an explicit operator Adopt.
+End-user-opened issues and the highest-priority issues lead, then the oldest
+item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. The relay's websocket selector applies the same order, so a
-lane worker and a relay never disagree about what is next.
+own creation age. The relay's websocket selector applies the same order to the
+issues and the fix queue, so a lane worker and a relay never disagree about
+what is next there. Author-owned rework is the exception: the websocket
+selector never serves a row the fix queue does not carry, so those items are
+reachable only through this REST lane and its claim endpoint.
 
 `capacity` reports how many items ONE of the caller's worker instances may
 hold at once: a relay that advertised `parallel_sessions` (or
@@ -180,7 +192,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The claim endpoint applies the same predicate, so a withheld head is refused `not_in_lane` rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -369,7 +381,11 @@ reported approved and the head still owes the rest. `reviewed` alone is not
 enough, because the hive sets it as soon as one perspective is recorded. A head
 every perspective reported on is settled and is not offered again, whatever its
 `confidence_score`; that score is lowered by findings and capped by a
-changes_requested verdict, so it is not a coverage count. Rows with
+changes_requested verdict, so it is not a coverage count. The hive applies the
+same rule on the lane itself: `GET /api/contribute/role-work?role=reviewer`
+offers only the claimable heads, reports the settled ones under `withheld` with
+reason `review_settled`, and its `offerable_total` counts the survivors, so a
+replica autoscaler reads real demand rather than queue size. Rows with
 `pending_since` set (a swarm dispatch in flight), rows outside
 `HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
 authored are skipped. `review_incomplete` is computed by the hive, so a farm

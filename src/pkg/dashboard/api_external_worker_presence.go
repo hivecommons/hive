@@ -235,6 +235,54 @@ func (st *externalWorkerPresenceStore) List(now time.Time) []externalWorkerPrese
 	return out
 }
 
+// externalWorkerPresenceTerminalStates are the item states that mean the work
+// is over. The reviewer farm clears its item list when a turn ends, but any
+// runner may name a finished item explicitly instead, and a finished item is
+// not a live claim. Unknown words stay live: the field is free-form, and an
+// unrecognised word must not silently drop a worker's claim.
+var externalWorkerPresenceTerminalStates = map[string]bool{
+	"done":      true,
+	"finished":  true,
+	"complete":  true,
+	"completed": true,
+	"idle":      true,
+	"released":  true,
+	"failed":    true,
+	"stopped":   true,
+}
+
+// reviewClaims returns the live presence records whose reported work is an
+// active review of one PR (kind "review", state not terminal), across every
+// role and instance. repo may be short or qualified; a farm's items name
+// owner/name, so the match reuses the lane claim's rule (laneRepoMatches).
+// It is the external ClankeR reviewer's claim path as the stage tracker reads
+// it: a heartbeat that says a worker is on the PR is the record that a review
+// is in flight before any verdict lands. Authorization is the caller's: the
+// store has no configuration, so reviewClaimOn re-applies the live gate.
+func (st *externalWorkerPresenceStore) reviewClaims(repo string, number int) []externalWorkerPresence {
+	now := time.Now()
+	if st != nil {
+		now = st.now()
+	}
+	records := st.List(now)
+	var out []externalWorkerPresence
+	for _, rec := range records {
+		for _, item := range rec.Items {
+			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Kind), "review") {
+				continue
+			}
+			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
+				continue
+			}
+			if laneRepoMatches(item.Repo, repo) {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // workerPresence returns the server's presence store, building it on first use.
 func (s *Server) workerPresence() *externalWorkerPresenceStore {
 	if s == nil {
