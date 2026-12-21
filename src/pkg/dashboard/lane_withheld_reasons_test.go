@@ -3,18 +3,20 @@ package dashboard
 import "testing"
 
 // TestLaneWithheldReasonsAreCompleteAndReachEverySurface: a lane reason is
-// described once, in laneWithheldReasons. Every field must be filled in, and
-// every surface must answer from that entry.
+// described once, in laneWithheldReasons. Every field must be filled in, every
+// contributor surface must answer from that entry, and the Overview card must
+// place the reason.
 func TestLaneWithheldReasonsAreCompleteAndReachEverySurface(t *testing.T) {
 	for reason, spec := range laneWithheldReasons {
-		if spec.label == "" || spec.tag == "" || spec.short == "" || spec.card == "" {
+		if spec.label == "" || spec.tag == "" || spec.short == "" {
 			t.Errorf("reason %q has an empty text field: %+v", reason, spec)
 		}
 		if !filteredMapKeys[spec.filtered] {
 			t.Errorf("reason %q filtered = %q, not a task_unavailable.filtered key", reason, spec.filtered)
 		}
-		if _, ok := cardBandDefs[spec.band]; !ok {
-			t.Errorf("reason %q band = %q, not a card band", reason, spec.band)
+		band, ok := cardLaneReasonBand(reason, "verdict:"+reason)
+		if _, known := cardBandDefs[band.Key]; !ok || !known || band.Reason == "" {
+			t.Errorf("reason %q has no Overview card band or sentence: %+v", reason, band)
 		}
 		if got := withheldReasonLabel(reason); got != spec.label {
 			t.Errorf("reason %q label = %q, want %q", reason, got, spec.label)
