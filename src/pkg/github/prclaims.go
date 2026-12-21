@@ -2897,6 +2897,15 @@ func ApplyDuplicatePRGuardScoped(
 	if ledger == nil || result == nil {
 		return 0
 	}
+	// Key every claim by the configured repo spelling before the scan and the
+	// filter read the ledger. #18839 added the canonicalizer but nothing in
+	// production set it, so an owner-qualified verdict claim was invisible to
+	// the filter while BackfillCoveredByLedger still found it, and the issue
+	// flipped 010 <-> 040 every pass (hivecommons/pluk#601, #25787).
+	// Idempotent. A nil client (a forge-only hive) has no configured spelling.
+	if client != nil {
+		ledger.SetRepoCanonicalizer(client.canonicalRepo)
+	}
 
 	scan, err := client.FetchClaimScanFor(ctx, identity, scanRepo)
 	authoritative := err == nil
