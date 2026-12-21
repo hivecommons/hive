@@ -117,6 +117,17 @@ func TestStageTrackerTransientWaitIsNotNeedsHuman(t *testing.T) {
 		t.Fatalf("a running check on a labelled row counted as human: %d", needs)
 	}
 
+	// The same rule applies to a row with no stored decision: an 085 row
+	// whose reason is a running check is moving, not parked on a person.
+	noDecision := []StageTrackerItem{{Kind: "pr", Number: 3, Stage: 85, Reason: "check-pending"}}
+	if needs, _, _ := stageTrackerHumanCounts(noDecision); needs != 0 {
+		t.Fatalf("a decision-less transient row counted as human: %d", needs)
+	}
+	noDecision[0].Reason = "needs-decision"
+	if needs, _, _ := stageTrackerHumanCounts(noDecision); needs != 1 {
+		t.Fatalf("a decision-less decision row was suppressed: %d", needs)
+	}
+
 	// A row whose reason is a decision is a person's whatever gate it wears.
 	gate := it
 	gate.Number, gate.Modifiers, gate.Reason = 25756, []string{modNeedsHuman}, "needs-decision"

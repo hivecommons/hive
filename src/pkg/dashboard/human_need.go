@@ -257,7 +257,14 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 		}
 		return HumanNeedPerson
 	}
-	if stageTrackerNeedsHumanWhyFor(it) != nil || stageTrackerNeedsHuman(it) {
+	why := stageTrackerNeedsHumanWhyFor(it)
+	if stageTrackerPersonWhyWins(why) {
+		return HumanNeedPerson
+	}
+	if ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
+		return HumanNeedTransient
+	}
+	if why != nil || stageTrackerNeedsHuman(it) {
 		return HumanNeedPerson
 	}
 	return HumanNeedNone
