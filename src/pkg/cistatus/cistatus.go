@@ -16,8 +16,35 @@ func ReasonIsPending(reason string) bool {
 		strings.HasPrefix(reason, "ci-reporting-unverified:") ||
 		strings.HasSuffix(reason, "-pending") ||
 		strings.HasPrefix(reason, "pending: ") ||
-		strings.HasPrefix(reason, "required-check-missing:") ||
-		strings.HasPrefix(reason, "required-check-missing-unpublished:")
+		IsRequiredCheckMissing(reason)
+}
+
+const (
+	// RequiredCheckMissingPrefix is the commit-CI reason for a required
+	// context with no result on the head.
+	RequiredCheckMissingPrefix = "required-check-missing:"
+	// RequiredCheckMissingUnpublishedPrefix is the same reason when the
+	// required-check drift guard found that no workflow publishes the
+	// context. It is a refinement of RequiredCheckMissingPrefix, so every
+	// consumer of the bare prefix must match it too.
+	RequiredCheckMissingUnpublishedPrefix = "required-check-missing-unpublished:"
+)
+
+// CutRequiredCheckMissing returns the missing context named by a
+// required-check-missing reason, in either its bare or its drift-refined
+// (`-unpublished`) form, and whether the reason had that shape.
+func CutRequiredCheckMissing(reason string) (string, bool) {
+	if missing, ok := strings.CutPrefix(reason, RequiredCheckMissingPrefix); ok {
+		return missing, true
+	}
+	return strings.CutPrefix(reason, RequiredCheckMissingUnpublishedPrefix)
+}
+
+// IsRequiredCheckMissing reports whether reason is a required-check-missing
+// reason in either form (see CutRequiredCheckMissing).
+func IsRequiredCheckMissing(reason string) bool {
+	_, ok := CutRequiredCheckMissing(reason)
+	return ok
 }
 
 const (

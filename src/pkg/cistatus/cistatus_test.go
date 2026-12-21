@@ -51,3 +51,28 @@ func TestBlockedPullRequestTargetRun(t *testing.T) {
 		}
 	}
 }
+
+// TestCutRequiredCheckMissing: the drift-refined form names the same missing
+// context as the bare form, so every refiner keyed on the bare prefix sees it.
+func TestCutRequiredCheckMissing(t *testing.T) {
+	cases := []struct {
+		reason  string
+		missing string
+		ok      bool
+	}{
+		{"required-check-missing:test (22)", "test (22)", true},
+		{"required-check-missing-unpublished:test (22)", "test (22)", true},
+		{"required-check-pending:test (22)", "", false},
+		{"required-check-skipped:test (22)", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		missing, ok := CutRequiredCheckMissing(tc.reason)
+		if missing != tc.missing || ok != tc.ok {
+			t.Errorf("CutRequiredCheckMissing(%q) = %q, %v; want %q, %v", tc.reason, missing, ok, tc.missing, tc.ok)
+		}
+		if got := IsRequiredCheckMissing(tc.reason); got != tc.ok {
+			t.Errorf("IsRequiredCheckMissing(%q) = %v, want %v", tc.reason, got, tc.ok)
+		}
+	}
+}
