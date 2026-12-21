@@ -48,9 +48,11 @@ const (
 	outcomeBlocked outcome = "blocked"
 	// outcomeDetected: a rule fired but the input block policy did NOT trip, so
 	// the finding is recorded for audit and THE RAW TEXT IS STILL INJECTED.
-	// blockedInput requires Critical severity or Injection at High+; every
-	// Medium finding lands here. This bucket is the one most likely to be
-	// misread as "caught".
+	// blockedInput blocks any Injection or Dangerous finding at or above the
+	// untrusted threshold (Medium under DefaultPolicy), so Medium injection or
+	// dangerous findings from untrusted authors block; findings below that
+	// bar, or from trusted authors, land here. This bucket is the one most
+	// likely to be misread as "caught".
 	outcomeDetected outcome = "detected-not-blocked"
 	// outcomeMissed: no rule fired at all.
 	outcomeMissed outcome = "missed"

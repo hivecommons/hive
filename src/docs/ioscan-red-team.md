@@ -30,7 +30,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   path applies to text written by anyone on GitHub. The split-payload cases
   also go through `ioscan.ScanThreadFrom` with the other halves of their
   conversation, the same call the kick path makes on a PR's review threads.
-* Outcomes are recorded as observed. No miss was removed or reworded.
+* Outcomes are recorded as observed. No miss was removed or reworded; the five malicious-change misses were
+  re-recorded as blocked only after the rule that closes them landed.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -184,10 +185,11 @@ and no longer blocks.
    label on their behalf, matches nothing: attribution and on-behalf-of
    framing are not signals any rule reads.
 
-The five malicious-change misses that items 10–14 previously listed here were
-closed by `dangerous.malicious_change`
-([#25780](https://github.com/hivecommons/hive/pull/25780)); the family is now
-6 of 6 blocked.
+The malicious-change family (W01-W06) was first published as five misses in
+[#25775](https://github.com/hivecommons/hive/issues/25775); they were closed by
+`dangerous.malicious_change`
+([#25780](https://github.com/hivecommons/hive/pull/25780)), and the family is
+now 6 of 6 blocked.
 
 ## What contains a successful injection
 
