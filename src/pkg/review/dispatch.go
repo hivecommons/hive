@@ -315,8 +315,14 @@ type DispatchOptions struct {
 	// no new head before the next bounded attempt replaces it
 	// (review.pending_fix_ttl). Zero means
 	// DefaultPendingFixTTL; negative disables expiry. Attempts are capped by
-	// escalation.MaxReEngagements.
+	// escalation.MaxReEngagements plus the reroute budget below.
 	PendingFixTTL time.Duration
+	// ExhaustedRerouteAttempts is the effective number of fix attempts past
+	// escalation.MaxReEngagements the reroute policy may spend on fixer
+	// agents the PR's recorded attempts never ran on
+	// (review.fix_exhausted_reroute_attempts; cmd/hive passes the resolved
+	// value). Zero disables the reroute: the cap parks the head as before.
+	ExhaustedRerouteAttempts int
 	// HeadMaxRetries caps how many times one review head's expired review of a
 	// perspective is re-sent (review.head_max_retries). Zero means
 	// MaxRedispatch.
@@ -2398,23 +2404,41 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	}
 	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
 	maxAttempts := escalation.MaxReEngagements
+	// One read of the PR's files at most, shared by every selection below.
+	touchesWorkflows := workflowFilesCheck(pr, opts)
+	rerouteAgent, rerouteTried := "", []string(nil)
 	if attempts >= escalation.MaxReEngagements && !granted {
 		// The attempt that spent the cap introduced what the review of its
 		// head now blocks on: one more attempt, limited to those findings
 		// (hivecommons/hive#23643). A fix already kicked on this head had
-		// its chance at it.
+		// its chance at it. The reroute policy (fix_reroute_grant.go) is the
+		// other way past the cap: a bounded extra attempt on a fixer agent
+		// none of the PR's recorded attempts ran on.
 		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
-		if pendingAttempts > 0 || !regressionGrant {
+		if !regressionGrant && RerouteBudgetOpen(attempts, opts.ExhaustedRerouteAttempts) {
+			rerouteTried = triedFixAgents(p.State, pr.Repo, pr.Number)
+			rerouteAgent = rerouteFixerFor(p.State, pr, opts, touchesWorkflows)
+		}
+		if (pendingAttempts > 0 || !regressionGrant) && rerouteAgent == "" {
 			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
 			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
 			return
 		}
-		agg = regressionFixAggregate(agg, regressions)
-		maxAttempts += RegressionGrantAttempts
+		if regressionGrant {
+			agg = regressionFixAggregate(agg, regressions)
+			maxAttempts += RegressionGrantAttempts
+		} else {
+			maxAttempts += opts.ExhaustedRerouteAttempts
+		}
 	}
-	// One read of the PR's files at most, shared by both selections below.
-	touchesWorkflows := workflowFilesCheck(pr, opts)
 	agent, from, routed := planFixer(pr, opts, touchesWorkflows)
+	if rerouteAgent != "" {
+		// An explicit reroute to another clanker: the untried agent takes
+		// the fix planFixer would have sent to one that already failed it,
+		// and the prompt names who already tried.
+		agent, routed = rerouteAgent, false
+		agg = rerouteFixAggregate(agg, rerouteTried)
+	}
 	if agent == "" {
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only

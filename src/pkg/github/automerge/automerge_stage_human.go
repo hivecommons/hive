@@ -1463,9 +1463,26 @@ func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispa
 	}
 	summary := fixerExhaustedSummary(v, obs.LaneReason)
 	if contributor {
-		return stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary)
+		return withRerouteSpent(stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary), fixer.Attempts)
 	}
-	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom)
+	return withRerouteSpent(stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom), fixer.Attempts)
+}
+
+// withRerouteSpent names a spent reroute budget in the 085 route's reasons:
+// attempts past the fix cap (review.DefaultFixCycleCap) were dispatched to a
+// fixer agent the PR's earlier attempts never ran on and did not clear the
+// review either, so the person the head parks on knows what was tried
+// before it reached them.
+func withRerouteSpent(r stagelabels.Route, attempts int) stagelabels.Route {
+	if attempts > review.DefaultFixCycleCap {
+		n := attempts - review.DefaultFixCycleCap
+		word := "attempt"
+		if n != 1 {
+			word = "attempts"
+		}
+		r.Reasons = append(r.Reasons, "the reroute policy spent its "+strconv.Itoa(n)+" extra "+word+" past the fix cap on another fixer agent too, and the review still blocks")
+	}
+	return r
 }
 
 // botAuthorFinding returns the author login when obs is another bot's PR

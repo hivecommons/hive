@@ -21,6 +21,11 @@ const (
 	DefaultPendingFixTTL = 2 * time.Hour
 	// DefaultMaxRedispatch matches review.DefaultMaxRedispatch.
 	DefaultMaxRedispatch = 3
+	// DefaultFixExhaustedRerouteAttempts is how many fix attempts past the
+	// re-engagement cap the reroute policy spends by default: one reroute to
+	// a fixer agent the PR's recorded attempts never ran on before the head
+	// parks for a person.
+	DefaultFixExhaustedRerouteAttempts = 1
 	// DefaultReviewStallSelfReportCycles matches
 	// review.DefaultReviewStallSelfReportCycles; duplicated here for the same
 	// config→review import direction.
@@ -107,6 +112,21 @@ func (r ReviewConfig) EffectiveMaxRedispatch() int {
 		return DefaultMaxRedispatch
 	}
 	return r.MaxRedispatch
+}
+
+// EffectiveFixExhaustedRerouteAttempts resolves
+// review.fix_exhausted_reroute_attempts: how many fix attempts past the
+// re-engagement cap the reroute policy may spend on fixer agents the PR's
+// recorded attempts never ran on. Unset or 0 means
+// DefaultFixExhaustedRerouteAttempts (1); negative disables the reroute.
+func (r ReviewConfig) EffectiveFixExhaustedRerouteAttempts() int {
+	if r.FixExhaustedRerouteAttempts == 0 {
+		return DefaultFixExhaustedRerouteAttempts
+	}
+	if r.FixExhaustedRerouteAttempts < 0 {
+		return 0
+	}
+	return r.FixExhaustedRerouteAttempts
 }
 
 func (r ReviewConfig) EffectiveSelfAuthoredDecisionPolicy() string {
