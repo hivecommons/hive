@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -86,22 +85,7 @@ func externalVerdictHeadReports(repo string, number int, head string, order []re
 		latest[prior.Perspective] = prior
 		arrived[prior.Perspective] = at
 	}
-	out := make([]review.PerspectiveReport, 0, len(latest))
-	for _, p := range order {
-		if report, ok := latest[p]; ok {
-			out = append(out, report)
-			delete(latest, p)
-		}
-	}
-	rest := make([]review.Perspective, 0, len(latest))
-	for p := range latest {
-		rest = append(rest, p)
-	}
-	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
-	for _, p := range rest {
-		out = append(out, latest[p])
-	}
-	return out
+	return externalVerdictOrderReports(latest, order)
 }
 
 // externalVerdictCoverageComplete reports whether every perspective the head
@@ -140,22 +124,7 @@ func externalVerdictMergeReports(onFile, incoming []review.PerspectiveReport, or
 	for _, report := range incoming {
 		latest[report.Perspective] = report
 	}
-	out := make([]review.PerspectiveReport, 0, len(latest))
-	for _, p := range order {
-		if report, ok := latest[p]; ok {
-			out = append(out, report)
-			delete(latest, p)
-		}
-	}
-	rest := make([]review.Perspective, 0, len(latest))
-	for p := range latest {
-		rest = append(rest, p)
-	}
-	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
-	for _, p := range rest {
-		out = append(out, latest[p])
-	}
-	return out
+	return externalVerdictOrderReports(latest, order)
 }
 
 // externalVerdictCommentReports is the perspective set a plain submission's
@@ -183,17 +152,8 @@ func externalVerdictCommentReports(repo string, number int, head string, incomin
 // verdict reports but carries the ".posted" suffix, so review.Collect never
 // reads it as a report.
 func externalVerdictCommentMarkerPath(repo string, number int, head string) string {
-	key := strings.ToLower(strings.TrimSpace(repo)) + "#" + fmt.Sprint(number) + "@" + strings.ToLower(strings.TrimSpace(head))
-	var b strings.Builder
-	for _, r := range key {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	return filepath.Join(review.ReportDir(""), "external-review-comment-"+b.String()+".posted")
+	slug := verdictSlug(strings.ToLower(externalVerdictPRKey(repo, number) + "@" + strings.TrimSpace(head)))
+	return filepath.Join(review.ReportDir(""), "external-review-comment-"+slug+".posted")
 }
 
 // externalVerdictCommentPosted reports whether the head's one comment-only
@@ -259,4 +219,26 @@ func (c *Client) recoverExternalVerdictComment(ctx context.Context, repo string,
 		HeadSHA:       head,
 		CommentPosted: true,
 	}, true
+}
+
+// externalVerdictOrderReports emits the latest report per perspective in the
+// configured perspective order, then any leftover perspectives sorted, so every
+// aggregated body is ordered identically whichever path composed it.
+func externalVerdictOrderReports(latest map[review.Perspective]review.PerspectiveReport, order []review.Perspective) []review.PerspectiveReport {
+	out := make([]review.PerspectiveReport, 0, len(latest))
+	for _, p := range order {
+		if report, ok := latest[p]; ok {
+			out = append(out, report)
+			delete(latest, p)
+		}
+	}
+	rest := make([]review.Perspective, 0, len(latest))
+	for p := range latest {
+		rest = append(rest, p)
+	}
+	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
+	for _, p := range rest {
+		out = append(out, latest[p])
+	}
+	return out
 }
