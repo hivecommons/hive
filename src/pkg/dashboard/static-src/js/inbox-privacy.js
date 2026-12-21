@@ -91,15 +91,23 @@
     function inboxFolderPrivacyTitle(name) {
       return 'Privacy for “' + escapeHtml(name || 'folder') + '”';
     }
+    // The entries of the last "Hidden from you" list. GET /api/inbox leaves
+    // them out, so without this the dialog would open a private entry as "not
+    // private", and Save would make it public.
+    let _inboxHiddenEntries = [];
+    function inboxHiddenEntryState(kind, source, id) {
+      const e = _inboxHiddenEntries.find(x => x && x.kind === kind && (kind === 'folder' ? x.folder_id === id : x.source === source && x.item_id === id));
+      return e ? { private: true, access: Array.isArray(e.access) ? e.access : [] } : null;
+    }
     function inboxFolderPrivacyOpen(folderId, name) {
       if (!inboxPrivacyCanEdit()) return;
       const id = folderId || 'inbox';
       _inboxPrivacyPending = { folderId: id };
       let current = null;
       if (id === 'inbox' || id === 'archive' || id === 'trash') {
-        current = (((_inboxCache || {}).system_folders) || []).find(f => f.id === id) || { private: false, access: [] };
+        current = (((_inboxCache || {}).system_folders) || []).find(f => f.id === id) || inboxHiddenEntryState('folder', '', id) || { private: false, access: [] };
       } else {
-        current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || { private: false, access: [] };
+        current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || inboxHiddenEntryState('folder', '', id) || { private: false, access: [] };
       }
       kbShowModal(inboxFolderPrivacyTitle(name),
         inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
@@ -110,7 +118,7 @@
 
     function inboxItemPrivacyOpen(src, id) {
       if (!inboxPrivacyCanEdit()) return;
-      const it = (typeof inboxFind === 'function' ? inboxFind(src, id) : null) || {};
+      const it = (typeof inboxFind === 'function' ? inboxFind(src, id) : null) || inboxHiddenEntryState('item', src, id) || {};
       _inboxPrivacyPending = { source: src, itemId: id };
       kbShowModal('Privacy for this item',
         inboxPrivacyDialogHtml('item', { private: it.private, access: it.access }, 'Default: owner and read-write see this item. A private item is visible only to the people checked.'),
@@ -158,5 +166,46 @@
       if (!it || !it.private) return '';
       const n = (it.access || []).length;
       return '<span class="kc-pill inbox-private-pill" title="Private: only the selected people can see this item">🔒 private' + (n ? ' (' + n + ')' : '') + '</span> ';
+    }
+    // The card-level marking of a locked item: a tint class and a decorative
+    // watermark. The watermark is aria-hidden and non-interactive, so it is
+    // never announced and never a click target; the 🔒 private pill above and
+    // the item's lock button are what a screen reader hears. Both are read
+    // from the live payload on every render, so unlocking drops them at once
+    // (no reload) once fetchInbox re-renders the list.
+    function inboxItemPrivateClass(it) { return it && it.private ? ' is-private' : ''; }
+    function inboxItemPrivateWatermarkHtml(it) {
+      if (!it || !it.private) return '';
+      return '<span class="inbox-private-watermark" aria-hidden="true">private</span>';
+    }
+
+    // The way back from an access list that omitted the owner: list what is
+    // hidden from the caller and reopen the privacy dialog for each entry.
+    function inboxHiddenFromYouButtonHtml() {
+      if (!inboxPrivacyCanEdit()) return '';
+      return '<button type="button" class="hv-btn btn-secondary btn-sm inbox-hidden-from-you" data-action="inboxHiddenFromYouOpen" data-ux-tier="beginner" title="Items and folders whose privacy leaves you out" aria-label="Hidden from you">Hidden from you</button>';
+    }
+    function inboxHiddenFromYouHtml(entries, partial) {
+      const note = partial ? '<p class="muted-note">Some inbox sources could not be read, so this list may be incomplete.</p>' : '';
+      if (!Array.isArray(entries) || !entries.length) return note + '<p class="muted-note m-0">' + (partial ? 'No hidden entries found.' : 'Nothing is hidden from you.') + '</p>';
+      return note + '<ul class="inbox-hidden-list">' + entries.map(e => {
+        const label = escapeHtml(e.name || (e.kind === 'folder' ? e.folder_id : e.item_id) || 'unnamed');
+        const btn = e.kind === 'folder'
+          ? '<button type="button" class="hv-btn btn-sm" data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.folder_id) + '" data-arg1="' + escapeHtml(e.name || '') + '" data-arg-types="s,s">Change privacy</button>'
+          : '<button type="button" class="hv-btn btn-sm" data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.source) + '" data-arg1="' + escapeHtml(e.item_id) + '" data-arg-types="s,s">Change privacy</button>';
+        return '<li class="inbox-hidden-entry">' + (e.kind === 'folder' ? '📁 ' : '') + label + ' ' + btn + '</li>';
+      }).join('') + '</ul>';
+    }
+    async function inboxHiddenFromYouOpen() {
+      if (!inboxPrivacyCanEdit()) return;
+      try {
+        const r = await fetch('/api/inbox/privacy/hidden');
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        _inboxHiddenEntries = Array.isArray(data.entries) ? data.entries : [];
+        kbShowModal('Hidden from you', inboxHiddenFromYouHtml(data.entries, data.partial), { width: '460px' });
+      } catch (e) {
+        showToast('Could not list hidden entries: ' + e.message, 'error');
+      }
     }
 

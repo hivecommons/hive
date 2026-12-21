@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,5 +101,61 @@ func TestStageTrackerDecidedDirectionWithoutALane(t *testing.T) {
 	}
 	if !strings.Contains(d.Text, "no author lane carries it") {
 		t.Errorf("text = %q", d.Text)
+	}
+}
+
+// projectbluefin/utah#1737: a direction on a fork head the adoption engine
+// declined. Past the silence window the row must not say "adopt due to no
+// response" (adoption cannot take that head) and must keep its park.
+func TestStageTrackerDecidedDirectionOnAForkHeadAdoptionCannotTake(t *testing.T) {
+	now := time.Date(2026, 12, 19, 13, 47, 0, 0, time.UTC)
+	silence := 6 * time.Hour
+	const head = "03c4482b03c4482b03c4482b03c4482b03c4482b"
+	a := &StageTrackerOperatorAction{
+		Action: operatorActionLetHiveDecide, Actor: "operator",
+		At: now.Add(-22 * time.Hour), Outcome: operatorActionOutcomeApplied,
+		Verdict: string(delegatedecision.VerdictDirection), Rule: "fix-then-merge",
+		HeadSHA: head,
+	}
+	it := StageTrackerItem{
+		Kind: "pr", Repo: "projectbluefin/utah", Number: 1737,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(),
+		Author: "contributor", AuthorKind: authorKindClanker,
+		Head:               head,
+		Modifiers:          []string{modNeedsHuman, modNeedsDecision},
+		DecisionNeeded:     &StageTrackerDecision{Question: "the hive cannot push to this fork's branch"},
+		Reason:             "adoption-stalled:fork-rehome-refused",
+		LastOperatorAction: a,
+	}
+
+	d := stageTrackerDecidedWith(it, automerge.SweepState{}, now, 30*time.Minute, false, silence)
+	if d == nil || d.Effect != decidedEffectTimedOut || d.Adoptable {
+		t.Fatalf("decided = %+v, want timed-out and not adoptable", d)
+	}
+	if strings.Contains(d.Text, "adopt due to no response") || !strings.Contains(d.Text, "the hive cannot adopt this fork head") {
+		t.Errorf("text = %q", d.Text)
+	}
+	if d.Stage != 0 || d.Acting != "" {
+		t.Errorf("stage = %d acting = %q, want no projected stage and no spinner", d.Stage, d.Acting)
+	}
+
+	it.Decided = d
+	stageTrackerProjectDecided(&it, d, automerge.SweepState{}, now)
+	if it.Stage != stagelabels.NeedsDecision.Number() || it.DecisionNeeded == nil || !slices.Contains(it.Modifiers, modNeedsHuman) {
+		t.Fatalf("row left its park: stage=%d decision=%v modifiers=%v", it.Stage, it.DecisionNeeded, it.Modifiers)
+	}
+
+	// The same row reports the block through the adoption projection.
+	it2 := it
+	it2.Reason = "contributor-lane:changes-requested"
+	it2.Adoption = &StageTrackerAdoption{Due: true, BlockedBy: stagelabels.AdoptBlockedForkRehomeRefused}
+	if d2 := stageTrackerDecidedWith(it2, automerge.SweepState{}, now, 30*time.Minute, false, silence); d2 == nil || d2.Effect != decidedEffectTimedOut {
+		t.Fatalf("decided with a blocked adoption = %+v, want timed-out", d2)
+	}
+
+	// Inside the window the author lane is still being waited on.
+	early := now.Add(-21 * time.Hour)
+	if d3 := stageTrackerDecidedWith(it, automerge.SweepState{}, early, 30*time.Minute, false, silence); d3 == nil || d3.Effect != decidedEffectDeferred {
+		t.Fatalf("decided inside the window = %+v, want deferred", d3)
 	}
 }

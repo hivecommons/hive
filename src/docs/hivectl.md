@@ -39,7 +39,7 @@ podman cp hivectl-extract:/usr/local/share/hive/hivectl ~/.local/bin/hivectl
 podman rm hivectl-extract
 ```
 
-Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `edge`, `v4` → `stable`). It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes, naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
+Contributors working from a checkout usually do not need a Go toolchain: `just contribute-tui` and `just contribute-hives` call `bin/hivectl-bootstrap.sh`, which resolves `HIVECTL`, `./bin/hivectl`, user/system installs, and `PATH` in that order. If none exists, it resolves an image from the checkout: a reachable release tag image such as `ghcr.io/hivecommons/hive:v5.4.0` wins when `git describe --tags --abbrev=0` names a release tag; otherwise it falls back to the branch channel (`v5` → `stable`, `v6` → `candidate`, `v4` → `stable`). It extracts the binary into `./bin/hivectl`, records the image digest plus `hivectl version` in `./bin/.hivectl.source`, and refreshes when the digest changes. Before running a staged binary, the bootstrap refuses if that binary's commit predates checkout-local `src/pkg/hivectl` changes (excluding Go and Node test files and `testdata` fixtures), naming the checkout version, image/binary version, and the escape hatches. Override the image with `HIVECTL_BOOTSTRAP_IMAGE=...`; the skew check still runs and the error notes the override. An explicit `HIVECTL=/path/to/hivectl` bypasses image and skew checks because the user chose the binary.
 
 To build from source manually, run from the repository root:
 
@@ -1551,6 +1551,8 @@ hivectl hives audit --task 1234                               # local audit stor
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
 hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
 hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
+hivectl hives optout acme                                     # keep your name off the hive's public leaderboard
+hivectl hives optout acme --opt-in                            # appear on the leaderboard again
 hivectl hives waiting [acme] [-o json]                        # questions and reviews waiting on you, per hive
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
@@ -1661,8 +1663,25 @@ never the key). A public host is refused, and so is a backend without a base-URL
 `codex` and `opencode` have one). `--model-server ""` removes it. The launcher gives the container one
 endpoint, `HIVE_LOCAL_MODEL_ENDPOINT`, and the entrypoint maps it to `ANTHROPIC_BASE_URL` for `claude`
 and `OPENAI_BASE_URL` for `codex` and `opencode`; a loopback host is rewritten to `host.docker.internal`
-(`host.containers.internal` on podman) without host networking. On Linux Docker a server bound only to
-loopback is not reachable that way; bind it to a private address. Setting a model server implies budget
+(`host.containers.internal` on podman) without host networking (docker on Linux also gets the
+`host.docker.internal:host-gateway` mapping, which a plain docker engine does not define itself). On a
+Linux host, where the alias reaches the container network's gateway and not the host's loopback, the
+launcher starts a small gateway forwarder — bound to the gateway address only, on a random port,
+stopped with the container — so a server bound only to loopback is reached too (#25178). Both launchers
+do this, the Justfile recipe and the built-in checkout-free one alike (the latter runs the image's own
+forwarder helper as a detached `--network host` container and removes it with the relay's); where the
+runtime translates the alias itself (Docker Desktop, rootless runtimes, podman machine) the alias
+endpoint is used directly, and on a plain Linux host a launch whose model server answers nowhere on
+loopback fails before the container starts. The forwarder's port is reachable from other containers on
+the runtime's default bridge (and, under the Linux weak host model, from the LAN) for the launch's
+lifetime, so the forwarder authenticates every connection itself: the first request on a connection
+must carry the relay's model server key (`--model-server-key-env`) as `Authorization: Bearer <key>` or
+`x-api-key: <key>`, or it is answered 401 and closed without reaching the model server — whether or not
+the server checks a key of its own. A relay without a key whose server would need the forwarder fails
+the launch instead (fail closed), and so does an `https` loopback server that would need it, because
+the forwarder cannot read request headers through TLS; set a key, or bind the server to an address the
+container can reach. Setting a model
+server implies budget
 kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
 (cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:
 `hives.model_server` (#25051 H19).
@@ -1704,6 +1723,17 @@ token's owner and caches for 60 seconds. `-o json` prints the versioned
 hive without the endpoint reports "this hive does not offer stats" and the
 command exits non-zero. The `hives.stats` feature of `hivectl capabilities`
 advertises it (#25051, Forager H15).
+
+`hivectl hives optout <name> [--opt-in] [-o json]` sets or clears your
+leaderboard opt-out on a hive: opted out, the hive stops listing you on its
+public leaderboard and `hivectl hives stats` answers `leaderboard: null`. It
+sends only the registration token to the hive's
+`PUT /api/v1/contributor/me/leaderboard-opt-out`, so it can change only your
+own standing. After the hive confirms, the command prints your fresh stats so
+the leaderboard line shows the change. A hive without the endpoint reports
+"this hive does not offer the leaderboard opt-out" and the command exits
+non-zero. The `hives.leaderboard_opt_out` feature of `hivectl capabilities`
+advertises it (#25179, Forager H15).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep
@@ -2273,11 +2303,11 @@ hivectl relay permit acme-opus              # let a capped relay take one more n
 
 `relay start` launches the relay in the background under a detached `hivectl relay supervise <name>` process and returns once the relay has written its first status, with that status ([#24866](https://github.com/hivecommons/hive/issues/24866)). The supervisor owns the launch for the whole run, as a foreground `just contribute-hive-instance` does: the launcher's staging dirs, credential re-staging and sync-back, and container cleanup all run under it, and it exits only when the launcher has. It holds `relay-supervisor.lock` for its whole run (`start` takes the lock before it spawns the supervisor and hands it over, so two concurrent starts never launch one instance twice), records itself in `relay-supervisor.json` before it starts the launcher, and writes its own and the launcher's output to `relay-launch.log`, both in the instance directory. If the supervisor exits before the first status, or `--wait` (default 10m) runs out, `start` fails and prints the end of that log. Starting a relay that is already running, or already starting, waits for it and reports `changed: false`. `--quota-reserve N` (a whole percentage from 0 to 100) overrides the saved reserve for this run only; `relay status` reports it as `quota.reserve_percent`.
 
-For now the supervisor launches the relay with the launcher of a hive checkout, so `relay start` needs one: the Justfile named by `$HIVE_JUSTFILE`, or the nearest one above the working directory, with `just` on `PATH`. A launch from the installed `hivectl` alone is tracked in [#24866](https://github.com/hivecommons/hive/issues/24866).
+The supervisor launches the relay with the launcher of a hive checkout when one resolves — the Justfile named by `$HIVE_JUSTFILE`, or the nearest one above the working directory, with `just` on `PATH` — and otherwise with hivectl's own built-in launcher, the hidden `hivectl relay launch <name>` ([#24866](https://github.com/hivecommons/hive/issues/24866)): a machine with only `hivectl` and a container runtime (docker or podman) starts a container relay with no checkout, no `just` and no node. The built-in launcher is the Go twin of the Justfile recipe's container branch: it projects the instance (`hivectl hives instance`), stages the backend's CLI config into ephemeral directories under `${XDG_CACHE_HOME:-$HOME/.cache}/hive/relay-stage` — a path under the home directory, so the bind mounts also exist for Docker Desktop's, podman machine's and Lima's VM on macOS — runs the contributor container from `$HIVE_CONTRIBUTOR_IMAGE` (default `ghcr.io/hivecommons/hive-contributor:candidate`) with the same mounts, env narrowing and resource limits — including the local-model-server endpoint rewrite and the #25178 gateway forwarder — streams its logs, and on exit runs the credential sync-backs and deletes every staging dir, the H6/CWE-668 boundary. The omp, agy and pi staging rules are not reimplemented in Go: the helper that owns each (`omp-backend.js`, `agy-backend.js`, `pi-backend.js`) ships in the contributor image and runs from it, as a one-shot `"$RUNTIME" run --rm <image> <helper>` against the host directories, with no network, no new privileges and every capability dropped; an image that predates the helper the selected backend needs fails the launch with a message naming the image and the helper, before anything is staged. The Claude login is the exception: the launcher itself writes the refresh-less copy (the `claudeAiOauth` block without `refreshToken`, atomically at mode 0600) and re-stages a newer host access token on its timer (#22412), in Go on the host, so the host's `.credentials.json`, and the refresh token it carries (#22403), is never mounted into any image. The omp credential sync-back (#7922) does run from the image, every `HIVE_OMP_CREDENTIAL_SYNC_SECONDS` and once at exit, and is the one helper that writes a host store: it mounts the host's `~/.omp` read-write and writes the selected provider's credential row back when the container's is newer, so the contributor image is trusted with the host's omp credential store on this path exactly as the contributor container already is with the staged copy. Under podman the timer pass runs with SELinux label separation disabled and unlabelled mounts, so it never relabels the staging tree the running container has mounted. krun and native (local) relays still need a hive checkout's launcher; the built-in one says so instead of approximating their preflights.
 
 `relay stop` stops a relay started by `relay start` through its supervisor: it sends the supervisor SIGTERM, which passes it to the launcher, and returns once the supervisor has exited, so the launcher's cleanup has finished. A supervisor that has not exited after 60 seconds is killed with its launcher. `relay stop` then stops any relay still recorded, as below. It stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. No verb prints or takes a token.
 
-The Hives overlay of `hivectl tui --hives` stops a relay through this same control (in-process, the code `relay stop` runs), so the overlay's stop path needs no checkout and no `just` either. Starting a relay from the overlay still runs `just contribute-hive-instance <name>`; `relay start` — launching the contributor container from hivectl itself, with the runtime detection, image pin, mounts and staging the Justfile recipe carries — is the remaining verb of #24535.
+The Hives overlay of `hivectl tui --hives` stops a relay through this same control (in-process, the code `relay stop` runs), so the overlay's stop path needs no checkout and no `just` either. Starting a relay from the overlay still runs `just contribute-hive-instance <name>`; `relay start` is the checkout-free way to start one (#24535, #24866).
 
 `relay drain` asks the running relay to stop asking for new work: its current task runs to completion, then it stays connected and idle until `relay resume`. The request is `relay-control.json` in the instance directory, which the relay checks every 2 seconds, so it reaches native, container and krun relays alike without a new signal. It names the run it is meant for (the `pid` and `started_at` the relay wrote to `relay-status.json`), so a restarted relay is never drained by a request left for an earlier one. A work request the relay sent before the drain arrived can still be answered with one task. Draining a drained relay and resuming a relay that is not drained both succeed with `changed: false`; draining a relay that is not running fails.
 

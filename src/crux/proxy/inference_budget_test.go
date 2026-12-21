@@ -40,6 +40,11 @@ func TestBudgetRebuffMatchesRealProviderBodies(t *testing.T) {
 			status: http.StatusBadRequest,
 			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Claude API."}}`,
 		},
+		{
+			name:   "anthropic workspace usage limit",
+			status: http.StatusBadRequest,
+			body:   `{"type":"invalid_request_error","message":"You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

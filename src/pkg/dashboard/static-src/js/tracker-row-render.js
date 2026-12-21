@@ -173,7 +173,7 @@
       let leadHtml;
       if (isIssue) {
         leadHtml = `<div class="ham-head-main">
-            ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
+            ${typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}" aria-label="#${Number(item.number) || 0} (opens GitHub in a new tab)">#${Number(item.number) || 0}</a>
             ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
             ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
@@ -191,6 +191,10 @@
         titleLine = title ? stageTrackerTitleHtml(title) : '';
         prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
         leadHtml = li.number
+          // The linked issue's slot keeps the plain glyph: `item` here is the
+          // PR, so its claimant and author are the PR's, not the issue's, and
+          // linked_issues carries no holder of its own. A face from `item`
+          // would attribute the issue to the PR's holder.
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(li.url || '#')}" target="_blank" rel="noopener" aria-label="#${li.number} (opens GitHub in a new tab)">#${li.number}</a>
@@ -222,7 +226,8 @@
       // execution/review notes, notes panel and nested PR sub-rows) is shared
       // with the phone row, so a phone render keeps every panel the strip
       // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = humanNote
+      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
+        + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
         + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')
@@ -230,13 +235,16 @@
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
       const trainClass = typeof stageTrackerTrainRowClass === 'function' ? stageTrackerTrainRowClass(item, ctx.prevRow || null, ctx.nextRow || null, ctx.trainIndex && trainKey ? ctx.trainIndex[trainKey] : undefined) : '';
-      // Preparation fronts keep their rail and connector dot markup: the rail
-      // is a cross-row geometry contract (dashboard-preparation-rail.mjs), and
-      // the phone card reflow already handles it. Only ordinary rows take the
-      // new stacked phone layout.
+      // Preparation fronts keep their rail and connector classes; the phone
+      // row carries them on extraClass and its panels on extra.tail, so the
+      // compact header, title, meta and verbs are the same as an ordinary
+      // row's (the rail geometry itself is a desktop contract).
       const prepClass = typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(item, stages, ctx) : '';
-      const prepTree = !!prepClass || (typeof subs === 'string' && subs.indexOf('ham-preparation-member') >= 0);
-      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout() && !prepTree) {
+      // Every row kind, train/connector rows included, draws the phone form
+      // in the phone tier: the preparation classes ride extraClass and its
+      // panels ride extra.tail, so the compact header, title, meta and verbs
+      // are the same as an ordinary row's. Desktop never reaches this branch.
+      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
         return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,

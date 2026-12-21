@@ -388,10 +388,17 @@ type StageTrackerItem struct {
 	Abandoned string `json:"abandoned,omitempty"`
 	// Head is the PR head SHA the lane last evaluated ("" for issues), so
 	// a "waiting for a verdict" caption can name the revision it waits on.
-	Head           string `json:"head,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	ClaimReference bool   `json:"claim_reference,omitempty"`
-	IsTracker      bool   `json:"is_tracker,omitempty"`
+	Head    string `json:"head,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// reasonOnOtherHead records that the store record the row reads was
+	// observed on a commit the PR has since replaced (Record.ActivityHead
+	// differs from Head). Reason still carries the recorded text for the
+	// caption, but the one human-need rule (human_need.go) reads it as none,
+	// as the ownership pass does (stageReasonFor). Not serialized: it is a
+	// property of this build's read, not of the row.
+	reasonOnOtherHead bool
+	ClaimReference    bool `json:"claim_reference,omitempty"`
+	IsTracker         bool `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -420,6 +427,16 @@ type StageTrackerItem struct {
 	// both empty for an actionable or held item.
 	Bucket       string `json:"bucket,omitempty"`
 	BucketReason string `json:"bucket_reason,omitempty"`
+	// Withheld is set on an issue the ONE admission ladder
+	// (contribute_offerability.go) refuses for every contributor right now —
+	// a live claim, an open covering PR, a tracker, a cooldown — while the
+	// row's stage still reads as workable (labels lag the ledger;
+	// measured live 2026-12-20). The board must not claim an item is workable
+	// when the hive withholds it: the row wears a "held back · …" chip and
+	// its tooltip names the reason. Absent on rows that already say why they
+	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a
+	// dependency refusal whose caption names its blockers).
+	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
 	// ("label"), was inferred from the PR's hive markers ("inferred") or
@@ -439,6 +456,10 @@ type StageTrackerItem struct {
 	FromFork            bool `json:"from_fork,omitempty"`
 	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
 	Adoptable           bool `json:"adoptable,omitempty"`
+	// WorkflowPath marks a head whose recorded diff fence edits
+	// .github/workflows/: the hive's App cannot publish that upstream, so
+	// the head cannot be superseded and its human route stands.
+	WorkflowPath bool `json:"workflow_path,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either
 	// leaves the "waiting on you" count immediately.
@@ -611,6 +632,17 @@ type StageTrackerItem struct {
 	RegressedTo     int        `json:"regressed_to,omitempty"`
 	RegressedAt     *time.Time `json:"regressed_at,omitempty"`
 	RegressedReason string     `json:"regressed_reason,omitempty"`
+	// StallCycles is how many times the item has re-entered a stage it had
+	// already visited with the current reason class on the current head
+	// (pkg/stallfallback). StallBudget is the reason's tolerance, and
+	// StallAction/StallActor name the fallback that runs when the budget is
+	// spent and who performs it, so the board and the 2h age audit see the
+	// countdown and its terminating outcome instead of an item that looks
+	// busy while it loops.
+	StallCycles int    `json:"stall_cycles,omitempty"`
+	StallBudget int    `json:"stall_budget,omitempty"`
+	StallAction string `json:"stall_action,omitempty"`
+	StallActor  string `json:"stall_actor,omitempty"`
 	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
 	// soak window is left now (the record's soak deadline; a record written
 	// before the deadline existed falls back to its `soaking(remaining=…)`
@@ -1366,6 +1398,8 @@ func stageTrackerBranchFrom(number int) int {
 // stageTrackerShort is the segment caption: short enough for a ~26px strip.
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
+	case stagelabels.Excluded:
+		return "Out of the pipeline"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:

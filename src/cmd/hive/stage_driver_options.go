@@ -86,8 +86,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.StageLabelPolicy = stageLabelPolicyFunc(cfg)
 	opts.StageEngine = stageEngineOptions(cfg, logger)
 	// The review fixer's standing on a head (hivecommons/hive#15744): an
-	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N.
-	opts.FixDispatchStatus = fixDispatchStatusReader()
+	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N —
+	// unless the reroute policy (review.fix_exhausted_reroute_attempts) can
+	// still offer the head an untried fixer agent.
+	opts.FixDispatchStatus = fixDispatchStatusReader(cfg)
 	// Merge train (#15117) and adoption (#15307): a member or copy that
 	// would not replay onto its base is handed to the fixer's
 	// rebase-resolve episode under the shared two-attempt guard (#15104);
@@ -113,7 +115,17 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
 		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
-		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass, Stage050: cfg.MergeGateSelfSatisfyStage050()}
+		return automerge.SelfSatisfyPolicy{
+			Enabled:    enabled,
+			Soak:       soak,
+			MaxPerPass: maxPerPass,
+			Stage050:   cfg.MergeGateSelfSatisfyStage050(),
+			// The recorded review aggregate is the pass's approval evidence,
+			// so an approving aggregate the swarm wrote (resident or
+			// external) yields Prow's lgtm/approved without needing the
+			// stage/050 opt-in or a person's hand.
+			Verdict: selfSatisfyVerdictFunc(),
+		}
 	}
 	// auto_merge.ci_awareness: every lane's merge step waits for every
 	// workflow run on the head, read on every call so a reload applies.
@@ -232,6 +244,25 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 		if e.Stage != "" {
 			detail += ", stage=" + e.Stage
 		}
+		// The evidence names which verdict caused the label write: the
+		// aggregate's verdict and head and the perspectives that approved,
+		// or the stage label the pass fell back to.
+		detail += ", evidence=" + e.Evidence
+		if e.Verdict != "" {
+			detail += ", verdict=" + e.Verdict
+		}
+		if e.VerdictHead != "" {
+			detail += ", verdict_head=" + e.VerdictHead
+		}
+		if !e.VerdictRecordedAt.IsZero() {
+			// Two aggregates can exist for one head (a body edit
+			// re-dispatches a review without a push); the recording time
+			// tells which one authorised the write.
+			detail += ", verdict_recorded_at=" + e.VerdictRecordedAt.UTC().Format(time.RFC3339)
+		}
+		if len(e.Perspectives) > 0 {
+			detail += ", perspectives=" + strings.Join(e.Perspectives, ",")
+		}
 		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
 	}
 }
@@ -251,6 +282,7 @@ func ciAwarenessPolicyFunc(cfg *config.Config) func() automerge.CIAwarenessPolic
 			Margin:            time.Duration(c.EffectiveMarginMinutes()) * time.Minute,
 			MaxSoak:           time.Duration(c.EffectiveMaxSoakMinutes()) * time.Minute,
 			BlockOnFailedRuns: c.BlocksOnFailedRuns(),
+			MaxAdvisoryHold:   time.Duration(c.EffectiveMaxAdvisoryHoldMinutes()) * time.Minute,
 			IgnoreWorkflows:   c.EffectiveIgnoreWorkflows(),
 			HoldLabels:        c.EffectiveHoldLabels(),
 			HoldTitleMarkers:  c.EffectiveHoldTitleMarkers(),

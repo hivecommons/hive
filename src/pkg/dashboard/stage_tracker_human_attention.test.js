@@ -214,7 +214,7 @@ test('adoption absence is not a refusal; ownership policy and actual capability 
   assert.equal(c.stageTrackerAdoptionChipText(pr()), '');
   for (const [blocked_by, word] of [
     ['author-is-person', 'author-owned'], ['author-is-maintainer', 'maintainer-owned'],
-    ['operator-admission', 'contributor-managed'], ['fork-rehome-refused', 'fork: stays with author'],
+    ['operator-admission', 'contributor-managed'], ['fork-rehome-refused', 'fork: not adopted in place'],
     ['capability:workflows-permission', 'adoption blocked'],
   ]) {
     const item = { ...pr(), adoption: { author: 'clubanderson', blocked_by } };

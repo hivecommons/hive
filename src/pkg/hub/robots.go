@@ -140,7 +140,7 @@ func (s *HubServer) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 // through it rather than s.mux. Activity-only heartbeat updates are routed
 // ahead of the mux (activityUpdateGuard).
 func (s *HubServer) Handler() http.Handler {
-	return searchEngineGuard(s.activityUpdateGuard(s.mux))
+	return searchEngineGuard(s.tunnelDashboardHostGuard(s.activityUpdateGuard(s.mux)))
 }
 
 // searchEngineGuard stamps X-Robots-Tag: noindex, nofollow on every response

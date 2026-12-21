@@ -36,6 +36,15 @@ function extractEsc() {
   return source.slice(start, end + marker.length) + '\n';
 }
 
+// A top-level var the card helpers read (one line in the source).
+function extractVar(name) {
+  const start = source.indexOf('var ' + name + '=');
+  assert.ok(start >= 0, name + ' not found');
+  const end = source.indexOf('\n', start);
+  assert.ok(end > start, name + ' end not found');
+  return source.slice(start, end + 1);
+}
+
 // clankerCardHTML reads the page globals the inline render code read; the vm
 // context stands in for them. ccKnownClankers empty = nobody is "new".
 const context = {
@@ -44,12 +53,10 @@ const context = {
   ccOpenPanes: {},
   knowledgeStateProtocolVersion: '1.1',
 };
-const inlineMax = source.match(/var CLANKER_REWORK_INLINE_MAX=(\d+);/);
-assert.ok(inlineMax, 'CLANKER_REWORK_INLINE_MAX not found');
-context.CLANKER_REWORK_INLINE_MAX = parseInt(inlineMax[1], 10);
 
 vm.runInNewContext(
   extractEsc() +
+    extractVar('CLANKER_REWORK_POINTER_TITLE') +
     [
       // card render, in call order
       'clankerCardHTML', 'clankerBodySections',
@@ -71,8 +78,8 @@ vm.runInNewContext(
 const sectionClasses = (html) =>
   [...html.matchAll(/<div class="(clanker-section[^"]*)"/g)].map((m) => m[1]);
 
-// The card from the issue: idle, four PRs waiting for rework (three linked
-// inline, one behind the "show N more" disclosure), an actionable dispatch
+// The card from the issue: idle, four pull requests waiting for fixes (a count
+// and a pointer to the Rework queue card), an actionable dispatch
 // reason, a fix-queue depth, an omp loadout line and relay details.
 const reworkCard = {
   github_username: 'alice',
@@ -123,7 +130,7 @@ test('a card with a rework alert, a loadout line and relay details renders three
   const iSetup = html.indexOf('clanker-setup');
   const iMore = html.indexOf('clanker-more');
   assert.ok(iAlert > -1 && iSetup > iAlert && iMore > iSetup, 'blocks out of order');
-  assert.match(html, /4 PRs waiting for rework/);
+  assert.match(html, /4 pull requests waiting for fixes/);
   assert.match(html, /Relay details/);
   assert.match(html, /run history/);
 });

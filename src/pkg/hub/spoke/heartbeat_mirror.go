@@ -124,6 +124,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"ForgeKind":         mirrorFieldMirrored,
 	"ForgeBaseURL":      mirrorFieldMirrored,
 	"ForgeLogin":        mirrorFieldMirrored,
+	"NoGitHubRepos":     mirrorFieldMirrored,
 	"GitHubBaseURL":     mirrorFieldMirrored,
 	"Owner":             mirrorFieldMirrored,
 	"HiveType":          mirrorFieldMirrored,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,81 @@ func TestAutoMergeMergesAtPinnedHeadThroughBoundary(t *testing.T) {
 	}
 	if len(b.claims) != 1 || b.claims[0].Kind != effects.KindPullRequestMerge || b.claims[0].Target != "7" || b.claims[0].Inputs["expect_sha"] != "abc" {
 		t.Errorf("claims = %+v", b.claims)
+	}
+}
+
+// TestAutoMergeClaimCarriesOwnerName is the mutation-denied regression: the
+// sweep walks repos by their short name, while crux/effects Claim.Validate
+// requires owner/name, so a merge claim for a short-named repo was denied by
+// the boundary before it ever reached the forge. With Org set the claim must
+// carry the full name and pass Validate.
+func TestAutoMergeClaimCarriesOwnerName(t *testing.T) {
+	api := readyAPI()
+	s := sweeperFor(api)
+	s.Org = "acme"
+	b := &recordingBoundary{}
+	s.Mutation = b
+	got := s.AutoMerge(context.Background())
+	if len(got) != 1 || !got[0].Merged {
+		t.Fatalf("AutoMerge = %+v, want one merge", got)
+	}
+	if len(b.claims) != 1 {
+		t.Fatalf("claims = %+v, want one", b.claims)
+	}
+	if got, want := b.claims[0].Repo, "acme/widgets"; got != want {
+		t.Errorf("claim repo = %q, want %q", got, want)
+	}
+	if err := b.claims[0].Validate(); err != nil {
+		t.Errorf("claim failed Validate: %v", err)
+	}
+}
+
+// TestClaimRepo covers the short-name to owner/name mapping the mutation
+// claims depend on.
+func TestClaimRepo(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		org  string
+		repo string
+		want string
+	}{
+		{"short name gains owner", "acme", "widgets", "acme/widgets"},
+		{"full name untouched", "acme", "acme/widgets", "acme/widgets"},
+		{"other owner untouched", "acme", "other/widgets", "other/widgets"},
+		{"no org untouched", "", "widgets", "widgets"},
+		{"padded org trimmed", " acme ", "widgets", "acme/widgets"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Sweeper{Org: c.org}
+			if got := s.claimRepo(c.repo); got != c.want {
+				t.Errorf("claimRepo(%q) with org %q = %q, want %q", c.repo, c.org, got, c.want)
+			}
+		})
+	}
+}
+
+// TestAutoMergeReportsMergedToCallback covers the audit hookup: a successful
+// boundary merge must tell OnMerged the claim-form repo (owner/name), the
+// number, the method and the head sha, so the process can write the
+// pr_merged audit event the merged ledger observes. Before this the forge
+// sweeps merged without the dashboard's merge feed ever learning about it.
+func TestAutoMergeReportsMergedToCallback(t *testing.T) {
+	api := readyAPI()
+	s := sweeperFor(api)
+	s.Org = "acme"
+	var got []string
+	s.OnMerged = func(repo string, number int, method, sha string) {
+		got = append(got, repo, strconv.Itoa(number), method, sha)
+	}
+	b := &recordingBoundary{}
+	s.Mutation = b
+	out := s.AutoMerge(context.Background())
+	if len(out) != 1 || !out[0].Merged {
+		t.Fatalf("AutoMerge = %+v, want one merge", out)
+	}
+	want := []string{"acme/widgets", "7", "squash", "abc"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("OnMerged args = %v, want %v", got, want)
 	}
 }
 
@@ -610,4 +686,22 @@ func TestCloseOnMergeRepoErrors(t *testing.T) {
 	// far in the future, so only check it does not panic.
 	s := sweeperFor(closeAPI())
 	_ = s.CloseOnMerge(ctx)
+}
+
+// TestCloseOnMergeWarnsOncePerStateAcrossSweeps: a Sweeper is rebuilt for each
+// pass, yet the "lacks write" warning is logged once for an unchanged
+// repo/login/permission, not on every sweep (#25478).
+func TestCloseOnMergeWarnsOncePerStateAcrossSweeps(t *testing.T) {
+	selfWriteWarned.Clear()
+	api := closeAPI()
+	api.permErrFor = map[string]error{"hive-bot": errBoom}
+	var logs bytes.Buffer
+	for i := 0; i < 3; i++ {
+		s := closeSweeper(api)
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.CloseOnMerge(context.Background())
+	}
+	if n := strings.Count(logs.String(), "lacks write"); n != 1 {
+		t.Errorf("warned %d times over 3 sweeps, want 1\n%s", n, logs.String())
+	}
 }

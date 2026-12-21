@@ -394,6 +394,10 @@ func (c *Client) processIssueRequestsInDir(ctx context.Context, nowFn func() tim
 	if err != nil {
 		return
 	}
+	// One pass shares a memory of the issues it creates, so a twin request
+	// later in the same pass folds into them before the open-issue listing
+	// shows them (#25187).
+	ctx = withRecentIssueCreates(ctx)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".result.json") {
@@ -831,31 +835,39 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				// or one whose parent another principal has claimed
 				// (hivecommons/hive#22614), is refused with the same audit
 				// action, naming both agents.
-				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
-				reason := "earlier_breakdown"
+				var refusal, reason string
 				switch {
 				case block.Sibling.Number > 0:
 					// The duplicate-work rule (#23961): the child repeats an
 					// open sibling of the same root.
 					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
 					reason = "sibling_overlap"
+				case block.ClaimRefusal != "":
+					refusal = fmt.Sprintf("not filed: claim on %s#%d refused: %s", parentRepo, req.Parent, block.ClaimRefusal)
+					reason = "parent_claim_refused"
+				case block.ClaimHeld:
+					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
+					reason = "parent_claimed"
 				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"
-					if block.ClaimHeld {
-						reason = "parent_claimed"
-					}
+				default:
+					refusal = repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
+					reason = "earlier_breakdown"
 				}
 				extra := []string{"open_children", strconv.Itoa(len(block.Open)), "reason", reason, "requesting_agent", req.Agent}
 				if block.Holder != "" {
 					extra = append(extra, "holder", block.Holder)
+				}
+				if block.ClaimRefusal != "" {
+					extra = append(extra, "claim_refusal", block.ClaimRefusal)
 				}
 				if block.Sibling.Number > 0 {
 					extra = append(extra, "overlap", block.Sibling.String(), "overlap_by", block.SiblingWhy)
 				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
 					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
-				c.logger.Info("issue-request watcher: refused a child request for a decomposed parent",
+				c.logger.Info("issue-request watcher: breakdown guard refused a child request",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
 					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
@@ -964,10 +976,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				resp.BundleChildren, resp.BundleNote = bundle.Children, bundle.Note
 			}
 		} else {
-			var held *claimHeldError
+			var held *IssueClaimRefusalError
 			if errors.As(err, &held) {
-				// Terminal, not a retry: the issue is another replica's now.
-				// Writing nothing leaves the winner's claim and label alone.
+				// The atomic gate refused the claim. Leave the issue and
+				// any competing holder's claim and label alone.
 				c.denyIssueRequest(path, req, "issue claim refused: "+held.Error()+"; back off and pick other work", nowFn)
 				return
 			}
@@ -1357,9 +1369,19 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
+		closeNote := ""
+		if strings.TrimSpace(req.OverrideReason) != "" {
+			// The agent's reason is agent-written text like a comment body:
+			// the same relay filter and attribution trailer apply.
+			closeNote = c.relayBody(req.Agent, req.OverrideReason)
+			if c.attributionTrailerOn() {
+				closeNote = AppendTrailer(closeNote, meta)
+			}
+		}
 		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
 			OverrideReason: req.OverrideReason,
 			StateReason:    req.StateReason,
+			CloseComment:   closeNote,
 		})
 		if err == nil {
 			resp.OK = true
@@ -1530,6 +1552,16 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		c.notifyAgentStart(req.Agent, req.Repo, req.Number, startSignal)
 	}
 
+	// The agent gave the issue back in its own comment: release its claim now
+	// instead of at the end of the claim's TTL. Read req.Body, not the posted
+	// text, where the command is escaped (hivecommons/hive#25645).
+	if kind == "comment" && c.issueClaimRelease != nil && agentUnclaimLine.MatchString(req.Body) {
+		if c.issueClaimRelease(req.Repo, req.Number, req.Agent) {
+			c.logger.Info("issue-request watcher: agent released its own issue claim",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("agent", req.Agent))
+		}
+	}
+
 	// Notify agent activity hook for all successful relay writes.
 	// This drives the dashboard's responsive agent-list indicators (hivecommons/hive#22386).
 	c.notifyAgentActivity(req, kind, resp, nowFn())
@@ -1633,19 +1665,6 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		slog.String("agent", req.Agent))
 }
 
-// claimHeldError means the atomic claim gate refused the request because
-// another holder — normally a sibling replica of the same autoscaling lane —
-// already has the issue. It is terminal: the caller denies the request so the
-// loser backs off instead of retrying or writing a label.
-type claimHeldError struct{ holder string }
-
-func (e *claimHeldError) Error() string {
-	if e == nil || e.holder == "" {
-		return "issue is already claimed by another worker"
-	}
-	return "issue is already claimed by " + e.holder
-}
-
 // claimIssueForAgent is the write half of a claim, shared by the "claim"
 // request and an "issue" request with Claim set. It first asks the ledger to
 // record the claim atomically (IssueClaimCommit), then applies a namespaced
@@ -1671,7 +1690,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 			return err
 		}
 		if !won {
-			return &claimHeldError{holder: holder}
+			return &IssueClaimRefusalError{Holder: holder}
 		}
 		recorded = holder != IssueClaimUnrecorded
 	}
@@ -2419,10 +2438,12 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 
 	// Idempotency: list recent open issues and reuse an exact-title match.
-	// Issues.ListByRepo is strongly consistent (unlike the Search API, whose
-	// index can lag minutes on GHE — useless against a 10s retry loop). The
-	// same scan also looks for an open App-bot twin over the same file set,
-	// so consolidation costs no extra API calls.
+	// Issues.ListByRepo is far fresher than the Search API (whose index can
+	// lag minutes on GHE — useless against a 10s retry loop), but it can
+	// still trail a create by seconds, so issues the current watcher pass
+	// just created are checked ahead of the listing (#25187). The same scan also looks
+	// for an open App-bot twin over the same file set, so consolidation
+	// costs no extra API calls.
 	var wantFiles map[string]bool
 	if consolidateOpen {
 		if len(c.hiveBotLogins()) > 0 {
@@ -2698,6 +2719,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
+	c.rememberCreatedIssue(ctx, owner, repoName, issue, title, body, usable, issueCreateNow())
 	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath, LabelsMissing: missing}, nil
 }
 
@@ -2727,9 +2749,10 @@ func exactIssueTitleMatch(candidate, title string) bool {
 // unresolved — an earlier attempt at the SAME logical operation errored
 // ambiguously (network, 5xx) or was never acknowledged — from authoritative
 // external state, then replays the create once. The authoritative state is
-// the repo's open-issue list (strongly consistent, the same scan createIssue
-// runs before every create): an open twin by subject means the earlier
-// attempt applied, and the journal records its URL without creating again;
+// the repo's open-issue list (fresher than Search, though it can still lag
+// a create by seconds; the same scan createIssue runs before every create):
+// an open twin by subject means the earlier attempt applied, and the
+// journal records its URL without creating again;
 // no twin means it did not, and the create retries under a fresh attempt.
 //
 // When the lookup itself fails the journal is asked to expire the entry if
@@ -3028,6 +3051,66 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 	// Under a scan scope (#25075) the pages come from the context's shared
 	// listing, so a batch of lookups over one repository lists it once.
 	scope := issueScanScopeFrom(ctx)
+	// Issues this watcher pass created moments ago are examined first: they are
+	// the newest entries the listing will show once it catches up, and a
+	// request in the same watcher pass as its twin must fold into it, not
+	// create a duplicate (#25187). A number seen here is skipped when the
+	// listing does show it, so no issue is counted twice.
+	seen := map[int]bool{}
+	// consider examines one open issue newest-first; it reports an exact
+	// title match, which ends the scan.
+	consider := func(is *gh.Issue) (exact bool) {
+		if is.IsPullRequest() {
+			return false
+		}
+		if n := is.GetNumber(); n != 0 {
+			if seen[n] {
+				return false
+			}
+			seen[n] = true
+		}
+		candidate := strings.TrimSpace(is.GetTitle())
+		// Exact match ignores the leading `[<agent>]` tag so an issue
+		// filed before titles carried the filer still dedupes its
+		// prefixed re-filing instead of gaining a twin.
+		if exactIssueTitleMatch(candidate, title) {
+			return true
+		}
+		// Pages arrive newest-first, so overwriting leaves the oldest
+		// match in hand once the scan finishes.
+		if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical {
+			found.subject = is
+		}
+		if len(wantFiles) > 0 && c.foldTargetEligible(is, originLabel) {
+			have := issueFileRefSet(candidate + "\n" + is.GetBody())
+			// Human-filed issues are fold targets for an exact file-set
+			// match (#11576), but never count toward the high-confidence
+			// pair or the component stream threshold, which measure
+			// bot-filed variants.
+			if equalFileRefSets(wantFiles, have) {
+				found.fileSet = is
+			}
+			if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
+				return false
+			}
+			if wantPrimary != "" && have[wantPrimary] && primaryFileRef(candidate+"\n"+is.GetBody(), have) == wantPrimary &&
+				subjectTokensOverlap(wantTokens, issueSubjectTokens(candidate)) {
+				pairOldest = is
+			}
+			for p := range have {
+				if wantFiles[p] && !isUbiquitousFileRef(p) {
+					componentCounts[p]++
+					componentOldest[p] = is
+				}
+			}
+		}
+		return false
+	}
+	for _, is := range recentIssueCreatesFrom(ctx).recent(owner, repo, issueCreateNow()) {
+		if consider(is) {
+			return openIssueMatches{subject: is}, nil
+		}
+	}
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
 		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
@@ -3035,43 +3118,8 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 			return openIssueMatches{}, err
 		}
 		for _, is := range issues {
-			if is.IsPullRequest() {
-				continue
-			}
-			candidate := strings.TrimSpace(is.GetTitle())
-			// Exact match ignores the leading `[<agent>]` tag so an issue
-			// filed before titles carried the filer still dedupes its
-			// prefixed re-filing instead of gaining a twin.
-			if exactIssueTitleMatch(candidate, title) {
+			if consider(is) {
 				return openIssueMatches{subject: is}, nil
-			}
-			// Pages arrive newest-first, so overwriting leaves the oldest
-			// match in hand once the scan finishes.
-			if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical {
-				found.subject = is
-			}
-			if len(wantFiles) > 0 && c.foldTargetEligible(is, originLabel) {
-				have := issueFileRefSet(candidate + "\n" + is.GetBody())
-				// Human-filed issues are fold targets for an exact file-set
-				// match (#11576), but never count toward the high-confidence
-				// pair or the component stream threshold, which measure
-				// bot-filed variants.
-				if equalFileRefSets(wantFiles, have) {
-					found.fileSet = is
-				}
-				if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
-					continue
-				}
-				if wantPrimary != "" && have[wantPrimary] && primaryFileRef(candidate+"\n"+is.GetBody(), have) == wantPrimary &&
-					subjectTokensOverlap(wantTokens, issueSubjectTokens(candidate)) {
-					pairOldest = is
-				}
-				for p := range have {
-					if wantFiles[p] && !isUbiquitousFileRef(p) {
-						componentCounts[p]++
-						componentOldest[p] = is
-					}
-				}
 			}
 		}
 		if !more {

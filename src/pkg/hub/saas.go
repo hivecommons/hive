@@ -453,6 +453,8 @@ func (s *HubServer) registerSaaSRoutes() {
 	s.mux.HandleFunc("POST /api/saas/hives/{id}/upgrade-schedule/start", s.requireAuth(s.handleStartScheduledUpgrade))
 	s.mux.HandleFunc("PUT /api/saas/hives/{id}/upgrade-schedule", s.requireAuth(s.handleRescheduleUpgrade))
 	s.mux.HandleFunc("DELETE /api/saas/hives/{id}/upgrade-schedule", s.requireAuth(s.handleRescheduleUpgrade))
+	s.mux.HandleFunc("PUT /api/saas/hives/{id}/upgrade-pause", s.requireAuthOrSpokeSelfService(s.handleHiveUpgradePause))
+	s.mux.HandleFunc("DELETE /api/saas/hives/{id}/upgrade-pause", s.requireAuthOrSpokeSelfService(s.handleHiveUpgradePause))
 	// Rename a hive's display name (its ProjectName). requireAuth plus an inner
 	// owner-or-admin check, exactly like visibility/auto-upgrade above — the
 	// gate is the security boundary, not just the hidden UI affordance.

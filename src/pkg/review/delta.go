@@ -71,6 +71,14 @@ type DeltaDiff struct {
 	// BaseFiles are the paths the base branch changed between the reviewed
 	// head's merge base and the base commit the sync merged in.
 	BaseFiles []string
+	// MergeOwnFilesKnown is set when the compare is not a proven base-sync
+	// (BaseSync false) but holds a merge commit authored by the hive App and
+	// pushed with git (an agent's merge of the base), and the PR's own changed
+	// paths were read into MergeOwnFiles: three-dot from the base, like the
+	// PR's Files tab (hivecommons/hive#25781). It only scopes the delta
+	// prompt (scopeDeltaMergedBaseContent); it never carries a verdict.
+	MergeOwnFilesKnown bool
+	MergeOwnFiles      []string
 }
 
 // ChangedLines is the delta size the trivial threshold is judged against.
@@ -176,6 +184,12 @@ type DeltaContext struct {
 	// PR's change parks a PR for its owner over a commit the hive pushed
 	// (hivecommons/hive#23185).
 	BaseMerge []string `json:"base_merge,omitempty"`
+	// BaseContent lists delta files that are not in the PR's own diff against
+	// its base (DeltaDiff.MergeOwnFiles): at the new head they hold the base's
+	// content, brought in by a merge that is not a proven base-sync. They are
+	// kept out of Files and named in the prompt as the base's
+	// (hivecommons/hive#25781).
+	BaseContent []string `json:"base_content,omitempty"`
 }
 
 // DeltaDocsOnlyFocusPerspectives are the perspectives a docs-only delta can
@@ -418,9 +432,16 @@ type DeltaReviewInfo struct {
 	// BaseSync is true when the re-stamp crossed a hive merge of the base
 	// into the PR whose changes miss every PR file (projectbluefin/fsdk-containers#482),
 	// at any delta size.
-	BaseSync     bool   `json:"base_sync,omitempty"`
-	ChangedLines int    `json:"changed_lines,omitempty"`
-	Note         string `json:"note,omitempty"`
+	BaseSync bool `json:"base_sync,omitempty"`
+	// CleanBaseMerge is true when the re-stamp crossed one or more clean
+	// merges of the base branch into the PR: the only commits between the two
+	// heads are merge commits whose base side is not a PR commit, and the PR's
+	// patch against its merge-base is unchanged (patch-id compared, the same
+	// test ReviewHoldSince applies to a hold). The verdict was carried, not
+	// re-earned; no reviewer read the new head.
+	CleanBaseMerge bool   `json:"clean_base_merge,omitempty"`
+	ChangedLines   int    `json:"changed_lines,omitempty"`
+	Note           string `json:"note,omitempty"`
 	// CarriedPerspectives are the perspectives a scoped delta carry kept
 	// from the previous head without a session: the delta touched only
 	// files those perspectives provably cannot judge (deltaScopedCarry).
@@ -623,6 +644,7 @@ func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts Disp
 		return deltaModeTrivial, ctx, prior
 	}
 	scopeDeltaBaseMerge(ctx, *diff)
+	scopeDeltaMergedBaseContent(ctx, *diff)
 	if carry {
 		// A delta too large to carry whole (or one the trivial rule keeps
 		// out) may still be scoped when it provably touches no code: only
@@ -677,6 +699,45 @@ func scopeDeltaBaseMerge(ctx *DeltaContext, diff DeltaDiff) {
 	}
 	sort.Strings(ctx.Files)
 	ctx.DocsOnly = deltaDocsOnly(kept)
+}
+
+// scopeDeltaMergedBaseContent keeps the base's files out of a delta review
+// whose compare holds the hive's own git merge of the base, which is not a
+// proven base-sync (DeltaDiff.MergeOwnFilesKnown). A delta file that is not
+// in the PR's own diff against its base holds the base's content at the
+// head, so it is not the PR's change (hivecommons/hive#25781). Files and
+// ChangedLines shrink to the PR's own files; DocsOnly is left as the whole
+// compare set it, so this never widens a carry.
+func scopeDeltaMergedBaseContent(ctx *DeltaContext, diff DeltaDiff) {
+	if diff.BaseSync || !diff.MergeOwnFilesKnown {
+		return
+	}
+	own := map[string]bool{}
+	for _, p := range diff.MergeOwnFiles {
+		if p = strings.TrimSpace(p); p != "" {
+			own[p] = true
+		}
+	}
+	var base, files []string
+	lines := 0
+	for _, f := range diff.Files {
+		p := strings.TrimSpace(f.Path)
+		prev := strings.TrimSpace(f.PreviousPath)
+		if !own[p] && (prev == "" || !own[prev]) {
+			base = append(base, p)
+			continue
+		}
+		files = append(files, p)
+		lines += f.Additions + f.Deletions
+	}
+	if len(base) == 0 {
+		return
+	}
+	sort.Strings(base)
+	sort.Strings(files)
+	ctx.BaseContent = base
+	ctx.Files = files
+	ctx.ChangedLines = lines
 }
 
 // priorLeftPerspectiveUnread reports whether a perspective of prior never
@@ -898,6 +959,11 @@ func deltaSection(pr PullRequest, ctx *DeltaContext) string {
 		}
 		fmt.Fprintf(&b, "To re-check the previous findings, the compare is: gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
 	} else {
+		if len(ctx.BaseContent) > 0 {
+			// A git merge of the base that is not a proven base-sync: charge
+			// the PR only its own diff (hivecommons/hive#25781).
+			fmt.Fprintf(&b, "The compare from the previous head holds a merge of the base branch, so it lists %d file(s) that are not in this PR's diff against its base: %s. At head %s those files hold the base branch's content, not this PR's change. Do not review them, and do not raise a finding against this PR for anything in them. In the files below, judge only the hunks that are in the PR's own diff (gh pr diff %d -R %s); lines the merge brought from the base are the base's.\n", len(ctx.BaseContent), strings.Join(ctx.BaseContent, ", "), shortSHA(pr.HeadSHA), pr.Number, pr.Repo)
+		}
 		b.WriteString("Review ONLY what changed since that head, not the whole PR again:\n")
 		fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s --jq '.files[] | \"\\(.status) \\(.filename) +\\(.additions) -\\(.deletions)\"'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
 		fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)

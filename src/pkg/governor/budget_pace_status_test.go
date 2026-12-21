@@ -64,6 +64,9 @@ func TestPaceOffloadStatusOnModeSaysItIsNotActing(t *testing.T) {
 	if st.Note != PaceOffloadNotActingNote {
 		t.Fatalf("note %q, want the not-acting note", st.Note)
 	}
+	if strings.Contains(st.Note, "yet") || !strings.Contains(st.Note, "contributor_first") {
+		t.Fatalf("note %q must not promise automatic hand-off and must name contributor_first", st.Note)
+	}
 }
 
 func TestPaceOffloadStatusNoBudgetHasReason(t *testing.T) {
@@ -92,5 +95,22 @@ func TestObservePaceOffloadReportsEachChangeOnce(t *testing.T) {
 	st, changed := g.ObservePaceOffload()
 	if !changed || st.Recommendation.Action != PaceActionNone {
 		t.Fatalf("roster emptied: changed=%v recommendation %+v, want a change to none", changed, st.Recommendation)
+	}
+}
+
+func TestPaceOffloadStatusPacesTheSubscriptionWindow(t *testing.T) {
+	g := paceStatusGovernor(t, config.PaceOffloadRecommend)
+	g.mu.Lock()
+	g.budget.WeeklyLimit = 0
+	g.mu.Unlock()
+	g.SetPaceUsageGauge(func(time.Time) (PaceGaugeReading, bool) {
+		return PaceGaugeReading{PctUsed: 60, WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour)}, true
+	})
+	st := g.PaceOffloadStatus()
+	if !st.PaceOK || st.Pace == nil || st.Pace.Source != PaceSourceUsageGauge || !near(st.Pace.Ratio, 2.1) {
+		t.Fatalf("ok=%v pace=%+v reason=%q, want a usage_gauge pace of 2.1", st.PaceOK, st.Pace, st.NoPaceReason)
+	}
+	if st.Recommendation.Apply || st.Acting {
+		t.Fatalf("the pace must stay advice only: %+v", st.Recommendation)
 	}
 }

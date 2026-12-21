@@ -52,16 +52,26 @@ if (clanker.includes('ClankeR')) throw new Error('an agent row must never carry 
 	if !strings.Contains(body, "validAgents.map(n => _sidebarRenderAgent(agentMap[n]))") {
 		t.Fatal("ocUpdateSidebarAgents no longer renders every valid agent through _sidebarRenderAgent")
 	}
-	for _, want := range []string{"_lastClankerAgents", "oc-clanker-agent", `aria-label="Runs in a ClankeR"`, "data-clanker-agent"} {
+	for _, want := range []string{"_sidebarClankerAgents()", "oc-clanker-agent", `aria-label="Runs in a ClankeR"`, "data-clanker-agent"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ocUpdateSidebarAgents missing the connection-keyed Clanker row piece %q", want)
+		}
+	}
+	// The section's roster helper is the one reader of the connection-keyed
+	// list, and it falls back to the status snapshot only when nothing
+	// assigned the fast-path global.
+	roster := jsFunc(t, html, "_sidebarClankerAgents")
+	for _, want := range []string{"_lastClankerAgents", "clankerAgents"} {
+		if !strings.Contains(roster, want) {
+			t.Fatalf("_sidebarClankerAgents missing the connection-keyed Clanker list piece %q", want)
 		}
 	}
 }
 
 // Hive Doctors (#24939): a separate collapsible section after All agents,
 // rowed by the person's login, marked with the same ClankeR badge, with an
-// honest empty state and a lazily fetched self-report identity panel.
+// empty section that keeps its header and (0) count and renders no placeholder
+// line, and a lazily fetched self-report identity panel.
 func TestSidebarHiveDoctorsSection(t *testing.T) {
 	html := indexHTML(t)
 	// Placement: after the All agents tree body, before Resources.
@@ -82,16 +92,19 @@ func TestSidebarHiveDoctorsSection(t *testing.T) {
 const window = { _lastDoctors: [] };
 global.window = window;
 const els = {};
-function el(id) { return els[id] || (els[id] = { id: id, innerHTML: '', textContent: '', dataset: {}, hidden: false, classList: { toggle() {}, add() {}, contains() { return false; } }, querySelectorAll() { return []; }, getAttribute() { return null; }, setAttribute() {} }); }
+function classList() { const s = new Set(); return { toggle(n, force) { const on = force === undefined ? !s.has(n) : !!force; if (on) s.add(n); else s.delete(n); return on; }, add(n) { s.add(n); }, contains(n) { return s.has(n); } }; }
+function el(id) { return els[id] || (els[id] = { id: id, innerHTML: '', textContent: '', dataset: {}, hidden: false, classList: classList(), querySelectorAll() { return []; }, getAttribute() { return null; }, setAttribute() {} }); }
 global.document = { getElementById(id) { return el(id); } };
 global.localStorage = { getItem() { return null; }, setItem() {} };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 const _doctorOpen = new Set();
 async function ocShowDoctorDetail() {}
-` + jsFunc(t, html, "_doctorKey") + "\n" + jsFunc(t, html, "_doctorDetailHtml") + "\n" + jsFunc(t, html, "ocUpdateSidebarDoctors") + `
+` + jsFunc(t, html, "_doctorKey") + "\n" + jsFunc(t, html, "_sidebarDoctors") + "\n" + jsFunc(t, html, "_doctorDetailHtml") + "\n" + jsFunc(t, html, "ocUpdateSidebarDoctors") + `
 ocUpdateSidebarDoctors();
 const empty = document.getElementById('oc-doctor-tree').innerHTML;
-if (!empty.includes('none connected')) throw new Error('empty doctors section must say none connected: ' + empty);
+if (empty !== '') throw new Error('an empty doctors section must render no rows and no placeholder line: ' + empty);
+if (document.getElementById('oc-doctor-tree-count').textContent !== '(0)') throw new Error('an empty doctors section must report a (0) count, not a sentence: ' + document.getElementById('oc-doctor-tree-count').textContent);
+if (!document.getElementById('oc-doctor-tree-toggle').classList.contains('oc-doctor-idle')) throw new Error('an empty doctors section must mark its toggle idle');
 window._lastDoctors = [{ login: 'alice', role: 'hive-doctor' }];
 ocUpdateSidebarDoctors();
 const filled = document.getElementById('oc-doctor-tree').innerHTML;
@@ -99,6 +112,13 @@ if (!filled.includes('alice')) throw new Error('doctor row must show the person 
 if (!filled.includes('aria-label="Runs in a ClankeR"')) throw new Error('doctor row needs the ClankeR marker: ' + filled);
 if (!filled.includes('aria-expanded="false"') || !filled.includes('data-action="ocToggleDoctorDetail"')) throw new Error('doctor row must be a keyboard-reachable toggle: ' + filled);
 if (filled.includes('data-agent-nav')) throw new Error('a doctor row must not masquerade as an agent row: ' + filled);
+if (document.getElementById('oc-doctor-tree-count').textContent !== '(1)') throw new Error('the count must track the live roster: ' + document.getElementById('oc-doctor-tree-count').textContent);
+// The last doctor disconnecting must clear the tree, not leave a stale row or
+// flash an empty-state sentence back in.
+window._lastDoctors = [];
+ocUpdateSidebarDoctors();
+if (document.getElementById('oc-doctor-tree').innerHTML !== '') throw new Error('a live update that empties the roster must clear the tree: ' + document.getElementById('oc-doctor-tree').innerHTML);
+if (document.getElementById('oc-doctor-tree-count').textContent !== '(0)') throw new Error('the count must return to (0) when the roster empties');
 const detail = _doctorDetailHtml([{ label: 'hive', value: 'hosted-x' }, { label: 'spoke', value: '—' }]);
 if (!detail.includes('<dt>hive</dt>') || !detail.includes('<dd>hosted-x</dd>')) throw new Error('identity detail must render label/value rows: ' + detail);
 `

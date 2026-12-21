@@ -60,6 +60,17 @@ type Record struct {
 	// read as a fresh note (hivecommons/hive#15729). Zero on records
 	// written before it existed; NoteChangedAt falls back to EnteredAt.
 	ReasonChangedAt time.Time `json:"reason_changed_at,omitempty"`
+	// StallReason, StallHead, StallCycles, StallAction and StallAt are the
+	// stall-budget ledger (pkg/stallfallback): the reason class whose cycle
+	// budget was spent, the head it counted on, the cycle count at the time,
+	// the fallback that ran and when. One record holds the last fallback; a
+	// new reason or head replaces it. StallAction "needs-human" is terminal:
+	// no stage pass falls back on that reason and head again.
+	StallReason string    `json:"stall_reason,omitempty"`
+	StallHead   string    `json:"stall_head,omitempty"`
+	StallCycles int       `json:"stall_cycles,omitempty"`
+	StallAction string    `json:"stall_action,omitempty"`
+	StallAt     time.Time `json:"stall_at,omitempty"`
 	// UnblockedAt is when the blocked sweep last lifted the item's block
 	// (hivecommons/hive#15779). A blocked issue has no stage, so the lift
 	// leaves a stage-less record carrying only this time until the next
@@ -430,6 +441,10 @@ type Record struct {
 	// maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
+	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
+	// hive's copy as a change request when the copy opens. Cleared with the
+	// forced mark.
+	AdoptForcedNote string `json:"adopt_forced_note,omitempty"`
 	// RerouteTo / RerouteBy / RerouteAt / RerouteReason record an
 	// operator's "Reroute to another clanker": the PR's follow-up work was
 	// offered to RerouteTo's queue instead of waiting on the author.
@@ -442,6 +457,10 @@ type Record struct {
 	RerouteReason     string    `json:"reroute_reason,omitempty"`
 	RerouteHead       string    `json:"reroute_head,omitempty"`
 	RerouteFallbackAt time.Time `json:"reroute_fallback_at,omitempty"`
+	// ReroutedAt is when an operator last rerouted this PR's work. Unlike
+	// RerouteAt it survives ClearReroute, so the fork escalation can tell
+	// that someone other than the author was asked to carry the work.
+	ReroutedAt time.Time `json:"rerouted_at,omitempty"`
 	// DCORepairHead is the in-place-adopted head whose unsigned hive
 	// commits the hive last rewrote with its sign-off on the contributor
 	// branch (hivecommons/hive#14666); one attempt per head.
@@ -746,6 +765,11 @@ type Hop struct {
 	Stage  Stage     `json:"stage"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason,omitempty"`
+	// Head is the revision the hop was observed on ("" for issues, and for
+	// hops recorded before the field existed). The stall-budget counter
+	// (pkg/stallfallback) restarts at a new head, so the reason's cycle
+	// count is per revision, not per item.
+	Head string `json:"head,omitempty"`
 	// Regressed marks a backward hop (IsRegression); it replaces the
 	// retired stage/regressed label as the record of the move.
 	Regressed bool `json:"regressed,omitempty"`
@@ -1122,7 +1146,7 @@ func (s *Store) ObserveProgressHead(key, head string, stage Stage, reason string
 		tr.Recovered = true
 	}
 	if tr.Changed {
-		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Regressed: tr.Regressed})
+		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Head: head, Regressed: tr.Regressed})
 	}
 	if !had || tr.Changed || !recordEqual(next, prev) || now.Sub(s.seenSaved[key]) >= LastSeenPersistEvery {
 		s.dirty = true
@@ -1470,6 +1494,16 @@ func (s *Store) CountOwnComments(key string, n int) {
 // the record check it beside this function.
 func IsRegression(from, to Stage) bool {
 	if !to.Before(from) {
+		return false
+	}
+	if to == Excluded {
+		// 005 is the pipeline's door out, not a rung below 010: an issue
+		// moves onto it because a person held or blocked it, its remainder
+		// was decided for a person, or the issue filter sidelined it. That
+		// is a decision about where the issue belongs, not work anyone
+		// lost, so no fall onto it is booked, narrated or badge-marked;
+		// leaving it (hold lifted, block cleared, filter readmits) is a
+		// plain rise.
 		return false
 	}
 	switch from {
@@ -2193,6 +2227,23 @@ func (s *Store) MarkForkRehomeRefused(key, head string) {
 	s.dirty = true
 }
 
+// ClearForkRehomeRefused lifts the fork-re-home refusal: the hive has
+// stopped declining the head and is taking it over through the ordinary
+// supersede path, so the refusal no longer describes what the engine will
+// do with it. A failed takeover is then recorded as supersede-failed, the
+// same as any other supersede that opened nothing.
+func (s *Store) ClearForkRehomeRefused(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.ForkRehomeRefusedHead == "" {
+		return
+	}
+	r.ForkRehomeRefusedHead = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
 // AuthorReplied reports whether the hive held head's automatic adoption
 // because the author replied on the PR after the nudge.
 func (r Record) AuthorReplied(head string) bool {
@@ -2533,6 +2584,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
 	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	s.items[key] = r
 	s.dirty = true
@@ -2761,6 +2813,7 @@ func (s *Store) NoteAdoptionForced(key, login string, now time.Time) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = login, now
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	s.items[key] = r
@@ -2777,6 +2830,21 @@ func (s *Store) ClearAdoptionForced(key string) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteAdoptionForcedInstructions stores the operator's Adopt now comment on a
+// pending forced adoption; without one it does nothing.
+func (s *Store) NoteAdoptionForcedInstructions(key, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.AdoptForcedBy == "" {
+		return
+	}
+	r.AdoptForcedNote = strings.TrimSpace(text)
 	s.items[key] = r
 	s.dirty = true
 }
@@ -2785,6 +2853,45 @@ func (s *Store) ClearAdoptionForced(key string) {
 // whether that force is still pending (no attempt recorded yet).
 func (r Record) AdoptionForced() (string, bool) {
 	return r.AdoptForcedBy, r.AdoptForcedBy != ""
+}
+
+// StallActionNeedsHuman is the terminal stall fallback: the item is a
+// person's from then on, and no further fallback runs for that reason and
+// head.
+const StallActionNeedsHuman = "needs-human"
+
+// StallFallbackFor reports the fallback already performed for reason's class
+// on head, if any. An empty or different recorded head does not match: a new
+// revision restarts the stall budget. A record with no head (an issue) is
+// matched by reason alone.
+func (r Record) StallFallbackFor(reason, head string) (string, bool) {
+	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
+		return "", false
+	}
+	head, recorded := strings.TrimSpace(head), strings.TrimSpace(r.StallHead)
+	if head != "" && recorded != "" && recorded != head {
+		return "", false
+	}
+	return r.StallAction, true
+}
+
+// NoteStallFallback records that action ended a spent stall budget for
+// reason's class on head at cycles. It is the ledger pkg/stallfallback reads
+// to perform a fallback once per reason and head.
+func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || strings.TrimSpace(action) == "" {
+		return
+	}
+	r.StallReason = ReasonClass(reason)
+	r.StallHead = strings.TrimSpace(head)
+	r.StallCycles = cycles
+	r.StallAction = strings.TrimSpace(action)
+	r.StallAt = now
+	s.items[key] = r
+	s.dirty = true
 }
 
 // NoteReroute records that by rerouted the PR's follow-up work at head to
@@ -2797,6 +2904,7 @@ func (s *Store) NoteReroute(key, head, login, by, reason string, now time.Time) 
 		return
 	}
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = login, by, now, reason, head
+	r.ReroutedAt = now
 	r.RerouteFallbackAt = time.Time{}
 	s.items[key] = r
 	s.resetDampenerLocked(key)

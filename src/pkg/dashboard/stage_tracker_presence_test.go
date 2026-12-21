@@ -40,6 +40,10 @@ func TestStageTrackerHumanAvailabilityCannotComeFromAnAgentHeartbeat(t *testing.
 				if a := stageTrackerStageActor(it, nil, now); a.Kind != StageActorHuman || !stageTrackerNeedsHuman(it) {
 					t.Fatalf("registry clanker identity overrode current human ownership: %+v", a)
 				}
+				// The adoption payload reads the author's presence on purpose
+				// (hivecommons/hive#25445); this test pins that the presence
+				// row itself never consults it, so count lookups from here.
+				called = false
 			}
 			p := stageTrackerPresenceFor(it, it.Author, stagelabels.ReturnedToContributor, rec, true, lookup,
 				stageTrackerAdoptionClock{Enabled: true}, now)

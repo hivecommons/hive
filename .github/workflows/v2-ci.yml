@@ -1030,6 +1030,14 @@ jobs:
         working-directory: .
         run: bash bin/reviewer-farm.test.sh
 
+      - name: local scanner lane worker tests
+        working-directory: .
+        run: bash bin/scanner-worker.test.sh
+
+      - name: multi-role local Clanker launcher tests
+        working-directory: .
+        run: bash bin/clanker-run.test.sh
+
       - name: hive-topic helper tests
         working-directory: .
         run: bash bin/test_hive_topic.sh
@@ -1122,6 +1130,10 @@ jobs:
       - name: Integration candidate materializer contracts
         working-directory: .
         run: node --test .github/scripts/integration-*.test.cjs
+
+      - name: Assignment helper reply
+        working-directory: .
+        run: node --test .github/scripts/assignment-helper.test.cjs
 
       # bin/contributor-relay.js used to carry the source under a misleading
       # .sh name (kubestellar/hive#6429), which needed a copy trick for
@@ -1419,6 +1431,10 @@ jobs:
       - name: In-container attach hints name the real runtime (#5145)
         working-directory: .
         run: bash src/deploy/test_attach_hint_runtime.sh
+
+      - name: Contributor container gets the host time zone (#25504)
+        working-directory: .
+        run: bash src/deploy/test_contributor_timezone.sh
 
       - name: Isolated contributor Compose contract (#9188)
         working-directory: .

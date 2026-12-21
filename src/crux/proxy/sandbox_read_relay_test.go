@@ -403,16 +403,53 @@ func TestSandboxReadRelayRefusesNon443Connect(t *testing.T) {
 }
 
 func TestSandboxReadRelayNoTokenFailsClosed(t *testing.T) {
-	h := newRelayHarness(t, func() (string, error) { return "", fmt.Errorf("mint failed") })
+	var logs lockedBuffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	var calls atomic.Int32
+	var clock atomic.Int64
+	clock.Store(time.Now().Unix())
+	h := newRelayHarnessWithLogger(t, func() (string, error) {
+		if calls.Add(1) == 1 {
+			return "", fmt.Errorf("mint failed")
+		}
+		return testReadToken, nil
+	}, logger)
+	h.relay.now = func() time.Time { return time.Unix(clock.Load(), 0) }
 	user, release := enrollKey(t, h.relay, "deps")
 	defer release()
-	tc, _ := h.connect(t, user, "api.github.com:443")
-	resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503 rather than an anonymous downgrade", resp.StatusCode)
+	// Leave exactly one request in this kick's budget. Failed mints must
+	// not consume it, so the Job can retry once the credential recovers.
+	h.relay.opts.RequestsPerHour = 1
+	authReq := &http.Request{Header: make(http.Header)}
+	authReq.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user)))
+	kick, ok := h.relay.authenticate(authReq)
+	if !ok {
+		t.Fatal("enrolled key was not accepted")
 	}
-	if len(h.seen()) != 0 {
-		t.Fatal("nothing may reach GitHub without the read credential")
+	for range sandboxReadRateBurst - 1 {
+		kick.budget.take(h.relay.now(), h.relay.opts.RequestsPerHour)
+	}
+	for range 5 {
+		tc, _ := h.connect(t, user, "api.github.com:443")
+		resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r", map[string]string{"Authorization": "token AGENT_SUPPLIED"})
+		if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "30" {
+			t.Fatalf("status = %d Retry-After = %q, want retryable 503", resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
+	}
+	if calls.Load() != 1 || h.dials.Load() != 0 || len(h.seen()) != 0 {
+		t.Fatalf("outage: mints=%d dials=%d requests=%d, want 1, 0, 0", calls.Load(), h.dials.Load(), len(h.seen()))
+	}
+	if got := logs.String(); strings.Contains(got, "level=WARN") || !strings.Contains(got, "mint failed") {
+		t.Fatalf("mint cause should be logged without a duplicate WARN: %s", got)
+	}
+	clock.Add(int64(sandboxReadTokenRetryAfter / time.Second))
+	tc, _ := h.connect(t, user, "api.github.com:443")
+	if resp := roundTrip(t, tc, "GET", "api.github.com", "/repos/o/r", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("read after credential recovery = %d, want 200", resp.StatusCode)
+	}
+	seen := h.seen()
+	if len(seen) != 1 || seen[0].Header.Get("Authorization") != "token "+testReadToken {
+		t.Fatal("recovered request must reach GitHub with the read token")
 	}
 }
 
@@ -616,7 +653,7 @@ func TestSandboxReadRelayKeysArePerKick(t *testing.T) {
 }
 
 // A failing token endpoint is not hammered: one mint attempt per retry
-// interval, requests in between go out anonymously, and recovery is picked up.
+// interval, requests in between cannot mint a credential, and recovery is picked up.
 func TestSandboxReadRelayFailedMintIsNotRetriedPerRequest(t *testing.T) {
 	var calls atomic.Int32
 	var fail atomic.Bool

@@ -8,7 +8,9 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/prnotice"
 	"github.com/hivecommons/hive/pkg/rfcnotify"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // publishSweepConfig is called with cfgReloadMu held (or before the loop
@@ -312,6 +314,13 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"rfc_notify", fixed(rfcnotify.DefaultInterval + time.Second), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runRFCNotifySweep(ctx, newRFCNotifySource(gh, notify), len(cfg.Project.Repos), cfg, b.dashSrv, notify, b.logger)
 		}},
+		// Operator PR notices (#25215): settle the parked stage notices whose
+		// window has closed, re-checking each PR's current stage visit, and
+		// send burst summaries. Fixed at 30s so a five-minute settle window
+		// is honoured to the minute without a burst of timers.
+		{"pr-notice-flush", fixed(prNoticeFlushInterval), sweepEssential, func(ctx context.Context, _ *github.Client, cfg *config.Config) {
+			runPRNoticeFlush(cfg, b.logger)
+		}},
 		// Opt-in per repo (code_scanning.*); a pass with no enabled repo
 		// makes no GitHub call.
 		{"code_scanning", func(cfg *config.Config) time.Duration { return cfg.CodeScanning.IntervalOrDefault() }, sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
@@ -412,4 +421,80 @@ func (b *boot) startSweepWorkers() func() {
 		}()
 	}
 	return func() { cancel(); wg.Wait() }
+}
+
+// prNoticeFlushInterval is the settle flusher's fixed cadence (#25215).
+const prNoticeFlushInterval = 30 * time.Second
+
+// runPRNoticeFlush settles and delivers due operator notices. It waits for a
+// stage pass recorded since the engine started before trusting any pending
+// item, so a notice that survived a restart is re-checked against a fresh
+// stage read rather than the previous process's record.
+func runPRNoticeFlush(cfg *config.Config, logger *slog.Logger) {
+	engine := prNoticeEngine()
+	if engine == nil {
+		return
+	}
+	now := time.Now()
+	if engine.StagePassPending() && stagePassedSince(stagelabels.Shared(), engine.StartedAt()) {
+		engine.MarkStagePass(now)
+	}
+	res, err := engine.Flush(now, prNoticeStageLookup(cfg, time.Now))
+	if err != nil {
+		logger.Error("pr notices: flush failed", "error", err)
+		return
+	}
+	if res.Delivered > 0 || res.Summaries > 0 || res.Suppressed > 0 || res.Failed > 0 {
+		logger.Info("pr notices: flushed",
+			"delivered", res.Delivered, "summaries", res.Summaries,
+			"suppressed", res.Suppressed, "failed", res.Failed, "pending", res.Pending)
+	}
+}
+
+// stagePassedSince reports whether the stage store has observed anything after
+// since. The store moves LastSeen on every pass it makes, so this is how the
+// flusher tells "the stage pass has run since this process started" from
+// "these records were loaded from disk". O(n) is fine: it runs only until the
+// engine has its first fresh pass, then StagePassPending is false.
+func stagePassedSince(store *stagelabels.Store, since time.Time) bool {
+	if store == nil || since.IsZero() {
+		return false
+	}
+	for _, key := range store.Keys() {
+		if rec, ok := store.Get(key); ok && rec.LastSeen.After(since) {
+			return true
+		}
+	}
+	return false
+}
+
+// prNoticeStageLookup builds the engine's stage lookup over the shared stage
+// store, including the stalled health check. A PR the store does not know is
+// reported unknown, which the engine treats as "not settled" so no notice is
+// sent for a visit that cannot be confirmed.
+func prNoticeStageLookup(cfg *config.Config, now func() time.Time) prnotice.StageLookup {
+	store := stagelabels.Shared()
+	var overrides map[string]time.Duration
+	requireQuiet := true
+	if cfg != nil {
+		overrides = cfg.Governor.Labels.Stage.DwellOverrides()
+		requireQuiet = cfg.Governor.Labels.Stage.Stalled.IsRequireQuiet()
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return func(key prnotice.Key) (prnotice.StageVisit, bool) {
+		if store == nil {
+			return prnotice.StageVisit{}, false
+		}
+		rec, ok := store.Get(stagelabels.Key(key.Repo, key.Number))
+		if !ok {
+			return prnotice.StageVisit{}, false
+		}
+		return prnotice.StageVisit{
+			Stage:     rec.Stage.Slug(),
+			EnteredAt: rec.EnteredAt,
+			Stalled:   stagelabels.StalledWith(rec, overrides, now(), requireQuiet),
+		}, true
+	}
 }

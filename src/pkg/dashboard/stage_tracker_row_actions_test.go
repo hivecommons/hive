@@ -109,6 +109,12 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerBlockerActions"),
 		jsFunc(t, html, "stageTrackerReviewUrl"),
 		jsFunc(t, html, "stageTrackerClaimReleaseAction"),
+		// The viewer's own PR watches (hivecommons/hive#25219): the Set is
+		// this tab's stand-in for GET /api/pr-follow.
+		"var _stageTrackerWatches = null; var _stageTrackerWatchesLoading = false; var _stageTrackerWatchesTried = false; var _stageTrackerWatchesSeq = -1;",
+		jsFunc(t, html, "stageTrackerWatchKey"),
+		jsFunc(t, html, "stageTrackerWatched"),
+		jsFunc(t, html, "stageTrackerWatchAction"),
 		jsFunc(t, html, "stageTrackerRowActions"),
 		jsFunc(t, html, "stageTrackerLeadAction"),
 		jsFunc(t, html, "stageTrackerFallbackLead"),
@@ -401,7 +407,7 @@ assert.strictEqual(by.open.enabled, true);
 // Menu markup.
 const menu = stageTrackerMenuHtml(as, 'o/r#1 · Parked');
 assert.ok(menu.startsWith('<div class="ham-menu ham-menu-hinted" role="menu"'), 'the rescan hint makes it a hinted menu: ' + menu.slice(0, 60));
-assert.ok(menu.includes('<div class="ham-menu-head">o/r#1 · Parked</div>'));
+assert.ok(menu.includes('<div class="ham-menu-head" title="o/r#1 · Parked">o/r#1 · Parked</div>'), 'the head carries its full text in a title too: ' + menu.slice(0, 200));
 assert.strictEqual((menu.match(/role="menuitem"/g) || []).length, 12, 'seven top-level items including Close issue + five decide options');
 assert.ok(menu.includes('data-ham-act="hold" tabindex="-1" aria-disabled="true" title="' + STAGE_TRACKER_WHY_WRITE + '"'), 'disabled items carry the reason');
 assert.ok(menu.includes('aria-haspopup="menu" aria-expanded="false"'), 'Decide is a collapsed submenu');
@@ -594,7 +600,11 @@ let refreshed = 0; function stageTrackerAfterActions() { refreshed++; }
   const sum = stageTrackerActionSummary('Hold', [{ item: i1, ok: true }, { item: p2, ok: false, error: 'a' }, { item: i3, ok: false, error: 'b' }, { item: { repo: 'o/r', number: 4 }, ok: false, error: 'c' }, { item: { repo: 'o/r', number: 5 }, ok: false, error: 'd' }]);
   assert.strictEqual(sum.msg, 'Hold: 1/5 done. Failed: o/r#2 — a; o/x#3 — b; o/r#4 — c; +1 more');
   assert.strictEqual(stageTrackerActionSummary('Release hold', [{ item: i1, ok: true }]).type, 'success');
-  assert.ok(stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status: 'debounced' } }]).msg.includes('already running'));
+  for (const status of ['debounced', 'in-progress']) {
+    const summary = stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status } }]);
+    assert.strictEqual(summary.msg, 'Refresh from GitHub: 1/1 done (a rescan is running or recently finished; results appear on refresh)');
+    assert.strictEqual(summary.type, 'success');
+  }
 })().catch(e => { console.error(e); process.exit(1); });
 `)
 }
@@ -913,9 +923,7 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerSentinelTip"),
 		jsFunc(t, html, "stageTrackerSentinelPathLines"),
 		jsFunc(t, html, "stageTrackerSentinelTipWithPaths"),
-		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_ALERT_CHIP"),
 		jsFunc(t, html, "stageTrackerSentinelAlertOpen"),
-		jsFunc(t, html, "stageTrackerSentinelAlertChipHtml"),
 		jsFunc(t, html, "stageTrackerSentinelPreface"),
 		jsFunc(t, html, "stageTrackerConfirmSkipped"),
 		jsFunc(t, html, "stageTrackerSetConfirmSkip"),
@@ -931,12 +939,17 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_TITLE"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_EYEBROW"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_NEXT_MAX"),
-		jsConstLine(t, html, "STAGE_TRACKER_PLAN_TITLE_MAX"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_RAILS"),
 		jsConstLine(t, html, "STAGE_TRACKER_PLAN_MERGE_WHY"),
 		jsFunc(t, html, "hiveDialogEscape"),
 		jsFunc(t, html, "stageTrackerPlanSentence"),
-		jsFunc(t, html, "stageTrackerPlanTruncate"),
+		jsConstLine(t, html, "STAGE_TRACKER_PLAN_ACTOR_PX"),
+		jsFunc(t, html, "stageTrackerPlanClankers"),
+		jsFunc(t, html, "stageTrackerPlanActorFacts"),
+		jsFunc(t, html, "stageTrackerPlanActorTitle"),
+		jsFunc(t, html, "stageTrackerPlanActorLabel"),
+		jsFunc(t, html, "stageTrackerPlanActorFace"),
+		jsFunc(t, html, "stageTrackerPlanClankersHtml"),
 		jsFunc(t, html, "stageTrackerDelegatePlanView"),
 		jsFunc(t, html, "stageTrackerDelegatePlanHtml"),
 		jsFunc(t, html, "stageTrackerDelegatePlanVisibleText"),
@@ -1456,6 +1469,11 @@ const req = stageTrackerActionRequest(stageTrackerDecisionTarget(issue316), 'dec
 assert.strictEqual(req.url, '/api/repos/hivecommons/hotshot/items/317/decision');
 assert.deepStrictEqual(req.body, { decision: 'merge-now', comment: '', type: 'pr' });
 assert.deepStrictEqual(stageTrackerActionRequest(pr317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
+// Merge now carries the head the row showed, so the server can refuse a head
+// that moved since (hivecommons/hive#25431); queue-merge does not.
+const headed317 = { ...pr317, head: 'feedfacefeedfacefeedfacefeedfacefeedface' };
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:merge-now', {}).body, { decision: 'merge-now', comment: '', type: 'pr', head: 'feedfacefeedfacefeedfacefeedfacefeedface' });
+assert.deepStrictEqual(stageTrackerActionRequest(headed317, 'decide:queue-merge', {}).body, { decision: 'queue-merge', comment: '', type: 'pr' });
 assert.strictEqual(STAGE_TRACKER_ACTING_CAPTIONS['decide:merge-now'], 'Merging…');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS.merged, 'merged');
 assert.strictEqual(STAGE_TRACKER_ACTION_WORDS['queued-for-merge'], 'queued for merge — hive merges it on its next pass once CI is green');
@@ -1766,7 +1784,7 @@ assert.notStrictEqual(stageTrackerItemState(pr), stageTrackerItemState({ ...pr, 
 func TestStageTrackerDelegatePlanDialogIsOneDecision(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`.ham-plan-sentence {`, `.ham-plan-details {`, `.ham-plan-chip {`, `.ham-plan-eyebrow, .ham-plan-label {`,
+		`.ham-plan-sentence {`, `.ham-plan-details {`, `.ham-plan-eyebrow, .ham-plan-label {`,
 		`stageTrackerDelegatePlanHtml(view)`, `<details class="ham-plan-details"><summary>Details</summary>`,
 	} {
 		if !strings.Contains(html, want) {
@@ -1795,7 +1813,7 @@ let view = stageTrackerDelegatePlanView([pr15332], sentinel);
 let html = stageTrackerDelegatePlanHtml(view);
 let visible = visibleOf(html);
 assert.strictEqual(view.title, 'Let hive decide');
-assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against…");
+assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against src/crux on hive PRs", 'the subject names the decision in full, never a mid-word ellipsis');
 assert.strictEqual((visible.match(/Hive would/g) || []).length, 1, 'the eyebrow says Hive would exactly once: ' + visible);
 assert.ok(!/Hive would:\s*Hive would:/i.test(html), 'no doubled prefix');
 assert.strictEqual((visible.match(/hivecommons\/hive#15332/g) || []).length, 1, 'repo#number appears once: ' + visible);
@@ -1807,7 +1825,7 @@ for (const j of JARGON) assert.ok(!visible.toLowerCase().includes(j), 'visible t
 const details = detailsOf(html);
 assert.ok(details.includes('Sentinel flagged security-relevant changes at 7af26e9') && details.includes('mergeable-as-is: CI not green') && details.includes('Rails: never merges'), 'finding, ruled-out rungs and rails live under Details: ' + details);
 assert.ok(!visible.includes('Rails'), 'the rails are not visible by default');
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(sentinel) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(sentinel) + '">⚠ Sentinel</span>'), 'a compact chip flags the sentinel finding, named for screen readers too');
+assert.ok(!html.includes('ham-plan-chip') && !html.includes('⚠ Sentinel'), 'the dialog draws no second sentinel pill: ' + html);
 assert.deepStrictEqual(buttons(html), ['Cancel', 'Let hive do that'], 'exactly two buttons when the head is not mergeable');
 assert.ok(html.includes('btn-danger hive-dialog-btn primary" data-initial-focus'), 'the sentinel case keeps the danger primary');
 assert.ok(html.indexOf('hive-dialog-btn cancel') < html.indexOf('hive-dialog-btn primary'), 'Cancel first, primary last');
@@ -1827,7 +1845,7 @@ assert.strictEqual(preface, '⚠ hivecommons/hive#16230 — Sentinel flagged sec
 assert.strictEqual(stageTrackerSentinelPreface([Object.assign({}, flagged, { sentinel_details: [] })]), '⚠ hivecommons/hive#16230 — Sentinel flagged security-relevant changes at 4396f46: changes 1 sensitive path(s)', 'no details: the line is unchanged');
 html = stageTrackerDelegatePlanHtml(stageTrackerDelegatePlanView([Object.assign({}, pr15332, { ref: 'hivecommons/hive#16230', number: 16230 })], preface));
 assert.ok(detailsOf(html).includes('<p class="ham-plan-finding">' + hiveDialogEscape(preface) + '</p>'), 'the Details finding names the files: ' + detailsOf(html));
-assert.ok(html.includes('<span class="ham-plan-chip" title="' + hiveDialogEscape(preface) + '" aria-label="Sentinel alert — ' + hiveDialogEscape(preface) + '">⚠ Sentinel</span>'), 'the chip tooltip names the files too');
+assert.ok(!html.includes('ham-plan-chip') && detailsOf(html).includes(hiveDialogEscape(preface)), 'the details keep the finding, not a chip: ' + detailsOf(html));
 assert.ok(!visibleOf(html).includes('.github/workflows/release.yml'), 'the paths stay behind Details');
 
 // 2. A stale "Hive would:" prefix in the payload is still rendered once.

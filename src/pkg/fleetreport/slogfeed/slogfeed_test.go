@@ -78,6 +78,26 @@ func TestAgentTokenRefreshWarningUsesExplicitCondition(t *testing.T) {
 	}
 }
 
+func TestReviewFixerConfigWarningStaysLocal(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "review fixer config"
+	const issue = `red PRs owned by agent "supervisor" cannot be repaired: its mode ADVISORY cannot push and no push-capable fixer is configured; set review.fixer_agent to an enabled agent in mode ISSUES_AND_PRS or above`
+	for range 5 {
+		logger.Warn(msg, "issue", issue)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("configuration warnings produced fleet observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "review.fixer_agent"); n != 5 {
+		t.Fatalf("local logs lost the configuration remedy: %s", out.String())
+	}
+	logger.Warn("review fixer config load failed", "error", "unexpected failure")
+	logger.Error(msg, "error", "unexpected failure")
+	if len(*seen) != 2 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated || (*seen)[1].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other failures must remain reportable: %+v", *seen)
+	}
+}
+
 func TestSignedCommitOwnershipSkipStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "signed-commit reconciler: skipped; the PR keeps an unsigned commit"
@@ -1792,6 +1812,30 @@ func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger.Warn("another warning", "detail", detail)
 	if len(*seen) != 2 {
 		t.Fatalf("other failures must remain reportable: %+v", *seen)
+	}
+}
+
+// #25641: GitHub answering 502/503/504 while the sentinel lists a repository's
+// open PRs stays in local logs; a 500 or another skip still reports.
+func TestSentinelUpstreamUnavailableSkipLogsWithoutFleetReport(t *testing.T) {
+	const detail = `buzzsaw: list PRs: listing open PRs for supersession sweep in example-org/buzzsaw: GET https://api.github.com/repos/example-org/buzzsaw/pulls?per_page=100&state=open: 503  []`
+	for _, code := range []string{"502", "503", "504"} {
+		logger, seen, out := newFeed(t)
+		for range 16 {
+			logger.Warn("sentinel sweep: PR skipped", "detail", strings.Replace(detail, ": 503 ", ": "+code+" ", 1))
+		}
+		if len(*seen) != 0 {
+			t.Fatalf("%s skips produced observations: %+v", code, *seen)
+		}
+		if n := strings.Count(out.String(), "\n"); n != 16 {
+			t.Fatalf("%s: wrapped handler saw %d records, want 16", code, n)
+		}
+	}
+	logger, seen, _ := newFeed(t)
+	logger.Warn("sentinel sweep: PR skipped", "detail", strings.Replace(detail, ": 503 ", ": 500 ", 1))
+	logger.Warn("sentinel sweep: PR skipped", "detail", "o/r#503: permission denied")
+	if len(*seen) != 2 {
+		t.Fatalf("other skips must remain reportable: %+v", *seen)
 	}
 }
 

@@ -144,12 +144,17 @@ func (f *orderingFakeSource) Type() string                                 { ret
 func (f *orderingFakeSource) List(context.Context) ([]Item, error)         { return f.items, nil }
 func (f *orderingFakeSource) Fetch(context.Context, Item) (Content, error) { return Content{}, nil }
 
-// The reported bug: a just-recorded Plaud note (no RecordedAt from the
-// connector) landed mid-list, because the old insertion sort never moved a
-// zero-timestamp item. Across the whole aggregation the undated item must
-// sort below every dated one, whatever the source order, and re-reading the
-// same set must yield the identical order.
-func TestItemsUndatedPlaudNoteSortsLastAcrossAggregation(t *testing.T) {
+// A Plaud note the connector never dated used to land mid-list, because the
+// old insertion sort never moved a zero-timestamp item. Since the date chain
+// (dates.go) the service dates such an item by its ingest time before the
+// sort, so the list holds no zero date at all: the note is the newest item, it
+// carries date_source=ingest so the row says "ingested" instead of claiming a
+// recording time, and its position agrees with the date the row shows. The
+// zero-date tail sortItems still pins last is covered directly by
+// TestSortItemsZeroTimestampsSortLastNeverFirst and
+// TestReverseOldestKeepsUndatedLast. Re-reading the same set must yield the
+// identical order.
+func TestItemsUndatedPlaudNoteIsIngestDatedAndSortsNewest(t *testing.T) {
 	dated := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	newer := dated.Add(2 * time.Hour)
 	sources := []Source{
@@ -178,12 +183,26 @@ func TestItemsUndatedPlaudNoteSortsLastAcrossAggregation(t *testing.T) {
 		if len(got) != 4 {
 			t.Fatalf("round %d listed %d items: %v", round, len(got), got)
 		}
-		// The undated note never sorts above a dated item.
-		if got[len(got)-1] != "plaud/fresh-note-no-timestamp" {
-			t.Fatalf("round %d order = %v, want the undated note last", round, got)
+		// The note is dated (never zero) and marked as an ingest date, so the
+		// row can label it instead of showing a recording time it does not
+		// have.
+		for _, it := range items {
+			if it.RecordedAt.IsZero() {
+				t.Fatalf("round %d listed an undated item: %+v", round, it)
+			}
+			if it.Key() == "plaud/fresh-note-no-timestamp" && it.DateSource != DateSourceIngest {
+				t.Fatalf("round %d date_source = %q, want %q", round, it.DateSource, DateSourceIngest)
+			}
 		}
-		if got[0] != "zoom/newest-meeting" {
-			t.Fatalf("round %d first = %q, want the newest dated item", round, got[0])
+		// The ingest date is now, so it is the newest entry, and every row's
+		// position agrees with the date it displays (the client groups by it).
+		if got[0] != "plaud/fresh-note-no-timestamp" {
+			t.Fatalf("round %d order = %v, want the ingest-dated note first", round, got)
+		}
+		for i := 1; i < len(items); i++ {
+			if items[i-1].RecordedAt.Before(items[i].RecordedAt) {
+				t.Fatalf("round %d order is not by the resolved date at %d: %v", round, i, got)
+			}
 		}
 		if round == 0 {
 			first = got
@@ -195,7 +214,7 @@ func TestItemsUndatedPlaudNoteSortsLastAcrossAggregation(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"zoom/newest-meeting", "wisprflow/middle-dictation", "plaud/older-note", "plaud/fresh-note-no-timestamp"}
+	want := []string{"plaud/fresh-note-no-timestamp", "zoom/newest-meeting", "wisprflow/middle-dictation", "plaud/older-note"}
 	for i := range want {
 		if first[i] != want[i] {
 			t.Fatalf("order = %v, want %v", first, want)
@@ -207,10 +226,11 @@ func TestItemsUndatedPlaudNoteSortsLastAcrossAggregation(t *testing.T) {
 // one item per source - a Plaud recording dated only by its file-created
 // time (the connector's fallback), a Plaud item with no timestamp at all,
 // an upload, a fact and an email - and asserts the exact sequences for
-// Newest and Oldest: no source gets its own ordering, the undated item is
-// pinned last in both directions, and (this is what the client's date
-// groups are derived from) each item's position is consistent with its own
-// RecordedAt.
+// Newest and Oldest: no source gets its own ordering, the item with no
+// source timestamp is dated by the hive's ingest time (dates.go) so Newest
+// opens with it, and (this is what the client's date groups are derived
+// from) each item's position is consistent with its own RecordedAt, which is
+// the same value the row displays.
 func TestItemsOneTotalOrderAcrossSourcesNewestAndOldest(t *testing.T) {
 	nov14 := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	nov16 := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
@@ -220,7 +240,7 @@ func TestItemsOneTotalOrderAcrossSourcesNewestAndOldest(t *testing.T) {
 		&orderingFakeSource{typ: "plaud", items: []Item{
 			// A note whose only real timestamp is the file's created time.
 			orderingItem("plaud", "created-only", nov14),
-			// A note with no timestamp anywhere: undated, last.
+			// A note with no timestamp anywhere: dated by ingest time, newest.
 			orderingItem("plaud", "no-date", time.Time{}),
 		}},
 		&orderingFakeSource{typ: "upload", items: []Item{
@@ -242,7 +262,7 @@ func TestItemsOneTotalOrderAcrossSourcesNewestAndOldest(t *testing.T) {
 		t.Fatal(err)
 	}
 	newest := orderingKeys(items)
-	wantNewest := []string{"fact/knowledge-fact", "email/mailed-note", "upload/rfc-draft", "plaud/created-only", "plaud/no-date"}
+	wantNewest := []string{"plaud/no-date", "fact/knowledge-fact", "email/mailed-note", "upload/rfc-draft", "plaud/created-only"}
 	for i := range wantNewest {
 		if newest[i] != wantNewest[i] {
 			t.Fatalf("newest order = %v, want %v", newest, wantNewest)

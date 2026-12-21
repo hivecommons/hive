@@ -160,6 +160,9 @@ type delegatedDecisionJobs struct {
 	// plans is the preview's short-lived plan cache
 	// (api_repo_item_decide_delegated_plan.go).
 	plans delegatedPlanCache
+	// actors is the preview's "who has been on this" projection cache
+	// (delegated_actors.go), shorter-lived than plans.
+	actors delegatedActorsCache
 }
 
 func delegatedJobKey(repo string, number int) string {
@@ -319,7 +322,13 @@ func (s *Server) delegatedJobFromLedger(repoFull string, number int) (delegatedD
 		}
 	}
 	if a.Verdict != "" {
-		job.Decision = &delegatedecision.Decision{Verdict: delegatedecision.Verdict(a.Verdict), Rule: a.Rule}
+		// The ledger keeps only verdict, rule and detail. settledDelegatedOutcome
+		// appends " — kept for the owner" exactly when the decision kept the park,
+		// so that suffix is the record of KeepsPark. The decision's own words were
+		// posted on the item as the hive's delegated-decision comment.
+		keeps := strings.HasSuffix(a.Detail, " — kept for the owner")
+		job.Decision = &delegatedecision.Decision{Verdict: delegatedecision.Verdict(a.Verdict), Rule: a.Rule, KeepsPark: keeps}
+		job.Notes = append(job.Notes, "read back from the ledger: only the verdict and rule are kept here; the full recommendation is the hive's delegated-decision comment on the item")
 	}
 	return job, true
 }
@@ -367,6 +376,7 @@ func (s *Server) handleRepoItemDecideDelegated(w http.ResponseWriter, r *http.Re
 	if started {
 		// The decision is being recorded: a cached preview would hide it.
 		s.delegatedJobs.plans.forget(repoFull, number)
+		s.delegatedJobs.actors.forget(repoFull, number)
 	}
 	if !started {
 		w.WriteHeader(http.StatusConflict)
@@ -976,7 +986,12 @@ func (s *Server) gatherDelegatedInput(ctx context.Context, repoFull string, numb
 		in.WorkflowPath = true
 	}
 	in.ReporterTrustHold = strings.Contains(lowerReason, "reporter-trust") || strings.Contains(lowerReason, "reporter trust")
-	in.DCOMissing = strings.Contains(lowerReason, "dco")
+	var dcoRec stagelabels.Record
+	var dcoRecOK bool
+	if in.Kind == delegatedecision.KindPR && !in.HiveAuthored {
+		dcoRec, dcoRecOK = s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number))
+	}
+	in.DCOMissing = delegatedDCOMissing(reason, dcoRec, dcoRecOK, in.HeadSHA)
 	if in.Kind == delegatedecision.KindIssue {
 		in.Advisory = delegatedAdvisoryChecklist(in.Labels, in.Body)
 	}
@@ -1614,4 +1629,27 @@ func delegatedLabelMeta(label string) (color, description string) {
 		return delegatedLabelColorTriage, "Triage accepted by a maintainer"
 	}
 	return "", ""
+}
+
+// delegatedDCOMissing reports whether the delegated decider must treat
+// the PR's sign-off as owed: the park reason names DCO, or the stage
+// store's cached commit check for this exact head counts an unsigned
+// commit or a commit signed by neither its own author nor the PR author,
+// which the contributor lane's DCO gate refuses as contributor-lane:no_dco
+// whatever the row is parked for (hivecommons/hive#25730).
+func delegatedDCOMissing(reason string, rec stagelabels.Record, recOK bool, head string) bool {
+	if strings.Contains(strings.ToLower(reason), "dco") {
+		return true
+	}
+	head = strings.TrimSpace(head)
+	if !recOK || head == "" {
+		return false
+	}
+	if _, unsigned, ok := rec.DCOFor(head); ok && unsigned > 0 {
+		return true
+	}
+	if _, mismatched, ok := rec.DCOSignoffFor(head); ok && mismatched > 0 {
+		return true
+	}
+	return false
 }

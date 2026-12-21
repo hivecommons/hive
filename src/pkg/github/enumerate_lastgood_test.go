@@ -199,3 +199,23 @@ func TestIsTransientEnumerationError(t *testing.T) {
 		}
 	}
 }
+
+func TestActionableResultAllStale(t *testing.T) {
+	var nilResult *ActionableResult
+	cases := []struct {
+		name string
+		r    *ActionableResult
+		want bool
+	}{
+		{"nil", nilResult, false},
+		{"fresh", &ActionableResult{TotalByRepo: map[string]RepoCounts{"o/a": {}}}, false},
+		{"empty", &ActionableResult{}, false},
+		{"partly stale", &ActionableResult{TotalByRepo: map[string]RepoCounts{"o/a": {}, "o/b": {}}, StaleRepos: []string{"o/a"}}, false},
+		{"wholly stale", &ActionableResult{TotalByRepo: map[string]RepoCounts{"o/a": {}, "o/b": {}}, StaleRepos: []string{"o/a", "o/b"}}, true},
+	}
+	for _, c := range cases {
+		if got := c.r.AllStale(); got != c.want {
+			t.Errorf("%s: AllStale() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

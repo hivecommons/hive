@@ -2,9 +2,11 @@ package dashboard
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
@@ -14,15 +16,34 @@ import (
 // place the role name is decided.
 const clankerDoctorRole = "hive-doctor"
 
-// clankerAgentRunsLocked lists the live Clanker-run agents. Caller holds
-// h.mu.RLock. Each entry is a CONNECTION (login plus role), never a role name:
+// clankerAgentRuns lists the live Clanker-run agents. It takes h.mu.RLock to
+// snapshot the connections and releases it before the live grant re-check,
+// which counts runners and therefore takes the same read lock. Each entry is
+// a CONNECTION (login plus role), never a role name:
 // the hive's own in-process agent of that role is a different runner and must
-// not inherit the label. A connection counts only while its heartbeat is
-// fresh AND the live config still allows the grant, so revocation stops the
-// row on the next build, not at the relay's next reconnect.
-func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClankerAgent {
-	var out []FrontendClankerAgent
-	for _, c := range h.connections {
+// not inherit the label.
+//
+// A connection counts while its heartbeat is fresh and it holds a role. That
+// is deliberately NOT the same test as the admission gate: a contributor
+// relay can hold a delegatable role without ever asking for the granted-agent
+// path, and it is still an agent running on someone's laptop, which is what
+// the operator asked to see (a hired grant with nothing connected stays
+// invisible, because liveness is required either way). Admission only decides
+// whether the live grant is re-checked: an admitted connection is dropped as
+// soon as the role or grant behind it is revoked, so revocation still stops
+// the row on the next build rather than at the relay's next reconnect.
+// Admitted distinguishes the two on the row itself.
+func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent {
+	type run struct {
+		conn                              *ContributorConnection
+		connID                            string
+		login, role, since, contributorID string
+		items                             []FrontendClankerAgentItem
+		admitted                          bool
+	}
+	var runs []run
+	h.mu.RLock()
+	for id, c := range h.connections {
 		if c == nil {
 			continue
 		}
@@ -30,40 +51,252 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 		role := normalizeAgentRole(c.role)
 		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
 		login := ""
+		contributorID := ""
 		if c.profile != nil {
 			login = strings.TrimSpace(c.profile.GitHubUsername)
+			contributorID = strings.TrimSpace(c.profile.ContributorID)
 		}
 		since := ""
 		if !c.connectedAt.IsZero() {
 			since = c.connectedAt.UTC().Format(time.RFC3339)
 		}
 		clanker := c.clankerAgent
+		// RevalidateClankerAgents clears clankerAgent on a revoked Clanker and
+		// leaves the socket registered until cleanup. clankerAgentAdmitted
+		// survives that, so a demoted connection is a revoked Clanker, never an
+		// ordinary relay role holder, and must not be listed as one.
+		demoted := c.clankerAgentAdmitted && !c.clankerAgent
+		items := relayClankerItemsLocked(c)
 		c.mu.Unlock()
-		if !clanker || role == "" || !fresh || login == "" {
+		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
-			continue
-		}
-		out = append(out, FrontendClankerAgent{Login: login, Role: role, Since: since})
+		runs = append(runs, run{
+			conn: c, connID: id, login: login, role: role, since: since,
+			contributorID: contributorID, items: items, admitted: clanker,
+		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Role != out[j].Role {
-			return out[i].Role < out[j].Role
+	h.mu.RUnlock()
+
+	// The live grant re-check runs with the lock released: admission counts
+	// the live runners, which takes the same read lock. It is a no-op for a
+	// connection that never took the granted-agent path.
+	type servedRun struct {
+		connID string
+		row    FrontendClankerAgent
+	}
+	var served []servedRun
+	for _, r := range runs {
+		if ok, _ := h.clankerAgentStillAllowed(r.conn); !ok {
+			continue
 		}
-		return out[i].Login < out[j].Login
+		row := FrontendClankerAgent{
+			Login:         r.login,
+			Role:          r.role,
+			Since:         r.since,
+			ContributorID: r.contributorID,
+			Admitted:      r.admitted,
+			Transport:     ClankerTransportRelay,
+			Items:         r.items,
+		}
+		// An ordinary relay role claim is admitted once at auth time and
+		// never re-checked, so a role the config has since stopped
+		// permitting (removed from the delegatable list, agent disabled,
+		// tier floor raised, operator grant removed) keeps its socket and
+		// its row. The hub would refuse the claim today, so the row says
+		// so: NotAuthorized plus the refusal the hub would give, verbatim.
+		// The check is the ORDINARY path's own gate (clankerAgent false),
+		// read with no locks held, like the Clanker re-check above it.
+		if !r.admitted {
+			if ok, reason := h.roleClaimAllowedForRunner(r.conn, r.role, false); !ok {
+				row.NotAuthorized = true
+				row.AuthorizationReason = reason
+			}
+		}
+		served = append(served, servedRun{connID: r.connID, row: row})
+	}
+	// Deterministic order, including between two connections of the same
+	// person and role: the ordinal below must not shuffle between polls.
+	sort.Slice(served, func(i, j int) bool {
+		a, b := served[i].row, served[j].row
+		if a.Role != b.Role {
+			return a.Role < b.Role
+		}
+		if a.Login != b.Login {
+			return a.Login < b.Login
+		}
+		if a.Since != b.Since {
+			return a.Since < b.Since
+		}
+		if a.ContributorID != b.ContributorID {
+			return a.ContributorID < b.ContributorID
+		}
+		return served[i].connID < served[j].connID
 	})
+	out := make([]FrontendClankerAgent, 0, len(served))
+	ordinals := make(map[string]int, len(served))
+	for _, s := range served {
+		// Ordinal per (role, login): exactly the pairs the sidebar collapses
+		// into one aggregate row. The order above is deterministic, but the
+		// ordinal is recomputed on every poll, so it renumbers when an earlier
+		// sibling disconnects; treat the id as a display label, not identity.
+		group := s.row.Role + "\x00" + s.row.Login
+		ordinals[group]++
+		s.row.InstanceID = clankerInstanceID(s.row.ContributorID, s.row.Login, ordinals[group])
+		out = append(out, s.row)
+	}
 	return out
 }
 
-// ClankerAgents reports the live Clanker-run agents, keyed by connection.
+// clankerInstanceID is a human-distinguishable label for one instance (not a
+// durable identity: the ordinal renumbers when a sibling leaves): the
+// contributor id plus a one-based ordinal within its
+// (role, login) group. The login is the fallback when the profile carries no
+// contributor id.
+func clankerInstanceID(contributorID, login string, ordinal int) string {
+	base := strings.TrimSpace(contributorID)
+	if base == "" {
+		base = strings.TrimSpace(login)
+	}
+	return base + "-" + strconv.Itoa(ordinal)
+}
+
+// relayClankerItemsLocked renders the work a live connection holds right now.
+// The caller holds c.mu. The primary task and every in-flight fix-pr task are
+// included, because a Clanker fans out to subagents, de-duplicated by target
+// so the same repo#number cannot appear twice. Completed tasks are not stored
+// on the connection, so there is no history to filter out. The item list is
+// display only: the assignment itself stays in currentTask / fixTasks, and
+// nothing reads this copy back as a claim.
+func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentItem {
+	if c == nil {
+		return nil
+	}
+	var items []FrontendClankerAgentItem
+	seen := make(map[string]bool, 1+len(c.fixTasks))
+	add := func(t *WSTaskAssign, fallbackKind string) {
+		if t == nil || strings.TrimSpace(t.Repo) == "" {
+			return
+		}
+		key := clankerActiveItemKey(t)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		items = append(items, frontendClankerItem(t, fallbackKind))
+	}
+	add(c.currentTask, "task")
+	for _, t := range c.fixTasks {
+		add(t, "fix-pr")
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Repo != items[j].Repo {
+			return items[i].Repo < items[j].Repo
+		}
+		if items[i].Number != items[j].Number {
+			return items[i].Number < items[j].Number
+		}
+		return items[i].TaskID < items[j].TaskID
+	})
+	return items
+}
+
+// clankerActiveItemKey identifies one work target: the repo and number when
+// the task names a target, else the task id.
+func clankerActiveItemKey(t *WSTaskAssign) string {
+	if t.Repo != "" && t.Number > 0 {
+		return strings.ToLower(t.Repo) + "#" + strconv.Itoa(t.Number)
+	}
+	return "task:" + t.TaskID
+}
+
+// clankerFallbackItemURL builds a link for a held task that carries no URL
+// (a resumed task is rebuilt with ForgeURL set and URL empty). It follows the
+// task's own forge: GitHub (the default) links to github.com, GitLab, Gitea
+// and Forgejo link under the task's ForgeURL with each forge's path shape.
+// A non-GitHub task with no ForgeURL gets no link rather than a fabricated
+// github.com one, and the sidebar renders the item as plain text.
+func clankerFallbackItemURL(t *WSTaskAssign, isPR bool) string {
+	if t == nil || t.Repo == "" || t.Number <= 0 {
+		return ""
+	}
+	num := strconv.Itoa(t.Number)
+	forge := strings.ToLower(strings.TrimSpace(t.Forge))
+	switch forge {
+	case "", config.ForgeGitHub:
+		segment := "issues"
+		if isPR {
+			segment = "pull"
+		}
+		return "https://github.com/" + t.Repo + "/" + segment + "/" + num
+	case config.ForgeGitLab, config.ForgeGitea, config.ForgeForgejo:
+		base := strings.TrimRight(strings.TrimSpace(t.ForgeURL), "/")
+		if !strings.HasPrefix(strings.ToLower(base), "http://") && !strings.HasPrefix(strings.ToLower(base), "https://") {
+			return ""
+		}
+		switch {
+		case forge == config.ForgeGitLab && isPR:
+			return base + "/" + t.Repo + "/-/merge_requests/" + num
+		case forge == config.ForgeGitLab:
+			return base + "/" + t.Repo + "/-/issues/" + num
+		case isPR:
+			return base + "/" + t.Repo + "/pulls/" + num
+		default:
+			return base + "/" + t.Repo + "/issues/" + num
+		}
+	}
+	return ""
+}
+
+// frontendClankerItem copies the operator-visible fields of a held task. The
+// projection is field-by-field so a token, prompt or other task plumbing can
+// never ride along.
+func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAgentItem {
+	kind := strings.TrimSpace(t.Kind)
+	if kind == "" {
+		kind = fallbackKind
+	}
+	url := strings.TrimSpace(t.URL)
+	if url == "" {
+		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
+	}
+	return FrontendClankerAgentItem{
+		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",
+		Title: t.Title, URL: url, TaskID: t.TaskID,
+	}
+}
+
+// ClankerAgents reports the live Clanker-run agents, keyed by connection, PLUS
+// the heartbeat-only external workers the dashboard cannot otherwise see. Both
+// are display rows; only the relay rows come from real connections.
+//
+// The separation is deliberate and load-bearing: externalWorkerAgents reads a
+// TTL store, never the connections map, so an external row can never hold a
+// lane claim, satisfy contributor-first coverage, keep a task alive, count
+// toward max_runners, or make liveness true. Transport names which is which.
 func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.clankerAgentRunsLocked(now)
+	out := h.clankerAgentRuns(now)
+	if h.server != nil {
+		out = append(out, h.server.externalWorkerAgents(now)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		if !strings.EqualFold(out[i].Login, out[j].Login) {
+			return strings.ToLower(out[i].Login) < strings.ToLower(out[j].Login)
+		}
+		// Relay rows first, then external rows, so a person's real connection
+		// is never pushed below a heartbeat.
+		if out[i].Transport != out[j].Transport {
+			return out[i].Transport == "relay"
+		}
+		return out[i].Instance < out[j].Instance
+	})
+	return out
 }
 
 // ClankerDoctors reports the hive doctors currently connected: live
@@ -74,12 +307,14 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	runs := h.clankerAgentRunsLocked(now)
-	h.mu.RUnlock()
+	runs := h.clankerAgentRuns(now)
 	out := make([]FrontendDoctor, 0, len(runs))
 	for _, run := range runs {
-		if run.Role != clankerDoctorRole {
+		// A doctor's authority is the owner's per-contributor grant, not a role
+		// claim. clankerAgentRuns intentionally lists ordinary role
+		// holders for All agents, so the admission rule that keeps a non-doctor
+		// out of THIS list belongs here, not there.
+		if run.Role != clankerDoctorRole || !run.Admitted {
 			continue
 		}
 		out = append(out, FrontendDoctor{Login: run.Login, Role: run.Role, Since: run.Since})
@@ -171,6 +406,8 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 	}
 	type candidate struct {
 		role, login, identity, account, tier string
+		conn                                 *ContributorConnection
+		clanker                              bool
 	}
 	var candidates []candidate
 	h.mu.RLock()
@@ -197,17 +434,27 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
 		}
-		// A Clanker-run connection must still hold the grant that admitted it.
-		// The heartbeat re-check usually closes it first; this keeps a coverage
-		// report sampled in that window from counting a revoked Clanker.
-		if admittedClanker {
-			if ok, _ := h.roleClaimAllowedForRunner(c, role, true); !ok {
-				continue
-			}
-		}
-		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
+		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier, conn: c, clanker: admittedClanker})
 	}
 	h.mu.RUnlock()
+
+	// A Clanker-run connection must still hold the grant that admitted it.
+	// The heartbeat re-check usually closes it first; this keeps a coverage
+	// report sampled in that window from counting a revoked Clanker. The check
+	// runs after the lock is released because admission counts the live
+	// runners and takes the same read lock.
+	if len(candidates) > 0 {
+		kept := candidates[:0]
+		for _, cand := range candidates {
+			if cand.clanker {
+				if ok, _ := h.roleClaimAllowedForRunner(cand.conn, cand.role, true); !ok {
+					continue
+				}
+			}
+			kept = append(kept, cand)
+		}
+		candidates = kept
+	}
 
 	// The failure-streak ledger, the quota holds and the assignment-rate
 	// windows each have their own lock (failureStreakMu, quotaHoldMu, rateMu);

@@ -39,7 +39,7 @@ func TestRoleLaneMappingIsExhaustiveOverConfiguredRoles(t *testing.T) {
 	for _, role := range shippedRoles {
 		lane := resolveClankerLane(cfg, role)
 		switch lane.Kind {
-		case clankerLaneReviewQueue, clankerLaneIssues:
+		case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneIssues:
 			if strings.TrimSpace(lane.Source) == "" {
 				t.Errorf("%s: supported lane has no source: %+v", role, lane)
 			}
@@ -97,39 +97,82 @@ func scannerClankerConn() *ContributorConnection {
 	}
 }
 
-// TestScannerClankerLaneFiltering pins the wildcard fix: a scanner Clanker
-// receives scanner-lane work by the lane's own filters, not every issue.
+// TestScannerClankerLaneFiltering pins the scanner lane's band: a scanner
+// Clanker receives the board's actionable issues — including one whose title
+// and labels carry none of the scanner role's keywords — and never an
+// unstaged issue, whatever its title says.
 func TestScannerClankerLaneFiltering(t *testing.T) {
 	hub, s := scannerClankerHub(t, []string{"bug", "triage"})
 	setStatusIssues(s,
-		map[string]any{"number": float64(1), "title": "ordinary bug in parser", "author": "bob"},
-		map[string]any{"number": float64(2), "title": "improve the documentation landing page", "author": "bob"},
+		map[string]any{"number": float64(1), "title": "improve the documentation landing page", "author": "bob",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "ordinary bug in parser", "author": "bob"},
 	)
-	if !hub.issueMatchesAgentRole("scanner", "ordinary bug in parser", nil, "") {
-		t.Fatal("an in-lane issue must match the scanner lane")
+	if !hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(1), "title": "improve the documentation landing page", "labels": []any{"stage/010-actionable"}}) {
+		t.Fatal("a stage/010-actionable issue must match the scanner lane even without a keyword")
 	}
-	if hub.issueMatchesAgentRole("scanner", "improve the documentation landing page", nil, "") {
-		t.Fatal("an issue outside the scanner lane's filters must not match")
+	if hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(2), "title": "ordinary bug in parser"}) {
+		t.Fatal("an unstaged issue must not match the scanner lane, whatever its title says")
 	}
 	msg := hub.selectTask(scannerClankerConn())
 	if msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
-		t.Fatalf("scanner Clanker should receive only scanner-lane work (#1), got %+v", msg)
+		t.Fatalf("scanner Clanker should receive the actionable issue (#1), got %+v", msg)
 	}
 }
 
 // TestOutOfLaneIssueIsNotOffered pins that an issue labelled for another
-// role's lane is not stolen on a keyword overlap.
+// role's lane is not stolen on a keyword overlap — for a KEYWORD lane. The
+// scanner is deliberately exempt (see
+// TestScannerTakesActionableIssueWhateverItsClassifierLane): its lane is the
+// board's actionable band, which no classifier lane can fence it out of.
 func TestOutOfLaneIssueIsNotOffered(t *testing.T) {
-	hub, s := scannerClankerHub(t, []string{"bug"})
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["quality"] = config.AgentConfig{Role: "quality", Enabled: true, LaneKeywords: []string{"test-coverage"}}
+	cfg.Hub.ClankerAgentRoles = []string{"quality"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "quality"}}
 	setStatusIssues(s, map[string]any{
-		"number": float64(3), "title": "bug: test coverage gap", "author": "bob", "lane": "quality",
+		"number": float64(3), "title": "bug: test coverage gap", "author": "bob", "lane": "scanner",
+		"labels": []any{"stage/010-actionable"},
 	})
-	if hub.issueMatchesAgentRole("scanner", "bug: test coverage gap", nil, "quality") {
-		t.Fatal("scanner must not take an issue the enumerator placed in the quality lane")
+	if hub.issueMatchesAgentRole("quality", "myorg/repo1", map[string]any{
+		"number": float64(3), "title": "bug: test coverage gap", "lane": "scanner",
+	}) {
+		t.Fatal("quality must not take an issue the enumerator placed in the scanner lane")
 	}
-	msg := hub.selectTask(scannerClankerConn())
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "quality",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
 		t.Fatalf("out-of-lane issue was offered: %+v", msg)
+	}
+}
+
+// TestScannerTakesActionableIssueWhateverItsClassifierLane pins the board
+// agreement: the Activity Monitor's 010 band says "waiting for the scanner to
+// pick it up" for every actionable issue, with no agent-lane carve-out, so the
+// enumerator's lane field never fences the scanner out of actionable work.
+func TestScannerTakesActionableIssueWhateverItsClassifierLane(t *testing.T) {
+	hub, s := scannerClankerHub(t, []string{"bug"})
+	setStatusIssues(s, map[string]any{
+		"number": float64(3), "title": "test coverage gap in the relaunch path", "author": "bob", "lane": "quality",
+		"labels": []any{"stage/010-actionable"},
+	})
+	if !hub.issueMatchesAgentRole("scanner", "myorg/repo1", map[string]any{
+		"number": float64(3), "title": "test coverage gap in the relaunch path", "lane": "quality",
+		"labels": []any{"stage/010-actionable"},
+	}) {
+		t.Fatal("scanner must take an actionable issue the classifier placed in the quality lane: the board's band has no agent lanes")
+	}
+	msg := hub.selectTask(scannerClankerConn())
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 3 {
+		t.Fatalf("scanner Clanker should receive the actionable quality-lane issue (#3), got %+v", msg)
 	}
 }
 
@@ -153,11 +196,13 @@ func TestScannerClankerWithDisabledOrFilterlessLaneReceivesNothing(t *testing.T)
 		t.Fatalf("disabled scanner refusal reason = %q", msg.Reason)
 	}
 
-	// Filterless: the lane exists but matches only issues explicitly in it.
+	// Filterless: the lane exists but matches only issues the board shows in
+	// its actionable band — an unstaged issue is not in it.
 	hub, s = scannerClankerHub(t, nil)
 	setStatusIssues(s, map[string]any{"number": float64(2), "title": "ordinary bug", "author": "bob"})
-	if hub.issueMatchesAgentRole("scanner", "ordinary bug", nil, "") {
-		t.Fatal("a filterless scanner lane must not match an unlabelled issue")
+	if hub.issueMatchesAgentRole("scanner", "myorg/repo1",
+		map[string]any{"number": float64(2), "title": "ordinary bug"}) {
+		t.Fatal("a filterless scanner lane must not match an unstaged issue")
 	}
 	msg = hub.selectTask(scannerClankerConn())
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
@@ -186,6 +231,53 @@ func TestNoLaneRoleRefusedWithReason(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(msg.Message), "no work lane") {
 		t.Fatalf("refusal message does not name the reason: %q", msg.Message)
+	}
+}
+
+// TestCIQueueRoleIsNotHandedIssuesByTheSelector pins that a ci_queue role is
+// never served issues by the websocket task selector, even when its
+// lane_keywords / detect_keywords match a CI-labelled issue: its work is pull
+// requests on GET /api/contribute/role-work, and the docs say this surface
+// does not serve it issues (hivecommons/hive#25147 review).
+func TestCIQueueRoleIsNotHandedIssuesByTheSelector(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["ci-maintainer"] = config.AgentConfig{
+		Role: "ci-maintainer", Enabled: true,
+		LaneKeywords:   []string{"ci-maintainer", "ci", "workflow-failure"},
+		DetectKeywords: []string{"ci", "coverage"},
+	}
+	cfg.Hub.ClankerAgentRoles = []string{"ci-maintainer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "ci-maintainer"}}
+	if lane := resolveClankerLane(cfg, "ci-maintainer"); lane.Kind != clankerLaneCIQueue {
+		t.Fatalf("ci-maintainer lane = %+v, want ci_queue", lane)
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "myorg/repo1", map[string]any{
+		"title": "ci: coverage job red on main", "labels": []any{"workflow-failure"},
+	}) {
+		t.Fatal("a ci_queue role must not match an issue by keyword")
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "myorg/repo1", map[string]any{
+		"title": "nightly failed", "lane": "ci-maintainer",
+	}) {
+		t.Fatal("a ci_queue role must not match an issue even when labelled with its lane")
+	}
+	setStatusIssues(s, map[string]any{
+		"number": float64(7), "title": "ci: coverage job red on main", "author": "bob",
+		"labels": []any{"workflow-failure"}, "lane": "ci-maintainer",
+	})
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "ci-maintainer",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableRoleNoLane {
+		t.Fatalf("ci_queue role should be refused issue work with %q, got %+v", taskUnavailableRoleNoLane, msg)
+	}
+	if !strings.Contains(msg.Message, "/api/contribute/role-work") {
+		t.Fatalf("refusal message does not name the role-work route: %q", msg.Message)
 	}
 }
 
@@ -334,7 +426,8 @@ func roleWorkPost(t *testing.T, s *Server, path, user string, body any) *httptes
 // same for every lane.
 func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
 		map[string]any{"number": float64(2), "title": "docs only", "author": "bob"},
 	)
 	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
@@ -391,6 +484,188 @@ func TestRoleWorkSurfaceOffersOnlyLaneWork(t *testing.T) {
 		map[string]any{"role": "scanner", "repo": "repo1", "number": 1})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("short-name claim of a held item = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRoleWorkClaimSerializesOneLoginsWorkerInstances pins the farm race this
+// surface must close for a fleet: a reviewer farm runs many workers behind ONE
+// shared GitHub login, and the claim store keys ownership on the holder. When
+// every pod's claim arrives as the same login holder, a second worker's claim
+// of the same item lands on the live record and answers "renewed", so N
+// workers all run the same review turn (measured live: 14 workers on one PR
+// while others sat unreviewed). The instance makes each worker its own holder:
+// the second worker gets a 409 naming the first, only the owning instance
+// renews or releases, and a caller that sends no instance keeps the old
+// one-holder-per-login behaviour.
+func TestRoleWorkClaimSerializesOneLoginsWorkerInstances(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(7), "title": "ordinary bug", "author": "bob", "url": "https://x/7",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	claimWith := func(instance string) *httptest.ResponseRecorder {
+		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": instance})
+	}
+	decode := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode claim answer: %v (body %s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// The first worker of the login takes the item and the holder names it.
+	first := decode(claimWith("worker-1"))
+	if first["status"] != "claimed" {
+		t.Fatalf("first claim = %v", first)
+	}
+	claim, ok := first["claim"].(map[string]any)
+	if !ok || claim["holder"] != "alice#worker-1" {
+		t.Fatalf("first claim holder = %v, want alice#worker-1", first)
+	}
+	if ttl, ok := first["claim_ttl_s"].(float64); !ok || ttl <= 0 {
+		t.Fatalf("claim_ttl_s = %v, want the live claim lifetime", first["claim_ttl_s"])
+	}
+
+	// The second worker of the SAME login is refused by name: this is the
+	// race the incident measured, and it must be a conflict, not a renewal.
+	second := claimWith("worker-2")
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second worker claim = %d %s, want 409", second.Code, second.Body.String())
+	}
+	if body := decode(second); body["held_by"] != "alice#worker-1" {
+		t.Fatalf("second worker refusal names %v, want alice#worker-1", body["held_by"])
+	}
+
+	// The owning worker re-claiming (a restart taking its own claim back)
+	// renews rather than conflicting with itself.
+	if body := decode(claimWith("worker-1")); body["status"] != "renewed" {
+		t.Fatalf("own re-claim = %v, want renewed", body["status"])
+	}
+
+	// Renew and release are holder-scoped the same way: another instance of
+	// the login can neither renew nor release the owner's claim.
+	for _, path := range []string{"/api/contribute/role-work/renew", "/api/contribute/role-work/release"} {
+		rec := roleWorkPost(t, s, path, "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-2"})
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("other instance %s = %d %s, want 409 held", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own release = %d %s", rec.Code, rec.Body.String())
+	}
+	// Released by its owner, the item is free for the other worker.
+	if body := decode(claimWith("worker-2")); body["status"] != "claimed" {
+		t.Fatalf("claim after release = %v, want claimed", body["status"])
+	}
+
+	// A caller that sends no instance keeps the one-holder-per-login
+	// behaviour: the holder is the plain login.
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker-2"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own release by worker-2 = %d %s", rec.Code, rec.Body.String())
+	}
+	if body := decode(roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7})); body["status"] != "claimed" {
+		t.Fatalf("instance-less claim = %v", body)
+	} else if c, ok := body["claim"].(map[string]any); !ok || c["holder"] != "alice" {
+		t.Fatalf("instance-less holder = %v, want the plain login", body)
+	}
+	noInstance := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7})
+	if noInstance.Code != http.StatusOK {
+		t.Fatalf("instance-less release = %d %s", noInstance.Code, noInstance.Body.String())
+	}
+
+	// An instance the store cannot key on safely is refused rather than
+	// silently dropped: dropping it would collapse the login's workers onto
+	// one holder and re-open the race.
+	bad := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 7, "instance": "worker 1; drop table"})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid instance = %d %s, want 400", bad.Code, bad.Body.String())
+	}
+}
+
+// TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin pins the capacity
+// contract's two bounds. The relay fan-out bounds ONE worker instance (a farm
+// worker holds one item), the grant's max_runners bounds the login's whole
+// fleet of instances TOGETHER — so many workers sharing one login can each
+// hold a different item, yet the login cannot multiply the grant's cap, and a
+// caller minting a fresh instance string per claim cannot reset the count.
+func TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "first bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "second bug", "author": "bob", "url": "https://x/2",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(3), "title": "third bug", "author": "bob", "url": "https://x/3",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	claimItem := func(instance string, number int) *httptest.ResponseRecorder {
+		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": number, "instance": instance})
+	}
+	decodeStatus := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode claim answer: %v (body %s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// With no max_runners on the grant, the fan-out of 1 bounds each worker
+	// instance: the first worker's second item is refused at_cap.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "claimed" {
+		t.Fatalf("first worker's first item = %v, want claimed", body)
+	}
+	second := claimItem("worker-1", 3)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("first worker's second item = %d %s, want 429 at_cap", second.Code, second.Body.String())
+	}
+	if body := decodeStatus(second); body["status"] != "at_cap" || body["max_runners"] != float64(1) {
+		t.Fatalf("per-instance refusal = %v, want at_cap with the instance's fan-out of 1", body)
+	}
+	// A second worker of the SAME login takes a DIFFERENT item: the farm
+	// parallelism the instance-keyed holder exists for.
+	if body := decodeStatus(claimItem("worker-2", 2)); body["status"] != "claimed" {
+		t.Fatalf("second worker's own item = %v, want claimed", body)
+	}
+
+	// The grant now caps the login's fleet at two. A third claim from a
+	// FRESH instance string — the evasion a per-instance count would allow —
+	// is refused: the login's workers already hold two together.
+	cfg := s.deps.Config
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: 2}}
+	third := claimItem("worker-3", 3)
+	if third.Code != http.StatusTooManyRequests {
+		t.Fatalf("fresh instance over the fleet cap = %d %s, want 429 at_cap", third.Code, third.Body.String())
+	}
+	body := decodeStatus(third)
+	if body["status"] != "at_cap" || body["max_runners"] != float64(2) || body["running"] != float64(2) {
+		t.Fatalf("fleet refusal = %v, want at_cap max_runners 2 running 2", body)
+	}
+	if reason, _ := body["reason"].(string); !strings.Contains(reason, "whole fleet") {
+		t.Fatalf("fleet refusal reason %q does not name the fleet-wide bound", reason)
+	}
+	// Renewing a held item is never refused at the cap: it is not a new runner.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "renewed" {
+		t.Fatalf("renewal at the fleet cap = %v, want renewed", body)
+	}
+	// Releasing one of the login's items returns room to the whole fleet.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if body := decodeStatus(claimItem("worker-3", 3)); body["status"] != "claimed" {
+		t.Fatalf("claim after a fleet-wide release = %v, want claimed", body)
 	}
 }
 
@@ -494,5 +769,114 @@ func TestReviewerLaneStaysOnItsExistingQueue(t *testing.T) {
 		map[string]any{"role": "reviewer", "repo": "repo1", "number": 999})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not in the reviewer lane") {
 		t.Fatalf("out-of-queue claim = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestClankerLaneClaimTTLIsShortAndConfigurable pins the recovery bound: the
+// lane claim is the only thing hiding an item from every other worker, so a
+// dead holder must not be able to keep it for the old hardcoded half hour. The
+// store applies the configured lifetime, the resolver defaults it to a minute
+// and refuses anything under the floor, and the lane answer advertises the same
+// number so a worker renews on the live value rather than on a compiled-in one.
+func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Hub.ClankerLaneClaimTTLS = 0
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("default claim TTL = %v, want %v", got, want)
+	}
+	if got, want := clankerLaneClaimTTLFromConfig(nil), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("nil-config claim TTL = %v, want %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 1
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.MinClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("below-floor claim TTL = %v, want the floor %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 90
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), 90*time.Second; got != want {
+		t.Fatalf("configured claim TTL = %v, want %v", got, want)
+	}
+
+	// The store applies the TTL it was built with, and expires on it.
+	store := newClankerLaneClaimStoreWithTTL(90 * time.Second)
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 7, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got, want := claim.ExpiresAt.Sub(base), 90*time.Second; got != want {
+		t.Fatalf("claim lifetime = %v, want %v", got, want)
+	}
+	base = base.Add(91 * time.Second)
+	store.now = func() time.Time { return base }
+	if _, held := store.liveClaim("scanner", "myorg/repo1", 7); held {
+		t.Fatal("claim outlived its configured TTL: a dead holder would strand the item")
+	}
+
+	// A store built with no TTL keeps the documented fallback.
+	if got := newClankerLaneClaimStore().claimTTL(); got != clankerLaneClaimTTL {
+		t.Fatalf("fallback claim TTL = %v, want %v", got, clankerLaneClaimTTL)
+	}
+
+	// The lane answer carries the live value so workers renew against it.
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 45 {
+		t.Fatalf("claim_ttl_s = %d, want the configured 45", resp.ClaimTTLS)
+	}
+}
+
+// TestClankerLaneServerStoreFollowsLiveConfigTTL pins the wiring the server
+// relies on: the store the SERVER builds applies hub.clanker_lane_claim_ttl_s,
+// and because hive.yaml is hot-reloaded in place, an edited value reaches the
+// next claim and the lane answer together. A TTL frozen at first use would let
+// the advertised number drift from the applied one, and a worker renewing on
+// the advertised cadence would lose its claim to a second worker.
+func TestClankerLaneServerStoreFollowsLiveConfigTTL(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+		map[string]any{"number": float64(2), "title": "another bug", "author": "bob", "url": "https://x/2"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	store := s.clankerLaneClaims()
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 1, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 45*time.Second {
+		t.Fatalf("server store claim lifetime = %v, want the configured 45s", got)
+	}
+
+	// Simulate a hot reload: the same config pointer, a new value.
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 120
+	claim, status, _ = store.Claim("scanner", "myorg/repo1", 2, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("second claim = %q", status)
+	}
+	if got := claim.ExpiresAt.Sub(base); got != 120*time.Second {
+		t.Fatalf("after reload claim lifetime = %v, want 120s", got)
+	}
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 120 {
+		t.Fatalf("claim_ttl_s = %d, want the reloaded 120 the store applies", resp.ClaimTTLS)
 	}
 }

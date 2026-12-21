@@ -340,6 +340,9 @@ type cardInputs struct {
 	// until the first lazy load.
 	dispatch       review.DispatchState
 	dispatchLoaded bool
+	// reroute is the fix-reroute policy's read side
+	// (review.RerouteViewFromConfig), for the fixer status a 070 row reads.
+	reroute review.RerouteView
 	// laneCanOpenPR reports whether a routed lane may open PRs in a repo.
 	laneCanOpenPR func(lane, repo string) bool
 	// reviewers is the reviewer autoscaler's snapshot; nil when autoscale
@@ -357,6 +360,9 @@ func (s *Server) overviewCardInputs(now time.Time) cardInputs {
 	if s.deps != nil {
 		in.cfg = s.deps.Config
 	}
+	// The reroute policy's read side, resolved per publish so a config
+	// reload applies (cardFixerExcluded reads it through the fixer status).
+	in.reroute = review.RerouteViewFromConfig(in.cfg)
 	in.stash = s.cardStashSnapshot()
 	in.dispatch, in.dispatchLoaded = s.cardDispatchCached()
 	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
@@ -552,7 +558,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
 				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
-				OwnershipReasonReviewAnsweredCheckMissing:
+				OwnershipReasonReviewAnsweredCheckMissing, OwnershipReasonMergeGateFailedRun:
 				return cardBandTurnOther
 			}
 		}
@@ -796,7 +802,7 @@ func cardFilteredBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 	case reason == github.IssueFilterReason:
 		return cardIssueFilterBand(row, code+"issue_filter")
 	case reason == cardAgentProposalReason:
-		return cardBand(cardBandNotWork, code+"agent_proposal", "An agent's proposal that has not been acknowledged; the self-authorization hold is off here.")
+		return cardBand(cardBandNotWork, code+"agent_proposal", "An agent's proposal that has not been acknowledged.")
 	}
 	return cardUnexplained("bucket", "The scanner filtered it for a reason the card does not know ("+nonEmpty(reason, "no reason")+").")
 }
@@ -929,6 +935,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "An agent found no work needed; close it or say what is left.")
 	case completionVerdictNeedsDecision:
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
+	case withheldReasonReviewSettled:
+		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		// A person ends the guard only by closing the issue or adding the
@@ -1306,15 +1314,19 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	pr := row.pr
 	kind := cardPRAuthorKind(pr)
 
-	// If the stage label was suppressed by the write-back gate, classify as
-	// writeback-suppressed (blocked) rather than needs-human. The gate's
-	// refusal reason is recorded in facts.LabelsSuppressedReason, or stamped
-	// on the row beside the record's stage label (attachSuppressedStages),
-	// which frontendPullRequest swapped in in place of GitHub's. The hive
-	// retries the write on every sweep; fixing the policy unblocks it.
-	// Use the record's stage for classification when the label is suppressed,
-	// even if GitHub shows a different stage label.
-	if row.suppressedStage != "" || hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem) {
+	// The gate's refusal reason is stamped beside the record's stage or
+	// read from the stage facts. Missing an opt-in label is expected on
+	// people's PRs, so place them by the recorded stage. Other refusals
+	// keep the PR in the writeback-suppressed band until the policy allows it.
+	gateReason := row.suppressedStageReason
+	if gateReason == "" && hasFacts {
+		gateReason = facts.LabelsSuppressedReason
+	}
+	suppressed := row.suppressedStage != "" || hasFacts && facts.LabelsSuppressed && facts.Stage.Applies(stagelabels.PRItem)
+	if suppressed && suppressedByOptInOnly(gateReason) && hasFacts && facts.Stage.Applies(stagelabels.PRItem) {
+		stage = facts.Stage.Number()
+	}
+	if suppressed && !suppressedByOptInOnly(gateReason) {
 		reason := "Stage label suppressed by write-back gate"
 		switch {
 		case row.suppressedStageReason != "":
@@ -1365,7 +1377,7 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if !in.dispatchLoaded {
 			return cardBand(cardBandWorking, cardStageCode(stage, "dispatch_unread"), "The hive's fixer is on it (fix dispatch state not read yet).")
 		}
-		if why, excluded := cardFixerExcluded(in.dispatch, in.workers, row.repoFull, pr); excluded {
+		if why, excluded := cardFixerExcluded(in.dispatch, in.reroute, in.workers, row.repoFull, pr); excluded {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "fixer_excluded"), "Nobody is fixing it: "+why+".")
 		}
 		return cardBand(cardBandWorking, cardStageCode(stage, "fixing"), "The hive's fixer is on it.")
@@ -1374,6 +1386,13 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	case trackerNumberAdopted:
 		return cardBand(cardBandWorking, cardStageCode(stage, "adopted"), "The hive adopted it and is finishing it.")
 	case trackerNumberNeedsDecision, trackerNumberReadyForHuman:
+		if stage == trackerNumberNeedsDecision && suppressed && suppressedByOptInOnly(gateReason) {
+			held := row.suppressedStage
+			if held == "" {
+				held = facts.Stage.Label()
+			}
+			return cardBand(cardBandDecide, cardStageCode(stage, "labels_suppressed"), cardHeldBackDecisionReason(facts, hasFacts, held))
+		}
 		// A contributor's 090 PR the stage keeps for its author tier while
 		// a required check the base is known to require is red (or it
 		// conflicts): no merge rule claims it, since GitHub refuses the
@@ -1405,6 +1424,15 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		// Merge by hand by this point.
 		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
+		}
+		// A 090 PR whose current head the hive's review returned for
+		// changes (the merge verdict's ReviewChangesRequested). A trusted
+		// bot's PR reaches 090 this way when auto_merge.trusted_bot_skip_review
+		// makes the verdict advisory for the stage. A person reads the review
+		// before any merge, so it is Review, never No rule matched
+		// (hivecommons/hive#25802).
+		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.ReviewChangesRequested {
+			return cardBand(cardBandReview, cardStageCode(stage, "review_changes_requested"), "Ready for a hand merge, but the hive's review asked for changes on this commit. Read the review before merging it, or close it.")
 		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
@@ -1832,4 +1860,15 @@ func (c *OverviewCard) tile(key string) OverviewCardTile {
 		}
 	}
 	return OverviewCardTile{}
+}
+
+// cardHeldBackDecisionReason is the Decide reason of a PR parked at 085
+// whose label the gate held back: the question the Activity monitor asks
+// (stage_tracker_decision_pr.go), and where the label went.
+func cardHeldBackDecisionReason(facts cardStageFacts, hasFacts bool, held string) string {
+	clause := "the hive parked it"
+	if hasFacts && strings.TrimSpace(facts.Reason) != "" {
+		clause = decisionPlainReason(facts.Reason)
+	}
+	return "A person must decide (" + clause + "). Approve, give direction, or close? The hive holds it at " + held + "; the write-back gate kept the label off GitHub."
 }

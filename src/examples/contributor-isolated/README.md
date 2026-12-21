@@ -69,6 +69,18 @@ may need enabling in your ChatGPT security settings or by your workspace admin.
 The [Codex authentication documentation](https://developers.openai.com/codex/auth)
 describes device login and `cli_auth_credentials_store = "file"`.
 
+To run the bot on Claude instead (`AGENT_BACKEND=claude`), sign in to the bot's
+Claude account inside the container the same way:
+
+```bash
+podman compose run --rm --entrypoint claude contributor auth login
+```
+
+Do not copy your host `~/.claude/.credentials.json` into the volume. The example
+sets `HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED`, so Hive refreshes this login's
+expired access token itself; a refresh rotates the refresh token, which would sign
+out every other copy, including your host CLI.
+
 File storage keeps credentials in the named volume without a host keyring.
 Treat the volume and its backups as secrets: GitHub stores its token in plaintext
 with `--insecure-storage`, and Codex stores its login in `~/.codex/auth.json`.
@@ -149,6 +161,12 @@ banked. It acts only on exhaustion (the guard may still pause at the weekly rese
 first), a reset applies account-wide, and it never buys credits, upgrades plans or
 enables overage. Unsupported Codex versions simply fall back to the normal hold, and
 tasks can still fail if quota runs out mid-run. See `src/docs/contributor-relay.md`.
+
+`HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED` is set to `"true"` in `compose.yaml`. It
+tells Hive the Claude login in this volume belongs to this container alone, so the
+quota publisher may refresh it when the access token expires while the bot is idle.
+Hive only marks a regular credentials file owned by the container user, never a
+symlink. With no Claude login (the Codex walkthrough above) it does nothing.
 
 Codex uses `HIVE_CODEX_SANDBOX_MODE=danger-full-access` **inside this container**:
 the container is the isolation boundary. This avoids nested Bubblewrap/user

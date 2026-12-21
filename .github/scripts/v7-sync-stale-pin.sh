@@ -25,8 +25,13 @@
 # `--apply` runs the cycle instead of only reporting it (#24038): it pushes a
 # `v6-port-<sha>` branch to hivecommons/crux with the delta, opens the port
 # PR, bumps the v7 pin to that branch commit, regenerates NOTICE, and proves
-# the tree builds. Exit 3 (EXIT_APPLIED): the port PR is open and the v7 tree
-# is ready to commit. Exit 4 (EXIT_APPLY_FAILED): a named step failed; the
+# the tree builds. When the delta is already on crux main - a human or an
+# agent ported it by hand, which the subject-based pin-to-delta mapping
+# cannot see (#25247: the re-port collided on agent/advisor_hook.go and
+# blocked the sync) - the port is skipped and the pin is re-bumped to main's
+# tip instead, so a landed port never fails the cycle twice. Exit 3
+# (EXIT_APPLIED): the port PR is open (or was not needed) and the v7 tree is
+# ready to commit. Exit 4 (EXIT_APPLY_FAILED): a named step failed; the
 # normal report is still written to stdout and the failing step is named on
 # stderr, so the caller stops rather than committing a half-resolved sync.
 # Exit 0/1 keep their meaning, so a caller can fall back to the report.
@@ -37,7 +42,7 @@
 # overrides the lookup with the pinned commit's subject line (tests).
 # `--apply` additionally reads CRUX_TOKEN (a credential that can write
 # hivecommons/crux), CRUX_REMOTE (default https://github.com/hivecommons/crux),
-# and the test seams GO_BIN, GH_BIN, NOTICE_GENERATOR.
+# and the test seams GO_BIN, GH_BIN, GIT_BIN (the port push), NOTICE_GENERATOR.
 #
 # Without `--apply` the script is read-only: it inspects the merge in progress
 # and writes nothing outside its mktemp directory.
@@ -302,6 +307,7 @@ PORT_BOT_EMAIL='hive-release@hive.kubestellar.io'
 CRUX_REMOTE="${CRUX_REMOTE:-https://github.com/hivecommons/crux}"
 GO_BIN="${GO_BIN:-go}"
 GH_BIN="${GH_BIN:-gh}"
+GIT_BIN="${GIT_BIN:-git}"
 NOTICE_GENERATOR="${NOTICE_GENERATOR:-src/scripts/generate-notice.sh}"
 
 apply_cycle() {
@@ -315,7 +321,7 @@ apply_cycle() {
   local branch="${PORT_BRANCH_PREFIX}${v6_ref:0:12}"
   local patch="${WORK}/delta.patch"
   local err="${WORK}/apply.err"
-  local ported_sha pr_url
+  local ported_sha pr_url already_ported=0
   : > "${err}"
 
   git clone --quiet --no-tags "${CRUX_REMOTE}" "${crux}" 2>"${err}" \
@@ -339,34 +345,59 @@ apply_cycle() {
     "${patch}"
   rm -f -- "${patch}.bak"
 
-  git -C "${crux}" apply --index "${patch}" 2>>"${err}" \
-    || git -C "${crux}" apply --3way --index "${patch}" 2>>"${err}" \
-    || apply_fail port "the delta does not apply on ${CRUX_REPO} main: $(head -n 2 "${err}" | tr '\n' ' ')"
-
-  git -C "${crux}" -c user.name="${PORT_BOT_NAME}" -c user.email="${PORT_BOT_EMAIL}" \
-    commit -q --signoff \
-    -m "🌱 port: v6 src/crux ${base:0:9}..${v6_ref:0:9}" \
-    -m "Mechanical port of the v6 src/crux delta (path + module-path rewrite). Refs hivecommons/hive#24038." \
-    || apply_fail port "cannot commit the port in the ${CRUX_REPO} checkout"
-  ported_sha="$(git -C "${crux}" rev-parse HEAD)"
-
-  # Push the branch the PR is opened from. A credential that can write
-  # hivecommons/crux is required; there is deliberately no tokenless fallback
-  # except when the caller supplied a remote that already accepts the push
-  # (the test harness's local bare repository).
-  local push_opts=()
-  if [ -n "${CRUX_TOKEN:-}" ]; then
-    push_opts=(-c "http.https://github.com/.extraheader=Authorization: Bearer ${CRUX_TOKEN}")
+  # The delta may already be on crux main: the pin-to-delta mapping above is
+  # subject-based, so it breaks once a human or an agent ports the delta by
+  # hand and the next run re-ports landed content, failing on the collision
+  # (#25247: agent/advisor_hook.go). Detect it by shape - the rewritten
+  # delta reverse-applies on main - and skip the port: pin main's tip,
+  # regenerate NOTICE, and let the build verify.
+  if git -C "${crux}" apply --check --reverse "${patch}" 2>/dev/null; then
+    already_ported=1
+    echo "v7-sync-stale-pin: the v6 src/crux delta is already on ${CRUX_REPO} main; skipping the port" >&2
+  else
+    git -C "${crux}" apply --index "${patch}" 2>>"${err}" \
+      || git -C "${crux}" apply --3way --index "${patch}" 2>>"${err}" \
+      || apply_fail port "the delta does not apply on ${CRUX_REPO} main (already ported in a different shape?): $(head -n 2 "${err}" | tr '\n' ' ')"
   fi
-  git -C "${crux}" "${push_opts[@]}" push -q origin "HEAD:refs/heads/${branch}" 2>>"${err}" \
-    || apply_fail port "cannot push ${branch} to ${CRUX_REMOTE} (set CRUX_TOKEN to a credential that can write ${CRUX_REPO}): $(head -n 2 "${err}" | tr '\n' ' ')"
 
-  pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr create \
-      --repo "${CRUX_REPO}" --base main --head "${branch}" \
-      --title "🌱 port: v6 src/crux ${base:0:7}..${v6_ref:0:7}" \
-      --body "Mechanical port of the v6 \`src/crux\` delta: path rewrite \`src/crux/<path> -> <path>\` and module-path rewrite \`${CRUX_OLD_MODULE} -> ${CRUX_MODULE}\`. Opened by the v7 sync at ${v6_ref} (hivecommons/hive#24038). Merge this first; v7's pin already points at ${ported_sha:0:12}." \
-      2>>"${err}")" \
-    || apply_fail port-pr "cannot open the ${CRUX_REPO} PR for ${branch}: $(head -n 2 "${err}" | tr '\n' ' ')"
+  if [ "${already_ported}" = 0 ]; then
+    git -C "${crux}" -c user.name="${PORT_BOT_NAME}" -c user.email="${PORT_BOT_EMAIL}" \
+      commit -q --signoff \
+      -m "🌱 port: v6 src/crux ${base:0:9}..${v6_ref:0:9}" \
+      -m "Mechanical port of the v6 src/crux delta (path + module-path rewrite). Refs hivecommons/hive#24038." \
+      || apply_fail port "cannot commit the port in the ${CRUX_REPO} checkout"
+    ported_sha="$(git -C "${crux}" rev-parse HEAD)"
+
+    # Push the branch the PR is opened from. A credential that can write
+    # hivecommons/crux is required; there is deliberately no tokenless fallback
+    # except when the caller supplied a remote that already accepts the push
+    # (the test harness's local bare repository).
+    local push_opts=()
+    if [ -n "${CRUX_TOKEN:-}" ]; then
+      # GitHub's git smart-HTTP endpoint takes Basic auth, not Bearer: a
+      # Bearer extraheader is answered with 401 and git, with no terminal to
+      # prompt on, dies with "could not read Username" (runs 50640050078 /
+      # 50640449794). Same shape as changelog-fragment-guard.yml and
+      # refresh-only-head.sh; the header only matches https://github.com
+      # remotes, so the harness's file remote ignores it.
+      local crux_auth
+      crux_auth="$(printf 'x-access-token:%s' "${CRUX_TOKEN}" | base64 | tr -d '\n')"
+      push_opts=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${crux_auth}")
+    fi
+    "${GIT_BIN}" -C "${crux}" "${push_opts[@]}" push -q origin "HEAD:refs/heads/${branch}" 2>>"${err}" \
+      || apply_fail port "cannot push ${branch} to ${CRUX_REMOTE} (set CRUX_TOKEN to a credential that can write ${CRUX_REPO}): $(head -n 2 "${err}" | tr '\n' ' ')"
+
+    pr_url="$(GH_TOKEN="${CRUX_TOKEN:-}" "${GH_BIN}" pr create \
+        --repo "${CRUX_REPO}" --base main --head "${branch}" \
+        --title "🌱 port: v6 src/crux ${base:0:7}..${v6_ref:0:7}" \
+        --body "Mechanical port of the v6 \`src/crux\` delta: path rewrite \`src/crux/<path> -> <path>\` and module-path rewrite \`${CRUX_OLD_MODULE} -> ${CRUX_MODULE}\`. Opened by the v7 sync at ${v6_ref} (hivecommons/hive#24038). Merge this first; v7's pin already points at ${ported_sha:0:12}." \
+        2>>"${err}")" \
+      || apply_fail port-pr "cannot open the ${CRUX_REPO} PR for ${branch}: $(head -n 2 "${err}" | tr '\n' ' ')"
+  else
+    # Nothing to port or push: main already carries the delta, so the pin
+    # target is main's tip exactly as cloned.
+    ported_sha="$(git -C "${crux}" rev-parse HEAD)"
+  fi
 
   # Pin v7 to the ported commit. The commit is reachable from the pushed
   # branch, so the module proxy can resolve its pseudo-version.
@@ -389,16 +420,28 @@ apply_cycle() {
   pinned_new="$(sed -nE "s|^(require )?[[:space:]]*$(printf '%s' "${CRUX_MODULE}" | sed 's#\.#\\.#g') (v[0-9][^[:space:]]*)\$|\2|p" \
     "${GO_MOD}" | head -n 1)"
   {
-    echo '### v6 -> v7 sync auto-ported the Crux delta (#24038)'
-    echo ''
-    echo "The post-resolve build failed on Crux API that \`${CRUX_REPO}\` main did not carry, so the stale-pin resolver ported the v6 \`src/crux\` delta itself:"
-    echo ''
-    echo "- Port branch: \`${branch}\` in \`${CRUX_REPO}\` (\`${ported_sha:0:12}\`)"
-    echo "- Port PR: ${pr_url}"
-    echo "- v7 pin: \`${pinned_new}\`"
-    echo "- NOTICE regenerated from the new module graph"
-    echo ''
-    echo "Merge the port PR first. The v7 sync PR pins the ported commit, so it builds without a hand-run port + pin + NOTICE cycle."
+    if [ "${already_ported}" = 1 ]; then
+      echo '### v6 -> v7 sync found the Crux delta already ported (#24038)'
+      echo ''
+      echo "The post-resolve build failed on Crux API, but the v6 \`src/crux\` delta turned out to be already on \`${CRUX_REPO}\` main (ported by hand or by an earlier run; the pin-to-delta mapping cannot see that), so no port PR was opened and nothing was pushed to \`${CRUX_REPO}\`:"
+      echo ''
+      echo "- \`${CRUX_REPO}\` main tip: \`${ported_sha:0:12}\`"
+      echo "- v7 pin: \`${pinned_new}\` (re-bumped to that commit; \`go get crux@main\` had resolved a stale version through the module proxy)"
+      echo "- NOTICE regenerated from the new module graph"
+      echo ''
+      echo "The v7 sync PR pins main's tip, so it builds without a port PR. Nothing needs merging first."
+    else
+      echo '### v6 -> v7 sync auto-ported the Crux delta (#24038)'
+      echo ''
+      echo "The post-resolve build failed on Crux API that \`${CRUX_REPO}\` main did not carry, so the stale-pin resolver ported the v6 \`src/crux\` delta itself:"
+      echo ''
+      echo "- Port branch: \`${branch}\` in \`${CRUX_REPO}\` (\`${ported_sha:0:12}\`)"
+      echo "- Port PR: ${pr_url}"
+      echo "- v7 pin: \`${pinned_new}\`"
+      echo "- NOTICE regenerated from the new module graph"
+      echo ''
+      echo "Merge the port PR first. The v7 sync PR pins the ported commit, so it builds without a hand-run port + pin + NOTICE cycle."
+    fi
   }
   exit "${EXIT_APPLIED}"
 }

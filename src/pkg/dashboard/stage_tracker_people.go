@@ -52,6 +52,28 @@ type StageTrackerPerson struct {
 	// Week and AllTime are the trailing-seven-day and all-on-record counts.
 	Week    StageTrackerPersonCounts `json:"week"`
 	AllTime StageTrackerPersonCounts `json:"all_time"`
+	// ContributorID is the relay identity (c-<hex>) when the profile store
+	// knows this login. It is an identity, never a login, and never a source
+	// for an avatar URL; the hover shows it so a face can be tied to its relay.
+	ContributorID string `json:"contributor_id,omitempty"`
+	// Tier is the contributor trust tier the profile records ("trusted",
+	// "contributor", "newcomer"). Empty when the login has no profile.
+	Tier string `json:"tier,omitempty"`
+	// Working is the items this person is working on right now: the live
+	// claims held on the payload's open items (the same set Claims counts),
+	// so it is a current load, not a historical total. Never omitted: every
+	// person in the block has a counted load, so a zero is a sourced zero and
+	// the hover shows it ("0 working") rather than dropping the stat.
+	Working int `json:"working"`
+	// Role is the agent role the person's live Clanker reports, and Admitted
+	// says the hive admitted it through the grant gate. Role may also come
+	// from an external presence row (a worker the dashboard can only see by
+	// heartbeat); Admitted is set only by a relay connection the hub admitted,
+	// so a display-only worker never reads as admitted. A login with no live
+	// role keeps them empty/false rather than guessing one from the
+	// contribution history.
+	Role     string `json:"role,omitempty"`
+	Admitted bool   `json:"admitted,omitempty"`
 }
 
 // stageTrackerPeopleKey is the People map key for a login ("" = none).
@@ -149,4 +171,87 @@ func stageTrackerPeople(items []StageTrackerItem, merged []MergedLedgerEntry, is
 		out[key] = p
 	}
 	return out
+}
+
+// stageTrackerProfileIndex maps each profile by its lowercased GitHub login
+// and by its contributor id (c-<hex>), the two matches findContributor's slow
+// path accepts, so a login that arrives as a relay identity resolves too.
+// The login key is stageTrackerPeopleKey, so a lookup by that key never
+// collides with an id (ids carry the "c-" prefix; logins are indexed bare).
+func stageTrackerProfileIndex(profiles []ContributorProfile) map[string]*ContributorProfile {
+	index := make(map[string]*ContributorProfile, 2*len(profiles))
+	for i := range profiles {
+		if key := stageTrackerPeopleKey(profiles[i].GitHubUsername); key != "" {
+			// First listed wins on a case clash, as in findContributor.
+			if _, dup := index[key]; !dup {
+				index[key] = &profiles[i]
+			}
+		}
+		if id := strings.TrimSpace(profiles[i].ContributorID); id != "" {
+			if _, dup := index[id]; !dup {
+				index[id] = &profiles[i]
+			}
+		}
+	}
+	return index
+}
+
+// stageTrackerProfileLookup resolves one person's login against the index:
+// by case-insensitive login first, then as a contributor id.
+func stageTrackerProfileLookup(index map[string]*ContributorProfile, login string) *ContributorProfile {
+	if p := index[stageTrackerPeopleKey(login)]; p != nil {
+		return p
+	}
+	return index[strings.TrimSpace(login)]
+}
+
+// enrichStageTrackerPeople fills the identity facts the item pass cannot know:
+// the relay contributor id and trust tier from the profile store, the current
+// load from the live claims already counted, and the role a live Clanker is
+// admitted for. Every field is left at its zero value when the hive has no
+// source for it, so the hover built from this block never invents one.
+//
+// It runs once per tracker build, not per hover: the whole point is that a
+// hover is a map lookup on the client.
+func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) {
+	if s == nil || len(people) == 0 {
+		return
+	}
+	var roles map[string]FrontendClankerAgent
+	if s.contributeHub != nil {
+		roles = map[string]FrontendClankerAgent{}
+		for _, run := range s.contributeHub.ClankerAgents(time.Now()) {
+			key := stageTrackerPeopleKey(run.Login)
+			if key == "" {
+				continue
+			}
+			// A login can have both a relay row and an external presence row.
+			// The relay row carries the admission signal, so it wins: reading
+			// the external row instead would clear Admitted for a contributor
+			// whose relay really was admitted.
+			if prev, ok := roles[key]; !ok || (run.Transport == "relay" && prev.Transport != "relay") {
+				roles[key] = run
+			}
+		}
+	}
+	// One directory walk per build, not one per person: findContributor falls
+	// back to a full profile scan on every miss, and most tracked logins never
+	// registered, so resolving each person through it would be O(people x
+	// profiles) disk reads on every build.
+	profiles := stageTrackerProfileIndex(listContributorProfiles())
+	for key, p := range people {
+		if profile := stageTrackerProfileLookup(profiles, p.Login); profile != nil {
+			p.ContributorID = strings.TrimSpace(profile.ContributorID)
+			p.Tier = strings.TrimSpace(profile.TrustTier)
+		}
+		p.Working = p.AllTime.Claims
+		if run, ok := roles[key]; ok {
+			p.Role = run.Role
+			// Admitted is the relay admission signal only. An external
+			// presence row is display-only and carries no admission, so it
+			// must not make a presence-only worker read as admitted.
+			p.Admitted = run.Admitted
+		}
+		people[key] = p
+	}
 }

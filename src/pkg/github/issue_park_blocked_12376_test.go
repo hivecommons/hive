@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // `blocked` parks an issue on the person who can lift it
@@ -104,8 +106,10 @@ func TestSweepIssueUnparkBlockedCommandsLiftIt12376(t *testing.T) {
 			if removed != issueBlockedLabel {
 				t.Fatalf("removed = %q, want only %s (hold is never removed)", removed, issueBlockedLabel)
 			}
-			if len(rec.added[number]) != 1 || rec.added[number][0] != HumanAckLabel {
-				t.Fatalf("expected %s added, got %v", HumanAckLabel, rec.added[number])
+			// The issue keeps its `hold`, so the reconcile writes the
+			// excluded stage beside the ack.
+			if len(rec.added[number]) != 2 || rec.added[number][0] != HumanAckLabel || rec.added[number][1] != stagelabels.Excluded.Label() {
+				t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), rec.added[number])
 			}
 		})
 	}

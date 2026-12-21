@@ -28,9 +28,15 @@ type MyHiveEntry struct {
 	// access rather than an older hub that never set it.
 	AccessRole   string `json:"accessRole"`
 	AskViaTunnel bool   `json:"askViaTunnel,omitempty"`
-	ProvError    string `json:"provError,omitempty"`
-	ProvStatus   string `json:"provStatus,omitempty"`
-	AutoUpgrade  bool   `json:"autoUpgrade"`
+	// TunnelDashboardURL opens this hive's dashboard over its hub tunnel. Sent
+	// to the hive's owner only; empty means there is nothing to offer.
+	TunnelDashboardURL string `json:"tunnelDashboardUrl,omitempty"`
+	// TunnelDashboardUp is false while the tunnel is down; the page then marks
+	// the dashboard unreachable instead of linking to it.
+	TunnelDashboardUp bool   `json:"tunnelDashboardUp,omitempty"`
+	ProvError         string `json:"provError,omitempty"`
+	ProvStatus        string `json:"provStatus,omitempty"`
+	AutoUpgrade       bool   `json:"autoUpgrade"`
 	// OwnerName is the resolved human display label for an opaque OIDC Owner
 	// identity ("ibmid:5500…" → "Jane Doe"), stamped at serve time from the
 	// stored user record. Empty when Owner is already the best label (GitHub
@@ -69,6 +75,8 @@ type MyHiveEntry struct {
 	CanStartScheduledUpgrade bool   `json:"canStartScheduledUpgrade,omitempty"`
 	CanRescheduleUpgrade     bool   `json:"canRescheduleUpgrade,omitempty"`
 	UpgradeRescheduledAt     string `json:"upgradeRescheduledAt,omitempty"`
+	UpgradePausedUntil       string `json:"upgradePausedUntil,omitempty"`
+	UpgradePausedBy          string `json:"upgradePausedBy,omitempty"`
 	// UpgradeState is the derived upgrade state machine for this hive
 	// (scheduled / draining / pulling / rolling / verifying / done / missed)
 	// with the drain countdown and the agents holding it; UpgradeHistory is
@@ -928,9 +936,12 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		repaired[id] = true
 	}
 	for i := range result {
+		result[i].TunnelContributeURL = s.tunnelContributeURL(result[i].RegistryEntry)
 		result[i].AccessRole = hubAccessRole(username, user.Hives, result[i].ID, isAdmin, saasByID[result[i].ID], repaired)
 		result[i].AskViaTunnel = result[i].HubTunnel != nil && !user.Blocked && !s.tunnels.Disabled &&
 			s.askTunnelAllowed(result[i].ID, username)
+		result[i].TunnelDashboardURL = s.tunnelDashboardURL(result[i].RegistryEntry, username, user)
+		result[i].TunnelDashboardUp = result[i].TunnelDashboardURL != "" && s.tunnelUsable(result[i].RegistryEntry)
 	}
 
 	// Read the user roster ONCE for the access hover rather than per row —
@@ -1120,6 +1131,10 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			result[i].CanStartScheduledUpgrade = decision.FireDate != "" && result[i].UpgradeState.State == spoke.UpgradeStateDelayed
 			if moved != nil {
 				result[i].UpgradeRescheduledAt = moved.At.UTC().Format(time.RFC3339)
+			}
+			if p := sh.AutoUpgradePause; p.active(journeyNow) {
+				result[i].UpgradePausedUntil = p.Until.UTC().Format(time.RFC3339)
+				result[i].UpgradePausedBy = p.By
 			}
 		}
 		if _, ok := s.upgradeInterrupts.pending(result[i].ID, journeyNow); ok && result[i].Upgrading {
@@ -1386,6 +1401,15 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		// memberships and roles, so it must stay inside this branch. A non-admin
 		// caller never receives provision_requests at all.
 		resp["provision_requests"] = enrichProvisionRequests(listProvisionRequests())
+		// #25035: an unreadable user record holds every hive's access list for
+		// a bounded time; once that bound passes, this alert says so and names
+		// the file to repair (or says the lists are still held, when the whole
+		// user store directory is unreadable). Absent once a scan completes, which is
+		// also how the dashboard banner clears. Admin-only: only an operator
+		// can repair the user store.
+		if alert := hubAccessListHold.alertView(); alert != nil {
+			resp["user_store_alert"] = alert
+		}
 		// Who is logged into their hive RIGHT NOW, for the green-dashed avatar
 		// treatment. Presence data about other users → admin-only, same as the
 		// engagement stats it complements.

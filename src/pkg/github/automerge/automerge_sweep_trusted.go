@@ -331,6 +331,14 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 		if reviewReason := c.mergeReviewGate(ctx, displayRepo, owner, repo, lane, number, pr, evaluatedHeadSHA, priorApprover, priorChecked); reviewReason != "" {
 			return AutoMergeSweepEvent{}, reviewReason, nil
 		}
+		// An open change request refuses the merge below, so ask before the
+		// refresh: otherwise a PR that cannot merge takes the base-preparation
+		// slot and holds ready PRs behind it (hivecommons/hive#25673). The
+		// merge call still asks again.
+		if err := c.gateChangesRequested(ctx, owner, repo, number, "merge"); err != nil {
+			reason, _ := changesRequestedSkipReason(err)
+			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
+		}
 		if ev, reason, stop, err := c.currentBaseGate(ctx, displayRepo, owner, repo, number, baseBranch, evaluatedHeadSHA, branchUpdateAllowed, autoMergeReasonBehindBudgetExhausted, pr, stageLaneSelf); stop {
 			return ev, reason, err
 		}
@@ -466,7 +474,7 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	})
 	if err != nil {
 		if reason, ok := mergeGateSkipReason(err); ok {
-			return AutoMergeSweepEvent{}, reason, nil
+			return AutoMergeSweepEvent{}, c.changeRequestGateReason(ctx, owner, repo, number, evaluatedHeadSHA, reason), nil
 		}
 		if c.requiredChecksExpected(attempt, err) {
 			if !branchUpdateAllowed {
@@ -1304,6 +1312,15 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
+		// A behind, conflicting or stale head is still updated: GitHub
+		// refuses to merge it otherwise. Carry a valid approving verdict
+		// across the clean merge the update made, so the approved PR is not
+		// reset to not_started (hivecommons/pluk#584).
+		if newHead, carried, cerr := hgithub.CarryApprovalAfterBranchUpdate(ctx, c.gh, owner, repo, number, headSHA, "hive:automerge_review_carry", ""); cerr != nil {
+			c.warn("automerge: could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
+		} else if carried {
+			c.info("automerge: approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead)
+		}
 	}
 	return err
 }

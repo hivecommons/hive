@@ -28,6 +28,13 @@ import (
 type ClankerAgentGrant struct {
 	Login string `yaml:"login" json:"login"`
 	Role  string `yaml:"role" json:"role"`
+	// MaxRunners caps how many Clanker runners this login may have running
+	// this role at the same time. Zero (or absent) means no cap, which is
+	// what every existing grant has, so the count is opt-in per grant. A cap
+	// is per (login, role) rather than per role because the grant itself is
+	// per (login, role): an operator answering "how many may THIS contributor
+	// run" must not have to reason about other contributors sharing a limit.
+	MaxRunners int `yaml:"max_runners,omitempty" json:"max_runners,omitempty"`
 }
 
 // ClankerAgentRoleFloor is the trust tier a role's Clanker runner must hold.
@@ -71,21 +78,40 @@ func (h HubConfig) ClankerAgentRoleSet() map[string]bool {
 	return out
 }
 
-// HasClankerAgentGrant reports whether login holds an explicit grant for
-// role. The match is exact on both: a grant for scanner never admits
-// reviewer, and one login's grant never admits another's.
-func (h HubConfig) HasClankerAgentGrant(login, role string) bool {
+// clankerAgentGrant finds login's grant for role. The match is exact on
+// both: a grant for scanner never matches reviewer, and one login's grant
+// never matches another's.
+func (h HubConfig) clankerAgentGrant(login, role string) (ClankerAgentGrant, bool) {
 	login = normalizeClankerLogin(login)
 	role = normalizeClankerRole(role)
 	if login == "" || role == "" {
-		return false
+		return ClankerAgentGrant{}, false
 	}
 	for _, grant := range h.ClankerAgentGrants {
 		if normalizeClankerLogin(grant.Login) == login && normalizeClankerRole(grant.Role) == role {
-			return true
+			return grant, true
 		}
 	}
-	return false
+	return ClankerAgentGrant{}, false
+}
+
+// HasClankerAgentGrant reports whether login holds an explicit grant for
+// role.
+func (h HubConfig) HasClankerAgentGrant(login, role string) bool {
+	_, ok := h.clankerAgentGrant(login, role)
+	return ok
+}
+
+// ClankerAgentGrantMaxRunners returns the runner cap on login's grant for
+// role, or 0 when the grant sets none. A login with no grant for the role has
+// no cap either: it is not admitted at all, and admission says so before the
+// cap is consulted.
+func (h HubConfig) ClankerAgentGrantMaxRunners(login, role string) int {
+	grant, ok := h.clankerAgentGrant(login, role)
+	if !ok || grant.MaxRunners <= 0 {
+		return 0
+	}
+	return grant.MaxRunners
 }
 
 // ClankerAgentAllowed is the single resolution for "may this identity run
@@ -258,6 +284,12 @@ func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAg
 		}
 		if !permitted[role] {
 			return fmt.Errorf("hub.clanker_agent_grants: %q grants role %q, which hub.clanker_agent_roles does not permit; add the role there first", grant.Login, role)
+		}
+		// 0 is the documented "no cap" value, so only a negative is invalid.
+		// It is refused on load as well as on write: silently reading -1 as
+		// "no cap" would widen a limit an operator meant to tighten.
+		if grant.MaxRunners < 0 {
+			return fmt.Errorf("hub.clanker_agent_grants: the grant for %q role %q has max_runners %d; use 0 for no cap or a positive number", grant.Login, role, grant.MaxRunners)
 		}
 	}
 	return nil

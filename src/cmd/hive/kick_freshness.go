@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -69,6 +73,7 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 	if guard == nil || len(messages) == 0 {
 		return messages
 	}
+	allStale := actionable.AllStale()
 	prRefs := prRefSet(actionable)
 	// #23732: the guard's re-read is one targeted GitHub GET per stale ref.
 	// Running those serially across every message put minutes between kick
@@ -140,6 +145,14 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 				// Budget and rate-limit refusals are retried next cycle.
 				deferredReads++
 				logRefWithheld(ctx, logger, msg.Agent, raw, "github read deferred", slog.LevelInfo, err)
+			case errors.Is(err, github.ErrSnapshotStaleForDecision) && allStale:
+				// A hive-wide enumeration refusal is not evidence that the
+				// item closed. Let the agent re-check the last-good work.
+				kept = append(kept, raw)
+				if logger != nil {
+					logger.Log(ctx, slog.LevelInfo, "kick ref allowed from last-good snapshot", "agent", msg.Agent, "ref", raw,
+						"snapshot_age", time.Since(actionable.StaleSince).Round(time.Second).String())
+				}
 			case errors.Is(err, github.ErrSnapshotStaleForDecision):
 				// The repo's share of the snapshot is last-good data: refusing
 				// it is the guard's purpose, and the stale repo is already
@@ -206,4 +219,38 @@ func prRefSet(actionable *github.ActionableResult) map[string]struct{} {
 	add(actionable.PRs.Items)
 	add(actionable.PRs.Attributed)
 	return set
+}
+
+// Consecutive cycles with no deliverable kick are surfaced on the dashboard.
+var kickFreshnessBlackoutCycles atomic.Uint32
+
+// kickFreshnessBlackoutThreshold is how many consecutive withheld cycles count
+// as a blackout. One withheld cycle is routine (a transient enumeration
+// failure heals on the next pass); two in a row means the outage outlived a
+// retry and an operator should hear about it.
+const kickFreshnessBlackoutThreshold = 2
+
+func observeKickFreshnessBlackout(dash *dashboard.Server, snapshot *github.ActionableResult, withheld bool) {
+	const alertID = "kick-freshness-blackout"
+	if !withheld {
+		kickFreshnessBlackoutCycles.Store(0)
+		if dash != nil {
+			dash.ClearSystemAlert(alertID)
+		}
+		return
+	}
+	if cycles := kickFreshnessBlackoutCycles.Add(1); cycles >= kickFreshnessBlackoutThreshold && dash != nil {
+		staleCount, lastGood := 0, "unknown"
+		if snapshot != nil {
+			staleCount = len(snapshot.StaleRepos)
+			at := snapshot.StaleSince
+			if at.IsZero() {
+				at = snapshot.GeneratedAt
+			}
+			if !at.IsZero() {
+				lastGood = at.UTC().Format(time.RFC3339)
+			}
+		}
+		dash.AddSystemAlert(alertID, "warning", fmt.Sprintf("All kicks withheld by freshness checks (or enumeration failing with no last-good snapshot) for %d cycles; stale repositories: %d; last good enumeration: %s", cycles, staleCount, lastGood))
+	}
 }

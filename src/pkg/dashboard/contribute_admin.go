@@ -159,9 +159,12 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 			"roles_permitted": []string{},
 			"role_floors":     map[string]string{},
 			"grants":          map[string][]string{},
+			"grant_limits":    map[string]map[string]int{},
+			"runners":         map[string]map[string]int{},
 		}
 	}
 	grants := make(map[string][]string, len(profiles))
+	limits := map[string]map[string]int{}
 	for _, grant := range cfg.Hub.ClankerAgentGrants {
 		login := strings.ToLower(strings.TrimSpace(grant.Login))
 		role := strings.ToLower(strings.TrimSpace(grant.Role))
@@ -169,6 +172,12 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 			continue
 		}
 		grants[login] = append(grants[login], role)
+		if grant.MaxRunners > 0 {
+			if limits[login] == nil {
+				limits[login] = map[string]int{}
+			}
+			limits[login][role] = grant.MaxRunners
+		}
 	}
 	for login := range grants {
 		sort.Strings(grants[login])
@@ -183,7 +192,46 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 		"roles_permitted": permitted,
 		"role_floors":     floors,
 		"grants":          grants,
+		// grant_limits is login -> role -> max_runners, present only where an
+		// operator set a cap, so "no entry" reads as the default (no cap).
+		"grant_limits": limits,
+		// runners is login -> role -> live runners right now.
+		"runners": s.clankerRunnerCounts(time.Now()),
 	}
+}
+
+// clankerRunnerCounts reports the live relay Clanker runners per login and
+// role, so an operator can answer "how many is this contributor actually
+// running" without reading the contributor's laptop. It counts the relay rows
+// of the agent status payload (ClankerAgents: fresh heartbeat and a grant the
+// live config still allows), so the number here and the fleet view agree.
+//
+// External presence rows are excluded on purpose. They are a display
+// heartbeat, not a runner: counting them would make the role-trust card and
+// the governor's clanker_agent_runners report presence-only workers, and would
+// contradict the documented guarantee that presence never counts toward
+// max_runners. Admission is unaffected either way, because
+// clankerRunnerCapReason counts admitted relay connections only.
+func (s *Server) clankerRunnerCounts(now time.Time) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	if s == nil || s.contributeHub == nil {
+		return out
+	}
+	for _, run := range s.contributeHub.ClankerAgents(now) {
+		if run.Transport == "external" {
+			continue
+		}
+		login := strings.ToLower(strings.TrimSpace(run.Login))
+		role := normalizeAgentRole(run.Role)
+		if login == "" || role == "" {
+			continue
+		}
+		if out[login] == nil {
+			out[login] = map[string]int{}
+		}
+		out[login][role]++
+	}
+	return out
 }
 
 // clankerStatsEntries is the contributors API's clanker_stats block: every
@@ -405,24 +453,36 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 			jsonError(w, fmt.Sprintf("agent role %q is not assignable", role), http.StatusBadRequest)
 			return
 		}
-
-		// Probe with the profile AS IT IS. Pre-seeding the grant here was the
-		// #3011 bypass: it made the grant check below tautological.
-		probe := &ContributorConnection{profile: p}
-		if s.contributeHub == nil {
-			s.contributeHub = NewContributeWSHub(s.logger, s)
-		}
-		if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
-			jsonError(w, reason, http.StatusBadRequest)
-			return
-		}
-		// Belt and braces: roleClaimAllowed returns early for the no-config
-		// hubs used by unit tests and legacy deployments, so re-assert the
-		// grant requirement here unconditionally. No grant is ever WRITTEN by
-		// this handler — that is handleContributorAgentRoleGrants' job.
-		if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(p, role) {
-			jsonError(w, fmt.Sprintf("agent role %q requires an operator grant", role), http.StatusBadRequest)
-			return
+		if ownerAssignableClankerRoles[role] {
+			// ClankeR path (hivecommons/hive#25133): the gate is the hive's
+			// hub.clanker_agent_roles plus this login's clanker grant.
+			if allowCfg == nil {
+				jsonError(w, "no hive config loaded; ClankeR roles cannot be assigned", http.StatusBadRequest)
+				return
+			}
+			if ok, reason := allowCfg.Hub.ClankerAgentAllowed(p.GitHubUsername, role); !ok {
+				jsonError(w, reason, http.StatusBadRequest)
+				return
+			}
+		} else {
+			// Probe with the profile AS IT IS. Pre-seeding the grant here was the
+			// #3011 bypass: it made the grant check below tautological.
+			probe := &ContributorConnection{profile: p}
+			if s.contributeHub == nil {
+				s.contributeHub = NewContributeWSHub(s.logger, s)
+			}
+			if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
+				jsonError(w, reason, http.StatusBadRequest)
+				return
+			}
+			// Belt and braces: roleClaimAllowed returns early for the no-config
+			// hubs used by unit tests and legacy deployments, so re-assert the
+			// grant requirement here unconditionally. No grant is ever WRITTEN by
+			// this handler; that is handleContributorAgentRoleGrants' job.
+			if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(p, role) {
+				jsonError(w, fmt.Sprintf("agent role %q requires an operator grant", role), http.StatusBadRequest)
+				return
+			}
 		}
 		p.AssignedAgentRole = role
 	}

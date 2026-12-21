@@ -251,6 +251,9 @@
         case 'ocRenameSidebarGroup': ocRenameSidebarGroup(el.dataset.group); break;
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
+        case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
+        case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;
         case 'applyCadenceTemplate': applyCadenceTemplate(el.dataset.arg0 || el.dataset.template); break;
         case 'nousSetMode': nousSetMode(el.dataset.mode || el.dataset.arg0); break;

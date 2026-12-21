@@ -315,8 +315,14 @@ type DispatchOptions struct {
 	// no new head before the next bounded attempt replaces it
 	// (review.pending_fix_ttl). Zero means
 	// DefaultPendingFixTTL; negative disables expiry. Attempts are capped by
-	// escalation.MaxReEngagements.
+	// escalation.MaxReEngagements plus the reroute budget below.
 	PendingFixTTL time.Duration
+	// ExhaustedRerouteAttempts is the effective number of fix attempts past
+	// escalation.MaxReEngagements the reroute policy may spend on fixer
+	// agents the PR's recorded attempts never ran on
+	// (review.fix_exhausted_reroute_attempts; cmd/hive passes the resolved
+	// value). Zero disables the reroute: the cap parks the head as before.
+	ExhaustedRerouteAttempts int
 	// HeadMaxRetries caps how many times one review head's expired review of a
 	// perspective is re-sent (review.head_max_retries). Zero means
 	// MaxRedispatch.
@@ -669,6 +675,11 @@ type PendingFix struct {
 	// pending (carriedRequestFixPending).
 	RequestSource string `json:"request_source,omitempty"`
 	RequestID     int64  `json:"request_id,omitempty"`
+	// Reroute marks a fix the reroute policy (fix_reroute_grant.go) sent
+	// past the re-engagement cap to an agent none of the PR's earlier
+	// attempts ran on, so readers can tell a spent reroute from an attempt
+	// a direction or regression grant allowed.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type FixAttempt struct {
@@ -678,6 +689,8 @@ type FixAttempt struct {
 	Agent      string    `json:"agent"`
 	Attempts   int       `json:"attempts"`
 	Dispatched time.Time `json:"dispatched_at"`
+	// Reroute carries PendingFix.Reroute onto the delivered attempt.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type HumanReviewHold struct {
@@ -806,6 +819,16 @@ type DispatchPlan struct {
 	// merge-eligible (SettledForMerge). They are not Waiting: the decision
 	// on the head is made, so no reviewer is owed. The caller logs each one.
 	SettledForMerge []ReviewWait
+	// RedCISkipped are the heads this cycle left out of the review queue
+	// because a gating check was definitely red (PullRequest.CIFailing).
+	// They belong to the rework/fix lane: no reviewer slot, review kick or
+	// perspective admission is spent on them, and they are not Waiting
+	// because nothing is owed to a reviewer. Reason is the
+	// ReviewReworkRequired reason naming the failing checks. The caller
+	// logs one line per cycle with the count (hivecommons/hive#25168,
+	// #25422). A head that goes green re-enters the queue on its own: the
+	// verdicts already recorded stay bound to the heads they judged.
+	RedCISkipped []ReviewWait
 	// CheckRecoveredRevisits are the heads whose one re-review after a
 	// recovered required check was asked for THIS cycle. The caller logs
 	// each one.
@@ -841,7 +864,21 @@ const (
 	// ReviewSettledForMerge: the head already carries the label that makes
 	// it merge-eligible, so no perspective is owed (DispatchPlan.SettledForMerge).
 	ReviewSettledForMerge = "settled-for-merge"
+	// ReviewReworkRequired prefixes the reason of a head left out of the
+	// review queue because a gating check is red (DispatchPlan.RedCISkipped):
+	// "rework-required: <failing checks>". It is the same state the review
+	// queue payload publishes as review_state.
+	ReviewReworkRequired = "rework-required"
 )
+
+// reviewReworkReason renders the RedCISkipped reason, naming the failing
+// checks when the caller knew them.
+func reviewReworkReason(checks []string) string {
+	if len(checks) == 0 {
+		return ReviewReworkRequired + ": a gating check is red"
+	}
+	return ReviewReworkRequired + ": " + strings.Join(checks, ", ")
+}
 
 // recordWait notes a PR that still has perspectives to review but could not
 // be dispatched this cycle. Idempotent per PR.
@@ -1199,6 +1236,22 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				recordedOnly = true
 			}
 		}
+		// A head whose gating CI is definitely red is rework, not review.
+		// No reviewer slot, review kick, perspective admission or delta
+		// restamp is spent on it: it goes to the fix lane, which already
+		// owns red heads, and it re-enters this queue by itself once a
+		// green head exists. This sits AFTER the aggregate branch above, so
+		// a red changes_requested head still gets its fix kick there, and
+		// BEFORE every review kick below, so an in-flight verdict at the
+		// red head is left exactly as recorded (hivecommons/hive#25168:
+		// a red head consumed all five reviewer slots; #25422: a verdict
+		// recorded against a red head parked it). A pending head
+		// (CIPending, nothing failed yet) is not red and keeps its
+		// ci-pending-spare band.
+		if pr.CIFailing {
+			plan.RedCISkipped = append(plan.RedCISkipped, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: reviewReworkReason(pr.CIFailingChecks)})
+			continue
+		}
 		// Delta re-review: a head whose PR was judged at an earlier head is
 		// reviewed against the diff from that head, and a trivial delta
 		// carries the earlier verdict forward without a session. Not on a
@@ -1458,6 +1511,11 @@ func promoteStarvedWaits(prs []PullRequest, waits []ReviewWaitRecord, org string
 	starved := make([]bool, len(prs))
 	var promoted []ReviewWaitRecord
 	for i, pr := range prs {
+		// A red head owes no reviewer, so its wait record is not promotion:
+		// logRedCISkipped, not the promotion line, explains its cycle.
+		if pr.CIFailing {
+			continue
+		}
 		repo := fullRepoName(pr.Repo, org)
 		for _, w := range waits {
 			if w.Cycles >= ReviewWaitStarvationCycles && samePRHead(w.Repo, w.Number, w.HeadSHA, repo, pr.Number, pr.HeadSHA) {
@@ -2353,23 +2411,41 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	}
 	granted := pr.HumanChangeRequest != nil && DirectionGrantOpen(*pr.HumanChangeRequest, pr.HeadSHA, lastDispatched)
 	maxAttempts := escalation.MaxReEngagements
+	// One read of the PR's files at most, shared by every selection below.
+	touchesWorkflows := workflowFilesCheck(pr, opts)
+	rerouteAgent, rerouteTried := "", []string(nil)
 	if attempts >= escalation.MaxReEngagements && !granted {
 		// The attempt that spent the cap introduced what the review of its
 		// head now blocks on: one more attempt, limited to those findings
 		// (hivecommons/hive#23643). A fix already kicked on this head had
-		// its chance at it.
+		// its chance at it. The reroute policy (fix_reroute_grant.go) is the
+		// other way past the cap: a bounded extra attempt on a fixer agent
+		// none of the PR's recorded attempts ran on.
 		regressions, regressionGrant := RegressionGrantFor(p.State, artifact, pr.Repo, pr.Number, pr.HeadSHA)
-		if pendingAttempts > 0 || !regressionGrant {
+		if !regressionGrant && RerouteBudgetOpen(attempts, opts.ExhaustedRerouteAttempts) {
+			rerouteTried = triedFixAgents(p.State, pr.Repo, pr.Number)
+			rerouteAgent = rerouteFixerFor(p.State, pr, opts, touchesWorkflows)
+		}
+		if (pendingAttempts > 0 || !regressionGrant) && rerouteAgent == "" {
 			p.recordFixExclusion(pr, FixDispatchExcludedAttemptsExhausted, attempts)
 			p.addHuman(pr, FixAttemptsExhaustedHumanDecisionReason, now)
 			return
 		}
-		agg = regressionFixAggregate(agg, regressions)
-		maxAttempts += RegressionGrantAttempts
+		if regressionGrant {
+			agg = regressionFixAggregate(agg, regressions)
+			maxAttempts += RegressionGrantAttempts
+		} else {
+			maxAttempts += opts.ExhaustedRerouteAttempts
+		}
 	}
-	// One read of the PR's files at most, shared by both selections below.
-	touchesWorkflows := workflowFilesCheck(pr, opts)
 	agent, from, routed := planFixer(pr, opts, touchesWorkflows)
+	if rerouteAgent != "" {
+		// An explicit reroute to another clanker: the untried agent takes
+		// the fix planFixer would have sent to one that already failed it,
+		// and the prompt names who already tried.
+		agent, routed = rerouteAgent, false
+		agg = rerouteFixAggregate(agg, rerouteTried)
+	}
 	if agent == "" {
 		// Temporary runtime backpressure must remain retryable rather than
 		// becoming a maintainer decision. Preserve the configuration hold only
@@ -2401,7 +2477,7 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	attempts++
 	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
-	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
+	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now, Reroute: rerouteAgent != ""}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
 	}
@@ -2655,7 +2731,7 @@ func ConfirmDelivered(state DispatchState, planned, delivered []DispatchKick) Di
 	for _, f := range state.Fixes {
 		k := DispatchKick{Kind: "fix", Agent: f.Agent, Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA}
 		if deliveredSet[dispatchKickKey(k)] && !hasFixAttempt(state.FixAttempts, f) {
-			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched})
+			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched, Reroute: f.Reroute})
 		}
 		if !undelivered[dispatchKickKey(k)] {
 			fixes = append(fixes, f)

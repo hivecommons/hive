@@ -70,17 +70,18 @@ it (#23269) when both hold:
 - it has **never** accepted a delivery: the first accepted delivery writes
   `/data/github-webhook-delivered`, so the fact survives restarts, and a
   delivery that reached the receiver but was rejected counts as reachable;
-- the payload URL (`dashboard.public_url`, else the hub dashboard URL) names a
-  host GitHub cannot reach: a private (10/8, 172.16/12, 192.168/16, fc00::/7),
-  loopback, link-local or CGNAT (100.64/10, Tailscale) address, or a
-  `*.ts.net`, `*.local`, `localhost`, `*.internal`, `*.home.arpa` or
-  single-label name. Only the literal host is read; no DNS lookup is made.
+- the payload URL (`dashboard.public_url`, else the hub dashboard URL) is not
+  configured at all, or names a host GitHub cannot reach: a private (10/8,
+  172.16/12, 192.168/16, fc00::/7), loopback, link-local or CGNAT (100.64/10,
+  Tailscale) address, or a `*.ts.net`, `*.local`, `localhost`, `*.internal`,
+  `*.home.arpa` or single-label name. Only the literal host is read; no DNS lookup is made.
   A Tailscale Funnel host is public under the same `*.ts.net` name a
   tailnet-only host has, so for a `*.ts.net` host Settings → GitHub →
   Webhooks still offers one-click webhook creation: its first delivery
   marks the hive reachable and clears the classification.
 
-Such a hive raises neither banner. `/api/status.webhooks` reports
+Such a hive raises neither banner, and the App permission banner does not ask
+for `organization_hooks`. `/api/status.webhooks` reports
 `mode_reason_code: not_reachable` and `mode_reason: polling (webhooks not
 reachable from GitHub: payload URL host … is …)`, the health checks pass with
 that reason, and Settings → GitHub → Webhooks stops offering one-click hook

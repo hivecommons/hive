@@ -355,7 +355,7 @@ capped at 256 KiB.
 | `contributor_model_stats_read` | Contributor run stats by model: runs, verified-PR share, failure rate; optional `days` (0-365, default 7)                                        |
 | `effective_models_read`        | Operations → Most effective models: hive-agent or contributor PRs, coverage (see note 8); optional `window`, `filter`                            |
 | `github_api_usage`             | GitHub API budget and who is spending it (see note 7); optional `limit`                                                                          |
-| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; show-only, `acting` is `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
+| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; advice only, `acting` is always `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
 
 **Agents, runs and plans**
 
@@ -537,8 +537,10 @@ is also available.
 
 - It takes a section name, never a path.
 - Each section is the endpoint that Settings tab reads, so the answer matches
-  the page for the same caller. Most sections need a verified owner, as the tabs
-  do.
+  the page for the same caller. A section that spans several blocks (PR
+  notifications) nests each endpoint's answer under its block name and omits
+  one the caller's role may not read. Most sections need a verified owner, as
+  the tabs do.
 - Secret values are never returned. Settings name the environment variable,
   file or header that supplies a secret, and the answer is scrubbed like every
   other read.
@@ -567,6 +569,12 @@ The sections:
   `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
   `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
+- **PR notifications:** `pr_notifications` spans the three endpoints the
+  panel reads and nests each answer: `events` (the hive-wide switch and
+  tuning, owner only), `prefs` (your own per-event channels, repo, stage,
+  author and author-kind filters, and the email digest) and `follows` (the PRs
+  you watch). A part your role cannot read is omitted with `<key>_omitted`
+  saying why, as the panel shows only the blocks that role may see.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
 
@@ -809,7 +817,7 @@ applies to what comes back.
 | ------------- | ------------------------------------------------------------------------------------- |
 | `repo`        | `owner/name` or the bare name; the entry's typed repo or a `repo=` pair in its detail |
 | `number`      | An issue or PR number; the entry's typed target or a `number=` pair in its detail     |
-| `action`      | Action names, comma-separated; a trailing `*` matches a prefix (`pr_*`, `relay_*`)    |
+| `action`      | Action names, comma-separated; a trailing `*` matches a prefix (`pr_*`, `relay_*`, `notify_pr_*`) |
 | `since`       | RFC3339, or a duration back from now (`24h`, `7d`); at most 90 days                   |
 | `contributor` | The entry's user (a login, case-insensitive)                                          |
 | `sensitive`   | `true`: sensitive actions only; without `since`, the last 24 hours                    |
@@ -820,6 +828,12 @@ A filtered answer adds:
 - `scanned`: `files`, or `ring` on a hive without audit files.
 
 The Audit Log section's filter row on the dashboard sends the same parameters.
+
+Operator PR notices are audited as `notify_pr_sent` and `notify_pr_suppressed`,
+so `action: "notify_pr_*"` lists every notice sent or held back with its reason
+(`settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
+`delivery_unknown` or `send_failed`), plus the operator, channel, PR and
+transition each row names.
 
 ### Item history
 
@@ -1246,6 +1260,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
@@ -1261,6 +1276,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
 | Session publishing           | `sessions.publish` |
+| PR notifications             | `pr_events_set` (owner only), `pr_prefs_set`, `pr_follow_set` (see [Operator PR notifications](#operator-pr-notifications)) |
 | Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
@@ -1270,6 +1286,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
 | Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
+| ClankeR role grants          | `contribute.clanker_grant` (one contributor's grant to run one hive agent role) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -1289,6 +1306,13 @@ an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
 `version_read.startedAt` for a new process start before retrying. `hive.upgrade`
 is not exposed; the self-upgrade exclusion is unchanged.
+
+`upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
+hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
+and ends the pause. Both go through the owner-only `/api/upgrade-pause`, which
+relays to the hub with the hive's own dashboard token. The hub keeps the
+pause, so it works only for hives the hub upgrades. **Upgrade now** still
+works during a pause.
 
 The two GitHub API cap operations change the API proxy's per-agent hourly
 cap, the same settings as the dashboard's Forge App and agent General
@@ -1695,6 +1719,14 @@ refuses any other role.
   health → Shared-CI recovery). Turning it off stops the shared-CI rerun
   attempts and their notes, for example on a hive whose App has no Actions
   write; turning it on is named in the preview's widening disclosure.
+- `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
+  and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
+  Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
+  `direct` alone, which turns Ask on when `ask.enabled` is already saved true), which on a
+  self-hosted hive with `hub.tunnel` on lets the hub ask as the owner's hub
+  login over the tunnel in hub or direct mode (#25116), and choosing hub mode.
+  Read the current state from `settings_read` section `governor`
+  (`askEnabled`, `askMode`, `askEffective`, `askHubVouches`).
 - `writeback.kind_policy` changes the write-back gate's per-kind overrides
   (`writeback.kinds.<kind>`: `min_level`, `require_label`,
   `unlabeled_min_level` and `own_only`), through
@@ -1770,6 +1802,10 @@ only.
   repository, so the preview sends only the repositories that change; the
   hive-wide scope is never changed. A hive too old to take it says so, and
   the preview is refused.
+- **One repository's required checks:**
+  `{"repo_required_checks": {"org/a": ["build-and-test"]}}` gives `org/a`
+  its own non-empty check list. Send `null` for that repository to restore
+  the hive-wide `required_checks`. The preview sends only changed repositories.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
   merged whole value. It shows every change before and after.
@@ -2093,7 +2129,7 @@ the contributor relay. Its settings, in brief:
   PRs are never parked, closed or reported. No repository setting removes
   them or association approval.
 - **Editable notices.** Close and park notices, hive-wide and per repository,
-  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders and a
   4000-byte limit. No PR receives the same kind of notice twice.
 - **Safety limit.** At most 60 automatic closes per repository per hour;
   beyond that the PR is parked and a `clanker_requested_safety_deferred` entry
@@ -2250,6 +2286,15 @@ The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
 
+`contribute.clanker_grant` gives, changes or removes one contributor's grant to
+run one hive agent role in a ClankeR (`hub.clanker_agent_grants`), through the
+owner-only `PUT /api/config/governor/hub`. Pass `login`, `role` and `granted`.
+`max_runners` caps that contributor's runners of the role (`0` means no cap;
+leave it out to keep the current cap). If ClankeRs may not run the role yet,
+pass `permit_role: true` to add it to `hub.clanker_agent_roles`. Removing a
+grant disconnects that contributor's live runners of the role. To see the
+current grants, use `settings_read` section `governor`.
+
 `contribute.admission` changes the contributor model filter, model notice,
 and reasoning effort floor (Governor → Hub) through the owner-only
 `PUT /api/config/governor/hub` the dashboard uses.
@@ -2328,7 +2373,7 @@ The Activity monitor's row actions:
 | `repository.item_blocker_recheck`       | Re-check permissions                                                                                                       |
 | `repository.item_blocker_handoff`       | Hand to workflows lane                                                                                                     |
 | `repository.item_blocker_close_partial` | Mark partially-addressed and close                                                                                         |
-| `repository.item_decision`              | Decide: approve, direction, close-superseded, close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute |
+| `repository.item_decision`              | Decide: approve, direction, close-superseded, close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute, release-queue |
 | `repository.item_delegate`              | Let hive decide; read the outcome with `delegated_decision_status`                                                         |
 | `repository.item_claim_release`         | Release claim (owner only): releases the claim someone else holds, with a reason; the preview names holder, kind, since    |
 
@@ -2343,6 +2388,48 @@ the holder's own release does, and the audit log records `claim_release` with
 you, the previous holder and the reason. `write_confirm` is refused if the
 claim changed after the preview. `claims_list` with `owner`, `repo` and
 `number` reads that one issue's claim.
+
+### Operator PR notifications
+
+The three operations behind Settings → Notifications → PR notifications send the
+same requests the panel sends, so a confirmed change is the change the dashboard
+would make, with the same role gate, validation and durable store
+(`notifications.pr_events` is read with `settings_read` section
+`pr_notifications`, above).
+
+- **`pr_events_set`** changes the hive-wide switch and tuning through the
+  owner-only `PUT /api/notifications/pr-events`: `enabled`,
+  `settle_window_seconds` (0 is the 5m default, -1 sends at once),
+  `burst_threshold` (0 is the default 5, -1 disables coalescing),
+  `burst_period_seconds` (0 is the 2m default) and `allowed_channels` (empty
+  allows every configured channel). The preview reads the current values and
+  shows each before → after; `write_confirm` is refused if they changed after
+  the preview. Saving enabled or disabled also regenerates the managed
+  `dashboard-notify-pr-*` hooks, and the write is audited as `config_pr_events`.
+- **`pr_prefs_set`** changes your own preferences through
+  `PUT /api/notifications/pr-prefs`. `events` maps an event (`merged`,
+  `closed`, `sent_back`, `stalled`, `needs_decision`,
+  `ready_for_human_merge`) to the fields to change: `enabled`, `channels`
+  (`{kind, name}` objects chosen from the hive's allowed channels), `repos`,
+  `stages`, `authors`, `author_kinds` and `digest`. A named list replaces the
+  stored one; an omitted field keeps its value, and every event you did not
+  name keeps its own settings and its filters. The endpoint's store always
+  addresses your own record, so nobody else's preferences can be changed. The
+  preview reads your preferences and shows each event before → after;
+  `write_confirm` is refused if they changed after the preview. Audited as
+  `config_pr_prefs`.
+- **`pr_follow_set`** watches or unwatches one PR for you with `watching` and
+  `repo` + `number`, through the read-write `POST /api/pr-follow` the Activity
+  monitor's Watch / Unwatch action sends. A watched PR notifies you for every
+  event you enabled, through to merge or close, regardless of your filters. The
+  preview reads your watch list and refuses a change already in effect;
+  `write_confirm` is refused if the list changed after the preview. The change
+  is recorded as your own operator action.
+
+Every notice a hive sends or suppresses is audited as `notify_pr_sent` or
+`notify_pr_suppressed` with its reason, so `audit_log` with
+`action: "notify_pr_*"` answers why a notice did or did not arrive. None of
+these operations writes to a pull request.
 
 Anything not listed is refused. The assistant must not approximate it by
 combining other operations.

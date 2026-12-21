@@ -1,0 +1,89 @@
+name: Branch Protection Guard
+
+# Fails closed when a release branch loses protection (GHSA-cjrc-j8qw-hv72).
+#
+# The hub mints per-task GitHub App installation tokens with contents:write
+# from the contributor tier up (permissionsForTier, src/pkg/github/app.go).
+# They are repository-scoped, never branch-scoped, so on an unprotected
+# branch a prompt-injected agent push lands with no review, no CI gate and
+# no merge queue. v6 (the default branch) and v7 sat in exactly that state
+# until this guard; v4 and v5 were protected.
+#
+# WHAT RUNS: src/scripts/check-branch-protection.sh reads the live
+# "protected" field of v6 and v7 from the GitHub API. That field is true
+# under classic branch protection OR under a ruleset, so the guard accepts
+# either mechanism and only insists that one of them is present. A branch
+# that answers unprotected (or has vanished) fails the run; a token that
+# cannot read the repository skips instead of failing, so fork PRs never
+# paint this red for lack of reach.
+#
+# UNTIL PROTECTION IS APPLIED THIS WORKFLOW IS RED, ON PURPOSE. It went red
+# the day it landed, because v6 and v7 were unprotected that day. The
+# runbook (src/docs/branch-protection-runbook.md) names the one command an
+# admin runs to apply the checked-in ruleset definitions
+# (.github/rulesets/), after which this guard goes green and stays green.
+# Do not "fix" a red run here by quieting the check: the red is the finding.
+#
+# Once installed, the scripts come from the trusted base ref (the native-queue-policy
+# convention). A PR introducing the guard to a release line has no base
+# copy yet, so only that initial rollout uses the PR merge commit. Run all
+# PR checks on GitHub-hosted runners with a read-only token.
+#
+# Branch filters match the release lines exactly, so this workflow is listed
+# under `pinned` in .github/release-lines.yml with no extras or exclusions.
+# The push trigger also names v5 so both filters stay identical to
+# `release_lines` (the manifest asserts every list in the file); a v5 push
+# merely re-verifies v6/v7 protection, which is harmless.
+
+on:
+  pull_request:
+    branches: [v5, v6, v7]
+  push:
+    branches: [v5, v6, v7]
+  schedule:
+    # Daily, so protection removed outside any PR is still caught within a
+    # day even when nothing else runs the guard.
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  branch-protection:
+    # Fork guard: a fork that carries these branches runs its own copy of
+    # this workflow on push, and the fork's v6/v7 are legitimately
+    # unprotected. Only events in the canonical repository carry a verdict
+    # (the same gate v7-sync.yml uses). Fork PRs still run: for
+    # pull_request events github.repository is the BASE repository, and the
+    # read-only token they hold can read its branches.
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Prefer the trusted release-line code for PRs once installed.
+          ref: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}
+          persist-credentials: false
+
+      - name: Check out the initial guard implementation
+        # The base of a PR introducing the guard lacks all three files.
+        # If any is already installed, missing scripts must fail the check.
+        if: github.event_name == 'pull_request' && hashFiles('.github/workflows/branch-protection-guard.yml', 'src/scripts/check-branch-protection.sh', 'src/scripts/test-check-branch-protection.sh') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Prove the guard still catches an unprotected branch
+        run: src/scripts/test-check-branch-protection.sh
+
+      - name: Check v6 and v7 protection state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: src/scripts/check-branch-protection.sh "${{ github.repository }}" v6 v7

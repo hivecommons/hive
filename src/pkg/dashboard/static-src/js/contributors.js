@@ -66,6 +66,39 @@
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
+    /* A tracker row's clanker face: the contributor whose relay is running the
+       agent, drawn in the slot the robot glyph used to occupy. The operator
+       asked to see WHO is acting without hovering (#22383 extended).
+
+       Deliberately NOT linked. The face sits inside the row's own link (the
+       #number chip) or inside the chevron, and a second anchor inside those
+       would nest one interactive element in another. The row's title already
+       names the person; this only has to show the face.
+
+       Only a login we actually HAVE is drawn. A contributor id (c-<hex>) is a
+       relay identity, not a GitHub account, and there is no avatar URL to
+       derive from it - so a row that knows only the id keeps the existing
+       glyph. On a load error the image is swapped back to that same glyph by
+       the hamFaceFallback handler (data-face-* carries what the fallback
+       needs), never left as a hole or a broken-image icon. */
+    const CLANKER_FACE_PX = 13;
+    function clankerFace(kind, login, cls, label, px) {
+      const name = String(login || '').trim().replace(/^@/, '');
+      const size = Number(px) || CLANKER_FACE_PX;
+      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
+      const title = String(label || '') || `@${name}'s clanker`;
+      // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
+      // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      // The round crop and baseline nudge live in the .ham-face rule
+      // (tracker.css), not inline: the style ratchet only goes down.
+      return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
+        `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
+        `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
+        `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
+        `data-face-label="${esc(title)}">`;
+    }
+
     /* identityKeyProvider classifies a raw identity key by its prefix —
        "google:…" → google, "ibmid:…" → ibmid, "microsoft:…"/"ms:…" →
        microsoft, anything with no "provider:" prefix (a plain GitHub login,
@@ -109,6 +142,9 @@
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -116,6 +152,11 @@
     // however many grants the hive has.
     let _clankerAgent = null;
     let _clankerGrantsByLogin = new Map();
+    // Per (login, role) runner cap from the server's grant_limits, and the
+    // live runner count from its runners block. Both are nested Maps so a card
+    // reads its own numbers without scanning the hive's whole grant list.
+    let _clankerGrantLimits = new Map();
+    let _clankerRunners = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -188,14 +229,19 @@
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
         _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
         _clankerGrantsByLogin = new Map();
+        _clankerGrantLimits = new Map();
+        _clankerRunners = new Map();
         if (_clankerAgent) {
           const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
           Object.keys(grants).forEach(login => {
             const roles = Array.isArray(grants[login]) ? grants[login] : [];
             _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
           });
+          _clankerGrantLimits = contributorClankerNumberMap(_clankerAgent.grant_limits, true);
+          _clankerRunners = contributorClankerNumberMap(_clankerAgent.runners, false);
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);
@@ -372,10 +418,12 @@
       return holds.map(h => {
         const until = h.until ? formatDashboardDateTime(h.until, undefined, h.until) : 'it is lifted';
         const count = Number(h.count) || 0;
-        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') +
+        const pr = Number(h.pr_number) || 0;
+        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') + (pr > 0 ?
+          'Rework on this PR is held until the hold ends. Check the contributor’s write access to the PR branch.' :
           'Not offered tasks from this repository until the hold ends: the agent could not push to the fork. ' +
-          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow';
-        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
+          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow');
+        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))}${pr > 0 ? '#' + pr : ''} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
       }).join('');
     }
 
@@ -429,6 +477,37 @@
       return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
     }
 
+    // contributorClankerNumberMap flattens the server's login -> role -> number
+    // blocks (grant_limits, runners) into nested Maps. positiveOnly drops the
+    // zero entries grant_limits omits anyway, so "no entry" reads as the
+    // documented default: no cap.
+    function contributorClankerNumberMap(block, positiveOnly) {
+      const out = new Map();
+      if (!block || typeof block !== 'object') return out;
+      Object.keys(block).forEach(login => {
+        const perRole = block[login];
+        if (!perRole || typeof perRole !== 'object') return;
+        const roles = new Map();
+        Object.keys(perRole).forEach(role => {
+          const n = Math.max(0, Math.floor(Number(perRole[role]) || 0));
+          if (positiveOnly && n === 0) return;
+          roles.set(String(role).toLowerCase(), n);
+        });
+        if (roles.size) out.set(String(login).toLowerCase(), roles);
+      });
+      return out;
+    }
+
+    function contributorClankerLimit(login, role) {
+      const roles = _clankerGrantLimits.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
+    function contributorClankerRunning(login, role) {
+      const roles = _clankerRunners.get(String(login || '').toLowerCase());
+      return roles ? (roles.get(String(role || '').toLowerCase()) || 0) : 0;
+    }
+
     function contributorClankerSection(c, login) {
       if (!login || !contributorCanGrantClankerRole()) return '';
       const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
@@ -460,6 +539,18 @@
           note = 'may run this role in a ClankeR';
         }
         const inputId = esc(contributorClankerInputID(login, role));
+        const limit = contributorClankerLimit(login, role);
+        const running = contributorClankerRunning(login, role);
+        // The cap control exists only for a granted role: a cap on an
+        // ungranted role would be inert, and the server drops such a grant
+        // anyway. Blank means no cap, the default.
+        const capControl = isGranted
+          ? '<span class="clanker-runner-cap">max ' +
+            '<input type="number" min="0" step="1" data-ux-tier="advanced" value="' + (limit > 0 ? limit : '') + '"' +
+            ' placeholder="no cap" aria-label="Maximum runners of ' + roleEsc + ' for ' + esc(login) + '"' +
+            ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
+            ' runners, running ' + running + '</span>'
+          : '';
         return '<div class="clanker-role-option contrib-clanker-row">' +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
@@ -468,6 +559,7 @@
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          capControl +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()
@@ -478,30 +570,54 @@
             ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
             ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
         }).join('');
+      // Collapsed on every first render (the open set is session-only, never
+      // persisted), and kept open across the re-render a grant or revoke
+      // triggers, so an edit does not eject the operator from the section.
+      const bodyID = contributorClankerRolesBodyID(login);
+      const open = _clankerRolesOpen.has(String(login || '').toLowerCase());
+      // The summary is what a collapsed operator decides on: how many grants
+      // exist out of how many roles, and any grant that is saved but cannot be
+      // admitted yet, which must not read as "all fine".
+      const notPermitted = Array.from(granted).filter(r => !permitted.has(r)).length;
+      const summary = granted.size + ' granted of ' + available.length +
+        (notPermitted ? ' · ' + notPermitted + ' not permitted yet' : '');
       return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
-        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        '<button type="button" class="contrib-clanker-toggle" data-ux-tier="advanced"' +
+        ' data-action="toggleContributorClankerRoles" data-arg0="' + esc(login) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + esc(bodyID) + '">' +
+        '<span class="contrib-clanker-caret" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="contrib-clanker-title">ClankeR agent roles</span>' +
+        '<span class="contrib-clanker-summary">' + esc(summary) + '</span>' +
+        '</button>' +
+        '<div class="contrib-clanker-body" id="' + esc(bodyID) + '"' + (open ? '' : ' hidden') + '>' +
         (chips
           ? '<div class="clanker-grants">' + chips + '</div>'
           : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
         '<div class="clanker-settings">' + rows + '</div>' +
-        '</div>';
+        '</div></div>';
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
     // endpoint (there is no third endpoint). The list is rebuilt from the
     // server's flattened map, so a save never drops another identity's grant.
-    async function contributorClankerWrite(login, role, granted) {
+    async function contributorClankerWrite(login, role, granted, maxRunners) {
       login = String(login || '').trim().toLowerCase();
       role = String(role || '').trim().toLowerCase();
       if (!login || !role || !_clankerAgent) return;
+      // A cap edit keeps the grant; a toggle keeps whatever cap it had. An
+      // undefined maxRunners means "unchanged", so 0 is a real value here.
+      const nextLimit = maxRunners === undefined ? contributorClankerLimit(login, role) : Math.max(0, Math.floor(Number(maxRunners) || 0));
       const grants = [];
       _clankerGrantsByLogin.forEach((roles, otherLogin) => {
         roles.forEach(r => {
           if (otherLogin === login && r === role) return;
-          grants.push({ login: otherLogin, role: r });
+          const limit = contributorClankerLimit(otherLogin, r);
+          grants.push(limit > 0 ? { login: otherLogin, role: r, max_runners: limit } : { login: otherLogin, role: r });
         });
       });
-      if (granted) grants.push({ login: login, role: role });
+      if (granted) {
+        grants.push(nextLimit > 0 ? { login: login, role: role, max_runners: nextLimit } : { login: login, role: role });
+      }
       grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
       try {
         const res = await fetch('/api/config/governor/hub', {
@@ -517,6 +633,9 @@
         const roles = _clankerGrantsByLogin.get(login) || new Set();
         if (granted) roles.add(role); else roles.delete(role);
         if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        const limits = _clankerGrantLimits.get(login) || new Map();
+        if (granted && nextLimit > 0) limits.set(role, nextLimit); else limits.delete(role);
+        if (limits.size) _clankerGrantLimits.set(login, limits); else _clankerGrantLimits.delete(login);
         renderContributors(_cachedContributors);
         restoreContributorClankerFocus(login, role);
       } catch (e) {
@@ -528,8 +647,42 @@
       contributorClankerWrite(login, role, granted === true);
     }
 
+    // setContributorClankerMaxRunners saves the cap for one granted role. 0 or
+    // an empty input clears it back to "no cap".
+    function setContributorClankerMaxRunners(login, role, raw) {
+      contributorClankerWrite(login, role, true, Math.max(0, Math.floor(Number(raw) || 0)));
+    }
+
     function removeContributorClankerGrant(login, role) {
       contributorClankerWrite(login, role, false);
+    }
+
+    // Which identities' role list the operator has opened in THIS page. It is
+    // deliberately not persisted: a reload starts collapsed. It exists so the
+    // re-render after a grant or revoke can keep the section open.
+    const _clankerRolesOpen = new Set();
+
+    function contributorClankerRolesBodyID(login) {
+      return 'contrib-clanker-roles-' + String(login || '').toLowerCase();
+    }
+
+    // toggleContributorClankerRoles flips the disclosure. The button carries
+    // aria-expanded and the body carries hidden, so a screen reader and the
+    // keyboard get the same answer as the eye; Enter and Space work because it
+    // is a real <button>.
+    function toggleContributorClankerRoles(login) {
+      login = String(login || '').trim().toLowerCase();
+      if (!login) return;
+      const bodyID = contributorClankerRolesBodyID(login);
+      const body = document.getElementById(bodyID);
+      const btn = document.querySelector('.contrib-clanker-toggle[aria-controls="' + bodyID + '"]');
+      const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
+      if (caret) caret.textContent = open ? '▾' : '▸';
+      if (body) body.hidden = !open;
+      if (open) _clankerRolesOpen.add(login);
+      else _clankerRolesOpen.delete(login);
     }
 
     // contributorClankerInputID names one role's checkbox. The id is derived
@@ -830,8 +983,59 @@
         return summary + '<div>Online contributor names unavailable</div>';
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
+      // Guarded: test harnesses lift this function by name without the row
+      // renderer, and a plain login line is the correct degraded output.
+      const row = typeof contributorsOnlineRow === 'function'
+        ? (login) => contributorsOnlineRow(login, pool)
+        : (login) => '<li>@' + esc(login) + '</li>';
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => '<li>@' + esc(login) + '</li>').join('') + '</ul>';
+        logins.map(row).join('') + '</ul>';
+    }
+
+    // One online contributor in the left menu's hover: face, login, then the
+    // two numbers the operator asked for - what they are working on right now
+    // and how much they have completed. The relay id is a debugging key, not
+    // something to read in the row, so it stays in the actor-card title only.
+    // The counts come from the pool status map (api_contribute.go), so no
+    // extra request is made.
+    //
+    // A count the server does not report is omitted rather than rendered as
+    // 0: "unknown" and "none" are different answers, and a contributor who
+    // has completed nothing is simply absent from completed_by_login.
+    const CONTRIBUTORS_ONLINE_AVATAR_PX = 16;
+    function contributorsOnlineRow(login, pool) {
+      const key = String(login || '').toLowerCase();
+      const pickInt = (field) => {
+        const m = pool && pool[field];
+        const v = m && typeof m === 'object' ? m[key] : undefined;
+        const n = Number(v);
+        return v !== undefined && v !== null && Number.isFinite(n) ? n : NaN;
+      };
+      const ids = pool && pool.id_by_login;
+      const id = ids && typeof ids === 'object' && ids[key] ? String(ids[key]) : '';
+      const work = pickInt('working_by_login');
+      const done = pickInt('completed_by_login');
+      // A login is always known here, so the CDN identicon is the fallback
+      // rather than a missing URL: ghAvatarURL serves one for any login.
+      const face = typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(key, CONTRIBUTORS_ONLINE_AVATAR_PX * 2), CONTRIBUTORS_ONLINE_AVATAR_PX, 'margin-right:var(--sp-1)')
+        : '';
+      const facts = [];
+      if (Number.isFinite(work)) facts.push(work + ' working');
+      if (Number.isFinite(done)) facts.push(done + ' completed');
+      // The shared actor card (actor-card.js) rides the row as its hover:
+      // id, tier and the person counts from the tracker's People block.
+      const actor = typeof actorCardForLogin === 'function'
+        ? actorCardForLogin(login, Object.assign({},
+          id ? { id } : {},
+          Number.isFinite(work) ? { working: work } : {},
+          Number.isFinite(done) ? { completed: done } : {}))
+        : null;
+      const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
+      return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
+        '<span class="contributor-online-login">@' + esc(login) + '</span>' +
+        (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
+        '</li>';
     }
 
     // contributorsOnlineTitle is the presence summary: "3 online · 12 registered

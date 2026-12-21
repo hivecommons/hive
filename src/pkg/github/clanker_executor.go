@@ -559,6 +559,10 @@ func (c *Client) parkClankerPR(ctx context.Context, repo string, pr *gh.PullRequ
 func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget, p config.ClankerPolicy, facts ClankerPRFacts, outcome ClankerOutcome, reclose, countSafety bool, actor string) []string {
 	number := pr.GetNumber()
 	owner, repoName := c.splitRepo(repo)
+	item := writeback.Item{Number: number, IsPR: true, Author: facts.AuthorLogin}
+	if d := c.WritebackAllowed(repo, item, writeback.KindClankerRequestedClose, "close PR from an author not approved for this repository"); !d.Allowed {
+		return labels
+	}
 	added := false
 	if !reclose {
 		if !facts.Labelled {
@@ -605,12 +609,8 @@ func (c *Client) closeClankerPR(ctx context.Context, repo string, pr *gh.PullReq
 			}
 		}
 	}
-	item := writeback.Item{Number: number, IsPR: true, Author: facts.AuthorLogin}
-	if d := c.WritebackAllowed(repo, item, writeback.KindClankerRequestedClose, "close PR from an author not approved for this repository"); !d.Allowed {
-		return labels
-	}
 	closed := "closed"
-	if _, _, err := c.client.Issues.Edit(ctx, owner, repoName, number, &gh.IssueRequest{State: &closed}); err != nil { // writeback:gated: WritebackAllowed(KindClankerRequestedClose) consulted above
+	if _, _, err := c.client.Issues.Edit(ctx, owner, repoName, number, &gh.IssueRequest{State: &closed}); err != nil { // writeback:gated: WritebackAllowed(KindClankerRequestedClose) consulted at the top of closeClankerPR
 		c.warnClankerRequested("close failed", repo, number, err)
 		c.clankerNoteRefusedWrite(repo)
 		return labels

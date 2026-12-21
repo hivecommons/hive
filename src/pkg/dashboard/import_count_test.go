@@ -140,8 +140,15 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/hive#23679), plus pkg/actortrail, the leaf that turns the
 	// claim ledger's trail and role-credit markers into the ordered
 	// decomposer/consolidator/worker stage list the tracker row and the
-	// pipeline stage view render (hivecommons/hive#23935).
-	const maxDashboardInternalImports = 95
+	// pipeline stage view render (hivecommons/hive#23935), plus pkg/prnotice,
+	// the durable operator-notice store the PR notification preference and
+	// follow routes write through Dependencies.PRNoticeStore
+	// (hivecommons/hive#25216), plus pkg/stallfallback, whose reason table
+	// and cycle counter the tracker row's stall_cycles fields and the
+	// stall-budget sweep read so a reason that keeps returning an item
+	// terminates in adopt, reroute or needs-human instead of ping-ponging
+	// (hivecommons/crux#210).
+	const maxDashboardInternalImports = 97
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -53,6 +53,16 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	}
 	baseParents, ok := reviewBaseSyncParents(comparison, out.PreviousHead, head, c.AppBotLogin())
 	if !ok {
+		// Not a base-sync the planner may carry an approve across. When the
+		// hive App's identity pushed a merge with git (an agent's merge of
+		// the base), still read the PR's own files, so the delta prompt can
+		// keep the base's files out of the review (hivecommons/hive#25781).
+		if compareHasAppMerge(comparison, c.AppBotLogin()) {
+			if prSide, _, ok := c.reviewCompare(restCtx, owner, name, baseRef, head, 1); ok {
+				out.MergeOwnFiles = compareFilePaths(prSide)
+				out.MergeOwnFilesKnown = true
+			}
+		}
 		return out
 	}
 	merged := baseParents[len(baseParents)-1]
@@ -154,6 +164,21 @@ func compareFilePaths(comparison *gh.CommitsComparison) []string {
 		}
 	}
 	return paths
+}
+
+// compareHasAppMerge reports whether comparison holds a two-parent commit
+// authored by appLogin. An empty appLogin matches nothing.
+func compareHasAppMerge(comparison *gh.CommitsComparison, appLogin string) bool {
+	appLogin = strings.TrimSpace(appLogin)
+	if comparison == nil || appLogin == "" {
+		return false
+	}
+	for _, rc := range comparison.Commits {
+		if len(rc.Parents) >= 2 && strings.EqualFold(rc.GetAuthor().GetLogin(), appLogin) {
+			return true
+		}
+	}
+	return false
 }
 
 // compareHasCommits reports whether every sha is among the compare's commits.

@@ -208,10 +208,13 @@ type FleetClanker struct {
 	// inferred_default or unknown.
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
-	// upstream model (hivecommons/hive#23359).
+	// upstream model (hivecommons/hive#23359). ResolvedModelStatus is why
+	// the relay's LiteLLM lookup did not resolve the alias
+	// (hivecommons/hive#25034).
 	ModelSource         string `json:"model_source,omitempty"`
 	ResolvedModel       string `json:"resolved_model,omitempty"`
 	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	ResolvedModelStatus string `json:"resolved_model_status,omitempty"`
 	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
 	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
@@ -352,13 +355,16 @@ type FleetWorkItem struct {
 	// Who is FleetWhoContributor for a relay-connected contributor's row and
 	// FleetWhoHive for one of the hive's own agents (hivecommons/hive#23606).
 	Who string `json:"who,omitempty"`
+	// StartedAt is when this work began (RFC 3339, UTC): the hub's assignment
+	// time for a contributor's task or repair, the agent's start for a hive
+	// row. Empty when unknown.
+	StartedAt string `json:"started_at,omitempty"`
 	// The fields below are set only on hive rows (see contribute_fleet_hive.go)
 	// and are the whole public projection of the agent: display name, role,
-	// what it is doing (FleetActivity*), when it started and its model.
+	// what it is doing (FleetActivity*) and its model.
 	AgentName string `json:"agent_name,omitempty"`
 	AgentRole string `json:"agent_role,omitempty"`
 	Activity  string `json:"activity,omitempty"`
-	StartedAt string `json:"started_at,omitempty"`
 	Model     string `json:"model,omitempty"`
 }
 
@@ -412,6 +418,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			ModelSource:           c.modelSource,
 			ResolvedModel:         c.resolvedModel,
 			ResolvedModelSource:   c.resolvedModelSource,
+			ResolvedModelStatus:   c.resolvedModelStatus,
 			KnowledgeLoaded:       c.knowledgeLoaded,
 			KnowledgeError:        c.knowledgeError,
 			AdvisorModel:          c.advisorModel,
@@ -534,6 +541,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			for _, in := range fc.FleetRework.InFlight {
 				if in.TaskID == task.TaskID && in.Mode == "" {
 					item.WorkKind = in.Kind
+					item.StartedAt = in.StartedAt
 					break
 				}
 			}
@@ -578,6 +586,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				PrimaryRef:     in.PrimaryRef,
 				PrimaryURL:     in.PrimaryURL,
 				URL:            in.URL,
+				StartedAt:      in.StartedAt,
 			})
 		}
 		snap.Clankers = append(snap.Clankers, fc)
@@ -695,6 +704,44 @@ func (h *ContributeWSHub) HeldCount() int {
 		}
 	}
 	return count
+}
+
+// WorkingByContributor counts the items each contributor is working on right
+// now: the primary task plus every fix task in flight across their live relay
+// connections, keyed by lowercase GitHub login. Only work actually in hand is
+// counted, so a connection that is merely open contributes nothing and the
+// number reads as load rather than presence. A connection whose last pong is
+// older than wsHeartbeatTimeout is skipped, matching LiveStates, so a stalled
+// relay does not keep its tasks on the board. It is what the left menu's
+// contributor hover shows beside "completed".
+func (h *ContributeWSHub) WorkingByContributor() map[string]int {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string]int)
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		login := ""
+		if c.profile != nil {
+			login = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
+		}
+		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
+		working := len(c.fixTasks)
+		if c.currentTask != nil {
+			working++
+		}
+		c.mu.Unlock()
+		if login == "" || working == 0 || stale {
+			continue
+		}
+		out[login] += working
+	}
+	return out
 }
 
 func (h *ContributeWSHub) ActiveConnections() []ContributorConnection {

@@ -185,7 +185,60 @@
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
       const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
+      // A clanker's contributor face stands where the robot glyph was: the
+      // link names the item, the face names whose relay is on it (operator
+      // ask, 2026-12). No login -> the glyph, exactly as before.
+      const authorCls = 'ham-author-ico ham-author-' + esc(ak);
+      const authorIco = typeof clankerFace === 'function' ? clankerFace(ak, author, authorCls, who) : stageTrackerIcon(ak, authorCls, who);
+      // Only a glyph accepts the per-person <title>; a face keeps its own.
+      const ico = typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(authorIco, author) : authorIco;
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
+    }
+
+    // Rendered size of the issue slot's face, in CSS pixels. It matches the
+    // .ham-kind-ico glyph it replaces (12px), so an issue row's height does not
+    // change when a face stands in for the glyph.
+    const STAGE_TRACKER_ISSUE_FACE_PX = 12;
+
+    // The issue slot's leading glyph: the holder's clanker face when the issue
+    // is held by one, else the issue glyph exactly as before. The issue ref is
+    // a different call site from stageTrackerPRRef, so it needs its own entry
+    // point into clankerFace (operator, 2026-12).
+    //
+    // The holder leads, because that is who is working the issue; an unclaimed
+    // issue filed BY a clanker falls back to its author. Both carry a login, so
+    // a contributor id (c-<hex>) alone is never turned into a face.
+    function stageTrackerIssueLeadActor(item) {
+      const c = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
+      if (c && c.login && typeof stageTrackerClaimantIconKind === 'function') {
+        return { kind: stageTrackerClaimantIconKind(c), login: String(c.login), holder: c };
+      }
+      const kind = String((item && item.author_kind) || '');
+      const login = String((item && item.author) || '').replace(/^@/, '');
+      return kind === 'clanker' && login ? { kind: 'clanker', login, holder: null } : null;
+    }
+    function stageTrackerIssueLeadLabel(item) {
+      const actor = stageTrackerIssueLeadActor(item);
+      if (!actor || actor.kind !== 'clanker') return '';
+      if (actor.holder && typeof stageTrackerClaimantLine === 'function') return stageTrackerClaimantLine(actor.holder);
+      return 'Filed by @' + actor.login + "'s clanker";
+    }
+    function stageTrackerIssueLeadIcon(item) {
+      const actor = stageTrackerIssueLeadActor(item);
+      if (actor && actor.kind === 'clanker' && typeof clankerFace === 'function') {
+        const face = clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX);
+        // The same card every other face opens; the claim line rides it as
+        // context instead of being a second, one-off title.
+        if (typeof actorCardAttach === 'function' && typeof actorCardForLogin === 'function') {
+          const card = actorCardForLogin(actor.login, {
+            kind: 'clanker',
+            extra: actor.holder ? stageTrackerClaimantLine(actor.holder) : '',
+          });
+          if (typeof actorCardText === 'function' && actorCardText(card)) return actorCardAttach(face, card);
+        }
+        return face;
+      }
+      return stageTrackerIcon('issue', 'ham-kind-ico');
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -197,6 +250,22 @@
     function stageTrackerStageActor(item) {
       const sa = item && item.stage_actor;
       return sa && typeof sa === 'object' && sa.kind ? sa : null;
+    }
+    // The login whose face stands for the next mover: stage_actor's login, but
+    // only when stage_actor is the same kind the chevron shows. The stage-0
+    // "new" path can name the author's kind while stage_actor is someone
+    // else, and a face must never show the wrong account. '' -> the glyph.
+    function stageTrackerActorFaceLogin(item, actorKind) {
+      const sa = stageTrackerStageActor(item);
+      if (sa && String(sa.kind) === String(actorKind) && sa.login) return String(sa.login);
+      // A claimant-driven stage (the "Claimed" chevron, stage 20) gets its kind
+      // from claimant_kind while stage_actor is usually absent, so the login has
+      // to come from the holder. Without this the chevron showed the robot glyph
+      // for every claimed item even though its tooltip named the holder.
+      const c = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
+      if (c && c.login && typeof stageTrackerClaimantIconKind === 'function' &&
+          String(stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);
+      return '';
     }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
@@ -304,7 +373,11 @@
       let since = '';
       if (sinceMs && nowMs) { const ago = stageTrackerShortAgo(nowMs - sinceMs); since = ago === 'now' ? ' since just now' : ' since ' + ago + ' ago'; }
       const src = STAGE_TRACKER_CLAIMANT_SOURCE[c.source] || c.source || '';
-      return 'Held by: ' + who + since + (src ? ' (' + src + ')' : '');
+      // The relay identity rides the hover when the ledger recorded one, so a
+      // face names the same relay the decision dialog names. It is an identity,
+      // never a login, and the avatar is still built from c.login only.
+      const relay = c.contributor_id ? ' · relay ' + c.contributor_id : '';
+      return 'Held by: ' + who + relay + since + (src ? ' (' + src + ')' : '');
     }
     // Who works a lit "PR in progress" chevron (word is the chevron's bare
     // word; any other word → null), named the way "Waiting for @x" names

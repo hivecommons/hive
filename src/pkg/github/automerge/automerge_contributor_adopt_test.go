@@ -2198,6 +2198,46 @@ func TestForkEscalationNoteRetriedAndHeld(t *testing.T) {
 	}
 }
 
+func TestForkEscalationWaitsForDwellAfterReroute(t *testing.T) {
+	returned := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+	want := stagelabels.LaneReasonAdoptionStalledPrefix + adoptStallForkRehomeRefused
+	key := stageKey("acme", "widget", 7)
+	run := func(t *testing.T, reroute bool) {
+		p := adoptPolicy()
+		p.AdoptInPlace = true
+		h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+		defer done()
+		h.sink.presence = &ContributorPresence{Registered: true, Online: false}
+		h.adopt.allowMaintainerEdits(7, false)
+
+		h.observe(forkPR(7, "aaa"), "conflicting")
+		if reroute {
+			h.e.stageStoreOrShared().NoteReroute(key, "aaa", "target", "owner", want, h.clock.at)
+		}
+		h.clock.advance(30 * time.Minute)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		h.clock.advance(5 * time.Minute)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		rec, _ := h.e.stageStoreOrShared().Get(key)
+		parked := rec.Stage == stagelabels.NeedsDecision && rec.Reason == want
+		if reroute {
+			if rec.Stage == stagelabels.NeedsDecision || rec.AdoptionEscalated("aaa") || len(stalledComments(h.api)) != 0 {
+				t.Fatalf("rerouted PR parked early: %+v", rec)
+			}
+		} else if !parked {
+			t.Fatalf("control not parked early: %+v", rec)
+		}
+		h.clock.advance(24 * time.Hour)
+		h.observe(forkPR(7, "aaa", returned...), "conflicting")
+		rec, _ = h.e.stageStoreOrShared().Get(key)
+		if rec.Stage != stagelabels.NeedsDecision || rec.Reason != want {
+			t.Fatalf("end of dwell did not park: %+v", rec)
+		}
+	}
+	t.Run("rerouted", func(t *testing.T) { run(t, true) })
+	t.Run("control, no reroute", func(t *testing.T) { run(t, false) })
+}
+
 // An explicit owner-delegated adoption still goes through the supersede
 // path, which refuses a fork and parks it for a maintainer: the request is
 // one attempt, so it must be recorded, not declined like the timed path.
@@ -3016,11 +3056,11 @@ func TestAdoptionSupersederMergedCloseRefusedMarksSupersededOpen(t *testing.T) {
 }
 
 // hivecommons/hive#14471: a `Refs #N` line travels into the superseder body;
-// hivecommons/hive#15499: an annotated `Refs #N — partial` travels as the
-// bare reference, so the copy keeps the issue link its original had.
+// hivecommons/hive#15499: an annotated `Refs #N — partial` travels as
+// `Refs #N (partial)`, so the copy keeps the issue link its original had.
 func TestAdoptionClosesCarriesRefs(t *testing.T) {
 	got := adoptionCloses("Refs #14389 — addresses root cause 2\nRefs #5\nCloses #12\nRefs #15395 - partial\nRefs #5 — again\n")
-	if len(got) != 4 || got[0] != "Refs #5" || got[1] != "Closes #12" || got[2] != "Refs #14389" || got[3] != "Refs #15395" {
+	if len(got) != 4 || got[0] != "Refs #5" || got[1] != "Closes #12" || got[2] != "Refs #14389" || got[3] != "Refs #15395 (partial)" {
 		t.Fatalf("adoptionCloses: %v", got)
 	}
 }
@@ -3035,9 +3075,46 @@ func TestAdoptionClosesCarriesRefsWithTrailingText(t *testing.T) {
 		"See Refs #99 for background\n" +
 		"Refs #98abc\n" +
 		"Refs\n#97 with context\n"
-	want := []string{"Closes #12", "Refs #24407", "Refs #21", "Refs acme/other#32", "Refs #34"}
+	want := []string{"Closes #12", "Refs #24407 (partial)", "Refs #21", "Refs acme/other#32 (partial)", "Refs #34"}
 	if got := adoptionCloses(body); !slices.Equal(got, want) {
 		t.Fatalf("adoptionCloses() = %q, want %q", got, want)
+	}
+}
+
+// hivecommons/hive#25537: GitHub closes the issue on `Fixes #25285.`, so
+// the adopted copy must carry that line too.
+func TestAdoptionClosesCarriesClosingLineWithTrailingPunctuation(t *testing.T) {
+	for body, want := range map[string][]string{
+		"## Verification\n\n- routes present\n\nFixes #25285.\n": {"Fixes #25285"},
+		"Closes #23098.\r\n":                   {"Closes #23098"},
+		"Resolves acme/other#3;":               {"Resolves acme/other#3"},
+		"Fixes #12.\nFixes #12\n":              {"Fixes #12"},
+		"not closes #9 here.\nFixes #9 later.": nil,
+	} {
+		if got := adoptionCloses(body); !slices.Equal(got, want) {
+			t.Errorf("adoptionCloses(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+// A contributor's partial PR was adopted with a bare Refs line; the hive then
+// rewrote it to Fixes and the merge closed an issue with work left on it.
+func TestAdoptionClosesKeepsPartialNote(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"parenthesis":   {"Refs #25114 (partial) — relay discovery and setup implemented; dashboard link and sign-in handoff remain pending a browser-origin isolation and path-prefix design.\n", []string{"Refs #25114 (partial)"}},
+		"dash":          {"Refs #24513 — partial: this covers proposal steps 1–2. Steps 3–5 and the hub-side pause remain.\r\n", []string{"Refs #24513 (partial)"}},
+		"stays open":    {"Refs #7: stays open for the docs\n", []string{"Refs #7 (partial)"}},
+		"bare and note": {"Refs #7\nRefs #7 (partial)\n", []string{"Refs #7 (partial)"}},
+		"hive run":      {"Refs #7 (partial)\n\nHive-Run: hivecommons/hive#7\n", []string{"Refs #7 (partial)"}},
+		"other note":    {"Refs #7 — implemented by this PR\n", []string{"Refs #7"}},
+		"closing":       {"Closes #12\nRefs #7 (partial)\n", []string{"Closes #12", "Refs #7 (partial)"}},
+	} {
+		if got := adoptionCloses(tc.body); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: adoptionCloses() = %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

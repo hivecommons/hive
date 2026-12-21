@@ -62,10 +62,67 @@ type StageTrackerActivity struct {
 	// verdict for the current head.
 	PerspectivesDone  int `json:"perspectives_done,omitempty"`
 	PerspectivesTotal int `json:"perspectives_total,omitempty"`
+	// Elapsed is the compact age the board chip prints beside the state
+	// word: how long a reviewer has held the PR ("6m") or how long a review
+	// has sat queued with nobody on it ("42m"). Empty when there is no
+	// measured interval, so the chip says nothing it cannot back up.
+	Elapsed string `json:"elapsed,omitempty"`
 	// Perspectives lists each perspective's latest verdict on the head
 	// (dissent preserved) so the tooltip can explain a settled review
 	// (hivecommons/hive#16617).
 	Perspectives []StageTrackerPerspective `json:"perspectives,omitempty"`
+	// Tide is Prow's merge-bot status on the current head when it is not
+	// successful. Prow states the missing merge prerequisites in its
+	// description ("Not mergeable. Needs approved, lgtm labels."), so the
+	// merge-gate row can name the real blocker instead of saying only
+	// "waiting on the merge queue" (hivecommons/hive#25635).
+	Tide *StageTrackerTide `json:"tide,omitempty"`
+}
+
+// StageTrackerTide is one non-successful Tide commit status on the head.
+type StageTrackerTide struct {
+	State       string `json:"state"`
+	Conclusion  string `json:"conclusion,omitempty"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url,omitempty"`
+}
+
+// Pending reports a Tide status that has not concluded success.
+func (t *StageTrackerTide) Pending() bool {
+	return t != nil && !(t.State == "completed" && t.Conclusion == "success")
+}
+
+// stageTrackerTideOnHead returns the newest Tide status on the head, or nil
+// when the head carries none or the only one observed succeeded.
+func stageTrackerTideOnHead(a *github.PRCIActivity) *StageTrackerTide {
+	newest := stageTrackerNewestPendingTide(a)
+	if newest == nil {
+		return nil
+	}
+	return &StageTrackerTide{State: newest.State, Conclusion: newest.Conclusion, Description: strings.TrimSpace(newest.Description), URL: newest.URL}
+}
+
+// stageTrackerNewestPendingTide returns the newest Tide check on the PR's
+// head, or nil when there is none or it already succeeded. It is the one
+// selection rule both the row's tide field and the CI detail read.
+func stageTrackerNewestPendingTide(a *github.PRCIActivity) *github.PRActivityCheck {
+	if a == nil {
+		return nil
+	}
+	var newest *github.PRActivityCheck
+	for i := range a.Checks {
+		check := &a.Checks[i]
+		if !strings.EqualFold(check.Name, stageTrackerTideContext) || (check.Head != "" && !strings.EqualFold(check.Head, a.Head)) {
+			continue
+		}
+		if newest == nil || (check.Since != nil && (newest.Since == nil || check.Since.After(*newest.Since))) {
+			newest = check
+		}
+	}
+	if newest == nil || (newest.State == "completed" && newest.Conclusion == "success") {
+		return nil
+	}
+	return newest
 }
 
 // StageTrackerPerspective is one perspective's current verdict on the head
@@ -91,6 +148,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	}
 	// The gates stay on `full`: Tide's words and link are read from it.
 	full := a
+	out.Tide = stageTrackerTideOnHead(full)
 	a = stageTrackerCITestActivity(a)
 	out.Source, out.ObservedAt = a.Source, a.ObservedAt
 	if a.RequiredSource != "" {
@@ -401,17 +459,8 @@ func stageTrackerAttachTide(out *StageTrackerActivity, a *github.PRCIActivity, w
 	if len(waiting) == 0 || out.State == "passing" {
 		return
 	}
-	var tide *github.PRActivityCheck
-	for i := range a.Checks {
-		check := &a.Checks[i]
-		if !strings.EqualFold(check.Name, stageTrackerTideContext) || (check.Head != "" && !strings.EqualFold(check.Head, a.Head)) {
-			continue
-		}
-		if tide == nil || (check.Since != nil && (tide.Since == nil || check.Since.After(*tide.Since))) {
-			tide = check
-		}
-	}
-	if tide == nil || (tide.State == "completed" && tide.Conclusion == "success") {
+	tide := stageTrackerNewestPendingTide(a)
+	if tide == nil {
 		return
 	}
 	if desc := strings.TrimSpace(tide.Description); desc != "" {
@@ -451,8 +500,10 @@ func pluralVerb(n int, one, many string) string {
 // check name, red if any run of that name is red, green only if its latest
 // run succeeded. The state follows the count (hivecommons/hive#16630): red
 // when any name is red, running while names still lack a final result,
-// and unknown — "no check results observed" — only when the head has no
-// check run at all.
+// passing when every observed name passed (green for merge admission; the
+// merge endpoint enforces the required set the tracker cannot read), and
+// unknown — "no check results observed" — only when the head has no check
+// run at all.
 func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivity, now time.Time) {
 	type tally struct {
 		passing, failing bool
@@ -537,12 +588,54 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
-		out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
-		out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		if stageTrackerUnknownSetAdmissible(a) {
+			// Green for merge admission, not a verdict about the required
+			// set: the head has check runs, every one of them passed (a
+			// skipped or neutral run counts as passed, as the merge gate
+			// treats it), and nothing is pending or red. The tracker's
+			// decision verbs used to read this head as inconclusive, so an
+			// approval or a merge was never offered while the automerge
+			// lane — which lets the merge endpoint enforce the required
+			// checks it cannot read — would have taken it. Gated on hive
+			// holding no required names at all: names whose producer
+			// binding is missing (RequiredKnown false with names) keep the
+			// unknown refusal, since a passing run of a required name
+			// cannot be attributed to the producer that requires it. The
+			// caption still names the unknown set, and a head with a
+			// failure, a pending check or no check run at all stays
+			// refused, as does one whose observed set is known to be
+			// partial (stageTrackerUnknownSetAdmissible).
+			out.State = "passing"
+			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
+		} else {
+			out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		}
 	}
 	if len(out.ChecksSkipped) > 0 {
 		out.Detail += " " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 	}
+}
+
+// stageTrackerUnknownSetAdmissible reports whether a head whose every
+// observed check passed may read green for merge admission although the
+// required set is unknown. Only when hive holds no required names at all
+// (RequiredKnown false and Required empty: no protection, ruleset or config
+// read named one — a branch GitHub reports unprotected reads as a known
+// empty set and never reaches here), and only when nothing says the observed
+// set is partial: a workflow run GitHub holds for approval or refused to
+// start produces no check runs, so the checks that did report cannot stand
+// for it. The merge endpoint still enforces the real required checks; this
+// gate only decides whether approval and merge are offered.
+func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
+	if a.RequiredKnown || len(a.Required) > 0 {
+		return false
+	}
+	if wa := a.WorkflowApproval; wa != nil && wa.Pending > 0 {
+		return false
+	}
+	return len(a.WorkflowStartupFailures) == 0
 }
 
 // stageTrackerLatestCheckTime is the newest timestamp of any check run or
@@ -778,15 +871,29 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	default:
 		return
 	}
-	out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
-	if note := strings.TrimSpace(agg.Delta.Note); note != "" {
-		out.Detail += " (" + note + ")"
-	}
-	out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
-	if out.Source == "" || out.Source == "unavailable" {
-		out.Source = "delta-restamp"
+	source := "delta-restamp"
+	if agg.Delta.CleanBaseMerge && agg.Verdict == review.VerdictApprove {
+		// A clean merge of the base is not a change to the PR, so the
+		// approval still stands on this head. Say where it was earned and
+		// that the base merge carried it, not that no reviewer ran.
+		to := stageTrackerShortSHA(agg.HeadSHA)
+		if to == "" {
+			to = "this head"
+		}
+		out.Caption = "Review approved · carried across a clean base merge"
+		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
+		source = "clean-base-merge-carry"
 	} else {
-		out.Source += "+delta-restamp"
+		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
+	}
+	if out.Source == "" || out.Source == "unavailable" {
+		out.Source = source
+	} else {
+		out.Source += "+" + source
 	}
 	if out.Since == nil && !agg.RecordedAt.IsZero() {
 		out.Since = timePtr(agg.RecordedAt)
@@ -1063,6 +1170,10 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 			break
 		}
 	}
+	// A review the ledger leaves queued with nobody on it names how long it
+	// has waited once that is no longer ordinary scheduling churn
+	// (stage_tracker_review_presence.go).
+	stageTrackerReviewQueueAge(out, now)
 	return out
 }
 

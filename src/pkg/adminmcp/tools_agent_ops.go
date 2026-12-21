@@ -33,6 +33,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, fleetWriteOps()...)
 	ops = append(ops, stageTrackerWriteOps()...)
 	ops = append(ops, claimReleaseWriteOps()...)
+	ops = append(ops, prNotificationsWriteOps()...)
 	ops = append(ops, githubCapWriteOps()...)
 	ops = append(ops, githubSettingsWriteOps()...)
 	ops = append(ops, configSurfaceWriteOps()...)
@@ -47,11 +48,13 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, clankerWriteOps()...)
 	ops = append(ops, contributeAdmissionWriteOps()...)
+	ops = append(ops, clankerGrantOp{})
 	ops = append(ops, contributorModelExceptionOp{}, contributorModelExceptionOp{clear: true})
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
 	ops = append(ops, skinsWriteOps()...)
 	ops = append(ops, hiveRestartOp{})
+	ops = append(ops, upgradePauseOp{}, upgradeResumeOp{})
 	return append(ops, governorWriteOps()...)
 }
 

@@ -115,6 +115,12 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
+	// The startup check reports an operator configuration gap with its own
+	// remedy (review.fixer_agent), also surfaced by hive doctor. Repeating
+	// the warning for several agents or restarts is not a fleet defect (#25231).
+	if reviewFixerConfigWarning(r) {
+		return
+	}
 	if classifierBudgetExhausted(r) {
 		return
 	}
@@ -257,6 +263,13 @@ func githubBadCredentials(r slog.Record, bound []slog.Attr) bool {
 	}
 	r.Attrs(check)
 	return match
+}
+
+// reviewFixerConfigMessage must match the startup warning in src/cmd/hive/main.go.
+const reviewFixerConfigMessage = "review fixer config"
+
+func reviewFixerConfigWarning(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && r.Message == reviewFixerConfigMessage
 }
 
 // signedCommitOwnershipSkip is the reconciler's deliberate refusal to rewrite
@@ -745,14 +758,17 @@ func rateLimitedError(r slog.Record) bool {
 }
 
 // sentinelPacingSkip handles the sentinel's per-item errors, which are logged
-// as detail rather than error. Other skipped PRs remain reportable.
+// as detail rather than error, so the shared rate-limit and GitHub 502/503/504
+// filters (which read error) miss them. The sweep reads the repository again
+// next pass, so a pacing refusal or a gateway-class answer is not a hive
+// defect (hivecommons/hive#25641). Other skipped PRs remain reportable.
 func sentinelPacingSkip(r slog.Record) bool {
 	if r.Message != "sentinel sweep: PR skipped" {
 		return false
 	}
 	limited := false
 	r.Attrs(func(a slog.Attr) bool {
-		if a.Key == "detail" && fleetreport.IsGitHubRateLimited(a.Value.String()) {
+		if a.Key == "detail" && (fleetreport.IsGitHubRateLimited(a.Value.String()) || fleetreport.IsGitHubUpstreamUnavailable(a.Value.String())) {
 			limited = true
 			return false
 		}

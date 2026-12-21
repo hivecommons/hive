@@ -143,6 +143,75 @@ Current v1 event coverage:
 | PR | merged | Includes the target branch (`merged into v6`) and merge/head SHA dedupe. |
 | PR | closed unmerged | Open → closed without merge. |
 
+### PR events
+
+`notifications.pr_events` turns on operator notices about pull request progress
+(hivecommons/hive#25209). It is **off by default**, so upgrading a hive sends
+nothing until an owner enables it and an operator opts into an event. Notices
+reuse the existing hook, transition, notification and escalation plumbing: the
+managed hooks hand `pr_stage_changed`, `pr_merged` and `pr_closed` to the
+operator-notice engine (`pkg/prnotice`), which decides who hears about what and
+records every send and suppression.
+
+```yaml
+notifications:
+  pr_events:
+    enabled: true
+    # a stage must hold this long before its notice goes out (default 5m)
+    settle_window: 5m
+    # one channel may receive this many notices per burst period before
+    # the rest are summarised (default 5; negative disables coalescing)
+    burst_threshold: 5
+    # coalescing window (default 2m)
+    burst_period: 2m
+    # empty allows every configured channel; otherwise an operator may
+    # only choose from this list
+    allowed_channels: [ntfy, slack, discord]
+```
+
+Events covered are PR merged, PR closed without merging, PR sent back
+(`needs-author`, `returned-to-contributor`), PR stalled, PR parked for a
+person's decision, and PR ready for a person to merge. Merge and close notices
+are sent immediately. The stage and stalled events are **settled**: the notice
+is parked, and goes out only after the settle window closes with the PR still
+in that stage (or still stalled). A PR that leaves and returns inside the
+window produces no notice for the flap.
+
+Each operator chooses, per event, the channels and the repo, stage and author
+filters in Settings. A PR the operator watches always notifies them for the
+events they enabled; an unwatched PR notifies them only when it matches their
+filters, and with no filters at all only watched PRs notify. Notices go over
+ntfy, Slack and Discord (the targeted `Notifier.SendTo` path), escalation push
+sinks and the email digest. The email digest queues items in the notice store
+and clears them only after the digest is sent, so they survive a restart.
+
+When `enabled` is true, saving Settings → Notifications regenerates the managed
+hooks `dashboard-notify-pr-stage-changed`, `dashboard-notify-pr-merged` and
+`dashboard-notify-pr-closed`, each with `route: operators`. Turning the switch
+off removes them; hooks the operator wrote by hand are left untouched. A
+`notify` hook with `route: operators` uses the same engine; an optional
+`channels: "ntfy,slack"` (a comma-separated string, since hook `params` are
+strings; a YAML list does not load) restricts delivery to those channel kinds,
+and each operator channel outside the list is suppressed and audited as
+`channel_disabled`. A `notify` hook without the parameters keeps the original
+fan-out behaviour exactly.
+
+Staleness is checked against the stage store by a fixed 30 second flush job
+(`pr-notice-flush`). After a restart the flusher waits for a fresh stage pass
+before settling anything that was already pending, and drops a pending notice
+if the PR has left the stage in the meantime. Every send and every suppression
+is audited as `notify_pr_sent` or `notify_pr_suppressed` with one of the
+reasons `settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
+`delivery_unknown` or `send_failed`, so an operator can see why a notice did or
+did not arrive. The hooks' own per-minute rate limit still applies and is
+consumed before the engine sees the transition, so it is the ceiling on how
+many transitions per minute can reach the coalescer. The managed hooks are
+regenerated on every Settings save with the default limit (12 per minute), so
+a merge burst above that is capped at the hook layer before the coalescer
+summarises it; an operator who expects bigger bursts writes a `route:
+operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
+hook limit held back also gets a `rate_limit` row in the notice audit.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
@@ -619,6 +688,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
 | `github.(*Client).releaseFiledForHelp` | `status` |  |
+| `github.(*Client).retractFiledForHelpReleaseNote` | `status` | correction after a filed-for-help release whose marker removal failed |
 | `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
@@ -643,6 +713,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
+| `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
 | `dashboard.(*Server).reroutePickupLapsed` | `attention` |  |
 | `dashboard.(*Server).rerouteRepoItem` | `attention` |  |

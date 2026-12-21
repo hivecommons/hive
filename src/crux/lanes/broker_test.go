@@ -71,6 +71,14 @@ func testBroker(t *testing.T, change func(*Config)) *Broker {
 	t.Helper()
 	s, _ := testServer(t)
 	cfg := testConfig(s.ClientURL())
+	// Open bounds the whole JetStream bootstrap (connect, two key-value
+	// buckets, the registry and the lane streams) by cfg.Timeout. Under
+	// -race on a loaded CI runner those fsync-backed round trips have
+	// overrun DefaultTimeout (5s) and failed setup with a bare "context
+	// deadline exceeded" (#24768, #25139, #25270). These tests assert broker
+	// semantics, not bootstrap latency, so give every operation the maximum
+	// budget; a change func can still lower it.
+	cfg.Timeout = MaxTimeout
 	if change != nil {
 		change(&cfg)
 	}

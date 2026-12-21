@@ -303,7 +303,7 @@ func TestSyncIssueStageLabels_RemovesLapsedAgentClaimedBy(t *testing.T) {
 		{name: "parked, live marker", labels: parked, bodies: []string{marker(now.Add(-30*time.Minute), now.Add(time.Hour))}, wantRead: true},
 		{name: "parked, live ledger claim", labels: parked, ledgerLive: true, wantRead: true},
 		{name: "parked, comments unreadable", labels: parked, fetchFail: true, wantRead: true},
-		{name: "human labels", labels: []string{NeedsDecisionStageLabel, claims.ClaimedByHumanLabel, "hive/claimed-by-alice"}},
+		{name: "human labels", labels: []string{NeedsDecisionStageLabel, claims.ClaimedByHumanLabel, "hive/claimed-by-alice"}, ledgerLive: true},
 		{name: "another hive's agent", labels: []string{NeedsDecisionStageLabel, "hive/claimed-by-architect"}},
 		{name: "in-progress stage left to its sweep", labels: []string{stagelabels.Claimed.Label(), "hive/claimed-by-scanner"}, actionable: true},
 	} {

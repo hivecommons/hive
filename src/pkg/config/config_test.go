@@ -1098,6 +1098,53 @@ func TestApplyDefaults_ExistingValuesNotOverridden(t *testing.T) {
 	}
 }
 
+func TestApplyDefaults_ClankerLaneClaimTTLUnset(t *testing.T) {
+	cfg := &Config{
+		Project: ProjectConfig{Org: "o", Repos: []string{"r"}},
+		GitHub:  GitHubConfig{Token: "t"},
+		AgentRuntimeConfig: AgentRuntimeConfig{
+			Agents: map[string]AgentConfig{"a": {Backend: "claude"}},
+		},
+	}
+	cfg.applyDefaults()
+
+	if cfg.Hub.ClankerLaneClaimTTLS != DefaultClankerLaneClaimTTLS {
+		t.Errorf("ClankerLaneClaimTTLS = %d, want %d (default)", cfg.Hub.ClankerLaneClaimTTLS, DefaultClankerLaneClaimTTLS)
+	}
+}
+
+func TestApplyDefaults_ClankerLaneClaimTTLBelowFloorRaised(t *testing.T) {
+	cfg := &Config{
+		Project: ProjectConfig{Org: "o", Repos: []string{"r"}},
+		GitHub:  GitHubConfig{Token: "t"},
+		AgentRuntimeConfig: AgentRuntimeConfig{
+			Agents: map[string]AgentConfig{"a": {Backend: "claude"}},
+		},
+		Hub: HubConfig{ClankerLaneClaimTTLS: 5},
+	}
+	cfg.applyDefaults()
+
+	if cfg.Hub.ClankerLaneClaimTTLS != MinClankerLaneClaimTTLS {
+		t.Errorf("ClankerLaneClaimTTLS = %d, want %d (raised to floor, not refused)", cfg.Hub.ClankerLaneClaimTTLS, MinClankerLaneClaimTTLS)
+	}
+}
+
+func TestApplyDefaults_ClankerLaneClaimTTLAboveFloorNotOverridden(t *testing.T) {
+	cfg := &Config{
+		Project: ProjectConfig{Org: "o", Repos: []string{"r"}},
+		GitHub:  GitHubConfig{Token: "t"},
+		AgentRuntimeConfig: AgentRuntimeConfig{
+			Agents: map[string]AgentConfig{"a": {Backend: "claude"}},
+		},
+		Hub: HubConfig{ClankerLaneClaimTTLS: 120},
+	}
+	cfg.applyDefaults()
+
+	if cfg.Hub.ClankerLaneClaimTTLS != 120 {
+		t.Errorf("ClankerLaneClaimTTLS = %d, want 120 (explicit value above floor should not be overwritten)", cfg.Hub.ClankerLaneClaimTTLS)
+	}
+}
+
 func TestSaveRoundTrip(t *testing.T) {
 	content := `
 project:

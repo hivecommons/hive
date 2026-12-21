@@ -198,3 +198,24 @@ func TestHandleClankerNoticePreview(t *testing.T) {
 		t.Fatalf("over-long preview code = %d, want 400", w.Code)
 	}
 }
+
+func TestHandleClankerNoticePreview_ContributeURL(t *testing.T) {
+	srv := newFullServer(t)
+	srv.deps.Config.Dashboard.PublicURL = "https://hive.example.test"
+	req := httptest.NewRequest("POST", "/api/clanker-requested/notice/preview",
+		strings.NewReader(`{"kind":"close","message":"Join at {contribute_url}."}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-Role", "owner")
+	req.Header.Set(ownerRoleVerifiedHeader, "true")
+	w := httptest.NewRecorder()
+	srv.handleClankerNoticePreview(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var got map[string]string
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	want := "Join at [this hive's contributor page](https://hive.example.test/contribute)."
+	if !strings.Contains(got["rendered"], want) {
+		t.Fatalf("rendered preview lacks %q: %q", want, got["rendered"])
+	}
+}

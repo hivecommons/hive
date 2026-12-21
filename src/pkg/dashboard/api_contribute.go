@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -105,6 +104,20 @@ type ContributorPoolStatus struct {
 	// offline and revoked contributors. Login keys are canonical lowercase.
 	Abandoned        int            `json:"abandoned"`
 	AbandonedByLogin map[string]int `json:"abandoned_by_login"`
+	// IDByLogin maps each registered contributor's canonical lowercase login
+	// to their relay contributor id (c-<hex>), so the left menu can name the
+	// person a row belongs to without a second request. Contributor ids are
+	// relay identities, never GitHub logins, and never a source of an avatar
+	// URL on their own.
+	IDByLogin map[string]string `json:"id_by_login,omitempty"`
+	// WorkingByLogin counts the items each contributor has in hand right now
+	// (the live relay's primary task plus its fix tasks), keyed like the
+	// other maps. Absent for a contributor with no work in flight.
+	WorkingByLogin map[string]int `json:"working_by_login,omitempty"`
+	// CompletedByLogin is the count of tasks each contributor has completed,
+	// read from the profile's own counter. It is what the left menu's
+	// contributor hover shows beside the current load.
+	CompletedByLogin map[string]int `json:"completed_by_login,omitempty"`
 }
 
 func (s *Server) BuildContributorPoolStatus() *ContributorPoolStatus {
@@ -146,6 +159,10 @@ func (s *Server) contributorPoolStatus(profiles []ContributorProfile, window tim
 	sort.Strings(onlineIDs)
 	sort.Strings(onlineLogins)
 	abandoned, abandonedByLogin := contributorAbandonedCounts(profiles)
+	var working map[string]int
+	if s.contributeHub != nil {
+		working = s.contributeHub.WorkingByContributor()
+	}
 	return &ContributorPoolStatus{
 		Abandoned:        abandoned,
 		AbandonedByLogin: abandonedByLogin,
@@ -156,7 +173,43 @@ func (s *Server) contributorPoolStatus(profiles []ContributorProfile, window tim
 		Registered:       len(profiles),
 		PresenceWindow:   stageTrackerShortDuration(window),
 		ByRole:           byRole,
+		IDByLogin:        contributorIDsByLogin(profiles),
+		WorkingByLogin:   working,
+		CompletedByLogin: contributorCompletedByLogin(profiles),
 	}
+}
+
+// contributorIDsByLogin maps each profile's canonical lowercase login to its
+// relay contributor id. A login with no recorded id is left out rather than
+// mapped to an empty string, so a consumer can tell "unknown" from "none".
+func contributorIDsByLogin(profiles []ContributorProfile) map[string]string {
+	out := make(map[string]string, len(profiles))
+	for i := range profiles {
+		login := strings.ToLower(strings.TrimSpace(profiles[i].GitHubUsername))
+		id := strings.TrimSpace(profiles[i].ContributorID)
+		if login == "" || id == "" {
+			continue
+		}
+		out[login] = id
+	}
+	return out
+}
+
+// contributorCompletedByLogin reads each profile's own completion counter,
+// the same number the contributor card shows (auto-promotion reads
+// TasksWithPR, not this history counter). A contributor who has completed
+// nothing is left out of the map rather than carried as an explicit zero;
+// the hover omits the count for a missing key.
+func contributorCompletedByLogin(profiles []ContributorProfile) map[string]int {
+	out := make(map[string]int, len(profiles))
+	for i := range profiles {
+		login := strings.ToLower(strings.TrimSpace(profiles[i].GitHubUsername))
+		if login == "" || profiles[i].TasksCompleted <= 0 {
+			continue
+		}
+		out[login] = profiles[i].TasksCompleted
+	}
+	return out
 }
 
 // contributorAbandonedCounts reads the persisted counters, not the size of
@@ -410,6 +463,10 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/v1/", s.handleAPIv1)
 	s.mux.HandleFunc("GET /api/v1/contributor/me/waiting", s.handleContributorWaiting)
 	s.mux.HandleFunc("GET /api/v1/contributor/me/stats", s.handleContributorStats)
+	// Setter for the leaderboard_opt_out profile field (#25179, Forager H15):
+	// token-authenticated like the stats endpoint above, so a contributor can
+	// only change their OWN standing. See contribute_stats.go.
+	s.mux.HandleFunc("PUT /api/v1/contributor/me/leaderboard-opt-out", s.handleContributorLeaderboardOptOut)
 	s.mux.HandleFunc("GET /api/docs", s.handleAPIDocs)
 
 	s.mux.HandleFunc("GET /leaderboard", s.handleLeaderboardPage)
@@ -482,6 +539,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
 	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
 	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
+	s.registerExternalAgentJoinRoutes()
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -882,6 +940,15 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 	return allowed, reason, profile
 }
 
+// clankerGrantMaxRunners returns the runner cap on username's grant for role,
+// or 0 when there is no config, no grant, or no cap.
+func (s *Server) clankerGrantMaxRunners(username, role string) int {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	return s.deps.Config.Hub.ClankerAgentGrantMaxRunners(username, role)
+}
+
 // handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
 // preflight a local Clanker runner makes BEFORE starting any worker. It answers
 // the stricter Clanker question (hub.clanker_agent_roles plus an explicit
@@ -902,6 +969,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 	resp := map[string]any{
 		"role":    role,
 		"allowed": false,
+		// is_owner is always present and a boolean so a runner can read it
+		// without a missing-key case; only a resolved caller can make it
+		// true.
+		"is_owner": false,
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
@@ -912,6 +983,12 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp["github_username"] = username
+	// is_owner lets a runner tell that the caller is the hive owner, which
+	// is the one exemption from "a reviewer may not review its own work".
+	// It is the explicit owner check, not the trust tier: a merger who is
+	// not an owner answers false here and is still refused as
+	// author_self_review if the worker authors the PR.
+	resp["is_owner"] = s.isOwnerLogin(username)
 	if role != rawRole {
 		// Not a configured agent name. Refuse without consulting the gate,
 		// so junk can never be evaluated as an agent literally named
@@ -927,10 +1004,138 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		resp["trust_tier"] = profile.TrustTier
 	}
 	resp["allowed"] = allowed
+	// The runner cap is part of the answer, not a separate call: a launcher
+	// asks this before starting one more runner. max_runners 0 means no cap.
+	// These are informational; `allowed` stays the identity/role answer so a
+	// running farm can keep reading it every cycle.
+	resp["max_runners"] = s.clankerGrantMaxRunners(username, role)
+	resp["running"] = jsonRunnerCount(s, username, role)
 	if !allowed {
 		resp["reason"] = reason
 	}
 	jsonResponse(w, resp)
+}
+
+// jsonRunnerCount reads the live runner count for one login and role.
+func jsonRunnerCount(s *Server, username, role string) int {
+	if s == nil || s.contributeHub == nil {
+		return 0
+	}
+	counts := s.clankerRunnerCounts(time.Now())
+	return counts[strings.ToLower(strings.TrimSpace(username))][normalizeAgentRole(role)]
+}
+
+// handleContributeClankerGrant serves POST /api/contribute/clanker-grant: the
+// All agents inspector's owner actions on a not-authorized Clanker row.
+//
+//	{"login":"alice","role":"scanner","action":"authorize"|"block"}
+//
+// "authorize" writes the missing grant through the same config path the
+// governor hub settings use (hub.clanker_agent_roles plus a
+// hub.clanker_agent_grants entry for the login, validated with
+// ValidateClankerAgentSettings and persisted with saveConfig); "block" removes
+// the grant and refuses the runner — every live connection of that login and
+// role is closed with the reason, exactly like a governor save that revokes a
+// grant. Both take effect immediately via RevalidateClankerAgents /
+// RefuseClankerRunners. OWNER-ONLY: the row's actions are rendered for the
+// owner, and the endpoint enforces the same gate, so a non-owner can see the
+// not-authorized state but never act on it. The client refreshes from the hub
+// after the call; this handler never answers with the new roster itself.
+func (s *Server) handleContributeClankerGrant(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	var req struct {
+		Login  string `json:"login"`
+		Role   string `json:"role"`
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid clanker-grant JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	login := strings.TrimSpace(req.Login)
+	role := normalizeAgentRole(req.Role)
+	// The action verb is not a role name: parse it with the plain string
+	// helpers rather than the role-named normalizer.
+	action := strings.TrimSpace(req.Action)
+	if !strings.EqualFold(action, "authorize") && !strings.EqualFold(action, "block") {
+		jsonError(w, "action must be authorize or block", http.StatusBadRequest)
+		return
+	}
+	action = strings.ToLower(action)
+	cfg := s.laneConfig()
+	if cfg == nil {
+		jsonError(w, "hive configuration unavailable", http.StatusInternalServerError)
+		return
+	}
+	// Only a role the hub can resolve is ever stored, echoed or audited:
+	// AgentRoleConfigured (the same AgentForRole resolution the relay
+	// admission and the config validation apply, so a role an agent carries
+	// under its Role field authorizes as well as its literal key) or the
+	// hive-doctor role, which needs no agents entry. The bounded role-name
+	// shape and the supervisor refusal still apply to all of them.
+	resolvable := clankerRoleNameRE.MatchString(role) &&
+		role != config.ClankerRoleSupervisor &&
+		(cfg.AgentRoleConfigured(role) || role == clankerDoctorRole)
+	if login == "" || role == "" || !resolvable {
+		jsonError(w, "a Clanker grant needs a login and a configured agent role", http.StatusBadRequest)
+		return
+	}
+	prevRoles := cfg.Hub.ClankerAgentRoles
+	prevGrants := cfg.Hub.ClankerAgentGrants
+	switch action {
+	case "authorize":
+		roles := append([]string(nil), prevRoles...)
+		if !cfg.Hub.ClankerAgentRoleSet()[role] {
+			roles = append(roles, role)
+		}
+		grants := append([]config.ClankerAgentGrant(nil), prevGrants...)
+		if !cfg.Hub.HasClankerAgentGrant(login, role) {
+			grants = append(grants, config.ClankerAgentGrant{Login: login, Role: role})
+		}
+		if err := cfg.ValidateClankerAgentSettings(roles, grants); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
+		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+	case "block":
+		grants := make([]config.ClankerAgentGrant, 0, len(prevGrants))
+		for _, grant := range prevGrants {
+			if strings.EqualFold(strings.TrimSpace(grant.Login), login) && normalizeAgentRole(grant.Role) == role {
+				continue
+			}
+			grants = append(grants, grant)
+		}
+		if err := cfg.ValidateClankerAgentSettings(prevRoles, grants); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
+	}
+	// Persist synchronously and roll back on refusal, like the governor hub
+	// save: the caller must never be told "updated" while the config still
+	// holds the old grant.
+	if err := s.saveConfig(); err != nil {
+		cfg.Hub.ClankerAgentRoles = prevRoles
+		cfg.Hub.ClankerAgentGrants = prevGrants
+		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.auditFromRequest(r, "config_clanker_grant", auditDetail("section", "hub", "action", action, "login", login, "role", role), "")
+	s.refreshAndPersist()
+	if s.contributeHub != nil {
+		// A block refuses the runner NOW, whatever path it connected by:
+		// the Clanker path is closed by the re-validate below, and any
+		// ordinary relay still holding the role is closed with the reason.
+		if action == "block" {
+			s.contributeHub.RefuseClankerRunners(login, role, "Clanker grant removed by the hive owner")
+		}
+		s.contributeHub.RevalidateClankerAgents()
+	}
+	okResponse(w, map[string]string{"status": "updated"})
 }
 
 // handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
@@ -940,10 +1145,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 // Clanker grant for the reviewer role, so an untrusted runner cannot obtain
 // work even though the /api/contribute prefix is public at the middleware.
 func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
-	username := s.resolveVerifiedContributorIdentity(r)
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
 		s.recordClankerGateRefusal("", "reviewer", "GitHub identity required to read the reviewer queue")
-		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
+		refuseUnverifiedGitHubIdentity(w, failure, "GitHub identity required to read the reviewer queue")
 		return
 	}
 	if allowed, reason, _ := s.localClankerGate(username, "reviewer"); !allowed {
@@ -1011,11 +1216,10 @@ func (s *Server) handleContributeReissueToken(w http.ResponseWriter, r *http.Req
 		token = ""
 	}
 
-	username := validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+	// A rejected token is 401; a rate-limited check is 429 with Retry-After.
+	username, failure := validateGitHubTokenDetail(token, s.deps.Config.GitHub.OAuthAPIURL())
 	if username == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"Invalid or missing GitHub token. Use: Authorization: Bearer <gh-personal-access-token>"}`))
+		refuseUnverifiedGitHubIdentity(w, failure, "Invalid or missing GitHub token. Use: Authorization: Bearer <gh-personal-access-token>")
 		return
 	}
 
@@ -1485,6 +1689,12 @@ func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
 		for role := range roleClaimNeedsGrant {
 			role = normalizeAgentRole(role)
 			if set[role] {
+				roles = append(roles, role)
+			}
+		}
+		clankerRoles := cfg.Hub.ClankerAgentRoleSet()
+		for role := range ownerAssignableClankerRoles {
+			if clankerRoles[role] {
 				roles = append(roles, role)
 			}
 		}
@@ -2237,74 +2447,6 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 	return netguard.IsPrivateURL(ctx, rawURL, netguard.Resolver(privateURLResolver))
 }
 
-// validateGitHubToken checks a GitHub personal access token against the GitHub API
-// and returns the authenticated username, or empty string on failure.
-var (
-	ghTokenCacheMu sync.RWMutex
-	ghTokenCache   = map[string]ghTokenCacheEntry{}
-)
-
-const ghTokenCacheTTL = 5 * time.Minute
-
-type ghTokenCacheEntry struct {
-	username  string
-	expiresAt time.Time
-}
-
-// validateGitHubToken checks a token against the GitHub API user endpoint.
-// apiURL overrides the API base for GHE; pass empty for default github.com.
-func validateGitHubToken(token, apiURL string) string {
-	if token == "" {
-		return ""
-	}
-
-	ghTokenCacheMu.RLock()
-	if entry, ok := ghTokenCache[token]; ok && time.Now().Before(entry.expiresAt) {
-		ghTokenCacheMu.RUnlock()
-		return entry.username
-	}
-	ghTokenCacheMu.RUnlock()
-
-	userEndpoint := config.DefaultGitHubAPIURL + "/user"
-	ctx := context.Background()
-	if apiURL != "" && apiURL != config.DefaultGitHubAPIURL {
-		userEndpoint = apiURL + "/user"
-		// A configured API URL is intentionally chosen and may be private;
-		// githubTokenTransport still pins and checks every dial to it.
-		ctx = context.WithValue(ctx, githubTokenConfiguredTargetKey{}, true)
-	}
-
-	const tokenValidateTimeout = 10 * time.Second
-	client := &http.Client{
-		Timeout:       tokenValidateTimeout,
-		Transport:     githubTokenRoundTripper(),
-		CheckRedirect: githubTokenCheckRedirect,
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userEndpoint, nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		return ""
-	}
-	defer closeHTTPBody(resp.Body)
-	var user struct {
-		Login string `json:"login"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&user) != nil {
-		return ""
-	}
-
-	ghTokenCacheMu.Lock()
-	ghTokenCache[token] = ghTokenCacheEntry{username: user.Login, expiresAt: time.Now().Add(ghTokenCacheTTL)}
-	ghTokenCacheMu.Unlock()
-
-	return user.Login
-}
-
 // handleAPIv1 wraps contribute API endpoints with GitHub token auth.
 //
 // Authentication accepts BOTH the bearer scheme (hosted clients) and the legacy
@@ -2339,11 +2481,9 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+	username, failure := validateGitHubTokenDetail(token, s.deps.Config.GitHub.OAuthAPIURL())
 	if username == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"Invalid or missing GitHub token. Use: Authorization: Bearer <gh-token>"}`))
+		refuseUnverifiedGitHubIdentity(w, failure, "Invalid or missing GitHub token. Use: Authorization: Bearer <gh-token>")
 		return
 	}
 

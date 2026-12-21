@@ -26,6 +26,16 @@ const (
 // runtime editors substitute the same values so a cleared field restores the
 // default.
 const (
+	// DefaultClankerLaneClaimTTLS is how long a Clanker's lane claim is held
+	// without renewal when hub.clanker_lane_claim_ttl_s is unset. A minute is
+	// short on purpose: the claim is the only thing hiding the item from
+	// every other worker, renewal is one cheap call at a third of this
+	// value, and a dead holder must not strand the item.
+	DefaultClankerLaneClaimTTLS = 60
+	// MinClankerLaneClaimTTLS is the floor the loader accepts. Below it a
+	// single slow renewal round trip would lose a claim that is still being
+	// worked, which reads as duplicate work rather than as recovery.
+	MinClankerLaneClaimTTLS           = 15
 	DefaultEvalIntervalMaxS           = 1800
 	DefaultEvalIntervalWebhookS       = 900
 	DefaultWebhookWakeDebounceS       = 10
@@ -129,6 +139,19 @@ func (c *Config) applyCoinBudgetDefaults() {
 }
 
 func (c *Config) applyDefaults() {
+	// notifications.pr_events (#25215): off by default (Enabled stays false,
+	// so an upgrade sends nothing), with the spec's settle and coalescing
+	// windows. Explicit zero is treated as unset; a negative value is how an
+	// operator disables one of the waits.
+	if c.Notifications.PREvents.SettleWindow == 0 {
+		c.Notifications.PREvents.SettleWindow = DefaultPREventsSettleWindow
+	}
+	if c.Notifications.PREvents.BurstThreshold == 0 {
+		c.Notifications.PREvents.BurstThreshold = DefaultPREventsBurstThreshold
+	}
+	if c.Notifications.PREvents.BurstPeriod == 0 {
+		c.Notifications.PREvents.BurstPeriod = DefaultPREventsBurstPeriod
+	}
 	if c.AgentsGitHubAPIHourlyCap == 0 && !c.AgentsGitHubAPIHourlyCapSet {
 		c.AgentsGitHubAPIHourlyCap = DefaultAgentsGitHubAPIHourlyCap
 	}
@@ -273,6 +296,12 @@ func (c *Config) applyDefaults() {
 		c.Agents[name] = agent
 	}
 
+	if c.Hub.ClankerLaneClaimTTLS == 0 {
+		c.Hub.ClankerLaneClaimTTLS = DefaultClankerLaneClaimTTLS
+	}
+	if c.Hub.ClankerLaneClaimTTLS < MinClankerLaneClaimTTLS {
+		c.Hub.ClankerLaneClaimTTLS = MinClankerLaneClaimTTLS
+	}
 	if len(c.Hub.ContributeDenyTitles) == 0 {
 		c.Hub.ContributeDenyTitles = []string{
 			"*dependency dashboard*",

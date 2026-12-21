@@ -66,7 +66,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -159,6 +161,19 @@ type IssueStageResult struct {
 	// verification marker said complete and every guard held
 	// (closeVerifiedComplete).
 	VerifiedClosed int
+	// ClaimStageFallbacks counts issues whose claim-derived stage came from a
+	// claim the LIVE ledger no longer holds, so the reconciler re-derived
+	// 010-actionable instead of letting a stale stage/020-claimed stand
+	// (fallBackStaleClaimStage).
+	ClaimStageFallbacks int
+	// StageBackfilled counts writes that gave an open issue its first stage
+	// label — an issue the pass had left stageless (held, blocked, a
+	// standing tracker, work decided for a person, or sidelined by the
+	// issue filter) now derives stage/005-excluded, and an unstaged
+	// actionable issue derives 010/018 as it always did. One count per
+	// issue, on the write that lands the label; the steady state adds
+	// nothing, so the counter is the backfill's own progress meter.
+	StageBackfilled int
 }
 
 // issueStageRESTCaller tags the writes for /api/gh-rate-limits.
@@ -199,6 +214,10 @@ type IssueStageInput struct {
 	Reason    string // the bucket's reason; for "filtered", the label that parked it
 	ClaimKind string
 	ClaimedBy string
+	// ClaimAdvisory mirrors Issue.ClaimAdvisory: set when the live claim does
+	// not withhold the issue, so it must not stage it 020 either
+	// (hivecommons/hive#25661).
+	ClaimAdvisory string
 	// PRStarted is the live claim's PR evidence (Issue.ClaimPRStarted /
 	// stageengine.ClaimFact.PRStarted): the only thing that stages a
 	// claimed issue 030-pr-in-progress rather than 020-claimed.
@@ -251,6 +270,12 @@ type IssueStageInput struct {
 	// UpdatedAt and infers an assignee claim from Assignees.
 	UpdatedAt time.Time
 	Assignees []string
+	// Author and AuthorIsHuman are the enumeration's Issue fields of the
+	// same name (empty for a held item and for a work-detail row). The no-PR
+	// park hands them to the write-back gate, which needs the author to tell
+	// the hive's own issue from someone else's.
+	Author        string
+	AuthorIsHuman bool
 }
 
 // issueUntriaged reports whether an actionable issue derives
@@ -566,7 +591,7 @@ func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
 
 // issueStageInputFrom is the stage input for one actionable issue.
 func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees}
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, ClaimAdvisory: issue.ClaimAdvisory, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman}
 }
 
 // IssueStageInputs flattens an enumeration result into one row per open
@@ -726,6 +751,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.ClaimedByLapsed++
 			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
 		}
+		// The claim LABEL is derived state, not a fact: when the ledger holds
+		// no claim, a lingering hive/claimed-by-human is debris from a claim
+		// that ended and comes off now rather than withholding the issue from
+		// every queue until a human notices (hivecommons/hive#24141, #24407).
+		if client.reconcileStaleHumanClaimLabel(ctx, in, now, logger) {
+			res.ClaimedByLapsed++
+			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
+		}
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
@@ -782,6 +815,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			in.ClaimKind = ""
 			in.ClaimedBy = ""
 			in.PRStarted = false
+		}
+		if fellBack := client.fallBackStaleClaimStage(&in, now, logger); fellBack {
+			res.ClaimStageFallbacks++
 		}
 		in = client.withLedgerCover(in)
 		d := issueStageDecision(in, prStage)
@@ -938,6 +974,18 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		if out.Healed {
 			res.Healed++
 		}
+		// A write that gave a stageless issue its first stage label is the
+		// backfill the operator can watch drain: one count and one log line
+		// per issue, naming what the pass corrected and why. Held, blocked,
+		// tracker and sidelined issues land on 005-excluded; an unstaged
+		// actionable or discussion issue lands on 010/018 as it always did.
+		if err == nil && len(out.Added) > 0 && len(stagelabels.StageLabels(in.Labels)) == 0 {
+			res.StageBackfilled++
+			if logger != nil {
+				logger.Info("issue stage labels: backfilled a stage onto an issue the pass had left stageless",
+					"repo", in.Repo, "issue", in.Number, "stage", want.Stage.String(), "reason", reason)
+			}
+		}
 		if out.Stage == stagelabels.IssueNeedsDecision && slices.Contains(out.Removed, legacyIssueNeedsDecisionStageLabel) {
 			res.NeedsDecisionRestaged++
 		}
@@ -956,6 +1004,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 				res.LegacyDecisionMigrated += n
 				legacyCarriers[in.Repo]--
 			}
+		}
+		if err == nil && out.Changed() {
+			// This pass owns the item's stage for the rest of the cycle: an
+			// out-of-cycle fact derived from the snapshot we just overtook
+			// must not write it back (stage_revision.go, #25097).
+			client.noteStageRevision(client.IssueStageRef(in.Repo, in.Number), out.Stage, now)
 		}
 		if logger != nil && (out.Changed() || err != nil) {
 			logger.Info("issue stage labels reconciled", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)
@@ -990,6 +1044,84 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 	return res
 }
 
+// staleClaimStageReportMax bounds the once-per-issue reconciler report. Past
+// it the ledger is dropped wholesale, like the hive's other bounded caches: a
+// re-report after the drop costs one log line.
+const staleClaimStageReportMax = 4096
+
+// staleClaimStageReports is the once-per-issue report ledger for
+// fallBackStaleClaimStage, so a claim stage that stays stale logs once, not on
+// every enumeration cycle.
+var staleClaimStageReports = struct {
+	mu       sync.Mutex
+	reported map[string]bool
+}{}
+
+// resetStaleClaimStageReports clears the once-per-issue ledger; tests call it
+// so each case starts from "never reported".
+func resetStaleClaimStageReports() {
+	staleClaimStageReports.mu.Lock()
+	defer staleClaimStageReports.mu.Unlock()
+	staleClaimStageReports.reported = nil
+}
+
+func reportStaleClaimStage(logger *slog.Logger, repo string, number int, claimedBy string) {
+	key := strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
+	staleClaimStageReports.mu.Lock()
+	if staleClaimStageReports.reported == nil || len(staleClaimStageReports.reported) >= staleClaimStageReportMax {
+		staleClaimStageReports.reported = map[string]bool{}
+	}
+	first := !staleClaimStageReports.reported[key]
+	staleClaimStageReports.reported[key] = true
+	staleClaimStageReports.mu.Unlock()
+	if !first || logger == nil {
+		return
+	}
+	logger.Info("issue stage labels: claim-derived stage has no live claim in the ledger; re-deriving 010-actionable",
+		"repo", repo, "issue", number, "claim_holder", claimedBy)
+}
+
+// fallBackStaleClaimStage keeps stage/020-claimed tied to the LIVE claim
+// ledger. An issue's claim state is read from the forge (a marker comment or
+// an assignee), and the assignee inference runs for a TTL measured from the
+// issue's updated_at — which the hive's own stage-label write bumps. An
+// issue whose claim had already vanished therefore re-inferred a claim from
+// its lingering assignee every time the stage label settled, flipping
+// 010 → 020 → 010 about once an hour with no PR and no ledger entry
+// (hivecommons/hive#25178, #25179, #25180).
+//
+// So the claim stage is never honoured on the forge's word alone: when the
+// hive has a claim ledger (GET /api/claims), a 020 derivation needs a live
+// claim there too, otherwise the item is re-derived 010-actionable in this
+// cycle. The fall-back is idempotent — the next cycle derives the same 010
+// from the same ledger and plans no write — and it never touches an issue at
+// 020 whose claim the ledger does hold. It is skipped entirely when no ledger
+// is installed (claims off), where "no live claim" cannot be known.
+func (c *Client) fallBackStaleClaimStage(in *IssueStageInput, now time.Time, logger *slog.Logger) bool {
+	if c == nil || in == nil || in.ClaimedBy == "" {
+		return false
+	}
+	// Only a plain claim row: a claim carrying PR evidence derives 030 and a
+	// PR-covering claim derives 040, both of which the PR lanes own.
+	if in.PRStarted || in.Claim != nil {
+		return false
+	}
+	if in.Bucket != "" && in.Bucket != workBucketClaimed {
+		return false
+	}
+	live, installed := c.HasLiveIssueClaim(in.Repo, in.Number, now)
+	if !installed || live {
+		return false
+	}
+	claimedBy := in.ClaimedBy
+	in.Bucket = ""
+	in.ClaimedBy = ""
+	in.ClaimKind = ""
+	in.PRStarted = false
+	reportStaleClaimStage(logger, in.Repo, in.Number, claimedBy)
+	return true
+}
+
 // noteIssueCoveringPR mirrors stageengine's covering-PR note for the
 // sweep's own Observe (which runs whether or not a label write follows):
 // the ledger's claiming PR while the issue is at 040, nothing otherwise.
@@ -1011,31 +1143,36 @@ func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, i
 	store.SetCoveringPR(key, stagelabels.Key(owner+"/"+name, in.Claim.PRNumber))
 }
 
-// withLedgerCover gives a reporter_triage row the claim ledger's open
-// covering PR, so the issue derives 040 under it exactly as the
-// claim-ledger backfill (BackfillCoveredByLedger) and the out-of-cycle
-// facts (enrichCoveringPR) do. The reporter-trust gate lists such an issue
-// before the duplicate-PR guard buckets claimed_by_pr, so the row never
-// carried the claim: the sweep derived 015 from the bucket, the backfill
-// moved the record to 040 under the PR, and the next sweep wrote 015 back,
-// a flip on every pass. A covering PR outranks 015, which is a tracking
-// state and not a gate (a claim or a covering PR settles triage). Only a
-// claim the guard would suppress the issue for counts
-// (IssueClaim.CoversOpenIssue), through the same lookup the out-of-cycle
-// facts read, which applies the red, stale PR release valve. That valve
-// reads the last published actionable result (cmd/hive's b.lastActionable)
-// here and this cycle's result in the backfill, so the two can disagree for
-// at most one pass when a covering PR turns red and stale or recovers. The
-// row and its bucket are untouched: the gate still keeps the issue off every
-// agent queue, and the dashboard still reads it as awaiting admission. The
-// sweep's PR-link safeguard skips the row too, so the cover adds no hive
-// write beyond the stage label.
+// withLedgerCover gives a row the claim ledger's open covering PR, so the
+// issue derives 040 under it exactly as the claim-ledger backfill
+// (BackfillCoveredByLedger) and the out-of-cycle facts (enrichCoveringPR) do.
+// Every row the sweep sees without a claim of its own is asked, for each
+// bucket a cover settles (coverSettlesBucket): the duplicate-PR guard only
+// annotates the issues on its actionable list, so a row that reaches the
+// sweep any other way — the reporter-trust gate lists an issue before the
+// guard buckets it claimed_by_pr, and a work-detail row is rebuilt from the
+// bucket alone — carried no claim and fell back to its bucket's stage. That
+// is how an issue stayed at 015 (a flip on every pass with the backfill's
+// 040) and, worse, at stage/010-actionable while the scanner lane refused the
+// same issue under open_pr_claim: the board advertised work no scanner could
+// take (hivecommons/pluk#601, #611).
+//
+// The predicate is the lane's own (IssueClaim.OpenPRClaim), not the narrower
+// CoversOpenIssue: admission refuses a hive-authored non-closing reference
+// claim the agent-side duplicate guard deliberately keeps visible, so the
+// stage must read the reference as a cover too (040 with the partial reason).
+// A row that already carries a claim is left alone — that claim's decision
+// (a red+stale release, a reopen) is the guard's answer for this cycle — and
+// a row in any other bucket keeps it (coverSettlesBucket). The row's bucket
+// is not overwritten here: the gate still keeps the issue off every agent
+// queue, and the sweep's PR-link safeguard skips it, so the cover adds no
+// hive write beyond the stage label.
 func (c *Client) withLedgerCover(in IssueStageInput) IssueStageInput {
-	if c == nil || in.Bucket != workBucketReporterTriage || in.Claim != nil {
+	if c == nil || in.Claim != nil || !coverSettlesBucket(in.Bucket) {
 		return in
 	}
 	claim, ok := c.ledgerClaim(c.IssueStageRef(in.Repo, in.Number))
-	if !ok || !claim.CoversOpenIssue() {
+	if !ok || !claim.OpenPRClaim() {
 		return in
 	}
 	// The ledger may hold the PR's repo by its short name; qualify it with

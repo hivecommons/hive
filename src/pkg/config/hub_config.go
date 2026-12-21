@@ -63,6 +63,8 @@ type ContributeAnnouncement struct {
 // ContributeConfig groups operator-facing settings for contributor surfaces that
 // are not admission/queue controls.
 type ContributeConfig struct {
+	// ExternalAgentJoin enables sponsor-authenticated contributor MCP enrollment.
+	ExternalAgentJoin bool `yaml:"external_agent_join,omitempty" json:"external_agent_join,omitempty"`
 	// TokenMaxAge bounds registration tokens (Go duration; default 2160h / 90 days).
 	TokenMaxAge string `yaml:"token_max_age,omitempty" json:"token_max_age,omitempty"`
 	// TokenIdleMax optionally expires unused registration tokens (default off).
@@ -146,6 +148,16 @@ type HubConfig struct {
 	AutoUpgrade         bool   `yaml:"auto_upgrade"`
 	AutoUpgradeMode     string `yaml:"auto_upgrade_mode,omitempty"`
 	ContributeSuspended bool   `yaml:"contribute_suspended"`
+	// ReworkAcceptWindowS is how long, in seconds, the current claim holder has
+	// to accept the rework of an item whose PR has failed CI or had changes
+	// requested at its current head (hub.rework_accept_window_s). The offer is
+	// made by the hub's rework-call sweep (claims_rework.go); a holder that does
+	// not renew or re-claim inside the window loses the claim, whatever its
+	// connection state, and the item returns to the ready pool. Unset uses
+	// DefaultReworkAcceptWindow; an explicit 0 turns the rule off; values below
+	// MinReworkAcceptWindow or above MaxReworkAcceptWindow are rejected by
+	// ValidateReworkAcceptWindow. Resolve with EffectiveReworkAcceptWindow.
+	ReworkAcceptWindowS *int `yaml:"rework_accept_window_s,omitempty" json:"rework_accept_window_s,omitempty"`
 	// Tunnel opens one outbound, authenticated WebSocket to the hub so a
 	// self-hosted hive that is not publicly reachable (tailnet, NAT) still
 	// serves contributor relays. Off by default. See docs/register-self-hosted-hive.md.
@@ -458,6 +470,19 @@ type HubConfig struct {
 	// refused at load, because it could never take effect. Resolve through
 	// HasClankerAgentGrant/ClankerAgentAllowed.
 	ClankerAgentGrants []ClankerAgentGrant `yaml:"clanker_agent_grants,omitempty" json:"clanker_agent_grants,omitempty"`
+	// ClankerLaneClaimTTLS is how long a Clanker's lane claim
+	// (/api/contribute/role-work/{claim,renew}) is held without renewal. It
+	// exists because the claim is the ONLY thing that keeps an item away from
+	// every other worker: the lane claim store is in memory and expires on
+	// this deadline, so a Clanker that dies without releasing leaves its
+	// items unoffered for exactly this long. The default is deliberately
+	// short (see DefaultClankerLaneClaimTTLS) because renewal is one cheap
+	// HTTP call and a dead holder is the failure worth bounding. A relay
+	// renews at a third of this value, so nothing is lost to a single slow
+	// request. Zero means the default; the loader raises anything below
+	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
+	// the next claim or renew without a restart.
+	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

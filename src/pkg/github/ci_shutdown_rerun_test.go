@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -72,6 +73,47 @@ func TestRerunShutDownCIHead(t *testing.T) {
 		}}})
 		c := newTestClient(t, srv, "org", []string{"org/repo"})
 		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Skipped != "not-shutdown" {
+			t.Fatalf("outcome = %+v, want skipped not-shutdown", got)
+		}
+		if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+			t.Fatalf("reruns = %v, want none", reruns)
+		}
+	})
+
+	t.Run("failed runs on git transport are re-run", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Runs: []sharedCIRerunRun{
+			failedRun(21, 1),
+			failedRun(22, 2),
+		}}})
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		c.gitTransportCheck = func(context.Context, string, string, *gh.WorkflowRun) bool { return true }
+		got, err := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if !got.Rerun || got.Skipped != "" {
+			t.Fatalf("outcome = %+v, want a re-run", got)
+		}
+		if reruns, _, _ := fake.snap(); len(reruns) != 2 || reruns[0] != 21 || reruns[1] != 22 {
+			t.Fatalf("rerun-failed-jobs calls = %v, want [21 22]", reruns)
+		}
+	})
+
+	t.Run("failed runs not on git transport are the contributor's", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Runs: []sharedCIRerunRun{
+			failedRun(21, 1),
+		}}})
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		c.gitTransportCheck = func(context.Context, string, string, *gh.WorkflowRun) bool { return false }
 		got, err := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
 		if err != nil {
 			t.Fatalf("rerun: %v", err)

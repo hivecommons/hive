@@ -428,7 +428,17 @@ func New(path string, policy Policy, hooks Hooks) (*Ledger, error) {
 		path:       path,
 		policy:     policy,
 		hooks:      hooks,
-		now:        time.Now,
+		// UTC, not the process's local clock: every instant the ledger
+		// RECORDS (ClaimedAt, ExpiresAt, listing and trail times) is derived
+		// from this clock and is serialized straight into /api/claims and the
+		// persisted ledger. With time.Now the host's zone leaked into those
+		// fields, so one record read `claimed_at: ...Z` next to
+		// `expires_at: ...-05:00` and an operator (or any reader that drops
+		// the offset) saw a live claim as expired HOURS early — the hive's own
+		// hive read a PR-held claim as "expired three hours ago" at 13:10Z
+		// when it was live until 15:08Z. Comparisons were always absolute, so
+		// this changes presentation only, never liveness.
+		now: func() time.Time { return time.Now().UTC() },
 	}
 	err := l.load()
 	return l, err
@@ -760,6 +770,16 @@ func (l *Ledger) ForceReleaseClaim(c Claim, actor, reason string) bool {
 	return true
 }
 
+// ReleaseClaimRevision drops c only while the ledger still holds that exact
+// revision of it (see ForceReleaseClaim): a renewal, a takeover or a PR hold
+// that landed after the caller observed c leaves the successor in place. It is
+// the release primitive for a decision made about an OBSERVED claim — the
+// liveness reaper's grace window is the motivating case — where releasing
+// whatever the key holds now would undo a claim re-asserted in the meantime.
+func (l *Ledger) ReleaseClaimRevision(c Claim, reason string) bool {
+	return l.ForceReleaseClaim(c, "", reason)
+}
+
 // ReleaseBlocked rechecks non-human claims against the admission gate. Failed
 // lookups preserve claims. A concurrent renewal or takeover also preserves the
 // new claim: only the exact snapshot checked outside the lock may be removed.
@@ -887,6 +907,11 @@ const ReasonPRAdopted = "pr_adopted"
 // that held the claim is gone, so the issue goes back to the pool at once
 // instead of sitting at stage/020-claimed until the agent TTL lapses.
 const ReasonHolderRelaunched = "holding agent relaunched"
+
+// ReasonHolderReleased is the release reason recorded when a hive agent gave
+// its own claim back with `/unclaim` in a comment it relayed
+// (hivecommons/hive#25645).
+const ReasonHolderReleased = "released by the holding agent"
 
 // ReasonExpired is the release reason the ledger records when a claim's TTL
 // lapses without a renew. Hooks treat it as the one release that needs no

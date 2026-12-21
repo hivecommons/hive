@@ -200,9 +200,8 @@ func TestInboxFolderDeleteReturnsItemsToInbox(t *testing.T) {
 	}
 }
 
-// GET /api/inbox?sort=oldest is the dated sequence of the newest-first
-// total order reversed, with undated items still pinned last (in both
-// directions, "No date" never opens the list); the default stays newest.
+// GET /api/inbox?sort=oldest is the sequence of the newest-first total
+// order reversed, every item dated; the default stays newest.
 func TestInboxListSortOrders(t *testing.T) {
 	s, _ := newInboxFolderTestServer(t)
 	newest := doGetInboxAs(s, "ana")
@@ -245,10 +244,10 @@ func TestInboxListSortOrders(t *testing.T) {
 	}
 }
 
-// The undated item closes both orders. The fixture adds, next to the dated
-// fact, one whose source never provided a timestamp: newest lists it last,
-// oldest still lists it last, never first.
-func TestInboxListOldestKeepsUndatedLast(t *testing.T) {
+// A fact whose source never provided a timestamp is dated by the hive's
+// ingest time, never left undated: it carries a real date, marked as ingest so
+// the dashboard labels it, and both sort orders use that same resolved date.
+func TestInboxListDatesAnUndatedFactByIngestTime(t *testing.T) {
 	s, deps := apiServer(t)
 	deps.Config.Inbox = config.InboxConfig{Spek: config.InboxSpek{Repo: "myorg/rfcs"}}
 	base := t.TempDir()
@@ -256,7 +255,7 @@ func TestInboxListOldestKeepsUndatedLast(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	undatedFact := "---\ntitle: Undated note\nsource: plaud\nconnector: plaud\nsource_id: rec-undated\nstatus: active\nattr_plaud_file_id: rec-undated\n---\n\n# Undated note\n"
+	undatedFact := "---\ntitle: Renamed note\nsource: plaud\nconnector: plaud\nsource_id: rec-undated\nstatus: active\nattr_plaud_file_id: rec-undated\n---\n\n# Renamed note\n"
 	for name, fact := range map[string]string{"plaud-plaud-rec-1.md": inboxTestFact, "plaud-plaud-rec-undated.md": undatedFact} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(fact), 0o644); err != nil {
 			t.Fatal(err)
@@ -268,8 +267,23 @@ func TestInboxListOldestKeepsUndatedLast(t *testing.T) {
 	deps.Inbox = svc
 
 	newest := doGetInboxAs(s, "ana")
-	if len(newest.Items) != 2 || !newest.Items[1].RecordedAt.IsZero() {
-		t.Fatalf("newest items = %+v, want the undated item last", newest.Items)
+	if len(newest.Items) != 2 {
+		t.Fatalf("newest items = %+v", newest.Items)
+	}
+	newestPos := -1
+	for i, it := range newest.Items {
+		if it.RecordedAt.IsZero() {
+			t.Fatalf("an item reached the list without a date: %+v", it)
+		}
+		if it.ID == "rec-undated" {
+			newestPos = i
+			if it.DateSource != inbox.DateSourceIngest {
+				t.Fatalf("undated item = %+v, want an ingest date source", it)
+			}
+		}
+	}
+	if newestPos < 0 {
+		t.Fatal("the fixture's undated fact was not listed")
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox?sort=oldest", nil)
 	req.Header.Set("X-Hive-Role", "read-write")
@@ -279,11 +293,18 @@ func TestInboxListOldestKeepsUndatedLast(t *testing.T) {
 		t.Fatalf("sort=oldest = %d", rec.Code)
 	}
 	oldest := decodeInboxList(t, rec.Body.Bytes())
-	if len(oldest.Items) != 2 || !oldest.Items[1].RecordedAt.IsZero() {
-		t.Fatalf("oldest items = %+v, want the undated item still last, never first", oldest.Items)
+	if len(oldest.Items) != 2 {
+		t.Fatalf("oldest items = %+v", oldest.Items)
 	}
-	if oldest.Items[0].ID != "rec-1" {
-		t.Fatalf("oldest first = %s, want the dated item", oldest.Items[0].ID)
+	// Oldest is the same resolved date reversed: the ingest-dated item holds
+	// the mirrored position, and it is still dated in this order too.
+	if oldest.Items[len(oldest.Items)-1-newestPos].ID != "rec-undated" {
+		t.Fatalf("oldest items = %+v, want the ingest-dated item at the reverse of its newest position", oldest.Items)
+	}
+	for _, it := range oldest.Items {
+		if it.RecordedAt.IsZero() {
+			t.Fatalf("an item reached the oldest list without a date: %+v", it)
+		}
 	}
 }
 

@@ -856,12 +856,7 @@ func (c *Client) trySentinelPR(ctx context.Context, displayRepo, owner, repo str
 		return SentinelSweepEvent{}, false, nil
 	}
 	event := SentinelSweepEvent{Number: number, Author: author, Title: pr.GetTitle(), HeadSHA: head, Findings: findings, Blocked: decision.Block, TrustedReason: decision.TrustedReason}
-	digest := sentinelFlaggedDigest(findings, files)
-	markerBody := SentinelComment(decision, head, author, findings)
-	if origin > 0 {
-		markerBody += sentinelAdoptedNote(origin, codeAuthor)
-	}
-	markerBody = sentinelWithDigest(markerBody, digest)
+	markerBody, digest := sentinelMarkerBody(decision, head, author, findings, files, origin, codeAuthor)
 	// The write-back gate: a finding on a PR nobody opted in, below the
 	// level the sentinel kind needs, is recorded (dashboard, /api/sentinel,
 	// review evidence) but never commented or labelled (torch-spyre,

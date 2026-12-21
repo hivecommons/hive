@@ -131,6 +131,34 @@ hive-review <number> --repo <owner>/<repo> --comment \
   --body-file /tmp/<unique>.md --verdict-file /tmp/<unique>.verdict.json
 ```
 
+### Fan-out mode: one sub-agent per perspective (opt-in)
+
+A local reviewer worker can run in fan-out mode (`HIVE_REVIEWER_FARM_FANOUT=1`).
+When it does, it spawns one sub-agent per configured perspective and runs them
+concurrently instead of judging every perspective in one pass.
+
+In fan-out mode:
+
+- Each sub-agent is **read-only**. It reads the repository, the PR diff, the
+  changed files and the CI results, and returns one JSON verdict object. It
+  must not run `gh`, must not run `hive-review` or any other review or
+  verdict shim (including the out-of-hive verdict client
+  hive-review-verdict), and must not post, comment, label, review, approve,
+  merge or close anything. Its only output is its verdict object.
+- **Only the parent worker publishes.** It collects the reports into one JSON
+  array, writes the single review comment, and submits the array once:
+  `--verdict-file` with an array through `hive-review`, or `--verdicts-file`
+  through the out-of-hive verdict client. The hive validates every element,
+  posts one COMMENT review for the whole array, and records every
+  perspective.
+- A missing perspective is worse than a slow one. The parent re-asks a
+  sub-agent that returns nothing, invalid JSON, another PR or head, or a
+  duplicate perspective, rather than submitting an incomplete set.
+
+Fan-out changes who does the reading, not what is delivered: the array, the
+one comment, the COMMENT event and the one verdict per perspective rule are
+the same as a single-session review.
+
 ### Put line findings on the line
 
 Maintainers ack and resolve findings one at a time, and they can only do that
@@ -265,6 +293,39 @@ already exists.
 Now that you post in public, this matters more than it used to, not less. A
 false positive used to land in a file nobody read. It now lands on a
 contributor's pull request, under your name, and costs them time to refute.
+
+## Read the PR through the hive, not through `gh`
+
+The hive serves one pull request's review inputs at
+`GET /api/contribute/pr-read?repo=<owner/repo>&number=<N>[&head=<sha>]`, behind
+the same Clanker reviewer gate and repository grant as the review queue. It
+returns the repo, number, current head SHA, title, author and base, every
+changed file with its patch hunks, and the head's check summary. `bin/hive-pr-read.sh
+--repo <owner/repo> --number <N>` calls it with the reviewer token you already
+hold.
+
+**The rule: read the diff and the checks from that endpoint, and use `gh` only
+when the endpoint cannot supply the fact.** This is not a preference. Every
+`gh pr view`, `gh pr diff` and `gh pr checks` you run spends the same shared
+hourly GitHub budget the whole fleet works from, and a reviewer that spends
+dozens of calls per turn starves every other agent. The endpoint costs the hive
+a handful of cached App reads instead, and returns the same facts.
+
+The endpoint cannot supply, so `gh` (or `hive-gh` on Forgejo) or a clone is
+still correct for:
+
+- a fact outside the PR itself, such as the repository at merge-base, a file
+  the diff does not touch, the callers of a changed function, or a linked issue
+  and its comments;
+- the compare between an earlier reviewed head and the current one, when a row
+  says `[hive-reviewed-earlier: …]`;
+- anything the payload marks as missing: `patch_missing` on a file, a
+  `files_truncated` listing, or `checks.state: none` when you know CI ran.
+
+If `head_mismatch` is true, the queue row named a head the PR has moved past.
+The payload describes the current head; review that, and say in your comment
+that the row was stale rather than presenting findings against a head that no
+longer exists.
 
 ### When to read the PR body — order matters
 
@@ -504,8 +565,10 @@ treatments, decided by what the diff touches, not by what the body claims.
 A breadth review is a **verdict plus a single short comment**: one or two
 sentences saying what you read and whether it is correct, with a file:line
 when there is a finding. No per-perspective treatment: you do not analyse
-the PR once per perspective or write a section per perspective. The verdict
-file is still the full array the relay requires, one object per perspective,
+the PR once per perspective or write a section per perspective. (Fan-out mode
+is the opt-in exception: there the parent delegates one perspective each to
+read-only sub-agents, but it still delivers the same array and the same one
+comment.) The verdict file is still the full array the relay requires, one object per perspective,
 each with a one-line summary and `findings` only where you found something.
 If the PR has nothing worth saying, use `--record-verdict` and post nothing.
 Read the diff and the files it touches; the rule that you read the code still

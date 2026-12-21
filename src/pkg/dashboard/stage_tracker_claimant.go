@@ -30,8 +30,13 @@ type StageTrackerClaimant struct {
 	// is the shared contributor registration, so this is what tells two relay
 	// sessions under one id apart, and what the row's actor label carries when
 	// the holder is a clanker (actor_kind.go).
-	Session string     `json:"session,omitempty"`
-	Since   *time.Time `json:"since,omitempty"`
+	Session string `json:"session,omitempty"`
+	// ContributorID is the relay identity (c-<hex>) behind a contributor
+	// claim, when the ledger recorded one. It lets a row's hover name the same
+	// relay the decision dialog names. It is an identity, NOT a login: it is
+	// never a source for an avatar URL on its own.
+	ContributorID string     `json:"contributor_id,omitempty"`
+	Since         *time.Time `json:"since,omitempty"`
 	// ExpiresAt is when the holder's claim lapses unless renewed. It is
 	// carried only for ledger claims (the claim itself knows its lease);
 	// marker, assignee and author derivations leave it empty, and the phone
@@ -99,6 +104,7 @@ func stageTrackerIssueClaimant(in stageTrackerClaimInputs) *StageTrackerClaimant
 		case claims.KindContributor, claims.KindExternal:
 			out.Kind, out.Login = claimantKindClanker, c.Holder
 			out.Session = c.Session
+			out.ContributorID = contributorIDFromHolderID(c.HolderID)
 		default:
 			out.Kind, out.Login = claimantKindPerson, c.Holder
 		}
@@ -293,6 +299,18 @@ func (s *Server) stageTrackerLiveIssueClaim(repo string, number int, issue githu
 	return c
 }
 
+// contributorIDFromHolderID extracts the relay identity from a claim's
+// HolderID, which may carry a session suffix ("c-<hex>#session"). Anything that
+// is not the c-<hex> shape is dropped rather than displayed: a row must not
+// present a session label as if it were a contributor id.
+func contributorIDFromHolderID(holderID string) string {
+	id, _, _ := strings.Cut(strings.TrimSpace(holderID), "#")
+	if !contributorIDLikeRE.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
 // stageTrackerLiveClaimReason is the row reason a claim read from the claim
 // record carries instead of the stale stage labels' own.
 const stageTrackerLiveClaimReason = "live claim (claim record; labels lag)"
@@ -321,6 +339,9 @@ func stageTrackerPromoteLiveClaim(it *StageTrackerItem, c *claims.Claim) bool {
 	it.StageSlug = stage.Slug()
 	it.StageLabel = stage.Label()
 	it.Reason = stageTrackerLiveClaimReason
+	// The caption and actor were written for 010-actionable ("waiting for
+	// the scanner"); a promoted row is claimed, so it reads as claimed.
+	it.Caption, it.Actor = stageTrackerCaption(stage, it.Reason, it.Author, it.Kind, it.Mirrored, stagelabels.Record{}, false, it.LinkedPR, it.Head)
 	if !c.ClaimedAt.IsZero() {
 		since := c.ClaimedAt
 		it.StageSince = &since

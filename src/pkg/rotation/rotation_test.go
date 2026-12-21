@@ -271,3 +271,100 @@ func TestHeadroomMarshalJSONPlanType(t *testing.T) {
 		t.Fatalf("plan_type missing from reading with a plan: %s", data)
 	}
 }
+
+// hivecommons/hive#25260: a provider no lane runs on (here an exhausted
+// google plan) must not be the floor a lane on another provider reads.
+func TestLowestPctRemainingForSkipsOtherProviders(t *testing.T) {
+	now := time.Now()
+	resp := HeadroomResponse{Providers: []Headroom{
+		{Provider: "anthropic", Available: true, PctRemaining: 41, CapturedAt: now},
+		{Provider: "google", Available: false, PctRemaining: 0, CapturedAt: now},
+	}}
+	if pct, ok := resp.LowestPctRemainingFor("anthropic"); !ok || pct != 41 {
+		t.Fatalf("LowestPctRemainingFor(anthropic) = %v, %v; want 41, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingFor(""); !ok || pct != 0 {
+		t.Fatalf("LowestPctRemainingFor(\"\") = %v, %v; want 0, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemaining(); !ok || pct != 0 {
+		t.Fatalf("LowestPctRemaining() = %v, %v; want 0, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingFor("openai"); ok || pct != 0 {
+		t.Fatalf("LowestPctRemainingFor(openai) = %v, %v; want 0, false", pct, ok)
+	}
+}
+
+// A lane that spends several providers reads the lowest of them, an empty or
+// unmatched set has no reading at all, and a provider whose probe failed for
+// a credential or configuration reason never contributes one.
+func TestLowestPctRemainingForProviders(t *testing.T) {
+	now := time.Now()
+	probeErr := func(cause ProbeErrorCause, stale bool) error {
+		return withCause(cause, errors.New("probe failed"))
+	}
+	resp := HeadroomResponse{Providers: []Headroom{
+		{Provider: "anthropic", Available: true, PctRemaining: 98, CapturedAt: now},
+		{Provider: "openai", Available: true, PctRemaining: 40, CapturedAt: now},
+		{Provider: "github", Available: false, PctRemaining: 2, CapturedAt: now},
+		{Provider: "aws-kiro", Available: true, PctRemaining: 0, CapturedAt: now, ProbeErr: probeErr(ProbeCauseNoCredentials, false), ProbeErrCause: ProbeCauseNoCredentials},
+		{Provider: "google", Available: true, PctRemaining: 0, CapturedAt: now, ProbeErr: probeErr(ProbeCauseNoCredentials, true), ProbeErrCause: ProbeCauseNoCredentials, Stale: true},
+		{Provider: "deepseek", Available: true, PctRemaining: 30, CapturedAt: now, ProbeErr: probeErr(ProbeCauseRateLimited, true), ProbeErrCause: ProbeCauseRateLimited, Stale: true},
+	}}
+	if pct, ok := resp.LowestPctRemainingForProviders([]string{"anthropic"}); !ok || pct != 98 {
+		t.Fatalf("reviewer providers = %v, %v; want 98, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingForProviders([]string{"anthropic", "openai"}); !ok || pct != 40 {
+		t.Fatalf("anthropic+openai = %v, %v; want 40, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingForProviders([]string{"anthropic", "aws-kiro", "google"}); !ok || pct != 98 {
+		t.Fatalf("with credential-failed providers = %v, %v; want 98, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingForProviders([]string{"anthropic", "deepseek"}); !ok || pct != 30 {
+		t.Fatalf("stale rate-limited last-good reading = %v, %v; want 30, true", pct, ok)
+	}
+	if _, ok := resp.LowestPctRemainingForProviders([]string{"aws-kiro", "google"}); ok {
+		t.Fatal("credential-failed providers alone must not yield a reading")
+	}
+	if _, ok := resp.LowestPctRemainingForProviders(nil); ok {
+		t.Fatal("an empty provider set must be unknown, not every provider")
+	}
+	if _, ok := resp.LowestPctRemainingForProviders([]string{"not-a-provider"}); ok {
+		t.Fatal("an unmatched provider set must be unknown")
+	}
+}
+
+func TestPaceWindowPicksTheLongestAccountWindowOfTheMostUsedProvider(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(72 * time.Hour)
+	week := func(used int) LimitWindow {
+		return LimitWindow{ID: "weekly", Kind: "weekly", PercentUsed: used, ResetAt: reset, DurationMins: 10080}
+	}
+	session := LimitWindow{ID: "session", Kind: "session", PercentUsed: 99, ResetAt: now.Add(time.Hour), DurationMins: 300}
+	scoped := week(95)
+	scoped.Scope = map[string]string{"model": "x"}
+	account := week(60)
+	account.Scope = map[string]string{"unit": "tokens"}
+	resp := HeadroomResponse{Providers: []Headroom{
+		{Provider: "anthropic", Available: true, CapturedAt: now, Limits: []LimitWindow{session, scoped, account, week(40)}},
+		{Provider: "openai", Available: true, CapturedAt: now, Limits: []LimitWindow{week(20)}},
+		{Provider: "failed", Limits: []LimitWindow{week(100)}},
+	}}
+	got, ok := resp.PaceWindow(now)
+	if !ok || got.ID != "weekly" || got.PercentUsed != 60 || !got.ResetAt.Equal(reset) {
+		t.Fatalf("window = %+v, %v; want the account-wide weekly window at 60%%", got, ok)
+	}
+}
+
+func TestPaceWindowNeedsALengthAndAFutureReset(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	for name, w := range map[string]LimitWindow{
+		"no length":            {Kind: "weekly", PercentUsed: 50, ResetAt: now.Add(time.Hour)},
+		"no reset":             {Kind: "weekly", PercentUsed: 50, DurationMins: 10080},
+		"reset is in the past": {Kind: "weekly", PercentUsed: 50, ResetAt: now.Add(-time.Hour), DurationMins: 10080},
+	} {
+		resp := HeadroomResponse{Providers: []Headroom{{Provider: "p", Available: true, CapturedAt: now, Limits: []LimitWindow{w}}}}
+		if got, ok := resp.PaceWindow(now); ok {
+			t.Errorf("%s: got %+v, want no window", name, got)
+		}
+	}
+}

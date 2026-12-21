@@ -333,6 +333,8 @@
       "IntervalS": 600,
       "Model": "judge-small",
       "TranscriptLines": 400,
+      "ReasoningEffort": "none",
+      "MaxTokens": 300,
       "OnDivergence": "nudge",
       "ExemptAgents": [
         "scribe"
@@ -504,7 +506,12 @@
     "Telegram": null,
     "MSTeams": null,
     "Discord": null,
-    "GitHubActivity": null
+    "GitHubActivity": null,
+    "pr_events": {
+      "settle_window": 300000000000,
+      "burst_threshold": 5,
+      "burst_period": 120000000000
+    }
   },
   "Dashboard": {
     "Port": 8080,
@@ -704,6 +711,7 @@
     "ContributeQueueHoldReasons": null,
     "ContributeRequireExplicitAccept": null,
     "ContributeDelegatableRoles": null,
+    "clanker_lane_claim_ttl_s": 60,
     "StandbyContributors": null,
     "StandbyModelTiers": null,
     "StandbyItemTiers": null,
@@ -911,6 +919,9 @@
   "ask": {
     "kapa": {},
     "limits": {},
+    "discord": {}
+  },
+  "intake": {
     "discord": {}
   },
   "duplicate_sweep": {},

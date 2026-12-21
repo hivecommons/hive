@@ -140,6 +140,8 @@ flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
 Omitting it leaves GitHub's default (`completed`). The flag is ignored when
 closing a pull request and does not bypass any close gate for issues.
 
+Pass `--override-reason "<text>"` (or `--body`) to say why you are closing. The hive posts that text on the item just before it closes it, so the reader sees the reason. On a person's bug report under the reporter-confirmation gate, the same text is posted inside the override note instead.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open
@@ -227,7 +229,9 @@ needs no human and no separate claim call. Only a real conflict is refused: a
 parent another principal already holds (`reason=parent_claimed`) is not broken
 down by this agent, the holder's own children are allowed, and a breakdown
 already in progress continues without a fresh claim check. A concurrent
-decomposition that loses the claim race is refused the same way. Without this,
+decomposition that loses the claim race is refused the same way. If the claim
+gate refuses to admit the parent (for example, because of a hold or never-claim
+label), the breakdown is refused with `reason=parent_claim_refused`. Without this,
 a spec can be split while nobody holds it and two agents build the same
 feature ([#23961](https://github.com/hivecommons/hive/issues/23961)).
 
@@ -544,8 +548,8 @@ The watcher prefixes the body with the marker `<!-- hive:blocked-on
 pr=o/r#13092 -->`, strips any `@login` mention from it (the PR's author is not
 asked to do the hive's work; address them only in a review comment on their
 own PR), adds the `blocked` label and removes `help wanted`. A `blocked` issue
-is filed under the enumeration's filtered bucket, derives no stage label,
-and every automated claim producer — governor kicks, the contributor relay,
+is filed under the enumeration's filtered bucket, derives `stage/005-excluded`
+(the reason names the blocker, `blocked …`), and every automated claim producer — governor kicks, the contributor relay,
 `hive-open-issue claim` — is refused on it (`blocked: o/r#13092`). The
 blocked sweep that follows each stage-label sync lifts the label and posts
 one `<!-- hive:unblocked -->` note once the tracked PR is merged or closed,
@@ -673,6 +677,12 @@ never as individual work. Kicks apply the same rule: such children are
 withheld from every other lane's list (named in its in-flight note) and from
 the contributor relay's offers, and a work package is listed ahead of single
 issues — only a human-filed, priority-labelled issue precedes it.
+
+An agent gives its own claim back with a `comment` request that has `/unclaim`
+on its own line or at the end of a line. The hive posts the comment, releases
+the claim at once and makes the issue available again. It releases only the
+claim held by the agent that asked, never one held by a person, a contributor
+or another agent.
 
 ### Filing your own next step
 

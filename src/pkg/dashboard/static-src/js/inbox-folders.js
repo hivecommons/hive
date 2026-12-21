@@ -153,6 +153,7 @@
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
+        (typeof inboxHiddenFromYouButtonHtml === 'function' ? inboxHiddenFromYouButtonHtml() : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
@@ -164,13 +165,20 @@
     }
 
     // The mail layout, three panes: the rail (when the payload has
-    // folders), the message list, and the reading pane for the item opened
-    // last. On phone widths the rail becomes a drawer behind the Folders
-    // toolbar button and the reading pane replaces the list.
+    // folders), the message list, and the reading pane. On phone widths the
+    // rail becomes a drawer behind the Folders toolbar button and an opened
+    // item replaces the list.
+    //
+    // has-reading-pane marks that the reading pane is rendered at all, empty
+    // state included: its slot (the list column's second grid row, where the
+    // first item card starts) is reserved whether or not an item is open, so
+    // the empty state sits exactly where the item content will and nothing
+    // jumps on the first selection. has-reading is only the opened-item
+    // state, which on phone widths hides the list.
     function inboxMailShellHtml(inner) {
       const rail = inboxFoldersEnabled() ? inboxFoldersRailHtml() : '';
       const reading = typeof inboxReadingPaneHtml === 'function' ? inboxReadingPaneHtml() : '';
-      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
+      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (reading ? ' has-reading-pane' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
         '<div class="inbox-mail-main">' + inner + '</div>' + reading + '</div>';
     }
 
@@ -230,7 +238,11 @@
         ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
         : inboxTitleParts(it.title || it.id);
       const originalMeta = renamed ? 'original: ' + escapeHtml(inboxRenameOriginal(it)) : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
+      // The same resolved date the list row and its date group use. An item
+      // the source never dated carries the hive's ingest time and says so.
+      const dateAt = typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at;
+      const when = dateAt ? formatDashboardDateTime(dateAt) : '';
+      const whenMeta = when ? (typeof inboxDateHtml === 'function' ? inboxDateHtml(it, when) : escapeHtml(when)) : '';
       let body = '';
       if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
       if (!c.error && !c.transcript && !c.summary && !c.markdown && !c.pending && !c.highlights) body += '<div class="muted-xs">Loading…</div>';
@@ -242,7 +254,7 @@
       return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
         '<div class="inbox-reading-item">' +
         '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
-        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), whenMeta, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
         (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
         '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
         (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +
@@ -251,11 +263,15 @@
 
     // Date groups, Apple Mail style: Today, Yesterday, then the date. Only
     // the date orders group (a title or source order would interleave the
-    // groups); items the source never dated close the list as "No date".
+    // groups). The label is derived from the same resolved date every other
+    // view uses (inboxItemDate): items the server dated by ingest time group
+    // under that date, and no group is ever labelled as undated. A payload
+    // with no usable timestamp at all (an older hive that predates the
+    // ingest stamp) falls into the trailing **Earlier** group rather than
+    // an undated heading; a current hive never produces it.
     function inboxDateGroupLabel(ts) {
-      if (!ts || String(ts).startsWith('0001')) return 'No date';
-      const t = Date.parse(ts);
-      if (isNaN(t)) return 'No date';
+      const t = Date.parse(ts || '');
+      if (!ts || String(ts).startsWith('0001') || isNaN(t)) return 'Earlier';
       const day = new Date(t); day.setHours(0, 0, 0, 0);
       const today = new Date(); today.setHours(0, 0, 0, 0);
       const diff = Math.round((today - day) / INBOX_DAY_MS);
@@ -294,7 +310,7 @@
       let lead = '', html = '', label = null, group = [];
       const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
       for (const it of list) {
-        const l = inboxDateGroupLabel(it.recorded_at);
+        const l = inboxDateGroupLabel(typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at);
         if (l !== label) {
           flushGroup(); label = l;
           const heading = '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>';
@@ -484,10 +500,22 @@
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 
-    // ── Drag and drop ── Desktop uses HTML5 drag-and-drop (with a drag
-    // image that carries the item title); touch uses a long press, because
-    // iOS has no HTML5 DnD. A press that moves before the long-press fires
-    // is a scroll and cancels, so list scrolling is never broken.
+    // ── Drag and drop ── Dragging an item files it into a folder (the list
+    // is not reorderable): drop it on a folder row in the rail, or use the
+    // 📁 Move to folder button. The card is not a drag handle: only the
+    // narrow grab bar on its left edge is, so the title, the chips and the
+    // action buttons keep their normal cursor and click targets. Desktop
+    // drags the bar with HTML5 DnD (the drag image carries the item title);
+    // touch holds it, because iOS has no HTML5 DnD. A press that moves
+    // before the long-press fires is a scroll and cancels, so list scrolling
+    // is never broken. The bar is focusable and Enter opens the same Move
+    // to folder menu, so filing never depends on a pointer.
+    function inboxItemGrabBarHtml(it) {
+      if (!inboxFoldersCanFile() || !it) return '';
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const key = escapeHtml(it.source + '/' + it.id);
+      return '<span class="inbox-grab-bar" role="button" tabindex="0" draggable="true" data-inbox-drag="' + key + '" data-action="inboxMoveMenu" data-ux-tier="beginner" data-keydown-action="inboxMoveMenu" data-keys="Enter" data-arg0="' + src + '" data-arg1="' + id + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move this item to a folder" title="Drag this bar onto a folder to file the item, or press Enter to choose a folder"><span class="inbox-grab-grip" aria-hidden="true"></span></span>';
+    }
     function inboxDragCleanup() {
       _inboxDragKey = '';
       if (_inboxDragGhost) { _inboxDragGhost.remove(); _inboxDragGhost = null; }

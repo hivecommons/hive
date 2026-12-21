@@ -13,10 +13,10 @@ The `quality-badges` branch holds a single commit that is replaced on every refr
 
 | Badge | Value comes from | Fresh for |
 |---|---|---|
-| tests | Latest completed [`v2-tests.yml`](../../.github/workflows/v2-tests.yml) run on `v5` that succeeded or failed: `passing` or `failing`. | 72 hours |
+| tests | Latest completed [`v2-tests.yml`](../../.github/workflows/v2-tests.yml) run on `v6` that succeeded or failed: `passing` or `failing`. | 72 hours |
 | coverage | Statement coverage computed from the `coverage-profile-*` artifact that [`coverage-hourly.yml`](../../.github/workflows/coverage-hourly.yml) uploads. It is the same ratio `go tool cover -func` reports as the total. | 48 hours |
 | ACMM level | `overall_level` in the public evaluation JSON named by the `QUALITY_ACMM_URL` repository variable (the shape of the dashboard `/api/acmm/evaluation` response). With the variable unset the badge shows `unknown`. | 7 days |
-| security scan | Latest completed [`go-security-analysis.yml`](../../.github/workflows/go-security-analysis.yml) run on `v5` (`govulncheck`, `gosec`, lint): `clean` or `findings`. | 7 days |
+| security scan | Latest completed [`go-security-analysis.yml`](../../.github/workflows/go-security-analysis.yml) run on `v6` (`govulncheck`, `gosec`, lint): `clean` or `findings`. | 7 days |
 | scorecard | Score the supply-chain scorecard published for the repository after [`scorecard.yml`](../../.github/workflows/scorecard.yml) runs. | 14 days |
 | revised, then approved | `Followup.FixedAndApproved` in the newest `src/docs/benchmarks/outcomes-YYYY-MM.json`: the share of pull requests sent back for changes that later had an updated version approved, shown with its counts. Not shown below n = 10. | 62 days |
 

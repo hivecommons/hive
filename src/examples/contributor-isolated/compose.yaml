@@ -1,5 +1,6 @@
 # Published-image companion to src/compose-contributor.yaml.
-# :edge is the channel this v6 branch publishes; :latest is v5's channel.
+# :edge is published by v7 (v6+crux) and can lag v6 between syncs; :latest follows the v6 :stable
+# digest, but v5's docker.yml still writes it, so it can be a v5 build.
 # Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 services:
   contributor:
@@ -27,6 +28,9 @@ services:
       # Opt-in to redeeming an already-earned Codex reset at 0% weekly quota.
       # Kept explicitly "false"; change it only if you consent (see README).
       HIVE_CODEX_AUTO_USE_BANKED_RESET: "false"
+      # The Claude login in contributor-home belongs to this container alone,
+      # so the quota publisher may refresh its expired access token.
+      HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED: "true"
     # $$ defers expansion to the container. Never forward host GH_TOKEN or
     # provider credentials: use only the logins saved in contributor-home.
     entrypoint:

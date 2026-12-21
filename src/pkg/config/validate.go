@@ -116,6 +116,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Ioscan.Classifier.ValidateCLI(); err != nil {
 		return err
 	}
+	if err := ValidateTrajectoryReviewer(c.Governor.Trajectory); err != nil {
+		return err
+	}
 	if d := c.Ioscan.SourceMemoryDays; d != nil && *d < 0 {
 		return fmt.Errorf("ioscan.source_memory_days: %d is negative", *d)
 	}
@@ -230,6 +233,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.Hub.ValidateNPS(); err != nil {
+		return err
+	}
+	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
 		return err
 	}
 	if err := c.Meetings.Validate(); err != nil {
@@ -716,6 +722,14 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	// External review verdict grants. Checked last so the api-reference
 	// citations above keep their line numbers.
 	if err := c.Review.ExternalVerdicts.Validate(); err != nil {
+		return err
+	}
+	// Admission limits are checked against the effective perspective set,
+	// because one perspective verdict costs one admission and a limit below
+	// the perspective count would make review completion impossible. A hive
+	// with no review.perspectives runs the built-in five, so it is checked
+	// against those rather than skipped.
+	if err := c.Review.ExternalVerdicts.ValidateLimits(c.Review.EffectivePerspectiveCount()); err != nil {
 		return err
 	}
 	return nil

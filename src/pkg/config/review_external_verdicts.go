@@ -25,11 +25,25 @@ import (
 // name. A verdict is a reviewer artifact; no other role confers it.
 const ExternalVerdictRoleReviewer = "reviewer"
 
+// Default admission limits for the external verdict route. They match the
+// historic hardcoded constants, so an unconfigured hive keeps exactly the
+// behaviour it had. Each perspective verdict is one admission, so a
+// five-perspective hive consumes five of the reviewer limit to complete one
+// PR; raise review.external_verdicts.reviewer_limit_per_hour to let an
+// owner-run Clanker fleet go faster.
+const (
+	DefaultExternalVerdictReviewerLimitPerHour = 30
+	DefaultExternalVerdictPRLimitPerHour       = 10
+)
+
 // ExternalVerdictGrant grants one GitHub login the reviewer role for the
 // external verdict route in one or more repositories. Login is matched
-// case-insensitively; Role must be exactly reviewer; Repos is an explicit,
-// non-empty list of owner/name repositories. An empty Repos authorises
-// nothing, so a grant can never reach every repository the installation sees.
+// literally (after trimming and case folding); no pattern ever applies to a
+// login. Role must be exactly reviewer; Repos is a non-empty list of scopes.
+// Each scope is an exact owner/name, an owner/* for every repository under
+// that owner, the sentinel @managed for the repositories this hive manages, or
+// * for every repository (single-tenant hives only). An empty Repos authorises
+// nothing, and * is never implied, so a grant still names the reach it means.
 type ExternalVerdictGrant struct {
 	Login string   `yaml:"login" json:"login"`
 	Role  string   `yaml:"role" json:"role"`
@@ -45,12 +59,54 @@ type ExternalVerdictsConfig struct {
 	// verdict. An empty list with Enabled true still admits nobody: the role
 	// must be granted, not merely switched on.
 	Grants []ExternalVerdictGrant `yaml:"grants,omitempty" json:"grants,omitempty"`
+	// ReviewerLimitPerHour is how many external verdicts one reviewer may
+	// submit in an hour, across every PR. This is a backstop against a
+	// runaway client, not a budget: it exists so a looping or
+	// misconfigured Clanker cannot flood the hive, and it should be raised
+	// to whatever an owner-run fleet needs. Nil keeps the default (30). Each
+	// perspective verdict costs one admission, so the value must be at least
+	// the number of configured perspectives or a PR could never be fully
+	// reviewed. An explicit zero or negative value is refused rather than
+	// silently replaced by the default.
+	ReviewerLimitPerHour *int `yaml:"reviewer_limit_per_hour,omitempty" json:"reviewer_limit_per_hour,omitzero"`
+	// PRLimitPerHour is how many external verdicts all external reviewers
+	// together may submit for one PR in an hour. Same backstop semantics as
+	// ReviewerLimitPerHour: it protects the forge and the PR thread from a
+	// runaway client, not a review budget. Nil keeps the default (10). An
+	// explicit zero or negative value is refused.
+	PRLimitPerHour *int `yaml:"pr_limit_per_hour,omitempty" json:"pr_limit_per_hour,omitzero"`
 }
 
 // IsZero lets yaml omitempty drop the block while it is disabled and empty,
 // so the zero value serialises exactly as it loads: off.
 func (c ExternalVerdictsConfig) IsZero() bool {
-	return !c.Enabled && len(c.Grants) == 0
+	return !c.Enabled && len(c.Grants) == 0 && c.ReviewerLimitPerHour == nil && c.PRLimitPerHour == nil
+}
+
+// EffectiveReviewerLimitPerHour returns the configured reviewer limit, or the
+// default when the field is unset. Validation has already refused an explicit
+// zero or negative value, so this never has to fall back silently for one.
+func (c ExternalVerdictsConfig) EffectiveReviewerLimitPerHour() int {
+	if c.ReviewerLimitPerHour != nil {
+		return *c.ReviewerLimitPerHour
+	}
+	return DefaultExternalVerdictReviewerLimitPerHour
+}
+
+// EffectivePRLimitPerHour returns the configured per-PR limit, or the default
+// when the field is unset.
+func (c ExternalVerdictsConfig) EffectivePRLimitPerHour() int {
+	if c.PRLimitPerHour != nil {
+		return *c.PRLimitPerHour
+	}
+	return DefaultExternalVerdictPRLimitPerHour
+}
+
+// LimitsPerHour returns the effective reviewer and per-PR admission limits.
+// The dashboard installs these on the GitHub client so a raised limit applies
+// without a restart.
+func (c ExternalVerdictsConfig) LimitsPerHour() (reviewer, pr int) {
+	return c.EffectiveReviewerLimitPerHour(), c.EffectivePRLimitPerHour()
 }
 
 func normalizeExternalVerdictLogin(login string) string {
@@ -79,11 +135,13 @@ func externalVerdictRepoInList(repos []string, repo string) bool {
 }
 
 // Allowed reports whether login holds the reviewer role for repo under this
-// grant. It fails closed on every unknown: no login, no repo, the feature
-// off, an empty grant list, a grant for another role, a grant for another
-// login, or a grant that does not name this repository all answer false with
-// a reason the caller can return to the client.
-func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
+// grant. managedRepos is the set an @managed scope resolves against
+// (Config.ManagedRepos); pass nil to resolve it against nothing. It fails
+// closed on every unknown: no login, no repo, the feature off, an empty grant
+// list, a grant for another role, a grant for another login, or a grant none
+// of whose scopes admits this repository all answer false with a reason the
+// caller can return to the client.
+func (c ExternalVerdictsConfig) Allowed(login, repo string, managedRepos []string) (bool, string) {
 	login = normalizeExternalVerdictLogin(login)
 	repo = normalizeExternalVerdictRepo(repo)
 	if login == "" {
@@ -102,12 +160,102 @@ func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
 		if normalizeExternalVerdictRole(grant.Role) != ExternalVerdictRoleReviewer {
 			return false, fmt.Sprintf("grant for %q names role %q, not %q", login, strings.TrimSpace(grant.Role), ExternalVerdictRoleReviewer)
 		}
-		if !externalVerdictRepoInList(grant.Repos, repo) {
-			return false, fmt.Sprintf("grant for %q does not name repository %q; add it to review.external_verdicts.grants repos", login, repo)
+		if _, ok := ExternalVerdictRepoScope(grant.Repos, repo, managedRepos); !ok {
+			return false, externalVerdictGrantMissReason(login, repo, grant.Repos, managedRepos)
 		}
 		return true, ""
 	}
 	return false, fmt.Sprintf("contributor %q has no external review verdict grant; add review.external_verdicts.grants login=%q role=%q repos=[%q]", login, login, ExternalVerdictRoleReviewer, repo)
+}
+
+// externalVerdictGrantMissReason explains a delivery refusal in terms of the
+// grant that was checked and the scopes it carries, so a refused delivery is
+// self-diagnosing instead of reading like a missing grant. It names the
+// @managed case explicitly when the hive's managed set is empty, because that
+// refusal has nothing to fix on the grant.
+func externalVerdictGrantMissReason(login, repo string, patterns, managedRepos []string) string {
+	quoted := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		quoted = append(quoted, fmt.Sprintf("%q", strings.TrimSpace(pattern)))
+	}
+	reason := fmt.Sprintf("grant for %q does not name repository %q; the grant carries repos [%s], none of which matches (accepted scopes: owner/name, owner/*, %q, %q)",
+		login, repo, strings.Join(quoted, ", "), ExternalVerdictScopeManagedRepos, ExternalVerdictScopeAllRepos)
+	if externalVerdictGrantCarries(patterns, ExternalVerdictScopeManagedRepos) && len(managedRepos) == 0 {
+		reason += fmt.Sprintf("; %q resolved against an empty managed set: project.repos is empty or no entry could be qualified by project.org", ExternalVerdictScopeManagedRepos)
+	}
+	return reason
+}
+
+// DefaultReviewPerspectiveCount is how many perspectives a hive that never
+// set review.perspectives actually reviews with: review.DefaultPerspectives
+// (correctness, security, intent-alignment, style, docs-currency). The review
+// package imports this one, so the number lives here and
+// review.TestDefaultPerspectiveCountMatchesConfig pins the two together.
+const DefaultReviewPerspectiveCount = 5
+
+// EffectivePerspectiveCount is how many perspectives a PR on this hive is
+// reviewed with, which is what the external verdict admission limits are
+// checked against. An empty perspective list does not mean none: the review
+// swarm runs the built-in set when nothing is configured
+// (review.NewPerspectiveSet), so an unconfigured hive counts those. A hive
+// that also defines perspectives purely by focus text runs more than this
+// reports, so the cross-check is lenient there, never stricter than reality.
+func (r ReviewConfig) EffectivePerspectiveCount() int {
+	names, _ := r.EffectivePerspectives()
+	return perspectiveCountOrDefault(names)
+}
+
+// perspectiveCountOrDefault counts the non-blank names in a perspective
+// selection, or returns DefaultReviewPerspectiveCount when the selection is
+// empty, mirroring how review.NewPerspectiveSet treats an empty list.
+func perspectiveCountOrDefault(names []string) int {
+	count := 0
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			count++
+		}
+	}
+	if count == 0 {
+		return DefaultReviewPerspectiveCount
+	}
+	return count
+}
+
+// ValidateLimits refuses an admission limit that is not a positive whole
+// number, and a reviewer limit below perspectiveCount. Callers pass
+// ReviewConfig.EffectivePerspectiveCount so an unconfigured hive is checked
+// against the built-in set it really runs, not against zero. Every perspective
+// verdict is one admission (see externalVerdictLimiter.admit), so a reviewer
+// limit below the perspective count would make a fully reviewed PR
+// impossible and the hive would look broken for reasons the operator could
+// not see from the refusal text. An unset field is valid and means the
+// default; an explicit zero is refused because it reads as a configured
+// limit of zero and would refuse every verdict, which is exactly the kind of
+// silent failure this check exists to prevent.
+func (c ExternalVerdictsConfig) ValidateLimits(perspectiveCount int) error {
+	if c.ReviewerLimitPerHour != nil {
+		limit := *c.ReviewerLimitPerHour
+		if limit <= 0 {
+			return fmt.Errorf("review.external_verdicts.reviewer_limit_per_hour must be a positive whole number, got %d; omit it to use the default of %d",
+				limit, DefaultExternalVerdictReviewerLimitPerHour)
+		}
+		if perspectiveCount > 0 && limit < perspectiveCount {
+			return fmt.Errorf("review.external_verdicts.reviewer_limit_per_hour is %d, below the %d configured review perspectives; each perspective verdict is one admission, so the limit must be at least %d or a PR could never be fully reviewed",
+				limit, perspectiveCount, perspectiveCount)
+		}
+	}
+	if c.PRLimitPerHour != nil {
+		limit := *c.PRLimitPerHour
+		if limit <= 0 {
+			return fmt.Errorf("review.external_verdicts.pr_limit_per_hour must be a positive whole number, got %d; omit it to use the default of %d",
+				limit, DefaultExternalVerdictPRLimitPerHour)
+		}
+		if perspectiveCount > 0 && limit < perspectiveCount {
+			return fmt.Errorf("review.external_verdicts.pr_limit_per_hour is %d, below the %d configured review perspectives; each perspective verdict is one admission, so the limit must be at least %d or a PR could never be fully reviewed",
+				limit, perspectiveCount, perspectiveCount)
+		}
+	}
+	return nil
 }
 
 // Validate refuses a grant list that could never authorise anything, that
@@ -135,8 +283,9 @@ func (c ExternalVerdictsConfig) Validate() error {
 		}
 		for j, repo := range grant.Repos {
 			repo = strings.TrimSpace(repo)
-			if !strings.Contains(repo, "/") || strings.HasPrefix(repo, "/") || strings.HasSuffix(repo, "/") {
-				return fmt.Errorf("review.external_verdicts.grants[%d].repos[%d]: %q must be owner/name", i, j, repo)
+			if !ExternalVerdictRepoPatternValid(repo) {
+				return fmt.Errorf("review.external_verdicts.grants[%d].repos[%d]: %q must be owner/name, owner/*, %q or %q",
+					i, j, repo, ExternalVerdictScopeManagedRepos, ExternalVerdictScopeAllRepos)
 			}
 			key := login + "\x00" + normalizeExternalVerdictRepo(repo)
 			if seen[key] {

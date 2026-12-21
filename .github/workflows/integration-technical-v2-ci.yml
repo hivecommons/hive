@@ -414,6 +414,12 @@ jobs:
     - name: local reviewer farm trust gate and claim tests
       working-directory: .
       run: bash bin/reviewer-farm.test.sh
+    - name: local scanner lane worker tests
+      working-directory: .
+      run: bash bin/scanner-worker.test.sh
+    - name: multi-role local Clanker launcher tests
+      working-directory: .
+      run: bash bin/clanker-run.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
@@ -479,6 +485,9 @@ jobs:
     - name: Integration candidate materializer contracts
       working-directory: .
       run: node --test .github/scripts/integration-*.test.cjs
+    - name: Assignment helper reply
+      working-directory: .
+      run: node --test .github/scripts/assignment-helper.test.cjs
     - name: Contributor Relay Syntax + Tests
       working-directory: .
       run: |
@@ -594,6 +603,9 @@ jobs:
     - name: In-container attach hints name the real runtime (#5145)
       working-directory: .
       run: bash src/deploy/test_attach_hint_runtime.sh
+    - name: Contributor container gets the host time zone (#25504)
+      working-directory: .
+      run: bash src/deploy/test_contributor_timezone.sh
     - name: Isolated contributor Compose contract (#9188)
       working-directory: .
       run: |

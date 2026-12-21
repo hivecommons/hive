@@ -204,6 +204,11 @@
     .ham-author-ico.ham-author-hive { color: var(--blue); }
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
+    /* A clanker's contributor face stands in the actor / author slot. It keeps
+       that slot's size class (ham-author-ico 13px, ham-ico 12px) so a row never
+       reflows when a face replaces the glyph; this only makes the picture round
+       and cropped. Tokens only: no literal colour (ADR-0018). */
+    .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
     /* Producer chip: who produced the item, a person or a relay session under
        the same contributor id (actor_kind). Unknown is deliberately quiet and
        outlined, never one of the two colours, so it can't read as a guess. */
@@ -246,7 +251,11 @@
        --ham-repo-tint-N palette (slot = string hash), muted for the primary
        repo; a button that sets the Repo filter. Owner/repo rides its title. */
     .ham-repo-chip { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid color-mix(in srgb, var(--ham-repo-tint) 45%, transparent); background: color-mix(in srgb, var(--ham-repo-tint) 12%, transparent); color: var(--ham-repo-tint); cursor: pointer; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
-    .ham-repo-chip:hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
+    .ham-repo-chip:not(.ham-repo-chip-label):hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
+    /* The same pill as a label rather than a filter (the Recent merges list):
+       it names the row's repo, so it keeps the chip's look without the
+       click-me affordance. */
+    .ham-repo-chip-label { cursor: default; }
     .ham-repo-chip:focus-visible { outline: var(--focus-ring-width) solid var(--ham-repo-tint); outline-offset: 1px; }
     .ham-repo-tint-0 { --ham-repo-tint: var(--ham-repo-tint-0); }
     .ham-repo-tint-1 { --ham-repo-tint: var(--ham-repo-tint-1); }
@@ -382,10 +391,18 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
-    /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
-       regressed, and the human-decision chevron itself when its word
-       reads "Sentinel alert · needs human". Danger-tinted from the
-       status token the sentinel pill on the repo card already uses. */
+    /* One-line result of the last row action, shown for ten minutes under
+       the strip (hivecommons/hive#25432); the history badge keeps the
+       full trail. Green while it went through, amber when something is
+       still in the way, red when it failed. */
+    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
+    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
+    .ham-row-result-failed { color: var(--red); }
+    /* The one Sentinel pill (#13535 follow-up): the row's badge position,
+       beside needs rebase / regressed. Danger-tinted from the status token
+       the sentinel pill on the repo card already uses; the info tint marks
+       a trusted-author notice. No other item surface draws a second pill. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     /* 072 adoption STATUS chip (maintainer-policy, hive PR 14524): "waiting on
@@ -401,6 +418,10 @@
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
+    /* "held back · covered by #152": an issue the admission ladder withholds
+       while its stage still reads as workable. Info tone — a fact
+       about the queue, not a call to act on the row. */
+    .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */
@@ -410,6 +431,9 @@
        the muted warning tone. "@zoe pushed abc1234 · 2m" links to the commit. */
     .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
+    /* The viewer's own watch on a PR (hivecommons/hive#25219): a quiet
+       informational badge beside the stage chip, never a nudge. */
+    .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
     /* "end user": the issue's author is a person the hive classifies as an
        end user (customers `end-user` tag), and the row is ordered ahead of
@@ -694,8 +718,7 @@
        eyebrow, one bold sentence, one muted why, a short "then" list; the
        rest lives under a collapsed Details. */
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
-    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); }
-    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); overflow-wrap: anywhere; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
     .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
@@ -720,6 +743,15 @@
     .ham-plan-fact[data-state="blocks"] .ham-plan-fact-mark { color: var(--status-error); }
     .ham-plan-fact-label { color: var(--text); font-weight: var(--fw-semibold); margin-right: var(--sp-2); }
     .ham-plan-rule .ham-plan-label { margin-right: var(--sp-2); }
+    /* Who has been on this (2026-12): every actor the hive can prove touched
+       this item (Clankers, resident agents, pipeline identities), newest first, one face each. A face is either the avatar or an
+       initials tile, both at the same fixed size, so the row never reflows when
+       one of them swaps in. Tokens only. */
+    .ham-plan-actors-block { margin-top: var(--sp-4); }
+    .ham-plan-actors { list-style: none; display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-2) 0 0; padding: 0; }
+    .ham-plan-actor { display: flex; align-items: center; gap: var(--sp-1); }
+    .ham-plan-actor-initials { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: 0 0 auto; border-radius: var(--r-pill); background: var(--line); color: var(--text); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+    .ham-plan-actor-role { color: var(--muted); font-size: var(--fs-2xs); }
     .ham-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .ham-plan-rationale { color: var(--muted); }
     .ham-plan-rails { font-size: var(--fs-xs); color: var(--text-faint); }
@@ -858,6 +890,10 @@
        icon weight instead of a filled hexagon. */
     :root { --ham-merged-bee: 28px; --ham-odo-digit: var(--fs-xs); --ham-odo-track: color-mix(in srgb, var(--panel) 95%, black); --ham-odo-divider: color-mix(in srgb, var(--text) 10%, transparent); }
     .ham-merged-count { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ham-merged-bee); box-sizing: border-box; padding-top: 0; padding-bottom: 0; color: var(--text); cursor: pointer; }
+    /* The sub counts and velocity share a span so the phone tier can break
+       them onto a second line while desktop keeps them in the chip's own
+       flex line, byte for byte (display: contents leaves no box). */
+    .ham-merged-line { display: contents; }
     .ham-merged-count:hover { border-color: var(--line-strong); }
     .ham-merged-count .ham-merged-ico { flex: 0 0 auto; width: var(--ham-merged-bee); height: calc(var(--ham-merged-bee) - 2 * var(--line-width)); padding: calc(var(--ham-merged-bee) / 6) calc(var(--ham-merged-bee) / 10); box-sizing: border-box; color: var(--accent); overflow: visible; }
     .ham-merged-count .ham-merged-ico .oc-version-bee-body { fill: var(--accent); stroke: var(--panel); }
@@ -912,10 +948,14 @@
        sits in (which clips its overflow). The phone tier is a separate
        .ham-pop-sheet dialog and is not affected. */
     .ham-merged-pop { position: absolute; right: var(--sp-2); top: calc(var(--full-size) - var(--sp-1)); width: 52rem; max-width: min(calc(100vw - 2rem), calc(100% - 2 * var(--sp-2))); max-height: 60vh; overflow: auto; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); background: var(--panel-strong); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); z-index: var(--z-cue-flight); }
+    .dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }
     .ham-merged-pop-head { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-weight: var(--fw-semibold); }
     .ham-merged-pop-head .ham-merged-pop-sum { color: var(--text-faint); font-weight: var(--fw-medium); }
     .ham-merged-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-    .ham-merged-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: baseline; }
+    /* Repo label, number, title, meta: the title stays the only flexible
+       column, so a long title ellipsises and the row keeps one line. */
+    .ham-merged-list li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: baseline; }
+    .ham-merged-list .ham-merged-repo { justify-self: start; min-width: 0; }
     .ham-merged-list .ham-merged-num { color: var(--amber); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); white-space: nowrap; }
     .ham-merged-list .ham-merged-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ham-merged-list .ham-merged-meta { color: var(--text-faint); white-space: nowrap; font-size: var(--fs-xs); }
@@ -925,7 +965,6 @@
     .ham-merged-pop-foot { margin-top: var(--sp-3); color: var(--text-faint); font-size: var(--fs-xs); }
     .ham-merged-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); }
     .ham-merged-filter select { min-width: 0; max-width: 100%; font-size: var(--fs-xs); }
-    .ham-merged-list .ham-merged-repo { display: none; }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .ham-pop-sheet .ham-merged-pop-head > span:first-child { display: none; }
       .ham-pop-sheet .ham-merged-pop-head { margin-bottom: var(--sp-3); }
@@ -933,7 +972,7 @@
       .ham-pop-sheet .ham-merged-list .ham-merged-title { grid-area: title; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
       .ham-pop-sheet .ham-merged-list .ham-merged-num { grid-area: num; }
       .ham-pop-sheet .ham-merged-list .ham-merged-meta { grid-area: meta; font-size: var(--fs-sm); }
-      .ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; display: inline-block; justify-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--sp-0) var(--sp-2); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); color: var(--text-faint); font-size: var(--fs-xs); }
+      .ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; }
       .ham-pop-sheet .ham-merged-list a { display: inline-flex; align-items: center; min-height: var(--tap-target); }
       .ham-pop-sheet .ham-merged-pop-foot { padding-bottom: var(--safe-area-bottom); }
     }
@@ -1027,6 +1066,9 @@
     .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
+    .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
@@ -1034,7 +1076,9 @@
     .ham-sel[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface-0); }
     .ham-sel[aria-checked="true"]::before { content: '✓'; font-weight: var(--fw-bold); }
     .ham-menu { position: fixed; z-index: 9000; min-width: 14em; max-width: min(22em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-1); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
-    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The menu names the item it acts on; wrap the whole title rather than
+       cutting it mid-word (the operator must read what is being decided). */
+    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     .ham-menu-sep { height: var(--line-width); margin: var(--sp-1) 0; background: var(--line-subtle); }
     .ham-menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
     .ham-menu-item:hover, .ham-menu-item:focus-visible { background: var(--panel-strong); outline: none; }
@@ -1073,10 +1117,13 @@
     button.ham-decision-trigger { cursor: pointer; display: inline; margin: 0; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; line-height: inherit; text-align: inherit; }
     button.ham-decision-trigger.ham-badge { display: inline-block; padding: 0 var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-faint); }
     .ham-decision-trigger:focus-visible, .ham-decision-trigger[aria-expanded="true"] { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
-    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
     .ham-decision-pop:focus { outline: none; }
     .ham-decision-pop p { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
-    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The dialog header names the item and its full title; it wraps instead of
+       clipping, so the operator can read what they are deciding. The popover
+       scrolls if a long title would otherwise leave the viewport. */
+    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     /* One fixed layout for every needs-human row (hivecommons/hive#24141):
        the two named headings, the main action first, Details folded. */
     .ham-decision-h { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-faint); text-transform: uppercase; }
@@ -1122,9 +1169,11 @@
        compound rule sits after the disabled one and wins: the working colour, not faint/dashed. */
     .ham-lead-act[aria-busy="true"][aria-disabled="true"] { cursor: progress; opacity: 1; border-style: solid; border-color: var(--cue-work); background: color-mix(in srgb, var(--cue-work) 10%, transparent); color: var(--cue-work); }
     /* One human-gate control per gated row: a segmented pill whose left
-       segment names the reasons (👤 Needs human · review, sentinel) and whose
+       segment names the reasons (👤 Needs human · review, hold) and whose
        right segments are the verbs those reasons determine. Replaces the
-       scattered sentinel chip + Approve + Let hive decide + needs-human pill. */
+       scattered Approve + Let hive decide + needs-human pill. A sentinel
+       reason keeps its verbs and hover but its word rides the row's own
+       Sentinel badge, never this segment. */
     .ham-human-gate { display: inline-flex; align-items: stretch; max-width: 100%; overflow: hidden; border: var(--line-width) solid color-mix(in srgb, var(--amber) 60%, var(--line-subtle)); border-radius: var(--r-pill); background: color-mix(in srgb, var(--amber) 8%, var(--panel)); font-size: var(--fs-xs); line-height: 1.5; vertical-align: middle; }
     .ham-human-gate > .ham-gate-status { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: 0 var(--sp-2) 0 var(--sp-3); border: 0; background: transparent; color: var(--amber); font: inherit; font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-human-gate > .ham-gate-status > .ham-mod-word { overflow: hidden; text-overflow: ellipsis; }
@@ -1453,7 +1502,7 @@
          on a phone, hosted outside the section: tap-sized and 8px apart. */
       .ham-decision-acts { gap: var(--sp-4); }
       .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
-      #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
+      #activity-monitor-section .ham-star, #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
       .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
       .ham-menu-sheet .ham-menu-head { display: none; }
       .ham-menu-sheet .ham-menu-item { min-height: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); white-space: normal; overflow-wrap: anywhere; }
@@ -1464,28 +1513,48 @@
     /* Phone header (hivecommons/hive#22815): at 390px the title row held
        the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
        one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
-       screen behind the body's overflow clip. Below 480px the title text takes
-       its own line (ellipsized if it is still too long) and the controls wrap
-       onto the line under it at their full tap size, so every one of them
-       stays inside the card; the empty badge / action spans drop out so their
-       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
-       (usage-mini.css), so they no longer paint over the controls. */
-    @media (max-width: 480px) {
-      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+       screen behind the body's overflow clip. In the phone tier (the compact
+       row query below) the grip, chevron and title share one line: the title
+       ellipsizes in the space left and the five 44px tools collapse behind a
+       single ⋯ control, so the header costs one tap row instead of two. The
+       empty badge / action spans drop out so their flex gaps do not widen the
+       row. The floating usage gauges hide at the same width (usage-mini.css),
+       so they no longer paint over the controls. The header tools themselves
+       move, as they are, into a sheet opened by the ⋯ control
+       (openStageTrackerHeaderTools); the ids and handlers do not change. */
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
+      /* One row: grip, chevron, title and ⋯ all stay on the header line.
+         flex-basis 0 lets the title take the space that is left instead of
+         its max-content width (which wrapped the title onto a second line). */
+      #activity-monitor-section .dash-card-header { flex-wrap: nowrap; gap: var(--sp-2); }
+      #activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
-      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--lh-control); }
+      /* One overflow control replaces Help, Settings, Pop out, Full screen
+         and Display. The three view tools keep their ids for the popout /
+         full-screen / display modes, which read them outside the header. */
+      #activity-monitor-section .dash-card-title > .section-help-mark,
+      #activity-monitor-section .dash-card-title > .section-settings-gear:not(.ham-header-more),
+      #activity-monitor-section .dash-card-title > .ham-header-tool:not(.ham-header-more) { display: none; }
+      #activity-monitor-section .ham-header-more { display: inline-flex; }
     }
+    /* The ⋯ control exists in the header at every width but only paints in
+       the phone tier, so desktop markup and measurements are unchanged. */
+    .ham-header-more { display: none; }
 
-    /* ---- Phone activity monitor (<=480px, hivecommons/hive#22814) --------
+    /* ---- Phone activity monitor (phone tier, hivecommons/hive#22814) -----
        The approved stacked row. Every rule here either scopes to
        .ham-row-phone, which tracker-row-phone.js emits only under this
        query, or to a phone-only control (freshness, density), so desktop is
-       unchanged. Tokens only (ADR-0018); the 80% pill scale, the 26px action
-       bar, its 44px tap slop and the density pair live in tokens.css. */
+       unchanged. The query matches the compact/tablet tier (<=640px, coarse
+       <=820px) and the landscape phone tier, so a 768px tablet and an
+       844x390 landscape phone draw the same row as a portrait phone. Tokens
+       only (ADR-0018); the 80% pill scale, the 26px action bar, its 44px tap
+       slop and the density pair live in tokens.css. */
     /* The freshness line exists in the DOM at every width; the base rule
        hides it so desktop stays exactly as it was. */
     .ham-fresh { display: none; }
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       /* The row padding out-specifies the phone tier's generic .ham-row
          padding-block so Compact / Comfortable really own the row height. */
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
@@ -1515,23 +1584,27 @@
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
       .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
-      .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      /* The phone tier's generic tap-target floor sets .ham-lead-act to 44px;
-         the approved row paints at 26px and re-adds the 44px target with the
-         transparent slop below. */
-      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
-      .ham-phone-actions .ham-lead-act::after { content: none; }
-      .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
-      /* The painted action is 26px; ::before carries a transparent 44px
-         target. The slop stays inside the action row's own vertical gap, so
-         it never reaches the state line above (the stage pill also keeps
-         z-index 2, the #22816 regression) or the meta line below. */
-      .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      /* The verb's paint is the approved 26px, carried by an inner label;
+         the button itself is the transparent 44px tap target. Nothing paints
+         outside a clipped box, so the edge probes land on the verb, and a
+         long label ellipsizes inside the span. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-lg); background: var(--ham-act-fill); color: var(--ham-act-ink); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act::after { content: none; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { --ham-act-fill: var(--ham-phone-soft-bg); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; --ham-act-fill: var(--panel-strong); --ham-act-line: var(--line-strong); --ham-act-ink: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
+      /* Every row kind hides the bulk checkbox in the phone tier, including
+         a preparation/connector row that still draws its own tools strip;
+         the kebab's "Select multiple rows" reveals it in selection mode. */
+      #activity-monitor-section .ham-row .ham-sel, #activity-monitor-section .ham-sub .ham-sel { display: none; }
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-row .ham-sel,
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-sub .ham-sel { display: inline-flex; }
       .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       /* Comfortable density grows body text, row padding and the action bar
          together; Compact is the default and leaves the tokens above. */
@@ -1542,13 +1615,35 @@
       .ham-fresh .ham-density { display: inline-flex; align-items: center; gap: var(--sp-1); }
       .ham-fresh .ham-density-opt { min-height: var(--tap-target-touch); padding: 0 var(--sp-3); font-size: var(--ham-phone-chip-fs); }
       .ham-density .ham-density-opt[aria-pressed="true"] { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      /* Freshness under the attention banner: driven by the payload's own
-         generated_at, re-stamped by the tracker clock, never a timer. */
+      /* Freshness: driven by the payload's own generated_at, re-stamped by
+         the tracker clock, never a timer. On a phone the age rides the meta
+         line directly above the sticky bar: the bar's two filter rows already
+         fill the 100px mobile budget, so a third row there would push the
+         first work item below the fold. Desktop keeps the full line in the
+         attention block. */
       .ham-fresh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); width: 100%; min-height: var(--tap-target-touch); padding: 0 var(--sp-3); border-bottom: var(--line-width) solid var(--line); background: var(--panel); color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); }
       .ham-fresh .ham-fresh-age { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
       .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
+      /* The meta line carries "showing N of M" and the freshness age on one
+         13px row; the density pair and refresh live in the ⋯ Filters sheet so
+         the line never grows into a 44px tap row. */
+      #activity-monitor-section #activity-monitor-meta .ham-fresh { display: inline-flex; width: auto; min-height: 0; margin-left: auto; padding: 0 0 0 var(--sp-2); border: 0; background: transparent; gap: var(--sp-2); white-space: nowrap; overflow: hidden; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-density,
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-pull { display: none; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      /* The merged odometer keeps its counts: "N today · N this week ·
+         R/hr" is a second line under the all-time number, instead of being
+         hidden at phone widths. The bee and count keep the first line. */
+      #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
+      #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
+      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
+      #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
+      #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
+      /* Reserve the fixed Ask Hive button's column below the rows: its size
+         plus its corner inset, from the same tokens chat.css paints with. */
+      #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
     }
     /* ---- Portrait phone rows: two lines, not six (#22814) --------------
        At 390x844 the stacked row rendered six lines (head, two-line title,
@@ -1563,15 +1658,19 @@
        shared-PR connector line and the desktop tail are dropped: on a phone
        the covering PR is named in the head, so the vertical rule pointed at
        nothing. Overrides only, so every desktop and card-tier rule stands. */
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
-      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      /* The tap slop stays inside the chip's own box horizontally: the old
+         --sp-1 overhang was what scrollWidth reported as a small clip. */
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
-      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      /* Two lines, per --ham-phone-title-clamp: the approved compact row
+         clamps long titles at two lines and expands in place on tap. */
+      #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
@@ -1584,3 +1683,33 @@
       #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
+
+    /* ---- Loading skeleton (#mobile) -------------------------------------
+       Until the first stage-tracker payload lands there is nothing truthful
+       to count: the panel paints the shape of the rows it is waiting for
+       instead of a "0" badge and an empty line. Purely visual, no target. */
+    .ham-skeleton { display: grid; gap: var(--sp-3); padding: var(--sp-3) 0; }
+    .ham-skeleton-row { display: grid; gap: var(--sp-2); padding: var(--sp-4) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); background: var(--panel); }
+    .ham-skeleton-line { height: var(--sp-4); border-radius: var(--r-sm); background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+    .ham-skeleton-line-lead { width: var(--ham-skeleton-lead-w); }
+    @keyframes ham-skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @media (prefers-reduced-motion: reduce) { .ham-skeleton-line { animation: none; } }
+    /* The header count's own skeleton: a neutral pill until navCountBind has
+       a real count to write, so a cold load never reads "0 items". */
+    .ham-header-count[data-ham-skeleton] { min-width: calc(var(--sp-7) + var(--sp-3)); color: transparent; background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+
+    /* ---- Header tools sheet (#mobile) -----------------------------------
+       The ⋯ control moves Help / Settings / Pop out / Full screen / Display
+       into this sheet as they are; each row labels the control it holds. */
+    .ham-header-tools { display: grid; gap: var(--sp-2); padding: var(--sp-2) 0; }
+    .ham-header-tools-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: var(--tap-target-touch); }
+    .ham-header-tools-label { color: var(--text); font-size: var(--fs-touch); }
+    .ham-header-tools .ham-header-tools-item { width: var(--tap-target-touch); height: var(--tap-target-touch); min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+
+    /* ---- Filters sheet extras (#mobile) ---------------------------------
+       Row density and Refresh now moved here from the freshness line: the
+       phone chrome carries only the 13px age so the sticky bar stays inside
+       its 100px budget. Tap-sized like the rest of the sheet. */
+    .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
+    .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
+    .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }

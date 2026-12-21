@@ -866,6 +866,8 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	// This specific gap is also surfaced by hive doctor; slogfeed keeps this
+	// warning local. Give any new kind of configuration warning its own message.
 	for _, warning := range fixerConfigWarnings(b.cfg) {
 		b.logger.Warn("review fixer config", "issue", warning)
 	}
@@ -1220,8 +1222,11 @@ func (b *boot) wireBootClosures() {
 				}
 				return dashboardChatPoll(b.dashChat, since)
 			},
-			Governor:            b.gov,
-			GHClient:            b.ghClient,
+			Governor: b.gov,
+			GHClient: b.ghClient,
+			// The PR notification settings routes read and write the same
+			// durable store the delivery engine owns (#25216).
+			PRNoticeStore:       prNoticeStoreHandle,
 			ContributeIssueGate: contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
 			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
 				return forgejoHiveLogin(ctx, b.cfg, repo)
@@ -1656,6 +1661,11 @@ func (b *boot) bootGovernor() {
 	// A same-repo, non-fork PR the relay's ownership record says the relay
 	// opened is a stack prerequisite like an App-authored one (#22907): the
 	// person's-PR base gate already trusts the same record.
+	// The churn guard (#7995) withholds an issue from contributors until a
+	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
+		return getClaimLedger(b.logger).Churn(repo, number)
+	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
 	})
@@ -2740,6 +2750,19 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			Mutation: b.mutationBoundary,
 			Gate:     b.writebackGate(),
 			Logger:   b.logger,
+			// The dashSrv is built later in boot; resolve it at call time so
+			// every forge-sweep merge writes the pr_merged audit event the
+			// merged ledger observes, exactly as the GitHub merge paths do
+			// (client.RecordPRMergedAudit). Without this a forge-sweep merge
+			// reaches the forge but the dashboard's merge feed never sees it.
+			OnMerged: func(repo string, number int, method, sha string) {
+				if b.dashSrv == nil {
+					return
+				}
+				b.dashSrv.AuditLogRecord("hive", github.AuditActionPRMerged,
+					"method="+method+", sha="+sha+", path="+github.PRAuditPathForge,
+					"governor", repo, number)
+			},
 		}, forgejoSweepInterval)
 		startGiteaForgejoHint(b.ctx, func() *config.Config { return b.cfg }, b.logger, giteaForgejoHintInterval)
 	}
@@ -4068,6 +4091,7 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // inception watcher loops.
 func (b *boot) bootDashboardAPI() {
 	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetPaceUsageGauge(b.paceUsageGauge)
 	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
 		b.dashSrv.AuditBoostEvent(ev)
 		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
@@ -4236,6 +4260,10 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 
 	b.dashSrv.SetGitHubAppRequired(b.githubAppRequired)
 	b.dashSrv.SetUpgradeDrainSource(selfUpgradeDrain.Report)
+	// The closed sweep's reader for repos that do not live on GitHub:
+	// without it, a merge by anyone but the hive's own forge sweep never
+	// reaches the merged ledger (#25602 part 2).
+	b.dashSrv.SetForgeClosedListFn(forgeClosedLister(b.cfg))
 	// Order matters: SetGitHubAppRequired(false) clears both fields, so the
 	// classified state is applied only after it, and only when a failure was
 	// actually detected.
@@ -4817,9 +4845,14 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// the observer reads the dispatcher through hookDispatcher() on each
 	// firing, so a later config reload that arms or disarms hooks is picked up
 	// without re-registering.
+	// The PR stage-change emitter is independent of the observers above and
+	// below; installed here to keep it clear of the sibling terminal-PR
+	// emitter's insertion point.
+	installPRStageChangeEmitter()
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)
+	installPRTransitionEmitter(b.dashSrv)
 
 	// Register custom GHE hostnames with the proxy allowlist so mode
 	// enforcement applies to GitHub Enterprise API and web requests.
@@ -5556,6 +5589,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	}
 
 	b.startAskDiscord()
+	b.startIssueIntake()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)
@@ -5691,6 +5725,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			b.reporterName,
 			b.processStartedAt.UTC().Format(time.RFC3339),
 			gitShort,
+			b.cfg.HeartbeatForge(),
 		)
 		deps.startHeartbeat(b.ctx, b.hubURL, func() *spoke.HeartbeatPayload {
 			if !b.cfg.Hub.Enabled {
@@ -5977,6 +6012,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ForgeKind:    heartbeatForge.Kind,
 				ForgeBaseURL: heartbeatForge.BaseURL,
 				ForgeLogin:   heartbeatForge.Login,
+				// Every repo off GitHub: the hub must not push its cluster's
+				// GitHub App identity onto this hive (#25413).
+				NoGitHubRepos: heartbeatForge.NoGitHubRepos,
 				// Read after Health above, so it reflects this beat's probe.
 				ForgeUnreachable:         b.dashSrv.ForgeUnreachable(),
 				GitHubAppRequired:        b.dashSrv.IsGitHubAppRequired(),
@@ -6362,9 +6400,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						NoCadenceAgents:   b.gov.NoCadenceAgents(),
 						// Plain config reads like Repos above, so this beat does
 						// not redraw a Forgejo hive as github.com (#20181).
-						ForgeKind:    hbForge.Kind,
-						ForgeBaseURL: hbForge.BaseURL,
-						ForgeLogin:   hbForge.Login,
+						ForgeKind:     hbForge.Kind,
+						ForgeBaseURL:  hbForge.BaseURL,
+						ForgeLogin:    hbForge.Login,
+						NoGitHubRepos: hbForge.NoGitHubRepos,
 					}
 
 				}, targetSHA, b.logger)
@@ -7177,6 +7216,8 @@ func (b *boot) bootLanes() {
 			APIKey:          reviewKey,
 			Model:           reviewModel,
 			TranscriptLines: b.cfg.Governor.Trajectory.TranscriptLines,
+			ReasoningEffort: b.cfg.Governor.Trajectory.NormalizedReasoningEffort(),
+			MaxTokens:       b.cfg.Governor.Trajectory.MaxTokens,
 		})
 		if terr != nil {
 			// Enabled but not runnable — surface it as a dashboard alert, not

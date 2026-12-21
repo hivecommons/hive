@@ -89,6 +89,23 @@ const (
 	// consolidated=true, and only when this request wrote the fold: a
 	// re-file that a marked human-filed twin absorbs silently records nothing.
 	AuditActionAgentIssueFolded = "agent_issue_folded"
+	// AuditActionConsolidatorBundleGrouped: dispatch-time work bundling
+	// (pkg/scheduler/workbundle.go) grouped a root's children into one work
+	// package, or late children joined a held one (hivecommons/hive#25157).
+	// Detail carries decision (grouped or joined), children, event_key and
+	// reason; repo/number name the root.
+	AuditActionConsolidatorBundleGrouped = "consolidator_bundle_grouped"
+	// AuditActionConsolidatorBundleSkipped: dispatch-time work bundling kept a
+	// family's children separate (root blocked, or a separate directive on
+	// the root). Same detail shape as AuditActionConsolidatorBundleGrouped.
+	AuditActionConsolidatorBundleSkipped = "consolidator_bundle_skipped"
+	// AuditActionConsolidatorStackCarried: stack recognition
+	// (workbundle_stack.go) first saw an open PR carried by an open stack PR.
+	// Target is the carried PR; detail carries carrier, via and event_key.
+	AuditActionConsolidatorStackCarried = "consolidator_stack_carried"
+	// AuditActionConsolidatorStackReleased: stack recognition no longer sees
+	// a PR it recorded as carried as carried by that stack PR.
+	AuditActionConsolidatorStackReleased = "consolidator_stack_released"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"

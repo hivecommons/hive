@@ -27,8 +27,9 @@ const (
 	// record. Empty is unknown: the relay sent no evidence either way (the
 	// parallel and preempt fix paths report only their exit), or the failure
 	// was not the model's (unspecified kind).
-	fixPushPushed = "pushed"
-	fixPushNone   = "not_pushed"
+	fixPushPushed  = "pushed"
+	fixPushNone    = "not_pushed"
+	fixPushRefused = "refused" // a permission denial, outside the model's push rate
 )
 
 // isFixTaskRun reports whether rec is a rework (fix-pr) record rather than a
@@ -137,6 +138,8 @@ type fixRunResult struct {
 	Push             string
 	PushChecked      bool
 	CompletionSignal string
+	HeadSHA          string
+	ReleaseReason    string
 	FailureKind      string
 	FailureReason    string
 	Reason           string
@@ -190,6 +193,8 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 		ModelSource:         c.modelSource,
 		ResolvedModel:       c.resolvedModel,
 		ResolvedModelSource: c.resolvedModelSource,
+		ResolvedModelStatus: c.resolvedModelStatus,
+		ModelsUsed:          c.modelsUsed,
 		AdvisorModel:        c.advisorModel,
 		AdvisorEffort:       c.advisorEffort,
 		RunConfig:           h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
@@ -206,6 +211,8 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 	rec.FixPushChecked = res.PushChecked
 	rec.FixLentPush = res.LentPush
 	rec.CompletionSignal = normalizeCompletionSignal(res.CompletionSignal)
+	rec.HeadSHA = normalizeReportedHeadSHA(res.HeadSHA)
+	rec.ReleaseReason = normalizeReleaseReason(res.ReleaseReason)
 	if res.Outcome == outcomeFailed {
 		rec.FailureKind = NormalizeTaskFailureKind(res.FailureKind)
 		rec.FailureReason = NormalizeTaskFailureReason(res.FailureReason)

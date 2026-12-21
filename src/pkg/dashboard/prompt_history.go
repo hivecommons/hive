@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -86,11 +87,30 @@ const (
 	// rather than dropping it, so a pathological kick still shows up in the
 	// history with an explicit marker instead of vanishing. Set above the
 	// ~22 KiB measured worst case so normal prompts are never touched.
+	//
+	// A kick that is truncated keeps its head and its tail, not its head
+	// alone (hivecommons/hive#25196): the actionable issue list, the work
+	// packages in it and the PR list are rendered at the END of every kick
+	// template, so a head-only cut of a ~98 KiB kick kept 32 KiB of template
+	// boilerplate and made every stored entry read as "the prompt listed no
+	// issues". The budget is split tail-heavy for the same reason.
 	promptHistoryMaxPromptBytes = 32768
 
-	// promptHistoryTruncationMarker is appended to a prompt clipped at
-	// promptHistoryMaxPromptBytes so the UI never implies it has the full text.
-	promptHistoryTruncationMarker = "\n\n[... prompt truncated by hive: exceeded 32768 bytes ...]"
+	// promptHistoryTruncationHeadBytes is how much of the start of an
+	// oversized prompt survives truncation: enough for the canary line, the
+	// template's opening instructions and the GH_AUTH block.
+	promptHistoryTruncationHeadBytes = 8192
+
+	// promptHistoryTruncationTailBytes is how much of the end survives: the
+	// issue and PR lists plus the knowledge block and the template's closing
+	// instructions. It is the remainder of promptHistoryMaxPromptBytes.
+	promptHistoryTruncationTailBytes = promptHistoryMaxPromptBytes - promptHistoryTruncationHeadBytes
+
+	// promptHistoryTruncationMarker is spliced into a prompt clipped at
+	// promptHistoryMaxPromptBytes, between the kept head and the kept tail,
+	// so the UI never implies it has the full text. The byte count omitted
+	// is appended after this prefix.
+	promptHistoryTruncationMarker = "\n\n[... prompt truncated by hive: exceeded 32768 bytes"
 
 	// promptHistoryDefaultWindowHours is the window used when a request does
 	// not specify one: the "last day" the feature request asked for.
@@ -113,7 +133,8 @@ type PromptEntry struct {
 	Trigger   string `json:"trigger"`
 	Prompt    string `json:"prompt"`
 	// Truncated reports that Prompt was clipped at
-	// promptHistoryMaxPromptBytes and carries the truncation marker.
+	// promptHistoryMaxPromptBytes: its head and tail are kept around the
+	// truncation marker, so the work list at the end of a kick survives.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -230,18 +251,26 @@ func redactPromptSecrets(s string) string {
 	return s
 }
 
-// truncatePrompt clips an oversized prompt, appending an explicit marker.
-// Truncation is byte-based but backs off to a UTF-8 boundary so the stored
-// text is always valid UTF-8 and survives JSON round-tripping.
+// truncatePrompt clips an oversized prompt, keeping its head and its tail
+// around an explicit marker that names the bytes omitted. The tail is kept
+// because that is where a kick's work list lives (#25196). Truncation is
+// byte-based but backs off to UTF-8 boundaries so the stored text is always
+// valid UTF-8 and survives JSON round-tripping.
 func truncatePrompt(s string) (string, bool) {
 	if len(s) <= promptHistoryMaxPromptBytes {
 		return s, false
 	}
-	cut := promptHistoryMaxPromptBytes
-	for cut > 0 && !utf8Boundary(s[cut]) {
-		cut--
+	headEnd := promptHistoryTruncationHeadBytes
+	for headEnd > 0 && !utf8Boundary(s[headEnd]) {
+		headEnd--
 	}
-	return s[:cut] + promptHistoryTruncationMarker, true
+	tailStart := len(s) - promptHistoryTruncationTailBytes
+	for tailStart < len(s) && !utf8Boundary(s[tailStart]) {
+		tailStart++
+	}
+	omitted := tailStart - headEnd
+	return s[:headEnd] + promptHistoryTruncationMarker +
+		fmt.Sprintf("; %d bytes omitted here, head and tail kept ...]\n\n", omitted) + s[tailStart:], true
 }
 
 // utf8Boundary reports whether b can start a UTF-8 sequence (i.e. it is not a

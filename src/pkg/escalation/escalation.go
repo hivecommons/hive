@@ -1758,7 +1758,7 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 		}
 	}
 	if ev.Excerpt != "" {
-		b.WriteString("**Raw failure evidence (from check-run annotations):**\n\n```\n")
+		b.WriteString("**Raw failure evidence (from the failing checks):**\n\n```\n")
 		b.WriteString(ev.Excerpt)
 		b.WriteString("\n```\n\n")
 	}

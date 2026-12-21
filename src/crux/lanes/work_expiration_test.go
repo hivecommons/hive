@@ -27,6 +27,15 @@ func TestAbsentForeignOwnerRecoveryReleasesCapacityWithAndWithoutUnreadGap(t *te
 			if full {
 				cfg.MaxLedger, cfg.MaxPending = 1, 1
 			}
+			// Open bounds the whole bootstrap (connect, two key-value buckets,
+			// the registry and one lane stream) by cfg.Timeout, which is
+			// DefaultTimeout (5s) here. Those JetStream round trips are
+			// fsync-backed and, under -race on a loaded CI runner, have
+			// overrun it and failed the first Open with a bare "context
+			// deadline exceeded" (#25139). This test asserts capacity
+			// recovery, not bootstrap latency, so give bootstrap the max
+			// budget, as the near-cap byte admission test does (#24768).
+			cfg.Timeout = MaxTimeout
 			atlas, err := Open(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)

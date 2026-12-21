@@ -3,8 +3,9 @@ name: v7 sync resolver tests
 # Exercises .github/scripts/v7-sync-resolve.sh, the resolver v7-sync.yml runs
 # when the v6 -> v7 forward-merge conflicts on the Crux module cut. The tests
 # build throwaway repositories for the conflict shape that must resolve, the
-# delete/modify and v7-only cases that must go to a human, and the no-merge
-# case.
+# delete/modify and v7-only cases that must go to a human, the v7-owned
+# conflict side-taking (#25247), and the no-merge case, plus the stale-pin
+# diagnostic's --apply cycle including an already-ported delta.
 
 on:
   pull_request:
@@ -12,6 +13,8 @@ on:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-gap-guard.sh'
+      - '.github/scripts/test-v7-sync-gap-guard.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
   push:
@@ -20,6 +23,8 @@ on:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-gap-guard.sh'
+      - '.github/scripts/test-v7-sync-gap-guard.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
 
@@ -41,3 +46,5 @@ jobs:
       # addition must still fail for a human.
       - name: Test v7-sync-resolve.sh
         run: bash .github/scripts/test-v7-sync-resolve.sh
+      - name: Test v7-sync-gap-guard.sh
+        run: bash .github/scripts/test-v7-sync-gap-guard.sh

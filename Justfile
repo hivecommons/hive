@@ -14,9 +14,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # :candidate is the channel this v6 branch publishes (.github/workflows/docker.yml,
 # "Channel ownership (#7721)"); v7 owns :edge, which lags v6 between syncs and
-# so misses v6 relay fixes (#23985). :latest is v5's channel and lacks v6
-# entrypoint features such as the krun VM console (#12278, #13248). Pin another
-# tag with HIVE_CONTRIBUTOR_IMAGE.
+# so misses v6 relay fixes (#23985). :latest now follows the v6 :stable digest,
+# but v5's docker.yml still writes it until a v5-side change lands (#25245), so
+# it can be a v5 build lacking v6 entrypoint features such as the krun VM console
+# (#12278, #13248). Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")
 # The hosted hub moved to hive.hivecommons.dev on 2026-09-04; the old
 # hive.kubestellar.io host answers every path with a 301 to the new one, which
@@ -257,11 +258,11 @@ contribute-check-backend backend="claude":
         if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
           echo "ERROR: HIVE_LITELLM_ENDPOINT not set."
           echo "  export HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000"
-          echo "  export HIVE_LITELLM_API_KEY=sk-...   # only if your proxy requires a key"
+          echo "  export ANTHROPIC_API_KEY=sk-...   # inference key, if required"
           exit 1
         fi
-        if [[ -z "${HIVE_LITELLM_API_KEY:-}" ]]; then
-          echo "NOTE: HIVE_LITELLM_API_KEY not set — assuming your proxy accepts unauthenticated requests."
+        if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+          echo "NOTE: ANTHROPIC_API_KEY not set — assuming your proxy accepts unauthenticated inference."
         fi
         echo "LiteLLM endpoint: ${HIVE_LITELLM_ENDPOINT}"
         echo "  Claude Code will run with ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
@@ -604,12 +605,17 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "{{hive_hub}}" == "wss://hive.hivecommons.dev/contribute" || "{{hive_hub}}" == "{{legacy_hive_hub}}" ]]; then
+      # Origin of the registry this recipe queries. A tunnel URL from the
+      # registry is only trusted when it is on this same origin, so a hub with a
+      # non-default HIVE_HUB_PUBLIC_URL can set HIVE_REGISTRY_ORIGIN to match.
+      _REGISTRY_ORIGIN="${HIVE_REGISTRY_ORIGIN:-https://hive.hivecommons.dev}"
+      _REGISTRY_ORIGIN="${_REGISTRY_ORIGIN%/}"
       echo "HIVE_HUB not set — looking up your hives..."
       echo ""
       _TOKEN=$(gh auth token 2>/dev/null || echo "")
       HIVE_LIST=""
       if [[ -n "$_TOKEN" ]]; then
-        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "https://hive.hivecommons.dev/api/saas/my-hives" 2>/dev/null || echo "")
+        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "${_REGISTRY_ORIGIN}/api/saas/my-hives" 2>/dev/null || echo "")
         if [[ -n "$MY_HIVES" ]]; then
           # /api/saas/my-hives answers with "hives": null for an account that
           # owns no SaaS-hosted hive — the normal case for a contributor who
@@ -630,8 +636,8 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         fi
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        HIVES_JSON=$(curl -sf "https://hive.hivecommons.dev/api/registry" 2>/dev/null) || {
-          echo "ERROR: Could not reach hive.hivecommons.dev"
+        HIVES_JSON=$(curl -sf "${_REGISTRY_ORIGIN}/api/registry" 2>/dev/null) || {
+          echo "ERROR: Could not reach ${_REGISTRY_ORIGIN}"
           echo "Set HIVE_HUB manually: export HIVE_HUB=wss://<hive>/contribute"
           exit 1
         }
@@ -640,7 +646,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         HIVE_LIST=$(echo "$HIVES_JSON" | jq -r '(.hives // empty) | select(type == "array") | .[] | select(type == "object" and .online == true) | "\(.id)|\(.name // .id)"' 2>/dev/null || true)
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        echo "No hives available. Check https://hive.hivecommons.dev"
+        echo "No hives available. Check ${_REGISTRY_ORIGIN}"
         echo "Or set the hub directly: export HIVE_HUB=wss://<hive>/contribute"
         exit 1
       fi
@@ -666,7 +672,24 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       # serves them correctly. Fall back to the derived <id> host only when
       # the registry has no dashboardUrl for this entry.
       DASH_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .dashboardUrl' 2>/dev/null || echo "")
-      if [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
+      TUNNEL_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .tunnelContributeUrl // empty' 2>/dev/null || echo "")
+      # Only accept a hub-derived tunnel URL on the registry's own origin.
+      TUNNEL_REPORTED=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .hubTunnel != null' 2>/dev/null || echo "false")
+      if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute" ]]; then
+        # The offer follows the hub's public origin, which may be plain http
+        # for a private hub; the relay only accepts ws/wss.
+        TUNNEL_URL=$(echo "$TUNNEL_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
+        export HIVE_HUB="$TUNNEL_URL"
+      elif [[ "$SELECTED" == byo-* && -n "$TUNNEL_URL" ]]; then
+        echo "ERROR: This hive's tunnel offer does not match the registry origin and selected hive."
+        echo "Expected: ${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute"
+        echo "Got:      ${TUNNEL_URL}"
+        echo "If the hub's public URL differs, run: export HIVE_REGISTRY_ORIGIN=https://<hub>"
+        exit 1
+      elif [[ "$SELECTED" == byo-* && "$TUNNEL_REPORTED" == "true" && ( -z "$DASH_URL" || "$DASH_URL" == "null" ) ]]; then
+        echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."
+        exit 1
+      elif [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
         DASH_URL=$(echo "$DASH_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
         export HIVE_HUB="${DASH_URL}/contribute"
       else
@@ -1619,6 +1642,7 @@ contribute-hive backend="" mode="docker": check-version
         echo "ERROR: Run from the hive repo root (need bin/contributor-relay.js)"
         exit 1
       fi
+      source "${SCRIPT_DIR}/lib/contributor-agent-env.sh"
 
       # Install the doctor filing helper for native relays before launching the
       # agent so both interactive and headless agents inherit its PATH.
@@ -1788,22 +1812,24 @@ contribute-hive backend="" mode="docker": check-version
         # user-namespace restriction lets the sandbox start and then fails
         # every command it runs, so run one sandboxed no-op now, before the
         # relay connects and advertises readiness.
-        if ! hive_local_sandbox_preflight "$BACKEND"; then
+        if ! contributor_agent_exec hive_local_sandbox_preflight "$BACKEND"; then
           exit 1
         fi
       fi
 
       # LiteLLM: point Claude Code at the contributor's own proxy.
-      # Endpoint comes from contributor.env; the key stays env-only.
+      # Claude consumes the inference key, never the relay's model-info key.
       LITELLM_ENV=""
       if [[ "$BACKEND" == "litellm" ]]; then
         if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
           echo "ERROR: HIVE_LITELLM_ENDPOINT not set. Run: just contribute-setup litellm"
           exit 1
         fi
-        LITELLM_ENV="ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
-        if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
-          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=${HIVE_LITELLM_API_KEY}"
+        export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
+        contributor_agent_warn_litellm_key
+        LITELLM_ENV="ANTHROPIC_BASE_URL=$(printf %q "$ANTHROPIC_BASE_URL")"
+        if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=$(printf %q "$ANTHROPIC_API_KEY")"
         fi
         if [[ -n "${AGENT_MODEL:-}" ]]; then
           PERM_FLAG="${PERM_FLAG} --model ${AGENT_MODEL}"
@@ -1935,6 +1961,10 @@ contribute-hive backend="" mode="docker": check-version
       fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
+      if [[ "$BACKEND" != "cline" && "${CONTRIBUTOR_MODE:-}" != "headless" ]] && ! contributor_agent_require_tmux; then
+        exit 1
+      fi
+
       # Registered before anything long-lived is forked below (knowledge
       # refresh, tmux session, quota publisher, relay); the PID variables it
       # reads are filled in as each one starts.
@@ -1973,8 +2003,8 @@ contribute-hive backend="" mode="docker": check-version
       # "=name" targets match exactly ("=name:" for pane commands). A bare name
       # falls back to a prefix match, so hive-acme could hit hive-acme-2.
       tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
-      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
-      tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
+      contributor_agent_tmux_new_session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
+      tmux send-keys -t "=${TMUX_SESSION}:" "$(contributor_agent_pane_command "$HIVE_AGENT_CWD" "$AGENT_LAUNCH_CMD")" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a
       # silent, unexplained death 30 seconds into its first task.
@@ -2863,9 +2893,13 @@ contribute-hive backend="" mode="docker": check-version
       # Local model server (#25051 H19): reach a model server on this machine
       # through the runtime's host alias, never host networking. The launcher
       # re-checks the saved URL (a public host is refused) and rewrites a
-      # loopback host to the alias; the key travels by name so its value stays
-      # out of the runtime argv.
+      # loopback host to the alias; on a Linux host, where the alias reaches
+      # the container network's gateway and not the host's loopback, a small
+      # gateway forwarder bridges that last hop (#25178). The key travels by
+      # name so its value stays out of the runtime argv.
       MODEL_SERVER_ARGS=()
+      MODEL_SERVER_FORWARDER_PID=""
+      MODEL_SERVER_FORWARDER_OUT=""
       if [[ -n "${HIVE_LOCAL_MODEL_URL:-}" ]]; then
         case "$BACKEND" in
           claude|codex|opencode) ;;
@@ -2873,7 +2907,83 @@ contribute-hive backend="" mode="docker": check-version
         esac
         MODEL_SERVER_ALIAS="host.docker.internal"
         [[ "$RUNTIME" == "podman" ]] && MODEL_SERVER_ALIAS="host.containers.internal"
-        if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}")"; then
+        # Linux loopback forwarder (#25178): on a Linux host the alias lands
+        # on the container network's gateway address, which a model server
+        # bound only to loopback does not answer. When the plan says so, a
+        # small forwarder owned by this launch listens on the gateway address
+        # (never 0.0.0.0, never a public interface) on a random port and
+        # copies the bytes of every connection that presents the model server
+        # key to the loopback endpoint; cleanup_container stops it
+        # with the container, and its parent-death watch covers a launcher
+        # killed without a cleanup. Where the runtime translates the alias
+        # itself (Docker Desktop, rootless runtimes, podman machine) or the
+        # server already listens on the gateway, the plan says no and the
+        # alias endpoint stands.
+        MODEL_SERVER_FORWARD_PORT=""
+        # plan_field reads one KEY=VALUE line out of the forwarder plan's
+        # output; the plan prints each key at most once.
+        plan_field() { printf '%s\n' "${MODEL_SERVER_PLAN}" | sed -n "s/^$1=//p"; }
+        if [[ "$(uname -s)" == "Linux" ]]; then
+          if ! MODEL_SERVER_PLAN="$(node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --plan "${HIVE_LOCAL_MODEL_URL}" "${RUNTIME}")"; then
+            exit 1
+          fi
+          if [[ "$(plan_field forward)" == "yes" ]]; then
+            # The forwarder authenticates every connection with the relay's
+            # model server key (it answers 401 to a first request without it
+            # and never dials the server for it): the gateway is reachable
+            # from other containers and LAN peers. No key, no forwarder: fail
+            # closed instead of exposing a loopback-only server (#25634). The
+            # key reaches the forwarder through its environment, never argv.
+            # Keep this message in step with relayModelForwarderNoKeyError in
+            # src/pkg/hivectl/relay_model_forwarder.go (hivectl's launcher).
+            if [[ -z "${HIVE_LOCAL_MODEL_KEY_ENV:-}" || -z "${!HIVE_LOCAL_MODEL_KEY_ENV:-}" ]]; then
+              echo "ERROR: the local model server listens on loopback only, and reaching it from the container needs the gateway forwarder," >&2
+              echo "  which would expose it on the container network's gateway (reachable from other containers and LAN peers)." >&2
+              echo "  The forwarder requires the model server key on every connection: name it with" >&2
+              echo "  hivectl hives relay edit <name> --model-server-key-env <VAR> (and export VAR)," >&2
+              echo "  or bind the model server to an address the container can reach." >&2
+              exit 1
+            fi
+            MODEL_SERVER_PLAN_BIND="$(plan_field bind)"
+            MODEL_SERVER_PLAN_TARGET_HOST="$(plan_field target_host)"
+            MODEL_SERVER_PLAN_TARGET_PORT="$(plan_field target_port)"
+            MODEL_SERVER_FORWARDER_OUT="$(mktemp "${TMPDIR:-/tmp}/hive-model-forwarder.XXXXXX")"
+            HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}" \
+              node "{{justfile_directory()}}/bin/lib/local-model-forwarder.js" --serve \
+              --bind "${MODEL_SERVER_PLAN_BIND}" --target-host "${MODEL_SERVER_PLAN_TARGET_HOST}" \
+              --target-port "${MODEL_SERVER_PLAN_TARGET_PORT}" >"${MODEL_SERVER_FORWARDER_OUT}" 2>&1 &
+            MODEL_SERVER_FORWARDER_PID=$!
+            # Wait (bounded) for the forwarder's port line; one that cannot
+            # bind exits on its own, so its output names the failure.
+            for _ in $(seq 1 100); do
+              MODEL_SERVER_FORWARD_PORT="$(sed -n 's/^port=//p' "${MODEL_SERVER_FORWARDER_OUT}" | head -n1)"
+              [[ -n "${MODEL_SERVER_FORWARD_PORT}" ]] && break
+              kill -0 "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || break
+              sleep 0.1
+            done
+            if [[ -z "${MODEL_SERVER_FORWARD_PORT}" ]]; then
+              # Kill BEFORE waiting: a forwarder still alive but silent past
+              # the poll budget would otherwise be waited on forever — the
+              # poll above is bounded, this wait must be too.
+              kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+              wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+              echo "ERROR: the local model gateway forwarder did not start:" >&2
+              cat "${MODEL_SERVER_FORWARDER_OUT}" >&2
+              rm -f "${MODEL_SERVER_FORWARDER_OUT}"
+              MODEL_SERVER_FORWARDER_OUT=""
+              exit 1
+            fi
+          fi
+        fi
+        # The forwarder port argument is deliberately UNQUOTED: a quoted empty
+        # third argument would fail local-model-endpoint.js's port check on
+        # every launch without a forwarder; the value is numeric or absent.
+        if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}" ${MODEL_SERVER_FORWARD_PORT:-})"; then
+          if [[ -n "${MODEL_SERVER_FORWARDER_PID}" ]]; then
+            kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+            wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+            rm -f "${MODEL_SERVER_FORWARDER_OUT}"
+          fi
           exit 1
         fi
         MODEL_SERVER_ARGS+=(-e "HIVE_LOCAL_MODEL_ENDPOINT=${MODEL_SERVER_ENDPOINT}")
@@ -2885,7 +2995,11 @@ contribute-hive backend="" mode="docker": check-version
           export HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}"
           MODEL_SERVER_ARGS+=(-e HIVE_LOCAL_MODEL_KEY)
         fi
-        echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container)"
+        if [[ -n "${MODEL_SERVER_FORWARD_PORT}" ]]; then
+          echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container, via the gateway forwarder ${MODEL_SERVER_PLAN_BIND}:${MODEL_SERVER_FORWARD_PORT} -> ${MODEL_SERVER_PLAN_TARGET_HOST}:${MODEL_SERVER_PLAN_TARGET_PORT})"
+        else
+          echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container)"
+        fi
       fi
       QUOTA_RESERVE_ARGS=()
       for quota_var in HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT \
@@ -2944,6 +3058,13 @@ contribute-hive backend="" mode="docker": check-version
       CLAUDE_RESTAGE_PID=""
       cleanup_container() {
         "$RUNTIME" rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+        # #25178: the Linux loopback gateway forwarder lives exactly as long
+        # as the relay's container; stop it before the launch ends.
+        if [ -n "${MODEL_SERVER_FORWARDER_PID:-}" ]; then
+          kill "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+          wait "${MODEL_SERVER_FORWARDER_PID}" 2>/dev/null || true
+        fi
+        rm -f "${MODEL_SERVER_FORWARDER_OUT:-}" 2>/dev/null || true
         # #22412: stop re-staging the Claude login before the staging dir goes.
         if [ -n "${CLAUDE_RESTAGE_PID}" ]; then
           kill "${CLAUDE_RESTAGE_PID}" 2>/dev/null || true
@@ -3103,6 +3224,17 @@ contribute-hive backend="" mode="docker": check-version
           exit 1
         fi
       fi
+      # Give the container the host's time zone, so clocks the agent CLIs
+      # print match the host's (hivecommons/hive#25504).
+      HOST_TZ="${TZ:-}"
+      if [[ -z "$HOST_TZ" && -L /etc/localtime ]]; then
+        HOST_TZ="$(readlink -f /etc/localtime 2>/dev/null || true)"
+        HOST_TZ="${HOST_TZ#*/zoneinfo/}"
+      fi
+      HOST_TZ="${HOST_TZ#:}"
+      case "$HOST_TZ" in
+        ""|/*|*..*|*[!A-Za-z0-9_+/-]*) HOST_TZ="" ;;
+      esac
       "$RUNTIME" run -d \
         --name "${CONTAINER_NAME}" \
         ${RUNTIME_FLAGS} \
@@ -3121,6 +3253,7 @@ contribute-hive backend="" mode="docker": check-version
         -e HIVE_USE_CONTRIBUTOR_GH=true \
         -e HIVE_CONTAINER_NAME="${CONTAINER_NAME}" \
         -e HIVE_CONTAINER_RUNTIME="${RUNTIME}" \
+        ${HOST_TZ:+-e TZ="${HOST_TZ}"} \
         "${KRUN_ENV_ARGS[@]}" \
         -e HIVE_CONTRIBUTOR_ENV="/home/dev/.config/hive/contributor.env" \
         "${INSTANCE_STATE_ARGS[@]}" \
@@ -3129,11 +3262,15 @@ contribute-hive backend="" mode="docker": check-version
         ${AGENT_REASONING_EFFORT:+-e AGENT_REASONING_EFFORT="${AGENT_REASONING_EFFORT}"} \
         ${HIVE_AGENT_ROLE:+-e HIVE_AGENT_ROLE="${HIVE_AGENT_ROLE}"} \
         ${HIVE_CONTRIBUTOR_QUOTA_GUARD:+-e HIVE_CONTRIBUTOR_QUOTA_GUARD="${HIVE_CONTRIBUTOR_QUOTA_GUARD}"} \
+        ${HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED:+-e HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED="${HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED}"} \
+        ${HIVE_CONTRIBUTOR_BUDGET_KIND:+-e HIVE_CONTRIBUTOR_BUDGET_KIND="${HIVE_CONTRIBUTOR_BUDGET_KIND}"} \
+        ${HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD:+-e HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD="${HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD}"} \
         "${QUOTA_RESERVE_ARGS[@]}" \
         "${MODEL_SERVER_ARGS[@]}" \
         "${QUOTA_POOL_ARGS[@]}" \
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
+        ${HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE:+-e HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE="${HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE}"} \
         ${HIVE_SESSION+-e HIVE_SESSION="${HIVE_SESSION}"} \
         ${HIVE_MAX_NEW_TASKS:+-e HIVE_MAX_NEW_TASKS="${HIVE_MAX_NEW_TASKS}"} \
         ${HIVE_FIX_ONLY:+-e HIVE_FIX_ONLY="${HIVE_FIX_ONLY}"} \
@@ -3148,8 +3285,9 @@ contribute-hive backend="" mode="docker": check-version
       #   forwarded here: contributor-agent.sh sources contributor.env without
       #   exporting it, so neither a shell export nor a contributor.env line
       #   would otherwise reach the relay. The hub still checks the role.
-      # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD is forwarded for the same reason: the
-      #   guard banner tells the operator to set it at launch to opt out.
+      # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED and
+      #   HIVE_CONTRIBUTOR_BUDGET_{KIND,MONTHLY_CAP_USD} are forwarded for the
+      #   same reason: the guard banner tells the operator to set them at launch.
       # ^ HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY / HIVE_BATCH_* bound one run to a
       #   batch of new tasks plus their fix-pr rework (hivecommons/hive#22785);
       #   they are launch-time options, forwarded for the same reason.
@@ -3876,15 +4014,14 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
           fi
           ;;
         litellm)
-          # The entrypoint maps these to ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY
-          # for the claude CLI (bin/contributor-agent.sh) — same wiring the
-          # laptop container path uses. The endpoint is persisted by setup; the
-          # key is env-only by design and must be present when generating.
-          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
+          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}" ]]; then
             add_cred "HIVE_LITELLM_ENDPOINT" "$(b64 "${HIVE_LITELLM_ENDPOINT}")"
-            add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
+            add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
+              add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
+            fi
           else
-            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and HIVE_LITELLM_API_KEY set in this shell when generating."
+            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY for inference set in this shell when generating."
           fi
           ;;
         goose)

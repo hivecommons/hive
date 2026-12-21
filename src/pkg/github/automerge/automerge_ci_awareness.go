@@ -21,9 +21,25 @@ package automerge
 //   - any workflow run on the head SHA, or on the head branch since the head
 //     was pushed, is queued, waiting or in progress, whatever its event
 //     (pull_request, push, workflow_dispatch, schedule, …) — `ci-in-flight:<names>`;
+//     a run whose workflow produced no check in the repository's required set
+//     is advisory and holds at most MaxAdvisoryHold (see below), and one whose
+//     workflow produced no check on the head at all holds nothing;
 //   - the latest run of any workflow on the head ended failure, cancelled,
 //     timed_out or startup_failure (block_on_failed_runs, default on) —
 //     `ci-failed-run:<name>=<conclusion>`.
+//
+// Required or advisory is decided without reading branch protection: the
+// required set is the operator-declared auto_merge.required_checks set
+// (per-repository override included), and a run's checks are the head's
+// check runs in its own check suite. hivecommons/pluk#584 was approved 5/5 and
+// held at merge admission for 13 minutes by a 50-minute advisory "Mutation"
+// run; on a repository whose protection hive cannot read every run looked
+// required. An advisory run may hold up to MaxAdvisoryHold and never beyond
+// it, and the reason says so (`ci-in-flight:mutation (advisory, held
+// 12m/30m)`), so an operator sees why and how long. When the required set is
+// unknown every run keeps the unbounded hold, exactly as before, except the
+// workflows auto_merge.ci_awareness.ignore_workflows lists (the configured
+// advisory list), which are not waited for at all.
 //
 // It also learns how long the repository's CI usually takes (the adaptive
 // soak): per workflow, the configured percentile of recent completed run
@@ -77,7 +93,19 @@ const (
 	ciReasonMaxNames = 3
 	// ciCacheMaxEntries bounds each cache map; on overflow the map resets.
 	ciCacheMaxEntries = 4096
+	// ciCheckRunsPerPage is the page size of a head's check-run listing.
+	ciCheckRunsPerPage = 100
+	// ciCheckRunPages caps the check-run listing: a head with more pages
+	// than this has its inventory read as unknown, so the gate holds the
+	// runs as required rather than releasing them on a partial view.
+	ciCheckRunPages = 5
 )
+
+// DefaultCIAwarenessMaxAdvisoryHold is how long an advisory workflow run (one
+// whose workflow produced no check in the repository's required set) may hold
+// a merge when auto_merge.ci_awareness.max_advisory_hold_minutes is unset. A
+// required run holds without bound, before and after this bound existed.
+const DefaultCIAwarenessMaxAdvisoryHold = 30 * time.Minute
 
 // CIAwarenessPolicy is the live auto_merge.ci_awareness policy. The zero
 // value is off: an engine built without cmd/hive's wiring (tests, one-shot
@@ -95,6 +123,12 @@ type CIAwarenessPolicy struct {
 	MaxSoak time.Duration
 	// BlockOnFailedRuns holds a merge on a failed latest run.
 	BlockOnFailedRuns bool
+	// MaxAdvisoryHold caps how long an in-flight run whose workflow
+	// produced no check in the repository's required set holds the merge.
+	// Zero means DefaultCIAwarenessMaxAdvisoryHold; a run older than the
+	// bound is released to the required checks. A required run is never
+	// bounded.
+	MaxAdvisoryHold time.Duration
 	// IgnoreWorkflows are lower-cased workflow names or file names the
 	// gate neither waits for nor blocks on.
 	IgnoreWorkflows []string
@@ -183,6 +217,12 @@ type CIAwarenessCache struct {
 	heads map[string]ciHeadRunsEntry
 	stats map[string]ciStatsEntry
 	soaks map[string]ciAdaptiveSoak
+	// checks caches each head's check-run inventory (the required/advisory
+	// classification reads it), for ciHeadRunsTTL like the runs.
+	checks map[string]ciHeadChecksEntry
+	// released records the advisory holds already logged as released at the
+	// bound, keyed repo@head|workflow, so one release is logged once.
+	released map[string]time.Time
 }
 
 // NewCIAwarenessCache returns an empty cache (tests).
@@ -214,6 +254,9 @@ func (c *Engine) currentCIAwarenessPolicy() CIAwarenessPolicy {
 	if p.MaxSoak <= 0 {
 		p.MaxSoak = 6 * time.Hour
 	}
+	if p.MaxAdvisoryHold <= 0 {
+		p.MaxAdvisoryHold = DefaultCIAwarenessMaxAdvisoryHold
+	}
 	return p
 }
 
@@ -238,7 +281,145 @@ func (c *Engine) ciAwarenessGate(ctx context.Context, owner, repo string, pr *gh
 		}
 		return ciAwarenessVerdict{Reason: prstage.CIAwarenessReasonUnreadable}, err
 	}
-	return ciAwarenessVerdict{Reason: ciRunsReason(runs, policy)}, nil
+	// The classification needs the head's check-run inventory, and that is
+	// paid for only where it can change the answer: when the repository's
+	// required set is known. Unknown, every run holds as it always did.
+	required, requiredKnown := c.ciRequiredCheckNames(owner, repo)
+	var checks ciHeadChecks
+	if requiredKnown {
+		checks = c.ciHeadChecksFor(ctx, owner, repo, head)
+	}
+	reason, released := ciRunsReason(runs, checks, required, requiredKnown, policy, c.clock())
+	c.noteAdvisoryReleases(owner, repo, pr, head, released)
+	return ciAwarenessVerdict{Reason: reason}, nil
+}
+
+// ciRequiredCheckNames is the repository's required check set as a
+// lower-cased membership map, from the operator-declared
+// auto_merge.required_checks (per-repository override included). ok is false
+// when the configuration declares none: branch protection is deliberately not
+// read here, so an undeclared repository keeps the gate's original unbounded
+// hold.
+func (c *Engine) ciRequiredCheckNames(owner, repo string) (map[string]bool, bool) {
+	set, ok := c.configRequiredChecksForRepo(owner + "/" + repo)
+	if !ok || len(set) == 0 {
+		return nil, false
+	}
+	lower := make(map[string]bool, len(set))
+	for name := range set {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			lower[name] = true
+		}
+	}
+	if len(lower) == 0 {
+		return nil, false
+	}
+	return lower, true
+}
+
+// ciHeadChecks is a head's check-run inventory, grouped by check suite: the
+// names of the check runs each workflow run on the head produced. known is
+// false when the inventory was not read (or the read failed), and the gate
+// then cannot tell an advisory run from a required one.
+type ciHeadChecks struct {
+	known   bool
+	bySuite map[int64][]string
+}
+
+type ciHeadChecksEntry struct {
+	checks ciHeadChecks
+	at     time.Time
+}
+
+// ciHeadChecksFor reads the head's latest check run per name and groups the
+// names by check suite, which is how a workflow run is matched to the checks
+// it produced. Cached per head for ciHeadRunsTTL. A read GitHub refuses (or
+// one skipped under rate-limit caution) yields an unknown inventory, not an
+// error: the gate keeps every run's unbounded hold, which is the pre-existing
+// behaviour.
+func (c *Engine) ciHeadChecksFor(ctx context.Context, owner, repo, head string) ciHeadChecks {
+	key := strings.ToLower(owner+"/"+repo) + "@" + head + "|checks"
+	cache := c.ciCache()
+	now := c.clock()
+	cache.mu.Lock()
+	if e, ok := cache.checks[key]; ok && now.Sub(e.at) < ciHeadRunsTTL && !e.at.After(now) {
+		cache.mu.Unlock()
+		return e.checks
+	}
+	cache.mu.Unlock()
+	if c.cautionEngaged() || c.gh == nil {
+		return ciHeadChecks{}
+	}
+	caller := hgithub.WithRESTCaller(ctx, "hive:automerge_ci_awareness")
+	opts := &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: ciCheckRunsPerPage}}
+	bySuite := map[int64][]string{}
+	pages := 0
+	for {
+		page, resp, err := c.gh.Checks.ListCheckRunsForRef(caller, owner, repo, head, opts)
+		if err != nil {
+			c.debug("ci awareness: could not read the head's check runs; every run holds without bound", "repo", owner+"/"+repo, "head", head, "error", err)
+			return ciHeadChecks{}
+		}
+		if page != nil {
+			for _, cr := range page.CheckRuns {
+				if cr == nil || cr.GetName() == "" {
+					continue
+				}
+				suite := cr.GetCheckSuite().GetID()
+				if suite == 0 {
+					continue
+				}
+				bySuite[suite] = append(bySuite[suite], cr.GetName())
+			}
+		}
+		pages++
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		if pages >= ciCheckRunPages {
+			// A partial inventory could call a required run advisory:
+			// hold everything instead.
+			c.debug("ci awareness: the head's check-run listing is longer than the gate reads; every run holds without bound", "repo", owner+"/"+repo, "head", head)
+			return ciHeadChecks{}
+		}
+		opts.Page = resp.NextPage
+	}
+	checks := ciHeadChecks{known: true, bySuite: bySuite}
+	cache.mu.Lock()
+	if cache.checks == nil || len(cache.checks) > ciCacheMaxEntries {
+		cache.checks = map[string]ciHeadChecksEntry{}
+	}
+	cache.checks[key] = ciHeadChecksEntry{checks: checks, at: now}
+	cache.mu.Unlock()
+	return checks
+}
+
+// noteAdvisoryReleases logs, once per head and workflow, that the gate let an
+// advisory run's hold go at the configured bound.
+func (c *Engine) noteAdvisoryReleases(owner, repo string, pr *gh.PullRequest, head string, released []ciAdvisoryRelease) {
+	for _, rel := range released {
+		key := strings.ToLower(owner+"/"+repo) + "@" + head + "|advisory|" + strings.ToLower(rel.Workflow)
+		if !c.ciCache().firstRelease(key, c.clock()) {
+			continue
+		}
+		c.warn("ci awareness: released an advisory hold at the bound; the lane proceeds on the required checks",
+			"repo", owner+"/"+repo, "pr", pr.GetNumber(), "head", head,
+			"workflow", rel.Workflow, "held", fmtMinutes(rel.Held), "bound", fmtMinutes(rel.Bound))
+	}
+}
+
+// firstRelease reports whether key has not been seen before (recording it).
+func (cache *CIAwarenessCache) firstRelease(key string, now time.Time) bool {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.released == nil || len(cache.released) > ciCacheMaxEntries {
+		cache.released = map[string]time.Time{}
+	}
+	if _, ok := cache.released[key]; ok {
+		return false
+	}
+	cache.released[key] = now
+	return true
 }
 
 // mergeHoldMarkerReason is the hold a maintainer put on the pull request:
@@ -413,10 +594,80 @@ func ciWorkflowKey(r *gh.WorkflowRun) string {
 	return "name:" + strings.ToLower(ciWorkflowName(r))
 }
 
+// ciRunClass is how an in-flight run on the head relates to the repository's
+// required checks.
+type ciRunClass int
+
+const (
+	// ciRunRequired: the run's workflow produced a check in the required
+	// set, or the gate cannot tell. It holds the merge without bound.
+	ciRunRequired ciRunClass = iota
+	// ciRunAdvisory: the run's workflow produced checks on the head and
+	// none of them is required. It holds the merge at most MaxAdvisoryHold.
+	ciRunAdvisory
+	// ciRunUnrelated: the run's workflow produced no check on the head at
+	// all, so it can neither satisfy nor fail a required check. It holds
+	// nothing.
+	ciRunUnrelated
+)
+
+// ciClassifyRun decides how an in-flight run relates to the required set,
+// without reading branch protection. required and requiredKnown are the
+// operator-declared set; checks is the head's check-run inventory. An unknown
+// inventory, or an unknown required set, keeps the run required: the gate
+// fails toward holding, exactly as it did before the bound existed.
+func ciClassifyRun(r *gh.WorkflowRun, checks ciHeadChecks, required map[string]bool, requiredKnown bool) ciRunClass {
+	if !checks.known {
+		return ciRunRequired
+	}
+	names := checks.bySuite[r.GetCheckSuiteID()]
+	if len(names) == 0 {
+		return ciRunUnrelated
+	}
+	if !requiredKnown {
+		return ciRunRequired
+	}
+	for _, name := range names {
+		if required[strings.ToLower(strings.TrimSpace(name))] {
+			return ciRunRequired
+		}
+	}
+	return ciRunAdvisory
+}
+
+// ciRunStartedAt is when the run began, which is how long the merge has been
+// held on it. A re-run moves run_started_at forward.
+func ciRunStartedAt(r *gh.WorkflowRun) time.Time {
+	if t := r.GetRunStartedAt().Time; !t.IsZero() {
+		return t
+	}
+	return r.GetCreatedAt().Time
+}
+
+// ciAdvisoryRelease is an advisory hold the gate let go because the run
+// outlived MaxAdvisoryHold.
+type ciAdvisoryRelease struct {
+	Workflow string
+	Held     time.Duration
+	Bound    time.Duration
+}
+
 // ciRunsReason is the gate's verdict over a head's runs: in flight first,
-// then the latest run per workflow failed. "" when neither holds.
-func ciRunsReason(runs []*gh.WorkflowRun, policy CIAwarenessPolicy) string {
-	inFlight := map[string]bool{}
+// then the latest run per workflow failed ("" when neither holds), and the
+// advisory holds released at the bound so the caller can log them once.
+//
+// In-flight runs split by ciClassifyRun: a required run holds without bound; an
+// advisory run holds while it is younger than MaxAdvisoryHold and is released
+// after; an unrelated run holds nothing. Advisory names carry their bound in
+// the reason — `ci-in-flight:mutation (advisory, held 12m/30m)` — so an
+// operator sees why the merge waits and how long it can.
+func ciRunsReason(runs []*gh.WorkflowRun, checks ciHeadChecks, required map[string]bool, requiredKnown bool, policy CIAwarenessPolicy, now time.Time) (string, []ciAdvisoryRelease) {
+	if policy.MaxAdvisoryHold <= 0 {
+		policy.MaxAdvisoryHold = DefaultCIAwarenessMaxAdvisoryHold
+	}
+	requiredInFlight := map[string]bool{}
+	advisoryInFlight := map[string]time.Duration{}
+	var released []ciAdvisoryRelease
 	latest := map[string]*gh.WorkflowRun{}
 	for _, r := range runs {
 		name := ciWorkflowName(r)
@@ -424,18 +675,47 @@ func ciRunsReason(runs []*gh.WorkflowRun, policy CIAwarenessPolicy) string {
 			continue
 		}
 		if ciRunInFlight(r) {
-			inFlight[name] = true
+			switch ciClassifyRun(r, checks, required, requiredKnown) {
+			case ciRunUnrelated:
+				// Not a check on this head: nothing to wait for.
+			case ciRunAdvisory:
+				held := now.Sub(ciRunStartedAt(r))
+				if held < 0 {
+					held = 0
+				}
+				if held >= policy.MaxAdvisoryHold {
+					released = append(released, ciAdvisoryRelease{Workflow: name, Held: held, Bound: policy.MaxAdvisoryHold})
+					break
+				}
+				if prev, ok := advisoryInFlight[name]; !ok || held > prev {
+					advisoryInFlight[name] = held
+				}
+			default:
+				requiredInFlight[name] = true
+			}
 		}
 		key := ciWorkflowKey(r)
 		if prev, ok := latest[key]; !ok || ciRunNewer(r, prev) {
 			latest[key] = r
 		}
 	}
-	if len(inFlight) > 0 {
-		return prstage.CIAwarenessReasonInFlight + ":" + ciJoinNames(sortedKeys(inFlight))
+	if len(requiredInFlight) > 0 || len(advisoryInFlight) > 0 {
+		names := sortedKeys(requiredInFlight)
+		names = append(names, sortedKeys(advisoryInFlight)...)
+		reason := prstage.CIAwarenessReasonInFlight + ":" + ciJoinNames(names)
+		if len(advisoryInFlight) > 0 {
+			var held time.Duration
+			for _, elapsed := range advisoryInFlight {
+				if elapsed > held {
+					held = elapsed
+				}
+			}
+			reason += fmt.Sprintf(" (advisory, held %s/%s)", fmtMinutes(held), fmtMinutes(policy.MaxAdvisoryHold))
+		}
+		return reason, released
 	}
 	if !policy.BlockOnFailedRuns {
-		return ""
+		return "", released
 	}
 	var failed []string
 	for _, r := range latest {
@@ -444,10 +724,10 @@ func ciRunsReason(runs []*gh.WorkflowRun, policy CIAwarenessPolicy) string {
 		}
 	}
 	if len(failed) == 0 {
-		return ""
+		return "", released
 	}
 	sort.Strings(failed)
-	return prstage.CIAwarenessReasonFailedRun + ":" + ciJoinNames(failed)
+	return prstage.CIAwarenessReasonFailedRun + ":" + ciJoinNames(failed), released
 }
 
 func ciRunNewer(a, b *gh.WorkflowRun) bool {
@@ -458,7 +738,7 @@ func ciRunNewer(a, b *gh.WorkflowRun) bool {
 	return a.GetID() > b.GetID()
 }
 
-func sortedKeys(set map[string]bool) []string {
+func sortedKeys[V any](set map[string]V) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)
@@ -747,11 +1027,25 @@ func (c *Engine) ciAwarenessAuthorize(owner, repo string, authorize func(context
 	}
 }
 
+// ciAdvisoryAnnotation returns the annotation ciRunsReason puts on an
+// in-flight reason that carries at least one advisory run
+// (" (advisory, held 12m/30m)"), or "" when the hold is required-only.
+func ciAdvisoryAnnotation(reason string) string {
+	const marker = " (advisory, held "
+	if i := strings.Index(reason, marker); i >= 0 {
+		return reason[i:]
+	}
+	return ""
+}
+
 // ciAwarenessRefusalDetail is the relay refusal's parenthetical for a
 // CI-awareness reason, or "" for any other reason.
 func ciAwarenessRefusalDetail(reason string) string {
 	switch {
 	case strings.HasPrefix(reason, prstage.CIAwarenessReasonInFlight):
+		if ciAdvisoryAnnotation(reason) != "" {
+			return " (auto_merge.ci_awareness: an advisory workflow run on the head (one whose workflow produced no required check) is still running; it holds the merge at most auto_merge.ci_awareness.max_advisory_hold_minutes, then the lane proceeds on the required checks)"
+		}
 		return " (auto_merge.ci_awareness: a workflow run on the head is still running; the lane merges it itself once every run has finished green)"
 	case strings.HasPrefix(reason, prstage.CIAwarenessReasonFailedRun):
 		return " (auto_merge.ci_awareness: the latest run of a workflow on the head failed; re-run it green or push a fix)"

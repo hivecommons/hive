@@ -73,6 +73,10 @@ const src = [
   pick(/function toastCountdownCancel\(el\) \{[\s\S]*?\n    \}\n/, 'toastCountdownCancel'),
   pick(/function stageTrackerMergeBannerNumber\(b\) \{[\s\S]*?\n    \}\n/, 'stageTrackerMergeBannerNumber'),
   pick(/function stageTrackerMergeBannerRepo\(b\) \{[\s\S]*?\n    \}\n/, 'stageTrackerMergeBannerRepo'),
+  pick(/function stageTrackerMergedIdent\(repo, number\) \{[^\n]*\n/, 'stageTrackerMergedIdent'),
+  pick(/function stageTrackerMergeBannerRecent\(b, repo\) \{[\s\S]*?\n    \}\n/, 'stageTrackerMergeBannerRecent'),
+  pick(/function stageTrackerMergeBannerFillTitle\(el\) \{[\s\S]*?\n    \}\n/, 'stageTrackerMergeBannerFillTitle'),
+  pick(/function stageTrackerMergeBannerFillTitles\(\) \{[\s\S]*?\n    \}\n/, 'stageTrackerMergeBannerFillTitles'),
   pick(/const STAGE_TRACKER_REPO_TINTS = [^\n]*\n/, 'STAGE_TRACKER_REPO_TINTS'),
   pick(/function stageTrackerRepoTint\(repo\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRepoTint'),
   pick(/function stageTrackerRepoShort\(repo\) \{[\s\S]*?\n    \}\n/, 'stageTrackerRepoShort'),
@@ -94,7 +98,7 @@ const src = [
 
 function load(tracker) {
   const dom = makeDom();
-  const api = new Function('document', 'setTimeout', 'clearTimeout', '_stageTracker', src + '; return { banner: stageTrackerMergeBanner, dismiss: stageTrackerMergeBannerDismiss, hamBannerDismiss, merged: _stageTrackerMerged, filter: _stageTrackerFilter, chip: stageTrackerRepoChipHtml, mergerText: stageTrackerMergerText, mergedByOf: stageTrackerMergedByOf, bannerText: stageTrackerMergeBannerText };')(dom.document, dom.setTimeout, dom.clearTimeout, tracker || null);
+  const api = new Function('document', 'setTimeout', 'clearTimeout', '_stageTracker', src + '; return { banner: stageTrackerMergeBanner, dismiss: stageTrackerMergeBannerDismiss, hamBannerDismiss, merged: _stageTrackerMerged, filter: _stageTrackerFilter, chip: stageTrackerRepoChipHtml, mergerText: stageTrackerMergerText, mergedByOf: stageTrackerMergedByOf, bannerText: stageTrackerMergeBannerText, fillTitle: stageTrackerMergeBannerFillTitle, fillTitles: stageTrackerMergeBannerFillTitles, prTitle: _stageTrackerPRTitle };')(dom.document, dom.setTimeout, dom.clearTimeout, tracker || null);
   return Object.assign(dom, api);
 }
 
@@ -162,7 +166,7 @@ test('merge banners reuse tracker chips and preserve repo-scoped actions for col
     assert.ok(el.innerHTML.includes(chip + ' <span class="merge-banner-num">#528</span> merged'), 'exact existing chip markup');
     assert.strictEqual(el.getAttribute('data-ham-row'), rowKey);
     assert.ok(el.innerHTML.includes(`data-action="hamBannerShowRow" data-arg0="${rowKey}" data-stop="1">Show row`));
-    assert.ok(el.innerHTML.includes(`href="https://github.com/${repo}/pull/528" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub`));
+    assert.ok(el.innerHTML.includes(`href="https://github.com/${repo}/pull/528" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on github.com `));
     assert.ok(el.innerHTML.includes('data-action="hamMergedOpen" data-stop="1">All merges'));
     const expected = d.merged.server.recent.find(e => e.repo === repo);
     assert.ok(el.innerHTML.includes(expected.title), 'metadata belongs to actual event repo');
@@ -250,4 +254,85 @@ test('#16658: mergedByOf resolves the merger from recently_merged, then the ledg
   assert.strictEqual(d.mergedByOf('hivecommons/hive/pr#9999', tracker), '', 'unknown PR is empty, never a guess');
   assert.strictEqual(d.mergedByOf('', tracker), '');
   assert.strictEqual(d.mergedByOf('hivecommons/hive/pr#16644', null), '', 'no payload, no held fact → empty');
+});
+
+// ── The banner must show the PR title, like the Recent merges row ──────────
+// The operator's report: the live toast rendered only "#25675 merged · … /
+// hivecommons/hive / Open on GitHub", while the Recent merges panel showed
+// "#25675 release: v6.349.0" from the same merged ledger. The banner is built
+// once, at merge discovery, and at that instant neither the tab's PR-title
+// map (the PR's row is already gone from the payload) nor the ledger's
+// recent list (it lands the entry a sweep later) may know the title — so the
+// banner now takes it from the ledger at build when it is there, and heals
+// the line in place when it arrives later.
+test('merge banner shows the PR title the Recent merges row shows', () => {
+  const d = load();
+  d.merged.server.recent = [
+    { repo: 'hivecommons/hive', number: 25675, title: 'release: v6.349.0', url: 'https://github.com/hivecommons/hive/pull/25675', merged_at: '2026-12-20T15:11:00Z' },
+  ];
+  // The row-transition event shape: the toast is fired with no title of its
+  // own; the title must come from the merged list.
+  const el = d.banner({ key: 'hivecommons/hive/pr#25675', repo: 'hivecommons/hive', number: 25675, at: Date.now() });
+  assert.ok(el.innerHTML.includes('<span class="merge-banner-title">release: v6.349.0</span>'),
+    'the title line carries the PR title: ' + el.innerHTML);
+  assert.strictEqual(el.getAttribute('data-merge-title-pending'), '0', 'a titled banner is not pending');
+});
+
+test('a banner fired before the ledger listed the merge heals its title line', () => {
+  const d = load();
+  // Nothing knows the title at discovery: the server list is empty and the
+  // PR row is gone from the payload, so the title line starts on the repo
+  // fallback and is flagged pending.
+  const el = d.banner({ key: 'hivecommons/hive/pr#25675', repo: 'hivecommons/hive', number: 25675, at: Date.now() });
+  assert.strictEqual(el.getAttribute('data-merge-title-pending'), '1');
+  assert.ok(el.innerHTML.includes('<span class="merge-banner-title">hivecommons/hive</span>'),
+    'the repo fallback shows while the title is unknown');
+  // The elements the healer patches (the fake DOM does not parse innerHTML).
+  const titleEl = { textContent: '' };
+  const textEl = {
+    attrs: { title: '· merged 12/20 10:11 AM' },
+    getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+  };
+  el.querySelector = sel => (sel === '.merge-banner-title' ? titleEl : (sel === '.merge-banner-text' ? textEl : null));
+  // A later payload lands the ledger entry (what stageTrackerMergedSync
+  // folds in before calling the healer).
+  d.merged.server.recent = [{ repo: 'hivecommons/hive', number: 25675, title: 'release: v6.349.0' }];
+  d.fillTitle(el);
+  assert.strictEqual(titleEl.textContent, 'release: v6.349.0', 'the visible title line is patched');
+  assert.strictEqual(el.getAttribute('data-merge-title-pending'), '0', 'no longer pending');
+  assert.match(textEl.getAttribute('title'), /^release: v6\.349\.0 /, 'the hover gains the title');
+  // Healing is once: a later title change never rewrites a landed line.
+  d.merged.server.recent[0].title = 'changed later';
+  d.fillTitle(el);
+  assert.strictEqual(titleEl.textContent, 'release: v6.349.0', 'the healer does not rewrite a landed title');
+});
+
+test('the local ledger titles a banner the server list has not landed yet', () => {
+  const d = load();
+  d.merged.local = { 'hivecommons/hive/pr#9': { repo: 'hivecommons/hive', number: 9, at: Date.now(), title: 'local ledger title' } };
+  const el = d.banner({ key: 'hivecommons/hive/pr#9', repo: 'hivecommons/hive', number: 9, at: Date.now() });
+  assert.ok(el.innerHTML.includes('<span class="merge-banner-title">local ledger title</span>'),
+    'this tab\'s own merge ledger seeds the title: ' + el.innerHTML);
+  assert.strictEqual(el.getAttribute('data-merge-title-pending'), '0');
+});
+
+// The ledger may record a repo by its short name where the banner's key
+// carries owner/name. A short-name match titles the banner only while it is
+// UNAMBIGUOUS: two repos sharing a short name must never lend each other
+// metadata (the collision case the exact-match test above pins).
+test('a short-repo ledger entry titles the banner, but an ambiguous one never borrows', () => {
+  const d = load();
+  d.merged.server.recent = [{ repo: 'hive', number: 7, title: 'short repo title' }];
+  const el = d.banner({ key: 'hivecommons/hive/pr#7', repo: 'hivecommons/hive', number: 7, at: Date.now() });
+  assert.ok(el.innerHTML.includes('<span class="merge-banner-title">short repo title</span>'),
+    'the unambiguous short-name match titles the banner');
+  // Now a second repo shares the short name: no exact match, ambiguous
+  // short match — the banner keeps the repo fallback and borrows nothing.
+  d.merged.server.recent.push({ repo: 'other/hive', number: 7, title: 'wrong metadata' });
+  const el2 = d.banner({ key: 'hivecommons/hive/pr#7', repo: 'hivecommons/hive', number: 7, at: Date.now() });
+  assert.ok(el2.innerHTML.includes('<span class="merge-banner-title">hivecommons/hive</span>'),
+    'an ambiguous short name falls back to the repo, borrowing nothing: ' + el2.innerHTML);
+  assert.ok(!el2.innerHTML.includes('short repo title') && !el2.innerHTML.includes('wrong metadata'),
+    'no other repo metadata leaked');
 });

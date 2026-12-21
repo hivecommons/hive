@@ -98,6 +98,7 @@
           ['history', () => fetchTrendHistory().then(() => fetchHistory()).then(() => { dashboardSetInterval('history', fetchHistory, HISTORY_REFRESH_MS); })],
           ['budget-ignore', () => fetch('/api/budget-ignore').then(r => r.json()).then(d => { budgetIgnored = d.ignored; }).catch(console.error)],
           ['budget-history', () => fetchBudgetHistory().then(() => { dashboardSetInterval('budget-history', fetchBudgetHistory, HISTORY_REFRESH_MS); })],
+          ['budget-pace', () => fetchBudgetPace().then(() => { dashboardSetInterval('budget-pace', fetchBudgetPace, HISTORY_REFRESH_MS); })],
           ['nous-status', () => ensureNousPolling()],
           ['public-knowledge', () => fetchPublicKnowledgeSetting()],
           ['knowledge-stats', () => fetchKnowledgeStats().then(() => { dashboardSetInterval('knowledge-stats', fetchKnowledgeStats, KB_POLL_MS); })],
@@ -217,9 +218,15 @@
       // added or removed row is visible with the staged value.
       gh106: function (event, A) {
         const ev = externalVerdictsCurrent();
-        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+        externalVerdictsStage({
+          enabled: !ev.enabled,
+          grants: ev.grants,
+          reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          pr_limit_per_hour: ev.pr_limit_per_hour
+        }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh112: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
       gh108: function (event, A) {
         externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
       },
@@ -284,6 +291,21 @@
       kbNextPage: function () { kbChangePage(1); },
       gh18: function (event, A) { kbRemoveGitSource(A[0],A[1]); },
       gh19: function (event, A) { this.style.display='none'; },
+      /* A tracker row's clanker face that cannot load becomes the actor's own
+         glyph rather than a hole: the row must still say WHO is on it. The
+         image carries the glyph's class, kind and label (clankerFace), so the
+         fallback is byte-identical to a row that knows no login. */
+      hamFaceFallback: function () {
+        const svg = typeof stageTrackerIcon === 'function'
+          ? stageTrackerIcon(this.getAttribute('data-face-kind') || 'clanker',
+            this.getAttribute('data-face-class') || 'ham-ico ham-actor-ico',
+            this.getAttribute('data-face-label') || '')
+          : '';
+        if (!svg) { this.style.display = 'none'; return; }
+        const holder = document.createElement('span');
+        holder.innerHTML = svg;
+        this.replaceWith(holder.firstChild || holder);
+      },
       gh20: function (event, A) { this.style.borderColor='var(--blue)'; },
       gh21: function (event, A) { this.style.borderColor='var(--border)'; },
       gh22: function (event, A) { this.style.borderColor='var(--muted)'; },
@@ -317,6 +339,10 @@
       gh43: function (event, A) { markDirty('budget','totalTokens',Number(this.value)); },
       gh44: function (event, A) { markDirty('budget','periodDays',Number(this.value)); },
       gh45: function (event, A) { markDirty('budget','criticalPct',Number(this.value)); },
+      budgetPaceMode: function (event, A) { markDirty('budget','paceOffload',this.value); },
+      budgetPaceUpper: function (event, A) { markDirty('budget','paceUpperRatio',Number(this.value)); },
+      budgetPaceLower: function (event, A) { markDirty('budget','paceLowerRatio',Number(this.value)); },
+      budgetPaceNever: function (event, A) { markDirty('budget','paceNeverOffload',this.value.split(',').map(s=>s.trim()).filter(Boolean)); },
       gh85: function (event, A) { markDirty('budget','usd',Number(this.value)); },
       gh86: function (event, A) { markDirty('budget','coinBudget',Number(this.value)); },
       gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus(); },
