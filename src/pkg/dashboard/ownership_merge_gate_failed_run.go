@@ -34,25 +34,7 @@ func init() {
 // reason for a PR it has at stage/080-awaiting-merge-admission, or "" for any
 // other stage, an unknown PR, or a record from an older head.
 func prMergeGateReasonFor(org string) func(pr github.PullRequest) string {
-	return func(pr github.PullRequest) string {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return ""
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
-		if !ok || rec.Stage != stagelabels.AwaitingMergeAdmission {
-			return ""
-		}
-		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
-		if seen != "" && head != "" && !strings.EqualFold(seen, head) {
-			return ""
-		}
-		return rec.Reason
-	}
+	return prStageReasonFor(org, stagelabels.AwaitingMergeAdmission)
 }
 
 // mergeGateFailedRunOwnership is the your-turn decision for a PR the merge

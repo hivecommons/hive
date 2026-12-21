@@ -29,6 +29,13 @@ import (
 // listed PR's head are known and differ, the reason is about an older commit
 // and reads as none.
 func prParkReasonFor(org string) func(pr github.PullRequest) string {
+	return prStageReasonFor(org, stagelabels.NeedsDecision)
+}
+
+// prStageReasonFor reads the stage store's reason for a PR it has at stage,
+// or "" for any other stage, an unknown PR, or a record from an older head.
+// prParkReasonFor (085) and prMergeGateReasonFor (080) are its two readers.
+func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
 		store := adoptedPushStore()
 		if store == nil || pr.Number <= 0 {
@@ -39,7 +46,7 @@ func prParkReasonFor(org string) func(pr github.PullRequest) string {
 			repo = strings.TrimSpace(org) + "/" + repo
 		}
 		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
-		if !ok || rec.Stage != stagelabels.NeedsDecision {
+		if !ok || rec.Stage != stage {
 			return ""
 		}
 		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
