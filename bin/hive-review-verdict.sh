@@ -39,6 +39,22 @@
 #                   perspectives are ALL already recorded is still refused as
 #                   "duplicate": retrying identical work posts nothing, so it
 #                   must not read as success.
+#   --progressive   with --verdicts-file: deliver the perspectives one at a
+#                   time instead of in one combined call, so the hive's
+#                   "Review n/5" chevrons advance after each judgement rather
+#                   than jumping from 0/5 to 5/5. Each perspective except the
+#                   last is submitted with post_comment:false (recorded, no
+#                   comment); the last is submitted with the aggregated body
+#                   and the hive posts its ONE comment-only review for the
+#                   whole set. The body, the footer and the recorded verdicts
+#                   are the same as the combined call produces.
+#
+#                   Before it starts, the script probes the hive's capability
+#                   (GET on the verdict path). A hive that predates the option
+#                   is answered by today's single combined call instead, never
+#                   by one comment per perspective. A perspective an earlier
+#                   turn already recorded is reported and skipped, so a
+#                   resumed fan-out still completes.
 #   --body-file     the review comment text. Defaults to the report summary,
 #                   or to one labelled summary per perspective for an array.
 #                   The hive neutralises slash commands, the dashboard
@@ -61,8 +77,10 @@ HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
 
 REPO=""; NUMBER=""; HEAD=""; VERDICT_FILE=""; VERDICTS_FILE=""; BODY_FILE=""; BODY=""
+PROGRESSIVE=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --progressive) PROGRESSIVE=1; shift;;
     --repo|-R) REPO="$2"; shift 2;;
     --repo=*) REPO="${1#*=}"; shift;;
     --number|-n) NUMBER="$2"; shift 2;;
@@ -97,6 +115,9 @@ if [ -n "$VERDICT_FILE" ] && [ -n "$VERDICTS_FILE" ]; then
   die "--verdict-file and --verdicts-file are mutually exclusive"
 fi
 [ -n "$VERDICT_FILE" ] || [ -n "$VERDICTS_FILE" ] || die "one of --verdict-file or --verdicts-file is required"
+if [ "$PROGRESSIVE" = "1" ] && [ -z "$VERDICTS_FILE" ]; then
+  die "--progressive delivers a perspective set one call at a time and needs --verdicts-file"
+fi
 
 if [ -n "$VERDICTS_FILE" ]; then
   [ -f "$VERDICTS_FILE" ] || die "verdicts file not found: $VERDICTS_FILE"
@@ -204,24 +225,88 @@ fi
 CLAIM_ROLE="${HIVE_WORKER_ROLE:-reviewer}"
 CLAIM_INSTANCE="${HIVE_LANE_CLAIM_INSTANCE:-}"
 
-PAYLOAD="$(jq -cn \
-  --arg repo "$REPO" \
-  --argjson number "$NUMBER" \
-  --arg head "$HEAD" \
-  --arg body "$BODY" \
-  --argjson report "$REPORT" \
-  --arg role "$CLAIM_ROLE" \
-  --arg instance "$CLAIM_INSTANCE" \
-  '{repo: $repo, number: $number, head_sha: $head, body: $body, report: $report, role: $role, instance: $instance}')"
-
-RESPONSE="$(
+# post_verdict submits one verdict payload and prints the hive's response.
+#   $1  the verdict report: one JSON object, or an array of them
+#   $2  post_comment: "true", "false", or "" to omit the field entirely (the
+#       historic payload shape, which every hive accepts)
+#   $3  the review body text for this call
+post_verdict() {
+  local report="$1" post_comment="$2" body="$3" payload
+  payload="$(jq -cn \
+    --arg repo "$REPO" \
+    --argjson number "$NUMBER" \
+    --arg head "$HEAD" \
+    --arg body "$body" \
+    --argjson report "$report" \
+    --arg role "$CLAIM_ROLE" \
+    --arg instance "$CLAIM_INSTANCE" \
+    --arg post_comment "$post_comment" \
+    '{repo: $repo, number: $number, head_sha: $head, body: $body, report: $report, role: $role, instance: $instance}
+     | if $post_comment == "" then . else . + {post_comment: ($post_comment == "true")} end')"
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$TOKEN" |
     curl -sS --max-time 30 --config - \
       -X POST "$HIVE_URL/api/contribute/review-verdict" \
-      --data-binary "$PAYLOAD"
-)" || die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+      --data-binary "$payload"
+}
 
-printf '%s\n' "$RESPONSE"
+# supports_post_comment probes the hive for the progressive-delivery option
+# before the first perspective is submitted. The probe is a read (GET on the
+# verdict path) that records and posts nothing, so a hive that predates the
+# option is discovered here rather than by a comment per perspective.
+supports_post_comment() {
+  local probe
+  probe="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+    curl -sS --max-time 10 --config - "$HIVE_URL/api/contribute/review-verdict" 2>/dev/null)" || return 1
+  printf '%s' "$probe" | jq -e '.post_comment == true' >/dev/null 2>&1
+}
+
+if [ "$PROGRESSIVE" = "1" ] && ! supports_post_comment; then
+  # Degrade to today's behaviour exactly: one combined submission, one
+  # comment for the whole set. Never one comment per perspective.
+  echo "hive-review-verdict: this hive does not support post_comment; submitting the perspective set in one combined call" >&2
+  PROGRESSIVE=0
+fi
+
+RESPONSE=""
+if [ "$PROGRESSIVE" = "1" ]; then
+  COUNT="$(printf '%s' "$REPORT" | jq 'length')"
+  INDEX=0
+  while [ "$INDEX" -lt "$COUNT" ]; do
+    ONE="$(printf '%s' "$REPORT" | jq -c ".[$INDEX]")"
+    if [ "$INDEX" -eq $((COUNT - 1)) ]; then
+      # The last perspective completes coverage: it carries the aggregated
+      # body and the hive posts the one comment covering every perspective.
+      RESPONSE="$(post_verdict "$ONE" "true" "$BODY")" ||
+        die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+      printf '%s\n' "$RESPONSE"
+      if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
+        REASON="$(printf '%s' "$RESPONSE" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
+        echo "hive-review-verdict: final verdict NOT recorded: $REASON" >&2
+        exit 1
+      fi
+    else
+      STEP="$(post_verdict "$ONE" "false" "")" ||
+        die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+      if printf '%s' "$STEP" | jq -e '.ok == true' >/dev/null 2>&1; then
+        :
+      elif [ "$(printf '%s' "$STEP" | jq -r '.status // ""' 2>/dev/null)" = "duplicate" ]; then
+        # An earlier turn already recorded this perspective at this head; it
+        # is already counted, so the rest of the set still proceeds.
+        echo "hive-review-verdict: perspective $((INDEX + 1))/$COUNT already recorded at this head; continuing" >&2
+      else
+        printf '%s\n' "$STEP"
+        REASON="$(printf '%s' "$STEP" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
+        echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2
+        exit 1
+      fi
+    fi
+    INDEX=$((INDEX + 1))
+  done
+else
+  RESPONSE="$(post_verdict "$REPORT" "" "$BODY")" ||
+    die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+  printf '%s\n' "$RESPONSE"
+fi
 if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
   REASON="$(printf '%s' "$RESPONSE" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
   echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2

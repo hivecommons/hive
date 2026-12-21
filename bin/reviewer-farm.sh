@@ -430,12 +430,18 @@ Hard rules:
   appends the footer naming the contributor whose grant authorized it.
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never merge,
   never close, never push to the PR branch, and never edit labels or titles.
-- Write a structured verdict with --verdict-file. The off-pod route records ONE
-  perspective per call and posts one comment per call, so deliver your main
+- Write a structured verdict with --verdict-file and deliver your main
   judgement (correctness for a defect review, intent-alignment for a scope
-  review) in a single call carrying the full comment. A clean PR still gets a
-  full verdict; skip a verdict only if you genuinely could not read the PR, and
-  say so in your exit message.
+  review) in a single call carrying the full comment. That one call records one
+  perspective and posts its one comment, which is the right shape for a
+  single-perspective turn. A clean PR still gets a full verdict; skip a verdict
+  only if you genuinely could not read the PR, and say so in your exit message.
+- If you judge the PR from more than one perspective, deliver them
+  progressively instead of in one combined call: write the verdicts to one
+  JSON array and pass --verdicts-file with --progressive. Each perspective is
+  recorded as it finishes, so the hive's "Review n/5" chevrons advance
+  1/5, 2/5, 3/5, 4/5, 5/5 while you work, and the hive still posts ONE
+  aggregated comment at the end. Never make one posting call per perspective.
 - If you cannot verify a finding, say so or drop it. Do not invent evidence.
 
 When the review is posted and the verdict is recorded, exit.
@@ -445,8 +451,11 @@ PROMPT
 # build_fanout_prompt is the opt-in fan-out variant
 # (HIVE_REVIEWER_FARM_FANOUT=1). The worker stays the only publisher: it
 # spawns one read-only sub-agent per configured perspective, collects their
-# verdict objects, and delivers the whole set in one submission. Read-only
-# sub-agents cannot double-post because they have no delivery path at all.
+# verdict objects, and delivers them with --progressive, so each perspective
+# is recorded as it arrives and the hive's "Review n/5" chevrons advance while
+# the turn works. The hive still posts exactly one aggregated comment at the
+# end. Read-only sub-agents cannot double-post because they have no delivery
+# path at all.
 build_fanout_prompt() {
   local repo="$1" number="$2" sha="$3"
   cat <<PROMPT
@@ -481,14 +490,18 @@ You are the only process that publishes:
   another PR or head, or repeats a perspective. A missing perspective is worse
   than a slow one.
 - Write the collected objects to one file as a JSON array.
-- Submit the array ONCE. If you deliver through the hive's local review relay:
+- Submit the array. If you deliver through the hive's local review relay:
     ${ROOT_DIR}/bin/hive-review.sh ${number} --repo ${repo} --comment --body-file <review.md> --verdict-file <array.json>
-  If you deliver to a hive over HTTP:
-    ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo} --number ${number} --verdicts-file <array.json> --body-file <review.md>
-  Either way the hive validates every element, posts ONE comment-only review
-  for the whole array, and records every perspective. Never submit the reports
-  one at a time: that posts one comment per perspective and spends the PR's
-  verdict slots.
+  If you deliver to a hive over HTTP, deliver it PROGRESSIVELY:
+    ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo} --number ${number} --verdicts-file <array.json> --progressive --body-file <review.md>
+  Progressive delivery records each perspective as its sub-agent finishes, so
+  the hive's "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5 while you
+  work instead of sitting at 0/5 until the end. The last perspective carries
+  the aggregated body and the hive still posts ONE comment-only review for the
+  whole array, with every perspective recorded. If the hive predates the
+  option, the script falls back to the same single combined call by itself.
+  Never make one posting call per perspective yourself: that posts one comment
+  per perspective and spends the PR's verdict slots.
 - A head that already carries one or more recorded perspectives is NOT a reason
   to skip the review. Judge every configured perspective anyway and submit the
   whole array in ONE call: the hive records the perspectives that are new and

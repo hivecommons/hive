@@ -49,6 +49,14 @@ type externalVerdictHTTPRequest struct {
 	// bookkeeping, not a verdict precondition.
 	Instance string `json:"instance,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// PostComment is the per-perspective delivery option. Omitted (the
+	// default every existing caller keeps) posts the comment-only review
+	// exactly as before. false records the perspective verdict and posts
+	// nothing, so a reviewer that judges one perspective at a time advances
+	// the Activity Monitor's "Review n/5" chevrons step by step; the
+	// submission that completes the head's coverage posts the one aggregated
+	// comment. true is the same as omitting it.
+	PostComment *bool `json:"post_comment,omitempty"`
 }
 
 // resolveExternalReviewerIdentity returns the server-verified GitHub login of
@@ -129,12 +137,13 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	}
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
-		Repo:    req.Repo,
-		Number:  req.Number,
-		HeadSHA: req.HeadSHA,
-		Login:   login,
-		Body:    req.Body,
-		Report:  string(req.Report),
+		Repo:        req.Repo,
+		Number:      req.Number,
+		HeadSHA:     req.HeadSHA,
+		Login:       login,
+		Body:        req.Body,
+		Report:      string(req.Report),
+		PostComment: req.PostComment,
 	})
 	status := http.StatusOK
 	if !out.OK {
@@ -156,14 +165,15 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		}
 	}
 	resp := map[string]any{
-		"ok":              out.OK,
-		"status":          out.Status,
-		"reason":          out.Reason,
-		"perspective":     out.Perspective,
-		"head_sha":        out.HeadSHA,
-		"comment_posted":  out.CommentPosted,
-		"recorded":        out.Recorded,
-		"github_username": login,
+		"ok":               out.OK,
+		"status":           out.Status,
+		"reason":           out.Reason,
+		"perspective":      out.Perspective,
+		"head_sha":         out.HeadSHA,
+		"comment_posted":   out.CommentPosted,
+		"comment_deferred": out.CommentDeferred,
+		"recorded":         out.Recorded,
+		"github_username":  login,
 	}
 	// A combined submission names every perspective it recorded. A single
 	// object's response is unchanged: it carries only the one perspective
@@ -179,6 +189,22 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		resp["skipped"] = out.Skipped
 	}
 	writeJSONStatus(w, status, resp)
+}
+
+// handleContributeReviewVerdictCapabilities answers the capability probe the
+// off-pod reviewer client (bin/hive-review-verdict.sh) sends before it
+// delivers perspectives one at a time. It is read-only and names only the
+// protocol options this hive's verdict route honours, so a client that talks
+// to an older hive can fall back to the single combined submission instead of
+// discovering the gap by posting one comment per perspective.
+func (s *Server) handleContributeReviewVerdictCapabilities(w http.ResponseWriter, r *http.Request) {
+	writeJSONStatus(w, http.StatusOK, map[string]any{
+		"ok": true,
+		// post_comment: the route honours post_comment:false, recording a
+		// perspective verdict without posting, and posts the one aggregated
+		// comment when the head's coverage completes.
+		"post_comment": true,
+	})
 }
 
 // writeJSONStatus writes v as JSON with the given status. Kept local so the
