@@ -256,7 +256,9 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 		if err != nil {
 			return
 		}
-		if err := w.AddLabels(ctx, owner, name, number, []string{want}); err == nil {
+		// The forgeStageIO labeler consults the gate after its fresh read,
+		// same as the issue-stage path above.
+		if err := w.AddLabels(ctx, owner, name, number, []string{want}); err == nil { // writeback:gated
 			writes++
 		}
 	}
