@@ -211,3 +211,23 @@ func TestForgePRStageLabel(t *testing.T) {
 		})
 	}
 }
+
+// TestForgePRStageAdvanceOnly pins the pass's monotonic rule: a PR advances
+// to a further stage and is left alone at or past the one its facts project,
+// so a transient gap in a snapshot fact (an eligible list read before the
+// sweep republished it) cannot read as a regression.
+func TestForgePRStageAdvanceOnly(t *testing.T) {
+	current := stagelabels.Current([]string{"stage/060-reviewed", "size/L"})
+	if !current.Before(stagelabels.MergeQueue) {
+		t.Errorf("stage/060 must advance to merge-queue")
+	}
+	if current.Before(stagelabels.Reviewed) {
+		t.Errorf("stage/060 must not advance to reviewed (already there)")
+	}
+	if current.Before(stagelabels.ReviewPending) {
+		t.Errorf("stage/060 must not walk back to review-pending")
+	}
+	if stagelabels.Current(nil).Before(stagelabels.ReviewPending) != true {
+		t.Errorf("an unstaged PR must advance to review-pending")
+	}
+}

@@ -209,7 +209,10 @@ func reconcileForgeIssueStages(ctx context.Context, cfg *config.Config, result *
 // the review verdicts on disk, and the merge-eligible list the sweep
 // published. The label is what the HAM renders; the GitHub client's PR
 // stage machinery does not run on a forge-only hive (#25723), so without
-// this every forge PR sits at stage 0 forever.
+// this every forge PR sits at stage 0 forever. A PR advances one rung at a
+// time as its facts settle (verdicts, CI, admission) and never walks back:
+// the pass reconciles from snapshots, and a transient gap in one must not
+// read as a regression.
 func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.ActionableResult, gate *writeback.Gate, logger *slog.Logger) {
 	if result == nil || cfg == nil || gate == nil || !cfg.Governor.Labels.Stage.IsEnabled() {
 		return
@@ -245,20 +248,24 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 		if want == "" {
 			return
 		}
-		// Skip if the PR already carries a stage label (the reconciler
-		// owns moves between stages; this pass only sets the first one).
-		for _, l := range labels {
-			if strings.HasPrefix(strings.ToLower(l), "stage/") {
-				return
-			}
+		// Advance only. The pass reconciles from snapshot facts, so a PR
+		// must never walk backwards on a transient one: a merge-eligible
+		// list read before the sweep republished it, or a CI status the
+		// forge has not reported yet. The store and the HAM keep the
+		// forward history; a real regression shows as a new fixing cycle
+		// on the next PR head.
+		if !stagelabels.Current(labels).Before(stage) {
+			return
 		}
 		w, err := forgeStageLabelerFor(cfg, gate)(ref)
 		if err != nil {
 			return
 		}
-		// The forgeStageIO labeler consults the gate after its fresh read,
-		// same as the issue-stage path above.
-		if err := w.AddLabels(ctx, owner, name, number, []string{want}); err == nil { // writeback:gated
+		// EnforceStage re-reads the PR, drops the stage label it carries
+		// and lands the new one in its place. The forgeStageIO labeler it
+		// resolves consults the write-back gate on both mutations, same
+		// as the issue-stage path above.
+		if _, err := stagelabels.EnforceStage(ctx, w, stagelabels.PRItem, owner, name, number, stage); err == nil {
 			writes++
 		}
 	}
