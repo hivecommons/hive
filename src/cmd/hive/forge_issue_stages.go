@@ -305,6 +305,13 @@ func forgePRAdvancement(verdicts review.Artifact, verdictsKnown bool, pr github.
 	if !verdictsKnown || strings.TrimSpace(pr.CIStatus) == "" || cur.Before(stagelabels.ReviewPending) || stagelabels.MergeQueue.Before(cur) {
 		return stage, false
 	}
+	// A CI re-run on an unchanged head reads "pending" while the verdict
+	// still stands: that is a transient CI snapshot, not a settled fact, so
+	// an admitted PR is not walked back to Reviewed and forward again. A new
+	// head has no verdict, so it still walks back to review-pending.
+	if stage == stagelabels.Reviewed && strings.EqualFold(strings.TrimSpace(pr.CIStatus), "pending") {
+		return stage, false
+	}
 	// Leaving the merge queue for admission is the eligible list's gap
 	// shape; it only walks back further (red CI, a new head).
 	if cur == stagelabels.MergeQueue && stage == stagelabels.AwaitingMergeAdmission {
@@ -322,8 +329,8 @@ func forgePRAdvancement(verdicts review.Artifact, verdictsKnown bool, pr github.
 // persistent one (missing forge credentials, an adapter that cannot
 // label) must be distinguishable from no work to do.
 func forgePRStageEnforce(ctx context.Context, writer stageengine.StageWriter, cfg *config.Config, pr github.PullRequest, stage stagelabels.Stage, logger *slog.Logger) int {
-	owner, name, _ := strings.Cut(pr.Repo, "/")
-	if owner == "" || name == "" {
+	owner, name, ok := strings.Cut(pr.Repo, "/")
+	if !ok {
 		owner, name = cfg.Project.Org, pr.Repo
 	}
 	ref := stageengine.Ref{Source: cfg.ForgeKindForRepo(pr.Repo), Owner: owner, Repo: name, Number: pr.Number, Kind: stagelabels.PRItem}
@@ -375,9 +382,9 @@ func forgePRStage(eligible bool, verdict string, ciState string, fixing stagelab
 // change request: forgePRVerdictApproved when the latest verdict recorded
 // for its repo, number and head SHA is approve, forgePRVerdictAdmitted
 // when that verdict also says merge eligible, and "" otherwise (no verdict
-// for this head, or a stricter one). Repo forms are compared on their bare
-// name the way mergeTargetEligible compares them, so a bare and a
-// fully-qualified repo resolve to the same verdict.
+// for this head, or a stricter one). Repo forms are compared by
+// sameForgeRepo: owner and name when both sides are qualified, the bare
+// name when either side is bare (as mergeTargetEligible does).
 func forgePRReviewVerdict(a review.Artifact, repo string, number int, headSHA string) string {
 	wantSHA := strings.TrimSpace(headSHA)
 	if wantSHA == "" {

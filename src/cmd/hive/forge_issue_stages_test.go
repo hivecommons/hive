@@ -247,6 +247,7 @@ func TestForgePRAdvancement(t *testing.T) {
 		{"already there", review.Artifact{}, true, pr("abc123", "pending", "stage/050-review-pending"), stagelabels.ReviewPending, false},
 		{"admitted and green advances", approved, true, pr("abc123", "success", "stage/060-reviewed"), stagelabels.AwaitingMergeAdmission, true},
 		{"new head walks 080 back to 050", approved, true, pr("moved999", "pending", "stage/080-awaiting-merge-admission"), stagelabels.ReviewPending, true},
+		{"CI re-run on the same head does not walk 080 back", approved, true, pr("abc123", "pending", "stage/080-awaiting-merge-admission"), stagelabels.Reviewed, false},
 		{"red CI walks 080 back", approved, true, pr("abc123", "failure", "stage/080-awaiting-merge-admission"), stagelabels.FixingStageFor(false, authorkind.Human), true},
 		{"unreadable verdicts never walk back", review.Artifact{}, false, pr("abc123", "success", "stage/080-awaiting-merge-admission"), stagelabels.ReviewPending, false},
 		{"no CI status never walks back", approved, true, pr("moved999", "", "stage/080-awaiting-merge-admission"), stagelabels.ReviewPending, false},
