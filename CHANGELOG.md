@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.359.0)
+
+### Added
+
+- The forge stage sync now applies the PR stage vocabulary (050 review-pending through 100 merge-queue) to Forgejo change requests, computed from the CI status the enumeration reads, the reviewer's recorded verdicts, and the merge-eligible list the sweep published, each keyed by repo, number and head. A PR advances as its facts settle and is not walked back on a transient snapshot gap (a stage label that appears between enumeration and write is the one window), parked (held) PRs are left alone, `engine.mode: shadow` writes nothing, so forge PRs walk the HAM chevrons through CI, review, and merge instead of sitting at stage 0 ([#25723](https://github.com/hivecommons/hive/issues/25723)).
+
 ## 2026-12-21 (v6.358.12)
 
 ### Fixed
