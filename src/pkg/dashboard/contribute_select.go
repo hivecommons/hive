@@ -691,6 +691,11 @@ const evalAssignType = "eval_assign"
 // other answer, including a production task and every operator or policy
 // refusal, is returned unchanged.
 func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
+	// hivecommons/hive#25133: a reviewer ClankeR takes review-queue work
+	// only, never issue tasks or eval.
+	if h.isClankerReviewer(c) {
+		return h.offerClankerReviewTask(c, time.Now())
+	}
 	selectProduction := h.evalSelectProduction
 	if selectProduction == nil {
 		selectProduction = h.selectTask
