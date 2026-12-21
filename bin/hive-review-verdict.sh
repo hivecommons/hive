@@ -22,6 +22,16 @@
 #                   reviewed head. The head comes from the report's own
 #                   head_sha; --head, if given, is only a confirmation and a
 #                   mismatch is refused.
+#   --defer-comment with --verdict-file: record this one perspective and post
+#                   nothing. This is how a fan-out reviewer delivers each
+#                   judgement the moment its sub-agent returns, so the hive's
+#                   "Review n/5" chevrons advance while the turn is still
+#                   working. The submission that completes the head's
+#                   perspective coverage (the last one to arrive, whether it
+#                   is sent with this flag or plainly) posts the ONE
+#                   aggregated comment for the whole set; no call ever posts
+#                   one comment per perspective. A deferred call may omit
+#                   --body-file, because nothing is posted.
 #   --verdicts-file one JSON array with one verdict object per perspective,
 #                   for a reviewer that fanned out to a sub-agent per
 #                   perspective and collected their reports. All elements
@@ -78,9 +88,11 @@ HIVE_URL="${HIVE_URL%/}"
 
 REPO=""; NUMBER=""; HEAD=""; VERDICT_FILE=""; VERDICTS_FILE=""; BODY_FILE=""; BODY=""
 PROGRESSIVE=0
+DEFER_COMMENT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --progressive) PROGRESSIVE=1; shift;;
+    --defer-comment|--no-comment) DEFER_COMMENT=1; shift;;
     --repo|-R) REPO="$2"; shift 2;;
     --repo=*) REPO="${1#*=}"; shift;;
     --number|-n) NUMBER="$2"; shift 2;;
@@ -117,6 +129,9 @@ fi
 [ -n "$VERDICT_FILE" ] || [ -n "$VERDICTS_FILE" ] || die "one of --verdict-file or --verdicts-file is required"
 if [ "$PROGRESSIVE" = "1" ] && [ -z "$VERDICTS_FILE" ]; then
   die "--progressive delivers a perspective set one call at a time and needs --verdicts-file"
+fi
+if [ "$DEFER_COMMENT" = "1" ] && [ -n "$VERDICTS_FILE" ]; then
+  die "--defer-comment records ONE perspective and needs --verdict-file; use --progressive for a whole array"
 fi
 
 if [ -n "$VERDICTS_FILE" ]; then
@@ -266,6 +281,12 @@ if [ "$PROGRESSIVE" = "1" ] && ! supports_post_comment; then
   echo "hive-review-verdict: this hive does not support post_comment; submitting the perspective set in one combined call" >&2
   PROGRESSIVE=0
 fi
+if [ "$DEFER_COMMENT" = "1" ] && ! supports_post_comment; then
+  # A single deferred perspective cannot be emulated: on a hive without the
+  # option it would post a comment of its own, which is the one thing this
+  # path must never do. Refuse and tell the caller how to degrade.
+  die "this hive does not support post_comment, so a deferred perspective would post its own comment; collect the perspectives and submit them once with --verdicts-file instead"
+fi
 
 RESPONSE=""
 if [ "$PROGRESSIVE" = "1" ]; then
@@ -303,7 +324,11 @@ if [ "$PROGRESSIVE" = "1" ]; then
     INDEX=$((INDEX + 1))
   done
 else
-  RESPONSE="$(post_verdict "$REPORT" "" "$BODY")" ||
+  POST_COMMENT=""
+  if [ "$DEFER_COMMENT" = "1" ]; then
+    POST_COMMENT="false"
+  fi
+  RESPONSE="$(post_verdict "$REPORT" "$POST_COMMENT" "$BODY")" ||
     die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
   printf '%s\n' "$RESPONSE"
 fi
