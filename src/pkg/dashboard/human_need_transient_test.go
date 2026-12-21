@@ -95,11 +95,13 @@ func TestTransientWaitDecisionKeepsReason(t *testing.T) {
 // tracker applies the same rule, keeps its stage, caption and reason, and
 // only withholds the Needs human flag.
 func TestStageTrackerTransientWaitIsNotNeedsHuman(t *testing.T) {
-	o := yourTurn(OwnershipReasonHandMerge, "Hive will not merge this PR: review-gate:awaiting-review-approval")
+	o := transientWaitDecision(
+		yourTurn(OwnershipReasonHandMerge, "Hive will not merge this PR: review-gate:awaiting-review-approval"),
+		HumanNeedFacts{Reason: "review-gate:awaiting-review-approval"})
 	it := StageTrackerItem{
 		Kind: "pr", Number: 25728, Stage: 80, Caption: "Queued for merge", Reason: "review-gate:awaiting-review-approval",
-		Ownership: &o,
 	}
+	stageTrackerSetFinisher(&it, map[string]Ownership{ownershipKey(ownershipKindPR, it.Number): o}, false)
 	items := []StageTrackerItem{it}
 	if needs, _, _ := stageTrackerHumanCounts(items); needs != 0 {
 		t.Fatalf("transient wait counted as needs human: %d", needs)
@@ -117,8 +119,9 @@ func TestStageTrackerTransientWaitIsNotNeedsHuman(t *testing.T) {
 
 	// A needs-human label does not make a running check a person's wait:
 	// the label stays on the row, the wait does not count.
+	labelledTurn := yourTurn(OwnershipReasonPersonPRNeedsHuman, "Needs human review")
 	labelled := it
-	labelled.Number, labelled.Modifiers = 25688, []string{modNeedsHuman}
+	labelled.Number, labelled.Modifiers, labelled.Ownership = 25688, []string{modNeedsHuman}, &labelledTurn
 	labelledItems := []StageTrackerItem{labelled}
 	if needs, _, _ := stageTrackerHumanCounts(labelledItems); needs != 0 {
 		t.Fatalf("a running check on a labelled row counted as human: %d", needs)
@@ -136,8 +139,9 @@ func TestStageTrackerTransientWaitIsNotNeedsHuman(t *testing.T) {
 	}
 
 	// A row whose reason is a decision is a person's whatever gate it wears.
+	gateTurn := yourTurn(OwnershipReasonParkedNeedsDecision, "Decide this")
 	gate := it
-	gate.Number, gate.Modifiers, gate.Reason = 25756, []string{modNeedsHuman}, "needs-decision"
+	gate.Number, gate.Modifiers, gate.Reason, gate.Ownership = 25756, []string{modNeedsHuman}, "needs-decision", &gateTurn
 	gateItems := []StageTrackerItem{gate}
 	if needs, _, _ := stageTrackerHumanCounts(gateItems); needs != 1 {
 		t.Fatalf("a decision row was suppressed: %d", needs)
