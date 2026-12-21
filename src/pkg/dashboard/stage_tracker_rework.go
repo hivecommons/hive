@@ -145,7 +145,11 @@ type StageTrackerFixWork struct {
 	Ahead        int
 	InFlight     bool
 	DispatchedAt time.Time
-	Mode         string
+	// Holder is WHO holds the in-flight dispatch (the relay login, or
+	// login#instance), so a row that says it is being worked can name the
+	// worker instead of only the actor the tracker asked about.
+	Holder string
+	Mode   string
 	// NoPusher: nobody connected can push to the PR's branch, so the rework
 	// waits for someone who can (hivecommons/hive#25016). Set for a queued
 	// PR and for a 072 PR that is in no queue.
@@ -228,7 +232,11 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				continue
 			}
 			if w.InFlight {
-				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				holder := strings.TrimSpace(w.Holder)
+				if holder == "" {
+					holder = actor
+				}
+				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, holder, w.Mode
 				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt

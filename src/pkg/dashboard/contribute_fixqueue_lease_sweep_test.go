@@ -22,6 +22,10 @@ func TestFixQueueLeaseExpirySweptByCleanupLoop(t *testing.T) {
 	hub.fixQueueMu.Lock()
 	hub.fixSched = sched
 	hub.fixQueueMu.Unlock()
+	// A live relay for the holder: the sweep now reads presence, so an active
+	// lease only reads as work in progress while its holder is actually there,
+	// and only while that relay lane owns the dispatch.
+	alice := fixConn(hub, "alice", nil, at)
 
 	item := fixqueue.Item{Repo: "org/r", Number: 7, HeadSHA: "abc", Title: "fix thing", OpenedAt: at.Add(-time.Hour)}
 	sched.Enqueue("alice", item)
@@ -29,7 +33,7 @@ func TestFixQueueLeaseExpirySweptByCleanupLoop(t *testing.T) {
 	if d == nil {
 		t.Fatal("dispatch should not be nil")
 	}
-	if !sched.SetLease("", d.ID, "alice", "relay-1", fixqueue.DefaultLeaseTTL) {
+	if !sched.SetLease("", d.ID, "alice", alice.connID, fixqueue.DefaultLeaseTTL) {
 		t.Fatal("SetLease failed")
 	}
 
@@ -165,6 +169,12 @@ func TestFixQueueLeaseExpirySweepKeepsLiveHolderTask(t *testing.T) {
 	// re-arm the lease — progress was seen since the previous arm — not
 	// release the dispatch: the fix is still running on a live relay.
 	at = at.Add(fixqueue.DefaultLeaseTTL + time.Minute)
+	// The relay is still there: its websocket heartbeat keeps ponging while
+	// it reports progress. Presence (the source the sweep now reads) is fresh
+	// at the sweep instant.
+	relay.mu.Lock()
+	relay.lastPong = at
+	relay.mu.Unlock()
 	hub.tickLeaseLifecycle(at)
 	if inFlight := sched.InFlight(""); len(inFlight) != 1 {
 		t.Fatalf("a reporting holder's expired lease must be re-armed, not released: %d in flight", len(inFlight))

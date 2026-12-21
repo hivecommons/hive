@@ -483,11 +483,17 @@ var _ automerge.ContributorPresenceSource = (*ContributeWSHub)(nil)
 // connection (falls back to the profile's last_active for a relay that has
 // since disconnected).
 func (h *ContributeWSHub) Presence(_ context.Context, username string) automerge.ContributorPresence {
+	return h.presenceAt(time.Now(), username)
+}
+
+// presenceAt is Presence against a caller-supplied clock, so a sweep that
+// judges presence at its own `now` (a test's driven clock, or a tick that
+// bounds the whole pass) reads the SAME instant it releases at.
+func (h *ContributeWSHub) presenceAt(now time.Time, username string) automerge.ContributorPresence {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return automerge.ContributorPresence{}
 	}
-	now := time.Now()
 	conns, online := h.liveConnectionsFor(username, now)
 	out := automerge.ContributorPresence{Online: online, Registered: len(conns) > 0}
 	for _, c := range conns {
@@ -1106,7 +1112,7 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// before the relay reported on it) would otherwise occupy the only slot
 	// forever: nothing dispatched, new work refused with fix_pr_in_flight.
 	// Put it back at the head of the queue.
-	h.releaseOrphanedFixes(sched)
+	h.releaseOrphanedFixes(sched, time.Now())
 	// Open stage-072 rework that lost its delivery (hub restart, revoked
 	// dispatch, a relay that gave up earlier) goes back in the queue here,
 	// within its requeue budget, instead of waiting for the stage engine's
@@ -1159,6 +1165,70 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	return h.taskUnavailable(taskUnavailableFixInFlight)
 }
 
+// fixHolderLive reports whether holder has live presence through the hub's
+// presence source (a relay heartbeat inside the presence window or a live
+// contributor connection). It is the ONE liveness reading the fix lanes use;
+// api_clanker_role_work.go and liveFixClaims already read Presence, so this
+// adds no third notion of "live". An empty holder is never live.
+func (h *ContributeWSHub) fixHolderLive(holder string) bool {
+	return h.fixHolderLiveAt(time.Now(), holder)
+}
+
+// fixHolderLiveAt is fixHolderLive against a caller-supplied clock, so a
+// sweep can judge the holder at the instant it is releasing.
+func (h *ContributeWSHub) fixHolderLiveAt(now time.Time, holder string) bool {
+	holder = strings.TrimSpace(holder)
+	if h == nil || holder == "" {
+		return false
+	}
+	p := h.presenceAt(now, holder)
+	return p.Registered && p.Online
+}
+
+// fixDispatchOwned builds the sweep's ownership predicate from a snapshot of
+// the tasks live connections hold. A dispatch is owned when one of those
+// connections records it, or when the relay its lease was bound to is still
+// connected. A lease with no relay binding (a direct scheduler lease) leaves
+// presence as the only reading. Presence alone is not enough: one login can
+// run several relay lanes, and a surviving lane must not keep the dispatch the
+// dropped lane owned.
+func (h *ContributeWSHub) fixDispatchOwned(held map[string]bool) func(id, relayID string) bool {
+	return func(id, relayID string) bool {
+		if held[id] {
+			return true
+		}
+		if relayID == "" {
+			return true
+		}
+		h.mu.RLock()
+		_, ok := h.connections[relayID]
+		h.mu.RUnlock()
+		return ok
+	}
+}
+
+// liveFixDispatches returns the fix dispatches somebody is actually working:
+// the scheduler's LiveInFlight reading (a live lease, or inside the
+// acceptance window) whose holder has live presence. The raw in-flight set
+// outlives its relay, so every lane surface — the release gate, the rework
+// hold, the pickup check — reads this, never LiveInFlight alone
+// (hivecommons/hive#25724: a dispatch whose holder's presence expired kept
+// claiming the lane held PR #25460, and Release to the fix queue refused to
+// clear it).
+func (h *ContributeWSHub) liveFixDispatches(now time.Time) []fixqueue.Dispatch {
+	if h == nil {
+		return nil
+	}
+	live := h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow())
+	out := make([]fixqueue.Dispatch, 0, len(live))
+	for _, d := range live {
+		if h.fixHolderLive(d.Holder) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // liveFixClaims counts the fix dispatches holderLogin is actually working now:
 // the dispatch is live by the scheduler's own reading (LiveInFlight - a live
 // lease or inside the acceptance window, so a dispatch nobody took cannot
@@ -1172,14 +1242,10 @@ func (h *ContributeWSHub) liveFixClaims(holderLogin string, now time.Time) int {
 		return 0
 	}
 	claims := 0
-	for _, d := range h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow()) {
-		if !strings.EqualFold(strings.TrimSpace(d.Holder), holderLogin) {
-			continue
+	for _, d := range h.liveFixDispatches(now) {
+		if strings.EqualFold(strings.TrimSpace(d.Holder), holderLogin) {
+			claims++
 		}
-		if p := h.Presence(context.Background(), d.Holder); !p.Registered || !p.Online {
-			continue
-		}
-		claims++
 	}
 	return claims
 }
@@ -1739,26 +1805,33 @@ func (h *ContributeWSHub) revokeQuietFixLease(d *fixqueue.Dispatch) {
 // read together under fixSendMu. A dispatch unmarked there was recorded on
 // its connection before the mark was cleared, so the read of held IDs below
 // sees it unless that connection has gone.
-func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler) {
+func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now time.Time) {
 	// First, release any expired leases.
 	h.sweepExpiredFixLeases(sched)
 
-	// Then, release any orphaned dispatches (no live connection holds them).
+	// Then release every dispatch that is not being worked: no live holder,
+	// no live lease inside the acceptance window, or a holder whose presence
+	// expired mid-item. Presence — the same source liveFixClaims and the
+	// shared clanker lane read — is the authority, so a dispatch recorded on
+	// a connection whose heartbeat lapsed is stale even though the socket
+	// object still exists (hivecommons/hive#25724). A dispatch still being
+	// sent is never recalled (#24085).
 	h.fixSendMu.Lock()
-	inFlight := slices.DeleteFunc(sched.InFlight(""), func(d fixqueue.Dispatch) bool { return h.fixSending[d.ID] })
-	h.fixSendMu.Unlock()
-	var held map[string]bool
-	for _, d := range inFlight {
-		if held == nil {
-			held = h.heldFixTaskIDs()
-		}
-		if held[d.ID] {
-			continue
-		}
-		if items := sched.Release("", d.ID); len(items) > 0 {
-			h.logger.Warn("[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued", "task", d.ID, "prs", len(items))
-		}
+	sending := make(map[string]bool, len(h.fixSending))
+	for id := range h.fixSending {
+		sending[id] = true
 	}
+	h.fixSendMu.Unlock()
+	released := sched.SweepStaleInFlight(now, h.reworkAcceptWindow(), func(holder string) bool {
+		return h.fixHolderLiveAt(now, holder)
+	}, func(id string) bool { return sending[id] }, h.fixDispatchOwned(h.heldFixTaskIDs()))
+	for _, d := range released {
+		h.logger.Warn("[contribute-ws] fix-pr dispatch had no live holder; released to the global queue",
+			"task", d.ID, "holder", d.Holder, "dispatched_at", d.At.UTC().Format(time.RFC3339),
+			"prs", len(d.Items), "reason", fixqueue.ReasonHolderNotLive)
+	}
+	// A lent push key lives exactly as long as its dispatch is in flight.
+	h.endStaleFixPushKeys(sched)
 }
 
 // failFixTask settles a fix-pr task the relay reported failed: its PRs go
@@ -2100,14 +2173,18 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	}
 	key := fixqueue.Key(repo, number)
 	sched := h.fixQueue()
-	// LiveInFlight, not InFlight: a dispatch whose lease expired — or that
+	// liveFixDispatches, not InFlight: a dispatch whose lease expired — or that
 	// nobody ever leased inside the acceptance window — is not work in
-	// progress and must not read as the lane holding the rework
-	// (hivecommons/hive#25168).
-	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
+	// progress, and neither is one whose holder's presence expired mid-item.
+	// Either must not read as the lane holding the rework
+	// (hivecommons/hive#25168, #25724).
+	for _, d := range h.liveFixDispatches(time.Now()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
-				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true
+				return StageTrackerFixWork{
+					InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode),
+					Holder: d.Holder, LentPush: h.fixTaskLent(d.ID),
+				}, true
 			}
 		}
 	}
