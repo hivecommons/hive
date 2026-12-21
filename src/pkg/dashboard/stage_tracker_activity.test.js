@@ -910,10 +910,17 @@ test('#16484: count grammar — CI passed/total and Review done/total across eve
     for (const q of ['@clubanderson', 'ping @clubanderson, please decide.', 'ok @ClubAnderson?']) assert.equal(review('human_decision', {}, { decision_needed: { question: q } }), 'Review 3/5 · needs your sign-off', 'the viewer handle ends at punctuation or the end: ' + q);
   } finally { delete globalThis.window; }
   assert.equal(review('reviewing', { actor: 'reviewer-2' }), 'Review 3/5 · reviewer-2 reviewing');
+  // Someone is on the PR: the chip names them and how long they have held it,
+  // so an in-progress review is distinguishable from a queued one at a glance.
+  assert.equal(review('reviewing', { actor: 'reviewer-2', elapsed: '6m' }), 'Review 3/5 · reviewer-2 reviewing · 6m');
+  assert.equal(review('reviewing', { elapsed: '6m' }), 'Review 3/5 · in progress · 6m');
   assert.equal(review('adjudicating', { actor: 'adjudicator' }), 'Review 3/5 · adjudicator adjudicating');
   assert.equal(review('assigned', { actor: 'reviewer' }), 'Review 3/5 · reviewer queued');
   assert.equal(review('assigned'), 'Review 3/5 · queued');
   assert.equal(review('unassigned', { perspectives_done: 0 }), 'Review 0/5 · queued');
+  // Nobody is on it and it has waited past the threshold: the chip names the
+  // queue age, so a queue that is not draining is visible without a hover.
+  assert.equal(review('unassigned', { perspectives_done: 0, elapsed: '42m' }), 'Review 0/5 · queued · 42m');
   assert.equal(review('unassigned', { perspectives_done: 0, queue_ahead: 3 }), 'Review 0/5 · queued, 3 ahead');
   assert.equal(review('unknown', { perspectives_done: 0 }), 'Review 0/5 · queued');
   assert.equal(review('unknown', { perspectives_done: 0 }, { push: { state: 'pushed', sha: 'h', next: 're-review' } }), 'Review 0/5 · re-review of h');

@@ -153,6 +153,7 @@
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
+        (typeof inboxHiddenFromYouButtonHtml === 'function' ? inboxHiddenFromYouButtonHtml() : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +

@@ -62,6 +62,11 @@ type StageTrackerActivity struct {
 	// verdict for the current head.
 	PerspectivesDone  int `json:"perspectives_done,omitempty"`
 	PerspectivesTotal int `json:"perspectives_total,omitempty"`
+	// Elapsed is the compact age the board chip prints beside the state
+	// word: how long a reviewer has held the PR ("6m") or how long a review
+	// has sat queued with nobody on it ("42m"). Empty when there is no
+	// measured interval, so the chip says nothing it cannot back up.
+	Elapsed string `json:"elapsed,omitempty"`
 	// Perspectives lists each perspective's latest verdict on the head
 	// (dissent preserved) so the tooltip can explain a settled review
 	// (hivecommons/hive#16617).
@@ -1107,6 +1112,10 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 			break
 		}
 	}
+	// A review the ledger leaves queued with nobody on it names how long it
+	// has waited once that is no longer ordinary scheduling churn
+	// (stage_tracker_review_presence.go).
+	stageTrackerReviewQueueAge(out, now)
 	return out
 }
 
