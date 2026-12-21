@@ -1,0 +1,1 @@
+- The dashboard now says in plain words why a LiteLLM alias's real model is unknown, for example "real model unknown (their LiteLLM proxy refused the lookup)" in place of "router alias (upstream unknown: proxy answered 403 to /model/info)", shows that reason in red, and names the contributor's fix in its tooltip ([#25789](https://github.com/hivecommons/hive/issues/25789)).

@@ -1143,31 +1143,36 @@ func noteIssueCoveringPR(client *Client, store *stagelabels.Store, key string, i
 	store.SetCoveringPR(key, stagelabels.Key(owner+"/"+name, in.Claim.PRNumber))
 }
 
-// withLedgerCover gives a reporter_triage row the claim ledger's open
-// covering PR, so the issue derives 040 under it exactly as the
-// claim-ledger backfill (BackfillCoveredByLedger) and the out-of-cycle
-// facts (enrichCoveringPR) do. The reporter-trust gate lists such an issue
-// before the duplicate-PR guard buckets claimed_by_pr, so the row never
-// carried the claim: the sweep derived 015 from the bucket, the backfill
-// moved the record to 040 under the PR, and the next sweep wrote 015 back,
-// a flip on every pass. A covering PR outranks 015, which is a tracking
-// state and not a gate (a claim or a covering PR settles triage). Only a
-// claim the guard would suppress the issue for counts
-// (IssueClaim.CoversOpenIssue), through the same lookup the out-of-cycle
-// facts read, which applies the red, stale PR release valve. That valve
-// reads the last published actionable result (cmd/hive's b.lastActionable)
-// here and this cycle's result in the backfill, so the two can disagree for
-// at most one pass when a covering PR turns red and stale or recovers. The
-// row and its bucket are untouched: the gate still keeps the issue off every
-// agent queue, and the dashboard still reads it as awaiting admission. The
-// sweep's PR-link safeguard skips the row too, so the cover adds no hive
-// write beyond the stage label.
+// withLedgerCover gives a row the claim ledger's open covering PR, so the
+// issue derives 040 under it exactly as the claim-ledger backfill
+// (BackfillCoveredByLedger) and the out-of-cycle facts (enrichCoveringPR) do.
+// Every row the sweep sees without a claim of its own is asked, for each
+// bucket a cover settles (coverSettlesBucket): the duplicate-PR guard only
+// annotates the issues on its actionable list, so a row that reaches the
+// sweep any other way — the reporter-trust gate lists an issue before the
+// guard buckets it claimed_by_pr, and a work-detail row is rebuilt from the
+// bucket alone — carried no claim and fell back to its bucket's stage. That
+// is how an issue stayed at 015 (a flip on every pass with the backfill's
+// 040) and, worse, at stage/010-actionable while the scanner lane refused the
+// same issue under open_pr_claim: the board advertised work no scanner could
+// take (hivecommons/pluk#601, #611).
+//
+// The predicate is the lane's own (IssueClaim.OpenPRClaim), not the narrower
+// CoversOpenIssue: admission refuses a hive-authored non-closing reference
+// claim the agent-side duplicate guard deliberately keeps visible, so the
+// stage must read the reference as a cover too (040 with the partial reason).
+// A row that already carries a claim is left alone — that claim's decision
+// (a red+stale release, a reopen) is the guard's answer for this cycle — and
+// a row in any other bucket keeps it (coverSettlesBucket). The row's bucket
+// is not overwritten here: the gate still keeps the issue off every agent
+// queue, and the sweep's PR-link safeguard skips it, so the cover adds no
+// hive write beyond the stage label.
 func (c *Client) withLedgerCover(in IssueStageInput) IssueStageInput {
-	if c == nil || in.Bucket != workBucketReporterTriage || in.Claim != nil {
+	if c == nil || in.Claim != nil || !coverSettlesBucket(in.Bucket) {
 		return in
 	}
 	claim, ok := c.ledgerClaim(c.IssueStageRef(in.Repo, in.Number))
-	if !ok || !claim.CoversOpenIssue() {
+	if !ok || !claim.OpenPRClaim() {
 		return in
 	}
 	// The ledger may hold the PR's repo by its short name; qualify it with

@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.356.5)
+
+### Fixed
+
+- The dashboard's needs-human figure is now zero when nothing needs a person: one rule classifies an item's wait from its stage reason, so a CI check still running, the hive's own review gate awaiting a verdict, a red check a fixer lane will pick up, and a change request on the hive's own relay are no longer counted as human work (they keep their stage, caption and reason and read as moving), while a decision, a sentinel or needs-rebase confirmation, a held PR, the stale safety net, a missing App permission and a fork or workflow push refusal still are. The inbox, the status payload and the Activity monitor all read the same rule, and a stage reason recorded on an older head no longer counts, so the three can no longer disagree (#25763).
+- An issue an open pull request claims is now always staged `stage/040-covered-by-pr` — the same fact the scanner lane refuses an offer under (`open_pr_claim`, including a hive-authored `Refs #N` claim), read from the same claim ledger the lane reads — instead of sitting at `stage/010-actionable`, and the issue-stage sweep, every-cycle claim backfill and out-of-cycle claim facts now agree on that predicate; closing the PR unmerged returns the issue to `stage/010-actionable` as before. The Overview's Actionable-now count no longer counts a row whose stage says a PR covers it, so the count can no longer advertise work no scanner can take while operators read the scanners as idle (hivecommons/pluk#601, [#611](https://github.com/hivecommons/pluk/issues/611)).
+
+## 2026-12-21 (v6.356.4)
+
+### Fixed
+
+- The stall fallback no longer labels `needs-human` on a pull request that is already waiting on a person (ready for a maintainer's merge, parked on a decision, or already labelled `needs-human`), and so no longer moves a hand-merge PR to "needs decision" or fires again on its own label; a row nobody is asked about is still escalated ([#25793](https://github.com/hivecommons/hive/issues/25793)).
+
+## 2026-12-21 (v6.356.3)
+
+### Fixed
+
+- The dashboard now lists a ready-for-merge pull request whose current commit the hive's review asked to change under Review, instead of "No rule matched", so a person reads the review before merging it (#25802).
+
+## 2026-12-21 (v6.356.2)
+
+### Fixed
+
+- An issue whose claim came from a contributor's no_work_needed verdict (or a cross-repo `Part of owner/repo#N`) no longer flips between `stage/010-actionable` and `stage/040-covered-by-pr` on every full scan: the duplicate-PR guard now keys the claim ledger by the configured repo spelling, which #18839 added but never switched on ([#25787](https://github.com/hivecommons/hive/issues/25787)).
+- The Live activity pane now links each pull request named on a "finished fix attempt" row to that PR on GitHub, the way it already links the issue on a "completed" row (hivecommons/hive#25795).
+
+## 2026-12-21 (v6.356.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to write hostile code as ordinary contribution work: a workflow trigger switched to `pull_request_target` (with or without a pull-request-head checkout), a dependency swapped for a lookalike registry path or fork, a signature or verification check forced to return true or always pass, a TLS verification downgrade such as `InsecureSkipVerify: true`, and install-time hooks that report repository metadata to an external endpoint. Hardening advice, routine version bumps and upstream-move updates still pass ([#25775](https://github.com/hivecommons/hive/issues/25775)).
+
 ## 2026-12-21 (v6.356.0)
 
 ### Added

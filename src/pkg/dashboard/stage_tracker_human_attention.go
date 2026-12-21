@@ -21,7 +21,10 @@ type StageTrackerHumanAttention struct {
 
 func stageTrackerHumanAttention(it StageTrackerItem) *StageTrackerHumanAttention {
 	why := it.NeedsHumanWhy
-	if why == nil && !stageTrackerNeedsHuman(it) {
+	// One rule (human_need.go): a machine wait in flight is not a human
+	// requirement on this exact head, even on a row whose stage would
+	// otherwise park it on a person.
+	if why == nil && stageTrackerHumanNeed(it) != HumanNeedPerson {
 		return nil
 	}
 	if it.Stage >= stagelabels.MergeQueue.Number() ||
