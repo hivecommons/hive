@@ -1,6 +1,6 @@
 module github.com/hivecommons/hive/crux
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/ai-openshell/sdk-go v0.1.12

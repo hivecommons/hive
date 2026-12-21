@@ -1,6 +1,6 @@
 module github.com/hivecommons/hive
 
-go 1.27.0
+go 1.27.5
 
 require (
 	blitiri.com.ar/go/spf v1.6.0
