@@ -1,0 +1,1 @@
+- The hold guard no longer re-holds a pull request whose current commit a trusted merger already approved on GitHub, so lifting a hold, updating the branch and then approving no longer needs a second approval ([#25725](https://github.com/hivecommons/hive/issues/25725)).

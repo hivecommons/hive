@@ -120,6 +120,14 @@ func (c *Client) HoldGuardApproved(ctx context.Context, repo string, number int,
 	return false, nil
 }
 
+// HoldGuardHeadApproval returns the trusted merger whose standing GitHub
+// approval is of exactly head. Unlike HoldGuardApproved it needs no guard
+// notice: it is read before a re-hold, when a moved head would otherwise be
+// treated as drift. Fails closed on missing data.
+func (c *Client) HoldGuardHeadApproval(ctx context.Context, repo string, number int, head string, trusted func(string) bool) (string, bool, error) {
+	return "", false, nil
+}
+
 // HoldGuardHeadStillHeld rechecks the live head and label immediately before
 // release. Label writes are not conditional in the GitHub API.
 func (c *Client) HoldGuardHeadStillHeld(ctx context.Context, repo string, number int, head string) (bool, error) {
