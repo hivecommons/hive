@@ -406,7 +406,7 @@ assert.strictEqual(by.open.enabled, true);
 // Menu markup.
 const menu = stageTrackerMenuHtml(as, 'o/r#1 · Parked');
 assert.ok(menu.startsWith('<div class="ham-menu ham-menu-hinted" role="menu"'), 'the rescan hint makes it a hinted menu: ' + menu.slice(0, 60));
-assert.ok(menu.includes('<div class="ham-menu-head">o/r#1 · Parked</div>'));
+assert.ok(menu.includes('<div class="ham-menu-head" title="o/r#1 · Parked">o/r#1 · Parked</div>'), 'the head carries its full text in a title too: ' + menu.slice(0, 200));
 assert.strictEqual((menu.match(/role="menuitem"/g) || []).length, 12, 'seven top-level items including Close issue + five decide options');
 assert.ok(menu.includes('data-ham-act="hold" tabindex="-1" aria-disabled="true" title="' + STAGE_TRACKER_WHY_WRITE + '"'), 'disabled items carry the reason');
 assert.ok(menu.includes('aria-haspopup="menu" aria-expanded="false"'), 'Decide is a collapsed submenu');
@@ -1814,7 +1814,7 @@ let view = stageTrackerDelegatePlanView([pr15332], sentinel);
 let html = stageTrackerDelegatePlanHtml(view);
 let visible = visibleOf(html);
 assert.strictEqual(view.title, 'Let hive decide');
-assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against…");
+assert.strictEqual(view.subject, "hivecommons/hive#15332 · ci: run crux's Go file-size ratchet against src/crux on hive PRs", 'the subject names the decision in full, never a mid-word ellipsis');
 assert.strictEqual((visible.match(/Hive would/g) || []).length, 1, 'the eyebrow says Hive would exactly once: ' + visible);
 assert.ok(!/Hive would:\s*Hive would:/i.test(html), 'no doubled prefix');
 assert.strictEqual((visible.match(/hivecommons\/hive#15332/g) || []).length, 1, 'repo#number appears once: ' + visible);
