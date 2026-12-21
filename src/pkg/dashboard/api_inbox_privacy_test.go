@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -573,5 +574,140 @@ func TestInboxPrivacyOwnerCanRecoverHiddenEntry(t *testing.T) {
 	}
 	if !hasFolder(listAs(s, config.RoleOwner, "ana"), created.Folder.ID) {
 		t.Fatal("the owner still cannot see the folder after reverting its privacy")
+	}
+}
+
+func hiddenAs(t *testing.T, s *Server, role, user string) (int, InboxHiddenResponse) {
+	t.Helper()
+	rec := inboxReq(s, http.MethodGet, "/api/inbox/privacy/hidden", nil, role, user)
+	var resp InboxHiddenResponse
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return rec.Code, resp
+}
+
+// An owner who left themselves off an item's list finds it in the hidden list
+// and can make it visible again.
+func TestInboxPrivacyHiddenListsItemOwnerOmitted(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if hasItem(listAs(s, config.RoleOwner, "ana"), "plaud", "rec-1") {
+		t.Fatal("precondition: the owner should not see an item whose list omits them")
+	}
+	code, resp := hiddenAs(t, s, config.RoleOwner, "ana")
+	if code != http.StatusOK {
+		t.Fatalf("hidden = %d", code)
+	}
+	if len(resp.Entries) != 1 || resp.Entries[0].Kind != "item" || resp.Entries[0].Source != "plaud" || resp.Entries[0].ItemID != "rec-1" {
+		t.Fatalf("entries = %+v, want the one hidden item plaud/rec-1", resp.Entries)
+	}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": false,
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("make public = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !hasItem(listAs(s, config.RoleOwner, "ana"), "plaud", "rec-1") {
+		t.Fatal("owner still cannot see the item after making it public")
+	}
+	if _, resp := hiddenAs(t, s, config.RoleOwner, "ana"); len(resp.Entries) != 0 {
+		t.Fatalf("entries after recovery = %+v, want none", resp.Entries)
+	}
+}
+
+// A custom folder and the Archive whose lists omit the owner are listed.
+func TestInboxPrivacyHiddenListsFoldersOwnerOmitted(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Specs"}, config.RoleReadWrite, "ana")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created InboxFolderResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{created.Folder.ID, inbox.FolderIDArchive} {
+		if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+			"folder_id": id, "private": true, "access": []string{"bole"},
+		}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+			t.Fatalf("set %s private = %d: %s", id, rec.Code, rec.Body.String())
+		}
+	}
+	_, resp := hiddenAs(t, s, config.RoleOwner, "ana")
+	got := map[string]bool{}
+	for _, e := range resp.Entries {
+		if e.Kind == "folder" {
+			got[e.FolderID] = true
+			if e.FolderID == inbox.FolderIDArchive && e.Name != "Archive" {
+				t.Fatalf("built-in folder name = %q, want Archive", e.Name)
+			}
+		}
+	}
+	if !got[created.Folder.ID] || !got[inbox.FolderIDArchive] || len(got) != 2 {
+		t.Fatalf("hidden folders = %v, want %s and archive", got, created.Folder.ID)
+	}
+}
+
+// A listed owner sees nothing hidden, and a read-writer cannot call the route.
+func TestInboxPrivacyHiddenOwnerOnlyAndEmptyWhenListed(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"ana"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, resp := hiddenAs(t, s, config.RoleOwner, "ana"); len(resp.Entries) != 0 {
+		t.Fatalf("entries = %+v, want none for a listed owner", resp.Entries)
+	}
+	if code, _ := hiddenAs(t, s, config.RoleReadWrite, "bole"); code != http.StatusForbidden {
+		t.Fatalf("read-writer hidden = %d, want 403", code)
+	}
+}
+
+type failingInboxSource struct{ typ string }
+
+func (f failingInboxSource) Type() string { return f.typ }
+func (f failingInboxSource) List(context.Context) ([]inbox.Item, error) {
+	return nil, errors.New("source down")
+}
+func (f failingInboxSource) Fetch(context.Context, inbox.Item) (inbox.Content, error) {
+	return inbox.Content{}, errors.New("source down")
+}
+
+// When a source fails the hidden list must not pass for complete: a partial
+// read is flagged, and a read that yields nothing is an error.
+func TestInboxPrivacyHiddenReportsSourceFailure(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	svc := s.deps.Inbox
+	base := t.TempDir()
+	dir := filepath.Join(base, "connectors", "personal")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plaud-plaud-rec-1.md"), []byte(inboxTestFact), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	good := &inbox.FactSource{ConnectorsDir: filepath.Join(base, "connectors"), SourceType: "plaud"}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	svc.SetSources([]inbox.Source{good, failingInboxSource{typ: "zoom"}})
+	code, resp := hiddenAs(t, s, config.RoleOwner, "ana")
+	if code != http.StatusOK || !resp.Partial || len(resp.Entries) != 1 {
+		t.Fatalf("partial read: code=%d partial=%v entries=%d", code, resp.Partial, len(resp.Entries))
+	}
+
+	svc.SetSources([]inbox.Source{failingInboxSource{typ: "zoom"}})
+	if code, _ := hiddenAs(t, s, config.RoleOwner, "ana"); code != http.StatusServiceUnavailable {
+		t.Fatalf("total failure = %d, want 503", code)
 	}
 }
