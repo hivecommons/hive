@@ -322,7 +322,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight:
+	case withheldReasonInFlight, withheldReasonOwnerWorking:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -334,6 +334,10 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
+	case withheldReasonReviewSettled:
+		// Not offered at all: the aggregate verdict already answered this
+		// head. "excluded" is the relay's existing key for that class.
+		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
 		return reason
@@ -377,6 +381,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonOwnerWorking:
+		return "owner is working it"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:
@@ -396,6 +402,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "assigned to @" + strings.TrimPrefix(w.Assignees[0], "@")
 		}
 		return "assigned to someone else"
+	case withheldReasonReviewSettled:
+		return "already reviewed"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

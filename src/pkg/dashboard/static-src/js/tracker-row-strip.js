@@ -224,6 +224,23 @@
       return open + segs.join('') + '</svg>';
     }
 
+    // Pure: whether the row is parked on a person's decision — the human
+    // gate's "decision" reason (085, a needs-decision ask), not a CI
+    // finding and not a structured blocker or a missing App permission,
+    // which name their own pill. A pending decision belongs to the review /
+    // human gate, never to CI (quorum-companion#289: "CI 5/5 · required set
+    // unknown" sat in the CI chevron beside "Needs human · decision").
+    function stageTrackerOwesHumanDecision(item) {
+      if (!item || (item.via_pr ? 'pr' : item.kind) !== 'pr') return false;
+      if (String(item.unauthorized_step || '').trim()) return false;
+      if (item.blocker && String(item.blocker.short || '').trim()) return false;
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      if (mods.indexOf('needs-decision') >= 0) return true;
+      const need = typeof STAGE_TRACKER_NEEDS_DECISION === 'number' ? STAGE_TRACKER_NEEDS_DECISION : 85;
+      if (Number(item.stage) === need) return true;
+      return !!(item.decision_needed && String(item.decision_needed.question || '').trim());
+    }
+
     // Which chevron carries a row stuck at column 50 with no track in
     // motion: the track that has not settled — CI unless it passed, else
     // Review (a pending verdict or a sign-off). A row never shows no
@@ -239,6 +256,10 @@
       // the row's own stage, so Review is the lit chevron; CI is its
       // blocker only when a check is red (hivecommons/hive#17508).
       if (Number(item.stage) === 60 && on('ci') !== 'failing') return 'review';
+      // A person's decision is the review / human gate's chevron, not CI's,
+      // whatever CI's count reads. Only a red check — a CI finding the
+      // person is being asked to act on — keeps CI lit.
+      if (on('ci') !== 'failing' && typeof stageTrackerOwesHumanDecision === 'function' && stageTrackerOwesHumanDecision(item)) return 'review';
       if (on('ci') !== 'passing') return 'ci';
       return 'review';
     }
@@ -972,8 +993,6 @@
       return lines.filter((l, i) => l && lines.indexOf(l) === i).join('\n');
     }
 
-    // The sentinel chip: drawn in the chip area (beside needs rebase /
-    // regressed) on every lane but the one whose word already says it.
     // Pure: the "supersedes #N" chip on a live PR that replaced a closed
     // original (`supersedes`: {number, url, closed_at, open} — the hive's
     // close-first supersession, hivecommons/hive#15135). The closed PR is
@@ -993,16 +1012,6 @@
       const attrs = `class="ham-badge ham-badge-supersedes" title="${esc(tip)}" aria-label="${esc(tip)}"`;
       if (sp.url) return `<a ${attrs} href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
       return `<span ${attrs}>${esc(text)}</span>`;
-    }
-    function stageTrackerSentinelChipHtml(item) {
-      if (!item || !item.sentinel_alert || stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
-      // An open alert draws the same red chip as the "Let hive decide"
-      // dialog, beside the human-gate pill too: the gate pill's word alone
-      // hid what the dialog flagged.
-      if (stageTrackerSentinelAlertOpen(item)) {
-        return stageTrackerSentinelAlertChipHtml(typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : stageTrackerSentinelTip(item));
-      }
-      return `<span class="ham-badge ham-badge-sentinel ham-sentinel-notice" title="${esc(stageTrackerSentinelTip(item))}" aria-label="${esc('Informational security notice — ' + stageTrackerSentinelTip(item))}">${esc(STAGE_TRACKER_SENTINEL_CHIP)}</span>`;
     }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
@@ -1092,8 +1101,9 @@
     }
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // hold / needs-human reasons itself — those chips step aside. The red
-      // sentinel chip stays beside it, as in the "Let hive decide" dialog.
+      // hold / needs-human reasons itself — those chips step aside. The one
+      // Sentinel pill stays beside it; the gate keeps the reason for its
+      // verbs and hover without repeating the word.
       const gated = !!(opts && opts.gate);
       // A row Hive cannot finish on its own: the server's your-turn decision
       // (item.finisher, from the status refresh rather than the current step)
@@ -1109,7 +1119,7 @@
       const folded = allMods.filter(personMod).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
-      const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The person chip leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';

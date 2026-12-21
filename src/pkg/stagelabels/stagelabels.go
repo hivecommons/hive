@@ -288,7 +288,7 @@ func (s Stage) For(k Item) Stage {
 // Table is THE ordered stage table. Edit it to insert, rename or re-time a
 // stage; nothing else in the hive hard-codes a stage label string.
 var Table = []Definition{
-	{Stage: Excluded, Number: 5, Slug: "excluded", Description: "Out of the pipeline: held, blocked, a standing tracker, or work a person holds; the reason names why", Issue: true},
+	{Stage: Excluded, Number: 5, Slug: "excluded", Description: "Open, not on the ladder: held, blocked, a tracker, or work a person holds; the reason names why", Issue: true},
 	{Stage: Actionable, Number: 10, Slug: "actionable", Description: "Triaged; eligible for the hive to pick up", Dwell: 24 * time.Hour, Issue: true},
 	{Stage: TriageNeeded, Number: 15, Slug: "triage-needed", Description: "Actionable but awaiting a maintainer's first look: untrusted author or reporter-trust hold", Dwell: TriageNeededDwell, Issue: true},
 	{Stage: PossiblyExisting, Number: PossiblyExistingNumber, Slug: PossiblyExistingSlug, Description: "Possibly exists · needs author: prior art found; confirm the gap or close before an agent takes it", Issue: true},

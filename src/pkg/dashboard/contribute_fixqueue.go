@@ -1144,14 +1144,44 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 		// late.
 		return nil
 	}
-	// Dispatches other relays hold do not fill this relay's slots
-	// (hivecommons/hive#24841): with a free slot it takes ordinary work.
-	if sched.HeldBy(strings.ToLower(user)) == 0 {
+	// Fixes are queued and none could be handed to this relay. Refuse new
+	// work only for a fixing CLAIM somebody is actually working: a live
+	// dispatch (a live lease, or inside the acceptance window) whose holder
+	// has live presence. A raw in-flight record outlives its relay — and an
+	// item queued from a stage-072 PR records itself, not a worker — so
+	// reading one as "in flight" refused the whole fixing lane for exactly the
+	// items that needed it (measured live, 2026-12-21). Dispatches other relays
+	// hold do not fill this relay's slots (hivecommons/hive#24841).
+	if h.liveFixClaims(user, time.Now()) == 0 {
 		return nil
 	}
-	// Fixes are queued but every slot is busy: no new work until one
-	// finishes.
+	// A live worker holds a fixing claim: no new work until it finishes.
 	return h.taskUnavailable(taskUnavailableFixInFlight)
+}
+
+// liveFixClaims counts the fix dispatches holderLogin is actually working now:
+// the dispatch is live by the scheduler's own reading (LiveInFlight - a live
+// lease or inside the acceptance window, so a dispatch nobody took cannot
+// count) and its holder has live presence through the hub's presence source,
+// the same one the board and the shared clanker lane read. A claim is a live
+// worker on a live dispatch; nothing else blocks assignment
+// Measured live, 2026-12-21.
+func (h *ContributeWSHub) liveFixClaims(holderLogin string, now time.Time) int {
+	holderLogin = strings.TrimSpace(holderLogin)
+	if h == nil || holderLogin == "" {
+		return 0
+	}
+	claims := 0
+	for _, d := range h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow()) {
+		if !strings.EqualFold(strings.TrimSpace(d.Holder), holderLogin) {
+			continue
+		}
+		if p := h.Presence(context.Background(), d.Holder); !p.Registered || !p.Online {
+			continue
+		}
+		claims++
+	}
+	return claims
 }
 
 // selectFixOnlyTask answers a `ready` that set fix_only
