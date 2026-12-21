@@ -162,7 +162,11 @@ const blank = { kind: 'issue', repo: 'a/b', number: 0, stage: 0, stage_since: ne
 assert.deepStrictEqual(stageTrackerSort([blank, high, excluded], stagesEx, F({ sort: 'furthest' })).map(it => it.stage), [10, 5, 0], '005 sorts among open work, not last');
 console.log('ok');
 `
-	out, err := exec.Command(node, "-e", script).CombinedOutput()
+	// Over stdin: the lifted fixture exceeds Linux's per-argument limit,
+	// the same note stage_tracker_ui_rows_test.go carries.
+	cmd := exec.Command(node, "-")
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
