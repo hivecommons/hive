@@ -255,3 +255,50 @@ func TestEvaluateReportsAppliedAction(t *testing.T) {
 		t.Fatal("ShouldAct = true on a terminal ledger")
 	}
 }
+
+// TestCIInFlightFlapNeverFiresFallback pins Danathar/dns-failover#305
+// (2026-12-21): the stage flapped 050 <-> 060 on ci-in-flight while a
+// non-required job ran for 65 minutes, and the default rule parked the
+// approved, required-green PR for a person after 2 cycles.
+func TestCIInFlightFlapNeverFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 21, 11, 37, 3, 0, time.UTC)
+	head := "4faba313105892878a367774c27b9bea04b222ea"
+	reason := "ci-in-flight:Agent tooling"
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.ReviewPending, "required-check-pending:agent-tooling", head, start),
+		hop(stagelabels.ReviewPending, stagelabels.Reviewed, reason, head, start.Add(18*time.Minute+51*time.Second)),
+		hop(stagelabels.Reviewed, stagelabels.ReviewPending, reason, head, start.Add(25*time.Minute+6*time.Second)),
+		hop(stagelabels.ReviewPending, stagelabels.Reviewed, reason, head, start.Add(26*time.Minute+40*time.Second)),
+		hop(stagelabels.Reviewed, stagelabels.ReviewPending, reason, head, start.Add(53*time.Minute+27*time.Second)),
+	}
+	if got, want := Cycles(history, reason, head), 2; got != want {
+		t.Fatalf("Cycles = %d, want %d (the live count)", got, want)
+	}
+	rec := stagelabels.Record{History: history, Reason: reason}
+	action, stall, ok := Next(rec, reason, head)
+	if ok || action != "" {
+		t.Fatalf("Next = (%q, ok=%v), want no fallback while a workflow run is in flight", action, ok)
+	}
+	if stall.Spent {
+		t.Fatalf("stall.Spent = true, want false for reason %q", reason)
+	}
+}
+
+// TestFailedRunFlapStillFiresFallback guards the neighbour: the same flap on
+// a finished, failed run is still a stall and still reaches a person.
+func TestFailedRunFlapStillFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 21, 11, 37, 3, 0, time.UTC)
+	head := "4faba313105892878a367774c27b9bea04b222ea"
+	reason := "ci-failed-run:CI=failure"
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.ReviewPending, reason, head, start),
+		hop(stagelabels.ReviewPending, stagelabels.Reviewed, reason, head, start.Add(10*time.Minute)),
+		hop(stagelabels.Reviewed, stagelabels.ReviewPending, reason, head, start.Add(20*time.Minute)),
+		hop(stagelabels.ReviewPending, stagelabels.Reviewed, reason, head, start.Add(30*time.Minute)),
+	}
+	rec := stagelabels.Record{History: history, Reason: reason}
+	action, _, ok := Next(rec, reason, head)
+	if !ok || action != NeedsHuman {
+		t.Fatalf("Next = (%q, ok=%v), want needs-human for a failed run that keeps flapping", action, ok)
+	}
+}
