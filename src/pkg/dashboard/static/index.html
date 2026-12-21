@@ -1941,7 +1941,6 @@
     .ham-adopted-from { color: var(--muted); text-decoration: none; }
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
     .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); overflow-wrap: anywhere; }
-    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
     .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
@@ -25648,32 +25647,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     const STAGE_TRACKER_TRAIL_HOPS = 4;
     // Sentinel alert on a PR (payload sentinel_alert, from the sentinel-alert
-    // label or the head's evidence bundle): the human-decision lane names
-    // it in the chevron word itself; every other lane adds a chip. The
-    // words come from the hive's sentinel (possible security override,
-    // privilege escalation or codebase damage), so a maintainer reads the
-    // security reason before the row's "needs human".
+    // label or the head's evidence bundle). The words come from the hive's
+    // sentinel (possible security override, privilege escalation or codebase
+    // damage), so a maintainer reads the security reason before the row's
+    // "needs human".
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
-    // The one red "⚠ Sentinel" chip. The row and the "Let hive decide"
-    // dialog both draw it through stageTrackerSentinelAlertChipHtml, and both
-    // decide whether it shows through stageTrackerSentinelAlertOpen, from the
-    // payload's sentinel_alert minus the trusted-author notice. The dialog
-    // showed it for a PR whose row only said "sentinel" inside the amber
-    // gate pill's word, so the two could not be read side by side.
-    const STAGE_TRACKER_SENTINEL_ALERT_CHIP = '⚠ Sentinel';
+    // The one Sentinel pill. Every item surface that shows the signal draws
+    // this markup in the row's badge position: one class and one word. The
+    // human-gate pill keeps the reason for its verbs and hover but does not
+    // repeat the word while this pill is drawn, the detail text says the
+    // finding in words, and the "Let hive decide" dialog carries the
+    // finding as plain text under Details. The trusted-author notice is the
+    // same pill with the info tint and its own accessible name, so the tint
+    // is not the only thing that tells it from a blocking alert.
+    const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';
+    const STAGE_TRACKER_SENTINEL_NOTICE_NAME = 'Sentinel notice';
     function stageTrackerSentinelAlertOpen(item) {
       return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
-    // Pure: the chip markup; finding is its hover (the sentinel line, with
-    // the files when the caller has them). '' without a finding.
-    function stageTrackerSentinelAlertChipHtml(finding) {
-      const text = String(finding == null ? '' : finding);
-      if (!text.trim()) return '';
-      const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      // The finding is the accessible name too, not only the hover.
-      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+    // Pure: the pill markup from the payload's single sentinel_alert fact;
+    // '' without an alert or while the pill waits at the merge queue.
+    function stageTrackerSentinelPillHtml(item) {
+      if (!item || !item.sentinel_alert) return '';
+      if (typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
+      const tip = typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : STAGE_TRACKER_SENTINEL_TIP);
+      const attr = String(tip).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + (item.sentinel_notice ? STAGE_TRACKER_SENTINEL_NOTICE_NAME : STAGE_TRACKER_SENTINEL_PILL) + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
@@ -28691,8 +28692,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return lines.filter((l, i) => l && lines.indexOf(l) === i).join('\n');
     }
 
-    // The sentinel chip: drawn in the chip area (beside needs rebase /
-    // regressed) on every lane but the one whose word already says it.
     // Pure: the "supersedes #N" chip on a live PR that replaced a closed
     // original (`supersedes`: {number, url, closed_at, open} — the hive's
     // close-first supersession, hivecommons/hive#15135). The closed PR is
@@ -28712,16 +28711,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const attrs = `class="ham-badge ham-badge-supersedes" title="${esc(tip)}" aria-label="${esc(tip)}"`;
       if (sp.url) return `<a ${attrs} href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
       return `<span ${attrs}>${esc(text)}</span>`;
-    }
-    function stageTrackerSentinelChipHtml(item) {
-      if (!item || !item.sentinel_alert || stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
-      // An open alert draws the same red chip as the "Let hive decide"
-      // dialog, beside the human-gate pill too: the gate pill's word alone
-      // hid what the dialog flagged.
-      if (stageTrackerSentinelAlertOpen(item)) {
-        return stageTrackerSentinelAlertChipHtml(typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : stageTrackerSentinelTip(item));
-      }
-      return `<span class="ham-badge ham-badge-sentinel ham-sentinel-notice" title="${esc(stageTrackerSentinelTip(item))}" aria-label="${esc('Informational security notice — ' + stageTrackerSentinelTip(item))}">${esc(STAGE_TRACKER_SENTINEL_CHIP)}</span>`;
     }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
@@ -28811,8 +28800,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // hold / needs-human reasons itself — those chips step aside. The red
-      // sentinel chip stays beside it, as in the "Let hive decide" dialog.
+      // hold / needs-human reasons itself — those chips step aside. The one
+      // Sentinel pill stays beside it; the gate keeps the reason for its
+      // verbs and hover without repeating the word.
       const gated = !!(opts && opts.gate);
       // A row Hive cannot finish on its own: the server's your-turn decision
       // (item.finisher, from the status refresh rather than the current step)
@@ -28828,7 +28818,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const folded = allMods.filter(personMod).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
-      const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The person chip leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -36763,8 +36753,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
     // The finding is the row's sentinel preface, or, when the row predates
-    // the alert, the plan's own sentinel_finding: the chip and the danger
-    // primary follow the server's sentinel label either way.
+    // the alert, the plan's own sentinel_finding: the danger
+    // primary follows the server's sentinel label either way.
     // Pure: the contributors the server could prove touched this item, in the
     // order it sent them (newest first). A malformed entry is dropped rather
     // than drawn as an empty face.
@@ -36931,7 +36921,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -37085,7 +37075,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'
@@ -38321,9 +38311,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       return out;
     }
-    // Pure: the status segment's words — "Needs human · review, sentinel".
-    function stageTrackerHumanGateStatusText(reasons) {
-      return STAGE_TRACKER_GATE_WORD + (reasons && reasons.length ? ' · ' + reasons.map(r => r.key).join(', ') : '');
+    // Pure: the status segment's words — "Needs human · review, hold".
+    function stageTrackerHumanGateStatusText(reasons, item) {
+      // The sentinel is the row's own badge, so the status segment does not
+      // repeat its word. The reason still rides the gate for its verbs,
+      // hover and data attribute. While the badge is deferred to the merge
+      // queue the word stays here: Confirm safe never shows unexplained.
+      const badgeDeferred = !!item && Array.isArray(item.deferred_modifiers) && item.deferred_modifiers.indexOf('sentinel') >= 0;
+      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel' || badgeDeferred);
+      return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
     }
     // Pure: the status segment's hover — one line per reason.
     function stageTrackerHumanGateTip(reasons) {
@@ -38402,7 +38398,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // "nothing to act on" is never drawn (hivecommons/hive#18769).
       const verbs = stageTrackerHumanGateVerbs(reasons, shown, modelVerbs);
       const offered = verbs.filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
-      const text = stageTrackerHumanGateStatusText(reasons);
+      const text = stageTrackerHumanGateStatusText(reasons, shown);
       const tip = stageTrackerHumanGateTip(reasons);
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
       const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
@@ -40364,8 +40360,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!info.merged_by && !b.preview) info.merged_by = stageTrackerMergedByOf(b.key, typeof _stageTracker !== 'undefined' ? _stageTracker : null);
       const num = stageTrackerMergeBannerNumber(info);
       const repoChip = stageTrackerRepoChipHtml(repo, { repoChips: { primary: stageTrackerPrimaryRepo(), active: _stageTrackerFilter.repo } });
-      // A live merge the ledger has not listed yet still links: the key carries owner/name.
-      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `https://github.com/${info.repo}/pull/${num}`;
+      // A live merge the ledger has not listed yet still links: the key carries owner/name. The
+      // fallback host is the configured GitHub base (a forge repo's ledger entry carries its own
+      // forge URL, so this only serves a GitHub hive's not-yet-listed live merge).
+      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `${((typeof window !== 'undefined' && window._githubBaseUrl) || 'https://github.com').replace(/\/+$/, '')}/${info.repo}/pull/${num}`;
       const t = stageTrackerMergeBannerText(info, Date.now());
       const el = document.createElement('div');
       el.className = 'merge-banner';
@@ -40378,7 +40376,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The banner itself is the dismiss target (a tap on a phone, a click
       // anywhere on a desktop); its links carry data-stop so they still act.
       el.setAttribute('data-action', 'hamBannerDismiss'); el.setAttribute('data-arg-types', 't');
-      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
+      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on ${esc(String(info.url).replace(/^https?:\/\//, '').split('/')[0])} ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
       box.appendChild(el);
       while (stageTrackerMergeBannerList(box).length > STAGE_TRACKER_MERGE_BANNER_MAX) { const oldest = stageTrackerMergeBannerList(box)[0]; toastCountdownCancel(oldest); oldest.remove(); }
       stageTrackerMergeBannerLayout(box);

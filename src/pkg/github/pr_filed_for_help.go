@@ -24,6 +24,20 @@ func PRFiledForHelpTarget(ctx context.Context, client *gh.Client, fullRepo, text
 	for _, n := range origins {
 		refs = append(refs, ClaimedRef{Repo: fullRepo, Issue: n})
 	}
+	// hivecommons/hive#25833: a PR that names no issue by a closing or
+	// reference keyword and has no origin can still be the filer's PR for an
+	// issue it filed for help, written as "Issue: o/r#N"
+	// (Danathar/zfs-kinoite-complex#752). Then every plain mention of an issue
+	// in this repository counts. A PR that names an issue by keyword keeps
+	// ignoring plain mentions ("See #N for context").
+	if len(refs) == 0 {
+		mentions := parseRefs(issueRefPattern, htmlNumericEntityPattern.ReplaceAllString(stripMarkdownCode(text), " "), fullRepo)
+		for _, ref := range mentions {
+			if strings.EqualFold(ref.Repo, fullRepo) {
+				refs = append(refs, ref)
+			}
+		}
+	}
 	seen := make(map[ClaimedRef]bool)
 	for _, ref := range refs {
 		key := ClaimedRef{Repo: strings.ToLower(ref.Repo), Issue: ref.Issue}
