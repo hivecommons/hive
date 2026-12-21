@@ -105,12 +105,16 @@ func stageTrackerReviewDecisionAnsweredHere(it StageTrackerItem) bool {
 
 // recordedReviewAnswer returns the person's recorded approval that stands on
 // head after the verdict that asked it, and whether it stands. It reads the
-// same ledger ownership's answeredApproval reads and applies the same
-// filter — a bare approval recorded from a `/hive decision` — so the row and
-// the ownership pass cannot disagree: a changes_requested directive or a
-// record from any other source never answers the ask. repos are the
-// spellings the snapshot may carry for one repository; the ledger records
-// owner/repo.
+// same ledger ownership's answeredApproval reads and applies the same kind
+// and source filter — a bare approval recorded from a `/hive decision` — so
+// a changes_requested directive or a record from any other source never
+// answers the ask on either surface. The two readers can still disagree
+// inside one narrow window, display-only: this one places the answer by its
+// comment time (CommentedAt, falling back to RecordedAt) against the
+// verdict's FirstRecorded, while ownership's answeredApproval places it by
+// RecordedAt against each hold's own Since. Once the answer is past both
+// clocks the surfaces agree. repos are the spellings the snapshot may carry
+// for one repository; the ledger records owner/repo.
 func recordedReviewAnswer(repos []string, number int, head string, agg *review.Aggregate) (review.HumanChangeRequest, bool) {
 	if agg == nil || strings.TrimSpace(head) == "" {
 		return review.HumanChangeRequest{}, false

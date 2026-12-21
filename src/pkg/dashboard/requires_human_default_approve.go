@@ -97,8 +97,13 @@ type requiresHumanEligibility struct {
 	Since time.Time
 	Now   time.Time
 	// Answered is true when a person's recorded approval stands on the head
-	// after the verdict that asked it. A question that is answered is not an
-	// open question: the delegate may default-approve without re-asking.
+	// after the verdict that asked it, given by somebody other than the PR's
+	// author. A question that is answered is not an open question: the
+	// delegate may default-approve without re-asking. The author's own answer
+	// never counts (requiresHumanQuestionAnswered): GitHub refuses an
+	// author's Approve review of their own pull request, so counting it would
+	// let the delegate stand in as the second trusted account for a
+	// self-answer — the same invariant OwnerAuthored states for owners.
 	Answered bool
 	// OwnerAuthored is true when the hive owner authored the pull request.
 	// The delegate never default-approves it, question or no question:
@@ -181,15 +186,20 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 }
 
 // requiresHumanQuestionAnswered reports a person's recorded approval on head
-// that stands after the verdict agg asking it. It reads the same ledger the
-// your-turn decision does and applies the same approval-kind, decision-source
-// filter (recordedReviewAnswer), so an answered question neither re-parks the
-// row nor keeps the delegate from default-approving it — and a
+// that stands after the verdict agg asking it, given by somebody other than
+// the PR's author. It reads the same ledger the your-turn decision does and
+// applies the same approval-kind, decision-source filter
+// (recordedReviewAnswer), so an answered question neither re-parks the row
+// nor keeps the delegate from default-approving it — and a
 // changes_requested directive or a review-source record never counts as the
-// answer.
-func requiresHumanQuestionAnswered(repos []string, number int, head string, agg review.Aggregate) bool {
-	_, ok := recordedReviewAnswer(repos, number, head, &agg)
-	return ok
+// answer. The author's own recorded approval never counts either: GitHub
+// refuses an author's Approve review of their own pull request, so a
+// self-answer (an owner's, or a merger-tier author's on their own PR) leaves
+// the question open for a person. An author the row cannot name cannot be
+// excluded; the production sweep populates Author from the live pull request.
+func requiresHumanQuestionAnswered(repos []string, number int, head, author string, agg review.Aggregate) bool {
+	req, ok := recordedReviewAnswer(repos, number, head, &agg)
+	return ok && !sameNormalizedLogin(req.Actor, author)
 }
 
 // requiresHumanProvenanceCall reports a review note that is a provenance or
@@ -260,9 +270,11 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 			// A question a person already answered is not open: without this
 			// the recorded question kept the delegate off a verified head
 			// forever, and the hive re-asked what was settled
-			// (hivecommons/hive#25370).
+			// (hivecommons/hive#25370). The author's own answer never counts
+			// (requiresHumanQuestionAnswered), so a self-answered question
+			// stays the person's the OwnerAuthored rule keeps it.
 			_, short, _ := strings.Cut(c.Repo, "/")
-			e.Answered = requiresHumanQuestionAnswered([]string{c.Repo, short}, c.Number, c.Head, e.Verdict)
+			e.Answered = requiresHumanQuestionAnswered([]string{c.Repo, short}, c.Number, c.Head, c.Author, e.Verdict)
 		}
 		// Everything but the sensitive-path soak first, so a head still
 		// inside the normal soak costs no GitHub read.

@@ -158,7 +158,7 @@ func TestChangesRequestedAnswerStillAsks(t *testing.T) {
 			if answered != tc.want {
 				t.Fatalf("recordedReviewAnswer answered = %v, want %v", answered, tc.want)
 			}
-			if got := requiresHumanQuestionAnswered([]string{pr.Repo}, pr.Number, "h1", agg); got != tc.want {
+			if got := requiresHumanQuestionAnswered([]string{pr.Repo}, pr.Number, "h1", "someone-else", agg); got != tc.want {
 				t.Fatalf("requiresHumanQuestionAnswered = %v, want %v", got, tc.want)
 			}
 			row := StageTrackerItem{
@@ -173,6 +173,91 @@ func TestChangesRequestedAnswerStillAsks(t *testing.T) {
 			d := stageTrackerDecisionNeededAt(row, nil, "", ownershipNow11565)
 			if (d != nil) == tc.want {
 				t.Fatalf("row asks = %v, want %v (decision %+v)", d != nil, !tc.want, d)
+			}
+		})
+	}
+}
+
+// The tracker-side fork-takeover predicate honours the same guards the
+// ownership hook (forkTakeoverInReachFor) does, and a row it covers leaves
+// the Needs human set end to end: the supersede automation moves it, not a
+// person.
+func TestTrackerForkTakeoverInReachGuards(t *testing.T) {
+	base := StageTrackerItem{
+		Kind: "pr", Stage: 72, AuthorKind: authorKindHuman, Head: "h1",
+		FromFork: true, MaintainerCanModify: true,
+		Adoption: &StageTrackerAdoption{BlockedBy: stagelabels.AdoptBlockedForkRehomeRefused},
+	}
+	if !stageTrackerForkTakeoverInReach(base) {
+		t.Fatal("an editable fork refused for re-home with clear guards must be in reach")
+	}
+	if stageTrackerNeedsHuman(base) {
+		t.Fatal("a 072 human-authored row the hive can supersede is not needs human")
+	}
+	for name, mut := range map[string]func(*StageTrackerItem){
+		"no adoption record":    func(it *StageTrackerItem) { it.Adoption = nil },
+		"another adoption hold": func(it *StageTrackerItem) { it.Adoption.BlockedBy = "author-is-maintainer" },
+		"already adopted":       func(it *StageTrackerItem) { it.Adopted = true },
+		"not a fork":            func(it *StageTrackerItem) { it.FromFork = false },
+		"fork refuses edits":    func(it *StageTrackerItem) { it.MaintainerCanModify = false },
+		"workflow-path fence":   func(it *StageTrackerItem) { it.WorkflowPath = true },
+		"sentinel alert":        func(it *StageTrackerItem) { it.SentinelAlert = true },
+		"unauthorized step":     func(it *StageTrackerItem) { it.UnauthorizedStep = "approve-workflow-runs" },
+		"unauthorized label":    func(it *StageTrackerItem) { it.Labels = []string{stagelabels.UnauthorizedLabel} },
+	} {
+		it := base
+		mut(&it)
+		if stageTrackerForkTakeoverInReach(it) {
+			t.Fatalf("%s: the row must stay a person's", name)
+		}
+		if !stageTrackerNeedsHuman(it) {
+			t.Fatalf("%s: a row the hive cannot take back must stay needs human", name)
+		}
+	}
+	// A held row is paused rather than needs human, but the takeover must not
+	// fire on it either: the hold guard runs before the reach check.
+	held := base
+	held.Modifiers = []string{modHold}
+	if stageTrackerForkTakeoverInReach(held) || stageTrackerNeedsHuman(held) {
+		t.Fatal("a held row is neither in reach nor needs human")
+	}
+}
+
+// recordedReviewAnswer places an answer by its comment time when the ledger
+// left the record time empty or later: the un-park sweep can record a
+// `/hive decision` comment long after it was posted, and the comment, not
+// the sweep, is when the person answered.
+func TestRecordedReviewAnswerPlacedByCommentTime(t *testing.T) {
+	pr := github.PullRequest{Repo: "hivecommons/hive", Number: 25370}
+	asked := ownershipNow11565.Add(-2 * time.Hour)
+	agg := review.Aggregate{Repo: pr.Repo, Number: pr.Number, HeadSHA: "h1",
+		Verdict: review.VerdictRequiresHuman, RecordedAt: asked}
+	base := review.HumanChangeRequest{Repo: pr.Repo, Number: pr.Number, HeadSHA: "h1",
+		Source: review.HumanChangeRequestSourceDecision, SourceID: 71, Actor: "Danathar",
+		Kind: review.HumanChangeRequestKindApprove, Body: "approved"}
+	for _, tc := range []struct {
+		name       string
+		commented  time.Time
+		recorded   time.Time
+		wantAnswer bool
+	}{
+		{name: "comment after the question, no record time", commented: ownershipNow11565.Add(-time.Hour), wantAnswer: true},
+		{name: "comment after the question, sweep recorded it later still", commented: ownershipNow11565.Add(-time.Hour), recorded: ownershipNow11565, wantAnswer: true},
+		{name: "comment before the question", commented: asked.Add(-time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := base
+			req.CommentedAt, req.RecordedAt = tc.commented, tc.recorded
+			store := review.NewHumanChangeRequests("")
+			if err := store.Record(req); err != nil {
+				t.Fatal(err)
+			}
+			previous := ownershipDecisionAnswers
+			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
+			t.Cleanup(func() { ownershipDecisionAnswers = previous })
+			_, answered := recordedReviewAnswer([]string{pr.Repo}, pr.Number, "h1", &agg)
+			if answered != tc.wantAnswer {
+				t.Fatalf("answered = %v, want %v", answered, tc.wantAnswer)
 			}
 		})
 	}
@@ -214,7 +299,7 @@ func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, e.Verdict)
+			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "someone-else", e.Verdict)
 			if e.Answered != tc.want {
 				t.Fatalf("Answered = %v, want %v", e.Answered, tc.want)
 			}

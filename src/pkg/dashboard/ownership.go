@@ -1389,7 +1389,10 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 		return ok && len(set) > 0
 	}
 	env.reviewSwarm.selfLogins, env.reviewSwarm.ownerLogins = reviewDeciderLoginsFor(cfg)
-	env.isOwner = ownerLoginCheck(cfg)
+	// The decider pass and the owner check read one derived owner set, not
+	// two: ownerLoginCheckFor takes the list reviewDeciderLoginsFor already
+	// normalised, so the two readers cannot drift apart on a config change.
+	env.isOwner = ownerLoginCheckFor(env.reviewSwarm.ownerLogins)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env
 }

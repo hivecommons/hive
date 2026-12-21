@@ -189,7 +189,7 @@ func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredAnswerForAPerson(t *testin
 	if err := store.Record(decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, e.Verdict)
+	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "someone-else", e.Verdict)
 	if !e.Answered {
 		t.Fatal("the recorded approval must read as answered")
 	}
@@ -205,6 +205,50 @@ func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredAnswerForAPerson(t *testin
 	e.OwnerAuthored = false
 	if ok, why := requiresHumanDefaultApproveEligible(e); !ok {
 		t.Fatalf("a contributor-authored answered head must stay eligible, got %q", why)
+	}
+}
+
+// The author's own answer never clears the question either, on a PR the
+// owner did NOT author: a merger-tier entry in dashboard.authorized_users is
+// a trusted merger but not an owner, and GitHub refuses an author's Approve
+// review of their own pull request just the same, so counting a self-answer
+// would let the delegate admit the head with no second human — the exact
+// invariant the OwnerAuthored rule states (hivecommons/hive#25460).
+func TestRequiresHumanDefaultApproveKeepsSelfAnsweredQuestionForAPerson(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		author string
+		want   bool
+	}{
+		{name: "answered by somebody else", author: "someone-else", want: true},
+		{name: "answered by the author", author: "Danathar"},
+		{name: "answered by the author, @-spelled", author: "@danathar"},
+		{name: "answered by the author, differently cased", author: "DANATHAR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rhEligible()
+			e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
+			store := review.NewHumanChangeRequests("")
+			previous := ownershipDecisionAnswers
+			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
+			t.Cleanup(func() { ownershipDecisionAnswers = previous })
+			pr := github.PullRequest{Repo: e.Verdict.Repo, Number: e.Verdict.Number}
+			// decisionAnswer records the approval as @Danathar's.
+			if err := store.Record(decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour))); err != nil {
+				t.Fatal(err)
+			}
+			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, tc.author, e.Verdict)
+			if e.Answered != tc.want {
+				t.Fatalf("Answered = %v, want %v", e.Answered, tc.want)
+			}
+			ok, why := requiresHumanDefaultApproveEligible(e)
+			if ok != tc.want {
+				t.Fatalf("eligible = %v (%q), want %v", ok, why, tc.want)
+			}
+			if !tc.want && !strings.Contains(why, "open question") {
+				t.Errorf("reason = %q, want it to name the open question", why)
+			}
+		})
 	}
 }
 

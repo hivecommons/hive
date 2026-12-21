@@ -125,6 +125,18 @@ func TestOverviewCardWorkingSplitByWait22710(t *testing.T) {
 	}
 }
 
+// A fork-rehome takeover row sits on The hive is fixing it sub-row, not the
+// generic claims one: the hive's supersede carries it, exactly what that
+// sub-row's rule names (hivecommons/hive#25460's wait:fork_rehome_takeover
+// placement, which cardWorkingWait used to drop into cardWaitClaimed).
+func TestOverviewCardForkTakeoverWaitIsTheHives22710(t *testing.T) {
+	row := cardPRRow{pr: cardPR(1501, "dave")}
+	band := OverviewCardBand{Key: cardBandWorking, ReasonCode: "wait:" + OwnershipReasonForkRehomeTakeover}
+	if got := cardWorkingWait(row, band); got != cardWaitFixing {
+		t.Fatalf("fork-rehome takeover wait = %q, want %q (the hive's supersede carries it)", got, cardWaitFixing)
+	}
+}
+
 // Below the max the capacity says so, and with autoscale off there is none.
 func TestOverviewCardWorkingReviewCapacity22710(t *testing.T) {
 	review := cardPR(7, "alice", "stage/050-review-pending")

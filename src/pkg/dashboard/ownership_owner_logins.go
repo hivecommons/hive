@@ -14,7 +14,14 @@ func ownerLoginCheck(cfg *config.Config) func(string) bool {
 	if cfg == nil {
 		return nil
 	}
-	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
+	return ownerLoginCheckFor(fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins()))
+}
+
+// ownerLoginCheckFor is ownerLoginCheck over an owner set already normalised
+// the way reviewDeciderLoginsFor returns it, so the ownership pass can derive
+// the set once and feed both readers from it instead of re-deriving it per
+// call site. An empty set returns nil, which treats nobody as an owner.
+func ownerLoginCheckFor(owners []string) func(string) bool {
 	if len(owners) == 0 {
 		return nil
 	}
@@ -30,4 +37,14 @@ func ownerLoginCheck(cfg *config.Config) func(string) bool {
 		}
 		return false
 	}
+}
+
+// sameNormalizedLogin reports whether a and b are two spellings of one GitHub
+// login, compared with the same normalization ownerLoginCheck uses (case, a
+// leading "@", the hub's "github:" wire prefix). A login that does not
+// normalize — empty, or not a plausible GitHub username — never matches, so
+// an unknown author or an anonymous actor is never reported as a self-answer.
+func sameNormalizedLogin(a, b string) bool {
+	na, nb := fleetreport.NormalizeLogin(a), fleetreport.NormalizeLogin(b)
+	return na != "" && na == nb
 }
