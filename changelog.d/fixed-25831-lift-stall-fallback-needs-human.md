@@ -1,0 +1,1 @@
+- When the adjudicator clears a hive pull request that the stall fallback parked with `needs-human` (DE-ESCALATE or REPAIR on the current head, every required check green), the hive now lifts that label itself; agents still cannot remove `needs-human`, and a `needs-human` a person or agent placed is never touched (#25831).
