@@ -16,8 +16,9 @@
 > reads.
 > **GitLab** can list, comment, label, hold and merge, but cannot file issues or
 > open merge requests. On all three, agents still run through the `gh` CLI
-> wrapper, and the stage engine, advisory report and merge gate are
-> GitHub-only. The operation list per adapter is on
+> wrapper, and the advisory report and merge gate are
+> GitHub-only; the stage engine reconciles issue stages on all three and PR
+> stages on the Gitea family ([#25723](https://github.com/hivecommons/hive/issues/25723)). The operation list per adapter is on
 > [Forges: GitLab, Gitea and Forgejo](integrations/forges.md), and the
 > remaining work is tracked in
 > [#22066](https://github.com/hivecommons/hive/issues/22066). This page lets you

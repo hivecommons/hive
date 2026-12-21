@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -179,32 +181,21 @@ func TestForgeStageSelectorLazyResolve(t *testing.T) {
 func TestForgePRStageLabel(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		approved bool
 		eligible bool
+		verdict  string
 		ci       string
 		want     string
 	}{
-		{"review pending", false, false, "pending", "stage/050-review-pending"},
-		{"reviewed", true, false, "pending", "stage/060-reviewed"},
-		{"awaiting admission", true, false, "success", "stage/080-awaiting-merge-admission"},
-		{"merge queue", true, true, "success", "stage/100-merge-queue"},
-		{"fixing", false, false, "failure", "stage/070-fixing"},
+		{"review pending", false, "", "pending", "stage/050-review-pending"},
+		{"reviewed", false, forgePRVerdictApproved, "pending", "stage/060-reviewed"},
+		{"awaiting admission", false, forgePRVerdictAdmitted, "success", "stage/080-awaiting-merge-admission"},
+		{"merge queue", true, forgePRVerdictAdmitted, "success", "stage/100-merge-queue"},
+		{"fixing", false, "", "failure", "stage/070-fixing"},
+		{"red CI outranks a plain approval", false, forgePRVerdictApproved, "failure", "stage/070-fixing"},
+		{"admission still needs green CI", false, forgePRVerdictAdmitted, "pending", "stage/060-reviewed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var stage stagelabels.Stage
-			switch {
-			case tc.eligible:
-				stage = stagelabels.MergeQueue
-			case tc.approved && tc.ci == "success":
-				stage = stagelabels.AwaitingMergeAdmission
-			case tc.approved:
-				stage = stagelabels.Reviewed
-			case tc.ci == "failure":
-				stage = stagelabels.Fixing
-			default:
-				stage = stagelabels.ReviewPending
-			}
-			got := stage.Label()
+			got := forgePRStage(tc.eligible, tc.verdict, tc.ci).Label()
 			if got != tc.want {
 				t.Errorf("stage label = %q, want %q", got, tc.want)
 			}
@@ -229,5 +220,94 @@ func TestForgePRStageAdvanceOnly(t *testing.T) {
 	}
 	if stagelabels.Current(nil).Before(stagelabels.ReviewPending) != true {
 		t.Errorf("an unstaged PR must advance to review-pending")
+	}
+}
+
+// TestSyncForgePRStagesAgainstFakeForgejo drives the whole pass against a
+// real Forgejo adapter over a fake server, the shape of test that would
+// have caught the first cut routing PR refs through the issue labeler
+// (whose fresh read rejects pull requests). The read must hit the pull
+// request endpoint, the write the label endpoint, and a PR already at its
+// projected stage must not be written again.
+func TestSyncForgePRStagesAgainstFakeForgejo(t *testing.T) {
+	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
+	var mu sync.Mutex
+	var requests []string
+	prLabels := `[{"id":50,"name":"size/L"}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		call := r.Method + " " + r.URL.Path
+		requests = append(requests, call)
+		switch call {
+		case "GET /api/v1/repos/acme/widgets/pulls/12":
+			fmt.Fprintf(w, `{"number":12,"state":"open","created_at":"2026-01-02T03:04:05Z","labels":%s,"user":{"login":"octocat"},"head":{"ref":"b","sha":"abc123"},"base":{"ref":"main"}}`, prLabels)
+		case "POST /api/v1/repos/acme/widgets/issues/12/labels":
+			fmt.Fprint(w, `[{"name":"stage/050-review-pending"},{"name":"size/L"}]`)
+		default:
+			t.Errorf("unexpected forge request: %s", call)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := forgejoOnlyConfig(srv.URL)
+	enabled := true
+	cfg.Governor.Labels.Stage.Enabled = &enabled
+	// The write-back gate's opt-in: the PR carries the required label.
+	level := writeback.DefaultMinLevel
+	cfg.ACMMLevel = &level
+	cfg.Review.RequireLabels = []string{"size/L"}
+	gate := writeback.New(cfg.WritebackPolicy(), cfg.WritebackGateDeps(), "")
+	// No verdicts and no eligible list: an unstaged PR lands at 050.
+	result := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{
+		{Repo: "widgets", Number: 12, HeadSHA: "abc123", CIStatus: "pending", Labels: []string{"size/L"}},
+	}}}
+	syncForgePRStages(t.Context(), cfg, result, gate, discardLogger())
+	mu.Lock()
+	want := []string{
+		"GET /api/v1/repos/acme/widgets/pulls/12",
+		"POST /api/v1/repos/acme/widgets/issues/12/labels",
+	}
+	if !slices.Equal(requests, want) {
+		mu.Unlock()
+		t.Fatalf("forge requests = %v, want %v", requests, want)
+	}
+	requests = nil
+	mu.Unlock()
+
+	// The fresh read now reports the stage label: no further write.
+	prLabels = `[{"id":50,"name":"size/L"},{"id":51,"name":"stage/050-review-pending"}]`
+	syncForgePRStages(t.Context(), cfg, result, gate, discardLogger())
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(requests, []string{"GET /api/v1/repos/acme/widgets/pulls/12"}) {
+		t.Fatalf("settled PR made requests %v, want only the read", requests)
+	}
+}
+
+// TestSyncForgePRStagesReadsRealVerdicts pins the verdict source: the
+// reviewer's recorded aggregate decides the rung, keyed by repo, number and
+// head, so an approve for another repo's PR #12 does not stage this one.
+func TestSyncForgePRStagesReadsRealVerdicts(t *testing.T) {
+	now := time.Now()
+	artifact := review.Artifact{Items: []review.Aggregate{
+		{Repo: "acme/widgets", Number: 12, HeadSHA: "abc123", Verdict: review.VerdictApprove, MergeEligible: false, RecordedAt: now},
+		{Repo: "acme/other", Number: 12, HeadSHA: "abc123", Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: now},
+		{Repo: "acme/widgets", Number: 13, HeadSHA: "def456", Verdict: review.VerdictChangesRequested, RecordedAt: now},
+	}}
+	if got := forgePRReviewVerdict(artifact, "widgets", 12, "abc123"); got != forgePRVerdictApproved {
+		t.Errorf("verdict for widgets#12 = %q, want %q", got, forgePRVerdictApproved)
+	}
+	if got := forgePRReviewVerdict(artifact, "widgets", 12, "moved999"); got != "" {
+		t.Errorf("verdict for a moved head = %q, want none", got)
+	}
+	if got := forgePRReviewVerdict(artifact, "widgets", 13, "def456"); got != "" {
+		t.Errorf("changes-requested verdict = %q, want none", got)
+	}
+	// The latest recorded verdict for the same (repo, number, head) wins.
+	artifact.Items = append(artifact.Items, review.Aggregate{Repo: "acme/widgets", Number: 12, HeadSHA: "abc123", Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: now.Add(time.Minute)})
+	if got := forgePRReviewVerdict(artifact, "widgets", 12, "abc123"); got != forgePRVerdictAdmitted {
+		t.Errorf("latest verdict = %q, want %q", got, forgePRVerdictAdmitted)
 	}
 }

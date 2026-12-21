@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -204,130 +203,181 @@ func reconcileForgeIssueStages(ctx context.Context, cfg *config.Config, result *
 }
 
 // syncForgePRStages applies the PR stage vocabulary (050 review-pending
-// through 100 merge-queue) to the forge change requests the enumeration saw,
-// from the facts the hive already holds: the CI status the enumeration read,
-// the review verdicts on disk, and the merge-eligible list the sweep
-// published. The label is what the HAM renders; the GitHub client's PR
-// stage machinery does not run on a forge-only hive (#25723), so without
-// this every forge PR sits at stage 0 forever. A PR advances one rung at a
-// time as its facts settle (verdicts, CI, admission) and never walks back:
-// the pass reconciles from snapshots, and a transient gap in one must not
-// read as a regression.
+// through 100 merge-queue) to the forge change requests the enumeration
+// saw, from the facts the hive already holds: the CI status the
+// enumeration read, the reviewer's recorded verdicts, and the
+// merge-eligible list the sweep published. The label is what the HAM
+// renders; the GitHub client's PR stage machinery does not run on a
+// forge-only hive (#25723), so without this every forge PR sits at stage 0
+// forever. A PR advances as its facts settle (verdicts, CI, admission) and
+// never walks back: the pass reconciles from snapshots, and a transient
+// gap in one must not read as a regression.
 func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.ActionableResult, gate *writeback.Gate, logger *slog.Logger) {
 	if result == nil || cfg == nil || gate == nil || !cfg.Governor.Labels.Stage.IsEnabled() {
 		return
 	}
-	approved := forgeApprovedVerdicts()
-	eligible := forgeMergeEligibleNumbers()
-	writes := 0
-
-	sync := func(repo string, number int, author string, labels []string, ciState string) {
-		owner, name, _ := strings.Cut(repo, "/")
-		if owner == "" || name == "" {
-			owner, name = cfg.Project.Org, repo
-		}
-		ref := stageengine.Ref{Source: cfg.ForgeKindForRepo(repo), Owner: owner, Repo: name, Number: number, Kind: stagelabels.PRItem}
-		if !cfg.IsManagedRepo(ref.FullRepo()) {
-			return
-		}
-		// The stage from the facts the hive holds.
-		var stage stagelabels.Stage
-		switch {
-		case eligible[number]:
-			stage = stagelabels.MergeQueue
-		case approved[number] && ciState == "success":
-			stage = stagelabels.AwaitingMergeAdmission
-		case approved[number]:
-			stage = stagelabels.Reviewed
-		case ciState == "failure":
-			stage = stagelabels.Fixing
-		default:
-			stage = stagelabels.ReviewPending
-		}
-		want := stage.Label()
-		if want == "" {
-			return
-		}
-		// Advance only. The pass reconciles from snapshot facts, so a PR
-		// must never walk backwards on a transient one: a merge-eligible
-		// list read before the sweep republished it, or a CI status the
-		// forge has not reported yet. The store and the HAM keep the
-		// forward history; a real regression shows as a new fixing cycle
-		// on the next PR head.
-		if !stagelabels.Current(labels).Before(stage) {
-			return
-		}
-		w, err := forgeStageLabelerFor(cfg, gate)(ref)
-		if err != nil {
-			return
-		}
-		// EnforceStage re-reads the PR, drops the stage label it carries
-		// and lands the new one in its place. The forgeStageIO labeler it
-		// resolves consults the write-back gate on both mutations, same
-		// as the issue-stage path above.
-		if _, err := stagelabels.EnforceStage(ctx, w, stagelabels.PRItem, owner, name, number, stage); err == nil {
-			writes++
-		}
+	if !cfg.AllReposOffGitHub() && !hiveMixesForges(cfg) {
+		return
 	}
-
+	verdicts, err := review.LoadArtifact("")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger.Warn("forge PR stages: review verdicts unreadable; no PR advances past CI this cycle", "error", err)
+	}
+	labelerFor := forgePRStageLabelerFor(cfg, gate)
+	writes := 0
 	for _, pr := range result.PRs.Items {
-		sync(pr.Repo, pr.Number, pr.Author, pr.Labels, pr.CIStatus)
+		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
+			writes += forgePRStageEnforce(ctx, labelerFor, cfg, pr, stage, logger)
+		}
 	}
 	for _, pr := range result.PRs.Held {
-		sync(pr.Repo, pr.Number, pr.Author, pr.Labels, pr.CIStatus)
+		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
+			writes += forgePRStageEnforce(ctx, labelerFor, cfg, pr, stage, logger)
+		}
 	}
 	if writes > 0 {
 		logger.Info("forge PR stages: labels applied", "writes", writes)
 	}
 }
 
-// forgeApprovedVerdicts reports the PR numbers with all five review
-// perspectives recorded, from the review-report files the reviewer wrote.
-func forgeApprovedVerdicts() map[int]bool {
-	out := map[int]bool{}
-	entries, err := os.ReadDir("/data/review-reports")
-	if err != nil {
-		return out
+// forgePRAdvancement reports the rung the pass would move a change request
+// to, and whether it is a forward move at all: the facts are keyed by repo,
+// number and head SHA the way the merge relay keys eligibility, so a PR
+// never inherits another repo's or another head's review, and advance-only
+// keeps a transient snapshot gap from reading as a regression (a
+// merge-eligible list read before the sweep republished it, a CI status
+// the forge has not reported yet).
+func forgePRAdvancement(verdicts review.Artifact, pr github.PullRequest) (stagelabels.Stage, bool) {
+	stage := forgePRStage(
+		mergeTargetEligible(pr.Repo, pr.Number, pr.HeadSHA),
+		forgePRReviewVerdict(verdicts, pr.Repo, pr.Number, pr.HeadSHA),
+		pr.CIStatus,
+	)
+	if !stagelabels.Current(pr.Labels).Before(stage) {
+		return stage, false
 	}
-	counts := map[int]int{}
-	for _, e := range entries {
-		m := strings.Split(e.Name(), "-")
-		if len(m) < 2 {
-			continue
-		}
-		num, err := strconv.Atoi(m[len(m)-2])
-		if err != nil || num <= 0 {
-			continue
-		}
-		counts[num]++
-	}
-	for num, count := range counts {
-		if count >= 5 {
-			out[num] = true
-		}
-	}
-	return out
+	return stage, true
 }
 
-// forgeMergeEligibleNumbers reads the merge-eligible list the sweep published.
-func forgeMergeEligibleNumbers() map[int]bool {
-	out := map[int]bool{}
-	data, err := os.ReadFile("/var/run/hive-metrics/merge-eligible.json")
+// forgePRStageEnforce resolves the change-request labeler and lands the
+// stage label through EnforceStage, which re-reads the PR, drops the stage
+// label it carries and lands the new one in its place. Both the resolution
+// and the enforce failure are logged, not swallowed: a persistent failure
+// (missing forge credentials, an adapter that cannot label) must be
+// distinguishable from no work to do.
+func forgePRStageEnforce(ctx context.Context, labelerFor func(stageengine.Ref) (stagelabels.Labeler, error), cfg *config.Config, pr github.PullRequest, stage stagelabels.Stage, logger *slog.Logger) int {
+	owner, name, _ := strings.Cut(pr.Repo, "/")
+	if owner == "" || name == "" {
+		owner, name = cfg.Project.Org, pr.Repo
+	}
+	ref := stageengine.Ref{Source: cfg.ForgeKindForRepo(pr.Repo), Owner: owner, Repo: name, Number: pr.Number, Kind: stagelabels.PRItem}
+	w, err := labelerFor(ref)
 	if err != nil {
-		return out
+		logger.Warn("forge PR stages: labeler unavailable", "repo", pr.Repo, "number", pr.Number, "error", err)
+		return 0
 	}
-	var payload struct {
-		MergeEligible []struct {
-			Number int `json:"number"`
-		} `json:"merge_eligible"`
+	if _, err := stagelabels.EnforceStage(ctx, w, stagelabels.PRItem, owner, name, pr.Number, stage); err != nil {
+		logger.Warn("forge PR stages: label not applied", "repo", pr.Repo, "number", pr.Number, "error", err)
+		return 0
 	}
-	if json.Unmarshal(data, &payload) != nil {
-		return out
+	return 1
+}
+
+// The reviewer's standing for one change request, as forgePRReviewVerdict
+// reports it.
+const (
+	// forgePRVerdictApproved: the latest recorded verdict for exactly this
+	// repo, number and head is approve.
+	forgePRVerdictApproved = "approved"
+	// forgePRVerdictAdmitted: that approve also says the reviewer deems the
+	// change request merge eligible.
+	forgePRVerdictAdmitted = "admitted"
+)
+
+// forgePRStage is the rung the pass projects for a forge change request
+// from the facts the hive holds. A pure function so the mapping is pinned
+// by TestForgePRStageLabel.
+func forgePRStage(eligible bool, verdict string, ciState string) stagelabels.Stage {
+	switch {
+	case eligible:
+		return stagelabels.MergeQueue
+	case verdict == forgePRVerdictAdmitted && ciState == "success":
+		return stagelabels.AwaitingMergeAdmission
+	case ciState == "failure":
+		return stagelabels.Fixing
+	case verdict == forgePRVerdictApproved:
+		return stagelabels.Reviewed
+	default:
+		return stagelabels.ReviewPending
 	}
-	for _, e := range payload.MergeEligible {
-		out[e.Number] = true
+}
+
+// forgePRReviewVerdict reports the reviewer's standing for exactly this
+// change request: forgePRVerdictApproved when the latest verdict recorded
+// for its repo, number and head SHA is approve, forgePRVerdictAdmitted
+// when that verdict also says merge eligible, and "" otherwise (no verdict
+// for this head, or a stricter one). Repo forms are compared on their bare
+// name the way mergeTargetEligible compares them, so a bare and a
+// fully-qualified repo resolve to the same verdict.
+func forgePRReviewVerdict(a review.Artifact, repo string, number int, headSHA string) string {
+	want := bareRepoName(repo)
+	wantSHA := strings.TrimSpace(headSHA)
+	var match review.Aggregate
+	found := false
+	for _, item := range a.Items {
+		if item.Number != number || bareRepoName(item.Repo) != want || !review.SameHeadSHA(item.HeadSHA, wantSHA) {
+			continue
+		}
+		if !found || item.RecordedAt.After(match.RecordedAt) {
+			match, found = item, true
+		}
 	}
-	return out
+	if !found || match.Verdict != review.VerdictApprove {
+		return ""
+	}
+	if match.MergeEligible {
+		return forgePRVerdictAdmitted
+	}
+	return forgePRVerdictApproved
+}
+
+// forgePRStageLabelerFor resolves the labeler one PR stage write is
+// enforced through: the change-request labeler of the repo's forge, with
+// the write-back gate deciding per write on the fresh read's facts. The
+// issue labeler must not be used here — its contract rejects change
+// requests, and on GitLab issue and merge-request numbers are separate
+// namespaces — so a forge without ChangeRequestStageLabels (GitLab today:
+// its label writes still target the issue tree) is an error the caller
+// logs and skips, never a silent fallback onto the issue path.
+func forgePRStageLabelerFor(cfg *config.Config, gate *writeback.Gate) func(stageengine.Ref) (stagelabels.Labeler, error) {
+	return func(ref stageengine.Ref) (stagelabels.Labeler, error) {
+		if gate == nil {
+			return nil, fmt.Errorf("forge PR stages: no write-back gate")
+		}
+		repo := ref.FullRepo()
+		if ref.Kind != stagelabels.PRItem || !cfg.IsManagedRepo(repo) || cfg.IsRepoPaused(repo) || ref.Source != cfg.ForgeKindForRepo(repo) {
+			return nil, fmt.Errorf("forge PR stages: not an active change request on %s: %s", ref.Source, ref)
+		}
+		f, err := nonGitHubForgeForRepo(cfg, repo)
+		if err != nil {
+			return nil, err
+		}
+		w, ok := f.(forge.ChangeRequestStageLabels)
+		if !ok {
+			return nil, fmt.Errorf("forge %s cannot label change requests", ref.Source)
+		}
+		return w.OpenChangeRequestLabeler(func(pf forge.PullFacts) error {
+			if pf.CreatedAt.IsZero() {
+				return fmt.Errorf("missing creation time for write-back backfill check on %s#%d", repo, pf.Number)
+			}
+			item := writeback.Item{Number: pf.Number, IsPR: true, Author: pf.Author, Labels: pf.Labels, CreatedAt: pf.CreatedAt}
+			d := gate.AllowedPreview(repo, item, writeback.KindStageLabel, "reconcile change request stage labels")
+			if !d.Allowed {
+				return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Reason)
+			}
+			return nil
+		}), nil
+	}
 }
 
 // forgeStageGate returns the write-back gate the stage writers consult,
