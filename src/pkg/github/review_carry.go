@@ -134,13 +134,49 @@ func ReviewCarriedAcrossCleanBaseMerge(ctx context.Context, client *gh.Client, o
 	return reviewCarriedAcrossCommits(commits, fromHead, toHead, cleanBaseMergeComparator(ctx, client, owner, repo))
 }
 
-// HeadHasApprovingVerdict reports whether the durable review artifact holds a
-// merge-eligible approving hive verdict for repo#number at headSHA. It is the
-// "valid approving hive verdict" half of the merge-admission guard: a head that
-// satisfies it is admitted by its verdict, so an update that pushes a new head
-// would throw that verdict away.
-func HeadHasApprovingVerdict(repo string, number int, headSHA string) bool {
-	return headHasApprovingVerdictAt("", repo, number, headSHA)
+// branchUpdateReadBackDelays are the waits before each read of a PR's head
+// after the hive's update-branch was accepted. GitHub answers update-branch
+// with 202 and makes the merge commit asynchronously, so the first read can
+// still return the old head; the later reads give the queued merge time to
+// land. A test shortens them.
+var branchUpdateReadBackDelays = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second}
+
+// CarryApprovalAfterBranchUpdate is the one step every hive update-branch
+// path runs once GitHub has accepted the update of oldHead: when oldHead
+// holds a merge-eligible approving verdict, it reads the new head back
+// (retrying while GitHub still reports oldHead) and carries the verdict onto
+// it across the clean base merge. newHead is "" when oldHead was not approved
+// or the new head never became readable; carried is false when the move was
+// not a clean base merge. path is the verdict artifact ("" for the default);
+// caller names the REST caller for the read-back.
+func CarryApprovalAfterBranchUpdate(ctx context.Context, client *gh.Client, owner, repo string, number int, oldHead, caller, path string) (newHead string, carried bool, err error) {
+	oldHead = strings.TrimSpace(oldHead)
+	if client == nil || oldHead == "" || !headHasApprovingVerdictAt(path, owner+"/"+repo, number, oldHead) {
+		return "", false, nil
+	}
+	for _, wait := range branchUpdateReadBackDelays {
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return "", false, nil
+			case <-timer.C:
+			}
+		}
+		pr, _, getErr := client.PullRequests.Get(WithRESTCaller(ctx, caller), owner, repo, number)
+		if getErr != nil {
+			continue
+		}
+		head := strings.TrimSpace(pr.GetHead().GetSHA())
+		if head == "" || review.SameHeadSHA(head, oldHead) {
+			// GitHub has not made the queued merge yet.
+			continue
+		}
+		_, carried, err = CarryApprovedReviewAcrossCleanBaseMerge(ctx, client, owner, repo, number, oldHead, head, path, time.Now().UTC())
+		return head, carried, err
+	}
+	return "", false, nil
 }
 
 func headHasApprovingVerdictAt(path, repo string, number int, headSHA string) bool {

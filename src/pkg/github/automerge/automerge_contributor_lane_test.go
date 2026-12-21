@@ -990,9 +990,7 @@ func TestTrySweepContributorLanePRSkipReasons(t *testing.T) {
 			},
 			wantReason: contributorLaneReasonChangesRequested,
 		},
-		// An approved head is admitted by its verdict; a base merge would push
-		// a new head and discard it (hivecommons/pluk#584).
-		{name: "behind holds an approved head", mutate: func(fx *contributorLaneFixture) { fx.mergeableState = "behind" }, wantReason: "behind", wantUpdate: 0},
+		{name: "behind updates branch", mutate: func(fx *contributorLaneFixture) { fx.mergeableState = "behind" }, wantReason: "check-pending", wantUpdate: 1},
 		{name: "conflicting", mutate: func(fx *contributorLaneFixture) { fx.mergeableState = "dirty" }, wantReason: "conflicting"},
 		{name: "unknown mergeability waits", mutate: func(fx *contributorLaneFixture) { fx.mergeableState = "unknown" }, wantReason: "mergeable-unknown"},
 		// The lane reads mergeability before admission: a real conflict

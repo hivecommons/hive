@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/effects"
@@ -1212,23 +1211,6 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 		c.debug("automerge update-branch not retried: GitHub refused it for this head and base", "repo", displayRepo, "pr", number, "head", headSHA, "base", baseSHA)
 		return AutoMergeSweepEvent{}, branchUpdateWorkflowRefusalReason(fork), nil
 	}
-	// A valid approving verdict is what admits the head. A base merge now
-	// would push a new head and throw the verdict away, sending an admitted
-	// PR back to the bottom of the review funnel (hivecommons/pluk#584). Hold
-	// it behind on the head the reviewers approved; the next pass admits it.
-	// Only the merely-behind path is deferred: an update the caller needs
-	// (auto_merge.require_current_base, a missing required check) never
-	// reaches here with reason "behind", and a conflicting head is repaired by
-	// its own path, which carries an approval across the clean merge.
-	// A native merge queue's rejected head is updated to retry admission, and
-	// a fork head's update can need a maintainer's workflow permission: both
-	// are genuinely required and keep today's behavior.
-	if reason == "behind" && !fork && !c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr) &&
-		c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
-		c.info("automerge update-branch skipped: the head has an approving verdict and only waits on merge admission; an update would discard it",
-			"repo", displayRepo, "pr", number, "head", headSHA, "reason", reason)
-		return AutoMergeSweepEvent{}, "behind", nil
-	}
 	if err := c.executeUpdateBranchEffect(ctx, owner, repo, number, headSHA, reason); err != nil {
 		if wait := preparationWaitReason(err); wait != "" {
 			return AutoMergeSweepEvent{}, wait, nil
@@ -1285,17 +1267,6 @@ func classifyUpdateBranchError(err error, fork bool) updateBranchFailure {
 	return hgithub.ClassifyBranchUpdateError(err, fork)
 }
 
-// headApprovedAwaitingAdmission reports whether headSHA already carries the
-// merge-eligible approving verdict that admits it. Such a head needs no new
-// commits: a base merge would discard the verdict and send an admitted PR back
-// to the review funnel, so the update paths prefer to hold it behind instead
-// (hivecommons/pluk#584). The verdict is read through the same lane function
-// the merge gate uses, so the two can never disagree about whether the head is
-// approved.
-func (c *Engine) headApprovedAwaitingAdmission(owner, repo string, number int, headSHA string) bool {
-	return c.contributorLaneVerdictFor(owner+"/"+repo, number, headSHA).Approved
-}
-
 func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo string, number int, headSHA, reason string) error {
 	if c.requireCurrentBaseFor(owner + "/" + repo) {
 		if err := c.claimBasePreparationUpdate(ctx, owner, repo, number, headSHA); err != nil {
@@ -1341,24 +1312,14 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
-		// The update was genuinely required (a missing required check, a
-		// conflicting or stale base). Keep it, but carry a valid approving
-		// verdict across the clean merge it made, so the admitted PR is not
-		// reset to not_started (hivecommons/pluk#584). GitHub's update-branch
-		// response names no commit, so the new head is read back, and only
-		// when the old head was approved.
-		newHead := ""
-		if c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
-			if pr, _, getErr := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_review_carry"), owner, repo, number); getErr == nil {
-				newHead = strings.TrimSpace(pr.GetHead().GetSHA())
-			}
-		}
-		if newHead != "" && !strings.EqualFold(newHead, headSHA) {
-			if _, carried, cerr := hgithub.CarryApprovedReviewAcrossCleanBaseMerge(ctx, c.gh, owner, repo, number, headSHA, newHead, "", time.Now().UTC()); cerr != nil {
-				c.warn("automerge: could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
-			} else if carried {
-				c.info("automerge: approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead)
-			}
+		// A behind, conflicting or stale head is still updated: GitHub
+		// refuses to merge it otherwise. Carry a valid approving verdict
+		// across the clean merge the update made, so the approved PR is not
+		// reset to not_started (hivecommons/pluk#584).
+		if newHead, carried, cerr := hgithub.CarryApprovalAfterBranchUpdate(ctx, c.gh, owner, repo, number, headSHA, "hive:automerge_review_carry", ""); cerr != nil {
+			c.warn("automerge: could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
+		} else if carried {
+			c.info("automerge: approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead)
 		}
 	}
 	return err

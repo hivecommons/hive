@@ -207,3 +207,67 @@ func mustLoadArtifact(t *testing.T, path string) review.Artifact {
 	}
 	return artifact
 }
+
+// After an accepted update-branch, GitHub makes the merge asynchronously: the
+// first read of the PR can still return the reviewed head. The carry keeps
+// reading until the merged head appears, then carries the approval onto it.
+func TestCarryApprovalAfterBranchUpdateRetriesTheReadBack(t *testing.T) {
+	saved := branchUpdateReadBackDelays
+	branchUpdateReadBackDelays = []time.Duration{0, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { branchUpdateReadBackDelays = saved })
+
+	commits := []map[string]any{
+		carryCommit(carryReviewedHead, "base0"),
+		carryCommit(carryMergedHead, carryReviewedHead, "base1"),
+	}
+	reads := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/acme/widget/pulls/7":
+			reads++
+			head := carryReviewedHead
+			if reads > 1 {
+				head = carryMergedHead
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "head": map[string]any{"sha": head}})
+		case r.URL.Path == "/repos/acme/widget/pulls/7/commits":
+			_ = json.NewEncoder(w).Encode(commits)
+		case strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/"):
+			_ = json.NewEncoder(w).Encode(carryFiles(carryReviewedPatch))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "acme", []string{"widget"}, nil)
+	path := filepath.Join(t.TempDir(), "review-verdicts.json")
+	carryArtifact(t, path, carryReviewedHead, review.VerdictApprove, true)
+
+	newHead, carried, err := CarryApprovalAfterBranchUpdate(context.Background(), c.client, "acme", "widget", 7, carryReviewedHead, "test", path)
+	if err != nil || !carried || newHead != carryMergedHead {
+		t.Fatalf("newHead = %q, carried = %v, err = %v; want a carry onto %s", newHead, carried, err, carryMergedHead)
+	}
+	if reads < 2 {
+		t.Fatalf("read the PR %d times; the stale first read must be retried", reads)
+	}
+	if !headHasApprovingVerdictAt(path, "acme/widget", 7, carryMergedHead) {
+		t.Fatalf("the carried head does not read as approved")
+	}
+}
+
+// A head without an approving verdict is not read back at all.
+func TestCarryApprovalAfterBranchUpdateSkipsAnUnapprovedHead(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "acme", []string{"widget"}, nil)
+	path := filepath.Join(t.TempDir(), "review-verdicts.json")
+	carryArtifact(t, path, carryReviewedHead, review.VerdictChangesRequested, false)
+
+	if newHead, carried, err := CarryApprovalAfterBranchUpdate(context.Background(), c.client, "acme", "widget", 7, carryReviewedHead, "test", path); newHead != "" || carried || err != nil {
+		t.Fatalf("newHead = %q, carried = %v, err = %v; an unapproved head must not be carried", newHead, carried, err)
+	}
+}

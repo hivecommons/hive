@@ -941,15 +941,6 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 				c.info("merge train: sibling base sync skipped; "+d.Reason, "repo", plan.displayRepo, "pr", n, "front", front)
 				continue
 			}
-			// A sibling with a valid approving verdict is admitted by that
-			// verdict; updating it now would push a new head and discard the
-			// verdict, sending it back to review (hivecommons/pluk#584). Hold
-			// it behind the front instead.
-			if c.headApprovedAwaitingAdmission(plan.owner, plan.repo, n, head) {
-				c.info("merge train: sibling update skipped: the head has an approving verdict and only waits on merge admission; an update would discard it",
-					"repo", plan.displayRepo, "pr", n, "front", front, "head", head)
-				continue
-			}
 			if err := c.executeUpdateBranchEffect(ctx, plan.owner, plan.repo, n, head, "merge-train:front-merged#"+strconv.Itoa(front)); err != nil {
 				switch classifyUpdateBranchError(err, c.isForkPR(live)) {
 				case updateBranchUpToDate:

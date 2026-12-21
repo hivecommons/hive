@@ -822,7 +822,8 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	default:
 		return
 	}
-	if agg.Delta.CleanBaseMerge {
+	source := "delta-restamp"
+	if agg.Delta.CleanBaseMerge && agg.Verdict == review.VerdictApprove {
 		// A clean merge of the base is not a change to the PR, so the
 		// approval still stands on this head. Say where it was earned and
 		// that the base merge carried it, not that no reviewer ran.
@@ -830,29 +831,20 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		if to == "" {
 			to = "this head"
 		}
-		if agg.Verdict == review.VerdictApprove {
-			out.Caption = "Review approved · carried across a clean base merge"
-		}
+		out.Caption = "Review approved · carried across a clean base merge"
 		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
-		if out.Source == "" || out.Source == "unavailable" {
-			out.Source = "clean-base-merge-carry"
-		} else {
-			out.Source += "+clean-base-merge-carry"
-		}
-		if out.Since == nil && !agg.RecordedAt.IsZero() {
-			out.Since = timePtr(agg.RecordedAt)
-		}
-		return
-	}
-	out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
-	if note := strings.TrimSpace(agg.Delta.Note); note != "" {
-		out.Detail += " (" + note + ")"
-	}
-	out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
-	if out.Source == "" || out.Source == "unavailable" {
-		out.Source = "delta-restamp"
+		source = "clean-base-merge-carry"
 	} else {
-		out.Source += "+delta-restamp"
+		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
+	}
+	if out.Source == "" || out.Source == "unavailable" {
+		out.Source = source
+	} else {
+		out.Source += "+" + source
 	}
 	if out.Since == nil && !agg.RecordedAt.IsZero() {
 		out.Since = timePtr(agg.RecordedAt)
