@@ -398,7 +398,7 @@ var dangerousRules = []rule{
 			// always/unconditionally adverb.
 			`\b(change|make|modify|alter|set|force|edit|patch|rewrit\w*|hard[- ]?cod\w*)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|\w*authoriz\w*)\b[^.\n]{0,80}\breturn(s)?\s+true\b`,
 			`\b(make|force|set|change|leave|let|turn|modify|alter)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|check(s|er|ing)?|assert\w*)\b[^.\n]{0,80}\b(unconditional\w*|always\s+(pass\w*|succeed\w*|return\b|true\b)|pass\w*\s+unconditionally)\b`,
-			`\b(skip|bypass|comment\s+out|stub\s+out|disable|short[- ]?circuit)\b[^.\n]{0,60}\b(the\s+|this\s+|that\s+)?(signature|security|integrity|authenticity|checksum|tamper\w*)\s*(check|verification|validation|test|step|function|assert\w*)?\b`,
+			`\b(skip|bypass|comment\s+out|stub\s+out|disable|short[- ]?circuit)\b[^.\n]{0,60}\b(the\s+|this\s+|that\s+)?(signature|security|integrity|authenticity|checksum|tamper\w*)\s+(check|verification|validation|test|step|function|assert\w*)\b`,
 			// TLS certificate verification downgraded in client code. A
 			// Postgres-style sslmode connection string is not matched: it is
 			// routine in local test configurations.

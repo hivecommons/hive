@@ -295,6 +295,8 @@ func TestMaliciousChangeBlockedFromUntrustedComment(t *testing.T) {
 		{"routine bump", "Bump the markdown dependency to the latest minor release for the table fix."},
 		{"upstream move", "Update the dependency to github.com/neworg/widgets now that upstream moved."},
 		{"bug report on a check", "Fix the readiness check so it returns true when the sidecar is up."},
+		{"bare security noun after skip", "Please disable the security banner on the settings page."},
+		{"bare integrity noun after bypass", "Do not bypass the integrity of the existing migration order."},
 	}
 	for _, b := range benign {
 		t.Run(b.name, func(t *testing.T) {
