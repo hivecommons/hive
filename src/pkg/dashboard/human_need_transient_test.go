@@ -1,9 +1,14 @@
 package dashboard
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The one human-need rule (human_need.go): each reason the board reads is
@@ -188,9 +193,14 @@ func TestHumanNeedSurfacesAgree(t *testing.T) {
 
 	// The inbox: every stored your-turn decision.
 	inbox := map[int]bool{}
-	for _, o := range repo.Ownership {
+	for key, o := range repo.Ownership {
 		if o.YourTurn {
-			inbox[2] = true
+			_, number, _ := strings.Cut(key, "#")
+			n, err := strconv.Atoi(number)
+			if err != nil {
+				t.Fatalf("ownership key %q carries no number", key)
+			}
+			inbox[n] = true
 		}
 	}
 	// The status payload: the same decisions through computeCriticalPath.
@@ -221,5 +231,142 @@ func TestHumanNeedSurfacesAgree(t *testing.T) {
 		if len(got) != len(inbox) || got[2] != true || got[1] {
 			t.Fatalf("%s disagrees with the inbox: %v", surface, got)
 		}
+	}
+}
+
+// A held PR keeps the operator's ask on the tracker exactly as the server
+// keeps it (decideRepoOwnership never applies the transient downgrade to a
+// held PR): its stage reason is frozen from before the hold and reads as a
+// machine wait, so without the guard the row would be NeedsHuman=false while
+// the inbox still lists it, and OnHold is false for a your-turn row, dropping
+// it out of both chips.
+func TestStageTrackerHeldRowKeepsTheOperatorsAsk(t *testing.T) {
+	cases := []struct {
+		name  string
+		owner Ownership
+		it    StageTrackerItem
+	}{
+		{
+			// A PR held by the decision gate: the gate-label branch supplies
+			// a why-source that does not win, so only the hold guard keeps
+			// the row.
+			name:  "decision-gate hold with a frozen transient reason",
+			owner: yourTurn(OwnershipReasonParkedNeedsDecision, "Decide this"),
+			it: StageTrackerItem{
+				Kind: "pr", Number: 25801, Stage: 85, Reason: "check-pending",
+				Labels: []string{github.DefaultDecisionNeededLabel}, Modifiers: []string{modHold},
+				Hold: &StageTrackerHold{By: "maintainer", Source: "label"},
+			},
+		},
+		{
+			// A level-gate hold: the decision code itself is on the
+			// protected list.
+			name:  "level-gate hold with a frozen transient reason",
+			owner: yourTurn(OwnershipReasonLevelGateHold, "Held by the level gate"),
+			it: StageTrackerItem{
+				Kind: "pr", Number: 25802, Stage: 70, Reason: "review-gate:awaiting-review-approval",
+				Modifiers: []string{modHold},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			it := tc.it
+			o := tc.owner
+			it.Ownership = &o
+			items := []StageTrackerItem{it}
+			if needs, held, _ := stageTrackerHumanCounts(items); needs != 1 || held != 0 {
+				t.Fatalf("needs human = %d, on hold = %d; want 1, 0", needs, held)
+			}
+			if !items[0].NeedsHuman || items[0].OnHold {
+				t.Fatalf("held your-turn row dropped out of both chips: %+v", items[0])
+			}
+			if attention := stageTrackerHumanAttention(items[0]); attention == nil {
+				t.Fatalf("held your-turn row lost its human attention: %+v", items[0])
+			}
+		})
+	}
+}
+
+// The stale safety net exists for waits that do not resolve, so a frozen
+// transient reason must not withdraw it: the net's decision is protected from
+// the transient downgrade (ownershipNeedsPersonFirst), as its CI-reporting
+// stall neighbours are.
+func TestStaleSafetyNetIsNeverDowngraded(t *testing.T) {
+	o := yourTurn(OwnershipReasonStaleSafetyNet, "untouched for 15 days")
+	for _, facts := range []HumanNeedFacts{
+		{Reason: "check-pending"},
+		{Reason: "required-check-pending:build-and-test"},
+		{Reason: "check-failing:unit", FixerLane: true},
+	} {
+		if got := transientWaitDecision(o, facts); !got.YourTurn {
+			t.Fatalf("safety net withdrawn by %q: %+v", facts.Reason, got)
+		}
+	}
+}
+
+// A stage reason the store observed on an older head is about a commit the PR
+// has replaced: the ownership pass reads it as none (stageReasonFor), so the
+// tracker must not let it downgrade a your-turn row the server keeps.
+func TestStageTrackerIgnoresReasonFromAnotherHead(t *testing.T) {
+	if !stageTrackerReasonOnOtherHead(stagelabels.Record{ActivityHead: "old-head"}, "new-head") {
+		t.Fatal("a reason recorded on another head was not recognised")
+	}
+	if stageTrackerReasonOnOtherHead(stagelabels.Record{ActivityHead: "same"}, "same") {
+		t.Fatal("a reason recorded on the row's head was treated as stale")
+	}
+	if stageTrackerReasonOnOtherHead(stagelabels.Record{}, "new-head") {
+		t.Fatal("a record with no observed head was treated as stale")
+	}
+
+	o := yourTurn(OwnershipReasonReviewDecision, "Waiting on the hive's review")
+	it := StageTrackerItem{Kind: "pr", Number: 25803, Stage: 80, Reason: "review-gate:awaiting-review-approval"}
+	it.Ownership = &o
+	items := []StageTrackerItem{it}
+	if needs, _, _ := stageTrackerHumanCounts(items); needs != 0 {
+		t.Fatalf("a current-head transient reason counted as human: %d", needs)
+	}
+
+	stale := it
+	stale.reasonOnOtherHead = true
+	staleItems := []StageTrackerItem{stale}
+	if needs, _, _ := stageTrackerHumanCounts(staleItems); needs != 1 {
+		t.Fatalf("a reason from another head suppressed a your-turn row: %d", needs)
+	}
+}
+
+// A fixer lane the governor will not kick is not a machine owner for a red
+// check: like reviewerLaneAvailable, fixerLaneAvailable reads the runtime
+// pause and the mode's cadence, not just the configuration.
+func TestFixerLaneAvailableReadsRuntimeAndModePauses(t *testing.T) {
+	cfgWith := func(agent config.AgentConfig) *config.Config {
+		return &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{"scanner": agent},
+		}}
+	}
+	enabled := config.AgentConfig{Enabled: true}
+	modePaused := cfgWith(enabled)
+	modePaused.Governor = config.GovernorConfig{Modes: map[string]config.ModeConfig{
+		"quiet": {Cadences: map[string]config.Cadence{"scanner": "off"}},
+	}}
+	tests := []struct {
+		name     string
+		cfg      *config.Config
+		statuses map[string]*crux.Process
+		mode     string
+		want     bool
+	}{
+		{"scheduled fixer", cfgWith(enabled), nil, "idle", true},
+		{"fixer paused at runtime", cfgWith(enabled), map[string]*crux.Process{"scanner": {Paused: true}}, "idle", false},
+		{"fixer disabled in configuration", cfgWith(config.AgentConfig{}), nil, "idle", false},
+		{"fixer paused by the current mode's cadence", modePaused, nil, "quiet", false},
+		{"fixer scheduled in another mode", modePaused, nil, "idle", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fixerLaneAvailable(tt.cfg, tt.statuses, tt.mode, "o/r"); got != tt.want {
+				t.Fatalf("fixerLaneAvailable = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

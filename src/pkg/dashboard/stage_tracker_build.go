@@ -138,6 +138,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			t := rec.StageSinceAt()
 			it.StageSince = &t
 			it.Reason = rec.Reason
+			// The reason describes the head the stage pass last saw
+			// (Record.ActivityHead). When the PR has since been pushed, it is
+			// about an older commit: the caption may still show it, but the
+			// one human-need rule must read it as no reason (human_need.go),
+			// as the ownership pass's stageReasonFor already does.
+			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -869,6 +875,17 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	}
 	humanOwner := it.AuthorKind == authorKindHuman || (it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedAuthorPerson)
 	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
+}
+
+// stageTrackerReasonOnOtherHead reports that a store record's reason was
+// observed on a different head than the row's: the stage pass notes the head
+// it saw in Record.ActivityHead, and when both that and the PR's head are
+// known and differ, the reason describes an older commit. It is the same gate
+// stageReasonFor and prParkReasonFor (ownership_review_refusal.go) apply
+// before feeding a reason to the ownership decision.
+func stageTrackerReasonOnOtherHead(rec stagelabels.Record, head string) bool {
+	seen, current := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(head)
+	return seen != "" && current != "" && !strings.EqualFold(seen, current)
 }
 
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an

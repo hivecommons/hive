@@ -1359,7 +1359,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
 	env.stageReason = stageReasonFor(org)
-	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, repo) }
+	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, agentStatuses, currentMode, repo) }
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}
@@ -1411,11 +1411,15 @@ func selfAuthorizationHoldActive(cfg *config.Config, repo string) bool {
 	return cfg.SelfAuthorizationHoldEnabledForRepoAtLevel(repo, cfg.ACMMLevelOrZero())
 }
 
-// fixerLaneAvailable reports whether an enabled, unpaused agent lane that
-// serves repo is a fixer: the configured review fixer, one of its fallbacks,
-// or the default fixer lane. It is the "a fixer lane exists" fact the one
-// human-need rule (human_need.go) reads for a red check.
-func fixerLaneAvailable(cfg *config.Config, repo string) bool {
+// fixerLaneAvailable reports whether an agent lane that will actually run is
+// a fixer for repo: the configured review fixer, one of its fallbacks, or the
+// default fixer lane. It is the "a fixer lane exists" fact the one human-need
+// rule (human_need.go) reads for a red check, so it applies the same gates as
+// its neighbour reviewerLaneAvailable: enabled and unpaused in configuration,
+// served for repo, not paused at runtime, and neither paused by cadence nor
+// unscheduled in the current mode. A lane the governor will not kick is not a
+// machine owner for a red check, and counting one would hide a person's need.
+func fixerLaneAvailable(cfg *config.Config, agentStatuses map[string]*crux.Process, currentMode, repo string) bool {
 	if cfg == nil {
 		return false
 	}
@@ -1430,9 +1434,22 @@ func fixerLaneAvailable(cfg *config.Config, repo string) bool {
 			if !strings.EqualFold(agentName, name) || !agentCfg.Enabled || agentCfg.Paused {
 				continue
 			}
-			if cfg.AgentServesRepo(agentName, repo) {
-				return true
+			if !cfg.AgentServesRepo(agentName, repo) {
+				continue
 			}
+			if proc, ok := agentStatuses[agentName]; ok && proc != nil && proc.Paused {
+				continue
+			}
+			// An explicit pause/off cadence in the current mode means the
+			// governor never kicks the agent (the status builder's
+			// offByCadence).
+			if cadence := cfg.CadenceValueForMode(agentName, currentMode); cadence != "" && cadence.IsPaused() && !agentCfg.OnDemand {
+				continue
+			}
+			if unscheduled, _ := agentUnscheduledInMode(cfg, agentName, currentMode, agentCfg.Enabled, agentCfg.OnDemand, agentCfg.UsesGovernorKick()); unscheduled {
+				continue
+			}
+			return true
 		}
 	}
 	return false

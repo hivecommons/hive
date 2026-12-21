@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/github"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -73,28 +74,39 @@ type HumanNeedFacts struct {
 
 // Stage reasons the classifier reads. They are the tokens the stage engine
 // and the merge lanes already write into the stage store and the stage
-// labels, not new vocabulary.
+// labels, not new vocabulary. Where the producing package exports the token
+// as a constant, this file aliases it so a producer-side rename cannot leave
+// the classifier matching a string nothing writes any more. The remaining
+// tokens have no exported constant in their producing package
+// (pkg/github/commit_ci.go, pkg/stageengine's lane reasons and the decision
+// vocabulary), so they stay literal here.
 const (
-	humanNeedReasonCheckPending        = "check-pending"
-	humanNeedReasonCheckPendingPrefix  = "required-check-pending:"
-	humanNeedReasonStatusPending       = "status-pending"
-	humanNeedReasonReviewGateApproval  = "review-gate:awaiting-review-approval"
-	humanNeedReasonReviewGateNoBundle  = "review-gate:no-review-bundle"
-	humanNeedReasonCheckFailingPrefix  = "check-failing:"
-	humanNeedReasonRequiredFailPrefix  = "required-check-failing:"
-	humanNeedReasonOptionalFailPrefix  = "optional-check-failing:"
-	humanNeedReasonContributorChanges  = "contributor-lane:changes-requested"
-	humanNeedReasonChangesRequested    = "changes-requested"
-	humanNeedReasonVerdictChangesFirst = "reviewer-verdict:changes_requested"
+	humanNeedReasonCheckPending       = "check-pending"
+	humanNeedReasonCheckPendingPrefix = "required-check-pending:"
+	humanNeedReasonStatusPending      = "status-pending"
+	// prstage exports the review-gate prefix and each outcome it appends.
+	humanNeedReasonReviewGateApproval = stageengineprstage.AutoMergeReasonReviewGatePrefix +
+		stageengineprstage.ReviewGateOutcomeAwaiting
+	humanNeedReasonReviewGateNoBundle = stageengineprstage.AutoMergeReasonReviewGatePrefix +
+		stageengineprstage.ReviewGateOutcomeNoBundle
+	humanNeedReasonCheckFailingPrefix = "check-failing:"
+	humanNeedReasonRequiredFailPrefix = "required-check-failing:"
+	humanNeedReasonOptionalFailPrefix = stageengineprstage.StageReasonOptionalCheckFailing
+	// The contributor lane's own change request (prstage) and the review
+	// lane's verdict (stagelabels), plus the bare outcome both vocabularies
+	// share for a returned head.
+	humanNeedReasonContributorChanges  = stageengineprstage.ContributorLaneReasonChangesRequested
+	humanNeedReasonChangesRequested    = stageengineprstage.ReviewGateOutcomeChangesRequested
+	humanNeedReasonVerdictChangesFirst = stagelabels.LaneReasonChangesRequested
 	humanNeedReasonVerdictChangesAlt   = "reviewer-verdict:request_changes"
 	humanNeedReasonAuthorPermission    = "author-permission-missing"
 	humanNeedReasonUntrustedAuthorRole = "untrusted-author-role"
 	humanNeedReasonUntrustedMerger     = "untrusted-merger"
 	humanNeedReasonForkNonMember       = "fork-non-member"
-	humanNeedReasonWorkflowPermission  = "workflow-permission"
+	humanNeedReasonWorkflowPermission  = stageengineprstage.AutoMergeReasonWorkflowPermission
 	humanNeedReasonDecision            = "decision"
 	humanNeedReasonNeedsDecision       = "needs-decision"
-	humanNeedReasonLinkedDecisionPre   = "linked-issue:needs-decision:"
+	humanNeedReasonLinkedDecisionPre   = stageengineprstage.LinkedIssueReasonNeedsDecisionPrefix
 	humanNeedReasonNeedsHumanSuffix    = ":needs-human"
 	humanNeedReasonSentinel            = "sentinel"
 	humanNeedReasonSentinelAlert       = "sentinel-alert"
@@ -184,6 +196,12 @@ func ownershipNeedsPersonFirst(code string) bool {
 		OwnershipReasonOutreachHold,
 		OwnershipReasonPolicyHold,
 		OwnershipReasonHoldSourceUnknown,
+		// The stale safety net exists for waits that do not resolve
+		// (dashboard.md, "Safety net"): an item untouched for a stale period
+		// is the operator's even when its frozen reason reads as a machine
+		// wait, so a transient reason must not withdraw the guarantee in
+		// exactly the unnoticed case the net covers.
+		OwnershipReasonStaleSafetyNet,
 		OwnershipReasonHivePRFixStalled,
 		OwnershipReasonReviewAnsweredCheckMissing,
 		OwnershipReasonReviewRequiresHuman,
@@ -276,9 +294,33 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 	if it.Advisory != nil {
 		return HumanNeedNone
 	}
+	reason := it.Reason
+	if it.reasonOnOtherHead {
+		// The stage store observed this reason on a commit the PR has since
+		// replaced. The ownership pass reads such a record as no reason at
+		// all (stageReasonFor), so the tracker must not let the stale token
+		// downgrade a your-turn row the server keeps.
+		reason = ""
+	}
 	if o := it.Ownership; o != nil {
 		if !o.YourTurn {
 			return HumanNeedNone
+		}
+		// A decision that names a person from a fact the reason cannot carry
+		// (the CI reporting stall's check-pending token, the fix-stalled and
+		// review-loop rules) is kept, exactly as the server keeps it
+		// (transientWaitDecision's ownershipNeedsPersonFirst guard).
+		if ownershipNeedsPersonFirst(o.ReasonCode) {
+			return HumanNeedPerson
+		}
+		// The server never applies the transient downgrade to a held PR
+		// (decideRepoOwnership's `if !held`): its stage reason is frozen from
+		// before the hold, and reviewing it then releasing the hold is the
+		// operator's ask. The tracker therefore keeps the row Needs human, so
+		// it cannot drop out of both chips (OnHold is false for a your-turn
+		// row).
+		if stageTrackerOnHold(it) {
+			return HumanNeedPerson
 		}
 		// A concrete instruction the row already names (a confirmed CI
 		// reporting stall, a stalled 070 nothing will fix, a person's
@@ -290,7 +332,7 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 		// Otherwise the reason alone decides: a machine wait in flight is
 		// not Needs human even on a row wearing a needs-human label, which
 		// stays on the row and returns when the wait ends.
-		if ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
+		if ClassifyHumanNeed(HumanNeedFacts{Reason: reason}) == HumanNeedTransient {
 			return HumanNeedTransient
 		}
 		return HumanNeedPerson
@@ -299,7 +341,7 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 	if stageTrackerPersonWhyWins(why) {
 		return HumanNeedPerson
 	}
-	if ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
+	if ClassifyHumanNeed(HumanNeedFacts{Reason: reason}) == HumanNeedTransient {
 		return HumanNeedTransient
 	}
 	if why != nil || stageTrackerNeedsHuman(it) {

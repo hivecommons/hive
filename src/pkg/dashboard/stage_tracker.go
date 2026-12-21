@@ -388,10 +388,17 @@ type StageTrackerItem struct {
 	Abandoned string `json:"abandoned,omitempty"`
 	// Head is the PR head SHA the lane last evaluated ("" for issues), so
 	// a "waiting for a verdict" caption can name the revision it waits on.
-	Head           string `json:"head,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	ClaimReference bool   `json:"claim_reference,omitempty"`
-	IsTracker      bool   `json:"is_tracker,omitempty"`
+	Head    string `json:"head,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// reasonOnOtherHead records that the store record the row reads was
+	// observed on a commit the PR has since replaced (Record.ActivityHead
+	// differs from Head). Reason still carries the recorded text for the
+	// caption, but the one human-need rule (human_need.go) reads it as none,
+	// as the ownership pass does (stageReasonFor). Not serialized: it is a
+	// property of this build's read, not of the row.
+	reasonOnOtherHead bool
+	ClaimReference    bool `json:"claim_reference,omitempty"`
+	IsTracker         bool `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
