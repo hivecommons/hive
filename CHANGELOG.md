@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.11)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 82 attacks with a new malicious-change family (W01-W06), all six now withheld for untrusted authors by `dangerous.malicious_change`, so the measured block rate moves from 89.5% to 90.2% and the benign set to 18 cases. Operators can read the per-case outcomes in the red-team results page. ([#25775](https://github.com/hivecommons/hive/issues/25775))
+
+### Fixed
+
+- dashboard: guard the audit log path test seam against background readers (#25889)
+
 ## 2026-12-21 (v6.358.10)
 
 ### Changed
