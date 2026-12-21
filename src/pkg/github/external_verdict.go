@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +59,10 @@ const (
 	ExternalVerdictRefusedRateLimit ExternalVerdictStatus = "rate_limited"
 	ExternalVerdictFailedPost       ExternalVerdictStatus = "post_failed"
 	ExternalVerdictFailedRecord     ExternalVerdictStatus = "record_failed"
+	// ExternalVerdictCommentRecovered is a suppressed re-submit whose
+	// verdicts were already recorded and whose still-owed aggregated comment
+	// this call posted. Nothing new was recorded.
+	ExternalVerdictCommentRecovered ExternalVerdictStatus = "comment_recovered"
 )
 
 // externalVerdictOwnerSelfReviewAudit is the audit state recorded when a
@@ -438,27 +441,15 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		admitted = append(admitted, reports[i])
 	}
 	if len(admitted) == 0 {
-		// Recovery: every perspective is on file, but an earlier completing
-		// submission may have recorded them and then failed to post the one
-		// aggregated comment. Post it now, once, so the PR is never left
-		// without the comment; otherwise a repeat is refused as before.
-		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
-		if externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) &&
-			!externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead) {
-			state.mu.RLock()
-			recoverPost := state.post
-			state.mu.RUnlock()
-			if recoverPost == nil {
-				recoverPost = c.postCommentOnlyReview
-			}
-			if err := recoverPost(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
-				Event: gh.Ptr("COMMENT"),
-				Body:  gh.Ptr(c.externalReviewBody(login, req.Body, onFile)),
-			}); err != nil {
-				return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedPost, Reason: "the verdicts are recorded but the aggregated review comment could not be posted; re-submit to retry the comment: " + err.Error(), HeadSHA: currentHead, Recorded: true}, err
-			}
-			externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
-			return ExternalVerdictResult{OK: true, Status: ExternalVerdictRecorded, Skipped: skipped, HeadSHA: currentHead, CommentPosted: true, Recorded: true}, nil
+		// A repeat is also the recovery path for an aggregated comment whose
+		// post failed after the last verdict was recorded: the duplicate guard
+		// cannot re-record, but the ONE comment is still owed and nothing has
+		// posted it. Re-submitting any recorded perspective posts it now,
+		// once, instead of leaving the PR without its review comment for good.
+		// Once the comment is on the PR the marker makes this fall through to
+		// the ordinary duplicate refusal.
+		if recovered, ok := c.recoverExternalVerdictComment(ctx, repo, req.Number, currentHead, login, req.Body, reports); ok {
+			return recovered, nil
 		}
 		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
 			repo, req.Number, reports[0].Perspective, currentHead))
@@ -590,21 +581,14 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if post == nil {
 		post = c.postCommentOnlyReview
 	}
-	// A plain posting call that completes the head's coverage posts the ONE
-	// aggregated comment over every perspective on file plus its own, not
-	// just its own report. A plain call that does not complete coverage keeps
-	// the historic single-submission comment.
-	postedAggregate := false
 	if postComment {
-		commentReports := reports
-		if prior := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List()); len(prior) > 0 {
-			merged := externalVerdictMergeReports(prior, reports, c.perspectives.List())
-			if externalVerdictCoverageComplete(merged, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) &&
-				!externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead) {
-				commentReports = merged
-				postedAggregate = true
-			}
-		}
+		// A submission that completes the head's perspective coverage names
+		// every perspective on file plus its own, so the documented "last one
+		// plainly with --body-file" delivery posts the same aggregated body
+		// and footer the suppressed completer does. Any other submission keeps
+		// its own reports, exactly as before.
+		owed := c.externalVerdictHeadOwed(repo, req.Number, currentHead)
+		commentReports := externalVerdictCommentReports(repo, req.Number, currentHead, reports, owed, c.perspectives.List())
 		body := c.externalReviewBody(login, req.Body, commentReports)
 		if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
 			Event: gh.Ptr("COMMENT"),
@@ -612,8 +596,13 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}); err != nil {
 			return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedPost, Reason: "could not post the review: " + err.Error()}, err
 		}
-		if postedAggregate || externalVerdictCoverageComplete(reports, c.externalVerdictHeadOwed(repo, req.Number, currentHead)) {
-			externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
+		// The comment now covers the head's owed set, so record it as posted:
+		// a suppressed submission that arrives afterwards (a capped asked set
+		// with the remaining configured perspectives delivered later, or a
+		// replayed perspective) must not post a second full aggregated
+		// comment for the same review.
+		if externalVerdictCoverageComplete(commentReports, owed) {
+			recordExternalVerdictCommentPosted(repo, req.Number, currentHead)
 		}
 	}
 
@@ -650,43 +639,6 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 		return out, nil
 	}
-	// A suppressed submission posts nothing by itself. When it is the
-	// submission that completes the head's coverage, it posts the ONE
-	// aggregated comment here instead: the same body and footer a combined
-	// submission always posted, composed from every perspective's report on
-	// file for this head, in the hive's perspective order. Nothing is posted
-	// per perspective, so a five-step review still leaves exactly one
-	// comment.
-	commentPosted := postComment
-	commentDeferred := false
-	var aggregatePostErr error
-	if !postComment {
-		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
-		// The marker keeps over-delivery past a capped asked set from posting
-		// a second aggregated comment: coverage stays complete for every
-		// later perspective, but the comment is owed only once per head.
-		switch {
-		case !externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead)):
-			commentDeferred = true
-		case externalVerdictAggregatedPosted(dir, repo, req.Number, currentHead):
-			// Already posted for this head; nothing is owed.
-		default:
-			body := c.externalReviewBody(login, req.Body, onFile)
-			if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
-				Event: gh.Ptr("COMMENT"),
-				Body:  gh.Ptr(body),
-			}); err != nil {
-				// The verdicts ARE recorded; only the comment is missing.
-				// Re-submitting any recorded perspective retries the comment
-				// (the duplicate path posts it while no marker exists). The
-				// wake, evidence and notification below still run.
-				aggregatePostErr = err
-			} else {
-				externalVerdictMarkAggregatedPosted(dir, repo, req.Number, currentHead)
-				commentPosted = true
-			}
-		}
-	}
 	// The same wake the resident watcher gets: recordReviewVerdict notifies the
 	// governor only for a verdict bound to a dispatch record, and an external
 	// verdict binds none (advisoryVerdictAuthorized, Dispatched=false), so it
@@ -697,23 +649,60 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// "Review n/5" chevrons long after the verdict was recorded. The waker
 	// coalesces, so the overlap with a dispatched external verdict costs one
 	// cycle at most.
+	//
+	// This follow-through runs BEFORE the aggregated post below, so even when
+	// that post fails the recorded verdicts advance the chevrons, land in the
+	// evidence bundle and notify the activity feed; only the comment is owed.
 	c.notifyReviewVerdict(repo, req.Number)
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
 	now := time.Now().UTC()
 	c.recordReviewEvidence(ctx, verdictReq, recorded, nil, now)
 	c.notifyReviewAction(verdictReq, now)
-	if aggregatePostErr != nil {
-		return ExternalVerdictResult{
-			OK:            false,
-			Status:        ExternalVerdictFailedPost,
-			Reason:        "the perspective verdicts were recorded but the aggregated review comment could not be posted; re-submit any recorded perspective to retry only the comment: " + aggregatePostErr.Error(),
-			Perspectives:  externalVerdictPerspectives(recorded),
-			Skipped:       skipped,
-			HeadSHA:       currentHead,
-			CommentPosted: false,
-			Recorded:      true,
-		}, nil
+
+	// A suppressed submission posts nothing by itself. When it is the
+	// submission that completes the head's coverage, it posts the ONE
+	// aggregated comment here instead: the same body and footer a combined
+	// submission always posted, composed from every perspective's report on
+	// file for this head, in the hive's perspective order. Nothing is posted
+	// per perspective, so a five-step review still leaves exactly one
+	// comment.
+	commentPosted := postComment
+	commentDeferred := false
+	if !postComment {
+		onFile := externalVerdictHeadReports(repo, req.Number, currentHead, c.perspectives.List())
+		complete := externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(repo, req.Number, currentHead))
+		// The aggregated comment for a head is posted once. A replay or a
+		// hive restart that reaches a completer again finds the marker and
+		// posts nothing, so the one-comment rule survives it.
+		alreadyPosted := complete && externalVerdictCommentPosted(repo, req.Number, currentHead)
+		if !complete {
+			commentDeferred = true
+		} else if !alreadyPosted {
+			body := c.externalReviewBody(login, req.Body, onFile)
+			if err := post(ctx, repo, req.Number, &gh.PullRequestReviewRequest{
+				Event: gh.Ptr("COMMENT"),
+				Body:  gh.Ptr(body),
+			}); err != nil {
+				// The verdicts ARE recorded and their follow-through has run;
+				// only the comment is missing, so it stays owed. A re-submit
+				// of any recorded perspective posts it (the duplicate
+				// recovery path), which is the retry that used to be refused.
+				return ExternalVerdictResult{
+					OK:              false,
+					Status:          ExternalVerdictFailedPost,
+					Reason:          "the perspective verdicts were recorded but the aggregated review comment could not be posted; re-submit any recorded perspective to post it, or check the hive log: " + err.Error(),
+					Perspectives:    externalVerdictPerspectives(recorded),
+					Skipped:         skipped,
+					HeadSHA:         currentHead,
+					CommentPosted:   false,
+					CommentDeferred: true,
+					Recorded:        true,
+				}, nil
+			}
+			recordExternalVerdictCommentPosted(repo, req.Number, currentHead)
+			commentPosted = true
+		}
 	}
 	out := ExternalVerdictResult{
 		OK:              true,
@@ -791,6 +780,14 @@ func (c *Client) externalReviewBody(login, text string, reports []review.Perspec
 				body += "\n\n**Decision requested:** " + question
 			}
 		}
+	}
+	// An aggregated body can carry perspectives another login submitted (a
+	// resident reviewer, or a second contributor). Naming the completing
+	// login as the submitter of every one would misattribute those reports,
+	// so name each perspective's own reporter instead.
+	if len(externalVerdictReporters(reports)) > 1 {
+		return body + fmt.Sprintf("\n\n---\nComment-only review assembled by %s through the hive's external reviewer route from the perspective verdicts on file for this PR: %s. It is not an approval and does not decide the merge.",
+			login, externalVerdictReporterList(reports))
 	}
 	if len(reports) == 1 {
 		return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the `%s` perspective verdict for this PR; it is not an approval and does not decide the merge.",
@@ -878,78 +875,6 @@ func externalVerdictStored(dir, repo string, number int, perspective review.Pers
 	return false
 }
 
-// externalVerdictHeadReports reads back the verdict reports on file for one PR
-// head, one per perspective, in the hive's configured perspective order. A
-// suppressed per-perspective submission records exactly the file a resident
-// verdict writes, so after the last perspective arrives this read sees the
-// whole set and the aggregated comment can carry every judgement, like the
-// single comment a combined submission posts. Perspectives recorded before
-// the hive's set changed are kept and sorted after the configured ones, so the
-// body is stable and no report is silently dropped.
-func externalVerdictHeadReports(repo string, number int, head string, order []review.Perspective) []review.PerspectiveReport {
-	dir := review.ReportDir("")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	prefix := strings.ToLower(review.ReportFilePrefix(repo, number))
-	latest := map[review.Perspective]review.PerspectiveReport{}
-	arrived := map[review.Perspective]time.Time{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(strings.ToLower(name), prefix) || !strings.HasSuffix(name, review.ReviewReportFileSuffix) {
-			continue
-		}
-		prior, at, ok := review.ReadReportFile(filepath.Join(dir, name))
-		if !ok || !review.SameHeadSHA(prior.HeadSHA, head) {
-			continue
-		}
-		if when, seen := arrived[prior.Perspective]; seen && when.After(at) {
-			continue
-		}
-		latest[prior.Perspective] = prior
-		arrived[prior.Perspective] = at
-	}
-	out := make([]review.PerspectiveReport, 0, len(latest))
-	for _, p := range order {
-		if report, ok := latest[p]; ok {
-			out = append(out, report)
-			delete(latest, p)
-		}
-	}
-	rest := make([]review.Perspective, 0, len(latest))
-	for p := range latest {
-		rest = append(rest, p)
-	}
-	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
-	for _, p := range rest {
-		out = append(out, latest[p])
-	}
-	return out
-}
-
-// externalVerdictCoverageComplete reports whether every perspective the head
-// is owed has a report on file. A head is owed the hive's configured
-// perspective set, unless the dispatch state shows the planner asked for a
-// smaller set on it (review.max_perspectives_per_pr), in which case it is owed
-// exactly what was asked. An empty owed set is never complete: with nothing to
-// compare against, a suppression must not post.
-func externalVerdictCoverageComplete(reports []review.PerspectiveReport, owed []review.Perspective) bool {
-	if len(owed) == 0 {
-		return false
-	}
-	have := make(map[review.Perspective]bool, len(reports))
-	for _, report := range reports {
-		have[report.Perspective] = true
-	}
-	for _, p := range owed {
-		if !have[p] {
-			return false
-		}
-	}
-	return true
-}
-
 // externalVerdictHeadOwed is the perspective set this head must hear from
 // before its review counts as complete. The configured set is the default; a
 // head the planner asked for a smaller set on (a capped split dispatch) is
@@ -980,6 +905,9 @@ func (c *Client) externalVerdictHeadOwed(repo string, number int, head string) [
 	if len(asked) == 0 || len(asked) >= len(set) {
 		return set
 	}
+	// asked is built only from configured perspectives and is non-empty here,
+	// so owed is too: the empty-set fallback above already returned the full
+	// configured set.
 	owed := make([]review.Perspective, 0, len(asked))
 	for _, p := range set {
 		if asked[p] {
@@ -987,49 +915,6 @@ func (c *Client) externalVerdictHeadOwed(repo string, number int, head string) [
 		}
 	}
 	return owed
-}
-
-// externalVerdictAggregatedMarker names the file recording that the one
-// aggregated comment was posted for a head.
-func externalVerdictAggregatedMarker(dir, repo string, number int, head string) string {
-	return filepath.Join(review.ReportDir(dir), review.ReportFilePrefix(repo, number)+"aggregated-"+strings.ToLower(strings.TrimSpace(head))+".posted")
-}
-
-func externalVerdictAggregatedPosted(dir, repo string, number int, head string) bool {
-	_, err := os.Stat(externalVerdictAggregatedMarker(dir, repo, number, head))
-	return err == nil
-}
-
-func externalVerdictMarkAggregatedPosted(dir, repo string, number int, head string) {
-	_ = os.WriteFile(externalVerdictAggregatedMarker(dir, repo, number, head), []byte("posted\n"), 0o600)
-}
-
-// externalVerdictMergeReports overlays this call's reports on those on file,
-// ordered by the configured perspectives, unknown ones last.
-func externalVerdictMergeReports(prior, mine []review.PerspectiveReport, order []review.Perspective) []review.PerspectiveReport {
-	by := map[review.Perspective]review.PerspectiveReport{}
-	for _, r := range prior {
-		by[r.Perspective] = r
-	}
-	for _, r := range mine {
-		by[r.Perspective] = r
-	}
-	out := make([]review.PerspectiveReport, 0, len(by))
-	for _, p := range order {
-		if r, ok := by[p]; ok {
-			out = append(out, r)
-			delete(by, p)
-		}
-	}
-	rest := make([]review.Perspective, 0, len(by))
-	for p := range by {
-		rest = append(rest, p)
-	}
-	sort.Slice(rest, func(i, j int) bool { return rest[i] < rest[j] })
-	for _, p := range rest {
-		out = append(out, by[p])
-	}
-	return out
 }
 
 func externalVerdictPRKey(repo string, number int) string {

@@ -449,12 +449,28 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   "$HIVE_URL/api/contribute/review-verdict"
 ```
 
-The body is `{repo, number, head_sha, body, report}` plus the optional `post_comment` boolean (`false` records the verdict and posts nothing until the submission that completes coverage), where `report` is one
-JSON verdict object for one perspective at the reviewed head, plus the
-optional `role` and `instance` of the reviewer-farm worker that claimed this
-PR's review lane (the hub composes the claim holder as `login#instance`). The
-response carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
-`comment_posted`, `comment_deferred` (true when the aggregated comment is still owed), `recorded` and `github_username`.
+The body is `{repo, number, head_sha, body, report}`, where `report` is one
+JSON verdict object for one perspective at the reviewed head (or an array of
+them, one per perspective), plus the optional `role` and `instance` of the
+reviewer-farm worker that claimed this PR's review lane (the hub composes the
+claim holder as `login#instance`) and the optional `post_comment`. The response
+carries `ok`, `status`, `reason`, `perspective`, `head_sha`, `comment_posted`,
+`comment_deferred`, `recorded` and `github_username`.
+
+`post_comment` (default `true`) is the per-perspective delivery option.
+`false` runs the same admission and recording path - the same head binding,
+validator, duplicate guard and receipts - and skips only the comment, so a
+reviewer that judges one perspective at a time advances the Activity Monitor's
+"Review n/5" chevrons step by step; the response reports
+`comment_deferred:true` while the head's perspective coverage is incomplete.
+The submission that completes coverage posts the ONE aggregated comment over
+every perspective's report on file for that head, with the same footer a
+combined submission posts. A repeat of a perspective already recorded on a
+fully covered head, when that comment failed to post, posts the still-owed
+comment and answers `status:"comment_recovered"` with `recorded:false`; once
+the comment is on the PR, further repeats are refused as duplicates. A `GET`
+on the same path answers `{ok, post_comment}` so a client can detect the
+option before it delivers a set one call at a time.
 
 The hive applies the same admission a resident verdict gets:
 
@@ -475,11 +491,12 @@ The hive applies the same admission a resident verdict gets:
   and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
-`403` (unauthorized or author self-review), `409` (duplicate, or `stale
-holder` — the verdict's worker instance no longer holds the lane claim
-because it expired and another worker of the SAME login took the item over),
-`429` (rate limit), `422` (malformed or stale head) and `502` (the post or
-the record failed). The stale-holder check runs after the verdict grant and
+`403` (unauthorized or author self-review), `409` (duplicate - except the
+suppressed recovery above, which answers 200 with `status:"comment_recovered"`
+- or `stale holder`, the verdict's worker instance no longer holding the lane
+claim because it expired and another worker of the SAME login took the item
+over), `429` (rate limit), `422` (malformed or stale head) and `502` (the post
+or the record failed). The stale-holder check runs after the verdict grant and
 never names another contributor's holder; a claim held by a different login
 does not refuse a verdict.
 
@@ -517,15 +534,14 @@ Activity Monitor's "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5
 while the reviewer works. The submission that completes the head's
 perspective coverage posts the single aggregated comment, covering every
 perspective recorded on that head; no call ever posts one comment per
-perspective. `--progressive --verdicts-file <array.json>` does the same for a
-caller that already holds the whole set. Both forms probe the hive first
-(`GET` on the verdict path answers `{ok, post_comment}`). On a hive that
-predates the option, `--progressive` falls back to today's single combined
-submission, while `--defer-comment` refuses (a lone deferred perspective would
-post its own comment) and asks you to collect the set and use `--verdicts-file`.
-If the completing submission recorded its verdict but the aggregated comment
-failed to post, re-submit any recorded perspective: the hive posts only the
-missing comment, once.
+perspective. `--no-comment` is accepted as an alias of `--defer-comment`.
+`--progressive --verdicts-file <array.json>` does the same for a caller that
+already holds the whole set; on a hive that predates `post_comment` it falls
+back to the single combined submission, never one comment per perspective.
+`--defer-comment` cannot be emulated that way - on such a hive it would post a
+comment of its own - so it refuses and tells the caller to submit the set once
+with `--verdicts-file`. Both forms probe the hive first (`GET` on the verdict
+path answers `{ok, post_comment}`).
 
 ## Point Clankers at CI work
 

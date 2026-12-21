@@ -23,15 +23,16 @@
 #                   head_sha; --head, if given, is only a confirmation and a
 #                   mismatch is refused.
 #   --defer-comment with --verdict-file: record this one perspective and post
-#                   nothing. This is how a fan-out reviewer delivers each
-#                   judgement the moment its sub-agent returns, so the hive's
-#                   "Review n/5" chevrons advance while the turn is still
-#                   working. The submission that completes the head's
-#                   perspective coverage (the last one to arrive, whether it
-#                   is sent with this flag or plainly) posts the ONE
-#                   aggregated comment for the whole set; no call ever posts
-#                   one comment per perspective. A deferred call may omit
-#                   --body-file, because nothing is posted.
+#                   nothing (also accepted as --no-comment). This is how a
+#                   fan-out reviewer delivers each judgement the moment its
+#                   sub-agent returns, so the hive's "Review n/5" chevrons
+#                   advance while the turn is still working. The submission
+#                   that completes the head's perspective coverage (the last
+#                   one to arrive, whether it is sent with this flag or
+#                   plainly) posts the ONE aggregated comment for the whole
+#                   set; no call ever posts one comment per perspective. A
+#                   deferred call may omit --body-file, because nothing is
+#                   posted.
 #   --verdicts-file one JSON array with one verdict object per perspective,
 #                   for a reviewer that fanned out to a sub-agent per
 #                   perspective and collected their reports. All elements
@@ -64,7 +65,10 @@
 #                   is answered by today's single combined call instead, never
 #                   by one comment per perspective. A perspective an earlier
 #                   turn already recorded is reported and skipped, so a
-#                   resumed fan-out still completes.
+#                   resumed fan-out still completes. A final perspective an
+#                   earlier turn already recorded is not an error either: the
+#                   run re-sends it suppressed so the hive posts any
+#                   aggregated comment it still owes.
 #   --body-file     the review comment text. Defaults to the report summary,
 #                   or to one labelled summary per perspective for an array.
 #                   The hive neutralises slash commands, the dashboard
@@ -92,7 +96,7 @@ DEFER_COMMENT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --progressive) PROGRESSIVE=1; shift;;
-    --defer-comment) DEFER_COMMENT=1; shift;;
+    --defer-comment|--no-comment) DEFER_COMMENT=1; shift;;
     --repo|-R) REPO="$2"; shift 2;;
     --repo=*) REPO="${1#*=}"; shift;;
     --number|-n) NUMBER="$2"; shift 2;;
@@ -288,7 +292,27 @@ if [ "$DEFER_COMMENT" = "1" ] && ! supports_post_comment; then
   die "this hive does not support post_comment, so a deferred perspective would post its own comment; collect the perspectives and submit them once with --verdicts-file instead"
 fi
 
+# response_ok is true when the hive answered ok:true.
+response_ok() {
+  printf '%s' "$1" | jq -e '.ok == true' >/dev/null 2>&1
+}
+
+# response_status prints the hive's status field, empty when absent.
+response_status() {
+  printf '%s' "$1" | jq -r '.status // ""' 2>/dev/null
+}
+
+# response_reason prints the hive's refusal reason.
+response_reason() {
+  printf '%s' "$1" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null ||
+    printf '%s' "the hive refused the verdict"
+}
+
 RESPONSE=""
+# PROGRESSIVE_SETTLED marks a run whose final perspective was already recorded
+# in an earlier turn: the trailing ok check is satisfied by that recovery, not
+# by this run's answer.
+PROGRESSIVE_SETTLED=0
 if [ "$PROGRESSIVE" = "1" ]; then
   COUNT="$(printf '%s' "$REPORT" | jq 'length')"
   INDEX=0
@@ -300,27 +324,43 @@ if [ "$PROGRESSIVE" = "1" ]; then
       RESPONSE="$(post_verdict "$ONE" "true" "$BODY")" ||
         die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
       printf '%s\n' "$RESPONSE"
-      if [ "$(printf '%s' "$RESPONSE" | jq -r '.status // ""' 2>/dev/null)" = "duplicate" ]; then
-        # A resumed fan-out whose last perspective an earlier turn recorded:
-        # the hive already holds the whole set (and posts any owed comment on
-        # this repeat), so this is not a failure.
-        echo "hive-review-verdict: perspective $((INDEX + 1))/$COUNT already recorded at this head; continuing" >&2
-        RESPONSE='{"ok":true,"status":"duplicate"}'
+      if ! response_ok "$RESPONSE"; then
+        if [ "$(response_status "$RESPONSE")" != "duplicate" ]; then
+          echo "hive-review-verdict: final verdict NOT recorded: $(response_reason "$RESPONSE")" >&2
+          exit 1
+        fi
+        # The final perspective landed in an earlier turn (a resumed fan-out).
+        # The aggregated comment may still be owed, so re-send the SAME
+        # perspective suppressed: the hive posts the still-owed comment and
+        # answers comment_recovered, or refuses a harmless duplicate when the
+        # comment is already on the PR. Either way the set is complete.
+        STEP="$(post_verdict "$ONE" "false" "$BODY")" ||
+          die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+        if response_ok "$STEP"; then
+          printf '%s\n' "$STEP"
+          echo "hive-review-verdict: final perspective was already recorded; the hive posted the aggregated comment it still owed" >&2
+          PROGRESSIVE_SETTLED=1
+        elif [ "$(response_status "$STEP")" = "duplicate" ]; then
+          echo "hive-review-verdict: perspective $COUNT/$COUNT was already recorded and its comment is on the PR; nothing to do" >&2
+          PROGRESSIVE_SETTLED=1
+        else
+          printf '%s\n' "$STEP"
+          echo "hive-review-verdict: the aggregated comment could not be posted: $(response_reason "$STEP")" >&2
+          exit 1
+        fi
       fi
-      # A genuine refusal falls through to the single check after the loop.
     else
       STEP="$(post_verdict "$ONE" "false" "")" ||
         die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
-      if printf '%s' "$STEP" | jq -e '.ok == true' >/dev/null 2>&1; then
+      if response_ok "$STEP"; then
         :
-      elif [ "$(printf '%s' "$STEP" | jq -r '.status // ""' 2>/dev/null)" = "duplicate" ]; then
+      elif [ "$(response_status "$STEP")" = "duplicate" ]; then
         # An earlier turn already recorded this perspective at this head; it
         # is already counted, so the rest of the set still proceeds.
         echo "hive-review-verdict: perspective $((INDEX + 1))/$COUNT already recorded at this head; continuing" >&2
       else
         printf '%s\n' "$STEP"
-        REASON="$(printf '%s' "$STEP" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
-        echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2
+        echo "hive-review-verdict: verdict NOT recorded: $(response_reason "$STEP")" >&2
         exit 1
       fi
     fi
@@ -335,9 +375,8 @@ else
     die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
   printf '%s\n' "$RESPONSE"
 fi
-if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
-  REASON="$(printf '%s' "$RESPONSE" | jq -r '.reason // "the hive refused the verdict with no reason"' 2>/dev/null || printf '%s' "the hive refused the verdict")"
-  echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2
+if [ "$PROGRESSIVE_SETTLED" != "1" ] && ! response_ok "$RESPONSE"; then
+  echo "hive-review-verdict: verdict NOT recorded: $(response_reason "$RESPONSE")" >&2
   exit 1
 fi
 # A recorded verdict with comment_deferred set means this submission did not

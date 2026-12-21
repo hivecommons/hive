@@ -197,7 +197,16 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 // protocol options this hive's verdict route honours, so a client that talks
 // to an older hive can fall back to the single combined submission instead of
 // discovering the gap by posting one comment per perspective.
+//
+// It requires the same server-verified identity the POST does. It reads no
+// state, but an open route on the verdict path still looks like an unguarded
+// write surface to anyone probing a directly exposed spoke, and the client
+// sends its token on the probe anyway.
 func (s *Server) handleContributeReviewVerdictCapabilities(w http.ResponseWriter, r *http.Request) {
+	if s.resolveExternalReviewerIdentity(r) == "" {
+		jsonError(w, "GitHub identity required to probe the review verdict route", http.StatusUnauthorized)
+		return
+	}
 	writeJSONStatus(w, http.StatusOK, map[string]any{
 		"ok": true,
 		// post_comment: the route honours post_comment:false, recording a
