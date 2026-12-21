@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,9 +29,9 @@ import (
 //   GET  /api/contribute/role-work?role=NAME&limit=N
 //        the items the role's lane currently offers, each with its claim state.
 //        A role with no lane is refused (409) with the table's reason.
-//   POST /api/contribute/role-work/claim   {role, repo, number}
-//   POST /api/contribute/role-work/renew   {role, repo, number}
-//   POST /api/contribute/role-work/release {role, repo, number, outcome}
+//   POST /api/contribute/role-work/claim   {role, repo, number, instance?}
+//   POST /api/contribute/role-work/renew   {role, repo, number, instance?}
+//   POST /api/contribute/role-work/release {role, repo, number, instance?, outcome}
 //
 // Grants are unchanged: every call resolves the caller with
 // resolveVerifiedContributorIdentity and passes localClankerGate, which is the
@@ -49,7 +50,10 @@ import (
 // The claim lifecycle here (claimed / renewed / released) is claim
 // bookkeeping, not a result store. It is in-memory, like the reviewer farm's
 // claim files, so a restart forgets live claims; an item is then re-offered,
-// which is the same recovery the reviewer lane already has.
+// which is the same recovery the reviewer lane already has. A caller that
+// runs several workers behind one login sends its worker id as `instance` on
+// every claim, renew and release: the holder becomes login#instance, so the
+// registry serializes the fleet's workers, not just its logins.
 
 const (
 	// clankerLaneClaimTTL is the fallback claim lifetime, used when the hive
@@ -260,11 +264,13 @@ type clankerRoleWorkResponse struct {
 	// (clankerLaneClaimStore.claimTTL), so it is the same number the claim
 	// and renew endpoints apply, including after a hive.yaml hot reload.
 	ClaimTTLS int `json:"claim_ttl_s"`
-	// Capacity is how many items of this role the caller may hold at once.
-	// A relay that advertises subagent fan-out (its auth_response
-	// capabilities.parallel_sessions, or max_parallel_fixes beside the
-	// primary session) may hold several; a relay that reports none holds one.
-	// A grant's max_runners still bounds it from above.
+	// Capacity is how many items of this role ONE of the caller's worker
+	// instances may hold at once. A relay that advertises subagent fan-out
+	// (its auth_response capabilities.parallel_sessions, or
+	// max_parallel_fixes beside the primary session) may hold several; a
+	// relay that reports none holds one, and so does a farm worker. A grant's
+	// max_runners separately bounds the caller's whole fleet of worker
+	// instances together, on the claim endpoint.
 	Capacity int                   `json:"capacity"`
 	Items    []clankerRoleWorkItem `json:"items"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
@@ -274,10 +280,23 @@ type clankerRoleWorkResponse struct {
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
 type clankerRoleClaimRequest struct {
-	Role    string `json:"role"`
-	Repo    string `json:"repo"`
-	Number  int    `json:"number"`
-	Outcome string `json:"outcome,omitempty"`
+	Role   string `json:"role"`
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	// Instance is the caller's worker instance (a reviewer-farm worker, a
+	// scanner worker): the machine-unique id of ONE process claiming under the
+	// caller's login. A farm runs many workers behind one shared GitHub login,
+	// and the claim store keys ownership on the holder, so without the
+	// instance every pod's claim arrives as the same holder and a second
+	// worker's claim of the same item answers "renewed" instead of "held" —
+	// both then run the same turn. With the instance, each worker is its own
+	// holder for claim, renew and release, while the gate and the grant
+	// lookup stay keyed on the login: the grant's max_runners caps the
+	// login's whole fleet of instances together, and the relay fan-out
+	// capacity bounds one instance. Optional: a caller that sends none keeps
+	// today's one-holder-per-login behaviour.
+	Instance string `json:"instance,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
 	// Reason is the releasing relay's own account of how the task ended, on a
 	// release: "head_pushed" when the agent pushed a head, "no_head" when it
 	// finished without one, or any short free-form note. It is recorded, and
@@ -429,14 +448,39 @@ func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, ho
 	return claim, status, blocked
 }
 
-// ClaimCapped is Claim with the holder's max_runners limit applied: when limit
-// is positive and holder already holds limit live claims for role, the outcome
-// is "at_cap" and nothing is taken. The count and the take happen under the
-// one lock, so N racing claims from a login holding none cannot each observe
-// room and all succeed. A renewal of an item the holder already has is never
-// refused: it is not a new runner. The last result is the holder's live claim
-// count for role after the call (the running figure a refusal reports).
+// ClaimCapped is Claim with the holder's per-instance limit applied: when
+// limit is positive and holder already holds limit live claims for role, the
+// outcome is "at_cap" and nothing is taken. The count and the take happen
+// under the one lock, so N racing claims from a login holding none cannot
+// each observe room and all succeed. A renewal of an item the holder already
+// has is never refused: it is not a new runner. The last result is the
+// holder's live claim count for role after the call (the running figure a
+// refusal reports).
 func (st *clankerLaneClaimStore) ClaimCapped(role, repo string, number int, source, holder string, limit int) (clankerLaneClaim, string, *clankerLaneClaim, int) {
+	claim, status, blocked, running, _ := st.ClaimFleetCapped(role, repo, number, source, holder, limit, "", 0)
+	return claim, status, blocked, running
+}
+
+// ClaimFleetCapped is ClaimCapped plus the login-wide grant bound. The two
+// limits answer two different operator questions:
+//
+//   - instanceLimit (the relay's advertised fan-out) caps ONE worker
+//     instance: a farm worker works one item at a time, a relay with
+//     subagents as many as it advertised. It counts the exact holder.
+//   - loginLimit (the grant's max_runners), when positive, caps the claims
+//     every worker instance of login holds TOGETHER: "how many may this
+//     contributor run" is a question about the login, so a fleet of W
+//     workers behind one login holds at most loginLimit items however many
+//     instance strings it mints — the count cannot be reset by varying the
+//     instance. Zero means the grant sets no cap, the documented default,
+//     and only the per-instance bound applies.
+//
+// Both counts and the take happen under the one lock, so racing claims
+// cannot each observe room. A renewal of an item the holder already has is
+// never refused: it is not a new runner. The last two results are the
+// running figure a refusal reports and whether it was the login-wide cap
+// (not the instance limit) that refused.
+func (st *clankerLaneClaimStore) ClaimFleetCapped(role, repo string, number int, source, holder string, instanceLimit int, login string, loginLimit int) (clankerLaneClaim, string, *clankerLaneClaim, int, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
@@ -446,16 +490,20 @@ func (st *clankerLaneClaimStore) ClaimCapped(role, repo string, number int, sour
 	if existing, ok := st.claims[key]; ok {
 		if !strings.EqualFold(existing.Holder, holder) {
 			blocked := existing
-			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder)
+			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder), false
 		}
 		existing.ExpiresAt = now.Add(st.claimTTL())
 		existing.RenewedAt = now
 		st.claims[key] = existing
-		return existing, "renewed", nil, st.countByHolderLocked(normRole, holder)
+		return existing, "renewed", nil, st.countByHolderLocked(normRole, holder), false
 	}
 	running := st.countByHolderLocked(normRole, holder)
-	if limit > 0 && running >= limit {
-		return clankerLaneClaim{}, "at_cap", nil, running
+	if instanceLimit > 0 && running >= instanceLimit {
+		return clankerLaneClaim{}, "at_cap", nil, running, false
+	}
+	fleet := st.countByLoginLocked(normRole, login)
+	if loginLimit > 0 && fleet >= loginLimit {
+		return clankerLaneClaim{}, "at_cap", nil, fleet, true
 	}
 	claim := clankerLaneClaim{
 		Role:      normRole,
@@ -468,7 +516,7 @@ func (st *clankerLaneClaimStore) ClaimCapped(role, repo string, number int, sour
 		ExpiresAt: now.Add(st.claimTTL()),
 	}
 	st.claims[key] = claim
-	return claim, "claimed", nil, running + 1
+	return claim, "claimed", nil, running + 1, false
 }
 
 // Renew moves only the caller's own claim's expiry; a claim held by someone
@@ -625,6 +673,38 @@ func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
 		}
 	}
 	return n
+}
+
+// countByLoginLocked counts the live claims every worker instance of login
+// holds for role — the bare-login holder plus each "login#instance" one — so
+// the grant's max_runners bounds the login's whole fleet, not each worker
+// separately. Callers hold st.mu.
+func (st *clankerLaneClaimStore) countByLoginLocked(role, login string) int {
+	if login == "" {
+		return 0
+	}
+	n := 0
+	for _, claim := range st.claims {
+		if claim.Role == role && holderBelongsToLogin(claim.Holder, login) {
+			n++
+		}
+	}
+	return n
+}
+
+// holderBelongsToLogin reports whether holder is login itself or one of
+// login's worker instances ("login#instance"). Holders are always composed
+// server-side from the verified login, and the instance half is restricted to
+// letters, digits, dots, underscores and dashes, so the first '#' ends the
+// login and the split cannot be spoofed by an instance string.
+func holderBelongsToLogin(holder, login string) bool {
+	if strings.EqualFold(holder, login) {
+		return true
+	}
+	if i := strings.Index(holder, "#"); i >= 0 {
+		return strings.EqualFold(holder[:i], login)
+	}
+	return false
 }
 
 // liveClaim returns the claim for the item when a live one exists, and clears
@@ -1021,6 +1101,30 @@ func (s *Server) laneAdmissionHub() *ContributeWSHub {
 	return &ContributeWSHub{server: s}
 }
 
+// clankerLaneInstanceRE bounds a caller-supplied worker instance: the same
+// plain-name contract the presence roster applies. An instance lands in the
+// claim store, the lane's claimed_by field and the release audit, so it must
+// never carry caller-controlled punctuation or unbounded length.
+var clankerLaneInstanceRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// laneClaimHolder returns the claim-store holder for a caller: the verified
+// login, plus the caller's worker instance when it sent one
+// ("alice#worker-7"). Farms run many workers behind one shared GitHub login,
+// so the login alone cannot tell two workers apart — a second claim of the
+// same item from that login would land on the existing claim and answer
+// "renewed", and both workers would run the same turn. The instance makes
+// each worker its own holder for claim, renew and release; the gate and the
+// grant lookup stay keyed on the plain login, and the grant's max_runners
+// caps the login's whole fleet of instances together (ClaimFleetCapped), not
+// each worker separately.
+func laneClaimHolder(username, instance string) string {
+	instance = strings.TrimSpace(instance)
+	if instance == "" {
+		return username
+	}
+	return username + "#" + instance
+}
+
 func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clankerRoleClaimRequest, bool) {
 	var req clankerRoleClaimRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
@@ -1030,8 +1134,17 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	}
 	req.Role = normalizeAgentRole(req.Role)
 	req.Repo = strings.TrimSpace(req.Repo)
+	req.Instance = strings.TrimSpace(req.Instance)
 	if req.Role == "" || req.Repo == "" || req.Number <= 0 {
 		jsonError(w, "claim requests need role, repo and a positive number", http.StatusBadRequest)
+		return req, false
+	}
+	// An instance the store cannot key on safely is refused rather than
+	// silently dropped: dropping it would collapse every worker of the login
+	// onto one holder and re-create the duplicate-turn race the field exists
+	// to close.
+	if req.Instance != "" && !clankerLaneInstanceRE.MatchString(req.Instance) {
+		jsonError(w, "invalid instance: must be 1-64 characters of letters, digits, dots, underscores or dashes", http.StatusBadRequest)
 		return req, false
 	}
 	return req, true
@@ -1244,14 +1357,29 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// Capacity is the relay's fan-out when it advertised one, still bounded
 	// by the grant's max_runners (clankerLaneCapacity). A single-capacity
 	// relay holds one item; a relay with subagents may hold as many as it can
-	// run, so one relay can keep several lanes busy.
+	// run, so one relay can keep several lanes busy. The fan-out bounds ONE
+	// worker instance; the grant's max_runners separately bounds the login's
+	// whole fleet of instances, so a farm of workers behind one login cannot
+	// multiply the grant's cap by minting instance strings.
 	limit := s.clankerLaneCapacity(username, role)
-	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), username, limit)
-	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit}
+	fleetLimit := s.clankerGrantMaxRunners(username, role)
+	holder := laneClaimHolder(username, req.Instance)
+	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
+	extra := map[string]any{
+		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
+		// The live claim lifetime, so a worker renews at a fraction of what
+		// the store actually applies instead of guessing a compiled-in value.
+		"claim_ttl_s": int(claims.claimTTL() / time.Second),
+	}
 	if status == "at_cap" {
-		extra["max_runners"] = limit
 		extra["running"] = running
-		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this relay (its advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", username, running, role, limit)
+		if fleetCapped {
+			extra["max_runners"] = fleetLimit
+			extra["reason"] = fmt.Sprintf("contributor %q's workers already hold %d claim(s) of agent role %q together, the grant's max_runners of %d for the whole fleet of %q's worker instances; finish or release one, or ask an operator to raise the limit", username, running, role, fleetLimit, username)
+		} else {
+			extra["max_runners"] = limit
+			extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this worker instance (the relay's advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", holder, running, role, limit)
+		}
 	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
@@ -1273,8 +1401,12 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
-	claim, status, blocked := claims.Renew(role, repo, req.Number, username)
-	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": repo, "number": req.Number})
+	holder := laneClaimHolder(username, req.Instance)
+	claim, status, blocked := claims.Renew(role, repo, req.Number, holder)
+	writeClaimResult(w, status, claim, blocked, map[string]any{
+		"role": role, "repo": repo, "number": req.Number,
+		"claim_ttl_s": int(claims.claimTTL() / time.Second),
+	})
 }
 
 // handleClankerRoleWorkRelease serves POST /api/contribute/role-work/release.
@@ -1298,7 +1430,8 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		return
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
-	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, username, req.Outcome, req.Reason, req.HeadSHA)
+	holder := laneClaimHolder(username, req.Instance)
+	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
@@ -1323,8 +1456,9 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	writeClaimResult(w, status, clankerLaneClaim{}, blocked, extra)
 }
 
-// clankerLaneCapacity is how many lane items one holder may hold for role at
-// once: the relay's advertised fan-out, bounded by the grant's max_runners.
+// clankerLaneCapacity is how many lane items one of the login's worker
+// instances may hold for role at once: the relay's advertised fan-out, bounded
+// by the grant's max_runners.
 //
 // The fan-out is read from the relay's OWN auth_response capabilities: the
 // `parallel_sessions` capability's ParallelSessions (total sessions including
@@ -1332,7 +1466,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 // that advertises neither has capacity 1: it can work one item, so a second
 // claim is refused at_cap rather than stacked onto a relay that cannot run it
 // in parallel. max_runners on the grant, when set, still lowers the number (it
-// never raises it), so the operator's cap keeps winning.
+// never raises it), so the operator's cap keeps winning; the grant's
+// max_runners also bounds the login's whole fleet of instances together on
+// the claim endpoint (ClaimFleetCapped), so a farm of workers sharing one
+// login cannot multiply it.
 func (s *Server) clankerLaneCapacity(login, role string) int {
 	fanout := 1
 	if s != nil && s.contributeHub != nil {
@@ -1390,13 +1527,15 @@ func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
 // change-requested PRs) is deliberately NOT counted: it is offered to every
 // issue lane, so counting it would make every granted role "busy" whenever any
 // PR is red — the exact false "no runner registered" warning this feeds was
-// reported on roles whose own lanes are empty and whose runners the
-// autoscaler deliberately keeps at zero. None of the three reads touches the
-// forge — they are the same snapshots GET /api/contribute/role-work serves —
-// but the review lane's is the dearest (reviewQueueSnapshot re-reads the
+// reported on roles whose own lanes are empty and whose runners the autoscaler
+// deliberately keeps at zero. None of the three reads touches the forge —
+// they are the same snapshots GET /api/contribute/role-work serves — but the
+// review lane's is the dearest (reviewQueueSnapshot re-reads the
 // verdict/dispatch artifacts and re-ranks the queue), which is why this is
 // only consulted for a granted role with no live authorized runner, never per
-// roster row.
+// roster row. The OFFERABLE depth (items no live claim holds, and no admission
+// ladder refusal) is #25681's contribute_offerability.go surface: a scaler
+// reads that, not this raw count.
 func (s *Server) clankerRoleLaneDemand(role string) int {
 	if s == nil {
 		return 0

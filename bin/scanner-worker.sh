@@ -19,13 +19,15 @@
 # retryable read of a higher item failed (then the whole cycle stops and
 # retries rather than lowering the bar).
 #
-# Two workers on one laptop usually share one GitHub identity, and the hive
-# keys a claim by that identity: a second POST claim from the same identity
-# answers "renewed", not "held". The hive alone therefore cannot stop two local
-# instances from taking the same issue. The worker takes a local atomic claim
-# (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused rather than
-# copied) BEFORE the hive claim, from a ledger shared by every instance on the
-# machine. The hive claim is still authoritative for the rest of the fleet.
+# The claim is TWO locks, and the hive's is the authority: a local atomic
+# claim (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused
+# rather than copied) from a ledger shared by every instance on this
+# machine, then the hive's role-work claim through bin/lib/lane-claims.sh,
+# keyed on this worker's instance (the hub composes the holder as
+# login#instance, so the many workers sharing one GitHub identity serialize
+# across machines too). A 409 from the hub means another machine's worker
+# owns the item: the local claim is released and the next lane item is
+# taken, never a cheaper one.
 #
 # Usage:
 #   scanner-worker.sh run [--once]   run the loop in the foreground
@@ -51,10 +53,14 @@
 #   HIVE_SCANNER_LEDGER          local claim ledger shared by every instance on
 #                                this machine (default ~/.local/state/hive/scanner-lane)
 #   HIVE_SCANNER_POLL_SEC        idle poll interval seconds (default 60)
-#   HIVE_SCANNER_CLAIM_TTL       claim expiry seconds (default 1800, the hive's own
-#                                clankerLaneClaimTTL)
-#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the TTL,
-#                                and an explicit value is honoured as given
+#   HIVE_SCANNER_CLAIM_TTL       LOCAL ledger claim expiry seconds (default 1800).
+#                                The hub lease is separate: its lifetime is the
+#                                claim_ttl_s the hive grants (default 60s) and the
+#                                worker renews it at a third of that value
+#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the local
+#                                TTL (a third of the hub's claim_ttl_s once a hub
+#                                claim is held); an explicit value is honoured, but
+#                                never slower than a third of the hub lease
 #   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
@@ -72,6 +78,14 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 
+# The lane-claim client every Clanker entrypoint shares: the claim/renew/
+# release mechanics against the hive's role-work registry, keyed on this
+# worker's instance so one login's many workers serialize across machines.
+# Mechanics only — this worker owns the policy (retry the cycle when the hub
+# claim cannot be taken, never silently skip the lane's order).
+# shellcheck source=bin/lib/lane-claims.sh
+source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
 CONFIG_FILE="${HIVE_SCANNER_CONFIG:-$HOME/.config/hive/scanner-worker.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
   # shellcheck source=/dev/null
@@ -87,6 +101,9 @@ STATE="${HIVE_SCANNER_WORKER_STATE:-$HOME/.local/state/hive/scanner-worker}"
 LEDGER="${HIVE_SCANNER_LEDGER:-$HOME/.local/state/hive/scanner-lane}"
 WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
 WORKER_ID="$(printf '%s' "$WORKER_ID" | tr -c 'A-Za-z0-9._-' '_')"
+# The hub-side claim holder's instance for this worker: machine-unique, so
+# two pods reusing one worker id still hold separate claims.
+LANE_CLAIMS_INSTANCE="$(lane_claims_instance "$WORKER_ID")"
 STOP_MARKER="$STATE/stopped"
 PID_FILE="$STATE/worker.pid"
 # The renewer and the agent child are recorded too, so `stop` can finish them
@@ -101,11 +118,15 @@ POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
 # Renew at a third of the TTL so a turn longer than the TTL cannot be pruned
 # and re-claimed. An explicit RENEW_SEC is a test/ops override and is kept.
+# RENEW_SEC_EXPLICIT marks an operator- or test-set interval: it is honoured
+# as given for the local ledger, but a hub claim never beats slower than a
+# third of the hub's own claim_ttl_s (lane_claims_heartbeat_sec).
+RENEW_SEC_EXPLICIT=0
 if [[ -n "${HIVE_SCANNER_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_SCANNER_RENEW_SEC"
+  RENEW_SEC_EXPLICIT=1
 else
-  RENEW_SEC=$(( CLAIM_TTL / 3 ))
-  (( RENEW_SEC < 30 )) && RENEW_SEC=30
+  RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
@@ -217,12 +238,19 @@ lane_json() {
 }
 
 # lane_rows prints the lane in the exact order the hive returned it:
-# repo<TAB>number<TAB>claim_key<TAB>claimed_by<TAB>title. There is no sort
-# anywhere in this script, by design.
+# repo<US>number<US>claim_key<US>claimed_by<US>title, joined on the ASCII unit
+# separator (0x1f), not a tab. There is no sort anywhere in this script, by
+# design. The separator matters: bash's `read` treats a tab as IFS WHITESPACE,
+# so a run of tabs collapses and an item with an EMPTY claimed_by shifted its
+# title into claimed_by — every titled unclaimed item then read as held and
+# the worker skipped the whole lane. 0x1f is not IFS whitespace, so empty
+# fields keep their place. A newline inside a field would split the row the
+# same way, so the title's line breaks are flattened to spaces: unlike @tsv,
+# join() does not escape them, and one item must stay one line.
 lane_rows() {
   jq -r '.items[]?
-    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), (.title // "")]
-    | @tsv'
+    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), ((.title // "") | gsub("[\\n\\r]"; " "))]
+    | join("\u001f")'
 }
 
 lane_total() {
@@ -238,15 +266,6 @@ lane_reason() {
 # exclusion, its prune window handling and its renewal semantics.
 ledger() {
   HIVE_LANE_CLAIM_STATE="$LEDGER" "$BIN_DIR/reviewer-claim.sh" "$@"
-}
-
-claim_body() {
-  jq -nc --arg role "$ROLE" --arg repo "$1" --argjson number "$2" \
-    '{role:$role,repo:$repo,number:$number}'
-}
-
-posted_status() {
-  jq -r '.status // ""' 2>/dev/null || printf ''
 }
 
 # log_held_once records a held item and logs it only the first time this
@@ -346,43 +365,39 @@ stop_agent() {
 }
 
 release_claim() {
-  local repo="$1" number="$2" outcome="$3" body resp
+  local repo="$1" number="$2" outcome="$3"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  body="$(claim_body "$repo" "$number")"
-  body="$(printf '%s' "$body" | jq -c --arg outcome "$outcome" '. + {outcome:$outcome}')"
-  resp="$(http POST "$HIVE_URL/api/contribute/role-work/release" "$body" 2>/dev/null || true)"
-  local status
-  status="$(printf '%s' "$resp" | posted_status)"
-  case "$status" in
+  lane_claims_release "$repo" "$number" "$outcome"
+  case "$LANE_CLAIM_STATUS" in
     released) log "released $repo#$number (outcome=$outcome)" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
     held) log "could not release $repo#$number: the hive says another holder has it" ;;
-    *) log "released $repo#$number locally; the hive release answer was '${status:-none}' (outcome=$outcome)" ;;
+    *) log "released $repo#$number locally; the hive release answer was '${LANE_CLAIM_STATUS:-none}' (outcome=$outcome)" ;;
   esac
   ledger release "$repo" "$number" "$WORKER_ID" || true
 }
 
-start_renewer() {
-  local repo="$1" number="$2" body parent=$$
-  body="$(claim_body "$repo" "$number")"
+start_renewer() { # <repo> <number> <hub-claimed 0|1> <interval-seconds>
+  local repo="$1" number="$2" hub_claimed="$3" renew_sec="$4" parent=$$
   (
-    while sleep "$RENEW_SEC"; do
+    while sleep "$renew_sec"; do
       # The renewer is its own process and is not taken down with the worker.
       # If the worker is gone (killed before its cleanup ran), stop here
       # rather than holding the issue for the fleet until someone clears it.
       kill -0 "$parent" 2>/dev/null || exit 0
-      # Refresh the local claim and the hive claim together. If the hive no
-      # longer recognizes the claim (pruned, or taken over), stop renewing
-      # rather than fighting the lane.
-      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || exit 0
-      local resp status
-      resp="$(http POST "$HIVE_URL/api/contribute/role-work/renew" "$body" 2>/dev/null || true)"
-      status="$(printf '%s' "$resp" | posted_status)"
-      case "$status" in
-        renewed|claimed) ;;
-        *) exit 0 ;;
-      esac
+      # The hub lease renews FIRST, and a failed LOCAL renew stops the loop
+      # only when there is no hub claim: with a zero local TTL another
+      # worker's prune deletes the local claim mid-turn, and gating the hub
+      # renewal on the local renew would stop this loop before the hub was
+      # ever asked — the lease would lapse and another machine take the item
+      # over mid-turn. With the hub lease held, the hub claim is what
+      # serializes the fleet; the local ledger only adds same-machine
+      # locking, so its loss does not stop the heartbeat.
+      if [[ "$hub_claimed" == "1" ]]; then
+        lane_claims_renew "$repo" "$number" || exit 0
+      fi
+      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || [[ "$hub_claimed" == "1" ]] || exit 0
     done
   ) &
   RENEW_PID=$!
@@ -449,52 +464,65 @@ one_cycle() {
   # with the same TTL the hive uses, never a shorter one.
   ledger prune "$CLAIM_TTL" || true
 
-  local repo number claim_key claimed_by title body resp status
+  local repo number claim_key claimed_by title
   local chosen_repo="" chosen_number="" chosen_title="" chosen_lane=""
-  while IFS=$'\t' read -r repo number claim_key claimed_by title; do
+  local hub_claimed=0
+  while IFS=$'\x1f' read -r repo number claim_key claimed_by title; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if [[ -n "$claimed_by" ]]; then
       held_note "${claim_key:-$repo#$number}" "$repo#$number by $claimed_by"
       continue
     fi
-    # Local ledger first: the hive cannot tell two workers sharing one GitHub
-    # identity apart, but mkdir(2) can.
+    # Local ledger first: mkdir(2) is this machine's own exclusion.
     if ! ledger claim "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1; then
       held_note "${claim_key:-$repo#$number}" "$repo#$number by another local worker"
       continue
     fi
-    body="$(claim_body "$repo" "$number")"
-    if ! resp="$(http POST "$HIVE_URL/api/contribute/role-work/claim" "$body" 2>/dev/null)"; then
-      ledger release "$repo" "$number" "$WORKER_ID" || true
-      store_held
-      log "could not claim $repo#$number: the claim endpoint was unreachable; retrying the lane next cycle"
-      return 1
-    fi
-    status="$(printf '%s' "$resp" | posted_status)"
-    case "$status" in
-      claimed|renewed)
+    # Then the hub claim: the fleet-wide lease every machine shares, keyed
+    # on this worker's instance (login#instance) so the workers sharing one
+    # GitHub identity serialize too.
+    lane_claims_claim "$repo" "$number"
+    case "$LANE_CLAIM_RESULT" in
+      ok)
+        hub_claimed=1
         chosen_repo="$repo"
         chosen_number="$number"
         chosen_title="$title"
-        chosen_lane="$(printf '%s' "$resp" | jq -r '.claim.source // ""' 2>/dev/null || true)"
+        chosen_lane="$(printf '%s' "$LANE_CLAIM_JSON" | jq -r '.claim.source // ""' 2>/dev/null || true)"
         break
         ;;
-      held)
+      conflict)
         ledger release "$repo" "$number" "$WORKER_ID" || true
-        held_note "${claim_key:-$repo#$number}" "$repo#$number by $(printf '%s' "$resp" | jq -r '.held_by // "another holder"' 2>/dev/null || printf 'another holder')"
+        if [[ "${LANE_CLAIM_STATUS:-}" == "not_in_lane" ]]; then
+          # The lane offered it and the claim endpoint says it left the lane
+          # in between. Not a cheaper item; just no longer work.
+          log "skipped $repo#$number: the hive says it is no longer in the scanner lane"
+        else
+          held_note "${claim_key:-$repo#$number}" "$repo#$number by ${LANE_CLAIM_HELD_BY:-another holder}"
+        fi
         continue
         ;;
-      not_in_lane)
-        # The lane offered it and the claim endpoint says it left the lane in
-        # between. Not a cheaper item; just no longer work.
-        ledger release "$repo" "$number" "$WORKER_ID" || true
-        log "skipped $repo#$number: the hive says it is no longer in the scanner lane"
-        continue
-        ;;
-      *)
+      at_cap)
         ledger release "$repo" "$number" "$WORKER_ID" || true
         store_held
-        log "claim refused for $repo#$number with status '${status:-none}' (HTTP $(http_code)); retrying the lane next cycle"
+        log "claim refused for $repo#$number: this worker already holds its claim capacity; retrying the lane next cycle"
+        return 1
+        ;;
+      unavailable)
+        if [[ "${LANE_CLAIM_WARN_KIND:-}" == "instance-unaware" ]]; then
+          # An older hive keys claims on the bare login and cannot serialize
+          # this login's workers across machines; the local ledger still
+          # covers this machine, so continue on it, loudly.
+          log "hub claim for $repo#$number: $LANE_CLAIM_WARN_DETAIL; continuing on the local claim only"
+          chosen_repo="$repo"
+          chosen_number="$number"
+          chosen_title="$title"
+          chosen_lane=""
+          break
+        fi
+        ledger release "$repo" "$number" "$WORKER_ID" || true
+        store_held
+        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; retrying the lane next cycle"
         return 1
         ;;
     esac
@@ -523,9 +551,14 @@ one_cycle() {
 
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
-  log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}'; renewing every ${RENEW_SEC}s"
+  # The lease heartbeat: a third of the lifetime the hub granted when it is
+  # the authority, else the local TTL's third. An explicit RENEW_SEC is
+  # clamped to the hub's third, never left slower than the lease.
+  local renew_sec
+  renew_sec="$(lane_claims_heartbeat_sec "$RENEW_SEC" "$RENEW_SEC_EXPLICIT" "$hub_claimed" "$LANE_CLAIM_JSON")"
+  log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}'; renewing every ${renew_sec}s"
 
-  start_renewer "$chosen_repo" "$chosen_number"
+  start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
   local turn_rc=0
   run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane")" || turn_rc=$?
