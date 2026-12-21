@@ -280,6 +280,7 @@ func ciAwarenessPolicyFunc(cfg *config.Config) func() automerge.CIAwarenessPolic
 			Margin:            time.Duration(c.EffectiveMarginMinutes()) * time.Minute,
 			MaxSoak:           time.Duration(c.EffectiveMaxSoakMinutes()) * time.Minute,
 			BlockOnFailedRuns: c.BlocksOnFailedRuns(),
+			MaxAdvisoryHold:   time.Duration(c.EffectiveMaxAdvisoryHoldMinutes()) * time.Minute,
 			IgnoreWorkflows:   c.EffectiveIgnoreWorkflows(),
 			HoldLabels:        c.EffectiveHoldLabels(),
 			HoldTitleMarkers:  c.EffectiveHoldTitleMarkers(),
