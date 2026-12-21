@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v7.2.4)
+
+### Changed
+
+- docs + banner label: the merged ledger's forge feed (#25847)
+
 ## 2026-12-21 (v7.2.3)
 
 ### Fixed
