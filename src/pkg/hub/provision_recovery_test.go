@@ -188,10 +188,10 @@ func TestProvisionWatcherRequeuesNeverAttemptedInsteadOfTimeout(t *testing.T) {
 			<-done
 			t.Fatalf("never-attempted record was failed: error=%q", h.Error)
 		}
-		if h.ProvisionAttemptAt != "" {
+		if h.ProvisionAttemptAt != "" || h.ProvisionRequeues > 0 {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 	cancel()
 	<-done
@@ -206,8 +206,11 @@ func TestProvisionWatcherRequeuesNeverAttemptedInsteadOfTimeout(t *testing.T) {
 	if h.ProvisionAttemptAt == "" {
 		t.Error("never-attempted record was not requeued (no attempt marker)")
 	}
-	if h.ProvisionRequeues != 1 {
-		t.Errorf("provision_requeues = %d, want 1", h.ProvisionRequeues)
+	// The watcher polls every few ms, so a slow scheduler can let it requeue
+	// again before this goroutine observes the first one; what matters is that
+	// the record was requeued at least once and stays within the retry bound.
+	if h.ProvisionRequeues < 1 || h.ProvisionRequeues > maxProvisionRequeues {
+		t.Errorf("provision_requeues = %d, want 1..%d", h.ProvisionRequeues, maxProvisionRequeues)
 	}
 }
 

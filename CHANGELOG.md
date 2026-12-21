@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.11)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 82 attacks with a new malicious-change family (W01-W06), all six now withheld for untrusted authors by `dangerous.malicious_change`, so the measured block rate moves from 89.5% to 90.2% and the benign set to 18 cases. Operators can read the per-case outcomes in the red-team results page. ([#25775](https://github.com/hivecommons/hive/issues/25775))
+
+### Fixed
+
+- dashboard: guard the audit log path test seam against background readers (#25889)
+
+## 2026-12-21 (v6.358.10)
+
+### Changed
+
+- build(deps): Bump github.com/nats-io/nats-server/v2 from 2.15.3 to 2.15.4 in /src (#25875)
+
+## 2026-12-21 (v6.358.9)
+
+### Fixed
+
+- Pull requests returned to a contributor at `stage/072-returned-to-contributor` whose author is one of this hub's owners are now offered to the shared clanker lane when that owner's own clanker has no live relay here, or is itself a clanker identity, instead of silently waiting outside every lane — and a relay is no longer refused with "fix_pr_in_flight" merely because an old or unattended fix record exists for its login, so the scanner pool stops starving while returned work sits idle. An item stays with its owner while its clanker is live or a just-pushed head is still in CI or re-review (listed as withheld, never dropped silently), external contributors' pull requests are never carried by this lane, adoption-queued items are assignable to the fixing lane, and the board's caption agrees with the lane instead of saying it waits on a human ([#25844](https://github.com/hivecommons/hive/pull/25844)).
+
 ## 2026-12-21 (v6.358.8)
 
 ### Fixed
