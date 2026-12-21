@@ -163,6 +163,46 @@ func TestHoldGuardApprovedGuards(t *testing.T) {
 	}
 }
 
+func TestHoldGuardHeadApproval(t *testing.T) {
+	const head = "currenthead"
+	trusted := func(login string) bool { return login == "merger" || login == testHiveAppBotLogin }
+	approve := func(login, typ, commit, at string) map[string]any {
+		return map[string]any{"id": 1, "user": map[string]any{"login": login, "type": typ}, "state": "APPROVED", "commit_id": commit, "submitted_at": at}
+	}
+	cases := []struct {
+		name      string
+		reviews   []map[string]any
+		failPath  string
+		wantLogin string
+		wantOK    bool
+		wantErr   bool
+	}{
+		{"trusted approval of current head", []map[string]any{approve("merger", "User", head, "2026-12-20T14:47:11Z")}, "", "merger", true, false},
+		{"approval of old head", []map[string]any{approve("merger", "User", "oldhead", "2026-12-20T14:47:11Z")}, "", "", false, false},
+		{"untrusted approver", []map[string]any{approve("stranger", "User", head, "2026-12-20T14:47:11Z")}, "", "", false, false},
+		{"bot approver", []map[string]any{approve("merger", "Bot", head, "2026-12-20T14:47:11Z")}, "", "", false, false},
+		{"hive account approver", []map[string]any{approve(testHiveAppBotLogin, "User", head, "2026-12-20T14:47:11Z")}, "", "", false, false},
+		{"approval missing time", []map[string]any{{"id": 1, "user": map[string]any{"login": "merger", "type": "User"}, "state": "APPROVED", "commit_id": head}}, "", "", false, false},
+		{"later changes requested", []map[string]any{
+			approve("merger", "User", head, "2026-12-20T14:47:11Z"),
+			{"id": 2, "user": map[string]any{"login": "merger", "type": "User"}, "state": "CHANGES_REQUESTED", "commit_id": head, "submitted_at": "2026-12-20T14:50:00Z"},
+		}, "", "", false, false},
+		{"reviews error", nil, "/reviews", "", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := holdGuardTestClient(t, &holdGuardFixture{reviews: tc.reviews, failPath: tc.failPath})
+			login, ok, err := c.HoldGuardHeadApproval(context.Background(), "widgets", 7, head, trusted)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if ok != tc.wantOK || login != tc.wantLogin {
+				t.Fatalf("approval = (%q, %v), want (%q, %v)", login, ok, tc.wantLogin, tc.wantOK)
+			}
+		})
+	}
+}
+
 func TestHoldGuardHeadStillHeldPkg(t *testing.T) {
 	pr := func(state, sha string, labels ...string) map[string]any {
 		ls := make([]map[string]any, 0, len(labels))
