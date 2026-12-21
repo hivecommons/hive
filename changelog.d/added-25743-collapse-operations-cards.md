@@ -1,0 +1,1 @@
+- Every Operations card can now be collapsed to its header with a button at its right edge, and each browser remembers which cards are collapsed, so a phone can skip the cards you don't use ([#25743](https://github.com/hivecommons/hive/issues/25743)).

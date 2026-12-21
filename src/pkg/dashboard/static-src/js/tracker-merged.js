@@ -630,6 +630,16 @@
       const fact = typeof _stageTrackerTerminalFacts !== 'undefined' && _stageTrackerTerminalFacts ? _stageTrackerTerminalFacts[key] : null;
       return fact && fact.merged_by ? String(fact.merged_by).trim() : '';
     }
+    // Pure: the repo label on a Recent-merges row. It is the board's
+    // .ham-repo-chip — same palette slot from the repo's string hash — but a
+    // non-interactive label, not a filter button, so the row's only tab stop
+    // stays the PR number link. The short name is the text; owner/repo rides
+    // the tooltip and the accessible name.
+    function stageTrackerMergedRepoPillHtml(repo) {
+      const full = String(repo || '');
+      if (!full) return '';
+      return `<span class="ham-merged-repo ham-repo-chip ham-repo-chip-label ham-repo-tint-${stageTrackerRepoTint(full)}" title="${esc(full)}" aria-label="${esc(full)}">${esc(stageTrackerRepoShort(full))}</span>`;
+    }
     // Pure: the popover's inner HTML. filter (default: the tab's
     // _stageTrackerMergedFilter, when the page has one) narrows the list to
     // GET /api/merged-prs's answer for its since / merged-by / repo.
@@ -648,7 +658,7 @@
         // History opens the item's audit trail, ledger entry and row
         // (GET /api/audit/item, the admin MCP's item_history_read).
         const hist = e.repo && Number(e.number) > 0 ? `<button type="button" class="ham-merged-hist" data-action="openAuditItemHistory" data-arg0="${esc(String(e.repo))}" data-arg1="${n}" data-arg-types="s,j" data-stop="1" title="Everything the hive recorded about this PR">history</button>` : '';
-        return `<li><span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-repo">${esc(String(e.repo || ''))}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
+        return `<li>${stageTrackerMergedRepoPillHtml(e.repo)}<span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
       }).join('');
       let head = `<div class="ham-merged-pop-head"><span>Recent merges</span><span class="ham-merged-pop-sum">${esc(String(txt.today))} today · ${esc(String(txt.week))} this week · ${esc(String(txt.total30d))} in 30 days</span></div>`;
       let body = rows ? `<ol class="ham-merged-list">${rows}</ol>` : `<div class="ham-empty">No merges recorded yet.</div>`;

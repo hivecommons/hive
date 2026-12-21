@@ -232,6 +232,7 @@ auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run 
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.margin_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.max_soak_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.max_advisory_hold_minutes # bounds an advisory run's hold (pluk#584); yaml-only
 auto_merge.ci_awareness.block_on_failed_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.ignore_workflows[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.hold_labels[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only

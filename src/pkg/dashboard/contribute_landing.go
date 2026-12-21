@@ -400,6 +400,11 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .ops-card-collapse-toggle{background:none;border:0;color:inherit;font:inherit;padding:var(--sp-0);margin:var(--sp-0)}
 .ops-card-head .section-header-toggle{width:auto}
 .ops-card-collapse-toggle:focus-visible{outline:2px solid var(--cc-accent);outline-offset:3px;border-radius:var(--r-sm)}
+.ops-fold{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:1.55rem;height:1.55rem;margin-left:auto;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--text-muted);font:inherit;line-height:1;cursor:pointer}
+.ops-card-count~.ops-fold{margin-left:var(--sp-2)}
+.ops-fold:hover,.ops-fold:focus-visible{color:var(--text);border-color:var(--line-strong);background:var(--surface-2);outline:none}
+.ops-card.ops-card-folded>:not(.ops-card-head){display:none!important}
+.ops-card.ops-card-folded>.ops-card-head{border-bottom:0}
 .ops-card-title{font-size:var(--fs-base);color:var(--text);font-weight:600}
 .ops-filters{display:flex;gap:var(--sp-2);padding:var(--sp-5) var(--sp-7);border-bottom:1px solid var(--line-subtle);flex-wrap:wrap}
 /* .ops-scope (the Fleet work All/Mine chips, #6945) shares the chip LOOK with the
@@ -2965,6 +2970,8 @@ var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments'
 var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
 var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
 var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
+var OPS_FOLD_KEY='hive.ops.folded';
+var opsCardFoldingInit=false;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -3121,6 +3128,7 @@ function activateTab(t,push){
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
+    try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
     // PR-link lookup never delays the page. A throw must not abort the panels above.
     try{ccTriagePoll();}catch(e){console.error('ccTriagePoll failed',e);}
@@ -8439,6 +8447,11 @@ function initOpsCollapsiblePanels(){
     btn.addEventListener('click',function(){ccToggleOpsSection(sectionId);});
   });
 }
+function opsFoldRead(){try{var a=JSON.parse(localStorage.getItem(OPS_FOLD_KEY)||'[]');return Array.isArray(a)?a:[];}catch(e){return [];}}
+function opsFoldWrite(ids){try{if(ids.length)localStorage.setItem(OPS_FOLD_KEY,JSON.stringify(ids));else localStorage.removeItem(OPS_FOLD_KEY);}catch(e){}}
+function opsFoldApply(card,folded){var btn=card.querySelector('.ops-fold'),name=opsLayoutCardName(card);card.classList.toggle('ops-card-folded',folded);if(!btn)return;btn.setAttribute('aria-expanded',folded?'false':'true');btn.setAttribute('aria-label',(folded?'Expand ':'Collapse ')+name+' card');btn.setAttribute('title',folded?'Expand card':'Collapse card');var ch=btn.querySelector('.section-chevron');if(ch)ch.classList.toggle('collapsed',folded);}
+function opsFoldToggle(card){var id=card.getAttribute('data-ops-card'),folded=!card.classList.contains('ops-card-folded'),ids=opsFoldRead().filter(function(x){return x!==id;});if(folded)ids.push(id);opsFoldWrite(ids);opsFoldApply(card,folded);}
+function initOpsCardFolding(){if(opsCardFoldingInit)return;var cards=document.querySelectorAll('.ops-card[data-ops-card]');if(!cards.length)return;opsCardFoldingInit=true;var saved=opsFoldRead();Array.prototype.forEach.call(cards,function(card){var head=card.querySelector(':scope > .ops-card-head');if(!head||head.querySelector('[data-ops-section]'))return;var btn=document.createElement('button');btn.type='button';btn.className='ops-fold';var ch=document.createElement('span');ch.className='section-chevron';ch.setAttribute('aria-hidden','true');ch.textContent='▼';btn.appendChild(ch);head.appendChild(btn);btn.addEventListener('click',function(){opsFoldToggle(card);});opsFoldApply(card,saved.indexOf(card.getAttribute('data-ops-card'))>=0);});}
 
 // ── Ops panel reload-bridge cache ───────────────────────────────────────────────
 // On a page refresh the ready-work queue, opportunistic work, and my-work panels

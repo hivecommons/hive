@@ -2502,7 +2502,7 @@ and the Prow self-satisfy pass before it applies `lgtm` + `approved`. The gate
 | --- | --- |
 | `merge-hold:label:<label>` | The PR carries a hold label (`hold_labels`, default `needs-e2e`). Stage 085. |
 | `merge-hold:title:<marker>` | The title contains a hold marker (`hold_title_markers`, default "do not merge" / "do-not-merge", case-insensitive, so `[DO NOT MERGE]` holds). Stage 085. |
-| `ci-in-flight:<workflows>` | Any workflow run on the head SHA — or on the head branch, created after the head was pushed, from the PR's own head repository — is `queued`, `waiting`, `requested`, `pending` or `in_progress`, whatever its event (`pull_request`, `push`, `workflow_dispatch`, `schedule`, …). Stage 060 ("CI running"). |
+| `ci-in-flight:<workflows>` | Any workflow run on the head SHA — or on the head branch, created after the head was pushed, from the PR's own head repository — is `queued`, `waiting`, `requested`, `pending` or `in_progress`, whatever its event (`pull_request`, `push`, `workflow_dispatch`, `schedule`, …). An **advisory** run (below) holds at most `max_advisory_hold_minutes` and its reason says so: `ci-in-flight:mutation (advisory, held 12m/30m)`. Stage 060 ("CI running"). |
 | `ci-failed-run:<workflow>=<conclusion>` | The **latest** run of any workflow on the head concluded `failure`, `cancelled`, `timed_out` or `startup_failure` (`block_on_failed_runs`, default on). A later green run of the same workflow on the same head clears it; a `pull_request_target` run GitHub's default block refused before any job is GitHub's refusal and does not count. |
 | `ci-runs-unreadable` / `ci-awareness-deferred` | GitHub refused the listing (fail closed, retried next pass), or GitHub is pacing the hive and the head's runs are not cached (no cold read under rate-limit caution). |
 
@@ -2510,6 +2510,38 @@ and the Prow self-satisfy pass before it applies `lgtm` + `approved`. The gate
 (a labeler, a stale-bot). `needs-e2e` is also in the default
 `contributor_lane.exclude_labels` and `trusted_authors.exclude_labels`, so
 those lanes stop it at admission as `label:needs-e2e` too.
+
+**Required and advisory runs.** Waiting for every run, required or not, cost
+hivecommons/pluk#584 thirteen minutes: the PR was approved 5/5 while an
+advisory "Mutation" workflow ran for 50-plus minutes, and it held at merge
+admission until the reviewer's approval was invalidated by a base merge. On a
+repository whose branch protection hive cannot read, every check looks
+required, so an advisory job was indistinguishable from one the merge must
+wait for. The gate now classifies an in-flight run **without reading branch
+protection**:
+
+- The required set is the operator-declared `auto_merge.required_checks`
+  (per-repository `auto_merge.repos[].required_checks` included).
+- A run's checks are the head's check runs in the run's own check suite.
+- A run with a check in the required set is **required**: it holds without
+  bound, exactly as before.
+- A run with checks on the head but none required is **advisory**: it holds
+  while it is younger than `max_advisory_hold_minutes` (default 30) and is
+  released after, with one log line, and the merge proceeds on the required
+  checks.
+- A run whose workflow produced no check on the head at all is **unrelated**:
+  it holds nothing.
+- When the required set is **unknown** (no `required_checks` declared) every
+  run keeps the unbounded hold, which is the pre-existing behaviour;
+  `ignore_workflows` is the configured advisory list there, and those
+  workflows are not waited for at all.
+
+The escape hatch is kept at the bound: a `workflow_dispatch` end-to-end run of
+a workflow that is not in the required set still holds a green, approved head,
+just no longer past `max_advisory_hold_minutes`. A failed advisory run still
+blocks through `block_on_failed_runs`, and a run that has not published any
+check yet is left to the required-checks gate, which holds on a required check
+that has not reported.
 
 **Adaptive soak.** The contributor lane's soak stretches to how long the
 repository's CI usually takes. Per workflow the gate takes the `percentile`

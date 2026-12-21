@@ -1355,7 +1355,8 @@ type Issue struct {
 	// `hive:claim` marker comment, or an assignee. They are set together and
 	// only while governor.claims.enabled is on, so a hive with claims off
 	// emits an envelope byte-for-byte identical to before. ClaimSource is
-	// issueclaim.SourceMarker or issueclaim.SourceAssignee.
+	// issueclaim.SourceMarker, SourceAssignee or SourceLabel (the forge
+	// enumeration's label-derived claim).
 	//
 	// ClaimStartedAt is the marker's at= (the ledger record's "since when"),
 	// which lets Activity Detail render a live claim from the claim record

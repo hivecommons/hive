@@ -8155,24 +8155,10 @@ func (h *ContributeWSHub) logRoleClaimRejected(username, tier, role, reason stri
 
 // qualifiedManagedRepos returns the repositories this hive manages as
 // owner/repo, qualifying a bare project.repos entry with project.org (#22573).
-// Entries that cannot be qualified are left out.
+// Entries that cannot be qualified are left out. The rule lives on the config
+// (Config.ManagedRepos) because an @managed review verdict grant resolves
+// against the same set, so the board and review delivery cannot disagree
+// about what this hive serves.
 func qualifiedManagedRepos(cfg *config.Config) []string {
-	if cfg == nil {
-		return nil
-	}
-	var out []string
-	for _, r := range cfg.Project.Repos {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
-		if !strings.Contains(r, "/") {
-			if strings.TrimSpace(cfg.Project.Org) == "" {
-				continue
-			}
-			r = strings.TrimSpace(cfg.Project.Org) + "/" + r
-		}
-		out = append(out, r)
-	}
-	return out
+	return cfg.ManagedRepos()
 }
