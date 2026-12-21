@@ -27944,6 +27944,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return open + segs.join('') + '</svg>';
     }
 
+    // Pure: whether the row is parked on a person's decision — the human
+    // gate's "decision" reason (085, a needs-decision ask), not a CI
+    // finding and not a structured blocker or a missing App permission,
+    // which name their own pill. A pending decision belongs to the review /
+    // human gate, never to CI (quorum-companion#289: "CI 5/5 · required set
+    // unknown" sat in the CI chevron beside "Needs human · decision").
+    function stageTrackerOwesHumanDecision(item) {
+      if (!item || (item.via_pr ? 'pr' : item.kind) !== 'pr') return false;
+      if (String(item.unauthorized_step || '').trim()) return false;
+      if (item.blocker && String(item.blocker.short || '').trim()) return false;
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      if (mods.indexOf('needs-decision') >= 0) return true;
+      const need = typeof STAGE_TRACKER_NEEDS_DECISION === 'number' ? STAGE_TRACKER_NEEDS_DECISION : 85;
+      if (Number(item.stage) === need) return true;
+      return !!(item.decision_needed && String(item.decision_needed.question || '').trim());
+    }
+
     // Which chevron carries a row stuck at column 50 with no track in
     // motion: the track that has not settled — CI unless it passed, else
     // Review (a pending verdict or a sign-off). A row never shows no
@@ -27959,6 +27976,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the row's own stage, so Review is the lit chevron; CI is its
       // blocker only when a check is red (hivecommons/hive#17508).
       if (Number(item.stage) === 60 && on('ci') !== 'failing') return 'review';
+      // A person's decision is the review / human gate's chevron, not CI's,
+      // whatever CI's count reads. Only a red check — a CI finding the
+      // person is being asked to act on — keeps CI lit.
+      if (on('ci') !== 'failing' && typeof stageTrackerOwesHumanDecision === 'function' && stageTrackerOwesHumanDecision(item)) return 'review';
       if (on('ci') !== 'passing') return 'ci';
       return 'review';
     }
