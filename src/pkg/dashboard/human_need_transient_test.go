@@ -346,7 +346,10 @@ func TestFixerLaneAvailableReadsRuntimeAndModePauses(t *testing.T) {
 	}
 	enabled := config.AgentConfig{Enabled: true}
 	modePaused := cfgWith(enabled)
+	// scanner is scheduled in idle and paused in quiet, so the two modes
+	// differ only by the cadence the current mode selects.
 	modePaused.Governor = config.GovernorConfig{Modes: map[string]config.ModeConfig{
+		"idle":  {Cadences: map[string]config.Cadence{"scanner": "4h"}},
 		"quiet": {Cadences: map[string]config.Cadence{"scanner": "off"}},
 	}}
 	tests := []struct {
