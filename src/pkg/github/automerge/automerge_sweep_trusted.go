@@ -1351,9 +1351,9 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		}
 		if newHead != "" && !strings.EqualFold(newHead, headSHA) {
 			if _, carried, cerr := hgithub.CarryApprovedReviewAcrossCleanBaseMerge(ctx, c.gh, owner, repo, number, headSHA, newHead, "", time.Now().UTC()); cerr != nil {
-				c.warn("automerge: could not carry the approving verdict across the base update", "repo", displayRepo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
+				c.warn("automerge: could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
 			} else if carried {
-				c.info("automerge: approving verdict carried across a clean base merge", "repo", displayRepo, "pr", number, "from", headSHA, "to", newHead)
+				c.info("automerge: approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead)
 			}
 		}
 	}
