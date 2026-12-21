@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v7.2.5)
+
+### Changed
+
+- Inbox item cards now show a narrow grab bar on their left edge as the only place a drag starts, so the title, the chips and the action buttons keep a normal cursor and their click targets (dragging still files the item into a folder, and Enter on the bar opens the same Move to folder menu); a locked item is also tinted and carries a subtle "private" watermark, and both clear as soon as the item is unlocked.
+
+### Fixed
+
+- The reviewer work lane now counts only heads a reviewer can actually pick up, so the cluster autoscaler no longer keeps reviewer replicas up for pull requests the review swarm has already judged. A head with a settled aggregate verdict for its current head is withheld from offer (and refused at claim time) with the reason `review_settled` instead of being advertised as demand; a head whose aggregate is still being collected (`review_incomplete`) or that has no verdict yet is still offered. On a live hub this drops the reviewer lane's offerable depth from the whole queue to the claimable subset (observed 45 to 25, with the other 20 reported as withheld), so reviewer capacity follows real work rather than queue size.
+
 ## 2026-12-21 (v7.2.4)
 
 ### Changed
