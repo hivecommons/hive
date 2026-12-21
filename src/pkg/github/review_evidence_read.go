@@ -275,3 +275,101 @@ func ReviewEvidencePublicKey(path string) (string, error) {
 	}
 	return hex.EncodeToString(key.Public().(ed25519.PublicKey)), nil
 }
+
+// ReviewBundleState is the verified review evidence bundle's own reading of
+// a head: the head it covers, whether every configured perspective posted a
+// verdict for it, and its aggregate verdict (approve, changes_requested or
+// requires_human). It is read from the signed per-perspective bundle, not
+// from review-verdicts.json, so the stage pass can see a complete review
+// whose artifact aggregate has not caught up (hivecommons/hive#25460).
+type ReviewBundleState struct {
+	Head     string
+	Complete bool
+	Verdict  string
+}
+
+// VerifiedReviewBundleState loads and verifies the bundle for repo#number at
+// head and summarizes it. A missing, unreadable or unverifiable bundle is the
+// zero state: incomplete, no verdict, and the caller keeps today's routing.
+func VerifiedReviewBundleState(repo string, number int, head string, verifier ReviewEvidenceVerifier) ReviewBundleState {
+	if strings.TrimSpace(head) == "" {
+		return ReviewBundleState{}
+	}
+	b, err := LoadVerifiedReviewEvidence(ReviewEvidencePath("", repo, number, head), verifier)
+	if err != nil || b == nil {
+		return ReviewBundleState{}
+	}
+	return ReviewBundleStateFromEvidence(b)
+}
+
+// ReviewBundleStateFromEvidence summarizes b. Complete means every
+// perspective the bundle's policy snapshotted has a verdict for the head; a
+// bundle that recorded no perspective set is incomplete (the review's
+// coverage cannot be established). The aggregate is conservative: any
+// requires_human perspective keeps the head a person's, so a sibling's
+// change request never hides a security or risk decision; otherwise any
+// changes_requested / reject perspective makes it changes_requested, and
+// only an all-approve bundle approves.
+func ReviewBundleStateFromEvidence(b *evidence.Bundle) ReviewBundleState {
+	if b == nil {
+		return ReviewBundleState{}
+	}
+	state := ReviewBundleState{Head: strings.TrimSpace(b.HeadSHA)}
+	configured := b.Policy.Perspectives
+	if len(configured) == 0 {
+		return state
+	}
+	// The newest verdict per perspective; on a tie a non-approve wins, as the
+	// tracker's latest-verdict read does.
+	latest := map[string]evidence.Verdict{}
+	for _, v := range b.Verdicts {
+		p := strings.ToLower(strings.TrimSpace(v.Perspective))
+		if p == "" || strings.TrimSpace(v.Verdict) == "" {
+			continue
+		}
+		prev, ok := latest[p]
+		if !ok || v.RecordedAt.After(prev.RecordedAt) ||
+			(v.RecordedAt.Equal(prev.RecordedAt) && strings.EqualFold(prev.Verdict, "approve") && !strings.EqualFold(v.Verdict, "approve")) {
+			latest[p] = v
+		}
+	}
+	complete := true
+	allApprove := true
+	changes, human := false, false
+	for _, p := range configured {
+		v, ok := latest[strings.ToLower(strings.TrimSpace(p))]
+		if !ok {
+			complete = false
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(v.Verdict)) {
+		case "approve", "approved":
+		case "requires_human", "needs_decision":
+			human = true
+			allApprove = false
+		case "changes_requested", "reject", "rejected", "request_changes":
+			changes = true
+			allApprove = false
+		default:
+			allApprove = false
+		}
+	}
+	state.Complete = complete
+	// An incomplete bundle is not a decision: a perspective that has not
+	// posted yet could still route the head to a person or approve it, so
+	// reporting an aggregate here would turn partial coverage into a
+	// verdict (hivecommons/hive#25460). Callers act on Verdict only once
+	// Complete is true.
+	if !complete {
+		return state
+	}
+	switch {
+	case human:
+		state.Verdict = "requires_human"
+	case changes:
+		state.Verdict = "changes_requested"
+	case allApprove:
+		state.Verdict = "approve"
+	}
+	return state
+}

@@ -90,7 +90,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic("dashboard TestMain: cannot create temp data dir: " + err.Error())
 	}
-	auditLogPath = filepath.Join(testDataDir, "audit.jsonl")
+	setAuditLogPathForTest(filepath.Join(testDataDir, "audit.jsonl"))
 	contribAuditDirPath = filepath.Join(testDataDir, "contrib-audit")
 	// The first-delivery marker (#23269) lives on the data volume too; a
 	// test delivery must never write the REAL one on a hive host.

@@ -742,7 +742,11 @@ func TestStageTrackerAdoptionAuthorPersonReadsPresence(t *testing.T) {
 	if a.Nudges != 2 {
 		t.Fatalf("nudges = %d, want 2", a.Nudges)
 	}
-	if a.Text != "author-owned — @"+it.Author+" remains the owner; human availability is unknown" {
+	// A live clanker's author-person row stays with its own lane: the caption
+	// says who is live instead of "human availability is unknown". The shared
+	// clanker lane carries only this hive's owner's rework, so this row is not
+	// pooled (measured live, 2026-12-21).
+	if a.Text != "author-owned — @"+it.Author+" is live on its lane; nobody else may take it" {
 		t.Fatalf("text = %q", a.Text)
 	}
 	d := it.DecisionNeeded
