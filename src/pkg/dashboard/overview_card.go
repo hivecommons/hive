@@ -558,7 +558,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
 				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
-				OwnershipReasonReviewAnsweredCheckMissing:
+				OwnershipReasonReviewAnsweredCheckMissing, OwnershipReasonMergeGateFailedRun:
 				return cardBandTurnOther
 			}
 		}
