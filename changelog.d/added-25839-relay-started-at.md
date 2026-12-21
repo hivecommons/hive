@@ -1,0 +1,1 @@
+- Contributor relays now report when their process started, and the hub records it as `relay_started_at` on every `relay_connected` audit row, so an operator can tell a relay that restarted (and lost its task) from one that only lost its socket ([#25839](https://github.com/hivecommons/hive/issues/25839)).
