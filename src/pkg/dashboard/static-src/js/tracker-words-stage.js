@@ -141,6 +141,17 @@
       if ((n === 0 || n === 5) && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
       // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
+      // Open work reads "Open · <qualifier>" through the one shared helper.
+      // A stage/005 row is no exception: held → Open · hold, blocked →
+      // Open · blocked, a tracker/umbrella/filtered issue names its reason
+      // there too (operator directive, 2026-12-21). The literal branches
+      // below are fallbacks for harnesses that lift this function alone.
+      if ((n === 0 || n === 5) && typeof stageTrackerOpenQualifier === 'function') {
+        const q = stageTrackerOpenQualifier(item);
+        // A stage-0 row keeps its old two qualifiers; the wider vocabulary
+        // (tracker, filtered, RFC) is the excluded bucket's.
+        if (q && (n === 5 || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+      }
       if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';
       if (n === 0 && mods.indexOf('draft') >= 0) return 'Open · draft';
@@ -154,7 +165,7 @@
       const viaPR = item.kind === 'issue' && n >= 50 && (n !== 85 || item.via_pr) ? ' (its PR)' : '';
       switch (n) {
         case 0: return 'Open';
-        case 5: return 'Out of the pipeline';
+        case 5: return 'Open';
         case 10: return 'Waiting for a worker';
         case 15: return 'Triage needed' + triagePR;
         case 17: return 'Possibly exists · needs author';

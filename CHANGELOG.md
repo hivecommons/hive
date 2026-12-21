@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.359.1)
+
+### Changed
+
+- Activity-monitor rows in `stage/005-excluded` now read as ordinary open work: `Open · <reason>` (held, blocked, umbrella, tracker, filtered, held for a person, or open for discussion) through the same qualifier helper as every other open row, instead of "Out of the pipeline". The classification, the bucket's membership and the stage ladder are unchanged, the reason stays visible in the row word and detail, and the row keeps its stage number so it sorts and pages among open rows rather than sinking below a blank stage. Held items keep their existing `Open · hold` treatment.
+- The Activity Monitor now says a merge-train member's state in plain words on its row, beside the train rail — "merge train · front", "merge train · rebase possible", "merge train · rebasing" and "merge train · rebase failed · needs a person" — instead of leaving the operator to read a rail accent and a bare position ([#15117](https://github.com/hivecommons/hive/issues/15117)). The phrases come from one table keyed by the merge-train state the hive already records, so a new state cannot reach the board as a slug; rows the lane holds out of the train (a duplicate, a claim conflict, an admitted candidate) keep their own existing words — the gate pill and the overlap badge — and only presentation changed: admission order, rebase attempts and governor settings are untouched.
+
+## 2026-12-21 (v6.359.0)
+
+### Added
+
+- The forge stage sync now applies the PR stage vocabulary (050 review-pending through 100 merge-queue) to Forgejo change requests, computed from the CI status the enumeration reads, the reviewer's recorded verdicts, and the merge-eligible list the sweep published, each keyed by repo, number and head. A PR advances as its facts settle and is not walked back on a transient snapshot gap (a stage label that appears between enumeration and write is the one window), parked (held) PRs are left alone, `engine.mode: shadow` writes nothing, so forge PRs walk the HAM chevrons through CI, review, and merge instead of sitting at stage 0 ([#25723](https://github.com/hivecommons/hive/issues/25723)).
+
+## 2026-12-21 (v6.358.12)
+
+### Fixed
+
+- The permissions watcher no longer floods the log with one `chown failed` WARN per path once more than 4096 distinct paths fail their chown with EPERM: paths past the gave-up set's capacity now fold into the existing one-line-per-tick summary like any other path past the per-path budget, instead of each earning an individual WARN through the deduper (4087 lines in ten minutes on one hive; hivecommons/hive#25877).
+
 ## 2026-12-21 (v6.358.11)
 
 ### Changed
