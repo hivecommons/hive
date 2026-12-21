@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.353.0)
+
+### Added
+
+- Both relay launchers — the Justfile recipe and hivectl's built-in checkout-free one — start a small gateway forwarder for a relay's local model server bound only to loopback, so the container reaches it through the host alias without host networking; the forwarder accepts only connections that present the relay's model server key and the launch refuses to start one without a key, so a loopback-only server is never exposed unauthenticated to other containers or the LAN ([#25178](https://github.com/hivecommons/hive/issues/25178)).
+- The forge enumeration now carries issue claim facts: the forge relay's `hive/claimed-by-*` labels and assignees populate the live-claim fields (TTL-bounded off the issue's activity, the same bound the assignee inference applies on GitHub), and an open change request whose body or title names an issue with a closing keyword ("Fixes #N") gives that issue covered-by-open-PR context with the synthesised label, so forge issues walk the stage ladder past actionable. `ChangeRequest` now carries the body that linkage reads ([#25723](https://github.com/hivecommons/hive/issues/25723)).
+
+### Changed
+
+- `review.external_verdicts.grants` can scope a reviewer grant by owner (`owner/*`) or by the set the hive itself manages (`@managed`) instead of enumerating every `owner/name`, and `*` covers every repository for a single-tenant hive. Matching is case-insensitive on the repository, exact on the login, and a login with no grant is still refused. Previously every repository the hive started covering refused outside review verdicts at delivery until the operator edited the grant, wasting the completed review; now an `@managed` grant extends and revokes delivery as `project.repos` changes, with the refusal naming the grant and the scopes it carried.
+
 ## 2026-12-21 (v6.352.1)
 
 ### Fixed
