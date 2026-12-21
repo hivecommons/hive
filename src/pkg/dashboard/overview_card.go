@@ -897,6 +897,9 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	item := v.item
 	r := item.Reason
 	code := "verdict:" + r
+	if spec, ok := laneWithheldReasons[r]; ok {
+		return cardBand(spec.band, code, spec.card)
+	}
 	switch r {
 	case withheldReasonCooldown, withheldReasonFailureCooldown, withheldReasonRepoUnmintable, withheldReasonLiveGate:
 		what := "In a cooldown"
@@ -978,18 +981,6 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 	case withheldReasonHumanOnly:
 		// The same band a needs-human park gets (parkedOwnership).
 		return cardBand(cardBandReview, code, "It waits on something only a person can do (needs-human or human-only).")
-	case withheldReasonBlocked:
-		return cardBand(cardBandWaitingOnItem, code, "The `blocked` workflow label keeps it off the queue until the blocker clears.")
-	case withheldReasonNeedsHuman:
-		return cardBand(cardBandReview, code, "It waits on a person (`needs-human`).")
-	case withheldReasonMetaTracker:
-		return cardBand(cardBandNotWork, code, "A standing meta-tracker; its child issues carry the work.")
-	case withheldReasonPartiallyAddressed:
-		return cardBand(cardBandDecide, code, "It is marked partially-addressed; a person decides what remains.")
-	case withheldReasonSettledAfterPush:
-		return cardBand(cardBandWorking, code, "It was released after a push; CI or review owns it until its head moves.")
-	case withheldReasonClosedRow, withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
-		return cardBand(cardBandNotWork, code, "The board counted it, but it is not a workable row.")
 	case contributorAdmissionReasonWorkflowBlocked, contributorAdmissionReasonDependencyBlocked, contributorAdmissionReasonDependencyUnknown,
 		convergence.ReasonWaitingForDependency, convergence.ReasonDependencyUnknown:
 		return cardBand(cardBandWaitingOnItem, code, "Another issue or PR must finish first.")

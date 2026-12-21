@@ -318,7 +318,9 @@ type clankerRoleWorkResponse struct {
 	// the same sum of len(repo.ActionableIssues) the health/status surfaces
 	// report. On the issue lane every one of them appears in Items or
 	// Withheld, so the pair reads honestly: "10 actionable, 0 offerable" is
-	// a lane that refuses all ten, not ten claimable items.
+	// a lane that refuses all ten, not ten claimable items. Fix-queue pull
+	// requests are offered in Items too but are not board rows, so
+	// OfferableTotal and LaneTotal count them and ActionableTotal does not.
 	ActionableTotal int `json:"actionable_total"`
 	// Withheld are the lane items the ONE admission ladder refuses, each with
 	// its reason. Nothing in the lane is silently dropped: on the issue lane
@@ -1915,8 +1917,9 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 // the ONE admission ladder, a role-band mismatch, a post-push settlement), or
 // it is offered. A raw row that cannot be read, is closed, or was enumerated
 // twice gets an accounting reason rather than disappearing. The returned
-// count is the board's actionable total, so items + withheld equals it by
-// construction.
+// count is the board's actionable total, so the items + withheld returned here
+// equal it by construction. (The page also offers fix-queue pull requests,
+// which are not board rows; see clankerUnclaimedItems.)
 //
 // Per-connection gates the dispatcher adds on top (a relay's repo scope, its
 // declared capabilities, its own push holds) are not applied here: the lane
@@ -1946,9 +1949,11 @@ func (s *Server) clankerIssueLaneItems(role string) ([]clankerRoleWorkItem, []cl
 		repoRefusal := ladder.repoRefusal(repo)
 		for _, raw := range repo.ActionableIssues {
 			actionableTotal++
-			issue, ref, ok := decodeActionableIssueRow(repo.Full, raw)
-			if !ok {
-				withheld = append(withheld, clankerAccountingWithheldRow(repo.Full, nil, withheldReasonUnreadableRow))
+			// skip already names a row that failed to decode, so the error
+			// itself adds nothing here.
+			issue, ref, skip, _ := readActionableIssueRow(repo.Full, raw)
+			if skip != "" {
+				withheld = append(withheld, clankerAccountingWithheldRow(repo.Full, issue, skip))
 				continue
 			}
 			// From here every candidate leaves through exactly one append.
@@ -1992,14 +1997,6 @@ func (s *Server) classifyIssueLaneCandidate(
 	seen map[string]bool,
 ) (*clankerRoleWorkItem, *clankerRoleWorkWithheld) {
 	cand := withheldCandidateFrom(repo.Full, ref, issue)
-	if state, _ := issue["state"].(string); strings.EqualFold(state, "closed") {
-		w := clankerAccountingWithheldRow(repo.Full, issue, withheldReasonClosedRow)
-		return nil, &w
-	}
-	if ref.Key() == "" {
-		w := clankerAccountingWithheldRow(repo.Full, issue, withheldReasonUnreadableRow)
-		return nil, &w
-	}
 	key := clankerLaneClaimKey(role, repo.Full, ref.Number)
 	if seen[key] {
 		w := clankerAccountingWithheldRow(repo.Full, issue, withheldReasonDuplicateRow)
@@ -2114,21 +2111,6 @@ func hasLabelSegmentFold(labels []string, want string) bool {
 		}
 	}
 	return false
-}
-
-// decodeActionableIssueRow decodes one element of repo.ActionableIssues the
-// same way forEachActionableIssue does, but keeps closed and identity-less
-// rows so the caller can account for them instead of skipping them.
-func decodeActionableIssueRow(repoFull string, raw any) (map[string]any, worksource.Ref, bool) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	var issue map[string]any
-	if err := json.Unmarshal(b, &issue); err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	return issue, refFromIssueMap(repoFull, issue), true
 }
 
 // clankerAccountingWithheldRow is the withheld row for a board-counted row

@@ -329,6 +329,9 @@ var filteredMapKeys = map[string]bool{
 // the string the relay already prints. Ladder codes that ARE filtered keys
 // (the repository gates, the live gate) pass through unchanged.
 func withheldFilteredKey(reason string) string {
+	if spec, ok := laneWithheldReasons[reason]; ok {
+		return spec.filtered
+	}
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
@@ -358,15 +361,6 @@ func withheldFilteredKey(reason string) string {
 		// A train member waiting for its front is not offered to any worker
 		// until its turn: the same class as the other exclusions.
 		return filterExcluded
-	case withheldReasonBlocked, withheldReasonNeedsHuman, withheldReasonMetaTracker,
-		withheldReasonPartiallyAddressed, withheldReasonClosedRow,
-		withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
-		// Standing-label and accounting refusals are exclusions, not claims.
-		return filterExcluded
-	case withheldReasonSettledAfterPush:
-		// Released after a push: CI/review own the item, the same reason the
-		// dispatcher counts an in-flight refusal under.
-		return filterInFlight
 	}
 	if filteredMapKeys[reason] {
 		return reason
@@ -383,6 +377,9 @@ func withheldFilteredKey(reason string) string {
 // "claimed by @Karibhou". It names the evidence, not just the code, so an
 // operator can act without opening the Withheld panel.
 func withheldShortPhrase(w AdmissionWithheldItem) string {
+	if spec, ok := laneWithheldReasons[w.Reason]; ok {
+		return spec.short
+	}
 	switch w.Reason {
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
@@ -451,24 +448,6 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
 		return "nothing to do"
-	case withheldReasonBlocked:
-		return "blocked"
-	case withheldReasonNeedsHuman:
-		return "needs a human"
-	case withheldReasonMetaTracker:
-		return "meta-tracker"
-	case withheldReasonPartiallyAddressed:
-		return "partially addressed"
-	case withheldReasonSettledAfterPush:
-		return "pushed; owned by CI/review"
-	case withheldReasonClosedRow:
-		return "closed row"
-	case withheldReasonUnreadableRow:
-		return "unreadable row"
-	case withheldReasonDuplicateRow:
-		return "duplicate row"
-	case withheldReasonUnclassified:
-		return "unclassified"
 	// The repository-level refusal codes repoRefusal and selectTask count
 	// under the same keys (the filteredMap vocabulary): a wire key that
 	// reaches a lane or board row must render words in the same register as
