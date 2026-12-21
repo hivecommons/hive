@@ -296,6 +296,13 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
+    /* The merge train's plain state beside its rail: the words wear the
+       train's own accent (--ham-train-accent from .ham-row.ham-train) so the
+       chip and the rail read as one train; a state a person must resolve
+       (rebase failed, a duplicate pick, a claim conflict) reads in the error
+       colour. Tokens only. */
+    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
+    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
