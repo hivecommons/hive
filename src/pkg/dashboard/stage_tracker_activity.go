@@ -583,7 +583,7 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
-		if !a.RequiredKnown && out.ChecksTotal > 0 && out.ChecksPassed == out.ChecksTotal {
+		if !a.RequiredKnown && len(a.Required) == 0 && out.ChecksTotal > 0 && out.ChecksPassed == out.ChecksTotal {
 			// Green for merge admission, not a verdict about the required
 			// set: the head has check runs, every one of them passed (a
 			// skipped or neutral run counts as passed, as the merge gate
@@ -591,9 +591,14 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			// decision verbs used to read this head as inconclusive, so an
 			// approval or a merge was never offered while the automerge
 			// lane — which lets the merge endpoint enforce the required
-			// checks it cannot read — would have taken it. The caption
-			// still names the unknown set, and a head with a failure, a
-			// pending check or no check run at all stays refused.
+			// checks it cannot read — would have taken it. Gated on hive
+			// holding no required names at all: names whose producer
+			// binding is missing (RequiredKnown false with names) keep the
+			// unknown refusal, since a passing run of a required name
+			// cannot be attributed to the producer that requires it. The
+			// caption still names the unknown set, and a head with a
+			// failure, a pending check or no check run at all stays
+			// refused.
 			out.State = "passing"
 			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
