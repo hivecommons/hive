@@ -110,14 +110,16 @@ the new line's branch unless noted:
    branch's copy names its own channels in the three `publish-image-tags.sh`
    calls (`<branch> <include-latest> <channels>`) and the matching
    `SIGN_LATEST_TAG` / `RELEASE_BRANCH` / `CHANNELS` env on the cosign
-   signing steps. The stable line takes `true candidate` (candidate
-   plus `:latest`); flipping one branch without the other leaves two lines
-   retagging `candidate` and `:latest` on every merge. `stable` is promoted
+   signing steps. `v5` and `v4` pass `false ""` (no channel, no
+   `:latest`; `:latest` moves only with `:stable` in `promote-stable.sh`); the
+   channel-owning line passes only the channels it owns. Flipping one branch
+   without the other leaves two lines retagging the same channel
+   on every merge. `stable` is promoted
    from the default branch only, and `candidate` is one repository-wide tag,
    so `promote-stable.yml` must not be dispatched from a line that does not
    own it. Cutting a line as a *release* line and moving the *channels* to it
    are separate decisions: `v6` was cut on 2026-11-07 keeping `edge` +
-   `v6-latest`, while `v5` kept `candidate`, `:latest` and `stable`.
+   `v6-latest`, while `v5` kept `stable` until `:latest` and `candidate` moved to the `v6` lane ([#25245](https://github.com/hivecommons/hive/issues/25245)).
 8. **The first release consumes the whole `changelog.d/` backlog.** A new
    line's `## Unreleased` has never been emptied, so its first release
    compiles every fragment it has accumulated. Every one must pass

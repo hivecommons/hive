@@ -576,6 +576,11 @@ fi
 # corrupt value leaves no half-written credential behind. The variable is
 # unset afterwards — the relay and CLI children have no reason to inherit a
 # second copy of the credential in their environment.
+# The marker beside the materialized file tells hive-quota-publisher this
+# login is the launcher's own, so it may refresh an expired access token
+# there (#23422); a stale marker from an earlier run is removed first so a
+# credential this launcher did not write is never treated as its own.
+rm -f "${HOME}/.claude/.credentials.json.hive-launcher" 2>/dev/null || true
 if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
   mkdir -p "${HOME}/.claude"
   _cred_tmp="$(mktemp "${HOME}/.claude/.credentials.json.tmp.XXXXXX")"
@@ -583,12 +588,47 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
       && [[ -s "$_cred_tmp" ]]; then
     chmod 600 "$_cred_tmp"
     mv "$_cred_tmp" "${HOME}/.claude/.credentials.json"
+    ( umask 077 && : > "${HOME}/.claude/.credentials.json.hive-launcher" )
     echo "Claude credential materialized from the delivered secret."
   else
     rm -f "$_cred_tmp"
     echo "WARNING: HIVE_CLAUDE_CREDENTIALS_B64 was set but did not decode to a non-empty file; ignoring it." >&2
   fi
   unset HIVE_CLAUDE_CREDENTIALS_B64 _cred_tmp
+else
+  # An isolated container (src/examples/contributor-isolated) keeps its own
+  # login in a dedicated HOME volume that no host CLI shares, signed in once
+  # with `claude auth login`. Its compose file opts in so the publisher may
+  # refresh that login once the access token expires while idle (#25243).
+  # Only a regular file owned by this uid is marked, never a symlink: a
+  # mounted host ~/.claude stays the host CLI's to refresh (#7922, #22403).
+  # Accepts the same truthy spellings as is_truthy (config/backends.conf),
+  # which this launcher may run without, and names any other value instead of
+  # silently ignoring it.
+  _cred_opt_in=0
+  case "${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED:-}" in
+    1|true|TRUE|yes|YES|on|ON) _cred_opt_in=1 ;;
+    ""|0|false|FALSE|no|NO|off|OFF) ;;
+    *) echo "WARNING: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED} is not a recognized boolean; treating it as off." >&2 ;;
+  esac
+  if [[ "$_cred_opt_in" == "1" ]]; then
+    _cred="${HOME}/.claude/.credentials.json"
+    if [[ -f "$_cred" && ! -L "$_cred" && -O "$_cred" && ! -L "${HOME}/.claude" ]]; then
+      if ( umask 077 && : > "${_cred}.hive-launcher" ) 2>/dev/null; then
+        echo "Claude credential in this container's own HOME marked as launcher-owned."
+      else
+        echo "WARNING: could not create the launcher-owned marker next to ${_cred} (is ~/.claude writable?); leaving the Claude credential unrefreshed." >&2
+      fi
+    elif [[ ! -e "$_cred" && ! -L "$_cred" ]]; then
+      # No Claude login in this HOME (e.g. a Codex-only setup): nothing to
+      # mark, and nothing the operator needs to act on.
+      :
+    else
+      echo "WARNING: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED is set but ${_cred} is not a regular file owned by this user; not marking it." >&2
+    fi
+    unset _cred
+  fi
+  unset _cred_opt_in
 fi
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND:-}" == "1" ]]; then
