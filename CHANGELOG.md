@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.4)
+
+### Fixed
+
+- A stage reason that keeps returning an item between the same stages now has a named cycle budget and a terminating fallback (adopt, reroute or needs-human), counted per head and exposed as `stall_cycles` on the Activity monitor row; an item that cycled on the same reason indefinitely (hivecommons/crux#210 went 085 → 072 → 085 five times on `author-permission-missing`) is adopted, rerouted or escalated to the operator once instead of ping-ponging again, and an unmapped reason defaults to needs-human.
+
+## 2026-12-21 (v6.355.3)
+
+### Fixed
+
+- The local reviewer farm now offers a head again while the hive still owes it perspectives, instead of dropping it at the first recorded perspective, so a partly reviewed PR such as hivecommons/hive#25460 can be topped up rather than staying invisible to the farm forever. The review queue carries a new `review_incomplete` field (true when every perspective that reported approved but the head is still short) and the farm keys on it; a fully reviewed head with findings or a changes_requested verdict is not re-offered.
+
+## 2026-12-21 (v6.355.2)
+
+### Fixed
+
+- The hold guard no longer re-holds a pull request whose current commit a trusted merger already approved on GitHub, so lifting a hold, updating the branch and then approving no longer needs a second approval ([#25725](https://github.com/hivecommons/hive/issues/25725)).
+
 ## 2026-12-21 (v6.355.1)
 
 ### Fixed
