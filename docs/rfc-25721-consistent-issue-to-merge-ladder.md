@@ -389,7 +389,8 @@ Each invariant is stated so a test can pin it against the current labels.
    *Test:* the reconciler heals any item carrying two stage labels (existing
    `healed` path, `enforce_test.go`); the stage pass plans a stage or records
    a no-stage reason for every enumerated open item, counted in a metric; the
-   unstaged backfill (in flight) drives the count to zero.
+   unstaged backfill ([#25731](https://github.com/hivecommons/hive/pull/25731))
+   drives the count to zero.
 2. **Every stage names an owner.** Every row of `stagelabels.Table` has a
    named owner (the Owner column of the ladder above), and the tracker
    renders that owner's word on the row. `stagelabels.Definition` has no
@@ -474,9 +475,9 @@ stages `070 Fixing`, `071 Needs author`, `072 Returned to contributor` and
 
 ## Stuck-rule fixes this RFC references, not duplicates
 
-These are in flight as separate PRs
-([#25727](https://github.com/hivecommons/hive/pull/25727) and
-[#25731](https://github.com/hivecommons/hive/pull/25731)); they change
+These are separate PRs
+([#25727](https://github.com/hivecommons/hive/pull/25727), merged, and
+[#25731](https://github.com/hivecommons/hive/pull/25731), in flight); they change
 behaviour, this RFC does not. They are listed because they are the actionable half of the operator's
 "make it harder for items to get stuck" directive, and each is an instance of
 an invariant above:
@@ -509,8 +510,8 @@ Ordered, each step one PR, docs first:
 3. **Board fixes** - any rendering that violates the consistency rules
    (a derived label animating needs-human, a `040` row drawn as an ask).
    UI-only. Risk: low; verify against the tracker payload.
-4. **The in-flight stuck-rule PRs** - behaviour changes tracked on their own
-   threads, each verified against its invariant.
+4. **The stuck-rule PRs** - behaviour changes tracked on their own threads,
+   each verified against its invariant (#25727 merged, #25731 in flight).
 
 The three smallest follow-up PRs after this one:
 
