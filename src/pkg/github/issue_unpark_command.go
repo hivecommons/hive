@@ -1316,7 +1316,7 @@ func renderUnparkLabelDrivenAcceptedReply(actor, decision string, removed, kept 
 			// the pipeline because of what its stage reason names (a hold, a
 			// blocker, the issue filter, a standing-meta rule), and deleting
 			// the stage would not admit it — the next sweep re-derives it.
-			fmt.Fprintf(&b, " `%s` stays: the issue is outside the pipeline for now, and its stage reason names why (a hold, a blocker, the issue filter or a standing meta issue). Removing this stage would not admit it — Hive derives it again on the next sweep — so lift what the reason names instead.", stayingStage)
+			fmt.Fprintf(&b, " `%s` stays: the issue is outside the pipeline for now, and its stage reason names why (a hold, a blocker, the issue filter or a standing meta issue). Removing this stage would not admit it - Hive derives it again on the next sweep - so lift what the reason names instead.", stayingStage)
 		} else {
 			fmt.Fprintf(&b, " `%s` stays: a label left on the issue still parks it for a person, so agents will not pick it up until that label is removed.", stayingStage)
 		}
