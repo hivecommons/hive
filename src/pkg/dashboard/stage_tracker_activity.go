@@ -883,6 +883,16 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		out.Caption = "Review approved · carried across a clean base merge"
 		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
 		source = "clean-base-merge-carry"
+	} else if agg.Delta.SamePatch {
+		// The head moved (a rebase or re-push) but the PR's three-dot diff
+		// against its base did not change, so the earlier verdict answers this
+		// exact change. Say it was carried and that no reviewer read this
+		// head, so the row never reads as a fresh review.
+		out.Detail = fmt.Sprintf("The PR's diff against its base is identical at both heads, so the verdict from %s still answers this commit and no reviewer read it. A note recording the carry was posted on the PR.", from)
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		source = "same-patch-carry"
 	} else {
 		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
 		if note := strings.TrimSpace(agg.Delta.Note); note != "" {

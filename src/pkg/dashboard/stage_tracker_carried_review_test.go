@@ -54,6 +54,20 @@ func TestStageTrackerReviewActivityCarriedVerdictIsNotNotStarted(t *testing.T) {
 		t.Fatalf("carried approve = %+v", got)
 	}
 
+	// A same-patch carry (the head moved but the PR's diff against the base
+	// did not) says so, and says a note was posted on the PR: this carry is
+	// visible, so it must not claim nothing was published.
+	samePatch := *agg
+	samePatch.Verdict, samePatch.MergeEligible = review.VerdictApprove, true
+	samePatch.Delta = &review.DeltaReviewInfo{PreviousHead: "26fe096bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Trivial: true, SamePatch: true, BaseDelta: []string{"src/docs/guide.md"}}
+	if got := stageTrackerReviewActivity(pr, nil, &samePatch, review.DispatchState{}, nil, now); got.State != "approved" ||
+		!strings.Contains(got.Caption, "carried from 26fe096") ||
+		!strings.Contains(got.Detail, "identical at both heads") ||
+		!strings.Contains(got.Detail, "posted on the PR") ||
+		!strings.Contains(got.Source, "same-patch-carry") {
+		t.Fatalf("same-patch carried track = %+v", got)
+	}
+
 	// A head the swarm reviewed itself is untouched by this path.
 	reviewed := *agg
 	reviewed.Delta = nil

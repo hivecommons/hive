@@ -3769,7 +3769,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				"primary", cfg.Review.FixerAgent, "agent", k.Agent)
 		}
 	}
-	recordReviewDeltaRestamps(plan, logger)
+	var carryPoster reviewCommentPoster
+	if p, ok := ghr.(reviewCommentPoster); ok {
+		carryPoster = p
+	}
+	recordReviewDeltaRestamps(ctx, plan, carryPoster, logger)
 	pendingRecords, pendingAgents, confirmedAgents := review.PendingReviewerOccupancy(plan.State)
 	if pendingRecords > 0 || plan.SettledReviews > 0 {
 		logger.Info("review dispatch occupancy", "pending_records", pendingRecords,
@@ -3898,8 +3902,11 @@ func fixExclusionReasonSummary(exclusions []review.FixDispatchExclusion) string 
 // recordReviewDeltaRestamps writes the verdicts the planner carried forward
 // onto a new head without a session (trivial delta, review.delta_rereview)
 // into the verdict artifact, and logs each one. A write failure is logged,
-// not fatal: the next cycle plans the same restamp again.
-func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
+// not fatal: the next cycle plans the same restamp again. When the restamp is
+// a same-patch carry (the head moved but the PR's diff against the base did
+// not), poster is used to post a note on the PR, because a verdict carried
+// onto a head no reviewer read must not be silent.
+func recordReviewDeltaRestamps(ctx context.Context, plan review.DispatchPlan, poster reviewCommentPoster, logger *slog.Logger) {
 	if len(plan.DeltaRestamps) == 0 {
 		return
 	}
@@ -3909,6 +3916,7 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			note = r.Aggregate.Delta.Note
 		}
 		baseSync := r.Aggregate.Delta != nil && r.Aggregate.Delta.BaseSync
+		samePatch := r.Aggregate.Delta != nil && r.Aggregate.Delta.SamePatch
 		carried := ""
 		if r.Aggregate.Delta != nil && len(r.Aggregate.Delta.CarriedPerspectives) > 0 {
 			names := make([]string, 0, len(r.Aggregate.Delta.CarriedPerspectives))
@@ -3917,10 +3925,26 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			}
 			carried = strings.Join(names, ",")
 		}
-		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "carried", carried, "note", note)
+		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "same_patch", samePatch, "carried", carried, "note", note)
 	}
-	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
+	written, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC())
+	if err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))
+		return
+	}
+	if poster == nil || written == 0 {
+		return
+	}
+	for _, r := range plan.DeltaRestamps {
+		body, ok := review.CarriedReviewNotice(r)
+		if !ok {
+			continue
+		}
+		if err := poster.CreateIssueCommentBudgeted(ctx, r.Repo, r.Number, body); err != nil {
+			logger.Warn("review carry: could not post the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+			continue
+		}
+		logger.Info("review carry: posted the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead)
 	}
 }
 
