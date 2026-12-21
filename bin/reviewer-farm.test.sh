@@ -163,8 +163,8 @@ fi
 
 # ── 4. a fully reviewed PR is skipped ──────────────────────────────────────
 # reviewed=true alone is not "done": the hive sets it when the FIRST
-# perspective lands. A row is finished only when its confidence_score reaches
-# the configured perspective count (default 5).
+# perspective lands. A row is finished when the hive no longer marks it
+# review_incomplete.
 : >"$INVOCATIONS"
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
 cat >"$tmp/queue-reviewed.json" <<'JSON'
@@ -175,8 +175,8 @@ if [[ ! -s "$INVOCATIONS" ]]; then ok "a fully covered PR is skipped"; else bad 
 if grep -q 'found no reviewable PRs' "$tmp/w3.log"; then ok "worker reports an empty reviewable set"; else bad "worker did not report an empty reviewable set"; fi
 
 # ── 4a. a partially covered PR is offered again ────────────────────────────
-# A row that says reviewed=true at confidence 3 of 5 still owes perspectives;
-# offering only reviewed!=true left it unretried forever
+# A row the hive marks reviewed=true AND review_incomplete=true still owes
+# perspectives; offering only reviewed!=true left it unretried forever
 # (hivecommons/hive#25460: reviewed=true, confidence_score=3, stuck 20h).
 partial_case() { # $1=queue json, $2=worker id, $3=extra env assignments
   : >"$INVOCATIONS"
@@ -187,36 +187,38 @@ partial_case() { # $1=queue json, $2=worker id, $3=extra env assignments
 }
 
 partial_case \
-  '{"items":[{"position":1,"repo":"acme/widget","number":41,"head_sha":"c0ffee","reviewed":true,"confidence_score":3}]}' \
+  '{"items":[{"position":1,"repo":"acme/widget","number":41,"head_sha":"c0ffee","reviewed":true,"review_incomplete":true,"confidence_score":3}]}' \
   30 ""
-if "$CLAIM" list | grep -q 'acme_widget_41'; then ok "a reviewed row at 3/5 coverage is offered again"; else bad "a partially covered row was never offered"; fi
+if "$CLAIM" list | grep -q 'acme_widget_41'; then ok "a reviewed row the hive marks incomplete is offered again"; else bad "a partially covered row was never offered"; fi
 
-# At exactly the configured count it is complete and must be skipped.
+# A fully covered head with findings or a changes_requested verdict also sits
+# at confidence 3. It is settled, not partial: re-offering it would loop a
+# reviewer turn over identical code every cycle.
 partial_case \
-  '{"items":[{"position":1,"repo":"acme/widget","number":42,"head_sha":"c0ffee","reviewed":true,"confidence_score":5}]}' \
+  '{"items":[{"position":1,"repo":"acme/widget","number":42,"head_sha":"c0ffee","reviewed":true,"confidence_score":3}]}' \
   31 ""
-if "$CLAIM" list | grep -q 'acme_widget_42'; then bad "a row at full coverage was offered"; else ok "a row at exactly full coverage is skipped"; fi
+if "$CLAIM" list | grep -q 'acme_widget_42'; then bad "a settled row at confidence 3 was offered"; else ok "a settled row below full confidence is skipped"; fi
 
-# The count is configurable for a hive that runs a different perspective set.
+# review_incomplete=false is settled too, whatever the score.
 partial_case \
-  '{"items":[{"position":1,"repo":"acme/widget","number":43,"head_sha":"c0ffee","reviewed":true,"confidence_score":3}]}' \
-  32 "HIVE_REVIEWER_FARM_PERSPECTIVE_COUNT=3"
-if "$CLAIM" list | grep -q 'acme_widget_43'; then bad "a row at the overridden full coverage was offered"; else ok "the configured perspective count is honoured"; fi
+  '{"items":[{"position":1,"repo":"acme/widget","number":43,"head_sha":"c0ffee","reviewed":true,"review_incomplete":false,"confidence_score":4}]}' \
+  32 ""
+if "$CLAIM" list | grep -q 'acme_widget_43'; then bad "a row with review_incomplete=false was offered"; else ok "review_incomplete=false is settled"; fi
 
-# A reviewed row with no score has no evidence of full coverage: offering it
-# again costs a turn, skipping it could hide a partial review forever.
+# A hive too old to send review_incomplete: a reviewed row is skipped, as
+# before this field existed, rather than re-offered every cycle.
 partial_case \
   '{"items":[{"position":1,"repo":"acme/widget","number":44,"head_sha":"c0ffee","reviewed":true}]}' \
   33 ""
-if "$CLAIM" list | grep -q 'acme_widget_44'; then ok "a reviewed row without a score is offered again"; else bad "a scored-less reviewed row was never offered"; fi
+if "$CLAIM" list | grep -q 'acme_widget_44'; then bad "a reviewed row without review_incomplete was offered"; else ok "a reviewed row from an older hive is skipped"; fi
 
 # The other skips still apply to a partially covered row.
 partial_case \
-  '{"items":[{"position":1,"repo":"acme/widget","number":45,"head_sha":"c0ffee","reviewed":true,"confidence_score":3,"pending_since":"2026-12-17T00:00:00Z"}]}' \
+  '{"items":[{"position":1,"repo":"acme/widget","number":45,"head_sha":"c0ffee","reviewed":true,"review_incomplete":true,"confidence_score":3,"pending_since":"2026-12-17T00:00:00Z"}]}' \
   34 ""
 if "$CLAIM" list | grep -q 'acme_widget_45'; then bad "a pending partially covered row was offered"; else ok "pending_since still suppresses a partially covered row"; fi
 partial_case \
-  '{"items":[{"position":1,"repo":"acme/widget","number":46,"head_sha":"c0ffee","reviewed":true,"confidence_score":3}]}' \
+  '{"items":[{"position":1,"repo":"acme/widget","number":46,"head_sha":"c0ffee","reviewed":true,"review_incomplete":true,"confidence_score":3}]}' \
   35 "HIVE_REVIEWER_FARM_REPOS=otherOrg/otherRepo"
 if "$CLAIM" list | grep -q 'acme_widget_46'; then bad "an out-of-allowlist partially covered row was offered"; else ok "the repo allowlist still scopes partially covered rows"; fi
 
@@ -224,7 +226,7 @@ if "$CLAIM" list | grep -q 'acme_widget_46'; then bad "an out-of-allowlist parti
 : >"$INVOCATIONS"
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
 printf '{"allowed":true,"role":"reviewer","github_username":"alice","is_owner":false}\n' >"$tmp/gate-partial-self.json"
-printf '%s\n' '{"items":[{"position":1,"repo":"acme/widget","number":47,"head_sha":"c0ffee","reviewed":true,"confidence_score":3,"author":"alice"}]}' >"$tmp/queue-partial-self.json"
+printf '%s\n' '{"items":[{"position":1,"repo":"acme/widget","number":47,"head_sha":"c0ffee","reviewed":true,"review_incomplete":true,"confidence_score":3,"author":"alice"}]}' >"$tmp/queue-partial-self.json"
 HIVE_REVIEWER_FARM_GATE_FILE="$tmp/gate-partial-self.json" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-partial-self.json" \
   "$FARM" worker 38 --once >"$tmp/w38.log" 2>&1

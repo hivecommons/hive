@@ -44,13 +44,6 @@
 #                                   submit the collected array once (default 0:
 #                                   one agent turn reviews every perspective
 #                                   serially, exactly as before)
-#   HIVE_REVIEWER_FARM_PERSPECTIVE_COUNT
-#                                   perspectives a head owes before it counts as
-#                                   fully reviewed (default 5, the hive's
-#                                   built-in review.DefaultPerspectives set).
-#                                   The review-queue payload does not carry the
-#                                   hive's configured count, so raise this when
-#                                   the hive reviews with a different set.
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the reviewer agent process. Nothing in this script
@@ -110,17 +103,6 @@ POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
 # Opt-in only. Off is today's behaviour: one agent turn judges every
 # perspective in one session, serially.
 FANOUT="${HIVE_REVIEWER_FARM_FANOUT:-0}"
-# How many perspectives a head owes before it is fully covered. The review
-# queue payload does not carry the hive's configured count, so this mirrors the
-# hive's built-in set (review.DefaultPerspectives in src/pkg/review: correctness,
-# security, intent-alignment, style, docs-currency) and is configurable for a
-# hive that runs a different set.
-DEFAULT_PERSPECTIVE_COUNT=5
-PERSPECTIVE_COUNT="${HIVE_REVIEWER_FARM_PERSPECTIVE_COUNT:-$DEFAULT_PERSPECTIVE_COUNT}"
-if ! [[ "$PERSPECTIVE_COUNT" =~ ^[0-9]+$ ]] || (( PERSPECTIVE_COUNT < 1 )); then
-  echo "reviewer-farm: HIVE_REVIEWER_FARM_PERSPECTIVE_COUNT must be a positive integer; using $DEFAULT_PERSPECTIVE_COUNT" >&2
-  PERSPECTIVE_COUNT="$DEFAULT_PERSPECTIVE_COUNT"
-fi
 LOG_DIR="$STATE/logs"
 export HIVE_REVIEWER_FARM_STATE="$STATE"
 
@@ -299,23 +281,25 @@ queue_json() {
   auth_curl "$HIVE_URL/api/contribute/review-queue?limit=$QUEUE_LIMIT"
 }
 
-# reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row that
-# is not yet FULLY reviewed at the current head. "Fully" is the point: the hive
-# sets reviewed=true as soon as one perspective is recorded, so reviewed alone
-# hides a head that still owes perspectives (hivecommons/hive#25460 sat at
-# confidence 3 of 5 for 20h and was never offered again). A row is offered when
-# it is unreviewed, or its confidence_score is below the configured perspective
-# count. A reviewed row with no score is treated as uncovered too: older
-# payloads are indistinguishable from a partial one, and re-offering costs a
-# turn, while skipping leaves the PR stuck forever. A row with a pending swarm
-# dispatch (pending_since set) is skipped: the policy marks it dispatched@<sha>
-# and says to skip it, and reviewing it again would duplicate the in-flight
-# review.
+# reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row
+# whose current head the hive still wants reviewed. reviewed alone is not
+# enough: the hive sets it as soon as ONE perspective is recorded, so it hid a
+# head that still owed perspectives (hivecommons/hive#25460 sat 20h with
+# perspectives missing and was never offered again). A row is offered when it
+# is unreviewed, or when the hive marks it review_incomplete: every perspective
+# that reported approved and the head still owes the rest. A head every
+# perspective reported on is settled and skipped, whatever its confidence_score:
+# that score is a mergeability score that findings and changes_requested lower
+# too, not a coverage count. A hive too old to send review_incomplete leaves it
+# absent, which reads as settled: the row is skipped exactly as before. A row
+# with a pending swarm dispatch (pending_since set) is skipped: the policy
+# marks it dispatched@<sha> and says to skip it, and reviewing it again would
+# duplicate the in-flight review.
 reviewable_rows() {
-  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" --argjson count "$PERSPECTIVE_COUNT" '
+  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
-    | select(.reviewed != true or ((.confidence_score // 0) < $count))
+    | select(.reviewed != true or .review_incomplete == true)
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))

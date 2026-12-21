@@ -253,7 +253,19 @@ runs one reviewer turn, and releases the claim if the turn fails.
 The farm's claim is a local `mkdir` ledger under its state directory. It
 serializes the workers on that machine. The hive's `role-work` claim registry
 is a separate mechanism, so two farms on different machines are not serialized
-by it; the ranked queue's own reviewed state is what stops a repeat.
+by it; the hive's own review state for the head is what stops a repeat.
+
+A worker offers a queue row when its current head is unreviewed (`reviewed`
+false), or when the hive marks it `review_incomplete`: every perspective that
+reported approved and the head still owes the rest. `reviewed` alone is not
+enough, because the hive sets it as soon as one perspective is recorded. A head
+every perspective reported on is settled and is not offered again, whatever its
+`confidence_score`; that score is lowered by findings and capped by a
+changes_requested verdict, so it is not a coverage count. Rows with
+`pending_since` set (a swarm dispatch in flight), rows outside
+`HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
+authored are skipped. `review_incomplete` is computed by the hive, so a farm
+pointed at a hive that predates the field skips every reviewed row, as before.
 
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
