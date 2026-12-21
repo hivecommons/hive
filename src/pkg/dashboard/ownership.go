@@ -304,6 +304,10 @@ type ownershipEnv struct {
 	// stage/085-needs-decision, "" otherwise (prParkReasonFor). Nil reads
 	// none, and an 085 PR keeps its parking decision.
 	prParkReason func(pr github.PullRequest) string
+	// prMergeGateReason reads the stage store's reason for a PR it has at
+	// stage/080-awaiting-merge-admission on its current head, "" otherwise
+	// (prMergeGateReasonFor). Nil reads none.
+	prMergeGateReason func(pr github.PullRequest) string
 	// stageReason reads the stage store's current reason for a PR at any
 	// stage (stageReasonFor), "" when the store has no record for its head.
 	// It feeds the one human-need rule (human_need.go) so a machine wait in
@@ -1365,6 +1369,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
+	env.prMergeGateReason = prMergeGateReasonFor(org)
 	env.stageReason = stageReasonFor(org)
 	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, agentStatuses, currentMode, repo) }
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
