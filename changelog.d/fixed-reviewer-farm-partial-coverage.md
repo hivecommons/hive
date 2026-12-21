@@ -1,0 +1,1 @@
+- The local reviewer farm now offers a head for review until its recorded coverage reaches the configured perspective count, instead of stopping at the first recorded perspective, so a partly reviewed PR such as hivecommons/hive#25460 (reviewed at confidence 3 of 5) can be topped up rather than staying invisible to the farm forever.
