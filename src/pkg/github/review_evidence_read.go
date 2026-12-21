@@ -355,12 +355,20 @@ func ReviewBundleStateFromEvidence(b *evidence.Bundle) ReviewBundleState {
 		}
 	}
 	state.Complete = complete
+	// An incomplete bundle is not a decision: a perspective that has not
+	// posted yet could still route the head to a person or approve it, so
+	// reporting an aggregate here would turn partial coverage into a
+	// verdict (hivecommons/hive#25460). Callers act on Verdict only once
+	// Complete is true.
+	if !complete {
+		return state
+	}
 	switch {
 	case human:
 		state.Verdict = "requires_human"
 	case changes:
 		state.Verdict = "changes_requested"
-	case complete && allApprove:
+	case allApprove:
 		state.Verdict = "approve"
 	}
 	return state
