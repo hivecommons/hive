@@ -354,8 +354,12 @@ func TestFreshenKickMessages_ConcurrentDedupedGuard(t *testing.T) {
 	var calls, cur, maxCur atomic.Int64
 	overlap := make(chan struct{})
 	guard := github.IrreversibleGuard(func(_ context.Context, _ string, number int, _ bool) error {
-		n := calls.Add(1)
+		// Bump cur before calls: the call that draws n == 2 releases the
+		// rendezvous, so every earlier call must already be counted in cur
+		// or a preempted first caller could miss the overlap (flaky under
+		// -race).
 		c := cur.Add(1)
+		n := calls.Add(1)
 		for {
 			m := maxCur.Load()
 			if c <= m || maxCur.CompareAndSwap(m, c) {
