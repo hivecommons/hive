@@ -420,6 +420,16 @@ type StageTrackerItem struct {
 	// both empty for an actionable or held item.
 	Bucket       string `json:"bucket,omitempty"`
 	BucketReason string `json:"bucket_reason,omitempty"`
+	// Withheld is set on an issue the ONE admission ladder
+	// (contribute_offerability.go) refuses for every contributor right now —
+	// a live claim, an open covering PR, a tracker, a cooldown — while the
+	// row's stage still reads as workable (labels lag the ledger;
+	// measured live 2026-12-20). The board must not claim an item is workable
+	// when the hive withholds it: the row wears a "held back · …" chip and
+	// its tooltip names the reason. Absent on rows that already say why they
+	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a
+	// dependency refusal whose caption names its blockers).
+	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
 	// AuthorKind is human / clanker / hive ("" = unknown) and
 	// AuthorKindSource says whether it came from an author/<kind> label
 	// ("label"), was inferred from the PR's hive markers ("inferred") or
@@ -615,6 +625,17 @@ type StageTrackerItem struct {
 	RegressedTo     int        `json:"regressed_to,omitempty"`
 	RegressedAt     *time.Time `json:"regressed_at,omitempty"`
 	RegressedReason string     `json:"regressed_reason,omitempty"`
+	// StallCycles is how many times the item has re-entered a stage it had
+	// already visited with the current reason class on the current head
+	// (pkg/stallfallback). StallBudget is the reason's tolerance, and
+	// StallAction/StallActor name the fallback that runs when the budget is
+	// spent and who performs it, so the board and the 2h age audit see the
+	// countdown and its terminating outcome instead of an item that looks
+	// busy while it loops.
+	StallCycles int    `json:"stall_cycles,omitempty"`
+	StallBudget int    `json:"stall_budget,omitempty"`
+	StallAction string `json:"stall_action,omitempty"`
+	StallActor  string `json:"stall_actor,omitempty"`
 	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
 	// soak window is left now (the record's soak deadline; a record written
 	// before the deadline existed falls back to its `soaking(remaining=…)`

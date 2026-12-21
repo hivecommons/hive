@@ -60,6 +60,17 @@ type Record struct {
 	// read as a fresh note (hivecommons/hive#15729). Zero on records
 	// written before it existed; NoteChangedAt falls back to EnteredAt.
 	ReasonChangedAt time.Time `json:"reason_changed_at,omitempty"`
+	// StallReason, StallHead, StallCycles, StallAction and StallAt are the
+	// stall-budget ledger (pkg/stallfallback): the reason class whose cycle
+	// budget was spent, the head it counted on, the cycle count at the time,
+	// the fallback that ran and when. One record holds the last fallback; a
+	// new reason or head replaces it. StallAction "needs-human" is terminal:
+	// no stage pass falls back on that reason and head again.
+	StallReason string    `json:"stall_reason,omitempty"`
+	StallHead   string    `json:"stall_head,omitempty"`
+	StallCycles int       `json:"stall_cycles,omitempty"`
+	StallAction string    `json:"stall_action,omitempty"`
+	StallAt     time.Time `json:"stall_at,omitempty"`
 	// UnblockedAt is when the blocked sweep last lifted the item's block
 	// (hivecommons/hive#15779). A blocked issue has no stage, so the lift
 	// leaves a stage-less record carrying only this time until the next
@@ -754,6 +765,11 @@ type Hop struct {
 	Stage  Stage     `json:"stage"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason,omitempty"`
+	// Head is the revision the hop was observed on ("" for issues, and for
+	// hops recorded before the field existed). The stall-budget counter
+	// (pkg/stallfallback) restarts at a new head, so the reason's cycle
+	// count is per revision, not per item.
+	Head string `json:"head,omitempty"`
 	// Regressed marks a backward hop (IsRegression); it replaces the
 	// retired stage/regressed label as the record of the move.
 	Regressed bool `json:"regressed,omitempty"`
@@ -1130,7 +1146,7 @@ func (s *Store) ObserveProgressHead(key, head string, stage Stage, reason string
 		tr.Recovered = true
 	}
 	if tr.Changed {
-		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Regressed: tr.Regressed})
+		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Head: head, Regressed: tr.Regressed})
 	}
 	if !had || tr.Changed || !recordEqual(next, prev) || now.Sub(s.seenSaved[key]) >= LastSeenPersistEvery {
 		s.dirty = true
@@ -2837,6 +2853,45 @@ func (s *Store) NoteAdoptionForcedInstructions(key, text string) {
 // whether that force is still pending (no attempt recorded yet).
 func (r Record) AdoptionForced() (string, bool) {
 	return r.AdoptForcedBy, r.AdoptForcedBy != ""
+}
+
+// StallActionNeedsHuman is the terminal stall fallback: the item is a
+// person's from then on, and no further fallback runs for that reason and
+// head.
+const StallActionNeedsHuman = "needs-human"
+
+// StallFallbackFor reports the fallback already performed for reason's class
+// on head, if any. An empty or different recorded head does not match: a new
+// revision restarts the stall budget. A record with no head (an issue) is
+// matched by reason alone.
+func (r Record) StallFallbackFor(reason, head string) (string, bool) {
+	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
+		return "", false
+	}
+	head, recorded := strings.TrimSpace(head), strings.TrimSpace(r.StallHead)
+	if head != "" && recorded != "" && recorded != head {
+		return "", false
+	}
+	return r.StallAction, true
+}
+
+// NoteStallFallback records that action ended a spent stall budget for
+// reason's class on head at cycles. It is the ledger pkg/stallfallback reads
+// to perform a fallback once per reason and head.
+func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || strings.TrimSpace(action) == "" {
+		return
+	}
+	r.StallReason = ReasonClass(reason)
+	r.StallHead = strings.TrimSpace(head)
+	r.StallCycles = cycles
+	r.StallAction = strings.TrimSpace(action)
+	r.StallAt = now
+	s.items[key] = r
+	s.dirty = true
 }
 
 // NoteReroute records that by rerouted the PR's follow-up work at head to

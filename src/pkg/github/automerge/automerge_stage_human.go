@@ -1463,9 +1463,28 @@ func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispa
 	}
 	summary := fixerExhaustedSummary(v, obs.LaneReason)
 	if contributor {
-		return stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary)
+		return withRerouteSpent(stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary), fixer.Rerouted)
 	}
-	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom)
+	return withRerouteSpent(stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom), fixer.Rerouted)
+}
+
+// withRerouteSpent names a spent reroute in the 085 route's reasons when
+// the dispatch state records rerouted attempts (FixDispatchStatus.Rerouted):
+// fixes the reroute policy sent past the cap to a fixer agent the PR's
+// earlier attempts never ran on, which did not clear the review either. It
+// counts only attempts the reroute itself dispatched, never the attempt
+// count past the cap, so an attempt a direction or regression grant allowed
+// — or a hive with the reroute disabled — never reads as a reroute.
+func withRerouteSpent(r stagelabels.Route, rerouted int) stagelabels.Route {
+	if rerouted <= 0 {
+		return r
+	}
+	word := "attempt"
+	if rerouted != 1 {
+		word = "attempts"
+	}
+	r.Reasons = append(r.Reasons, "the reroute policy spent "+strconv.Itoa(rerouted)+" extra "+word+" past the fix cap on another fixer agent too, and the review still blocks")
+	return r
 }
 
 // botAuthorFinding returns the author login when obs is another bot's PR

@@ -340,6 +340,9 @@ type cardInputs struct {
 	// until the first lazy load.
 	dispatch       review.DispatchState
 	dispatchLoaded bool
+	// reroute is the fix-reroute policy's read side
+	// (review.RerouteViewFromConfig), for the fixer status a 070 row reads.
+	reroute review.RerouteView
 	// laneCanOpenPR reports whether a routed lane may open PRs in a repo.
 	laneCanOpenPR func(lane, repo string) bool
 	// reviewers is the reviewer autoscaler's snapshot; nil when autoscale
@@ -357,6 +360,9 @@ func (s *Server) overviewCardInputs(now time.Time) cardInputs {
 	if s.deps != nil {
 		in.cfg = s.deps.Config
 	}
+	// The reroute policy's read side, resolved per publish so a config
+	// reload applies (cardFixerExcluded reads it through the fixer status).
+	in.reroute = review.RerouteViewFromConfig(in.cfg)
 	in.stash = s.cardStashSnapshot()
 	in.dispatch, in.dispatchLoaded = s.cardDispatchCached()
 	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
@@ -1369,7 +1375,7 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if !in.dispatchLoaded {
 			return cardBand(cardBandWorking, cardStageCode(stage, "dispatch_unread"), "The hive's fixer is on it (fix dispatch state not read yet).")
 		}
-		if why, excluded := cardFixerExcluded(in.dispatch, in.workers, row.repoFull, pr); excluded {
+		if why, excluded := cardFixerExcluded(in.dispatch, in.reroute, in.workers, row.repoFull, pr); excluded {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "fixer_excluded"), "Nobody is fixing it: "+why+".")
 		}
 		return cardBand(cardBandWorking, cardStageCode(stage, "fixing"), "The hive's fixer is on it.")

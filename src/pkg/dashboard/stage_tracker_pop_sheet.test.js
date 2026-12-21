@@ -42,5 +42,9 @@ test('sheet CSS is phone-only with tap-target rows and a 2-line title clamp', ()
   assert.ok(m[0].includes('min-height: var(--tap-target)'));
   assert.ok(m[0].includes('-webkit-line-clamp: 2'));
   assert.ok(m[0].includes('--safe-area-bottom'));
-  assert.ok(html.includes('.ham-merged-list .ham-merged-repo { display: none; }'));
+  // The repo pill is a label on every row, desktop included (it was hidden
+  // before the "repos pill is missing from each line item" report); the
+  // phone tier only re-places it under the title, it does not reveal it.
+  assert.ok(html.includes('.ham-merged-list .ham-merged-repo { justify-self: start; min-width: 0; }'));
+  assert.ok(m[0].includes('.ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; }'));
 });

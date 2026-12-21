@@ -254,6 +254,16 @@ func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
 	return fn(login, repo)
 }
 
+// ExternalReviewerAllowed reports whether login may submit an external review
+// verdict for repo under the installed grant (review.external_verdicts). The
+// dashboard's verdict route uses it to order its own refusals: a
+// route-specific check must not answer anything — not even a claim's
+// existence — to a caller the grant would refuse.
+func (c *Client) ExternalReviewerAllowed(login, repo string) bool {
+	allowed, _ := c.externalReviewerAllowed(login, repo)
+	return allowed
+}
+
 // externalReviewerGranted reports whether login holds the external reviewer
 // role for repo. The resident verdict writer consults it in the advisory
 // rule, so a verdict admitted by the external route records exactly as a
