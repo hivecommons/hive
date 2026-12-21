@@ -14,7 +14,12 @@ func ownerLoginCheck(cfg *config.Config) func(string) bool {
 	if cfg == nil {
 		return nil
 	}
-	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
+	return ownerLoginMatcher(fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins()))
+}
+
+// ownerLoginMatcher is ownerLoginCheck over an owner set already normalised
+// by fleetreport.NormalizeLogins. An empty set returns nil.
+func ownerLoginMatcher(owners []string) func(string) bool {
 	if len(owners) == 0 {
 		return nil
 	}

@@ -409,7 +409,10 @@ recorded there. On any PR, at
 conflicts with its base branch, the reply says so. A recorded `/hive decision
 approve` does not lift the review hold on the dashboard, which follows the
 release rules above (an **Approve** review or `/hive approve`); the Decide row
-names the recorded approval instead of saying nobody answered.
+names the recorded approval instead of saying nobody answered. On a PR an owner
+authored, the row instead reads **Waiting on a second trusted account** for up
+to three days, because GitHub refuses the author's own approval; then it
+returns to **Decide** and asks you to bring a second trusted account.
 Issue-link repair preserves edited `Refs` bodies and PRs with a recorded
 decision, so it cannot restore auto-close over the owner's direction.
 The 085 entry comment names both actions. The commenter must hold `write` or better on the

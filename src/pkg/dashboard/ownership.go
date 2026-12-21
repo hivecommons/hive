@@ -1389,7 +1389,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 		return ok && len(set) > 0
 	}
 	env.reviewSwarm.selfLogins, env.reviewSwarm.ownerLogins = reviewDeciderLoginsFor(cfg)
-	env.isOwner = ownerLoginCheck(cfg)
+	env.isOwner = ownerLoginMatcher(env.reviewSwarm.ownerLogins)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env
 }

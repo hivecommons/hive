@@ -106,9 +106,10 @@ func stageTrackerReviewDecisionAnsweredHere(it StageTrackerItem) bool {
 // recordedReviewAnswer returns the person's recorded approval that stands on
 // head after the verdict that asked it, and whether it stands. It reads the
 // same ledger ownership's answeredApproval reads and applies the same
-// filter — a bare approval recorded from a `/hive decision` — so the row and
-// the ownership pass cannot disagree: a changes_requested directive or a
-// record from any other source never answers the ask. repos are the
+// filter — a bare approval recorded from a `/hive decision` — and the same
+// time rule (decisionAnswersSince), so the row and the ownership pass cannot
+// disagree: a changes_requested directive or a record from any other source
+// never answers the ask. repos are the
 // spellings the snapshot may carry for one repository; the ledger records
 // owner/repo.
 func recordedReviewAnswer(repos []string, number int, head string, agg *review.Aggregate) (review.HumanChangeRequest, bool) {
@@ -137,15 +138,8 @@ func recordedReviewAnswer(repos []string, number int, head string, agg *review.A
 	if !req.IsApproval() || req.Source != review.HumanChangeRequestSourceDecision {
 		return review.HumanChangeRequest{}, false
 	}
-	at := req.CommentedAt
-	if at.IsZero() {
-		at = req.RecordedAt
+	if !decisionAnswersSince(req, agg.FirstRecorded()) {
+		return review.HumanChangeRequest{}, false
 	}
-	since := agg.FirstRecorded()
-	if at.IsZero() || since.IsZero() {
-		// An answer with no time cannot be placed against the question; an
-		// untimed verdict is answered by any recorded answer on the head.
-		return req, at.IsZero() || !since.After(at)
-	}
-	return req, !at.Before(since)
+	return req, true
 }

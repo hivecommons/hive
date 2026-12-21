@@ -142,11 +142,30 @@ func (e ownershipEnv) answeredApproval(pr github.PullRequest, holds []pipeline.R
 		return review.HumanChangeRequest{}, false
 	}
 	for _, h := range holds {
-		if h.Kind == pipeline.ReviewHoldRequiresHuman && !h.Since.IsZero() && !req.RecordedAt.After(h.Since) {
+		if h.Kind == pipeline.ReviewHoldRequiresHuman && !decisionAnswersSince(req, h.Since) {
 			return review.HumanChangeRequest{}, false
 		}
 	}
 	return req, true
+}
+
+// decisionAnswersSince reports whether a recorded decision was given after
+// the question asked at since. It is the one time rule for the ownership
+// pass (answeredApproval), the tracker row and the delegate
+// (recordedReviewAnswer). A typed decision counts from when it was posted
+// (CommentedAt), not when the un-park sweep recorded it: a comment older
+// than the question cannot answer it, however late it was recorded. An
+// untimed question is answered by any recorded decision; an untimed decision
+// answers no timed question.
+func decisionAnswersSince(req review.HumanChangeRequest, since time.Time) bool {
+	if since.IsZero() {
+		return true
+	}
+	at := req.CommentedAt
+	if at.IsZero() {
+		at = req.RecordedAt
+	}
+	return at.After(since)
 }
 
 // answeredApprovalReason is the your-turn reason for a requires_human hold

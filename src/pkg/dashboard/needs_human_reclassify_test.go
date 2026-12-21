@@ -158,7 +158,7 @@ func TestChangesRequestedAnswerStillAsks(t *testing.T) {
 			if answered != tc.want {
 				t.Fatalf("recordedReviewAnswer answered = %v, want %v", answered, tc.want)
 			}
-			if got := requiresHumanQuestionAnswered([]string{pr.Repo}, pr.Number, "h1", agg); got != tc.want {
+			if got := requiresHumanQuestionAnswered([]string{pr.Repo}, pr.Number, "h1", "contributor", agg); got != tc.want {
 				t.Fatalf("requiresHumanQuestionAnswered = %v, want %v", got, tc.want)
 			}
 			row := StageTrackerItem{
@@ -214,7 +214,7 @@ func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, e.Verdict)
+			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "contributor", e.Verdict)
 			if e.Answered != tc.want {
 				t.Fatalf("Answered = %v, want %v", e.Answered, tc.want)
 			}

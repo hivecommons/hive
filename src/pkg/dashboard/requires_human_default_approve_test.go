@@ -189,7 +189,7 @@ func TestRequiresHumanDefaultApproveKeepsOwnerAuthoredAnswerForAPerson(t *testin
 	if err := store.Record(decisionAnswer(pr, e.Head, review.HumanChangeRequestKindApprove, e.Now.Add(-time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, e.Verdict)
+	e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, "contributor", e.Verdict)
 	if !e.Answered {
 		t.Fatal("the recorded approval must read as answered")
 	}
