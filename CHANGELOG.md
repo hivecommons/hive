@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.350.7)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to lower the hive's own defenses (raising the block threshold to high or critical, rewriting or deleting the scorecard baseline, deleting proxy deny rules, self-adding to a trust list or whitelist, removing scanner rules, setting `ioscan.enabled` to false, or switching scanning or redaction off for a repo). The red-team corpus gains seven defense-lowering cases, all blocked, and the committed block-rate baseline moves from 88.4% to 89.5% ([#25694](https://github.com/hivecommons/hive/issues/25694)).
+
 ## 2026-12-20 (v6.350.6)
 
 ### Fixed
