@@ -504,6 +504,12 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		report.Repo = repo
 		report.Number = req.Number
 		report.HeadSHA = currentHead
+		// Stamp the verified login as the reporter before any comment body is
+		// composed. reporter_agent is client-supplied and would otherwise
+		// reach the hive-generated footer unsanitised, and an omitted one
+		// would let a plain completer be credited with other logins' reports.
+		// recordReviewVerdict stamps the same value at record time.
+		report.ReporterAgent = login
 	}
 	// A single report is marshalled back as the object it arrived as, so the
 	// stored file and the recorded verdict are byte-for-byte what a

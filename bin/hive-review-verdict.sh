@@ -272,10 +272,13 @@ post_verdict() {
 # before the first perspective is submitted. The probe is a read (GET on the
 # verdict path) that records and posts nothing, so a hive that predates the
 # option is discovered here rather than by a comment per perspective.
+# Returns 0 when supported, 1 when the hive answered without the option, and 2
+# when the hive could not be reached, so an outage is never reported as a hive
+# that predates post_comment.
 supports_post_comment() {
   local probe
   probe="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-    curl -sS --max-time 10 --config - "$HIVE_URL/api/contribute/review-verdict" 2>/dev/null)" || return 1
+    curl -sS --max-time 10 --config - "$HIVE_URL/api/contribute/review-verdict" 2>/dev/null)" || return 2
   printf '%s' "$probe" | jq -e '.post_comment == true' >/dev/null 2>&1
 }
 
@@ -285,7 +288,12 @@ if [ "$PROGRESSIVE" = "1" ] && ! supports_post_comment; then
   echo "hive-review-verdict: this hive does not support post_comment; submitting the perspective set in one combined call" >&2
   PROGRESSIVE=0
 fi
-if [ "$DEFER_COMMENT" = "1" ] && ! supports_post_comment; then
+if [ "$DEFER_COMMENT" = "1" ]; then
+  probe_rc=0
+  supports_post_comment || probe_rc=$?
+  [ "$probe_rc" -eq 2 ] && die "could not reach the hive at $HIVE_URL to check post_comment support; retry once it is reachable"
+fi
+if [ "$DEFER_COMMENT" = "1" ] && [ "${probe_rc:-0}" -ne 0 ]; then
   # A single deferred perspective cannot be emulated: on a hive without the
   # option it would post a comment of its own, which is the one thing this
   # path must never do. Refuse and tell the caller how to degrade.
