@@ -831,6 +831,36 @@ func (st *clankerLaneClaimStore) claimRecord(role, repo string, number int) (cla
 	return claim, ok
 }
 
+// liveClaimForItem returns the live claim on repo#number across every role
+// and instance, or ok=false when none exists. It is the lane's own
+// claimed_by read for the stage tracker (hivecommons/hive#25460): a scanner
+// claim on a PR the board still called "waiting on its author" is the
+// evidence the row was missing. When several roles hold the same number the
+// most recently active claim wins, so the holder named is the one still
+// working. repo may be short or qualified, the same latitude laneRepoMatches
+// gives the claim endpoint.
+func (st *clankerLaneClaimStore) liveClaimForItem(repo string, number int) (clankerLaneClaim, bool) {
+	if st == nil || number <= 0 {
+		return clankerLaneClaim{}, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshIfChangedLocked()
+	st.pruneLocked(st.now())
+	want := normalizeClankerLaneRepo(repo)
+	var best clankerLaneClaim
+	found := false
+	for _, claim := range st.claims {
+		if claim.Number != number || !laneRepoMatches(claim.Repo, want) {
+			continue
+		}
+		if !found || lastActivity(claim).After(lastActivity(best)) {
+			best, found = claim, true
+		}
+	}
+	return best, found
+}
+
 // liveReviewClaims returns the live REVIEW-lane claims held on one PR,
 // across every role (a review-lane role's Source is the lane kind the claim
 // was taken from, so a CI-lane or issue-lane claim on the same number never
