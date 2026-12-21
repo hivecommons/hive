@@ -76,10 +76,10 @@ func TestTransientWaitDecisionKeepsReason(t *testing.T) {
 	if got.ReasonCode != o.ReasonCode || got.Reason != o.Reason {
 		t.Fatalf("reason changed: got %s/%q, want %s/%q", got.ReasonCode, got.Reason, o.ReasonCode, o.Reason)
 	}
-	// A decision the code says a person owns is never downgraded by a
-	// transient stage reason.
+	// A reason the rule says a person owns is never downgraded by the
+	// decision code (or by a label): a decision is a decision.
 	person := yourTurn(OwnershipReasonParkedNeedsDecision, "Decide this")
-	if kept := transientWaitDecision(person, HumanNeedFacts{Reason: "check-pending"}); !kept.YourTurn {
+	if kept := transientWaitDecision(person, HumanNeedFacts{Reason: "decision"}); !kept.YourTurn {
 		t.Fatalf("a decision was downgraded by a machine wait: %+v", kept)
 	}
 }
@@ -108,12 +108,21 @@ func TestStageTrackerTransientWaitIsNotNeedsHuman(t *testing.T) {
 		t.Fatalf("transient wait does not read as waiting elsewhere: %q", got.Finisher)
 	}
 
-	// The same row wearing a human gate is a person's, whatever the reason.
+	// A needs-human label does not make a running check a person's wait:
+	// the label stays on the row, the wait does not count.
+	labelled := it
+	labelled.Number, labelled.Modifiers = 25688, []string{modNeedsHuman}
+	labelledItems := []StageTrackerItem{labelled}
+	if needs, _, _ := stageTrackerHumanCounts(labelledItems); needs != 0 {
+		t.Fatalf("a running check on a labelled row counted as human: %d", needs)
+	}
+
+	// A row whose reason is a decision is a person's whatever gate it wears.
 	gate := it
-	gate.Number, gate.Modifiers = 25756, []string{modNeedsHuman}
+	gate.Number, gate.Modifiers, gate.Reason = 25756, []string{modNeedsHuman}, "needs-decision"
 	gateItems := []StageTrackerItem{gate}
 	if needs, _, _ := stageTrackerHumanCounts(gateItems); needs != 1 {
-		t.Fatalf("labelled human gate was suppressed: %d", needs)
+		t.Fatalf("a decision row was suppressed: %d", needs)
 	}
 }
 

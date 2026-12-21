@@ -169,29 +169,15 @@ func ClassifyHumanNeed(f HumanNeedFacts) HumanNeed {
 	return HumanNeedNone
 }
 
-// humanNeedDowngradableOwnership reports the your-turn reason codes whose
-// wait the stage reason may override. They are the codes the merge gate,
-// the review gate and the stale safety net produce from the item's current
-// pipeline state; a decision, a sentinel flag or a labelled escalation is
-// never downgraded this way.
-func humanNeedDowngradableOwnership(code string) bool {
-	switch code {
-	case OwnershipReasonReviewDecision,
-		OwnershipReasonHandMerge,
-		OwnershipReasonHivePRFixStalled,
-		OwnershipReasonStaleSafetyNet:
-		return true
-	}
-	return false
-}
-
-// transientWaitDecision applies the one rule to a your-turn decision whose
-// reason code is pipeline-derived: when the item's stage reason is a machine
-// wait in flight, the decision keeps its reason code and reason text (so
-// nothing is hidden) and stops being your turn. It then waits on that
-// machine step, which is what the row's own stage and caption already say.
+// transientWaitDecision applies the one rule to a your-turn decision: when
+// the item's stage reason is a machine wait in flight, the decision keeps its
+// reason code and reason text (so nothing is hidden) and stops being your
+// turn. It then waits on that machine step, which is what the row's own stage
+// and caption already say. A reason the rule classifies as a person's (a
+// decision, a sentinel or needs-rebase confirmation, a refusal the hive cannot
+// supersede) is never downgraded, whatever the decision code.
 func transientWaitDecision(o Ownership, facts HumanNeedFacts) Ownership {
-	if !o.YourTurn || !humanNeedDowngradableOwnership(o.ReasonCode) {
+	if !o.YourTurn {
 		return o
 	}
 	if ClassifyHumanNeed(facts) != HumanNeedTransient {
@@ -220,6 +206,28 @@ func (e ownershipEnv) humanNeedFactsForPR(pr github.PullRequest) HumanNeedFacts 
 	return f
 }
 
+// stageTrackerPersonWhyWins reports a needs_human_why source that names a
+// concrete person's step rather than restating the row's state. Those win
+// over the transient classification even when the row's reason token is a
+// machine wait: a confirmed CI reporting stall's token is check-pending, but
+// a person must re-run the job.
+func stageTrackerPersonWhyWins(why *StageTrackerNeedsHumanWhy) bool {
+	if why == nil {
+		return false
+	}
+	switch why.Source {
+	case needsHumanSourceCIReportingStalled,
+		needsHumanSourceHiveFixStalled,
+		needsHumanSourceBlockedOnOwner,
+		needsHumanSourceFiledForHelp,
+		needsHumanSourceLevelGate,
+		needsHumanSourceHiveHold,
+		needsHumanSourceApproval:
+		return true
+	}
+	return false
+}
+
 // stageTrackerHumanNeed applies the same rule to one tracker row. A stored
 // decision is authoritative for who can move the row, but a transient stage
 // reason still withholds the Needs human flag: the row shows its own stage
@@ -236,13 +244,15 @@ func stageTrackerHumanNeed(it StageTrackerItem) HumanNeed {
 		}
 		// A concrete instruction the row already names (a confirmed CI
 		// reporting stall, a stalled 070 nothing will fix, a person's
-		// blocker) is a person's, whatever the reason token says.
-		if stageTrackerNeedsHumanWhyFor(it) != nil {
+		// blocker, a level gate or App-permission ask) is a person's,
+		// whatever the reason token says.
+		if stageTrackerPersonWhyWins(stageTrackerNeedsHumanWhyFor(it)) {
 			return HumanNeedPerson
 		}
-		// An explicit human gate the item wears outranks the stage reason:
-		// a person labelled it needs-human or needs-decision.
-		if !hasOwnHumanGate(it) && ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
+		// Otherwise the reason alone decides: a machine wait in flight is
+		// not Needs human even on a row wearing a needs-human label, which
+		// stays on the row and returns when the wait ends.
+		if ClassifyHumanNeed(HumanNeedFacts{Reason: it.Reason}) == HumanNeedTransient {
 			return HumanNeedTransient
 		}
 		return HumanNeedPerson
