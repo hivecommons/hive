@@ -127,6 +127,28 @@ func TestRelayClankerAgentCarriesActiveItems(t *testing.T) {
 	}
 }
 
+// When the primary task and a fix task share a target, the fix-pr row wins
+// the per-target dedupe: the roster is the board chip's input, and a
+// primary-task row (a review, say) would report the runner as anything but
+// the fixer, so a PR this relay is actively fixing would read unclaimed.
+func TestRelayClankerItemPrefersFixTaskOnSharedTarget(t *testing.T) {
+	conn := &ContributorConnection{
+		currentTask: &WSTaskAssign{Kind: "review", Repo: "o/r", Number: 7},
+		fixTasks: map[string]*WSTaskAssign{
+			"fix-a": {Kind: taskKindFixPR, Repo: "o/r", Number: 7},
+		},
+	}
+	conn.mu.Lock()
+	items := relayClankerItemsLocked(conn)
+	conn.mu.Unlock()
+	if len(items) != 1 {
+		t.Fatalf("relay items = %+v, want the shared target deduped to one item", items)
+	}
+	if items[0].Kind != taskKindFixPR || items[0].State != codeStateRemediating {
+		t.Fatalf("shared target item = %+v, want the fix-pr row reading remediating", items[0])
+	}
+}
+
 // A presence record is gone once its TTL lapses; the store prunes it rather
 // than keeping a stale row.
 func TestExternalWorkerPresenceExpiresAfterTTL(t *testing.T) {

@@ -68,23 +68,35 @@ type stageTrackerRunHolder struct {
 
 // stageTrackerRunHolderFor finds the live runner reporting repo#number, or
 // nil when nobody does. A reviewer holding the same PR for review is a runner
-// on the item but not on its fix; remediating() keeps those apart.
+// on the item but not on its fix, and the roster sorts role-ascending, so a
+// reviewer row can sort ahead of the fixer's row on the same PR. The scan
+// therefore keeps going past a non-remediating match and returns the first
+// row remediating() accepts — the fix holder — falling back to the first
+// match only when no row reports the fix, so a live fixer is never masked
+// into "unclaimed" by a reviewer on the same item.
 func stageTrackerRunHolderFor(status *StatusPayload, repo string, number int) *stageTrackerRunHolder {
 	if status == nil || number <= 0 || strings.TrimSpace(repo) == "" {
 		return nil
 	}
+	var first *stageTrackerRunHolder
 	for _, a := range status.ClankerAgents {
 		for _, it := range a.Items {
 			if it.Number != number || !strings.EqualFold(strings.TrimSpace(it.Repo), strings.TrimSpace(repo)) {
 				continue
 			}
-			return &stageTrackerRunHolder{
+			holder := &stageTrackerRunHolder{
 				Login: a.Login, Role: a.Role, Kind: it.Kind, State: it.State,
 				Transport: a.Transport, Instance: a.Instance,
 			}
+			if first == nil {
+				first = holder
+			}
+			if holder.remediating() {
+				return holder
+			}
 		}
 	}
-	return nil
+	return first
 }
 
 // remediating reports whether the holder's reported work is the fix itself:

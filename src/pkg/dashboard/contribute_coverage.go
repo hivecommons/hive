@@ -185,10 +185,16 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 		seen[key] = true
 		items = append(items, frontendClankerItem(t, fallbackKind))
 	}
-	add(c.currentTask, "task")
+	// Fix tasks first: when the primary task and a fix task share a target
+	// (a review or eval assignment on the same PR the relay is also fixing),
+	// the fix-pr row must win the per-target dedupe. The roster is the board
+	// chip's input, and a primary-task row there would report the runner as
+	// anything-but-the-fixer — the same first-match masking the holder
+	// lookup guards against (stageTrackerRunHolderFor).
 	for _, t := range c.fixTasks {
 		add(t, "fix-pr")
 	}
+	add(c.currentTask, "task")
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Repo != items[j].Repo {
 			return items[i].Repo < items[j].Repo

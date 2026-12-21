@@ -373,6 +373,31 @@ func TestStageTrackerRemediationClaimNamesOnlyLiveHolder(t *testing.T) {
 	if !strings.Contains(it.CodeActivity.Detail, "held now by @clubanderson's guide clanker") {
 		t.Fatalf("the tooltip names the holder: %q", it.CodeActivity.Detail)
 	}
+
+	// Both rows on the same PR at once, in the order the roster actually
+	// renders them (ClankerAgents sorts role-ascending, so the reviewer row
+	// sorts ahead of the fixer's): the reviewer must not mask the fixer —
+	// the first match is not the answer, the first REMEDIATING match is.
+	// This is the live shape of the operator-reported incident: #25818 and
+	// #25823 carried reviewer rows while a fixer also held the PR.
+	both := &StatusPayload{ClankerAgents: []FrontendClankerAgent{
+		{
+			Login: "clubanderson", Role: "reviewer", Transport: ClankerTransportExternal, Instance: "worker-1",
+			Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: "review", State: "working"}},
+		},
+		{
+			Login: "alice", Role: "scanner", Transport: ClankerTransportRelay, InstanceID: "c-3-1",
+			Items: []FrontendClankerAgentItem{{Repo: "org/repo", Number: 7, Kind: taskKindFixPR, State: "working"}},
+		},
+	}}
+	it = claim()
+	stageTrackerApplyRemediation(it, review.DispatchState{}, both, "scanner", now)
+	if got := it.CodeActivity.Caption; !strings.HasPrefix(got, "Remediating · @alice's scanner clanker") {
+		t.Fatalf("a reviewer row sorting ahead must not mask the live fixer: %q", got)
+	}
+	if !strings.Contains(it.CodeActivity.Detail, "held now by @alice's scanner clanker") {
+		t.Fatalf("the tooltip names the fixer, not the reviewer: %q", it.CodeActivity.Detail)
+	}
 }
 
 // The "Waiting for…" chip must not imply a waiter either: it names the author
