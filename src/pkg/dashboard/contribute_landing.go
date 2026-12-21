@@ -8602,6 +8602,7 @@ function ccModelStatusPhrase(st){
   if(m)return esc('proxy answered '+m[1]+' to /model/info');
   return esc('lookup status '+st);
 }
+function ccModelStatusTip(st){return '';}
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
 // router_alias with no resolved_model reads "alias &middot; router alias
