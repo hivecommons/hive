@@ -4260,6 +4260,10 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 
 	b.dashSrv.SetGitHubAppRequired(b.githubAppRequired)
 	b.dashSrv.SetUpgradeDrainSource(selfUpgradeDrain.Report)
+	// The closed sweep's reader for repos that do not live on GitHub:
+	// without it, a merge by anyone but the hive's own forge sweep never
+	// reaches the merged ledger (#25602 part 2).
+	b.dashSrv.SetForgeClosedListFn(forgeClosedLister(b.cfg))
 	// Order matters: SetGitHubAppRequired(false) clears both fields, so the
 	// classified state is applied only after it, and only when a failure was
 	// actually detected.
@@ -7212,6 +7216,8 @@ func (b *boot) bootLanes() {
 			APIKey:          reviewKey,
 			Model:           reviewModel,
 			TranscriptLines: b.cfg.Governor.Trajectory.TranscriptLines,
+			ReasoningEffort: b.cfg.Governor.Trajectory.NormalizedReasoningEffort(),
+			MaxTokens:       b.cfg.Governor.Trajectory.MaxTokens,
 		})
 		if terr != nil {
 			// Enabled but not runnable — surface it as a dashboard alert, not

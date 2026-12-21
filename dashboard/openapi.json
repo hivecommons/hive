@@ -14681,7 +14681,7 @@
           "Governor"
         ],
         "summary": "Update trajectory-review lane settings",
-        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, and on-divergence action (pause/alert). Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
+        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, reasoning effort, completion token cap, and on-divergence action (pause/alert). An unknown reasoningEffort or a negative maxTokens is rejected with 400 and changes nothing. Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -14702,6 +14702,25 @@
                   },
                   "transcriptLines": {
                     "type": "integer"
+                  },
+                  "reasoningEffort": {
+                    "type": "string",
+                    "description": "Sent as reasoning_effort on every review; empty omits it.",
+                    "enum": [
+                      "",
+                      "none",
+                      "minimal",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ]
+                  },
+                  "maxTokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Completion cap per review, reasoning included. 0 uses 200 when reasoningEffort is none, else 1024."
                   },
                   "onDivergence": {
                     "type": "string",

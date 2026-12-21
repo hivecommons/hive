@@ -1399,7 +1399,10 @@ func stageTrackerBranchFrom(number int) int {
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
 	case stagelabels.Excluded:
-		return "Out of the pipeline"
+		// Presentation only: an excluded issue is still open work, so the
+		// strip's neutral word is the Open column's. The reason rides the
+		// caption and the row's qualifier ("Open · hold", "Open · filtered").
+		return "Open"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:
