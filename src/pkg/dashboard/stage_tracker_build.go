@@ -258,7 +258,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// wording; explicit adoption actions and provenance stay separate.
 		personRefused := hasRec && it.Kind == "pr" && rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
-			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now); it.Adoption != nil {
+			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
 		}
@@ -431,7 +431,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// Triage accepted on the labels but no stage anywhere yet: 010, not
 		// 000-new, until the engine's next pass (hivecommons/hive#16652).
 		stage = s.stageTrackerAcceptedTriageStage(stage, rec, ok, issue.Labels)
-		// A held issue is "Open · on hold" whatever stage label or store
+		// A held issue is "Open · hold" whatever stage label or store
 		// record the hold caught it with; the reconciler drops both on its
 		// next cycle (hivecommons/hive#13012). 005-excluded is the one
 		// exception: it IS the hold's explicit stage, written by the same

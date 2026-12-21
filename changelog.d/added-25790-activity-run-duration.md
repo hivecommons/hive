@@ -1,1 +1,0 @@
-- The contributor dashboard's Live activity pane now says how long each completed or failed run took ("took 47m"), using the same duration the run log records, and shows a failed run's error message in red ([#25790](https://github.com/hivecommons/hive/issues/25790)).

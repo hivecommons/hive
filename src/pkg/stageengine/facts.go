@@ -500,6 +500,16 @@ type ReviewFacts struct {
 	// (hivecommons/hive#14679).
 	DecisionAnswered  bool
 	DecisionDirective string
+	// BundleHead / BundleComplete / BundleVerdict are the verified review
+	// evidence bundle's own reading for the head (not review-verdicts.json):
+	// the head it covers, whether every configured perspective posted for
+	// it, and its aggregate approve / changes_requested / requires_human.
+	// A complete changes_requested bundle is a decision, so the deriver
+	// sends the head to its fixing stage instead of leaving it at 050
+	// (hivecommons/hive#25460). BundleHead must equal HeadSHA.
+	BundleHead     string
+	BundleComplete bool
+	BundleVerdict  string
 }
 
 // LaneFact is one automerge lane's view of the PR this cycle. It is the
