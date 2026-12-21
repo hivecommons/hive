@@ -48,8 +48,11 @@ func TestIssueStageCoveredAndOrdinalsMatchTable(t *testing.T) {
 	// spelling of the park) sort past 040 but are NOT coverage: an issue
 	// there waits on a person, and no PR need exist. Neither is the
 	// prior-art park 017, which sorts before 020 claimed, nor 018 open for
-	// discussion: a proposal issue with no live claim.
+	// discussion: a proposal issue with no live claim, nor 005 excluded: an
+	// issue out of the pipeline (held, blocked, sidelined) is not one a PR
+	// covers either.
 	notCovered := map[stagelabels.Stage]bool{
+		stagelabels.Excluded:           true,
 		stagelabels.Actionable:         true,
 		stagelabels.TriageNeeded:       true,
 		stagelabels.PossiblyExisting:   true,

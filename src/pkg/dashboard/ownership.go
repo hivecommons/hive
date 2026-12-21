@@ -303,7 +303,19 @@ type ownershipEnv struct {
 	// prParkReason reads the stage store's reason for a PR it has at
 	// stage/085-needs-decision, "" otherwise (prParkReasonFor). Nil reads
 	// none, and an 085 PR keeps its parking decision.
-	prParkReason          func(pr github.PullRequest) string
+	prParkReason func(pr github.PullRequest) string
+	// prMergeGateReason reads the stage store's reason for a PR it has at
+	// stage/080-awaiting-merge-admission on its current head, "" otherwise
+	// (prMergeGateReasonFor). Nil reads none.
+	prMergeGateReason func(pr github.PullRequest) string
+	// stageReason reads the stage store's current reason for a PR at any
+	// stage (stageReasonFor), "" when the store has no record for its head.
+	// It feeds the one human-need rule (human_need.go) so a machine wait in
+	// flight is not counted as human work.
+	stageReason func(pr github.PullRequest) string
+	// fixerLane reports whether an enabled fixer lane serves the repository,
+	// so a red check has a machine owner.
+	fixerLane             func(repo string) bool
 	reviewerLaneAvailable func(repo string) bool
 	escalatedAt           func(repo string, number int) time.Time
 	// laneCanOpenPR reports whether the running agent serving a routed lane
@@ -1204,11 +1216,18 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				_, liveClaim := issue.LiveClaim(env.now)
 				in := issueOwnershipInput{
-					repo:         issue.Repo,
-					number:       issue.Number,
-					labels:       issue.Labels,
+					repo:   issue.Repo,
+					number: issue.Number,
+					labels: issue.Labels,
+					// The stage label is the hive's own verdict that an open PR
+					// covers the issue (stage/040-covered-by-pr), and it is the
+					// fact the scanner lane refuses an offer under. A row that
+					// carries it is someone else's move even when this payload
+					// entry has no linked PR or claim context beside it: without
+					// it Actionable-now counted work no scanner could take
+					// (hivecommons/pluk#601, #611).
 					acknowledged: issue.HumanAcknowledged,
-					openLinkedPR: issueHasOpenLinkedPR(issue),
+					openLinkedPR: issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
 					openBlockers: issue.OpenBlockers(),
 					createdAt:    issue.CreatedAt,
 					updatedAt:    issue.UpdatedAt,
@@ -1265,6 +1284,14 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				pr := entry.pr
 				pr.Repo = nonEmpty(pr.Repo, repoName)
 				decision := decidePROwnershipGated(pr, entry.verdict, held, cfg, env)
+				// The one human-need rule (human_need.go): a machine wait in
+				// flight is not the operator's work. The decision keeps its
+				// reason code and text, so the row's caption and reason stay.
+				// A held PR is never downgraded: its stage reason is frozen
+				// from before the hold, and the hold itself is a person's ask.
+				if !held {
+					decision = transientWaitDecision(decision, env.humanNeedFactsForPR(pr))
+				}
 				// Policy refusals block the PR. Missing an opt-in label is
 				// expected on people's PRs, so keep their recorded-stage decision.
 				if entry.wire.SuppressedStage != "" && !suppressedByOptInOnly(entry.wire.SuppressedStageReason) {
@@ -1342,6 +1369,9 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
+	env.prMergeGateReason = prMergeGateReasonFor(org)
+	env.stageReason = stageReasonFor(org)
+	env.fixerLane = func(repo string) bool { return fixerLaneAvailable(cfg, agentStatuses, currentMode, repo) }
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}
@@ -1391,6 +1421,50 @@ func selfAuthorizationHoldActive(cfg *config.Config, repo string) bool {
 		return true
 	}
 	return cfg.SelfAuthorizationHoldEnabledForRepoAtLevel(repo, cfg.ACMMLevelOrZero())
+}
+
+// fixerLaneAvailable reports whether an agent lane that will actually run is
+// a fixer for repo: the configured review fixer, one of its fallbacks, or the
+// default fixer lane. It is the "a fixer lane exists" fact the one human-need
+// rule (human_need.go) reads for a red check, so it applies the same gates as
+// its neighbour reviewerLaneAvailable: enabled and unpaused in configuration,
+// served for repo, not paused at runtime, and neither paused by cadence nor
+// unscheduled in the current mode. A lane the governor will not kick is not a
+// machine owner for a red check, and counting one would hide a person's need.
+func fixerLaneAvailable(cfg *config.Config, agentStatuses map[string]*crux.Process, currentMode, repo string) bool {
+	if cfg == nil {
+		return false
+	}
+	names := append([]string{cfg.Review.FixerAgent}, cfg.Review.EffectiveFixerFallbackAgents()...)
+	names = append(names, review.DefaultFixerAgent)
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		for agentName, agentCfg := range cfg.Agents {
+			if !strings.EqualFold(agentName, name) || !agentCfg.Enabled || agentCfg.Paused {
+				continue
+			}
+			if !cfg.AgentServesRepo(agentName, repo) {
+				continue
+			}
+			if proc, ok := agentStatuses[agentName]; ok && proc != nil && proc.Paused {
+				continue
+			}
+			// An explicit pause/off cadence in the current mode means the
+			// governor never kicks the agent (the status builder's
+			// offByCadence).
+			if cadence := cfg.CadenceValueForMode(agentName, currentMode); cadence != "" && cadence.IsPaused() && !agentCfg.OnDemand {
+				continue
+			}
+			if unscheduled, _ := agentUnscheduledInMode(cfg, agentName, currentMode, agentCfg.Enabled, agentCfg.OnDemand, agentCfg.UsesGovernorKick()); unscheduled {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // reviewerLaneAvailable reports whether an agent that runs the reviewer lane

@@ -29,6 +29,13 @@ import (
 // listed PR's head are known and differ, the reason is about an older commit
 // and reads as none.
 func prParkReasonFor(org string) func(pr github.PullRequest) string {
+	return prStageReasonFor(org, stagelabels.NeedsDecision)
+}
+
+// prStageReasonFor reads the stage store's reason for a PR it has at stage,
+// or "" for any other stage, an unknown PR, or a record from an older head.
+// prParkReasonFor (085) and prMergeGateReasonFor (080) are its two readers.
+func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
 		store := adoptedPushStore()
 		if store == nil || pr.Number <= 0 {
@@ -39,7 +46,35 @@ func prParkReasonFor(org string) func(pr github.PullRequest) string {
 			repo = strings.TrimSpace(org) + "/" + repo
 		}
 		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
-		if !ok || rec.Stage != stagelabels.NeedsDecision {
+		if !ok || rec.Stage != stage {
+			return ""
+		}
+		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
+		if seen != "" && head != "" && !strings.EqualFold(seen, head) {
+			return ""
+		}
+		return rec.Reason
+	}
+}
+
+// stageReasonFor is the ownership pass's read of the stage store's current
+// reason for a pull request at any stage, the fact the one human-need rule
+// (human_need.go) classifies. It reads the same record the Activity monitor
+// shows; no GitHub call. A record observed on another head than the one the
+// PR now has describes an older commit and reads as none, as prParkReasonFor
+// does.
+func stageReasonFor(org string) func(pr github.PullRequest) string {
+	return func(pr github.PullRequest) string {
+		store := adoptedPushStore()
+		if store == nil || pr.Number <= 0 {
+			return ""
+		}
+		repo := strings.TrimSpace(pr.Repo)
+		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
+			repo = strings.TrimSpace(org) + "/" + repo
+		}
+		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		if !ok {
 			return ""
 		}
 		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
