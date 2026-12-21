@@ -28504,7 +28504,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // A row that wears the one needs-human pill does not repeat "needs a
         // person" after the chevron word: the pill already names the person
         // owed and the hover keeps the actor's reason.
-        const needsHumanPill = active && !sg.cap && ((typeof stageTrackerHumanGateReasons === 'function' && stageTrackerHumanGateReasons(item).length > 0) || item.finisher === 'person');
+        const needsHumanPill = active && !sg.cap && (typeof stageTrackerNeedsHumanOf === 'function' ? !!stageTrackerNeedsHumanOf(item) : ((typeof stageTrackerHumanGateReasons === 'function' && stageTrackerHumanGateReasons(item).length > 0) || item.finisher === 'person'));
         const reasonHtml = active && !sg.cap && humanReason && !gateWord && !needsHumanPill && wordText.indexOf(' · ') < 0 && wordText.toLowerCase().indexOf(humanReason.toLowerCase()) < 0 ? `<span class="ham-human-reason"> · ${esc(humanReason)}</span>` : '';
         // A lit "PR in progress" names who works the PR with their kind
         // icon, the way "Waiting for @x" names its person (hive#16770): "PR in progress
