@@ -903,10 +903,15 @@ func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, wait
 		items[i].NeedsHuman = stageTrackerHumanNeed(items[i]) == HumanNeedPerson
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
-		// A held row that is not Needs human counts as on hold whether or
-		// not it waits on someone else, so no held row drops out of both
-		// chips.
-		items[i].OnHold = stageTrackerOnHold(items[i]) && !items[i].NeedsHuman
+		// A held row that is not the operator's turn counts as on hold
+		// whether or not it waits on someone else, so no held row drops out
+		// of both chips. A decision-less held row keeps its hold pill even
+		// when the row also needs a person (a hive hold states both).
+		if o := items[i].Ownership; o != nil {
+			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
+		} else {
+			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
 		if !items[i].NeedsHuman {
 			// The reason rides only a row that needs a human: the SPA
 			// shows it on needs_human rows alone, so a reason on a row
