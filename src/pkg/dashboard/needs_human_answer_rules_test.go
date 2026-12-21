@@ -12,7 +12,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // useDecisionAnswers swaps the decision ledger for one holding reqs.
@@ -111,46 +110,6 @@ func TestRequiresHumanDefaultApproveIgnoresTheAuthorsOwnAnswer(t *testing.T) {
 	}
 	if logged := logs.String(); !strings.Contains(logged, "the review ends in an open question") || strings.Contains(logged, "PR read failed") {
 		t.Errorf("the open question must be what keeps the head, log = %q", logged)
-	}
-}
-
-// The tracker's own fork-takeover predicate, read for rows without an
-// ownership decision: only a recorded fork-rehome refusal the hive can now
-// supersede leaves the Needs human set.
-func TestTrackerForkTakeoverInReach(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func(*StageTrackerItem)
-		want bool
-	}{
-		{name: "refused, now editable", edit: func(*StageTrackerItem) {}, want: true},
-		{name: "no adoption record", edit: func(it *StageTrackerItem) { it.Adoption = nil }},
-		{name: "blocked for another reason", edit: func(it *StageTrackerItem) { it.Adoption.BlockedBy = stagelabels.AdoptBlockedAuthorPerson }},
-		{name: "fork refuses maintainer edits", edit: func(it *StageTrackerItem) { it.MaintainerCanModify = false }},
-		{name: "edits workflow files", edit: func(it *StageTrackerItem) { it.WorkflowPath = true }},
-		{name: "sentinel alert", edit: func(it *StageTrackerItem) { it.SentinelAlert = true }},
-		{name: "adoption off", edit: func(it *StageTrackerItem) { it.adoptionOff = true }},
-		{name: "fork-guard park", edit: func(it *StageTrackerItem) { it.Reason = "fork-guard:publish" }},
-		{name: "review hands the head to a person", edit: func(it *StageTrackerItem) {
-			it.ReviewActivity = &StageTrackerActivity{State: "human_decision", Head: "h1"}
-		}},
-		{name: "review handed an older head to a person", edit: func(it *StageTrackerItem) {
-			it.ReviewActivity = &StageTrackerActivity{State: "human_decision", Head: "h0"}
-		}, want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			it := StageTrackerItem{Kind: "pr", Stage: 72, Head: "h1", AuthorKind: authorKindHuman,
-				FromFork: true, MaintainerCanModify: true,
-				CIActivity: &StageTrackerActivity{State: "passing", Head: "h1"},
-				Adoption:   &StageTrackerAdoption{BlockedBy: stagelabels.AdoptBlockedForkRehomeRefused}}
-			tc.edit(&it)
-			if got := stageTrackerForkTakeoverInReach(it); got != tc.want {
-				t.Fatalf("in reach = %v, want %v", got, tc.want)
-			}
-			if got := stageTrackerNeedsHuman(it); got == tc.want {
-				t.Fatalf("needs human = %v, want %v", got, !tc.want)
-			}
-		})
 	}
 }
 

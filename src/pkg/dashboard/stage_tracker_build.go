@@ -247,7 +247,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// wording; explicit adoption actions and provenance stay separate.
 		personRefused := hasRec && it.Kind == "pr" && rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
-			it.adoptionOff = !s.stageAdoptionEnabled()
 			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now); it.Adoption != nil {
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
@@ -668,6 +667,20 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 		stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(&it, pr, reviewerLane))
+		// The decision above was derived before the row knew its CI, its
+		// recorded answer and its review activity, so neither the answered
+		// review question nor the CI-only author park could fire there. Now
+		// that they are known, such a row re-derives its decision (the
+		// outranking cases still apply) and its person's reason, so the
+		// popover, the human reason and the review-question sweep stop
+		// asking a question that is answered or that only CI moves
+		// (hivecommons/hive#25849 review).
+		if it.DecisionNeeded != nil && (stageTrackerReviewDecisionAnsweredHere(it) || stageTrackerAuthorWorkOnly(it)) {
+			it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
+			if it.StageActor != nil && it.StageActor.Kind == StageActorHuman {
+				it.StageActor.HumanReason = stageTrackerHumanReason(it, it.StageActor)
+			}
+		}
 		stageTrackerLeadApproveForSignOff(&it)
 		if stageTrackerClaimantStage(it.Kind, it.Stage) {
 			var worker *stageTrackerWorker
@@ -844,9 +857,8 @@ var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUn
 // (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
 // only thing that advances the item. A hold wins: a held item is paused, not
 // waiting on a person (hivecommons/hive#15008). An author-stage row whose only
-// named blocker is CI, or a fork the hive can now supersede, is work for the
-// fix lane rather than a decision (stageTrackerAuthorWorkOnly,
-// stageTrackerForkTakeoverInReach). The SPA fallback
+// named blocker is CI is work for the fix lane rather than a decision
+// (stageTrackerAuthorWorkOnly). The SPA fallback
 // (static-src/js/tracker-filter.js stageTrackerItemNeedsHuman) is
 // intentionally not mirrored here: a row with an ownership decision reads
 // your_turn instead, so only ownership-less rows can diverge.
@@ -882,9 +894,10 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	}
 	// A row whose only named blocker is the head's own CI is work, not a
 	// decision: the fix lane, or the author's own push, moves it
-	// (stageTrackerAuthorWorkOnly). A fork-rehome-refused row the hive can now
-	// supersede is the hive's too (stageTrackerForkTakeoverInReach).
-	return !stageTrackerAuthorWorkOnly(it) && !stageTrackerForkTakeoverInReach(it)
+	// (stageTrackerAuthorWorkOnly). A fork the hive can supersede is the
+	// ownership pass's call (ownership_fork_takeover.go): a human-authored row
+	// never carries the fork-rehome refusal here.
+	return !stageTrackerAuthorWorkOnly(it)
 }
 
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an

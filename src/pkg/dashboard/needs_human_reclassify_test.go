@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -362,5 +363,61 @@ func TestForkTakeoverInReachForGuards(t *testing.T) {
 	store.Observe(key, stagelabels.ReturnedToContributor, "unauthorized:approve-workflow-runs")
 	if hook(base) {
 		t.Fatal("an unauthorized step in the stage reason must block the takeover")
+	}
+}
+
+// Through the real builder: the row's decision used to be derived before its
+// CI was read, so a returned person's PR whose only blocker is a red check
+// still asked "waits on @author to push" in its popover and human reason
+// (hivecommons/hive#25849 review). The built row asks nothing; a green head
+// still waits on its author.
+func TestBuiltAuthorRowWithRedCIAsksNoDecision(t *testing.T) {
+	dir := t.TempDir()
+	origDispatch, origVerdicts := review.ReviewDispatchStatePath, review.ReviewVerdictsPath
+	review.ReviewDispatchStatePath = filepath.Join(dir, review.ReviewDispatchStateFile)
+	review.ReviewVerdictsPath = filepath.Join(dir, review.ReviewVerdictsFile)
+	t.Cleanup(func() { review.ReviewDispatchStatePath, review.ReviewVerdictsPath = origDispatch, origVerdicts })
+
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	head := "4f1c2e9a0b7d6c5e4f3a2b1c0d9e8f7a6b5c4d3e"
+	observed := now.Add(-20 * time.Minute)
+	build := func(conclusion string) StageTrackerItem {
+		t.Helper()
+		s := newTestServer()
+		s.deps = &Dependencies{Config: &config.Config{}}
+		store := stagelabels.NewStore("", func() time.Time { return now })
+		s.stageStore = store
+		status := minimalPayload()
+		status.HiveID = "hv-test"
+		status.Repos = []FrontendRepo{{
+			Name: "widgets", Full: "acme/widgets",
+			OpenPrs: []any{FrontendPR{PullRequest: github.PullRequest{
+				Repo: "acme/widgets", Number: 42, Title: "Fix the redirect", Author: "karibhou", HeadSHA: head,
+				Labels: []string{"stage/072-returned-to-contributor", "author/human"},
+				CIActivity: &github.PRCIActivity{Head: head, Source: "check-runs", ObservedAt: &observed, Checks: []github.PRActivityCheck{
+					{Name: "build", State: "completed", Conclusion: conclusion, Since: &observed, Head: head},
+				}},
+			}}},
+		}}
+		s.statusMu.Lock()
+		s.status = status
+		s.statusMu.Unlock()
+		return trackerItem(t, s.buildStageTracker(status, store, now), "pr", 42)
+	}
+
+	red := build("failure")
+	if red.AuthorKind != authorKindHuman || red.Stage != 72 || stageTrackerHumanGateCIState(red) != gateCIRed {
+		t.Fatalf("precondition: author_kind=%q stage=%d ci=%q", red.AuthorKind, red.Stage, stageTrackerHumanGateCIState(red))
+	}
+	if !stageTrackerAuthorWorkOnly(red) {
+		t.Fatal("precondition: the red head is the row's only named blocker")
+	}
+	if red.DecisionNeeded != nil {
+		t.Fatalf("red CI on an author's PR still asks a decision: %+v", red.DecisionNeeded)
+	}
+
+	green := build("success")
+	if green.DecisionNeeded == nil || !strings.Contains(green.DecisionNeeded.Question, "waits on @karibhou") {
+		t.Fatalf("a green head still waits on its author: %+v", green.DecisionNeeded)
 	}
 }

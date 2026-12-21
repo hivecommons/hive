@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/review"
-	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -23,8 +22,9 @@ import (
 //     moves it.
 //   - a fork PR the hive once declined to re-home, once the fork allows
 //     maintainer edits and every guard the tracker can see is clear: the
-//     supersede automation the hive already runs takes it over
-//     (stageTrackerForkTakeoverInReach).
+//     supersede automation the hive already runs takes it over. Only the
+//     ownership pass reads this (ownership_fork_takeover.go): the tracker's
+//     fallback never sees a fork-rehome refusal on a human-authored row.
 //   - a reviewer's requires_human question a person already answered on the
 //     head: the ask is answered, not pending (stageTrackerReviewDecisionAnsweredHere).
 //   - a requires_human hold on a PR the hive owner authored and answered, whose
@@ -64,27 +64,6 @@ func stageTrackerAuthorWorkOnly(it StageTrackerItem) bool {
 		return true
 	}
 	return false
-}
-
-// stageTrackerForkTakeoverInReach reports a row whose recorded blocker is the
-// hive's refusal to re-home a fork head while the hive can now supersede it
-// itself: the same guards the adoption engine re-reads, as far as the row
-// knows them (forkRehomeSupersedeInReach). With adoption off, a review that
-// hands the head to a person, or a fork-guard park, the engine refuses the
-// takeover, so the row stays a person's (forkTakeoverRefusedOnHead is the
-// ownership pass's twin). The row keeps its caption; it is no longer a
-// person's to move.
-func stageTrackerForkTakeoverInReach(it StageTrackerItem) bool {
-	if it.Adoption == nil || it.Adoption.BlockedBy != stagelabels.AdoptBlockedForkRehomeRefused {
-		return false
-	}
-	if it.adoptionOff || strings.HasPrefix(strings.TrimSpace(it.Reason), stageengineprstage.StageReasonForkGuard) {
-		return false
-	}
-	if it.ReviewActivity != nil && it.ReviewActivity.State == "human_decision" && stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
-		return false
-	}
-	return forkRehomeSupersedeInReach(it, stageTrackerOnHold(it))
 }
 
 // stageTrackerReviewDecisionAnsweredHere reports a PR the review swarm parked
