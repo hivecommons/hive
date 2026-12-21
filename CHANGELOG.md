@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.359.1)
+
+### Changed
+
+- Activity-monitor rows in `stage/005-excluded` now read as ordinary open work: `Open · <reason>` (held, blocked, umbrella, tracker, filtered, held for a person, or open for discussion) through the same qualifier helper as every other open row, instead of "Out of the pipeline". The classification, the bucket's membership and the stage ladder are unchanged, the reason stays visible in the row word and detail, and the row keeps its stage number so it sorts and pages among open rows rather than sinking below a blank stage. Held items keep their existing `Open · hold` treatment.
+- The Activity Monitor now says a merge-train member's state in plain words on its row, beside the train rail — "merge train · front", "merge train · rebase possible", "merge train · rebasing" and "merge train · rebase failed · needs a person" — instead of leaving the operator to read a rail accent and a bare position ([#15117](https://github.com/hivecommons/hive/issues/15117)). The phrases come from one table keyed by the merge-train state the hive already records, so a new state cannot reach the board as a slug; rows the lane holds out of the train (a duplicate, a claim conflict, an admitted candidate) keep their own existing words — the gate pill and the overlap badge — and only presentation changed: admission order, rebase attempts and governor settings are untouched.
+
 ## 2026-12-21 (v6.359.0)
 
 ### Added
