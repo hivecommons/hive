@@ -119,27 +119,35 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 	actor := s.delegateHiveID()
 	key := stagelabels.Key(it.Repo, it.Number)
 	switch action {
+	// Order: the idempotent writes (labels) run before the comment, and the
+	// comment — the one write a retry would duplicate — runs last. The sweep
+	// only writes its ledger entry (NoteStallFallback) when the whole
+	// fallback succeeded, so a failed label call must leave nothing visible
+	// behind: with the comment first, a persistent label failure re-posted
+	// the stall comment on every 2-minute sweep (review of #25748).
 	case stallfallback.Adopt:
-		comment := stallFallbackComment(stall, "the hive is adopting the head so the work keeps moving")
-		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, renderRepoItemDecisionAdoptComment(actor, comment)); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
-			return fmt.Errorf("posting adoption note: %w", err)
-		}
 		if err := gh.EnsureIssueLabel(ctx, it.Repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
 			return fmt.Errorf("ensuring adoption request label: %w", err)
 		}
 		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{delegatedecision.LabelAdoptSupersede}); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("queuing adoption: %w", err)
 		}
+		comment := stallFallbackComment(stall, "the hive is adopting the head so the work keeps moving")
+		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, renderRepoItemDecisionAdoptComment(actor, comment)); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
+			return fmt.Errorf("posting adoption note: %w", err)
+		}
 	case stallfallback.Reroute:
 		if _, _, err := s.rerouteRepoItem(ctx, it.Repo, it.Number, actor, stallFallbackComment(stall, "the hive is rerouting the fix"), "any"); err != nil {
 			return fmt.Errorf("rerouting: %w", err)
 		}
 	case stallfallback.NeedsHuman:
-		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, stallFallbackComment(stall, "a person decides the next step")); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
-			return fmt.Errorf("posting the escalation note: %w", err)
-		}
+		// Same order as Adopt: the label write is idempotent, the comment is
+		// not, so the comment goes last (see the note above the switch).
 		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{config.DefaultNeedsHumanLabel}); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("adding the needs-human label: %w", err)
+		}
+		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, stallFallbackComment(stall, "a person decides the next step")); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
+			return fmt.Errorf("posting the escalation note: %w", err)
 		}
 	default:
 		return fmt.Errorf("unknown stall action %q", action)
