@@ -94,6 +94,11 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if !ok {
 			continue
 		}
+		if action == stallfallback.NeedsHuman && stallFallbackAlreadyAsksPerson(it) {
+			// Already asking a person (stallFallbackAlreadyAsksPerson): the
+			// escalation would add only a label a person must remove.
+			continue
+		}
 		if (action == stallfallback.Adopt || action == stallfallback.Reroute) && !s.stageAdoptionEnabled() {
 			continue
 		}
