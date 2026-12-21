@@ -327,7 +327,9 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 		cands = open
 	}
 	for _, c := range cands {
-		if len(items) >= limit {
+		// limit 0 means the whole lane, the same convention the issue lane
+		// uses, so a demand read can count every offerable item.
+		if limit > 0 && len(items) >= limit {
 			break
 		}
 		item := clankerRoleWorkItem{

@@ -109,9 +109,12 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
-`limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
-seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`, `repo`,
+`limit`, `total`, `offerable`, `claim_ttl_s`, and `items`. `claim_ttl_s` is
+how many seconds a claim taken from this lane lasts without renewal; renew
+at a third of it rather than at a compiled-in interval. `offerable` is how
+many items on the page no live claim holds — the depth a scaler reads, never
+the raw lane size, because work a live runner already holds is not waiting
+for anyone. Each item has `source`, `role`, `repo`,
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
@@ -203,6 +206,35 @@ a role that is not configured on this hive, has no lane.
 A role with no lane answers `409` with the table's `reason` instead of an empty
 `200`, which would read as "nothing right now". A role with no lane has nothing
 ever.
+
+## The claim contract
+
+Every Clanker entrypoint — the reviewer farm, the scanner worker, and any
+future lane worker — claims through ONE shared client,
+`bin/lib/lane-claims.sh`, against ONE hub surface, the `role-work` claim
+registry. The contract that client implements, for every role's lane
+(issues, review, CI):
+
+1. **Scale.** A scaler reads a role's offerable depth (lane items no live
+   claim holds), never the raw lane size, and a role at zero replicas loses
+   nothing: a claim is bookkeeping with a TTL, the work itself stays in the
+   lane.
+2. **Claim.** Acquire through the hub before doing any work: exactly one
+   runner can hold an item, keyed `login#instance` so the many workers
+   sharing one login serialize too.
+3. **Unique work.** Two runners never work the same item: a lost race
+   answers `409` and the worker picks the next item.
+4. **Release.** The holder releases explicitly on success, failure and
+   abort, so the item is immediately offerable again.
+5. **Timeout.** The claim is a lease: renewed by the holder's heartbeat at a
+   third of the TTL the hub granted, and when the holder disappears the
+   lease lapses and ANY runner may take the item; a dead holder's late
+   result is refused as stale so it cannot double-post.
+
+The library is mechanics only. The policy around a classification — the
+reviewer farm falls back to its local ledger when the hub claim cannot be
+relied on, the scanner worker retries the cycle — belongs to each
+entrypoint.
 
 ## Claim an item
 
