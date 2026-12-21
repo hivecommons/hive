@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.356.3)
+
+### Fixed
+
+- The dashboard now lists a ready-for-merge pull request whose current commit the hive's review asked to change under Review, instead of "No rule matched", so a person reads the review before merging it (#25802).
+
 ## 2026-12-21 (v6.356.2)
 
 ### Fixed
