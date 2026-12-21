@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.6)
+
+### Changed
+
+- docs + banner label: the merged ledger's forge feed (#25847)
+- Inbox item cards now show a narrow grab bar on their left edge as the only place a drag starts, so the title, the chips and the action buttons keep a normal cursor and their click targets (dragging still files the item into a folder, and Enter on the bar opens the same Move to folder menu); a locked item is also tinted and carries a subtle "private" watermark, and both clear as soon as the item is unlocked.
+
 ## 2026-12-21 (v6.358.5)
 
 ### Fixed
