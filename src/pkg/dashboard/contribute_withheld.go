@@ -116,6 +116,13 @@ const (
 	// candidate (an undecodable shape a future gate introduced). Counted, not
 	// dropped, so the totals still add up.
 	withheldReasonUnclassified = "unclassified"
+	// withheldReasonReviewSettled: the review swarm already recorded an
+	// aggregate verdict for this exact head, so no reviewer can legitimately
+	// claim it again (hivecommons/hive#25740's sibling on the reviewer lane).
+	// The reviewer lane withholds it instead of counting it as demand; the
+	// head re-enters only when ReviewIncomplete is true (a partially collected
+	// aggregate still owes perspectives) or its head moves.
+	withheldReasonReviewSettled = "review_settled"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -154,6 +161,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
 }, func(r laneWithheldReason) string { return r.label })
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -206,6 +214,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	withheldReasonReviewSettled:                 "Reviewed",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",

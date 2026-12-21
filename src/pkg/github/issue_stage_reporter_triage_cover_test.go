@@ -145,7 +145,7 @@ func TestSyncIssueStageLabels_ReporterTriageLedgerCover(t *testing.T) {
 		coveredBare   = 702 // reporter_triage without needs-triage, an open PR closes it
 		coveredByPR   = 703 // trusted author, claimed_by_pr bucket, no needs-triage
 		uncovered     = 704 // reporter_triage, needs-triage, no ledger claim
-		weakClaim     = 705 // reporter_triage, needs-triage, a hive "Refs" claim (no cover)
+		weakClaim     = 705 // reporter_triage, needs-triage, a hive "Refs" claim (040, partial)
 		mergedClaim   = 706 // reporter_triage, needs-triage, the claiming PR merged
 		externalRefs  = 707 // reporter_triage, needs-triage, a person's open PR that only references it
 	)
@@ -186,7 +186,10 @@ func TestSyncIssueStageLabels_ReporterTriageLedgerCover(t *testing.T) {
 		{coveredBare, stagelabels.CoveredByPR},
 		{coveredByPR, stagelabels.CoveredByPR},
 		{uncovered, stagelabels.TriageNeeded},
-		{weakClaim, stagelabels.TriageNeeded},
+		// A hive-authored "Refs" claim is an open PR claim the scanner lane
+		// refuses under open_pr_claim, so the sweep stages it 040 (partial)
+		// instead of 015 (hivecommons/pluk#611).
+		{weakClaim, stagelabels.CoveredByPR},
 		{mergedClaim, stagelabels.TriageNeeded},
 		{externalRefs, stagelabels.CoveredByPR},
 	} {
@@ -202,7 +205,7 @@ func TestSyncIssueStageLabels_ReporterTriageLedgerCover(t *testing.T) {
 	if !slices.Contains(fake.removed[coveredTriage], triageAwaitingLabel) {
 		t.Errorf("#%d: %s must come off with the 040 write: removed=%v", coveredTriage, triageAwaitingLabel, fake.removed[coveredTriage])
 	}
-	for _, n := range []int{uncovered, weakClaim, mergedClaim} {
+	for _, n := range []int{uncovered, mergedClaim} {
 		if slices.Contains(fake.removed[n], triageAwaitingLabel) {
 			t.Errorf("#%d at 015 must keep %s: removed=%v", n, triageAwaitingLabel, fake.removed[n])
 		}
@@ -215,6 +218,17 @@ func TestSyncIssueStageLabels_ReporterTriageLedgerCover(t *testing.T) {
 	// gives (hivecommons/hive#15008).
 	if rec, _ := store.Get(stagelabels.Key("acme/widgets", externalRefs)); !stageengine.ReasonIsPartialCover(rec.Reason) {
 		t.Errorf("#%d record reason %q, want the partial-cover reason", externalRefs, rec.Reason)
+	}
+	// The hive's own "Refs #N" claim is the same 040: the scanner lane refuses
+	// the issue under open_pr_claim, so the stage must say a PR covers it, with
+	// the reason naming the partial cover and the record naming the PR.
+	rec, _ := store.Get(stagelabels.Key("acme/widgets", weakClaim))
+	if rec.Stage != stagelabels.CoveredByPR || !stageengine.ReasonIsPartialCover(rec.Reason) ||
+		rec.CoveringPR != stagelabels.Key("acme/widgets", 805) {
+		t.Errorf("#%d record = %+v, want 040 partial under acme/widgets#805", weakClaim, rec)
+	}
+	if !slices.Contains(fake.removed[weakClaim], triageAwaitingLabel) {
+		t.Errorf("#%d: %s must come off at 040: removed=%v", weakClaim, triageAwaitingLabel, fake.removed[weakClaim])
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -724,6 +725,30 @@ func (st *clankerLaneClaimStore) liveClaim(role, repo string, number int) (clank
 	return claim, ok
 }
 
+// liveReviewClaims returns the live REVIEW-lane claims held on one PR,
+// across every role (a review-lane role's Source is the lane kind the claim
+// was taken from, so a CI-lane or issue-lane claim on the same number never
+// reads as a review). repo may be short or qualified, the same latitude
+// laneRepoMatches gives the claim endpoint. It is how the stage tracker
+// learns a PR a Clanker reviewer claimed is being worked: the claim is the
+// only record of that before the first verdict lands.
+func (st *clankerLaneClaimStore) liveReviewClaims(repo string, number int) []clankerLaneClaim {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	want := normalizeClankerLaneRepo(repo)
+	var out []clankerLaneClaim
+	for _, claim := range st.claims {
+		if claim.Number == number && claim.Source == string(clankerLaneReviewQueue) && laneRepoMatches(claim.Repo, want) {
+			out = append(out, claim)
+		}
+	}
+	return out
+}
+
 // clankerLaneClaims returns the server's lane claim store, building it on
 // first use.
 func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
@@ -823,13 +848,31 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		queue := snapshot.Queue
-		resp.Total = len(queue)
-		resp.LaneTotal = len(queue)
-		resp.OfferableTotal = len(queue)
-		resp.ActionableTotal = len(queue)
+		// The reviewer lane offers only heads a reviewer can still claim:
+		// the swarm has no aggregate verdict for the current head, or it has
+		// one but the aggregate is still being collected (ReviewIncomplete).
+		// Every other head is a JUDGED head: a settled verdict already
+		// answers it, so re-offering it inflates the lane the cluster
+		// autoscaler scales the reviewer pool on. A judged head must not
+		// vanish, though: it is withheld with its reason so the board can
+		// explain every queue row.
+		//
+		// Do NOT test confidence_score here. It is a MERGEABILITY score capped
+		// at ConfidenceNeedsAttentionCap (3) whenever any perspective returns
+		// requires_human, so a fully covered, fully reviewed head can
+		// legitimately score 3. ReviewIncomplete, not the score, says whether
+		// the aggregate is still owed perspectives.
+		claims := s.clankerLaneClaims()
+		withheldRows := []clankerRoleWorkWithheld{}
+		offerableTotal := 0
 		for _, entry := range queue {
+			if !reviewerLaneHeadClaimable(entry) {
+				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry))
+				continue
+			}
+			offerableTotal++
 			if len(resp.Items) >= limit {
-				break
+				continue
 			}
 			item := clankerRoleWorkItem{
 				Source:   string(clankerLaneReviewQueue),
@@ -841,7 +884,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				URL:      entry.URL,
 				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
 			}
-			if claims := s.clankerLaneClaims(); claims != nil {
+			if claims != nil {
 				if claim, held := claims.liveClaim(role, entry.Repo, entry.Number); held {
 					item.ClaimedBy = claim.Holder
 					item.ClaimExpiresAt = claim.ExpiresAt
@@ -849,6 +892,20 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.Items = append(resp.Items, item)
 		}
+		// The totals are the PRE-page depths, the same rule the issue lane's
+		// clankerUnclaimedItems applies: the withheld array is one page capped
+		// at clankerLaneWorkMaxLimit, but lane_total counts every withheld
+		// head, so a hub with more judged heads than one page reports its true
+		// depth instead of silently shrinking.
+		withheldTotal := len(withheldRows)
+		if len(withheldRows) > clankerLaneWorkMaxLimit {
+			withheldRows = withheldRows[:clankerLaneWorkMaxLimit]
+		}
+		resp.Withheld = withheldRows
+		resp.OfferableTotal = offerableTotal
+		resp.LaneTotal = offerableTotal + withheldTotal
+		resp.Total = resp.LaneTotal
+		resp.ActionableTotal = resp.LaneTotal
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 		resp.LaneTotal = resp.Total
@@ -1360,6 +1417,35 @@ func laneRepoMatches(have, want string) bool {
 	return have == want || strings.HasSuffix(have, "/"+want)
 }
 
+// reviewerLaneHeadClaimable is the ONE predicate the reviewer lane lists and
+// claims by, so listing and claiming cannot disagree: a head is claimable only
+// when the swarm has no aggregate verdict for its current head (!Reviewed), or
+// it has one that is still being collected (ReviewIncomplete). The local
+// reviewer farm applies the same rule client-side (bin/reviewer-farm.sh,
+// `select(.reviewed != true or .review_incomplete == true)`).
+//
+// ConfidenceScore is deliberately not read: it is a mergeability score capped
+// at 3 by ConfidenceNeedsAttentionCap for any requires_human perspective, so a
+// fully covered head can score 3 (see src/pkg/review/confidence.go).
+func reviewerLaneHeadClaimable(entry ghpkg.ReviewQueueEntry) bool {
+	return !entry.Reviewed || entry.ReviewIncomplete
+}
+
+// reviewerLaneWithheldRow explains a judged head the reviewer lane will not
+// offer: a settled aggregate verdict already answers this exact head.
+func reviewerLaneWithheldRow(entry ghpkg.ReviewQueueEntry) clankerRoleWorkWithheld {
+	return clankerRoleWorkWithheld{
+		Repo:     entry.Repo,
+		Number:   entry.Number,
+		Title:    entry.Title,
+		URL:      entry.URL,
+		Reason:   withheldReasonReviewSettled,
+		Filtered: withheldFilteredKey(withheldReasonReviewSettled),
+		Short:    withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonReviewSettled}),
+		Detail:   withheldReasonLabel(withheldReasonReviewSettled),
+	}
+}
+
 func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) {
 	snapshot, err := s.reviewQueueSnapshot(time.Now())
 	if err != nil {
@@ -1367,9 +1453,15 @@ func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) 
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, entry := range snapshot.Queue {
-		if entry.Number == number && laneRepoMatches(entry.Repo, want) {
-			return entry.Repo, true
+		if entry.Number != number || !laneRepoMatches(entry.Repo, want) {
+			continue
 		}
+		// A judged head is listed as withheld, so it must not be claimable:
+		// the same predicate the listing applied decides the claim.
+		if !reviewerLaneHeadClaimable(entry) {
+			return "", false
+		}
+		return entry.Repo, true
 	}
 	return "", false
 }
