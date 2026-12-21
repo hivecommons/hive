@@ -189,7 +189,10 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 	redirectReviewPaths(t)
 	const head = "873d3e6f00000000000000000000000000000000"
 	if err := review.WriteDispatchState("", review.DispatchState{FixAttempts: []review.FixAttempt{{
-		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "fixer", Attempts: escalation.MaxReEngagements,
+		// "scanner" is the one enabled agent in bootAgentsConfig, so the
+		// reroute policy has no untried candidate here and the exhausted
+		// reading is the dispatcher's own.
+		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements,
 	}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +234,21 @@ func TestStageDriversSeeTheSameExhaustedFixer(t *testing.T) {
 		st, known := opts.FixDispatchStatus("acme/widgets", 1278, head)
 		if !known || !st.Exhausted() || st.Attempts != escalation.MaxReEngagements {
 			t.Errorf("%s: fixer status = %+v known=%v, want exhausted after %d attempts (085 fixer-exhausted:%d)", name, st, known, escalation.MaxReEngagements, escalation.MaxReEngagements)
+		}
+	}
+	// The reroute policy's read side: the same head, but every recorded
+	// attempt ran on an agent this hive does not enable, so "scanner" is an
+	// untried candidate and both drivers must read the head fixable until
+	// the dispatcher kicks the reroute or parks it.
+	if err := review.WriteDispatchState("", review.DispatchState{FixAttempts: []review.FixAttempt{{
+		Repo: "acme/widgets", Number: 1278, HeadSHA: head, Agent: "fixer", Attempts: escalation.MaxReEngagements,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, opts := range map[string]automerge.Options{"engine loop": engineOpts, "governor sweep": governorOpts} {
+		st, known := opts.FixDispatchStatus("acme/widgets", 1278, head)
+		if !known || st.Exhausted() {
+			t.Errorf("%s: fixer status = %+v known=%v, want the reroute grant to read fixable", name, st, known)
 		}
 	}
 }

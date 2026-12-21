@@ -311,10 +311,10 @@ func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
 	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return store }
 	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
 
-	if got := stageTrackerFixerStatus(state, nil, repo, number, head); !got.Exhausted() {
+	if got := stageTrackerFixerStatus(state, nil, review.RerouteView{}, repo, number, head); !got.Exhausted() {
 		t.Fatalf("no direction: status = %+v, want exhausted", got)
 	}
-	if _, excluded := cardFixerExcluded(state, nil, repo, pr); !excluded {
+	if _, excluded := cardFixerExcluded(state, review.RerouteView{}, nil, repo, pr); !excluded {
 		t.Fatal("no direction: card not excluded")
 	}
 
@@ -322,16 +322,46 @@ func TestStageTrackerFixerStatusHonorsDirectionGrant(t *testing.T) {
 	if err := store.Record(direction); err != nil {
 		t.Fatal(err)
 	}
-	if got := stageTrackerFixerStatus(state, nil, repo, number, head); got.Excluded() {
+	if got := stageTrackerFixerStatus(state, nil, review.RerouteView{}, repo, number, head); got.Excluded() {
 		t.Fatalf("direction after the last fix: status = %+v, want fixable", got)
 	}
-	if why, excluded := cardFixerExcluded(state, nil, repo, pr); excluded {
+	if why, excluded := cardFixerExcluded(state, review.RerouteView{}, nil, repo, pr); excluded {
 		t.Fatalf("direction after the last fix: card excluded (%q)", why)
 	}
 
 	spent := state
 	spent.FixAttempts = append(append([]review.FixAttempt(nil), state.FixAttempts...), review.FixAttempt{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements + 1, Dispatched: direction.RecordedAt.Add(time.Minute)})
-	if got := stageTrackerFixerStatus(spent, nil, repo, number, head); !got.Exhausted() {
+	if got := stageTrackerFixerStatus(spent, nil, review.RerouteView{}, repo, number, head); !got.Exhausted() {
 		t.Fatalf("grant spent: status = %+v, want exhausted", got)
+	}
+}
+
+// The reroute policy's read side: an exhausted head reads fixable while the
+// probe names a fixer agent its recorded attempts never ran on, and
+// exhausted again once the budget is spent or no untried agent exists.
+func TestStageTrackerFixerStatusHonorsRerouteGrant(t *testing.T) {
+	const repo, number, head = "acme/widget", 91, "ddd"
+	state := review.DispatchState{FixAttempts: []review.FixAttempt{{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements}}}
+	view := review.RerouteView{Attempts: 1, Probe: func(review.DispatchState, string, int) string { return "quality" }}
+
+	if got := stageTrackerFixerStatus(state, nil, review.RerouteView{}, repo, number, head); !got.Exhausted() {
+		t.Fatalf("reroute off: status = %+v, want exhausted", got)
+	}
+	if got := stageTrackerFixerStatus(state, nil, view, repo, number, head); got.Exhausted() {
+		t.Fatalf("untried agent available: status = %+v, want fixable", got)
+	}
+	if _, excluded := cardFixerExcluded(state, view, nil, repo, github.PullRequest{Number: number, HeadSHA: head}); excluded {
+		t.Fatal("untried agent available: card excluded")
+	}
+
+	noCandidate := review.RerouteView{Attempts: 1, Probe: func(review.DispatchState, string, int) string { return "" }}
+	if got := stageTrackerFixerStatus(state, nil, noCandidate, repo, number, head); !got.Exhausted() {
+		t.Fatalf("no untried agent: status = %+v, want exhausted", got)
+	}
+
+	spent := state
+	spent.FixAttempts = append(append([]review.FixAttempt(nil), state.FixAttempts...), review.FixAttempt{Repo: repo, Number: number, HeadSHA: head, Agent: "quality", Attempts: escalation.MaxReEngagements + 1})
+	if got := stageTrackerFixerStatus(spent, nil, view, repo, number, head); !got.Exhausted() {
+		t.Fatalf("budget spent: status = %+v, want exhausted", got)
 	}
 }

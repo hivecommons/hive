@@ -1312,6 +1312,15 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
+		// A behind, conflicting or stale head is still updated: GitHub
+		// refuses to merge it otherwise. Carry a valid approving verdict
+		// across the clean merge the update made, so the approved PR is not
+		// reset to not_started (hivecommons/pluk#584).
+		if newHead, carried, cerr := hgithub.CarryApprovalAfterBranchUpdate(ctx, c.gh, owner, repo, number, headSHA, "hive:automerge_review_carry", ""); cerr != nil {
+			c.warn("automerge: could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
+		} else if carried {
+			c.info("automerge: approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", headSHA, "to", newHead)
+		}
 	}
 	return err
 }

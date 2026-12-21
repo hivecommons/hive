@@ -32,6 +32,28 @@ const (
 		"The audio goes only to your hive, which transcribes it, takes notes and answers questions. " +
 		"The other participants are not told by the meeting app: tell them before you start, and only continue if everyone agrees. " +
 		"Recording consent laws differ by place."
+	// CompanionConsentRecordingFixture is the meetings.companion_consent
+	// value that selects the recording-fixture variant of the companion
+	// consent notice (hivecommons/hive#25783): a hive whose companion
+	// sessions may be kept as audio fixtures serves that variant's notice
+	// instead of the default one.
+	CompanionConsentRecordingFixture = "recording-fixture"
+	// CompanionRecordingConsentVersion names the recording-fixture variant of
+	// the consent notice; a start on a hive that selected the variant must
+	// acknowledge exactly this version. Bump it whenever
+	// CompanionRecordingConsentText changes.
+	CompanionRecordingConsentVersion = "companion-recording-2026-12-21"
+	// CompanionRecordingConsentText is the notice the companion shows before
+	// every capture on a hive that selected the recording-fixture variant: the
+	// default listening notice plus recording retention and fixture use, the
+	// promise quorum's fixture consent template makes (each speaker consents
+	// to the recording being used under CC BY 4.0 as a test fixture, with
+	// their name removed).
+	CompanionRecordingConsentText = "Betty, the hive's meeting assistant, will listen to this call through your own meeting app and microphone. " +
+		"The audio goes only to your hive, which transcribes it, takes notes and answers questions. " +
+		"The other participants are not told by the meeting app: tell them before you start, and only continue if everyone agrees. " +
+		"This call's audio may also be kept after the call and reused, with names removed, as a test fixture under CC BY 4.0. " +
+		"Recording consent laws differ by place."
 	// CompanionChannelCall is the meeting client's audio (everyone else).
 	CompanionChannelCall = "call"
 	// CompanionChannelMic is the person's own microphone.
@@ -77,8 +99,9 @@ type CompanionStart struct {
 	Title    string
 	App      string
 	HostName string
-	// ConsentVersion must equal CompanionConsentVersion and Attested must
-	// be true: the person confirmed the participants were told.
+	// ConsentVersion must equal the version of the consent notice the hive
+	// serves (CompanionConsentNotice) and Attested must be true: the person
+	// confirmed the participants were told.
 	ConsentVersion string
 	Attested       bool
 	// SpeechAllowed lets Betty speak in this meeting through the person's
@@ -171,6 +194,22 @@ func IsCompanionChannel(ch string) bool {
 	return ch == CompanionChannelCall || ch == CompanionChannelMic
 }
 
+// CompanionConsentNotice resolves the consent notice variant a hive selected
+// (meetings.companion_consent): the empty name is the default listening-only
+// notice, CompanionConsentRecordingFixture the variant that also names
+// recording retention and fixture use. It reports false for a name no hive
+// can serve, so a typo is refused rather than silently downgraded to the
+// default promise.
+func CompanionConsentNotice(variant string) (version, text string, ok bool) {
+	switch variant {
+	case "":
+		return CompanionConsentVersion, CompanionConsentText, true
+	case CompanionConsentRecordingFixture:
+		return CompanionRecordingConsentVersion, CompanionRecordingConsentText, true
+	}
+	return "", "", false
+}
+
 func (m *Manager) companionQuorum() (CompanionQuorum, error) {
 	cq, ok := m.opts.Quorum.(CompanionQuorum)
 	if !ok {
@@ -179,15 +218,35 @@ func (m *Manager) companionQuorum() (CompanionQuorum, error) {
 	return cq, nil
 }
 
+// CompanionConsentNotice returns the version and text of the companion
+// consent notice this hive serves (the variant meetings.companion_consent
+// selected; the default listening-only notice when nothing is set). The
+// companion shows the text and a start must acknowledge the version, so the
+// attestation records which promise was made.
+func (m *Manager) CompanionConsentNotice() (string, string) {
+	if version, text, ok := CompanionConsentNotice(m.opts.CompanionConsent); ok {
+		return version, text
+	}
+	// An unknown name cannot be served; StartCompanion refuses it. The info
+	// route still answers the default notice rather than nothing.
+	return CompanionConsentVersion, CompanionConsentText
+}
+
 // StartCompanion starts a companion meeting for req.User. It refuses a
-// start without the current consent notice acknowledged and attested.
+// start without the hive's current consent notice (the variant
+// meetings.companion_consent selected) acknowledged and attested.
 func (m *Manager) StartCompanion(ctx context.Context, req CompanionStart) (Meeting, error) {
 	if _, err := m.companionQuorum(); err != nil {
 		return Meeting{}, err
 	}
-	if !req.Attested || req.ConsentVersion != CompanionConsentVersion {
+	version, _, ok := CompanionConsentNotice(m.opts.CompanionConsent)
+	if !ok {
+		return Meeting{}, fmt.Errorf("%w: meetings.companion_consent %q is not a known companion consent notice",
+			ErrInvalidRequest, m.opts.CompanionConsent)
+	}
+	if !req.Attested || req.ConsentVersion != version {
 		return Meeting{}, fmt.Errorf("%w: acknowledge the current companion consent notice (%s) and confirm the participants were told",
-			ErrInvalidRequest, CompanionConsentVersion)
+			ErrInvalidRequest, version)
 	}
 	user := strings.TrimSpace(req.User)
 	if user == "" {

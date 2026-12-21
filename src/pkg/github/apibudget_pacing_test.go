@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -280,8 +281,21 @@ func TestRESTAccountingChargedBurnCountsTheHivesOwnCoreCalls(t *testing.T) {
 }
 
 func TestObserveAPIBudgetPacingLogsOncePerChangeAndReleasesAtReset(t *testing.T) {
+	// The injected clock is read by background goroutines too (a CI refetcher
+	// timer outliving its test reads it through the REST accounting store), so
+	// the time is guarded: a plain local stepped here is a data race.
+	var mu sync.Mutex
 	now := apiBudgetPacingT0
-	t.Cleanup(ResetAPIBudgetPacingForTest(func() time.Time { return now }))
+	setNow := func(next time.Time) {
+		mu.Lock()
+		now = next
+		mu.Unlock()
+	}
+	t.Cleanup(ResetAPIBudgetPacingForTest(func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}))
 	in := apiBudgetPacingIn()
 
 	// Before any call: nothing to pace on.
@@ -293,10 +307,10 @@ func TestObserveAPIBudgetPacingLogsOncePerChangeAndReleasesAtReset(t *testing.T)
 	// with 4000 left: 200 × 30 / (4000 − 800) = 1.875.
 	reset := apiBudgetPacingT0.Add(40 * time.Minute)
 	for i := 0; i < 2000; i++ {
-		now = apiBudgetPacingT0.Add(time.Duration(i) * 300 * time.Millisecond)
+		setNow(apiBudgetPacingT0.Add(time.Duration(i) * 300 * time.Millisecond))
 		apiBudgetPacingRecord("hive:eval_cycle", "/repos/acme/widgets/pulls", http.StatusOK, 5999-i, reset, "core")
 	}
-	now = apiBudgetPacingT0.Add(10 * time.Minute)
+	setNow(apiBudgetPacingT0.Add(10 * time.Minute))
 	st, changed := ObserveAPIBudgetPacing(in)
 	if !changed || !st.Active || st.Factor != 1.88 || st.EffectiveIntervalS != 226 || st.BurnPerMin != 200 {
 		t.Fatalf("engage: %+v changed=%v", st, changed)
@@ -316,7 +330,7 @@ func TestObserveAPIBudgetPacingLogsOncePerChangeAndReleasesAtReset(t *testing.T)
 	}
 
 	// The window resets before the loop looks again: readers see no stretch.
-	now = reset.Add(time.Second)
+	setNow(reset.Add(time.Second))
 	if snap := APIBudgetPacingSnapshot(); snap.Active || snap.Factor != 1 || snap.EffectiveIntervalS != 120 || !snap.Enabled {
 		t.Fatalf("snapshot after the reset = %+v", snap)
 	}
@@ -325,7 +339,7 @@ func TestObserveAPIBudgetPacingLogsOncePerChangeAndReleasesAtReset(t *testing.T)
 	}
 
 	// Turning the setting off drops the stretch and reads nothing.
-	now = apiBudgetPacingT0.Add(11 * time.Minute)
+	setNow(apiBudgetPacingT0.Add(11 * time.Minute))
 	in.Enabled = false
 	st, changed = ObserveAPIBudgetPacing(in)
 	if !changed || st.Enabled || st.Active || st.Factor != 1 || st.EffectiveIntervalS != 120 || st.Reason != apiBudgetPacingOffReason {

@@ -38,9 +38,12 @@ const (
 
 // ExternalVerdictGrant grants one GitHub login the reviewer role for the
 // external verdict route in one or more repositories. Login is matched
-// case-insensitively; Role must be exactly reviewer; Repos is an explicit,
-// non-empty list of owner/name repositories. An empty Repos authorises
-// nothing, so a grant can never reach every repository the installation sees.
+// literally (after trimming and case folding); no pattern ever applies to a
+// login. Role must be exactly reviewer; Repos is a non-empty list of scopes.
+// Each scope is an exact owner/name, an owner/* for every repository under
+// that owner, the sentinel @managed for the repositories this hive manages, or
+// * for every repository (single-tenant hives only). An empty Repos authorises
+// nothing, and * is never implied, so a grant still names the reach it means.
 type ExternalVerdictGrant struct {
 	Login string   `yaml:"login" json:"login"`
 	Role  string   `yaml:"role" json:"role"`
@@ -132,11 +135,13 @@ func externalVerdictRepoInList(repos []string, repo string) bool {
 }
 
 // Allowed reports whether login holds the reviewer role for repo under this
-// grant. It fails closed on every unknown: no login, no repo, the feature
-// off, an empty grant list, a grant for another role, a grant for another
-// login, or a grant that does not name this repository all answer false with
-// a reason the caller can return to the client.
-func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
+// grant. managedRepos is the set an @managed scope resolves against
+// (Config.ManagedRepos); pass nil to resolve it against nothing. It fails
+// closed on every unknown: no login, no repo, the feature off, an empty grant
+// list, a grant for another role, a grant for another login, or a grant none
+// of whose scopes admits this repository all answer false with a reason the
+// caller can return to the client.
+func (c ExternalVerdictsConfig) Allowed(login, repo string, managedRepos []string) (bool, string) {
 	login = normalizeExternalVerdictLogin(login)
 	repo = normalizeExternalVerdictRepo(repo)
 	if login == "" {
@@ -155,12 +160,30 @@ func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
 		if normalizeExternalVerdictRole(grant.Role) != ExternalVerdictRoleReviewer {
 			return false, fmt.Sprintf("grant for %q names role %q, not %q", login, strings.TrimSpace(grant.Role), ExternalVerdictRoleReviewer)
 		}
-		if !externalVerdictRepoInList(grant.Repos, repo) {
-			return false, fmt.Sprintf("grant for %q does not name repository %q; add it to review.external_verdicts.grants repos", login, repo)
+		if _, ok := ExternalVerdictRepoScope(grant.Repos, repo, managedRepos); !ok {
+			return false, externalVerdictGrantMissReason(login, repo, grant.Repos, managedRepos)
 		}
 		return true, ""
 	}
 	return false, fmt.Sprintf("contributor %q has no external review verdict grant; add review.external_verdicts.grants login=%q role=%q repos=[%q]", login, login, ExternalVerdictRoleReviewer, repo)
+}
+
+// externalVerdictGrantMissReason explains a delivery refusal in terms of the
+// grant that was checked and the scopes it carries, so a refused delivery is
+// self-diagnosing instead of reading like a missing grant. It names the
+// @managed case explicitly when the hive's managed set is empty, because that
+// refusal has nothing to fix on the grant.
+func externalVerdictGrantMissReason(login, repo string, patterns, managedRepos []string) string {
+	quoted := make([]string, 0, len(patterns))
+	for _, pattern := range patterns {
+		quoted = append(quoted, fmt.Sprintf("%q", strings.TrimSpace(pattern)))
+	}
+	reason := fmt.Sprintf("grant for %q does not name repository %q; the grant carries repos [%s], none of which matches (accepted scopes: owner/name, owner/*, %q, %q)",
+		login, repo, strings.Join(quoted, ", "), ExternalVerdictScopeManagedRepos, ExternalVerdictScopeAllRepos)
+	if externalVerdictGrantCarries(patterns, ExternalVerdictScopeManagedRepos) && len(managedRepos) == 0 {
+		reason += fmt.Sprintf("; %q resolved against an empty managed set: project.repos is empty or no entry could be qualified by project.org", ExternalVerdictScopeManagedRepos)
+	}
+	return reason
 }
 
 // DefaultReviewPerspectiveCount is how many perspectives a hive that never
@@ -260,8 +283,9 @@ func (c ExternalVerdictsConfig) Validate() error {
 		}
 		for j, repo := range grant.Repos {
 			repo = strings.TrimSpace(repo)
-			if !strings.Contains(repo, "/") || strings.HasPrefix(repo, "/") || strings.HasSuffix(repo, "/") {
-				return fmt.Errorf("review.external_verdicts.grants[%d].repos[%d]: %q must be owner/name", i, j, repo)
+			if !ExternalVerdictRepoPatternValid(repo) {
+				return fmt.Errorf("review.external_verdicts.grants[%d].repos[%d]: %q must be owner/name, owner/*, %q or %q",
+					i, j, repo, ExternalVerdictScopeManagedRepos, ExternalVerdictScopeAllRepos)
 			}
 			key := login + "\x00" + normalizeExternalVerdictRepo(repo)
 			if seen[key] {

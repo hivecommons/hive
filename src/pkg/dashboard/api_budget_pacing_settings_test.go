@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -153,11 +154,21 @@ func TestAPIBudgetPacingSettingRoundTrips(t *testing.T) {
 func apiBudgetPacingEngage(t *testing.T) (advance func(time.Duration)) {
 	t.Helper()
 	start := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
+	// The injected clock is read by background goroutines too (a CI refetcher
+	// timer outliving its test reads it through the REST accounting store), so
+	// the time is guarded: a plain local stepped here is a data race.
+	var mu sync.Mutex
 	now := start
-	t.Cleanup(github.ResetAPIBudgetPacingForTest(func() time.Time { return now }))
+	t.Cleanup(github.ResetAPIBudgetPacingForTest(func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}))
 	reset := start.Add(40 * time.Minute)
 	for i := 0; i < 2000; i++ {
+		mu.Lock()
 		now = start.Add(time.Duration(i) * 300 * time.Millisecond)
+		mu.Unlock()
 		h := http.Header{}
 		h.Set("X-RateLimit-Limit", "7000")
 		h.Set("X-RateLimit-Remaining", strconv.Itoa(5999-i))
@@ -165,12 +176,18 @@ func apiBudgetPacingEngage(t *testing.T) (advance func(time.Duration)) {
 		h.Set("X-RateLimit-Resource", "core")
 		github.RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/acme/widgets/pulls", http.StatusOK, h)
 	}
+	mu.Lock()
 	now = start.Add(10 * time.Minute)
+	mu.Unlock()
 	st, _ := github.ObserveAPIBudgetPacing(github.APIBudgetPacingInput{Enabled: true, Interval: 120 * time.Second, MaxInterval: 1800 * time.Second, Reserve: 800})
 	if !st.Active || st.Factor != 1.88 || st.EffectiveIntervalS != 226 {
 		t.Fatalf("pacer did not engage: %+v", st)
 	}
-	return func(d time.Duration) { now = now.Add(d) }
+	return func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
 }
 
 // The general-advanced GET reports what the loop is doing with the switch.
