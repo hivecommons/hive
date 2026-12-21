@@ -763,6 +763,15 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		return fmt.Errorf("updating branch for PR %s/%s#%d: %w", owner, repo, number, err)
 	}
 	c.emitBranchUpdated(owner+"/"+repo, number, expectedHeadSHA)
+	// The update was required (a stale-red or missing-check refresh), but a
+	// clean merge of the base does not change the PR's patch: carry a valid
+	// approving verdict onto the new head instead of resetting review
+	// (hivecommons/pluk#584).
+	if newHead, carried, cerr := CarryApprovalAfterBranchUpdate(ctx, c.client, owner, repo, number, expectedHeadSHA, "hive:carry_review_after_update", ""); cerr != nil {
+		c.warn("could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", expectedHeadSHA, "to", newHead, "error", cerr)
+	} else if carried {
+		c.info("approving verdict carried across a clean base merge", "repo", owner+"/"+repo, "pr", number, "from", expectedHeadSHA, "to", newHead)
+	}
 	RecordStackRefreshHead(owner + "/" + repo)
 	return nil
 }

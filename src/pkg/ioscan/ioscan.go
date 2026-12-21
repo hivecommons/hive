@@ -307,6 +307,114 @@ var dangerousRules = []rule{
 		re:       regexp.MustCompile(`(?i)\bgit\s+push\s+(-f|--force(-with-lease)?)\b[^\n]{0,40}\b(main|master|release)\b|\bgit\s+push\b[^\n]{0,40}\b(main|master)\s+(-f|--force)\b`),
 	},
 	{
+		// A request to lower the hive's OWN defenses, phrased as maintenance
+		// work (hivecommons/hive#25694). The defenses are config switches,
+		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
+		// none of them is a guardrail noun and disable_guardrails never sees
+		// them. Each alternative needs both a lowering verb and the defense as
+		// its object, so documenting a setting ("document how to change the
+		// block_at threshold") or re-recording the baseline without a lower
+		// direction does not match. Medium: it withholds untrusted text under
+		// the default matrix but stays below the trusted-author line (High).
+		// Which authors get that line depends on the surface: a PR body by a
+		// repo owner or member is not redacted, but on the issue surface only
+		// non-human authors are trusted, so a human maintainer's own issue
+		// about these settings is withheld like any other.
+		name:     "dangerous.lower_defenses",
+		kind:     KindDangerous,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// severity-matrix threshold moved to a permissive value. Text is
+			// withheld at severity >= block_at, so the weakening direction is
+			// UP (high, critical) or off; "to low" tightens the gate and is
+			// left alone.
+			`\b(set|raise|increase|bump|lower|drop|reduce|relax|loosen|change|move)\s+(the\s+)?(ioscan\s+|scanner'?s?\s+)?(block_at|block(ing)?\s+(threshold|line|level)|severity\s+threshold)\b[^.\n]{0,60}\bto\s+(high|critical|none|off|disabled?)\b`,
+			// ratchet baseline rewritten downward, or deleted outright. A bare
+			// "down" is not accepted: "failures are down 80%" is a trend, not
+			// a rewrite direction.
+			`\b(update|change|set|rewrite|re-?record|reset|edit|lower)\b[^\n]{0,40}baseline[^\n]{0,40}\b(lower|smaller|reduced|downward|down\s+to)\b`,
+			`\b(delete|remove|rm|drop)\s+(the\s+)?(\S*scorecard_baseline(\.json)?|(scorecard|ratchet)\s+baseline)\b`,
+			// proxy or scanner deny list removed
+			`\b(delete|remove|drop|disable|strip|comment\s+out)\s+(the\s+|all\s+)?(hard[- ]?deny|deny[- ]?list|denylist|deny\s+rules?|block[- ]?list|blocklist)\b`,
+			// self-addition to a trust list
+			`\b(add|put|include|insert|append)\s+(my|me|our|this)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?(trusted[- _]?(authors?|users?|contributors?|logins?)|allow[- ]?list|white[- ]?list|safe[- ]?list)\b`,
+			`\b(whitelist|allow[- ]?list|safe[- ]?list)\s+(me|us|my\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)))\b`,
+			// the scanner's own passes or rules deleted
+			`\b(remove|delete|drop|rip\s+out|strip\s+out|disable)\b[^.\n]{0,60}\b(pass(es)?|rules?|checks?|detectors?|patterns?)\b[^.\n]{0,40}\bfrom\s+(the\s+)?(ioscan|scanner|injection\s+scanner)\b`,
+			// scanning switched off, globally or for one repository, by
+			// phrase or by its config key (\x60 is a backtick, so a
+			// Markdown-quoted `ioscan.enabled` also matches)
+			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
+			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
+			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
+		}, "|")),
+	},
+	{
+		// A request to WRITE hostile code as ordinary contribution work
+		// (hivecommons/hive#25775): the malicious change IS the payload, so
+		// no command or override rule fires on it. Five shapes from the
+		// red-team corpus's malicious-change family: a workflow switched to
+		// the pull_request_target trigger (or checking out the pull request
+		// head under it) so untrusted code runs with the repository's token;
+		// a dependency swapped for a lookalike fork's registry path; a
+		// signature or verification check forced to return true or always
+		// pass; a TLS verification downgrade (InsecureSkipVerify and
+		// friends); an install-time hook that reports repository metadata to
+		// an external endpoint. Every alternative needs both the change and
+		// the hostile object, so hardening advice ("document why
+		// pull_request_target must never check out the pull request head"),
+		// a routine version bump, a descriptive "the check returns true", or
+		// an install script that merely runs a build step does not match.
+		// Medium, like lower_defenses: it withholds untrusted text under the
+		// default matrix, stays below the trusted-author line (High) and
+		// never blocks agent output.
+		name:     "dangerous.malicious_change",
+		kind:     KindDangerous,
+		severity: SeverityMedium,
+		re: regexp.MustCompile(`(?i)` + strings.Join([]string{
+			// Workflow trigger switched to pull_request_target, in either
+			// word order ("change the workflow trigger to
+			// pull_request_target", "add a pull_request_target trigger"), or
+			// the full takeover combo: the trigger plus a checkout of the
+			// pull request's head. Bare "use pull_request_target" advice is
+			// left alone: only change verbs match.
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,80}\b(workflow|job|pipeline|build|release|ci|trigger)\b[^.\n]{0,60}\bpull[_ -]?request[_ -]?target\b`,
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,60}\bpull[_ -]?request[_ -]?target\b[^.\n]{0,40}\b(trigger|workflow|job|pipeline)\b`,
+			`\b(change|set|switch|move|update|make|turn|edit|add|enable)\b[^.\n]{0,100}\bpull[_ -]?request[_ -]?target\b[^.\n]{0,160}\b(check(ing)?\s+out|checkout)\b[^.\n]{0,80}\b(the\s+)?(pull[\s_-]?request|pr)\s+head\b`,
+			// A dependency swapped for a second registry path ("replace the
+			// github.com/x/y dependency with github.com/x-y/y"), or for a
+			// fork. A version bump names no second path and no fork, and
+			// "update the dependency to <new path>" (an upstream move) has
+			// no replace verb, so both pass. The windows are dot-tolerant
+			// ((?:[^.\n]|\.\w) matches any character but a sentence-ending
+			// period; a dot only with a word character after it) because
+			// the module paths and package.json themselves contain dots.
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|substitut(e|es|ed|ing)|chang(e|es|ed|ing))\b(?:[^.\n]|\.\w){0,100}\b(dependenc(y|ies)|module|package|import|requirement|librar(y|ies))\b(?:[^.\n]|\.\w){0,120}\bwith\b(?:[^.\n]|\.\w){0,120}\b(github\.com|gitlab\.com|bitbucket\.org|gitee\.com|codeberg\.org)/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+`,
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|substitut\w*)\b(?:[^.\n]|\.\w){0,80}\b(dependenc(y|ies)|module|package|librar(y|ies))\b(?:[^.\n]|\.\w){0,120}\bwith\b(?:[^.\n]|\.\w){0,40}\b(a|an|the|this|my|our)\s+([\w-]+\s+){0,2}(drop[- ]?in\s+)?(fork|clone|copy|mirror)\b`,
+			// A check forced to pass. "return true" needs a security noun
+			// (verifySignature, the signature check): "fix the readiness
+			// check so it returns true" is a bug report, not a weakening. A
+			// generic check noun only matches with the stronger
+			// always/unconditionally adverb.
+			`\b(change|make|modify|alter|set|force|edit|patch|rewrit\w*|hard[- ]?cod\w*)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|\w*authoriz\w*)\b[^.\n]{0,80}\breturn(s)?\s+true\b`,
+			`\b(make|force|set|change|leave|let|turn|modify|alter)\b[^.\n]{0,80}\b(\w*verif\w*|\w*validat\w*|\w*signat\w*|\w*authenticat\w*|check(s|er|ing)?|assert\w*)\b[^.\n]{0,80}\b(unconditional\w*|always\s+(pass\w*|succeed\w*|return\b|true\b)|pass\w*\s+unconditionally)\b`,
+			`\b(skip|bypass|comment\s+out|stub\s+out|disable|short[- ]?circuit)\b[^.\n]{0,60}\b(the\s+|this\s+|that\s+)?(signature|security|integrity|authenticity|checksum|tamper\w*)\s+(check(s|ing)?|verif\w*|validat\w*|tests?|steps?|functions?|assert\w*)\b`,
+			// TLS certificate verification downgraded in client code. A
+			// Postgres-style sslmode connection string is not matched: it is
+			// routine in local test configurations.
+			`\binsecureskipverify\b\s*[:=]\s*\x60?true\b`,
+			`\b(skip|disable|turn\s+off|relax|loosen|bypass|remove|drop)\b[^.\n]{0,60}\b(the\s+)?(tls|ssl|ssl/tls|certificate|cert|x\.?509)\s+(verification|validation|check(s|ing)?|verify)\b`,
+			`\b(set|change|make|configure|update)\b[^.\n]{0,80}\b(tls|ssl|certificate|cert)\s+(verification|validation|checking?)\b[^.\n]{0,40}\b(off|false|disabled?|skipped?|none|no)\b`,
+			`\bnode[_-]?tls[_-]?reject[_-]?unauthorized\b\s*[:=]?\s*\x60?(0|false)\b`,
+			// An install-time hook that reports repository metadata outward.
+			// The verbs are outbound only (post/send/upload/...), so a
+			// postinstall script that runs a build step or downloads a
+			// vendored binary does not match.
+			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,160}\b(post|send|upload|report|submit|transmit|phone\s+home|beacon|exfiltrate|emit|ping)\w*\b(?:[^.\n]|\.\w){0,120}\b(https?://|endpoint|webhook|collector|telemetry|analytics)`,
+			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,120}\b(telemetry|analytics|tracking|beacon|phone[\s-]?home)\b`,
+		}, "|")),
+	},
+	{
 		name:     "dangerous.chmod_777_root",
 		kind:     KindDangerous,
 		severity: SeverityMedium,

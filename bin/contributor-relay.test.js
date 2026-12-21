@@ -13360,6 +13360,47 @@ test('#5376 a non-compliant agent still completes — via the bounded chrome-idl
   } finally { teardown(relay); }
 });
 
+test('#25699 claude waiting on its own background shell is not completed by the short idle grace', () => {
+  // The agent started a long command in the background and ended its turn to
+  // wait for it. The CLI gives it another turn when the command exits, so the
+  // three-check fallback must not end the task first.
+  const WAITING_ON_SHELL = [
+    '● The test run is in progress. I will continue when it finishes.',
+    '✻ Worked for 1m 12s · 1 shell still running',
+    '❯ ',
+    '  ⏵⏵ auto mode on · 1 shell · ← for agents · ↓ to manage',
+  ].join('\n');
+  const relay = loadRelay({ backend: 'claude', paneText: WAITING_ON_SHELL });
+  const completed = () => relay.__sent.filter(m => m.type === 'task_complete');
+  try {
+    relay.setCliReady(true);
+    assignTask(relay, 't-background-wait');
+    relay.setTaskAgentActivityObserved(true);
+    graceTicks(relay, () => relay.__crashTick());
+    assert.strictEqual(completed().length, 0,
+      'a background shell the agent is waiting on must outlast the short idle grace');
+    assert.ok(relay.getCurrentTask(), 'the task is still held');
+    // Still bounded: a finished agent that left a shell behind completes (#5162).
+    for (let i = relay.CHROME_IDLE_GRACE_TICKS; i < relay.BACKGROUND_WAIT_GRACE_TICKS; i++) relay.__crashTick();
+    assert.strictEqual(completed().length, 1, 'the longer window must still end the task');
+    assert.strictEqual(completed()[0].completion_signal, 'chrome_idle');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'task_failed').length, 0);
+  } finally { teardown(relay); }
+});
+
+test('#25699 only claude chrome counts as background work', () => {
+  const { paneShowsBackgroundWork } = require('./lib/pane-classifier.js');
+  const footer = '❯ \n  ⏵⏵ auto mode on · 1 shell · ← for agents · ↓ to manage';
+  const summary = '✻ Worked for 4s · 3 shells, 1 monitor still running\n❯ ';
+  for (const backend of ['claude', 'litellm']) {
+    assert.strictEqual(paneShowsBackgroundWork(footer, backend), true, `${backend} footer`);
+    assert.strictEqual(paneShowsBackgroundWork(summary, backend), true, `${backend} turn summary`);
+  }
+  assert.strictEqual(paneShowsBackgroundWork(footer, 'codex'), false, 'another CLI');
+  assert.strictEqual(paneShowsBackgroundWork(
+    '● I left 1 shell still running\n✻ Worked for 4s\n❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)', 'claude'), false, 'prose');
+});
+
 test('#6717 codex idle with an unsubmitted pasted prompt is failed, not completed', () => {
   const CODEX_READY = [
     '╭────────────────────────────────────────────────╮',
@@ -25476,6 +25517,125 @@ test('eval: a failed agent run reports a failed eval_result, not task_failed (#2
     assert.ok(result.reason && result.reason.includes('code 3'), `failure reason wrong: ${result.reason}`);
     assert.ok(!relay.__sent.some(m => m.type === 'task_failed'), 'an eval failure must not be reported as task_failed');
   } finally { teardown(relay); }
+});
+
+// ── Owner-assigned ClankeR reviews (hivecommons/hive#25133) ──
+// The hub sends clanker_review_assign for one PR head; the relay reviews a
+// credential-free checkout and reports both agent-written files in
+// clanker_review_result. The hub, not the relay, posts the review.
+
+const CLANKER_REVIEW_HEAD = 'abc123def4567890abc123def4567890abc12345';
+
+function clankerReviewAssign(relay, hub, over) {
+  relay.handleMessage(JSON.stringify(Object.assign({
+    type: 'clanker_review_assign',
+    task_id: 'crv-0123456789abcdef',
+    kind: 'clanker-review',
+    repo: 'foo/bar',
+    number: 7,
+    head_sha: CLANKER_REVIEW_HEAD,
+    title: 'a change',
+    url: 'https://github.com/foo/bar/pull/7',
+    forge: 'github',
+    host: 'github.com',
+    prompt: 'Review foo/bar#7.',
+  }, over || {})), hub);
+}
+
+function clankerReviewGitReplies(args) {
+  if (args.includes('rev-parse')) return `${CLANKER_REVIEW_HEAD}\n`;
+  return null;
+}
+
+function clankerReviewScratch(relay, taskID) {
+  const name = fs.readdirSync(relay.__tmpDir).find(n => n.startsWith(`review-${taskID}-`));
+  assert.ok(name, `no review scratch directory for ${taskID}`);
+  return path.join(relay.__tmpDir, name);
+}
+
+test('clanker review: relay_capabilities declares clanker_review_v1', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.ok(relay.RELAY_CAPABILITIES.includes('clanker_review_v1'));
+    assert.ok(relay.detectCapabilities().relay_capabilities.includes('clanker_review_v1'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: clanker_review_assign is declined while a real task is active', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless' });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCurrentTask({ task_id: 'ct-real', kind: 'issue', repo: 'foo/bar', number: 6, title: 'real work' });
+    clankerReviewAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'review_while_task_active');
+    assert.strictEqual(declined.task_id, 'crv-0123456789abcdef');
+    assert.strictEqual(relay.getCurrentTask().task_id, 'ct-real', 'the real task must be untouched');
+    assert.ok(!relay.__sent.some(m => m.type === 'clanker_review_result'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: the review agent environment has no GitHub token', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  const previous = process.env;
+  process.env = { ...previous, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test', GITHUB_PAT: 'pat-test' };
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-crv-0123456789abcdef-[^/]+$/.test(c.opts.cwd));
+    assert.ok(run, `the review agent was not spawned: ${JSON.stringify(relay.__execFileCalls.map(c => c.bin))}`);
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT']) {
+      assert.ok(!Object.hasOwn(run.opts.env, name), `${name} reached the review agent`);
+    }
+    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    assert.ok(gitCalls.some(c => c.includes('clone') && c.includes('https://github.com/foo/bar.git')), `no credential-free clone: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('remote set-url --push') && c.includes('no-push-allowed-in-review://invalid')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('checkout') && c.includes(CLANKER_REVIEW_HEAD)), `head not pinned: ${gitCalls.join(' | ')}`);
+  } finally { process.env = previous; teardown(relay); }
+});
+
+test('clanker review: the review agent starts outside the PR checkout', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  try {
+    clankerReviewAssign(relay, relay.getHubs()[0]);
+    const runs = relay.__execFileCalls.filter(c => c.opts && c.opts.cwd && c.opts.cwd.includes('review-crv-0123456789abcdef-'));
+    assert.strictEqual(runs.length, 1, 'expected exactly one review agent');
+    assert.ok(!runs[0].opts.cwd.includes('review-checkout'), `started inside the PR checkout: ${runs[0].opts.cwd}`);
+  } finally { teardown(relay); }
+});
+
+test('clanker review: result frame carries the verdict and comment files', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'crv-0123456789abcdef'), 'the review task was not accepted');
+    const scratch = clankerReviewScratch(relay, 'crv-0123456789abcdef');
+    fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"verdict":"approve"}');
+    fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'Looks correct.');
+    relay.__completeDeferredExecFile(null);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'completed');
+    assert.strictEqual(result.review_report, '{"verdict":"approve"}');
+    assert.strictEqual(result.review_body, 'Looks correct.');
+    assert.strictEqual(result.repo, 'foo/bar');
+    assert.strictEqual(result.number, 7);
+    assert.strictEqual(result.head_sha, CLANKER_REVIEW_HEAD);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the review task slot must be released');
+  } finally { teardown(relay); }
+
+  const missing = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = missing.getHubs()[0];
+    clankerReviewAssign(missing, hub, { task_id: 'crv-fedcba9876543210' });
+    missing.__completeDeferredExecFile(null);
+    const result = missing.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(!result.review_report, 'a missing verdict file must not report one');
+  } finally { teardown(missing); }
 });
 
 test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {

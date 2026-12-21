@@ -220,11 +220,12 @@ func cardGateBackfillHolds(p cardGatePolicy, repo string, item writeback.Item) b
 // (stage_tracker_fixer.go) over stageTrackerFixerStatus: a hive PR at
 // 070 the fix dispatcher refuses to work and no agent is on. why is the
 // dispatcher's reason in plain words.
-func cardFixerExcluded(state review.DispatchState, workers map[string]stageTrackerWorker, repoFull string, pr github.PullRequest) (string, bool) {
+func cardFixerExcluded(state review.DispatchState, reroute review.RerouteView, workers map[string]stageTrackerWorker, repoFull string, pr github.PullRequest) (string, bool) {
 	// The card reads no file, so it has no verdict artifact for the
 	// regression grant: such a head reads exhausted here until the
-	// dispatcher kicks the granted fix on its next cycle.
-	fixer := stageTrackerFixerStatus(state, nil, repoFull, pr.Number, pr.HeadSHA)
+	// dispatcher kicks the granted fix on its next cycle. The reroute view
+	// is the caller's (resolved per card publish).
+	fixer := stageTrackerFixerStatus(state, nil, reroute, repoFull, pr.Number, pr.HeadSHA)
 	if !fixer.Excluded() {
 		return "", false
 	}

@@ -1111,6 +1111,10 @@ jobs:
         working-directory: .
         run: node --test .github/scripts/integration-*.test.cjs
 
+      - name: Assignment helper reply
+        working-directory: .
+        run: node --test .github/scripts/assignment-helper.test.cjs
+
       # bin/contributor-relay.js used to carry the source under a misleading
       # .sh name (kubestellar/hive#6429), which needed a copy trick for
       # node --check. It is a real .js file now; check it and its lib/ module

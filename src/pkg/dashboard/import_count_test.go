@@ -143,8 +143,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// pipeline stage view render (hivecommons/hive#23935), plus pkg/prnotice,
 	// the durable operator-notice store the PR notification preference and
 	// follow routes write through Dependencies.PRNoticeStore
-	// (hivecommons/hive#25216).
-	const maxDashboardInternalImports = 96
+	// (hivecommons/hive#25216), plus pkg/stallfallback, whose reason table
+	// and cycle counter the tracker row's stall_cycles fields and the
+	// stall-budget sweep read so a reason that keeps returning an item
+	// terminates in adopt, reroute or needs-human instead of ping-ponging
+	// (hivecommons/crux#210).
+	const maxDashboardInternalImports = 97
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -28,6 +28,9 @@ type Scheduler struct {
 	// record, so only App-authored PRs are stack prerequisites
 	// (hivecommons/hive#22907).
 	relayOpened func(repo string, number int) bool
+	// issueChurn reads the claim ledger's churn history (SetIssueChurnLookup);
+	// nil means no history, so no issue is withheld for churn (#25707).
+	issueChurn func(repo string, number int) (github.IssueChurn, bool)
 	// issueWriting serves the contributor model list the filing kicks ask
 	// agents to write for when issues.write_for_floor_tier is on
 	// (SetIssueWritingResolver).

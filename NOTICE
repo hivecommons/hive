@@ -694,9 +694,9 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/charmbracelet/x/ansi
-Version:  v0.12.0
+Version:  v0.12.1
 License:  MIT
-Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.0/ansi/LICENSE
+Source:   https://github.com/charmbracelet/x/blob/ansi/v0.12.1/ansi/LICENSE
 
 MIT License
 
@@ -2136,9 +2136,9 @@ Source:   https://github.com/hivecommons/colony/blob/v0.4.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/hivecommons/crux
-Version:  v0.5.1-0.20261220163034-c862e974a786
+Version:  v0.5.1-0.20261220170905-63439c055c0d
 License:  Apache-2.0
-Source:   https://github.com/hivecommons/crux/blob/c862e974a786/LICENSE
+Source:   https://github.com/hivecommons/crux/blob/63439c055c0d/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004
@@ -4265,9 +4265,11 @@ Source:   https://github.com/tuna-os/ccleft/blob/b243120bfda2/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/vektah/gqlparser/v2
-Version:  v2.5.30
+Version:  v2.5.67
 License:  MIT
-Source:   https://github.com/vektah/gqlparser/blob/v2.5.30/LICENSE
+Source:   https://github.com/vektah/gqlparser/blob/v2.5.67/LICENSE
+
+MIT License
 
 Copyright (c) 2018 Adam Scarr
 
@@ -7760,9 +7762,9 @@ Source:   https://github.com/googleapis/go-genproto/blob/8a89bd6388cc/googleapis
 -----------------------------------------------------------------------------
 
 Package:  google.golang.org/grpc
-Version:  v1.85.1
+Version:  v1.86.0
 License:  Apache-2.0
-Source:   https://github.com/grpc/grpc-go/blob/v1.85.1/LICENSE
+Source:   https://github.com/grpc/grpc-go/blob/v1.86.0/LICENSE
 
 
                                  Apache License

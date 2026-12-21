@@ -3732,20 +3732,24 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		PendingTTL:            cfg.Review.PendingReviewTTL(),
 		PendingFixTTL:         cfg.Review.PendingReviewFixTTL(),
 		MaxRedispatch:         cfg.Review.EffectiveMaxRedispatch(),
-		AgentGitHubRefusal:    github.AgentGitHubRefusalFunc(),
-		HeadMaxRetries:        cfg.Review.HeadMaxRetries,
-		ProjectOrg:            cfg.Project.Org,
-		AIAuthor:              cfg.EffectiveAIAuthor(),
-		AppLogin:              cfg.GitHub.BotLogin(),
-		Agents:                agents,
-		ReviewBotLogins:       reviewBotLogins,
-		ReviewBotMinPriority:  reviewBots.MinPriority,
-		BlockAt:               cfg.Review.Severity.BlockAt,
-		PerspectiveModels:     cfg.Review.EffectivePerspectiveModels(),
-		BotAuthorRoute:        botRoute,
-		DeltaRereview:         cfg.Review.DeltaRereviewEnabled(),
-		DeltaTrivialLines:     cfg.Review.EffectiveDeltaTrivialLines(),
-		DeltaMaxAge:           cfg.Review.EffectiveDeltaMaxAge(),
+		// review.fix_exhausted_reroute_attempts: the bounded extra fix
+		// attempts past the re-engagement cap the reroute policy may spend
+		// on a fixer agent the PR's attempts never ran on.
+		ExhaustedRerouteAttempts: cfg.Review.EffectiveFixExhaustedRerouteAttempts(),
+		AgentGitHubRefusal:       github.AgentGitHubRefusalFunc(),
+		HeadMaxRetries:           cfg.Review.HeadMaxRetries,
+		ProjectOrg:               cfg.Project.Org,
+		AIAuthor:                 cfg.EffectiveAIAuthor(),
+		AppLogin:                 cfg.GitHub.BotLogin(),
+		Agents:                   agents,
+		ReviewBotLogins:          reviewBotLogins,
+		ReviewBotMinPriority:     reviewBots.MinPriority,
+		BlockAt:                  cfg.Review.Severity.BlockAt,
+		PerspectiveModels:        cfg.Review.EffectivePerspectiveModels(),
+		BotAuthorRoute:           botRoute,
+		DeltaRereview:            cfg.Review.DeltaRereviewEnabled(),
+		DeltaTrivialLines:        cfg.Review.EffectiveDeltaTrivialLines(),
+		DeltaMaxAge:              cfg.Review.EffectiveDeltaMaxAge(),
 		// review.own_threads.resolve_fixed_blocking (#21694).
 		VerifyOwnBlockingNotes: verifyOwnBlockingNotes,
 		// The provider floor the autoscalers hold scale-ups at also keeps
@@ -4250,8 +4254,11 @@ func reviewFixExcludedWarnKey(x review.FixDispatchExclusion) string {
 // exhausted head that holds the regression grant (review.RegressionGrantFor,
 // hivecommons/hive#23643) reads as fixable, judged against the verdict
 // artifact, so the PR is not parked or re-authored before the dispatcher
-// kicks the granted fix; an unreadable artifact grants nothing.
-func fixDispatchStatusReader() func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
+// kicks the granted fix; an unreadable artifact grants nothing. The reroute
+// policy's read side (review.RerouteViewFromConfig) clears the exhaustion
+// while an untried fixer agent could still take the bounded extra attempt,
+// so the PR stays fixing until the dispatcher kicks the reroute or parks it.
+func fixDispatchStatusReader(cfg *config.Config) func(repo string, number int, head string) (review.FixDispatchStatus, bool) {
 	var (
 		mu       sync.Mutex
 		state    review.DispatchState
@@ -4264,6 +4271,9 @@ func fixDispatchStatusReader() func(repo string, number int, head string) (revie
 		s := review.FixDispatchStatusFor(state, repo, number, head)
 		if s.Exhausted() {
 			s = s.WithRegressionGrant(state, artifact.load(), repo, number, head)
+			// Resolved per call so a config reload applies without a
+			// restart, like every other callback the stage options install.
+			s = s.WithRerouteGrant(state, review.RerouteViewFromConfig(cfg), repo, number, head)
 		}
 		return s
 	}

@@ -1355,7 +1355,8 @@ type Issue struct {
 	// `hive:claim` marker comment, or an assignee. They are set together and
 	// only while governor.claims.enabled is on, so a hive with claims off
 	// emits an envelope byte-for-byte identical to before. ClaimSource is
-	// issueclaim.SourceMarker or issueclaim.SourceAssignee.
+	// issueclaim.SourceMarker, SourceAssignee or SourceLabel (the forge
+	// enumeration's label-derived claim).
 	//
 	// ClaimStartedAt is the marker's at= (the ledger record's "since when"),
 	// which lets Activity Detail render a live claim from the claim record
@@ -4074,6 +4075,18 @@ func (c *Client) fetchFailureExcerpts(ctx context.Context, owner, repo string, r
 				msg = msg[:300]
 			}
 			msgs = append(msgs, msg)
+		}
+		if len(msgs) == 0 {
+			// No annotations: an app check such as DCO says why only in its
+			// summary (hivecommons/hive#25690).
+			if run, _, err := c.client.Checks.GetCheckRun(ctx, owner, repo, id); err == nil {
+				for _, line := range checkSummaryLines(run.GetOutput().GetSummary()) {
+					if !seen[line] {
+						seen[line] = true
+						msgs = append(msgs, line)
+					}
+				}
+			}
 		}
 		// A bare "exit code N" annotation only earns a slot when the run
 		// has no more informative message to report.

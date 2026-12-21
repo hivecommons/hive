@@ -476,6 +476,9 @@ jobs:
     - name: Integration candidate materializer contracts
       working-directory: .
       run: node --test .github/scripts/integration-*.test.cjs
+    - name: Assignment helper reply
+      working-directory: .
+      run: node --test .github/scripts/assignment-helper.test.cjs
     - name: Contributor Relay Syntax + Tests
       working-directory: .
       run: |

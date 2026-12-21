@@ -34,6 +34,11 @@ var roleClaimNeedsGrant = map[string]bool{
 	scheduler.RoleHiveDoctor: true,
 }
 
+// ownerAssignableClankerRoles are the roles an owner may assign from "Acting
+// as" that run on the ClankeR path (hub.clanker_agent_roles plus a per-login
+// hub.clanker_agent_grants entry) instead of the contributor-delegation path.
+var ownerAssignableClankerRoles = map[string]bool{"reviewer": true}
+
 var trustTierRank = map[string]int{
 	"newcomer":    0,
 	"advisor":     0,
@@ -365,6 +370,55 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 		// clankerAgentAdmitted marker survives this so RoleCoverage can still
 		// re-check the grant instead of mistaking the demoted connection for an
 		// ordinary relay.
+		c.mu.Lock()
+		c.clankerAgent = false
+		c.mu.Unlock()
+	}
+}
+
+// RefuseClankerRunners closes every live connection of login and role, saying
+// why. It is the owner's "Block" action on a not-authorized All agents row:
+// unlike RevalidateClankerAgents it also closes an ORDINARY relay role holder
+// of the pair, because the owner refused the runner, not just the Clanker
+// grant. Like RevalidateClankerAgents it demotes as well as closes, so the
+// window between the close and the read loop's cleanup cannot keep reporting
+// or serving the connection as a runner; the read loop's own cleanup removes
+// it from the connections map.
+func (h *ContributeWSHub) RefuseClankerRunners(login, role, reason string) {
+	if h == nil {
+		return
+	}
+	login = strings.ToLower(strings.TrimSpace(login))
+	role = normalizeAgentRole(role)
+	if login == "" || role == "" {
+		return
+	}
+	var refused []*ContributorConnection
+	h.mu.RLock()
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		cRole := normalizeAgentRole(c.role)
+		cLogin := ""
+		if c.profile != nil {
+			cLogin = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
+		}
+		c.mu.Unlock()
+		if cRole == role && cLogin == login {
+			refused = append(refused, c)
+		}
+	}
+	h.mu.RUnlock()
+	for _, c := range refused {
+		h.logger.Info("[contribute-ws] Clanker runner refused by the owner; closing",
+			"id", c.connID, "username", identityOf(c), "role", role, "reason", reason)
+		c.setAuditCloseReason("clanker_runner_refused")
+		if c.ws != nil {
+			_ = c.send(WSMessage{Type: "auth_failed", Reason: reason})
+			closeWithReason(c.ws, websocket.ClosePolicyViolation, reason)
+		}
 		c.mu.Lock()
 		c.clankerAgent = false
 		c.mu.Unlock()

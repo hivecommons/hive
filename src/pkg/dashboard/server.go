@@ -387,6 +387,11 @@ type Server struct {
 	// reviewQuestionAuto is the reviewer-question auto-decide sweep's
 	// pacing and once-per-head ledger (review_question_autodecide.go).
 	reviewQuestionAuto reviewQuestionAutodecide
+	// stallFallbackMu guards stallFallbackRunning/LastAt, the pacing of the
+	// stall-budget sweep (stage_tracker_stall_fallback.go).
+	stallFallbackMu      sync.Mutex
+	stallFallbackRunning bool
+	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
 	operatorActionStore *operatorActionStore
@@ -1326,6 +1331,20 @@ type FrontendClankerAgent struct {
 	// through the ordinary delegatable-role path is still a runner on
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
+	// NotAuthorized reports that the hub would REFUSE this runner's role
+	// claim today: the role is missing from hub.clanker_agent_roles, the
+	// login holds no hub.clanker_agent_grants entry, the profile is missing
+	// its agent_role_grants entry, or the trust tier is below the role's
+	// floor. The row stays visible so "connected" and "allowed" stay
+	// distinguishable (a revoked Clanker-path relay is closed and therefore
+	// disappears; this marks the runners that LINGER: ordinary relay role
+	// claims and external presence workers). Display only — it grants
+	// nothing and never covers the role in the unregistered computation.
+	NotAuthorized bool `json:"notAuthorized,omitempty"`
+	// AuthorizationReason is the hub's own refusal for this runner, verbatim
+	// (the same string roleClaimAllowedForRunner returns), so the UI can name
+	// the missing gate instead of guessing. Empty when authorized.
+	AuthorizationReason string `json:"authorizationReason,omitempty"`
 	// InstanceID names THIS instance among the ones the same person runs for
 	// the same role: the contributor id plus a one-based ordinal
 	// (c-<hex>-1, c-<hex>-2) in connection order. The ordinal is recomputed
@@ -4006,6 +4025,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// A reviewer's scope question on the hive's own green PR is the hive's
 	// to decide, not an 085 park (review_question_autodecide.go).
 	s.maybeAutoDecideReviewQuestions(status, time.Now().UTC())
+	// A reason that keeps returning an item between the same stages ends in
+	// its fallback once the cycle budget is spent (pkg/stallfallback).
+	s.maybeApplyStallFallbacks(status, time.Now().UTC())
 
 	s.AppendTokenSparkline(status)
 	s.AppendTrendHistory(status)
@@ -4017,8 +4039,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// status under the write lock. The Overview card's dispatch cache may
 	// read a file, so it is refreshed first, outside the lock.
 	s.cardFixDispatch(time.Now().UTC())
+	clankerRows := s.clankerStatusRows(time.Now().UTC())
 	s.statusMu.RLock()
-	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC()))
+	data, err := json.Marshal(s.statusForDashboard(status, time.Now().UTC(), clankerRows))
 	s.statusMu.RUnlock()
 	if err != nil {
 		s.logger.Warn("failed to marshal status for SSE", "error", err)
@@ -5132,6 +5155,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	// The Overview card's dispatch cache may read a file: refresh it before
 	// the lock.
 	s.cardFixDispatch(time.Now().UTC())
+	now := time.Now().UTC()
+	clankerRows := s.clankerStatusRows(now)
 	// Build the snapshot under statusMu: hold moves mutate the published
 	// status (including repo.Ownership) under the write lock.
 	s.statusMu.RLock()
@@ -5140,9 +5165,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		statusJSONResponse(w, r, s.initializingStatus())
 		return
 	}
-	now := time.Now().UTC()
 	status := s.status
-	snapshot := s.statusForDashboard(status, now)
+	snapshot := s.statusForDashboard(status, now, clankerRows)
 	s.statusMu.RUnlock()
 	payload := statusWithWebhooks{
 		statusWithWriteback:          snapshot,
@@ -5389,9 +5413,10 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	s.cardFixDispatch(time.Now().UTC())
+	clankerRows := s.clankerStatusRows(time.Now().UTC())
 	s.statusMu.RLock()
 	if s.status != nil {
-		data, _ := json.Marshal(s.statusForDashboard(s.status, time.Now().UTC()))
+		data, _ := json.Marshal(s.statusForDashboard(s.status, time.Now().UTC(), clankerRows))
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
 			s.statusMu.RUnlock()
 			return
