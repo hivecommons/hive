@@ -112,13 +112,21 @@ func (l *forgeStageIO) gated(err error) error {
 // Suppressed reports the write-back gate's refusal to the stage writer.
 func (l *forgeStageIO) Suppressed() bool { return l.suppressed }
 
-// forgeStageSelector routes every non-GitHub ref to its forge; GitHub refs
-// answer nil and keep the client's own labeler.
+// forgeStageSelector routes every non-GitHub ref to its forge, by kind:
+// issues to the issue labeler, change requests to the change-request
+// labeler (the two are separate adapters with separate reads and gates,
+// per IssueStageLabels' contract). GitHub refs answer nil and keep the
+// client's own labeler.
 func forgeStageSelector(cfg *config.Config, gate *writeback.Gate) github.StageLabelerSelector {
-	resolve := forgeStageLabelerFor(cfg, gate)
+	issueFor := forgeStageLabelerFor(cfg, gate)
+	prFor := forgePRStageLabelerFor(cfg, gate)
 	return func(ref stageengine.Ref) stagelabels.Labeler {
 		if ref.IsDefaultSource() {
 			return nil
+		}
+		resolve := issueFor
+		if ref.Kind == stagelabels.PRItem {
+			resolve = prFor
 		}
 		return &forgeStageIO{ref: ref, resolve: resolve}
 	}
@@ -223,16 +231,16 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		logger.Warn("forge PR stages: review verdicts unreadable; no PR advances past CI this cycle", "error", err)
 	}
-	labelerFor := forgePRStageLabelerFor(cfg, gate)
+	writer := github.NewForgeStageWriter(forgeStageSelector(cfg, gate))
 	writes := 0
 	for _, pr := range result.PRs.Items {
 		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
-			writes += forgePRStageEnforce(ctx, labelerFor, cfg, pr, stage, logger)
+			writes += forgePRStageEnforce(ctx, writer, cfg, pr, stage, logger)
 		}
 	}
 	for _, pr := range result.PRs.Held {
 		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
-			writes += forgePRStageEnforce(ctx, labelerFor, cfg, pr, stage, logger)
+			writes += forgePRStageEnforce(ctx, writer, cfg, pr, stage, logger)
 		}
 	}
 	if writes > 0 {
@@ -259,25 +267,26 @@ func forgePRAdvancement(verdicts review.Artifact, pr github.PullRequest) (stagel
 	return stage, true
 }
 
-// forgePRStageEnforce resolves the change-request labeler and lands the
-// stage label through EnforceStage, which re-reads the PR, drops the stage
-// label it carries and lands the new one in its place. Both the resolution
-// and the enforce failure are logged, not swallowed: a persistent failure
-// (missing forge credentials, an adapter that cannot label) must be
-// distinguishable from no work to do.
-func forgePRStageEnforce(ctx context.Context, labelerFor func(stageengine.Ref) (stagelabels.Labeler, error), cfg *config.Config, pr github.PullRequest, stage stagelabels.Stage, logger *slog.Logger) int {
+// forgePRStageEnforce lands the stage label through the shared stage
+// writer (ADR-0025: every stage label goes through Apply, never a direct
+// Enforce), which re-reads the PR through the change-request labeler the
+// selector resolves, drops the stage label it carries and lands the new
+// one in its place. The write-back gate's refusal comes back as a
+// suppressed outcome, not an error. Failures are logged, not swallowed: a
+// persistent one (missing forge credentials, an adapter that cannot
+// label) must be distinguishable from no work to do.
+func forgePRStageEnforce(ctx context.Context, writer stageengine.StageWriter, cfg *config.Config, pr github.PullRequest, stage stagelabels.Stage, logger *slog.Logger) int {
 	owner, name, _ := strings.Cut(pr.Repo, "/")
 	if owner == "" || name == "" {
 		owner, name = cfg.Project.Org, pr.Repo
 	}
 	ref := stageengine.Ref{Source: cfg.ForgeKindForRepo(pr.Repo), Owner: owner, Repo: name, Number: pr.Number, Kind: stagelabels.PRItem}
-	w, err := labelerFor(ref)
+	out, err := writer.Apply(ctx, ref, pr.Labels, stagelabels.Desired{Stage: stage})
 	if err != nil {
-		logger.Warn("forge PR stages: labeler unavailable", "repo", pr.Repo, "number", pr.Number, "error", err)
+		logger.Warn("forge PR stages: label not applied", "repo", pr.Repo, "number", pr.Number, "error", err)
 		return 0
 	}
-	if _, err := stagelabels.EnforceStage(ctx, w, stagelabels.PRItem, owner, name, pr.Number, stage); err != nil {
-		logger.Warn("forge PR stages: label not applied", "repo", pr.Repo, "number", pr.Number, "error", err)
+	if out.Suppressed || len(out.Added)+len(out.Removed) == 0 {
 		return 0
 	}
 	return 1
@@ -305,7 +314,7 @@ func forgePRStage(eligible bool, verdict string, ciState string) stagelabels.Sta
 		return stagelabels.AwaitingMergeAdmission
 	case ciState == "failure":
 		return stagelabels.Fixing
-	case verdict == forgePRVerdictApproved:
+	case verdict != "":
 		return stagelabels.Reviewed
 	default:
 		return stagelabels.ReviewPending
