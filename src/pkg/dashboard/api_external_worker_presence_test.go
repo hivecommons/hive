@@ -112,8 +112,14 @@ func TestRelayClankerAgentCarriesActiveItems(t *testing.T) {
 		t.Fatalf("relay items = %+v, want the primary task and both fix tasks", items)
 	}
 	for _, item := range items {
-		if item.State != "working" {
-			t.Fatalf("item %+v state = %q, want working", item, item.State)
+		// A fix task is remediation: the board's chip for the same pickup
+		// says "Remediating", and the panel row must use the same word.
+		want := "working"
+		if item.Kind == taskKindFixPR {
+			want = codeStateRemediating
+		}
+		if item.State != want {
+			t.Fatalf("item %+v state = %q, want %q", item, item.State, want)
 		}
 	}
 	if items[2].Kind != "fix-pr" {

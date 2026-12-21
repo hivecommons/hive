@@ -260,8 +260,16 @@ func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAg
 	if url == "" {
 		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
 	}
+	// The state word is the runner's work, not its transport: a fix-pr task
+	// is remediation, and the board's PR-in-progress chevron calls the same
+	// pickup "Remediating". Keeping the two words equal is what lets an
+	// operator match a board chip to a row in the left menu.
+	state := "working"
+	if kind == taskKindFixPR {
+		state = codeStateRemediating
+	}
 	return FrontendClankerAgentItem{
-		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",
+		Repo: t.Repo, Number: t.Number, Kind: kind, State: state,
 		Title: t.Title, URL: url, TaskID: t.TaskID,
 	}
 }
