@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.6)
+
+### Fixed
+
+- Sandbox GitHub read relay refusals during a credential outage now carry the underlying mint error (`credential_mint_error`) in the throttled refusal WARN, so a `sandbox_relay_refused` self-report names the cause — a missing App installation, a refused permission or a token-endpoint outage — instead of only "credential unavailable" ([#25778](https://github.com/hivecommons/hive/issues/25778)).
+
 ## 2026-12-21 (v6.355.5)
 
 ### Fixed
