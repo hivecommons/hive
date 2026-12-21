@@ -143,6 +143,40 @@
       if (c && Number(c.total) > 0) return STAGE_TRACKER_TRACKING_WORD + ' · ' + (Number(c.completed) || 0) + '/' + Number(c.total);
       return STAGE_TRACKER_TRACKING_WORD + ' · ' + open + ' open child' + (open === 1 ? '' : 'ren');
     }
+    // ONE word for an open row, shared by the strip and the headline:
+    // "Open" or "Open · <qualifier>". A stage/005-excluded item is ordinary
+    // open work that happens not to be on the ladder, so it reads through
+    // the same helper as every other open row and never as "Out of the
+    // pipeline" (operator directive, 2026-12-21). The qualifier is the
+    // item's own exclusion reason in the board's existing vocabulary
+    // (hold / blocked / umbrella / tracker / filtered / held for a person /
+    // open for discussion), so the reason stays visible in the row word.
+    function stageTrackerOpenQualifier(item) {
+      if (!item) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const reason = String(item.reason || '').trim();
+      const lower = reason.toLowerCase();
+      if (mods.indexOf('hold') >= 0 || lower.indexOf('held:') === 0) return 'hold';
+      if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
+      if (item.umbrella) return 'umbrella';
+      if (item.is_tracker) return 'tracker';
+      if (lower.indexOf('standing meta issue') === 0) return 'tracker';
+      if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
+      if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
+      // An RFC / proposal the filter sidelined keeps the board's own word
+      // for a discussion issue (stage 018's word) rather than "filtered".
+      const labels = (Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase());
+      if (labels.indexOf('proposal') >= 0 || labels.indexOf('kind/design') >= 0 || labels.indexOf('architecture discussion') >= 0 || /^\s*(?:\[rfc\]|rfc:)/i.test(String(item.title || ''))) return 'open for discussion';
+      if (lower.indexOf('outside the pipeline:') === 0) {
+        const bucket = reason.slice(reason.indexOf(':') + 1).trim().replace(/[_-]+/g, ' ');
+        return bucket || 'filtered';
+      }
+      return '';
+    }
+    function stageTrackerOpenWord(item) {
+      const q = typeof stageTrackerOpenQualifier === 'function' ? stageTrackerOpenQualifier(item) : '';
+      return q ? 'Open · ' + q : 'Open';
+    }
     // Issue-slot placeholders for a closing reference whose title the server
     // could not resolve (the issue is closed and unreadable, or of unknown state).
     const STAGE_TRACKER_CLOSED_ISSUE_TITLE = '(closed issue)';

@@ -478,6 +478,18 @@ func humanizeStageReason(reason string) string {
 		}
 		return "review verdict " + strings.ReplaceAll(rest, "_", " ")
 	}
+	if rest, ok := strings.CutPrefix(lower, "held: "); ok {
+		return "held by " + rest
+	}
+	if rest, ok := strings.CutPrefix(lower, "outside the pipeline: "); ok {
+		// The 005 derivation calls a sidelined issue "outside the pipeline:
+		// <bucket>". The row is still open work; name the bucket without the
+		// phrasing the operator rejected (2026-12-21).
+		if rest == "filtered" {
+			return "filtered out by the project's issue filter"
+		}
+		return strings.ReplaceAll(rest, "_", " ")
+	}
 	if rest, ok := strings.CutPrefix(r, "excluded-label:"); ok {
 		return "label " + rest + " excludes it"
 	}
@@ -861,6 +873,12 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		return "Covered by PR" + prRef + " — " + strings.ToLower(stageTrackerShort(stage)) + " on the PR side", "its PR"
 	}
 	switch stage {
+	case stagelabels.Excluded:
+		// An excluded issue is ordinary open work that is not on the ladder,
+		// not something ejected from it: the caption leads with Open and the
+		// reason still says why nobody is working it ("held: hold", "blocked
+		// on acme/widgets#7", "filtered out by the project's issue filter").
+		return joinClause("Open", clause), "maintainer"
 	case stagelabels.Actionable:
 		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
 	case stagelabels.TriageNeeded:

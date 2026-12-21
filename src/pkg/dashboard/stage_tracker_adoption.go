@@ -69,6 +69,15 @@ type StageTrackerAdoption struct {
 	// it; AutoDue is true once it has fired (the next sweep adopts).
 	AutoAdoptAt *time.Time `json:"auto_adopt_at,omitempty"`
 	AutoDue     bool       `json:"auto_due,omitempty"`
+	// AuthorClanker is true when the row's author is a clanker identity.
+	// PoolOffered is true when the author-owned row is actually offered to the
+	// shared clanker lane: stage 072, the owner has no live relay here or is a
+	// clanker identity, the head is pushable, and it is outside the lane's
+	// hold and settlement gates. It is computed by the server
+	// (stageTrackerPoolOffered), the same verdict the lane applies, and read by
+	// Text, so the caption cannot promise a pickup a claim would refuse.
+	AuthorClanker bool `json:"author_clanker,omitempty"`
+	PoolOffered   bool `json:"pool_offered,omitempty"`
 	// Text is the plain-words pill/tooltip: "waiting on @hanthor
 	// (maintainer, offline 26h) — adopt?".
 	Text string `json:"text"`
@@ -118,7 +127,7 @@ func (s *Server) stageTrackerMaintainerPolicy() string {
 // stage/072 from its stage record and the author's live presence; nil
 // when the row was never nudged at its current head (nothing to adopt
 // yet) or is already adopted.
-func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(login string) (automerge.ContributorPresence, bool), policy string, clock stageTrackerAdoptionClock, now time.Time) *StageTrackerAdoption {
+func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(login string) (automerge.ContributorPresence, bool), policy string, clock stageTrackerAdoptionClock, now time.Time, poolOffered bool) *StageTrackerAdoption {
 	if it.Kind != "pr" || !hasRec {
 		return nil
 	}
@@ -134,6 +143,8 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		// author is online (hivecommons/hive#25445): read it, never leave it
 		// false by default.
 		stageTrackerAdoptionFillPresence(out, it.Author, presence)
+		out.AuthorClanker = it.AuthorKind == authorKindClanker
+		out.PoolOffered = poolOffered
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
 	}
@@ -152,6 +163,10 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			since := rec.AdoptForcedAt
 			out.Since = &since
 		}
+		// An adoption the shared lane can carry is not "waiting for the hive
+		// to pick it up": the lane names the pickup.
+		out.AuthorClanker = it.AuthorKind == authorKindClanker
+		out.PoolOffered = poolOffered
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
 	}
@@ -174,6 +189,12 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			}
 		}
 	}
+	// The nudge-clock branch is the common one for an author-owned 072 row,
+	// and the lane offers it just the same: the two fields are set on every
+	// branch a 072 row can reach, so the board and the lane cannot disagree
+	// (hivecommons/hive#25844 review).
+	out.AuthorClanker = it.AuthorKind == authorKindClanker
+	out.PoolOffered = poolOffered
 	head := it.Head
 	if head == "" {
 		head = rec.NudgeHead
@@ -307,6 +328,54 @@ func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge
 		return false, true
 	}
 	return p.Registered && p.Online, true
+}
+
+// stageTrackerAuthorOwnedLaneStages are the rework stages whose author-owned
+// rows the shared clanker lane carries. Only 072
+// returned-to-contributor: the stage ladder gives 071 needs-author to the
+// human author with a single exit (the author pushes) and no adoption or
+// takeover exit, while 072's owner is the clanker with a sanctioned "hive
+// adopts" backstop. Pooling 071 would rewrite that lane, which is a maintainer
+// decision this fix does not need to make (hivecommons/hive#25844 review).
+var stageTrackerAuthorOwnedLaneStages = []int{
+	stagelabels.ReturnedToContributor.Number(),
+}
+
+// stageTrackerAuthorOwnedLaneStage reports whether stage is one the shared
+// lane carries an author-owned row for.
+func stageTrackerAuthorOwnedLaneStage(stage int) bool {
+	return slices.Contains(stageTrackerAuthorOwnedLaneStages, stage)
+}
+
+// stageTrackerAuthorOwnedLaneOfferable reports whether an author-owned rework
+// row is offered to the shared clanker lane. The owner's own clanker keeps the
+// item while it is live; with no live lane here (no registered relay online),
+// or when the owner IS a clanker identity, the item is offered to any free
+// clanker. Liveness is stageTrackerAdoptLane's reading - the one presence
+// definition the board already uses - never a new notion.
+func stageTrackerAuthorOwnedLaneOfferable(it StageTrackerItem, presence func(string) (automerge.ContributorPresence, bool)) bool {
+	live, known := stageTrackerAdoptLane(it, presence)
+	if !known {
+		// No presence source at all (a hub-less server), or no author to
+		// look up: nothing is offered on a guess. A KNOWN absence (a
+		// registered relay offline, or no relay profile here) is not live.
+		return false
+	}
+	if it.AuthorKind == authorKindClanker {
+		return true
+	}
+	return !live
+}
+
+// stageTrackerAuthorOwnedOwnerWorking reports whether a live, non-clanker owner
+// is holding an author-owned rework row itself: the one case the shared lane
+// withholds it for (reason withheldReasonOwnerWorking).
+func stageTrackerAuthorOwnedOwnerWorking(it StageTrackerItem, presence func(string) (automerge.ContributorPresence, bool)) bool {
+	if it.AuthorKind == authorKindClanker {
+		return false
+	}
+	live, _ := stageTrackerAdoptLane(it, presence)
+	return live
 }
 
 // The reasons the adopt offering is held (stageTrackerAdoptOfferHeld): the
@@ -450,13 +519,38 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		who = "@" + author
 	}
 	if a.BlockedBy == stagelabels.AdoptBlockedAuthorPerson {
-		return "author-owned — " + who + " remains the owner; human availability is unknown"
+		// An offered item must not read as waiting on a person: the shared
+		// clanker lane carries it, so the caption says so.
+		switch {
+		case a.PoolOffered:
+			return poolOfferedAdoptionText(who, a)
+		case a.AuthorOnline:
+			return "author-owned — " + who + " is live on its lane; nobody else may take it"
+		default:
+			return "author-owned — " + who + " remains the owner; human availability is unknown"
+		}
 	}
 	if a.QueuedBy == stagelabels.AdoptForcedByPersonTimer {
+		if a.PoolOffered {
+			return "author-owned — " + who + " has no live lane here; the shared clanker lane will take the rework"
+		}
 		return "Adopting… (queued by this repository's takeover timer; the hive opens its copy on the next stage pass)"
 	}
 	if a.QueuedBy != "" {
+		if a.PoolOffered {
+			return "author-owned — " + who + " has no live lane here; the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
+		}
 		return "Adopting… (queued by @" + a.QueuedBy + "; the hive opens its copy on the next stage pass)"
+	}
+	if a.PoolOffered && a.BlockedBy == "" {
+		// The row is the shared lane's work, so it must not read as waiting on
+		// its owner: an offered row names the pickup, with the nudge count
+		// kept so the history stays visible (hivecommons/hive#25844 review).
+		text := poolOfferedAdoptionText(who, a)
+		if a.Nudges > 0 {
+			text += " (" + plural(a.Nudges, "nudge") + ")"
+		}
+		return text
 	}
 	var facts []string
 	if a.AuthorMaintainer {
@@ -487,6 +581,16 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		text += " — hive adopts it in " + stageTrackerShortDuration(max(a.AutoAdoptAt.Sub(now), time.Minute)) + " unless a new head lands" + stageTrackerAdoptionNeverHedge(a, " or")
 	}
 	return text
+}
+
+// poolOfferedAdoptionText names the shared clanker lane's pickup for a row it
+// offers: a live clanker owner is not "no live lane", it simply may share the
+// work with any free clanker.
+func poolOfferedAdoptionText(who string, a StageTrackerAdoption) string {
+	if a.AuthorClanker && a.AuthorOnline {
+		return "author-owned — " + who + "'s clanker is live; any free clanker may also take it"
+	}
+	return "author-owned — " + who + " has no live lane here; offered to any free clanker"
 }
 
 // stageTrackerAdoptionBlockedText is the one plain-words wording for an

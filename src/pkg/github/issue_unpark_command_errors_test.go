@@ -272,8 +272,10 @@ func TestSweepIssueUnparkCommandsLabelAlreadyGoneIsFine(t *testing.T) {
 	if len(result.Unparked) != 1 {
 		t.Fatalf("a 404 on label removal must not block un-parking, got %+v", result)
 	}
-	if len(s.added) != 1 || s.added[0] != HumanAckLabel {
-		t.Fatalf("expected %s added, got %v", HumanAckLabel, s.added)
+	// The issue keeps its `hold`, so the post-unpark reconcile writes its
+	// explicit excluded stage beside the ack.
+	if len(s.added) != 2 || s.added[0] != HumanAckLabel || s.added[1] != stagelabels.Excluded.Label() {
+		t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), s.added)
 	}
 }
 

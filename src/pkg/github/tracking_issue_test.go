@@ -62,7 +62,8 @@ func TestIsTrackingIssue(t *testing.T) {
 
 // Enumeration: a tracking issue lands in the filtered bucket with reason
 // "tracking", is counted under Breakdown.Tracking, never becomes
-// actionable, and derives stage None (outside the pipeline).
+// actionable, and derives the excluded stage (outside the pipeline, its
+// reason says so) rather than a blank stage.
 func TestEnumerateActionableFiltersTrackingIssue(t *testing.T) {
 	const org, repo = "testorg", "testrepo"
 	issues := []wireIssue{
@@ -93,8 +94,8 @@ func TestEnumerateActionableFiltersTrackingIssue(t *testing.T) {
 			t.Fatalf("#%d row = %+v, want filtered/%s", n, r, trackingFilterReason)
 		}
 		stage, covered, _ := IssueStageFor(IssueStageInput{Repo: org + "/" + repo, Number: n, Labels: r.Labels, Bucket: r.Bucket, Reason: r.Reason}, nil)
-		if stage != stagelabels.None || covered {
-			t.Fatalf("#%d stage = %v covered=%v, want None", n, stage, covered)
+		if stage != stagelabels.Excluded || covered {
+			t.Fatalf("#%d stage = %v covered=%v, want the excluded stage", n, stage, covered)
 		}
 	}
 	if _, ok := rows[4]; ok {

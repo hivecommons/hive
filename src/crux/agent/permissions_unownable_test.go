@@ -264,6 +264,42 @@ func TestFixPermissionsFlushesUnownableSummary(t *testing.T) {
 	}
 }
 
+// TestChownGaveUpSaturatedSetFoldsIntoSummary pins #25877: once the gave-up
+// set holds maxDedupedWarnKeys paths, a new EPERM failure past it must fold
+// into the per-tick summary, not log individually. The overflow valve in spend
+// used to return true — "may log" — on the theory that an unrecorded path
+// recurs every tick anyway, but the deduper grants one first WARN per path for
+// another maxDedupedWarnKeys paths, so a tree with more than that many distinct
+// EPERM failures warned once per path: 4087 lines in ten minutes on
+// hive-tall-frog under ~/.gemini/antigravity-cli/log.
+func TestChownGaveUpSaturatedSetFoldsIntoSummary(t *testing.T) {
+	g := &chownGaveUp{
+		warned: make(map[string]struct{}),
+		paths:  make(map[string][2]uint32),
+	}
+	for i := range maxPerPathChownEPERM {
+		g.warned["budget-"+strconv.Itoa(i)] = struct{}{}
+	}
+	for i := range maxDedupedWarnKeys {
+		g.paths["gave-up-"+strconv.Itoa(i)] = [2]uint32{2001, 42}
+	}
+	if g.spend("past-the-set", 2001, 42) {
+		t.Error("a path past a saturated gave-up set must fold into the summary, not log individually")
+	}
+	// Only the new path's treatment changes: a path inside the budget keeps
+	// its individual-log slot, a recorded gave-up path stays skipped, and the
+	// unrecorded path is not reported as skipped.
+	if !g.spend("budget-0", 2001, 42) {
+		t.Error("a path inside the budget must keep its individual-log slot")
+	}
+	if !g.skip("gave-up-0", 2001, 42) {
+		t.Error("a recorded gave-up path must stay skipped")
+	}
+	if g.skip("past-the-set", 2001, 42) {
+		t.Error("an unrecorded path must not be reported as skipped")
+	}
+}
+
 // TestFixEntryChownEPERMBeyondBudgetFoldsIntoSummary pins #21429: owned-by-us
 // entries whose regroup fails with EPERM warn per path only up to
 // maxPerPathChownEPERM, then fold into the summary and are not retried.

@@ -871,6 +871,15 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if name := authorRedCheck(o); name != "" {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		// A verified review bundle that is complete for this head and asks
+		// for changes is a decision, not a wait: the author owes a fix
+		// whatever the lane's reason or the artifact's lagging aggregate
+		// says (hivecommons/hive#25460). It is consulted before the
+		// review-pending outcomes below so a complete changes-requested
+		// bundle can never leave the head at 050.
+		return v
+	}
 	if reason == contributorLaneReasonNoVerdict {
 		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
 		if o.Detail.VerdictKnown && o.Detail.Verdict.ReviewPaused {
@@ -913,6 +922,40 @@ func ReviewGateStage(reason string, fixing stagelabels.Stage) (stageVerdict, boo
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
 	}
 	return stageVerdict{}, false
+}
+
+// VerifiedChangesRequestedStage is the fixing opinion for a head whose
+// verified review evidence bundle is complete (every configured perspective
+// posted for it) and whose own aggregate asks for changes. It is a decision,
+// not a pending wait: the author owes a fix, so the stage engine advances to
+// the head's fixing stage (070 for the hive's own PR, 071/072 for a person's
+// or a contributor's) with the same changes-requested reason the review-gate
+// path records, instead of leaving the item at 050 under
+// review-gate:awaiting-review-approval (hivecommons/hive#25460).
+//
+// The advance is head-gated: VerifiedBundleHead must equal the observation's
+// head, so a new head drops it until its own bundle is complete. It yields to
+// a person's decision (a requires_human / decision-requested verdict keeps
+// its 085 routing) and to a trusted human's approval of the head, which
+// outranks the swarm's change request as it does everywhere else.
+func VerifiedChangesRequestedStage(o stageObservation) (stageVerdict, bool) {
+	d := NormalizeStageDetail(o.Detail)
+	v := d.Verdict
+	head := strings.TrimSpace(o.HeadSHA)
+	if !d.VerdictKnown || !v.VerifiedBundleComplete || head == "" ||
+		!strings.EqualFold(strings.TrimSpace(v.VerifiedBundleHead), head) {
+		return stageVerdict{}, false
+	}
+	if strings.ToLower(strings.TrimSpace(v.VerifiedBundleVerdict)) != "changes_requested" {
+		return stageVerdict{}, false
+	}
+	if VerdictNeedsHuman(d) || TrustedHumanApprovedHead(d, head) {
+		return stageVerdict{}, false
+	}
+	if DecisionAnswered(d, head) && d.Verdict.DecisionDirective == prstage.DecisionDirectiveApprove {
+		return stageVerdict{}, false
+	}
+	return stageVerdict{Stage: FixingStage(o), Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
 }
 
 // RequiresHumanStage is the 085 opinion for a head whose reviewer verdict

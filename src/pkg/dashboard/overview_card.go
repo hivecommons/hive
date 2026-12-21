@@ -558,7 +558,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
 				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
-				OwnershipReasonReviewAnsweredCheckMissing:
+				OwnershipReasonReviewAnsweredCheckMissing, OwnershipReasonMergeGateFailedRun:
 				return cardBandTurnOther
 			}
 		}
@@ -913,7 +913,7 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, reason)
 	case contributorAdmissionReasonOwnerGrace:
 		return cardBand(cardBandQueued, code, "An owner or maintainer filed it moments ago and gets the first claim.")
-	case withheldReasonInFlight, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, contributorAdmissionReasonIssueClaim, withheldReasonAssignedToOther:
 		return cardBand(cardBandWorking, code, "Someone is already on it.")
 	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
 		return cardBand(cardBandCoveredByPR, code, "An open PR"+cardClaimPRRef(item)+" already covers it; follow the PR.")
@@ -935,6 +935,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "An agent found no work needed; close it or say what is left.")
 	case completionVerdictNeedsDecision:
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
+	case withheldReasonReviewSettled:
+		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		// A person ends the guard only by closing the issue or adding the

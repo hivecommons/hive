@@ -173,7 +173,7 @@ func TestIntakeFixtures(t *testing.T) {
 			dir: "techdocs",
 			want: intakeShape{
 				columns: []string{
-					"open[open]",
+					"open[open,excluded]",
 					"intake[requested-documentation-assessment-request]",
 					"triage[triage]",
 					"actionable[actionable,triage-needed,possible-existing,open-for-discussion,needs-decision-issue]",
@@ -195,7 +195,7 @@ func TestIntakeFixtures(t *testing.T) {
 			dir: "k8s-owners",
 			want: intakeShape{
 				columns: []string{
-					"open[open]",
+					"open[open,excluded]",
 					"intake[requested-bug-report,requested-enhancement-tracking-issue,requested-flaking-test]",
 					"triage[triage]",
 				},
@@ -225,7 +225,7 @@ func TestIntakeFixtures(t *testing.T) {
 		{
 			dir: "md-template",
 			want: intakeShape{
-				columns:     []string{"open[open]", "intake[requested-bug-report]"},
+				columns:     []string{"open[open,excluded]", "intake[requested-bug-report]"},
 				states:      []string{"requested-bug-report"},
 				events:      []string{"issue-opened-with-template:bug-report=labels has bug"},
 				gates:       []string{"review<-approver[0]"},
@@ -239,7 +239,7 @@ func TestIntakeFixtures(t *testing.T) {
 		{
 			dir: "maintainers-labels",
 			want: intakeShape{
-				columns:     []string{"open[open]", "triage[triage]"},
+				columns:     []string{"open[open,excluded]", "triage[triage]"},
 				states:      []string{"triage"},
 				events:      []string{"triage-accepted=labels lacks needs-triage", "triage-requested=labels has needs-triage"},
 				gates:       []string{"review<-maintainer[0]", "triage-decision<-maintainer[0]"},
@@ -250,7 +250,7 @@ func TestIntakeFixtures(t *testing.T) {
 		},
 		{
 			dir:  "empty",
-			want: intakeShape{columns: []string{"open[open]"}},
+			want: intakeShape{columns: []string{"open[open,excluded]"}},
 		},
 	}
 	for _, tc := range cases {
