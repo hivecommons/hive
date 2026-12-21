@@ -141,8 +141,9 @@ func deriveIssue(f Facts) Decision {
 		Terminal: stage == stagelabels.None && f.Issue.LikelyDone,
 		// The dwell verdict is the sweep's: an out-of-cycle fact carries the
 		// label as found and the next sweep re-judges it from the restarted
-		// clock.
-		Stalled: f.Issue.Stalled && stage != stagelabels.None,
+		// clock. An excluded issue never stalls: the stage has no dwell, so
+		// a stale stalled fact from before the hold is dropped, not carried.
+		Stalled: f.Issue.Stalled && stage != stagelabels.None && stage != stagelabels.Excluded,
 		Clear:   append(append(issueTriageClear(f, stage), issueParkClear(f, stage)...), issueOpenPRLabelClear(f, stage)...),
 	}
 }
@@ -200,6 +201,16 @@ func issueTriageClear(f Facts, stage stagelabels.Stage) []string {
 // issueStage is the bucket → stage mapping. covered reports whether an open
 // PR the lanes have staged at 040 or later covers the issue (health then
 // belongs to the PR, whose stage the reason names).
+//
+// Every OPEN issue lands on an explicit stage: an issue the pipeline holds
+// out on purpose (held, blocked, a standing meta/tracker, work decided for a
+// person, or sidelined by the issue filter) derives 005-excluded naming why
+// in its reason, never a blank stage. Before 005 existed these issues
+// carried no stage label at all: they sat in no lane, were invisible to
+// every stage-reading surface (the scanner band, the board filters) and
+// permanently inflated the "no stage" count. Only the terminal states stay
+// stageless: a closed issue, and one whose merged PR is awaiting
+// confirmation (likely-done) — both are about to leave the board.
 func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) {
 	is := f.Issue
 	// A standing meta issue is a control panel or a report, never work:
@@ -207,23 +218,24 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 	// hplip-printer-app#42 (mergeraptor's Dependency Dashboards) wore
 	// stage/045 because a triage bot added `needs-human`.
 	if is.Bucket == BucketDependencyDashboard || is.Bucket == BucketHiveAdvisory {
-		return stagelabels.None, false, reasonIssueStandingMeta + string(is.Bucket)
+		return stagelabels.Excluded, false, reasonIssueStandingMeta + string(is.Bucket)
 	}
 	if is.LikelyDone {
 		return stagelabels.None, false, reasonIssueLikelyDone
 	}
 	// A held issue is paused, not parked on a person: it shows as
-	// "Open · on hold", and hold outranks needs-human / needs-decision /
-	// needs-spec (hivecommons/hive#13012). PR holds keep 085 (RouteHuman).
+	// "Open · on hold" beside its 005-excluded stage, and hold outranks
+	// needs-human / needs-decision / needs-spec (hivecommons/hive#13012).
+	// PR holds keep 085 (RouteHuman).
 	if is.HoldLabel != "" {
-		return stagelabels.None, false, "held: " + is.HoldLabel
+		return stagelabels.Excluded, false, "held: " + is.HoldLabel
 	}
 	// A blocked issue waits on an unmerged PR (or another outside blocker):
 	// nothing to decide, nothing to claim, so it is parked out of the
 	// pipeline like a hold until the sweep lifts the label
 	// (hivecommons/hive#13093).
 	if is.BlockedReason != "" {
-		return stagelabels.None, false, is.BlockedReason
+		return stagelabels.Excluded, false, is.BlockedReason
 	}
 	// An operations-family infrastructure alert is operational work at 010,
 	// never a park: a needs-human / needs-decision label added to it later
@@ -259,7 +271,7 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		// (Park.DecisionSuperseded), the ack is stale again, and the issue
 		// re-parks at 045 with it cleared until the un-park sweep answers.
 		if strings.TrimSpace(is.ApprovedDirectionLabel) != "" && !f.Park.DecisionSuperseded {
-			return stagelabels.None, false, reasonIssueDecidedHumanWork + is.NeedsHumanLabel
+			return stagelabels.Excluded, false, reasonIssueDecidedHumanWork + is.NeedsHumanLabel
 		}
 		return stagelabels.IssueNeedsDecision, false, "held for a person: " + is.NeedsHumanLabel
 	}
@@ -328,7 +340,7 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		}
 		return stagelabels.CoveredByPR, false, reasonIssueOpenPR
 	}
-	return stagelabels.None, false, "outside the pipeline: " + string(is.Bucket)
+	return stagelabels.Excluded, false, "outside the pipeline: " + string(is.Bucket)
 }
 
 // coveringPRStage is the 040 derivation for an issue whose Facts name the pull

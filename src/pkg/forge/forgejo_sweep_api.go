@@ -88,6 +88,9 @@ type MergedPull struct {
 	Body     string
 	Base     string
 	MergedAt time.Time
+	// URL is the pull request's web page, when the adapter's list response
+	// carried one; the merged-ledger sweep copies it onto the ledger entry.
+	URL string
 }
 
 // NewForgejoSweepAPI builds the Forgejo adapter typed as SweepAPI.
@@ -107,6 +110,7 @@ type fjPull struct {
 	Merged    bool       `json:"merged"`
 	Mergeable bool       `json:"mergeable"`
 	MergedAt  *time.Time `json:"merged_at"`
+	HTMLURL   string     `json:"html_url"`
 	User      gtUser     `json:"user"`
 	Labels    []gtLabel  `json:"labels"`
 	Head      gtBranch   `json:"head"`
@@ -264,6 +268,7 @@ func (f *forgejoForge) RecentlyMergedPulls(ctx context.Context, repo string, lim
 			Body:     pr.Body,
 			Base:     pr.Base.Ref,
 			MergedAt: *pr.MergedAt,
+			URL:      pr.HTMLURL,
 		})
 	}
 	return out, nil

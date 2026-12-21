@@ -1496,6 +1496,16 @@ func IsRegression(from, to Stage) bool {
 	if !to.Before(from) {
 		return false
 	}
+	if to == Excluded {
+		// 005 is the pipeline's door out, not a rung below 010: an issue
+		// moves onto it because a person held or blocked it, its remainder
+		// was decided for a person, or the issue filter sidelined it. That
+		// is a decision about where the issue belongs, not work anyone
+		// lost, so no fall onto it is booked, narrated or badge-marked;
+		// leaving it (hold lifted, block cleared, filter readmits) is a
+		// plain rise.
+		return false
+	}
 	switch from {
 	case Claimed:
 		// 020 is a reservation, not progress: a claim or start mark with

@@ -103,14 +103,14 @@ func TestReconcileRemainderCoveredDoesNotFallBackToActionable(t *testing.T) {
 // whose remainder waits on open work derives out of the pipeline, never
 // 010, so no agent is re-offered it. Pinned here so the empty-remainder
 // rest and the blocked remainder stay one rule: an issue with no workable
-// remainder is never actionable.
+// remainder is never actionable; its explicit state is 005-excluded.
 func TestDeriveIssueRemainderBlockedStaysOutOfPipeline(t *testing.T) {
 	d := DeriveIssue(derivedIssueFacts(func(f *Facts) {
 		f.Labels = []string{stagelabels.PartiallyAddressedLabel}
 		f.Issue.BlockedReason = "blocked on issue acme/widgets#224"
 	}))
-	if d.Abstain || d.Stage != stagelabels.None || d.Terminal {
-		t.Fatalf("blocked remainder: %+v, want no stage and not terminal", d)
+	if d.Abstain || d.Stage != stagelabels.Excluded || d.Terminal {
+		t.Fatalf("blocked remainder: %+v, want the excluded stage and not terminal", d)
 	}
 	if d.Reason != "blocked on issue acme/widgets#224" {
 		t.Fatalf("reason = %q, want the blocked-on reason", d.Reason)
