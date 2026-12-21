@@ -250,7 +250,7 @@
         </div>
         <div class="ham-phone-state">
           ${person}${endUser}
-          <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
+          <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>
         <div class="ham-phone-actions">${actionHtml}${tools}</div>

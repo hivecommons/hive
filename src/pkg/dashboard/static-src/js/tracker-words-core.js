@@ -301,6 +301,26 @@
     // 3", "· 2nd of 3") is what tells them apart — the owner could not
     // parse "queued-behind".
     const STAGE_TRACKER_TRAIN_STATE_WORD = { front: 'Queued for merge', 'queued-behind': 'Queued for merge', rebasing: 'Rebasing', 'rebase-exhausted': 'Needs human decision', 'duplicate-of': 'Duplicate of' };
+    // The plain-language merge-train state the row's stage area shows beside
+    // its rail (#15117's states, carried as merge_train.state from the
+    // prstage.MergeTrainState* constants). One phrase per state, so the words
+    // cannot drift. Only the states of a row that RIDES a train are keyed:
+    // duplicate-of, claim-conflict and admitted hold a PR OUT of the train
+    // (the server nils merge_train and carries the state on merge_gate or the
+    // overlap hint instead — stageTrackerApplyMergeTrain), so those rows wear
+    // no rail and no state chip; the gate pill, the claim-conflict caption
+    // and the overlap badge already say those states in words. The Go test
+    // TestMergeTrainStatePhraseTableIsComplete walks the prstage constants
+    // against both halves of that rule.
+    const STAGE_TRACKER_TRAIN_STATE_PHRASE = {
+      'front': 'merge train · front',
+      'queued-behind': 'merge train · rebase possible',
+      'rebasing': 'merge train · rebasing',
+      'rebase-exhausted': 'merge train · rebase failed · needs a person',
+    };
+    // States a person must resolve: the chip draws in the error colour so it
+    // reads as an ask, not a status.
+    const STAGE_TRACKER_TRAIN_STATE_PERSON = { 'rebase-exhausted': true };
     // merge_gate.state of a PR the queue holds because another open PR
     // fixes the same issue: "duplicate-of:15402" (merge_gate.duplicate_of
     // / duplicate_issue carry the numbers).
@@ -529,6 +549,26 @@
       }
       const word = STAGE_TRACKER_TRAIN_STATE_WORD[mt.state] || stageTrackerMergeGateStateWord(mt.state) || STAGE_TRACKER_TRAIN_STATE_WORD[STAGE_TRACKER_TRAIN_STATE_QUEUED];
       return p.pos > 0 ? word + ' · ' + stageTrackerOrdinal(p.pos) : word;
+    }
+    // Pure: the state's plain phrase ("merge train · rebase possible"), ''
+    // for a row that rides no train. Reads STAGE_TRACKER_TRAIN_STATE_PHRASE
+    // and nothing else, so every surface that shows the state shows one set
+    // of words.
+    function stageTrackerTrainStatePhrase(mt) {
+      if (!mt || !mt.state) return '';
+      return STAGE_TRACKER_TRAIN_STATE_PHRASE[String(mt.state)] || '';
+    }
+    // The row's stage-area chip: the plain state as visible text, so
+    // assistive tech reads it without a tooltip (the row's queue pill and
+    // strip hover already carry the train's lines — a chip adds no second
+    // hover), tinted by the rail accent and, for a state a person must
+    // resolve, by the error colour. '' for a row not in a train.
+    function stageTrackerTrainStateChipHtml(item) {
+      const mt = stageTrackerTrain(item);
+      const phrase = stageTrackerTrainStatePhrase(mt);
+      if (!phrase) return '';
+      const person = !!STAGE_TRACKER_TRAIN_STATE_PERSON[String(mt.state)];
+      return `<span class="ham-badge ham-train-state${person ? ' ham-train-state-person' : ''}" data-ham-train-state="${esc(String(mt.state))}">${esc(phrase)}</span>`;
     }
     // Pure: the member's countdown target in ms (eta_at, else now+eta_s);
     // 0 with no estimate.
