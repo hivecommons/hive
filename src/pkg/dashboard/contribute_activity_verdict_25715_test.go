@@ -53,6 +53,8 @@ function ccAchievement(head) { achieved.push(head); }
 		jsFunc(t, body, "ccCompletedLook") + "\n" +
 		jsFunc(t, body, "ccFmtDuration") + "\n" +
 		jsFunc(t, body, "ccDurationLine") + "\n" +
+		jsFunc(t, body, "ccFmtDuration") + "\n" +
+		jsFunc(t, body, "ccDurationLine") + "\n" +
 		jsFunc(t, body, "ccNarrate") + "\n" +
 		jsFunc(t, body, "ccMaybeAchieve") + `
 const base = {action: 'completed', username: 'knuckle', task: 'issue acme/widgets#1: fix', cli: 'agy', model: 'm', timestamp: 'now'};
