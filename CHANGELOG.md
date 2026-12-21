@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.353.1)
+
+### Fixed
+
+- The CI-aware merge gate no longer lets an advisory workflow run hold a green, approved pull request indefinitely: a run whose workflow produced no check in the repository's required set now holds at most `auto_merge.ci_awareness.max_advisory_hold_minutes` (default 30) and is then released to the required checks, while a required run holds without bound as before. The reason and the stage caption name the bound (`ci-in-flight:mutation (advisory, held 12m/30m)`), so an operator sees why the merge waits and for how long. The required set is the operator-declared `auto_merge.required_checks`, never branch protection; where none is declared every run keeps the old unbounded hold. Reported on hivecommons/pluk#584, held 13 minutes by a 50-minute advisory "Mutation" run until a base merge destroyed the approval.
+- Recent merges now labels every row with its repository: the tracker's repo pill sits before the PR number (full `owner/repo` on hover and for screen readers), so a list spanning several repositories no longer leaves a reader guessing which repository a PR belongs to.
+
 ## 2026-12-21 (v6.353.0)
 
 ### Added
