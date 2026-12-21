@@ -74,7 +74,7 @@ func (s *Server) maybeApplyStallFallbacks(status *StatusPayload, now time.Time) 
 // fallbacks it performed.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
-	acted := 0
+	acted, lifted := 0, 0
 	for _, it := range s.buildStageTracker(status, store, now).Items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
@@ -88,6 +88,12 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		}
 		rec, ok := store.Get(stagelabels.Key(it.Repo, it.Number))
 		if !ok {
+			continue
+		}
+		if s.liftStallFallbackNeedsHuman(ctx, it, rec) {
+			// The label is off; its own write counts toward the sweep bound.
+			acted++
+			lifted++
 			continue
 		}
 		action, stall, ok := stallfallback.Next(rec, reason, it.Head)
@@ -115,7 +121,7 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), stall.Cycles, now)
 		acted++
 	}
-	return acted
+	return acted - lifted
 }
 
 // applyStallFallback performs one fallback and writes its audit line.

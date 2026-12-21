@@ -103,13 +103,14 @@ func TestAdjudicatorClearedHead(t *testing.T) {
 }
 
 func TestNeedsHumanRelabeledSince(t *testing.T) {
-	since := lift305StallAt.Add(time.Minute)
+	since := lift305StallAt
 	relabeled := []ghpkg.IssueEvent{{Event: "labeled", Label: "needs-human", At: since.Add(time.Hour)}}
 	if !needsHumanRelabeledSince(relabeled, since) {
 		t.Fatalf("needs-human labeled again after the fallback: needsHumanRelabeledSince = false, want true")
 	}
 	quiet := []ghpkg.IssueEvent{
 		{Event: "labeled", Label: "needs-human", At: lift305StallAt.Add(-2 * time.Second)},
+		{Event: "labeled", Label: "needs-human", At: lift305StallAt.Add(30 * time.Second)},
 		{Event: "labeled", Label: "reviewer-passed", At: since.Add(time.Hour)},
 		{Event: "unlabeled", Label: "needs-human", At: since.Add(2 * time.Hour)},
 	}
