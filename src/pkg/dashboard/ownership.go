@@ -1346,6 +1346,7 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.adoptedPushRefused = adoptedPushRefusalFor(org)
 	env.abandonedPR = abandonedPRFor(org, now)
 	env.prParkReason = prParkReasonFor(org)
+	env.prMergeGateReason = prMergeGateReasonFor(org)
 	if leased := hub.leasedWorkItems(now, org); len(leased) > 0 {
 		env.leased = func(repo string, number int) bool { return leased[leaseItemKey(org, repo, number)] }
 	}
