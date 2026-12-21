@@ -80,7 +80,12 @@ assert.strictEqual(pillCount(plain), 0, 'no input, no pill: ' + plain);
 const detail = stageTrackerRowHtml({ ...base, number: 209, kind: 'issue', stage: 45,
   needs_human: true, decision_needed: { question: 'Which way should the API go?', asked_by: 'the hive' } }, stages, ctx);
 assert.strictEqual((detail.match(/class="[^"]*ham-human-context/g) || []).length, 1, 'one detail line: ' + detail);
-const detailText = (/class="cue-event-text">([\s\S]*?)<\/span>/.exec(detail) || [])[1] || '';
+// The detail line renders through the hover tuck (".cue-event-text") when
+// tracker-motion is lifted, and as the plain ".ham-human-context" row
+// otherwise; read whichever shape the harness produced so the assertion
+// covers the shipped note line and the fallback alike.
+const detailLine = (/class="[^"]*ham-human-context[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(detail) || [])[1] || '';
+const detailText = detailLine.replace(/<[^>]*>/g, '');
 assert.strictEqual((detailText.match(/Needs human: /g) || []).length, 1, 'the detail line states it once: ' + detailText);
 assert.ok(detailText.includes('Needs human: Which way should the API go?'), detailText);
 `
