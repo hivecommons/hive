@@ -42,7 +42,12 @@ const (
 	// owner is the author: the recorded approval
 	// stands, and what is left is another trusted account's Approve review or
 	// `/hive approve` reply. It is its own wait, never a person decision the
-	// board can count and never a pin bump in the Needs human list.
+	// board can count and never a pin bump in the Needs human list. No lane
+	// comments, notifies or assigns that second account, so the wait is
+	// bounded by reviewSecondApproverWaitWindow and returns to a person's
+	// turn after it: on a deployment with one operator the row would
+	// otherwise leave the Needs human list with nobody asked and never come
+	// back (hivecommons/hive#25460 review).
 	OwnershipReasonReviewSecondApprover = "review_second_approver"
 )
 
@@ -166,6 +171,37 @@ func answeredSecondApproverReason(req review.HumanChangeRequest) string {
 		who = "@" + a + "'s"
 	}
 	return "Waiting on a second trusted account: " + who + " decision is recorded on this head; the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval."
+}
+
+// secondApproverLapsedReason is the person's turn once the second-approver
+// wait outlived reviewSecondApproverWaitWindow: the answer still stands, no
+// account was named or notified, so the operator is asked to bring one to the
+// head. It keeps the review reason code so the row is back in Needs human.
+func secondApproverLapsedReason(req review.HumanChangeRequest) string {
+	who := "Your"
+	if a := strings.TrimSpace(req.Actor); a != "" {
+		who = "@" + a + "'s"
+	}
+	return "Hive's review needs a human decision: " + who + " decision is recorded on this head, but no second trusted account has approved it yet; ask one to leave a GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval"
+}
+
+// secondApproverWaitLapsed reports that the answered, owner-authored wait has
+// outlived reviewSecondApproverWaitWindow with no releasing approval. The
+// recorded answer starts the clock: it is the moment the wait began. A
+// missing clock or time never lapses, so the row keeps waiting rather than
+// claiming a turn nobody asked for.
+func (e ownershipEnv) secondApproverWaitLapsed(answer review.HumanChangeRequest) bool {
+	if e.now.IsZero() {
+		return false
+	}
+	since := answer.RecordedAt
+	if since.IsZero() {
+		since = answer.CommentedAt
+	}
+	if since.IsZero() {
+		return false
+	}
+	return e.now.Sub(since) >= reviewSecondApproverWaitWindow
 }
 
 // authorIsOwner reports a PR the hive owner authored. GitHub refuses that
@@ -486,6 +522,13 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		// author-is-owner scope; the unsatisfiable owner-authored case).
 		if answer, answered := e.answeredApproval(pr, holds); answered {
 			if e.authorIsOwner(pr) {
+				// The wait names no account and no lane asks one, so it is
+				// bounded: after reviewSecondApproverWaitWindow the row comes
+				// back to a person's turn instead of parking off the Needs
+				// human list for good.
+				if e.secondApproverWaitLapsed(answer) {
+					return yourTurn(OwnershipReasonReviewRequiresHuman, secondApproverLapsedReason(answer)), true
+				}
 				return waitingElsewhereCode(OwnershipReasonReviewSecondApprover, answeredSecondApproverReason(answer)), true
 			}
 			return yourTurn(OwnershipReasonReviewRequiresHuman, answeredApprovalReason(answer)), true
@@ -522,6 +565,13 @@ const (
 	// reviewDeciderAnswerWindow is how long a question that names its
 	// decider waits on that person before it is the owner's turn again.
 	reviewDeciderAnswerWindow = 3 * 24 * time.Hour
+	// reviewSecondApproverWaitWindow bounds the owner-authored
+	// second-approver wait. The wait names no particular account and no lane
+	// asks one, so without a bound a deployment with one operator would park
+	// the row off the Needs human list forever. Three days matches
+	// reviewDeciderAnswerWindow: long enough for a co-maintainer to review,
+	// short enough that the row returns to the operator.
+	reviewSecondApproverWaitWindow = reviewDeciderAnswerWindow
 	// reviewDeciderAskedPhrase is in every waiting reason
 	// reviewDeciderOwnership returns; reviewDeciderWaiting reads it back so
 	// every surface places the row by the same rule.

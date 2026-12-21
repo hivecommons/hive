@@ -1191,10 +1191,13 @@ now allowed, and the takeover guards are clear. An owner-authored PR with a
 `requires_human` review hold waits on a second trusted account
 (`review_second_approver`) once an approval decision has been recorded on the
 current head after the question. The other account can lift the review hold
-with a GitHub Approve review or `/hive approve`. An unanswered question keeps
-its normal ownership, including the named-decider window and fix-cycle-cap
-rules. Contributor-authored PRs with a recorded approval decision still ask
-for the approval that releases their hold.
+with a GitHub Approve review or `/hive approve`. Nothing notifies that
+account, so the wait is bounded: after three days with no second approval the
+row returns to a person's turn, asking the operator to bring a second trusted
+account to the head. An unanswered question keeps its normal ownership,
+including the named-decider window and fix-cycle-cap rules.
+Contributor-authored PRs with a recorded approval decision still ask for the
+approval that releases their hold.
 
 | Item | L1–L2 | L3–L4 | L5 | L6 |
 |---|---|---|---|---|
