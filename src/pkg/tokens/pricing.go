@@ -187,7 +187,7 @@ var modelPrices = map[string]ModelPrice{
 	"gpt-daybreak-red-latest":  {InputPerMTok: 10.00, OutputPerMTok: 50.00, CacheReadPerMTok: 1.00, CacheWritePerMTok: 12.50},
 
 	// ---- DeepSeek (common LiteLLM/OpenRouter routing target) ----
-	// deepseek-chat: $0.32 in / $0.89 out (OpenRouter 2026-11-09); V3: $0.27 in / $1.10 out; cache hit $0.07.
+	// deepseek-chat: $0.2574 in / $1.0287 out (OpenRouter 2026-12-21); V3: $0.27 in / $1.10 out; cache hit $0.07.
 	"deepseek-chat": {InputPerMTok: 0.2574, OutputPerMTok: 1.0287, CacheReadPerMTok: 0.07, CacheWritePerMTok: 0.2574},
 	"deepseek-v3":   {InputPerMTok: 0.27, OutputPerMTok: 1.10, CacheReadPerMTok: 0.07, CacheWritePerMTok: 0.27},
 	// deepseek-reasoner / R1: $0.55 in / $2.19 out; cache hit $0.14.
