@@ -124,7 +124,7 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, renderRepoItemDecisionAdoptComment(actor, comment)); err != nil {
 			return fmt.Errorf("posting adoption note: %w", err)
 		}
-		if err := gh.EnsureIssueLabel(ctx, it.Repo, it.Number, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
+		if err := gh.EnsureIssueLabel(ctx, it.Repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
 			return fmt.Errorf("ensuring adoption request label: %w", err)
 		}
 		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{delegatedecision.LabelAdoptSupersede}); err != nil {
