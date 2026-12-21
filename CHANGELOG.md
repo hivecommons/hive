@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.354.0)
+
+### Added
+
+- Every Operations card can now be collapsed to its header with a button at its right edge, and each browser remembers which cards are collapsed, so a phone can skip the cards you don't use ([#25743](https://github.com/hivecommons/hive/issues/25743)).
+
 ## 2026-12-21 (v6.353.1)
 
 ### Fixed
