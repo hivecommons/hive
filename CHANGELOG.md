@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.3)
+
+### Fixed
+
+- The local reviewer farm now offers a head again while the hive still owes it perspectives, instead of dropping it at the first recorded perspective, so a partly reviewed PR such as hivecommons/hive#25460 can be topped up rather than staying invisible to the farm forever. The review queue carries a new `review_incomplete` field (true when every perspective that reported approved but the head is still short) and the farm keys on it; a fully reviewed head with findings or a changes_requested verdict is not re-offered.
+
 ## 2026-12-21 (v6.355.2)
 
 ### Fixed
