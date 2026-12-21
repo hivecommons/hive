@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,6 +68,18 @@ const ciShutdownRerunMaxPerHead = 2
 // not another re-run.
 const transientCIRerunMaxPerHead = 1
 
+// cancelledCheckRerunMaxPerHead bounds RerunCancelledCheckHead. A required
+// check the runner cancelled once may be re-run once per head; if it is
+// cancelled again the PR stays parked for a person instead of looping on
+// API calls. Counted in the same per-head ledger as the other re-run causes.
+const cancelledCheckRerunMaxPerHead = 1
+
+// sharedCIConclusionStale is GitHub's own conclusion for a check or run
+// that never finished reporting ("the check suite was not completed in
+// time"). It carries no verdict, like `cancelled`, and a re-run is the only
+// answer that does not push a new head.
+const sharedCIConclusionStale = "stale"
+
 // ciHeadRerunCause is what a head-level re-run answers: a runner shutdown
 // (every red run cancelled) or the hive's own transient triage of every
 // failing check (hivecommons/hive#22886).
@@ -83,9 +96,19 @@ type ciHeadRerunCause struct {
 }
 
 var (
-	ciRerunCauseShutdown  = ciHeadRerunCause{label: "runner shutdown", caller: "hive:ci_shutdown_rerun", maxPerHead: ciShutdownRerunMaxPerHead}
-	ciRerunCauseTransient = ciHeadRerunCause{label: "transient CI triage", caller: "hive:transient_ci_rerun", maxPerHead: transientCIRerunMaxPerHead, anyRed: true}
+	ciRerunCauseShutdown       = ciHeadRerunCause{label: "runner shutdown", caller: "hive:ci_shutdown_rerun", maxPerHead: ciShutdownRerunMaxPerHead}
+	ciRerunCauseTransient      = ciHeadRerunCause{label: "transient CI triage", caller: "hive:transient_ci_rerun", maxPerHead: transientCIRerunMaxPerHead, anyRed: true}
+	ciRerunCauseCancelledCheck = ciHeadRerunCause{label: "cancelled required check", caller: "hive:cancelled_check_rerun", maxPerHead: cancelledCheckRerunMaxPerHead}
 )
+
+// ciRerunConclusionEligible reports whether a completed red run's conclusion
+// may be answered with a re-run instead of a fix. `cancelled` and GitHub's
+// own `stale` carry no verdict: nobody failed, and a re-run is the only
+// answer that does not push a new head. A `failure` or `timed_out` never is:
+// that needs a fixer, not another run.
+func ciRerunConclusionEligible(conclusion string) bool {
+	return conclusion == sharedCIConclusionCancelled || strings.EqualFold(conclusion, sharedCIConclusionStale)
+}
 
 // ciShutdownRerunHeadMemory bounds the per-head attempt ledger; the oldest
 // entry is evicted first. Far above one governed repository's red heads.
@@ -161,6 +184,22 @@ func (c *Client) RerunTransientCIHead(ctx context.Context, repo string, number i
 	return out, err
 }
 
+// RerunCancelledCheckHead answers a PR whose only remaining blocker is a
+// required check (or run) GitHub concluded `cancelled` or `stale` by
+// re-running the affected workflows through the Actions API. An approved,
+// otherwise-ready PR has nobody to fix such a check — hivecommons/forager#145
+// sat for hours on a cancelled `Accessibility gate (WebKitGTK)` job because
+// nothing re-runs a cancelled job — so this path re-runs it instead of asking
+// the author or a fixer for a new head.
+//
+// It never re-runs a `failure`/`timed_out` run (that needs a fixer), never
+// acts for a carried PR, a saturated runner queue or a write-back refusal,
+// and is bounded to cancelledCheckRerunMaxPerHead per head. The caller
+// records the wait as reason `check-cancelled:rerun`.
+func (c *Client) RerunCancelledCheckHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
+	return c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseCancelledCheck)
+}
+
 // rerunRedCIHead is the re-run behind RerunShutDownCIHead and
 // RerunTransientCIHead; cause sets the budget and whether a non-cancelled
 // red run stops it.
@@ -210,7 +249,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
 	}
 	for _, run := range runs {
-		if !cause.anyRed && run.GetConclusion() != sharedCIConclusionCancelled && !c.runRedOnGitTransport(ctx, owner, name, run) {
+		if !cause.anyRed && !ciRerunConclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
 			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
@@ -264,7 +303,7 @@ func resetCIShutdownRerunLedgerForTest() {
 // ciShutdownHeadRuns lists the workflow runs for one head SHA the way
 // latestFailedWorkflowRuns does (newest per workflow, so a run cancelled by
 // a later push or re-run stays out), and reports both the runs that
-// completed red (failure, timed_out or cancelled) and how many runs on the
+// completed red (failure, timed_out, cancelled or stale) and how many runs on the
 // head are still queued or in progress. The in-flight count is what tells
 // a re-run settling from a head whose red check no Actions run backs
 // (external CI): the first waits, the second must fall through to the
@@ -307,7 +346,7 @@ func (c *Client) ciShutdownHeadRuns(ctx context.Context, owner, repo, sha string
 			continue
 		}
 		switch run.GetConclusion() {
-		case "failure", "timed_out", sharedCIConclusionCancelled:
+		case "failure", "timed_out", sharedCIConclusionCancelled, sharedCIConclusionStale:
 			red = append(red, run)
 		}
 	}

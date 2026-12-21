@@ -581,7 +581,10 @@ func (c *Client) markSharedCIRerunForbidden(repo string) bool {
 // timeout-minutes is recorded as cancelled, hivecommons/hive#17500) has no
 // "failed" job for that endpoint, so the whole workflow is re-run.
 func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, run *gh.WorkflowRun) error {
-	if run.GetConclusion() == sharedCIConclusionCancelled {
+	// A cancelled or stale run has no failed job to re-run (the runner was
+	// cut off, or the run never finished reporting), so the whole workflow
+	// is re-run. Only a real failure has failed jobs for that endpoint.
+	if conclusion := run.GetConclusion(); conclusion == sharedCIConclusionCancelled || conclusion == sharedCIConclusionStale {
 		_, err := c.client.Actions.RerunWorkflowByID(ctx, owner, repo, run.GetID())
 		return err
 	}

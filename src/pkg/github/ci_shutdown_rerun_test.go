@@ -374,3 +374,93 @@ func TestRerunTransientCIHead(t *testing.T) {
 		}
 	})
 }
+
+// A required check GitHub concluded `cancelled` or `stale` on an approved,
+// otherwise-ready PR is re-run once per head; a failed run never is
+// (hivecommons/forager#145 sat hours on a cancelled Accessibility gate).
+func TestRerunCancelledCheckHead(t *testing.T) {
+	head := func(runs ...sharedCIRerunRun) []*sharedCIRerunPR {
+		return []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Runs: runs}}
+	}
+	cancelledRun := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "cancelled"}
+
+	t.Run("a cancelled required check is re-run once per head", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, head(cancelledRun))
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if !got.Rerun || got.Skipped != "" {
+			t.Fatalf("outcome = %+v, want a re-run", got)
+		}
+		fake.mu.Lock()
+		full := append([]int64(nil), fake.fullReruns...)
+		fake.mu.Unlock()
+		if len(full) != 1 || full[0] != 21 {
+			t.Fatalf("workflow re-runs = %v, want exactly [21]", full)
+		}
+		// A second pass on the same head spends no second API call.
+		got, err = c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("second rerun: %v", err)
+		}
+		if got.Rerun || got.Skipped != "already-rerun" {
+			t.Fatalf("second outcome = %+v, want skipped already-rerun", got)
+		}
+		fake.mu.Lock()
+		after := len(fake.fullReruns)
+		fake.mu.Unlock()
+		if after != 1 {
+			t.Fatalf("workflow re-runs = %d, want the head bounded to one", after)
+		}
+	})
+
+	t.Run("a stale required check is re-run too", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, head(sharedCIRerunRun{ID: 22, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "stale"}))
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if !got.Rerun {
+			t.Fatalf("outcome = %+v, want the stale run re-run", got)
+		}
+		// A stale run has no failed job to re-run: the whole workflow is
+		// re-run, like a cancelled one.
+		if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+			t.Fatalf("rerun-failed-jobs calls = %v, want none for a stale run", reruns)
+		}
+		fake.mu.Lock()
+		full := append([]int64(nil), fake.fullReruns...)
+		fake.mu.Unlock()
+		if len(full) != 1 || full[0] != 22 {
+			t.Fatalf("workflow re-runs = %v, want exactly [22]", full)
+		}
+	})
+
+	t.Run("a failed required check is never re-run", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		srv, fake := newSharedCIRerunFake(t, nil, head(cancelledRun, failedRun(23, 2)))
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		c.gitTransportCheck = func(context.Context, string, string, *gh.WorkflowRun) bool { return false }
+		got, err := c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Skipped != "not-shutdown" {
+			t.Fatalf("outcome = %+v, want skipped not-shutdown (a failure needs a fixer)", got)
+		}
+		fake.mu.Lock()
+		full, jobs := len(fake.fullReruns), len(fake.reruns)
+		fake.mu.Unlock()
+		if full != 0 || jobs != 0 {
+			t.Fatalf("workflow re-runs = %d, failed-jobs re-runs = %d, want none", full, jobs)
+		}
+	})
+}

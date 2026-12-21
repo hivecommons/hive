@@ -116,7 +116,7 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
 		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
-		prstage.CIAwarenessReasonPending(reason):
+		prstage.CIAwarenessReasonPending(reason), reason == StageReasonCheckCancelledRerun:
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",
@@ -140,6 +140,13 @@ func CiReasonInconclusive(reason string) bool {
 
 // StageReasonVerdictRequiresHuman is StageVerdictReason for requires_human.
 const StageReasonVerdictRequiresHuman = "reviewer-verdict:requires_human"
+
+// StageReasonCheckCancelledRerun is the recorded reason for an approved,
+// otherwise-ready PR whose only blocker was a required check GitHub
+// concluded `cancelled` or `stale` and the hub re-ran through the Actions
+// API (hivecommons/forager#145). It classifies as CI pending, so the board
+// reads the PR as progressing at 060 instead of sending it to a fixer.
+const StageReasonCheckCancelledRerun = "check-cancelled:rerun"
 
 const StageReasonDecisionRequested = "contributor-lane:decision-requested"
 
