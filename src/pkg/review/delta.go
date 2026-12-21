@@ -71,6 +71,14 @@ type DeltaDiff struct {
 	// BaseFiles are the paths the base branch changed between the reviewed
 	// head's merge base and the base commit the sync merged in.
 	BaseFiles []string
+	// MergeOwnFilesKnown is set when the compare is not a proven base-sync
+	// (BaseSync false) but holds a merge commit authored by the hive App and
+	// pushed with git (an agent's merge of the base), and the PR's own changed
+	// paths were read into MergeOwnFiles: three-dot from the base, like the
+	// PR's Files tab (hivecommons/hive#25781). It only scopes the delta
+	// prompt (scopeDeltaMergedBaseContent); it never carries a verdict.
+	MergeOwnFilesKnown bool
+	MergeOwnFiles      []string
 }
 
 // ChangedLines is the delta size the trivial threshold is judged against.
@@ -176,6 +184,12 @@ type DeltaContext struct {
 	// PR's change parks a PR for its owner over a commit the hive pushed
 	// (hivecommons/hive#23185).
 	BaseMerge []string `json:"base_merge,omitempty"`
+	// BaseContent lists delta files that are not in the PR's own diff against
+	// its base (DeltaDiff.MergeOwnFiles): at the new head they hold the base's
+	// content, brought in by a merge that is not a proven base-sync. They are
+	// kept out of Files and named in the prompt as the base's
+	// (hivecommons/hive#25781).
+	BaseContent []string `json:"base_content,omitempty"`
 }
 
 // DeltaDocsOnlyFocusPerspectives are the perspectives a docs-only delta can
@@ -630,6 +644,7 @@ func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts Disp
 		return deltaModeTrivial, ctx, prior
 	}
 	scopeDeltaBaseMerge(ctx, *diff)
+	scopeDeltaMergedBaseContent(ctx, *diff)
 	if carry {
 		// A delta too large to carry whole (or one the trivial rule keeps
 		// out) may still be scoped when it provably touches no code: only
@@ -685,6 +700,8 @@ func scopeDeltaBaseMerge(ctx *DeltaContext, diff DeltaDiff) {
 	sort.Strings(ctx.Files)
 	ctx.DocsOnly = deltaDocsOnly(kept)
 }
+
+func scopeDeltaMergedBaseContent(ctx *DeltaContext, diff DeltaDiff) {}
 
 // priorLeftPerspectiveUnread reports whether a perspective of prior never
 // read the PR: it held requires_human, its summary only says it could not
