@@ -24864,6 +24864,40 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (c && Number(c.total) > 0) return STAGE_TRACKER_TRACKING_WORD + ' · ' + (Number(c.completed) || 0) + '/' + Number(c.total);
       return STAGE_TRACKER_TRACKING_WORD + ' · ' + open + ' open child' + (open === 1 ? '' : 'ren');
     }
+    // ONE word for an open row, shared by the strip and the headline:
+    // "Open" or "Open · <qualifier>". A stage/005-excluded item is ordinary
+    // open work that happens not to be on the ladder, so it reads through
+    // the same helper as every other open row and never as "Out of the
+    // pipeline" (operator directive, 2026-12-21). The qualifier is the
+    // item's own exclusion reason in the board's existing vocabulary
+    // (hold / blocked / umbrella / tracker / filtered / held for a person /
+    // open for discussion), so the reason stays visible in the row word.
+    function stageTrackerOpenQualifier(item) {
+      if (!item) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const reason = String(item.reason || '').trim();
+      const lower = reason.toLowerCase();
+      if (mods.indexOf('hold') >= 0 || lower.indexOf('held:') === 0) return 'hold';
+      if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
+      if (item.umbrella) return 'umbrella';
+      if (item.is_tracker) return 'tracker';
+      if (lower.indexOf('standing meta issue') === 0) return 'tracker';
+      if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
+      if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
+      // An RFC / proposal the filter sidelined keeps the board's own word
+      // for a discussion issue (stage 018's word) rather than "filtered".
+      const labels = (Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase());
+      if (labels.indexOf('proposal') >= 0 || labels.indexOf('kind/design') >= 0 || labels.indexOf('architecture discussion') >= 0 || /^\s*(?:\[rfc\]|rfc:)/i.test(String(item.title || ''))) return 'open for discussion';
+      if (lower.indexOf('outside the pipeline:') === 0) {
+        const bucket = reason.slice(reason.indexOf(':') + 1).trim().replace(/[_-]+/g, ' ');
+        return bucket || 'filtered';
+      }
+      return '';
+    }
+    function stageTrackerOpenWord(item) {
+      const q = typeof stageTrackerOpenQualifier === 'function' ? stageTrackerOpenQualifier(item) : '';
+      return q ? 'Open · ' + q : 'Open';
+    }
     // Issue-slot placeholders for a closing reference whose title the server
     // could not resolve (the issue is closed and unreadable, or of unknown state).
     const STAGE_TRACKER_CLOSED_ISSUE_TITLE = '(closed issue)';
@@ -25775,6 +25809,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if ((n === 0 || n === 5) && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
       // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
+      // Open work reads "Open · <qualifier>" through the one shared helper.
+      // A stage/005 row is no exception: held → Open · hold, blocked →
+      // Open · blocked, a tracker/umbrella/filtered issue names its reason
+      // there too (operator directive, 2026-12-21). The literal branches
+      // below are fallbacks for harnesses that lift this function alone.
+      if ((n === 0 || n === 5) && typeof stageTrackerOpenQualifier === 'function') {
+        const q = stageTrackerOpenQualifier(item);
+        // A stage-0 row keeps its old two qualifiers; the wider vocabulary
+        // (tracker, filtered, RFC) is the excluded bucket's.
+        if (q && (n === 5 || q === 'hold' || q === 'blocked')) return 'Open · ' + q + (q === 'hold' && holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+      }
       if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
       if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';
       if (n === 0 && mods.indexOf('draft') >= 0) return 'Open · draft';
@@ -25788,7 +25833,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const viaPR = item.kind === 'issue' && n >= 50 && (n !== 85 || item.via_pr) ? ' (its PR)' : '';
       switch (n) {
         case 0: return 'Open';
-        case 5: return 'Out of the pipeline';
+        case 5: return 'Open';
         case 10: return 'Waiting for a worker';
         case 15: return 'Triage needed' + triagePR;
         case 17: return 'Possibly exists · needs author';
@@ -27048,7 +27093,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // chevron reads the column's own word ("CI / Review"), not "Needs
       // @author" (hivecommons/hive#15784). Guarded: the harnesses load by name.
       const pushedBack = (cur === 71 || cur === 72) && typeof stageTrackerPushedBack === 'function' && stageTrackerPushedBack(item);
-      const detour = (!terminal && !pushedBack && STAGE_TRACKER_PATH.indexOf(cur) < 0 && cur !== STAGE_TRACKER_TRIAGE_NEEDED && cur !== STAGE_TRACKER_POSSIBLY_EXISTS && cur !== STAGE_TRACKER_OPEN_FOR_DISCUSSION && cur !== 40 && cur !== 60 && cur !== STAGE_TRACKER_PRE_MERGE_SOAK && cur !== 100)
+      // 005-excluded is the Open column's own state, not a detour: it must
+      // draw like any other open row, never as a badge on Open.
+      const detour = (!terminal && !pushedBack && STAGE_TRACKER_PATH.indexOf(cur) < 0 && cur !== 5 && cur !== STAGE_TRACKER_TRIAGE_NEEDED && cur !== STAGE_TRACKER_POSSIBLY_EXISTS && cur !== STAGE_TRACKER_OPEN_FOR_DISCUSSION && cur !== 40 && cur !== 60 && cur !== STAGE_TRACKER_PRE_MERGE_SOAK && cur !== 100)
         ? { text: (cur === STAGE_TRACKER_HUMAN_GATED && typeof stageTrackerTrainWord === 'function' && stageTrackerTrainWord(item)) || (cur === STAGE_TRACKER_READY_FOR_HUMAN_MERGE && item.manual_merge ? stageTrackerManualMergeWord(item) : (cur === STAGE_TRACKER_HUMAN_GATED && stageTrackerUnauthorizedWord(item)) || (typeof stageTrackerBlockerWord === 'function' && cur === STAGE_TRACKER_ISSUE_NEEDS_DECISION && stageTrackerBlockerWord(item)) || ((cur === STAGE_TRACKER_ADOPTED_BY_HIVE || (cur === STAGE_TRACKER_HUMAN_GATED && item.adopted_by_state)) && stageTrackerAdoptedWord(item)) || (cur === STAGE_TRACKER_READY_FOR_HUMAN_MERGE && stageTrackerReadyForHumanWord(item, STAGE_TRACKER_ACTIVE_WORD[cur] || curStage.short || curStage.label || String(cur))) || (STAGE_TRACKER_ACTIVE_WORD[cur] || curStage.short || curStage.label || String(cur))) } : null;
       if (detour && cur === 70 && typeof stageTrackerFixingWord === 'function') detour.text = stageTrackerFixingWord(item, detour.text);
       // A human gate (sentinel alert, hold label, a reviewer's question, a
@@ -27111,9 +27158,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // An unclaimed issue at 010 can also be parked on a person. Keep
         // other stages' specific words (triage, decision, PR activity).
         const actionableNeedsHuman = n === 10 && cur === 10 && state === 'active' && !detour && item.kind === 'issue' && item.needs_human === true && typeof stageTrackerNeedsHumanWhyOf === 'function' && !!stageTrackerNeedsHumanWhyOf(item);
-        const openHold = n === 0 && state === 'active' && !openNeedsHuman && mods.indexOf('hold') >= 0;
+        // The Open word names the row's own reason through the shared helper
+        // (stage/005 included): held, blocked, a tracker/umbrella, or the
+        // filter that sidelined it. Without the helper (a harness lifting
+        // this function alone) the modifier checks below are the fallback.
+        let openQualifier = n === 0 && state === 'active' && !detour && !openNeedsHuman && typeof stageTrackerOpenQualifier === 'function' ? stageTrackerOpenQualifier(item) : '';
+        // A stage-0 row keeps its old two qualifiers; the wider vocabulary
+        // (tracker, filtered, RFC) is the excluded bucket's.
+        if (cur !== 5 && openQualifier !== 'hold' && openQualifier !== 'blocked') openQualifier = '';
+        const openHold = n === 0 && state === 'active' && !openNeedsHuman && (openQualifier === 'hold' || mods.indexOf('hold') >= 0);
         // hold is a human instruction, so it wins over blocked when both are present.
-        const openBlocked = n === 0 && state === 'active' && !openNeedsHuman && !openHold && mods.indexOf('blocked') >= 0;
+        const openBlocked = n === 0 && state === 'active' && !openNeedsHuman && !openHold && (openQualifier === 'blocked' || mods.indexOf('blocked') >= 0);
         // A draft PR with no stage is the author's, not the hive's: the
         // Open word says so, muted, and it never tints stale (#14572).
         const openDraft = n === 0 && state === 'active' && !openNeedsHuman && !openHold && !openBlocked && mods.indexOf('draft') >= 0;
@@ -27125,6 +27180,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // (hivecommons/hive#15437 read "New" while the caption held the ask).
         const openTriage = n === 0 && state === 'active' && !openNeedsHuman && !openHold && !openBlocked && !openDraft && !advisory && typeof stageTrackerOpenTriageNeeded === 'function' && stageTrackerOpenTriageNeeded(item);
         if (openNeedsHuman || actionableNeedsHuman) word = STAGE_TRACKER_NEEDS_HUMAN_WORD;
+        else if (openQualifier && typeof stageTrackerOpenWord === 'function') word = stageTrackerOpenWord(item);
         else if (openHold) word = 'Open · hold';
         else if (openBlocked) word = 'Open · blocked';
         else if (advisory) word = advisory.chip || 'Advisory · read & close';
