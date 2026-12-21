@@ -186,11 +186,19 @@ func TestStageTrackerNoLiveHolderKeepsAuthorOwnedWording(t *testing.T) {
 // adoption line returns, and the chevron is no longer Remediating.
 func TestStageTrackerExpiredHolderFallsBackToWaiting(t *testing.T) {
 	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
-	s, store, status := liveHolderFixture(t, now, 25866, trackerNumberReturned, true,
-		announceScannerHolder("hivecommons/hive", 25866, time.Nanosecond))
-	// The build reads the real clock through the presence store; the 1ns
-	// lease has lapsed by the time it runs.
-	time.Sleep(2 * time.Millisecond)
+	// The presence store's clock is the test seam (the same one
+	// clanker_role_lanes_test.go drives): the holder announces under it and
+	// the test then moves it past the lease, so the record is pruned on
+	// read — deterministically, with no wall-clock sleep (TestSleepRatchet).
+	presenceClock := now
+	expiredHolder := func(s *Server) {
+		st := s.workerPresence()
+		st.now = func() time.Time { return presenceClock }
+		st.Announce("clubanderson", "scanner", "clanker-scanner-farm-t7vmj",
+			[]externalWorkerPresenceItem{{Repo: "hivecommons/hive", Number: 25866, Kind: "fix-pr", State: "working"}}, true, time.Hour)
+		presenceClock = now.Add(2 * time.Hour)
+	}
+	s, store, status := liveHolderFixture(t, now, 25866, trackerNumberReturned, true, expiredHolder)
 	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 25866)
 	if it.LiveHolder != nil {
 		t.Fatalf("expired presence still reads as a live holder: %+v", it.LiveHolder)
