@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v5.482.3)
+
+### Fixed
+
+- A standalone Claude contributor whose credential the launcher materialized (`HIVE_CLAUDE_CREDENTIALS_B64`, e.g. `just contribute-k8s`) no longer deadlocks in the `CONTRIBUTOR QUOTA GUARD` `unknown` hold once its OAuth access token expires while idle or stopped: `hive-quota-publisher` now redeems the refresh token in that launcher-created credentials file and publishes a live reading, instead of waiting for a `claude` CLI run the relay would never start. The operator's personal `~/.claude` login (`just contribute-hive claude local`) and any credentials file reached through a symlink are never refreshed by the publisher, and the write-back updates only the `claudeAiOauth` block, so `mcpOAuth` and other keys survive ([#23391](https://github.com/hivecommons/hive/issues/23391)).
+- Isolated Compose contributors (`src/examples/contributor-isolated`) signed in to Claude with `claude auth login` in their own `/home/dev` volume no longer stall in the contributor quota guard's `unknown` hold once the access token expires: the compose file now sets `HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true`, and `bin/contributor-agent.sh` marks that container-owned login as one `hive-quota-publisher` may refresh. A login reached through a symlink or owned by another user, and a host `~/.claude` in `just contribute-hive claude local` mode, are still never refreshed ([#25243](https://github.com/hivecommons/hive/issues/25243)).
+- Stop publishing the `:latest` image tag from the v5 line, so `:latest` follows the v6 `:stable` build and the v5 line is reached through `:v5-latest` ([#25244](https://github.com/hivecommons/hive/issues/25244), [#25245](https://github.com/hivecommons/hive/issues/25245)).
+
 ## 2026-12-16 (v5.482.2)
 
 ### Changed
