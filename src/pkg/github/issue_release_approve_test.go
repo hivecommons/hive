@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 type releaseApprovalFixture struct {
@@ -171,8 +173,8 @@ func TestReleaseApprovalCreatesOncePostsURLAuditsAndClearsPark(t *testing.T) {
 	if !containsFold(fx.removed, issueNeedsDecisionLabel) || containsFold(fx.removed, "hold") {
 		t.Fatalf("removed labels = %v", fx.removed)
 	}
-	if len(fx.added) != 1 || fx.added[0] != HumanAckLabel {
-		t.Fatalf("added labels = %v", fx.added)
+	if len(fx.added) != 2 || fx.added[0] != HumanAckLabel || fx.added[1] != stagelabels.Excluded.Label() {
+		t.Fatalf("added labels = %v, want the ack and the parked issue's excluded stage", fx.added)
 	}
 	foundReleaseAudit := false
 	for _, entry := range audits {

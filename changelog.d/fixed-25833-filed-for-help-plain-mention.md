@@ -1,0 +1,1 @@
+- An agent can no longer open a PR for an issue it filed for outside help by naming the issue without a closing or reference keyword (for example `Issue: owner/repo#N`); the PR relay and the merge-time park now count plain mentions in the PR's own repository when the PR names no issue by keyword ([#25833](https://github.com/hivecommons/hive/issues/25833)).

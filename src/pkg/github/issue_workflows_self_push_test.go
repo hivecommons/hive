@@ -12,6 +12,7 @@ import (
 	"time"
 
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // projectbluefin/testsuite#1059, scanner (ISSUES_PRS_MERGE, merger tier) on
@@ -59,11 +60,10 @@ func fleet(appAuth, lane bool) func(*Client) {
 // contributor-tier lane hands it to the capable lane unless the installation
 // is known to lack the permission; everything else parks as before.
 func TestWorkflowsParkCheckedAgainstTierAndInstallation(t *testing.T) {
-	const (
-		self    = "comment"
-		handoff = "label:" + WorkflowsLaneLabel + ",comment"
-		park    = "label:owner-call,comment"
-	)
+	// park is not a constant expression (the label comes from the stage
+	// table), so it is a var-local instead.
+	self, handoff := "comment", "label:"+WorkflowsLaneLabel+",comment"
+	park := "label:owner-call,label:" + stagelabels.Excluded.Label() + ",comment"
 	write := map[string]string{"workflows": "write"}
 	read := map[string]string{"workflows": "read"}
 	for _, tc := range []struct {
