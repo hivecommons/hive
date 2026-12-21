@@ -196,46 +196,11 @@ func ReviewHoldSince(ctx context.Context, client *gh.Client, owner, repo string,
 	if client == nil || len(hold.Verdicts) < 2 || hold.RecordedAt.IsZero() {
 		return hold.RecordedAt
 	}
-	var commits []*gh.RepositoryCommit
-	opts := &gh.ListOptions{PerPage: 100}
-	for {
-		page, resp, err := client.PullRequests.ListCommits(ctx, owner, repo, number, opts)
-		if err != nil {
-			return hold.RecordedAt
-		}
-		commits = append(commits, page...)
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	commits, ok := listReviewCommits(ctx, client, owner, repo, number)
+	if !ok {
+		return hold.RecordedAt
 	}
-	type patch struct {
-		id string
-		ok bool
-	}
-	patches := map[string]patch{}
-	patchID := func(base, head string) (string, bool) {
-		key := base + "..." + head
-		if p, ok := patches[key]; ok {
-			return p.id, p.ok
-		}
-		var p patch
-		cmp, _, err := client.Repositories.CompareCommits(ctx, owner, repo, base, head, nil)
-		if err == nil && cmp != nil {
-			p.id, p.ok = comparePatchID(cmp.Files)
-		}
-		patches[key] = p
-		return p.id, p.ok
-	}
-	clean := func(merge, prParent, baseParent string) bool {
-		before, ok := patchID(baseParent, prParent)
-		if !ok {
-			return false
-		}
-		after, ok := patchID(baseParent, merge)
-		return ok && before == after
-	}
-	return reviewHoldSinceForCommits(hold, commits, clean)
+	return reviewHoldSinceForCommits(hold, commits, cleanBaseMergeComparator(ctx, client, owner, repo))
 }
 
 // cleanMergeFunc reports whether merge, a merge of the base-branch commit
@@ -261,14 +226,7 @@ func reviewHoldSinceForCommits(hold ReviewVerdictHold, commits []*gh.RepositoryC
 	if n < 2 || since.IsZero() {
 		return since
 	}
-	parents := make(map[string][]string, len(commits))
-	for _, c := range commits {
-		var ps []string
-		for _, p := range c.Parents {
-			ps = append(ps, strings.ToLower(p.GetSHA()))
-		}
-		parents[strings.ToLower(c.GetSHA())] = ps
-	}
+	parents := reviewCommitParents(commits)
 	latest := strings.ToLower(strings.TrimSpace(hold.Verdicts[n-1].HeadSHA))
 	reach := prCommitAncestors(parents, latest)
 	if reach == nil {

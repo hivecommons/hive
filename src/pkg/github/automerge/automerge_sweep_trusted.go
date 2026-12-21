@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/effects"
@@ -1211,6 +1212,19 @@ func (c *Engine) updateBranchAndSkip(ctx context.Context, displayRepo, owner, re
 		c.debug("automerge update-branch not retried: GitHub refused it for this head and base", "repo", displayRepo, "pr", number, "head", headSHA, "base", baseSHA)
 		return AutoMergeSweepEvent{}, branchUpdateWorkflowRefusalReason(fork), nil
 	}
+	// A valid approving verdict is what admits the head. A base merge now
+	// would push a new head and throw the verdict away, sending an admitted
+	// PR back to the bottom of the review funnel (hivecommons/pluk#584). Hold
+	// it behind on the head the reviewers approved; the next pass admits it.
+	// Only the merely-behind path is deferred: an update the caller needs
+	// (auto_merge.require_current_base, a missing required check) never
+	// reaches here with reason "behind", and a conflicting head is repaired by
+	// its own path, which carries an approval across the clean merge.
+	if reason == "behind" && c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
+		c.info("automerge update-branch skipped: the head has an approving verdict and only waits on merge admission; an update would discard it",
+			"repo", displayRepo, "pr", number, "head", headSHA, "reason", reason)
+		return AutoMergeSweepEvent{}, "behind", nil
+	}
 	if err := c.executeUpdateBranchEffect(ctx, owner, repo, number, headSHA, reason); err != nil {
 		if wait := preparationWaitReason(err); wait != "" {
 			return AutoMergeSweepEvent{}, wait, nil
@@ -1267,6 +1281,17 @@ func classifyUpdateBranchError(err error, fork bool) updateBranchFailure {
 	return hgithub.ClassifyBranchUpdateError(err, fork)
 }
 
+// headApprovedAwaitingAdmission reports whether headSHA already carries the
+// merge-eligible approving verdict that admits it. Such a head needs no new
+// commits: a base merge would discard the verdict and send an admitted PR back
+// to the review funnel, so the update paths prefer to hold it behind instead
+// (hivecommons/pluk#584). The verdict is read through the same lane function
+// the merge gate uses, so the two can never disagree about whether the head is
+// approved.
+func (c *Engine) headApprovedAwaitingAdmission(owner, repo string, number int, headSHA string) bool {
+	return c.contributorLaneVerdictFor(owner+"/"+repo, number, headSHA).Approved
+}
+
 func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo string, number int, headSHA, reason string) error {
 	if c.requireCurrentBaseFor(owner + "/" + repo) {
 		if err := c.claimBasePreparationUpdate(ctx, owner, repo, number, headSHA); err != nil {
@@ -1281,6 +1306,10 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		}
 		return hgithub.BranchUpdateState(pr, headSHA, owner+"/"+repo+"#"+strconv.Itoa(number)), nil
 	}
+	// newHead is the merge commit GitHub made for the update; it is empty when
+	// GitHub accepted the update asynchronously (202, no commit) or nothing
+	// was applied. Only a known new head can carry the approval onto it.
+	var newHead string
 	_, err := effects.ExecuteReconciling(ctx, c.mutation, effects.Claim{
 		Repo:   owner + "/" + repo,
 		Kind:   effects.KindBranchUpdate,
@@ -1292,7 +1321,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		if strings.TrimSpace(headSHA) != "" {
 			opts = &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: gh.Ptr(headSHA)}
 		}
-		_, _, apiErr := c.gh.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
+		commit, _, apiErr := c.gh.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
 		var accepted *gh.AcceptedError
 		if errors.As(apiErr, &accepted) {
 			apiErr = nil
@@ -1300,6 +1329,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		if apiErr != nil {
 			return effects.Result{}, effects.NotApplied(apiErr)
 		}
+		newHead = strings.TrimSpace(commit.GetSHA())
 		return effects.Result{Provenance: owner + "/" + repo + "#" + strconv.Itoa(number)}, nil
 	})
 	var rejected *gh.ErrorResponse
@@ -1312,6 +1342,17 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// push (hivecommons/hive#20604).
 		c.noteHiveBranchUpdate(ctx, owner, repo, number, headSHA)
 		hgithub.RecordStackRefreshHead(owner + "/" + repo)
+		// The update was genuinely required (a missing required check, a
+		// conflicting or stale base). Keep it, but carry a valid approving
+		// verdict across the clean merge it made, so the admitted PR is not
+		// reset to not_started (hivecommons/pluk#584).
+		if newHead != "" && !strings.EqualFold(newHead, headSHA) {
+			if _, carried, cerr := hgithub.CarryApprovedReviewAcrossCleanBaseMerge(ctx, c.gh, owner, repo, number, headSHA, newHead, "", time.Now().UTC()); cerr != nil {
+				c.warn("automerge: could not carry the approving verdict across the base update", "repo", displayRepo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
+			} else if carried {
+				c.info("automerge: approving verdict carried across a clean base merge", "repo", displayRepo, "pr", number, "from", headSHA, "to", newHead)
+			}
+		}
 	}
 	return err
 }

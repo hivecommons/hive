@@ -418,9 +418,16 @@ type DeltaReviewInfo struct {
 	// BaseSync is true when the re-stamp crossed a hive merge of the base
 	// into the PR whose changes miss every PR file (projectbluefin/fsdk-containers#482),
 	// at any delta size.
-	BaseSync     bool   `json:"base_sync,omitempty"`
-	ChangedLines int    `json:"changed_lines,omitempty"`
-	Note         string `json:"note,omitempty"`
+	BaseSync bool `json:"base_sync,omitempty"`
+	// CleanBaseMerge is true when the re-stamp crossed one or more clean
+	// merges of the base branch into the PR: the only commits between the two
+	// heads are merge commits whose base side is not a PR commit, and the PR's
+	// patch against its merge-base is unchanged (patch-id compared, the same
+	// test ReviewHoldSince applies to a hold). The verdict was carried, not
+	// re-earned; no reviewer read the new head.
+	CleanBaseMerge bool   `json:"clean_base_merge,omitempty"`
+	ChangedLines   int    `json:"changed_lines,omitempty"`
+	Note           string `json:"note,omitempty"`
 	// CarriedPerspectives are the perspectives a scoped delta carry kept
 	// from the previous head without a session: the delta touched only
 	// files those perspectives provably cannot judge (deltaScopedCarry).

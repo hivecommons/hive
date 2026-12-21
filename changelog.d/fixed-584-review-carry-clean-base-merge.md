@@ -1,0 +1,1 @@
+- An approving review is now carried across a clean merge of the base branch instead of resetting the pull request to not_started, and the hub holds an approved head it is about to update rather than pushing a new head that discards the verdict admitting it (hivecommons/pluk#584).
