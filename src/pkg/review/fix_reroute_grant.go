@@ -3,6 +3,7 @@ package review
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -57,12 +58,24 @@ func triedFixAgents(state DispatchState, repo string, number int) []string {
 // can push the PR's workflow files when it edits them, and never ran a
 // recorded fix for the PR. "" when every candidate has tried or none can.
 func rerouteFixerFor(state DispatchState, pr PullRequest, opts DispatchOptions, touchesWorkflows func() bool) string {
+	return untriedFixerFor(state, pr, opts, func(candidate string) bool {
+		return rerouteCanPushWorkflows(candidate, pr, opts, touchesWorkflows)
+	})
+}
+
+// untriedFixerFor walks selectFixerAgent's candidates, in its order and
+// with its push-blocked fallback lanes, and returns the first usable one no
+// recorded fix for pr ran on that accept (nil: any) takes. The dispatcher
+// (rerouteFixerFor) and the read-side probe (NewRerouteProbe) both
+// enumerate through it, so the two cannot drift apart on who counts as a
+// candidate.
+func untriedFixerFor(state DispatchState, pr PullRequest, opts DispatchOptions, accept func(string) bool) string {
 	tried := map[string]bool{}
 	for _, agent := range triedFixAgents(state, pr.Repo, pr.Number) {
 		tried[agent] = true
 	}
 	takes := func(candidate string) bool {
-		return candidate != "" && !tried[candidate] && fixerUsable(candidate, opts) && rerouteCanPushWorkflows(candidate, pr, opts, touchesWorkflows)
+		return candidate != "" && !tried[candidate] && fixerUsable(candidate, opts) && (accept == nil || accept(candidate))
 	}
 	blocked := false
 	for _, candidate := range fixerCandidates(pr, opts) {
@@ -125,23 +138,14 @@ func rerouteFixAggregate(agg Aggregate, tried []string) Aggregate {
 // remains the authority (it also knows the PR's lane and runtime liveness).
 type RerouteProbe func(state DispatchState, repo string, number int) string
 
-// NewRerouteProbe builds the probe over opts' candidates: the configured
-// fixer, the default fixer and the fallback agents, capability-checked.
-// A PR's own lane is not known to a reader, so the dispatcher may still
-// find a candidate the probe cannot.
+// NewRerouteProbe builds the probe over opts' candidates through the
+// dispatcher's own enumeration (untriedFixerFor). A PR's lane, its workflow
+// files and runtime liveness are not known to a reader, so the probe and
+// the dispatcher can still disagree; WithRerouteGrant then defers to the
+// dispatcher's park (rerouteRefusedSinceLastFix).
 func NewRerouteProbe(opts DispatchOptions) RerouteProbe {
-	candidates := append([]string{strings.TrimSpace(opts.FixerAgent), DefaultFixerAgent}, opts.FixerFallbackAgents...)
 	return func(state DispatchState, repo string, number int) string {
-		tried := map[string]bool{}
-		for _, agent := range triedFixAgents(state, repo, number) {
-			tried[agent] = true
-		}
-		for _, candidate := range candidates {
-			if candidate != "" && !tried[candidate] && fixerUsable(candidate, opts) {
-				return candidate
-			}
-		}
-		return ""
+		return untriedFixerFor(state, PullRequest{Repo: repo, Number: number}, opts, nil)
 	}
 }
 
@@ -182,11 +186,15 @@ func RerouteViewFromConfig(cfg *config.Config) RerouteView {
 
 // WithRerouteGrant clears an exhausted status's reason while the reroute
 // policy can still offer the head a fixer agent its recorded attempts never
-// ran on: the budget is unspent and the probe names a candidate. The stage
+// ran on: the budget is unspent, the probe names a candidate, and the
+// dispatcher has not already refused the reroute for this head. The stage
 // engine then keeps the PR fixing until the dispatcher kicks the reroute or
 // parks it, mirroring the direction and regression grants.
 func (s FixDispatchStatus) WithRerouteGrant(state DispatchState, view RerouteView, repo string, number int, head string) FixDispatchStatus {
 	if !s.Exhausted() || !RerouteBudgetOpen(s.Attempts, view.Attempts) || view.Probe == nil {
+		return s
+	}
+	if rerouteRefusedSinceLastFix(state, repo, number, head, s.LastDispatched) {
 		return s
 	}
 	if view.Probe(state, repo, number) == "" {
@@ -194,4 +202,27 @@ func (s FixDispatchStatus) WithRerouteGrant(state DispatchState, view RerouteVie
 	}
 	s.Reason = ""
 	return s
+}
+
+// rerouteRefusedSinceLastFix reports whether the dispatcher parked head on
+// the fix cap (FixAttemptsExhaustedHumanDecisionReason) no earlier than the
+// newest fix kicked for the PR. The dispatcher plans a changes_requested
+// head every pass and tries the reroute before it parks, so such a hold
+// means it found no untried agent it could deliver to (the PR's lane,
+// workflow-file pushes, a paused agent) — things the probe cannot see.
+// Without this the probe would keep clearing the exhaustion and the head
+// would read as fixing while nobody works it.
+func rerouteRefusedSinceLastFix(state DispatchState, repo string, number int, head string, lastDispatched time.Time) bool {
+	for _, h := range state.Human {
+		if h.Number != number || !sameRepoLoose(h.Repo, repo) || h.Reason != FixAttemptsExhaustedHumanDecisionReason {
+			continue
+		}
+		if strings.TrimSpace(head) != "" && !SameHeadSHA(h.HeadSHA, head) {
+			continue
+		}
+		if !h.UpdatedAt.Before(lastDispatched) {
+			return true
+		}
+	}
+	return false
 }

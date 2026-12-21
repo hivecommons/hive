@@ -184,3 +184,96 @@ func TestDispatchFixRerouteDisabledByDefault(t *testing.T) {
 		t.Fatalf("disabled reroute must park: kicks=%d human=%+v", len(plan.FixKicks), plan.State.Human)
 	}
 }
+
+func TestNewRerouteProbeFollowsTheDispatcherEnumeration(t *testing.T) {
+	// A push-blocked candidate is never offered, and the push-capable
+	// fallback lanes selectFixerAgent uses are, exactly as rerouteFixerFor
+	// enumerates them.
+	lane := "ci-maintainer"
+	opts := DispatchOptions{
+		Agents:               []AgentCapability{reviewer(DefaultFixerAgent), reviewer("pushless"), reviewer(lane)},
+		FixerFallbackAgents:  []string{"pushless"},
+		FixerPushBlocked:     func(name string) bool { return name == "pushless" },
+		FixerLanePushCapable: func(name string) bool { return name == lane },
+	}
+	state := DispatchState{FixAttempts: []FixAttempt{{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Agent: DefaultFixerAgent, Attempts: escalation.MaxReEngagements}}}
+	pr := PullRequest{Repo: "acme/hive", Number: 7, HeadSHA: "sha1"}
+	probe := NewRerouteProbe(opts)
+	got := probe(state, "acme/hive", 7)
+	if got == "pushless" {
+		t.Fatal("the probe offered a push-blocked candidate")
+	}
+	if want := rerouteFixerFor(state, pr, opts, nil); got != want || got != lane {
+		t.Fatalf("probe = %q, dispatcher = %q, want both %q", got, want, lane)
+	}
+}
+
+func TestWithRerouteGrantDefersToTheDispatchersPark(t *testing.T) {
+	const repo, number, head = "acme/hive", 7, "sha1"
+	kicked := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	state := DispatchState{FixAttempts: []FixAttempt{{Repo: repo, Number: number, HeadSHA: head, Agent: "scanner", Attempts: escalation.MaxReEngagements, Dispatched: kicked}}}
+	view := RerouteView{Attempts: 1, Probe: func(DispatchState, string, int) string { return "quality" }}
+	// The dispatcher planned the head after the last kick and parked it:
+	// it found no untried agent it could deliver to, whatever the probe
+	// says, so the head must not read as fixing.
+	parked := state
+	parked.Human = []HumanReviewHold{{Repo: repo, Number: number, HeadSHA: head, Reason: FixAttemptsExhaustedHumanDecisionReason, UpdatedAt: kicked.Add(time.Minute)}}
+	status := FixDispatchStatusFor(parked, repo, number, head)
+	if got := status.WithRerouteGrant(parked, view, repo, number, head); !got.Exhausted() {
+		t.Fatalf("dispatcher parked the head: status = %+v, want exhausted", got)
+	}
+	// A park on another head, or one older than the newest kick, is not
+	// a refusal of this reroute.
+	other := state
+	other.Human = []HumanReviewHold{{Repo: repo, Number: number, HeadSHA: "sha0", Reason: FixAttemptsExhaustedHumanDecisionReason, UpdatedAt: kicked.Add(time.Minute)}}
+	if got := FixDispatchStatusFor(other, repo, number, head).WithRerouteGrant(other, view, repo, number, head); got.Exhausted() {
+		t.Fatalf("another head's park: status = %+v, want fixable", got)
+	}
+	stale := state
+	stale.Human = []HumanReviewHold{{Repo: repo, Number: number, HeadSHA: head, Reason: FixAttemptsExhaustedHumanDecisionReason, UpdatedAt: kicked.Add(-time.Minute)}}
+	if got := FixDispatchStatusFor(stale, repo, number, head).WithRerouteGrant(stale, view, repo, number, head); got.Exhausted() {
+		t.Fatalf("a park older than the last kick: status = %+v, want fixable", got)
+	}
+	unrelated := state
+	unrelated.Human = []HumanReviewHold{{Repo: repo, Number: number, HeadSHA: head, Reason: NoPushCapableFixerHumanDecisionReason, UpdatedAt: kicked.Add(time.Minute)}}
+	if got := FixDispatchStatusFor(unrelated, repo, number, head).WithRerouteGrant(unrelated, view, repo, number, head); got.Exhausted() {
+		t.Fatalf("a hold for another reason: status = %+v, want fixable", got)
+	}
+}
+
+func TestRerouteIsRecordedOnTheFixAndItsAttempt(t *testing.T) {
+	state := rerouteExhaustedState("quality", "scanner")
+	opts := DispatchOptions{
+		RequireApproval: true, FanOut: true, ProjectOrg: "acme",
+		Agents:                   []AgentCapability{reviewer("r1"), reviewer("quality"), reviewer("scanner"), reviewer("backup")},
+		FixerFallbackAgents:      []string{"backup"},
+		ExhaustedRerouteAttempts: 1,
+	}
+	plan := rerouteTestPlan(t, state, opts)
+	if len(plan.State.Fixes) != 1 || !plan.State.Fixes[0].Reroute {
+		t.Fatalf("rerouted pending fix must be marked: %+v", plan.State.Fixes)
+	}
+	delivered := ConfirmDelivered(plan.State, plan.FixKicks, plan.FixKicks)
+	var rerouted []FixAttempt
+	for _, f := range delivered.FixAttempts {
+		if f.Reroute {
+			rerouted = append(rerouted, f)
+		}
+	}
+	if len(rerouted) != 1 || rerouted[0].Agent != "backup" {
+		t.Fatalf("delivered reroute attempt must stay marked: %+v", delivered.FixAttempts)
+	}
+	// Pending row and delivered row are one attempt, not two.
+	if got := FixDispatchStatusFor(delivered, "acme/hive", 7, "sha1").Rerouted; got != 1 {
+		t.Fatalf("Rerouted = %d, want 1", got)
+	}
+	// An attempt past the cap the reroute did not dispatch (a regression
+	// or direction grant) is never counted.
+	granted := DispatchState{FixAttempts: []FixAttempt{
+		{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Agent: "scanner", Attempts: escalation.MaxReEngagements},
+		{Repo: "acme/hive", Number: 7, HeadSHA: "sha1", Agent: "scanner", Attempts: escalation.MaxReEngagements + 1},
+	}}
+	if got := FixDispatchStatusFor(granted, "acme/hive", 7, "sha1").Rerouted; got != 0 {
+		t.Fatalf("grant attempt counted as a reroute: Rerouted = %d", got)
+	}
+}

@@ -985,4 +985,25 @@ func TestStageTrackerCIUnknownRequiredAllPassedIsGreenForAdmission(t *testing.T)
 	if s := stageTrackerHumanGateCIState(pendingItem); s == gateCIGreen {
 		t.Fatal("a running head must not read green")
 	}
+
+	// The observed set is known to be partial, or hive holds required
+	// names it cannot bind: every observed pass is not enough.
+	partial := map[string]func(a *github.PRCIActivity){
+		"workflow held for approval": func(a *github.PRCIActivity) {
+			a.WorkflowApproval = &github.PRWorkflowApproval{Pending: 1, RunIDs: []int64{9}}
+		},
+		"workflow refused to start": func(a *github.PRCIActivity) {
+			a.WorkflowStartupFailures = []github.PRWorkflowStartupFailure{{RunID: 9, Name: "CI"}}
+		},
+		"required names without a producer binding": func(a *github.PRCIActivity) {
+			a.Required = []string{"check-00"}
+		},
+	}
+	for name, mutate := range partial {
+		a := *allPassed
+		mutate(&a)
+		if got := stageTrackerCIActivity(pr(&a), now); got.State == "passing" || strings.Contains(got.Caption, "CI green") {
+			t.Fatalf("%s must not read green: %+v", name, got)
+		}
+	}
 }

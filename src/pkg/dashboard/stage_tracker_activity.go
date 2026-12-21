@@ -583,7 +583,7 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
-		if !a.RequiredKnown && len(a.Required) == 0 && out.ChecksTotal > 0 && out.ChecksPassed == out.ChecksTotal {
+		if stageTrackerUnknownSetAdmissible(a) {
 			// Green for merge admission, not a verdict about the required
 			// set: the head has check runs, every one of them passed (a
 			// skipped or neutral run counts as passed, as the merge gate
@@ -598,7 +598,8 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 			// cannot be attributed to the producer that requires it. The
 			// caption still names the unknown set, and a head with a
 			// failure, a pending check or no check run at all stays
-			// refused.
+			// refused, as does one whose observed set is known to be
+			// partial (stageTrackerUnknownSetAdmissible).
 			out.State = "passing"
 			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
 			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
@@ -610,6 +611,26 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 	if len(out.ChecksSkipped) > 0 {
 		out.Detail += " " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 	}
+}
+
+// stageTrackerUnknownSetAdmissible reports whether a head whose every
+// observed check passed may read green for merge admission although the
+// required set is unknown. Only when hive holds no required names at all
+// (RequiredKnown false and Required empty: no protection, ruleset or config
+// read named one — a branch GitHub reports unprotected reads as a known
+// empty set and never reaches here), and only when nothing says the observed
+// set is partial: a workflow run GitHub holds for approval or refused to
+// start produces no check runs, so the checks that did report cannot stand
+// for it. The merge endpoint still enforces the real required checks; this
+// gate only decides whether approval and merge are offered.
+func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
+	if a.RequiredKnown || len(a.Required) > 0 {
+		return false
+	}
+	if wa := a.WorkflowApproval; wa != nil && wa.Pending > 0 {
+		return false
+	}
+	return len(a.WorkflowStartupFailures) == 0
 }
 
 // stageTrackerLatestCheckTime is the newest timestamp of any check run or

@@ -675,6 +675,11 @@ type PendingFix struct {
 	// pending (carriedRequestFixPending).
 	RequestSource string `json:"request_source,omitempty"`
 	RequestID     int64  `json:"request_id,omitempty"`
+	// Reroute marks a fix the reroute policy (fix_reroute_grant.go) sent
+	// past the re-engagement cap to an agent none of the PR's earlier
+	// attempts ran on, so readers can tell a spent reroute from an attempt
+	// a direction or regression grant allowed.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type FixAttempt struct {
@@ -684,6 +689,8 @@ type FixAttempt struct {
 	Agent      string    `json:"agent"`
 	Attempts   int       `json:"attempts"`
 	Dispatched time.Time `json:"dispatched_at"`
+	// Reroute carries PendingFix.Reroute onto the delivered attempt.
+	Reroute bool `json:"reroute,omitempty"`
 }
 
 type HumanReviewHold struct {
@@ -2470,7 +2477,7 @@ func (p *DispatchPlan) dispatchFix(pr PullRequest, agg Aggregate, artifact Artif
 	attempts++
 	msg := BuildFixPrompt(pr, agg, attempts, maxAttempts)
 	p.FixKicks = append(p.FixKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "fix", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, WorkflowsRouted: routed, WorkflowsRoutedFrom: from})
-	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now}
+	fix := PendingFix{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Agent: agent, Attempts: attempts, Dispatched: now, Reroute: rerouteAgent != ""}
 	if req := pr.HumanChangeRequest; req != nil && SameHeadSHA(req.HeadSHA, pr.HeadSHA) {
 		fix.RequestSource, fix.RequestID = req.Source, req.SourceID
 	}
@@ -2724,7 +2731,7 @@ func ConfirmDelivered(state DispatchState, planned, delivered []DispatchKick) Di
 	for _, f := range state.Fixes {
 		k := DispatchKick{Kind: "fix", Agent: f.Agent, Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA}
 		if deliveredSet[dispatchKickKey(k)] && !hasFixAttempt(state.FixAttempts, f) {
-			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched})
+			state.FixAttempts = append(state.FixAttempts, FixAttempt{Repo: f.Repo, Number: f.Number, HeadSHA: f.HeadSHA, Agent: f.Agent, Attempts: f.Attempts, Dispatched: f.Dispatched, Reroute: f.Reroute})
 		}
 		if !undelivered[dispatchKickKey(k)] {
 			fixes = append(fixes, f)
