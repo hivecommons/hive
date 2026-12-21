@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.352.0)
+
+### Added
+
+- An owner can now set a connected contributor's relay to review pull requests from the dashboard: with `reviewer` in `hub.clanker_agent_roles`, a reviewer grant for that login, and a `review.external_verdicts` grant for the repositories, choosing **Acting as → reviewer** on the contributor's card makes the relay take PRs from the review queue on its next task, with no change on the contributor's machine. The relay reviews a credential-free checkout and the hive posts its COMMENT-only review and records the `correctness` perspective ([#25133](https://github.com/hivecommons/hive/issues/25133)).
+- The Inbox has a "Hidden from you" list for the owner, showing the items and folders whose privacy list leaves the owner out, each with a button to change its privacy, so an owner who hid something from themselves can get it back ([#25430](https://github.com/hivecommons/hive/issues/25430)).
+
+### Changed
+
+- The HAM Review track now reads a live reviewer worker heartbeat on a PR as "Review in progress" with how long the worker has held it and how many perspectives have posted, instead of "Review queued · unassigned" while a worker was actively reviewing; a review that sits queued with nobody on it for more than 20 minutes now names its queue age, so an operator can tell a review that is progressing from a queue that is not draining.
+
+### Fixed
+
+- "Let hive decide" on a contributor PR now names the missing or mismatched DCO sign-off whenever the hive's cached commit check finds one on the head, not only when the row is parked for DCO, so the author is no longer sent back without the one change the merge gate requires ([#25730](https://github.com/hivecommons/hive/issues/25730)).
+
 ## 2026-12-21 (v6.351.0)
 
 ### Added
