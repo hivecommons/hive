@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/crux/relaystats"
 )
 
 // Sandbox GitHub read relay (#18865).
@@ -326,11 +328,15 @@ func (r *SandboxReadRelay) readToken() string {
 			reason = err.Error()
 		}
 		// The retryable refusal is counted and warned by writeRelayUnavailable.
-		// Keep the mint error in the local log without filing a second fleet report.
+		// Keep the mint error in the local log without filing a second fleet
+		// report, and record it for the refusal WARN's diagnostics, so the
+		// sandbox_relay_refused self-report names the cause (#25778).
 		r.p.logger.Info("sandbox read relay: read credential mint failed", "reason", reason)
+		relaystats.RecordMintFailure(reason)
 		r.tok, r.tokFailed = "", r.now()
 		return ""
 	}
+	relaystats.ClearMintFailure()
 	r.tok, r.tokFetched, r.tokFailed = tok, r.now(), time.Time{}
 	return tok
 }
