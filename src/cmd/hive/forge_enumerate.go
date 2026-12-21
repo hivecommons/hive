@@ -5,13 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	cruxconfig "github.com/hivecommons/hive/crux/config"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -156,6 +160,17 @@ type forgeRepoEnumeration struct {
 	held    []github.HoldItem
 	heldPRs []github.PullRequest
 	counts  github.RepoCounts
+	// claimedByPR maps an issue number to the open change request whose
+	// body or title names it with a closing keyword, gathered from the
+	// same list the PR rows are built from.
+	claimedByPR map[int]forgePRClaim
+}
+
+// forgePRClaim is the closing-keyword linkage for one issue.
+type forgePRClaim struct {
+	number int
+	author string
+	url    string
 }
 
 func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time, logger *slog.Logger) (forgeRepoEnumeration, error) {
@@ -177,7 +192,7 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 	for _, is := range issues {
 		switch gate.classifyIssue(is.Author, is.Labels) {
 		case "":
-			enum.issues = append(enum.issues, github.Issue{
+			issue := github.Issue{
 				Repo:   repo,
 				Number: is.Number,
 				Title:  is.Title,
@@ -194,7 +209,22 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 				UpdatedAt:     is.UpdatedAt,
 				AgeMinutes:    int(now.Sub(is.CreatedAt).Minutes()),
 				URL:           is.URL,
-			})
+			}
+			// Claim facts, the forge spelling of what the GitHub claim scan
+			// reads from marker comments: the forge request relay is the one
+			// writer of `hive/claimed-by-*` labels on a forge-only hive
+			// (cmd/hive/forge_request_relay.go), so the label IS the claim
+			// record there. An issue with neither a claim label nor an
+			// assignee keeps the empty claim fields it always had.
+			if holder, kind := forgeClaimFromLabels(is.Labels); holder != "" {
+				issue.ClaimedBy = holder
+				issue.ClaimKind = kind
+				issue.ClaimSource = issueclaim.SourceLabel
+			} else if len(is.Assignees) > 0 {
+				issue.ClaimedBy = is.Assignees[0]
+				issue.ClaimSource = issueclaim.SourceAssignee
+			}
+			enum.issues = append(enum.issues, issue)
 		case forgeGateHold:
 			enum.held = append(enum.held, github.HoldItem{
 				Number:    is.Number,
@@ -214,6 +244,20 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		// GitHub.
 		if cr.Draft {
 			continue
+		}
+		// Closing-keyword linkage, the forge spelling of what the GitHub
+		// duplicate-PR guard computes: an open change request whose body or
+		// title names an issue with a closing keyword ("Fixes #12") gives
+		// that issue PR-claim context, so the stage engine can walk it past
+		// actionable while the change is open. Record it now, before the
+		// draft skip, the same way the guard reads every open PR.
+		for _, num := range forgeClosingRefs(cr.Title + "\n" + cr.Body) {
+			if enum.claimedByPR == nil {
+				enum.claimedByPR = map[int]forgePRClaim{}
+			}
+			if _, seen := enum.claimedByPR[num]; !seen {
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL}
+			}
 		}
 		pr := github.PullRequest{
 			Repo:        repo,
@@ -257,6 +301,24 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 			continue
 		}
 		enum.prs = append(enum.prs, pr)
+	}
+	// Closing-keyword linkage lands on the actionable issues the same way
+	// the GitHub duplicate-PR guard leaves its verdict on them: as
+	// IssueClaimContext the stage engine and the kick prompts read. It is
+	// context, not a suppression — the issue stays in its bucket and the
+	// engine decides the stage (#13747).
+	for i := range enum.issues {
+		c, ok := enum.claimedByPR[enum.issues[i].Number]
+		if !ok {
+			continue
+		}
+		enum.issues[i].ClaimContext = &github.IssueClaimContext{
+			PRNumber: c.number,
+			PRRepo:   repo,
+			PRURL:    c.url,
+			PRAuthor: c.author,
+			Closing:  true,
+		}
 	}
 	return enum, nil
 }
@@ -828,4 +890,48 @@ func enrichGitHubPRs(cfg *config.Config, prs []github.PullRequest, enrich func([
 	for j, i := range idx {
 		prs[i] = sub[j]
 	}
+}
+
+// forgeClaimFromLabels reads the live claim a forge issue's labels carry,
+// the forge relay's own record (cmd/hive/forge_request_relay.go applies
+// hive/claimed-by-<lane> as its claim; there is no marker comment to scan
+// on a forge-only hive). The holder and kind follow the claims package's
+// one rule: an agent-named suffix is an agent claim, the generic "human"
+// suffix is a person, and anything else is not a claim label.
+func forgeClaimFromLabels(labels []string) (holder, kind string) {
+	for _, label := range labels {
+		if !strings.HasPrefix(label, claims.ClaimedByPrefix) {
+			continue
+		}
+		who := strings.TrimPrefix(label, claims.ClaimedByPrefix)
+		if who == "" {
+			continue
+		}
+		if who == claims.ClaimedByHuman {
+			return claims.ClaimedByHuman, string(claims.KindHuman)
+		}
+		if claims.IsBackendName(who) || who == claims.ClaimedByFallback {
+			return claims.ClaimedByFallback, string(claims.KindAgent)
+		}
+		return claims.ReplicaBase(who), string(claims.KindAgent)
+	}
+	return "", ""
+}
+
+// forgeClosingRefRe matches a same-repository closing keyword ("Fixes #12")
+// in a change request's title or body, the same shape pkg/forgesweep reads
+// for close-on-merge.
+var forgeClosingRefRe = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b`)
+
+// forgeClosingRefs lists the issue numbers a change request's text names
+// with a closing keyword, in order, duplicates included (the caller keeps
+// the first).
+func forgeClosingRefs(text string) []int {
+	var out []int
+	for _, m := range forgeClosingRefRe.FindAllStringSubmatch(text, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }

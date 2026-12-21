@@ -472,3 +472,106 @@ func TestEnumerateForgeRepoFillsGitLabMergeRequestState(t *testing.T) {
 			pr.CIStatus, pr.FailingChecks, pr.CIRealCheckRuns, pr.CIRealCheckRunsKnown, pr.Mergeable)
 	}
 }
+
+func TestForgeClaimFromLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		labels []string
+		holder string
+		kind   string
+	}{
+		{"agent claim", []string{"kind/bug", "hive/claimed-by-architect"}, "architect", "agent"},
+		{"replica collapses to lane", []string{"hive/claimed-by-scanner-3"}, "scanner", "agent"},
+		{"human claim", []string{"hive/claimed-by-human"}, "human", "human"},
+		{"backend name never a holder", []string{"hive/claimed-by-copilot"}, "agent", "agent"},
+		{"fallback suffix", []string{"hive/claimed-by-agent"}, "agent", "agent"},
+		{"no claim label", []string{"kind/bug", "hive-ok"}, "", ""},
+		{"empty prefix is not a claim", []string{"hive/claimed-by-"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			holder, kind := forgeClaimFromLabels(tc.labels)
+			if holder != tc.holder || kind != tc.kind {
+				t.Errorf("forgeClaimFromLabels(%v) = (%q, %q), want (%q, %q)", tc.labels, holder, kind, tc.holder, tc.kind)
+			}
+		})
+	}
+}
+
+func TestForgeClosingRefs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		text string
+		want []int
+	}{
+		{"fixes", "This closes #12 for good", []int{12}},
+		{"resolve with colon", "Resolves: #34", []int{34}},
+		{"multiple", "Fixes #1 and closes #2", []int{1, 2}},
+		{"cross repo is not a ref", "Fixes acme/other#5", nil},
+		{"plain mention is not closing", "See #7 for context", nil},
+		{"zero and invalid", "fixes #0", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := forgeClosingRefs(tc.text)
+			if len(got) != len(tc.want) {
+				t.Fatalf("forgeClosingRefs(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("forgeClosingRefs(%q) = %v, want %v", tc.text, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestEnumerateForgeRepoAppliesClaimFacts(t *testing.T) {
+	lister := &fakeClaimLister{
+		issues: []forge.Issue{
+			{Repo: "acme/widgets", Number: 1, Title: "Claimed by agent", State: "open",
+				Author: "alice", Labels: []string{"hive-ok", "hive/claimed-by-architect"}},
+			{Repo: "acme/widgets", Number: 2, Title: "Held by assignee", State: "open",
+				Author: "alice", Labels: []string{"hive-ok"}, Assignees: []string{"bob"}},
+			{Repo: "acme/widgets", Number: 3, Title: "Covered by PR", State: "open",
+				Author: "alice", Labels: []string{"hive-ok"}},
+		},
+		crs: []forge.ChangeRequest{
+			{Repo: "acme/widgets", Number: 10, Title: "fix: the widget", State: "open",
+				Author: "carol", Body: "Fixes #3\n\nThe rest is detail.", HeadSHA: "abc"},
+		},
+	}
+	gate := forgeIssueGate{filter: config.IssueFilterConfig{RequireLabels: []string{"hive-ok"}}}
+	enum, err := enumerateForgeRepo(context.Background(), lister, "acme/widgets", gate, time.Now(), nil)
+	if err != nil {
+		t.Fatalf("enumerateForgeRepo: %v", err)
+	}
+	if len(enum.issues) != 3 {
+		t.Fatalf("issues = %d, want 3", len(enum.issues))
+	}
+	byNumber := map[int]github.Issue{}
+	for _, is := range enum.issues {
+		byNumber[is.Number] = is
+	}
+	if is := byNumber[1]; is.ClaimedBy != "architect" || is.ClaimKind != "agent" || is.ClaimSource != issueclaim.SourceLabel {
+		t.Errorf("issue 1 claim = (%q, %q, %q), want (architect, agent, %s)", is.ClaimedBy, is.ClaimKind, is.ClaimSource, issueclaim.SourceLabel)
+	}
+	if is := byNumber[2]; is.ClaimedBy != "bob" || is.ClaimSource != issueclaim.SourceAssignee {
+		t.Errorf("issue 2 claim = (%q, %q), want (bob, %s)", is.ClaimedBy, is.ClaimSource, issueclaim.SourceAssignee)
+	}
+	is := byNumber[3]
+	if is.ClaimContext == nil || is.ClaimContext.PRNumber != 10 || !is.ClaimContext.Closing || is.ClaimContext.PRAuthor != "carol" {
+		t.Errorf("issue 3 claim context = %+v, want PR 10 by carol closing", is.ClaimContext)
+	}
+}
+
+// fakeClaimLister is a forgeLister carrying the claim-facts fixture.
+type fakeClaimLister struct {
+	issues []forge.Issue
+	crs    []forge.ChangeRequest
+}
+
+func (f *fakeClaimLister) ListOpenIssues(context.Context, string) ([]forge.Issue, error) {
+	return f.issues, nil
+}
+func (f *fakeClaimLister) ListOpenChangeRequests(context.Context, string) ([]forge.ChangeRequest, error) {
+	return f.crs, nil
+}

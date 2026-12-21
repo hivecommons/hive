@@ -69,6 +69,11 @@ const (
 	// SourceAssignee: the claim was inferred from the issue's assignee (no
 	// marker comment). Its expiry is derived from the issue's last activity.
 	SourceAssignee = "assignee"
+	// SourceLabel: the claim was read from the forge relay's
+	// hive/claimed-by-<lane> label. On a forge-only hive the relay is the
+	// one writer of those labels (cmd/hive/forge_request_relay.go) and
+	// there is no marker comment to scan, so the label IS the claim record.
+	SourceLabel = "label"
 	// SourceLease: the claim was recorded on a hub lease only, because the
 	// claimant's level may not write comments on the forge.
 	SourceLease = "lease"
