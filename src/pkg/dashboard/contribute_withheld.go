@@ -77,6 +77,45 @@ const (
 	// refusal is still in force, so selection skips it without another read.
 	// The value is the filtered-map key the gate already counted under.
 	withheldReasonLiveGate = filterLiveGate
+
+	// The four standing-label refusals below were the silent half of the
+	// 2026-12-21 "board says actionable, lane says nothing" disagreement: an
+	// actionable issue wearing one of these labels is not work a contributor
+	// may take, but the lane's role-band matcher dropped it before the
+	// admission ladder ran, so it appeared in neither `items` nor `withheld`.
+	// They are named codes rather than one generic bucket so the operator (and
+	// the dashboard) can read the actual reason on the row.
+	//
+	// withheldReasonBlocked: the issue wears the `blocked` workflow label.
+	withheldReasonBlocked = "blocked"
+	// withheldReasonNeedsHuman: the issue waits on a person (`needs-human`).
+	withheldReasonNeedsHuman = "needs_human"
+	// withheldReasonMetaTracker: the issue is a standing tracker
+	// (`meta-tracker`); its children carry the work.
+	withheldReasonMetaTracker = "meta_tracker"
+	// withheldReasonPartiallyAddressed: the hive marked the issue
+	// partially-addressed, so the remainder is a person's decision.
+	withheldReasonPartiallyAddressed = "partially_addressed"
+	// withheldReasonSettledAfterPush: the item was released after a push and
+	// its head has not moved, so CI/review own it until the settle window
+	// lapses. It is named rather than dropped so the lane stays exhaustive.
+	withheldReasonSettledAfterPush = "settled_after_push"
+	// The three accounting codes below never describe a real refusal. They
+	// exist so a raw actionable row that cannot become an item still lands in
+	// `withheld` instead of vanishing: the lane is exhaustive over the board's
+	// actionable set by construction.
+	//
+	// withheldReasonClosedRow: the board counted a row whose state is closed.
+	withheldReasonClosedRow = "closed_row"
+	// withheldReasonUnreadableRow: the row could not be decoded or carries no
+	// usable identity.
+	withheldReasonUnreadableRow = "unreadable_row"
+	// withheldReasonDuplicateRow: the same item was enumerated twice.
+	withheldReasonDuplicateRow = "duplicate_row"
+	// withheldReasonUnclassified: the ladder neither offered nor refused the
+	// candidate (an undecodable shape a future gate introduced). Counted, not
+	// dropped, so the totals still add up.
+	withheldReasonUnclassified = "unclassified"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -114,6 +153,15 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	withheldReasonBlocked:                       "Blocked by the `blocked` workflow label",
+	withheldReasonNeedsHuman:                    "Needs a human decision; no agent can act",
+	withheldReasonMetaTracker:                   "Standing tracker (`meta-tracker`); its children carry the work",
+	withheldReasonPartiallyAddressed:            "Marked partially-addressed; the remainder is a person's decision",
+	withheldReasonSettledAfterPush:              "Released after a push; CI or review owns it until its head moves",
+	withheldReasonClosedRow:                     "Counted as actionable but its state is closed",
+	withheldReasonUnreadableRow:                 "Counted as actionable but the row could not be read",
+	withheldReasonDuplicateRow:                  "Counted as actionable but enumerated twice",
+	withheldReasonUnclassified:                  "Counted as actionable but no admission gate classified it",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -166,6 +214,15 @@ var withheldReasonTags = map[string]string{
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	withheldReasonBlocked:                       "Blocked",
+	withheldReasonNeedsHuman:                    "Needs a human",
+	withheldReasonMetaTracker:                   "Meta-tracker",
+	withheldReasonPartiallyAddressed:            "Partially addressed",
+	withheldReasonSettledAfterPush:              "Pushed; owned by CI/review",
+	withheldReasonClosedRow:                     "Closed row",
+	withheldReasonUnreadableRow:                 "Unreadable row",
+	withheldReasonDuplicateRow:                  "Duplicate row",
+	withheldReasonUnclassified:                  "Unclassified",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
@@ -283,7 +340,16 @@ func isConvergenceWithheldReason(reason string) bool {
 		withheldReasonInFlight,
 		withheldReasonContributorFilter,
 		withheldReasonAssignedToOther,
-		withheldReasonLiveGate:
+		withheldReasonLiveGate,
+		withheldReasonBlocked,
+		withheldReasonNeedsHuman,
+		withheldReasonMetaTracker,
+		withheldReasonPartiallyAddressed,
+		withheldReasonSettledAfterPush,
+		withheldReasonClosedRow,
+		withheldReasonUnreadableRow,
+		withheldReasonDuplicateRow,
+		withheldReasonUnclassified:
 		return false
 	}
 	// What remains is the convergence vocabulary: dependency_blocked,
