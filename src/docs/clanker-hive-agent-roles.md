@@ -111,9 +111,9 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`, `repo`,
-`number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
-a live claim, `claimed_by` and `claim_expires_at`.
+of it rather than at a compiled-in interval. Each item has `source`, `role`,
+`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
+worker holds a live claim, `claimed_by` and `claim_expires_at`.
 
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
@@ -161,10 +161,13 @@ oldest item, using the same ranking `RankActionableIssues` uses
 own creation age. The relay's websocket selector applies the same order, so a
 lane worker and a relay never disagree about what is next.
 
-`capacity` reports how many items the caller may hold at once: a relay that
-advertised `parallel_sessions` (or `max_parallel_fixes`) may hold several; a
-relay that advertised no fan-out holds one. A grant's `max_runners` still caps
-it from above.
+`capacity` reports how many items ONE of the caller's worker instances may
+hold at once: a relay that advertised `parallel_sessions` (or
+`max_parallel_fixes`) may hold several; a relay that advertised no fan-out
+holds one, and so does a farm worker. A grant's `max_runners` separately caps
+the caller's whole fleet of worker instances together on the claim endpoint,
+so a farm sharing one login cannot multiply the grant's cap by minting
+instance strings.
 
 A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`) and the
 `head_sha` the agent pushed. A `head_pushed` release also settles the item:
@@ -204,33 +207,97 @@ A role with no lane answers `409` with the table's `reason` instead of an empty
 `200`, which would read as "nothing right now". A role with no lane has nothing
 ever.
 
+## The claim contract
+
+Every Clanker entrypoint — the reviewer farm, the scanner worker, and any
+future lane worker — claims through ONE shared client,
+`bin/lib/lane-claims.sh`, against ONE hub surface, the `role-work` claim
+registry. The contract that client implements, for every role's lane
+(issues, review, CI):
+
+1. **Scale.** A scaler reads a role's offerable depth, the lane answer's
+   `offerable_total` (hivecommons/hive#25681), never the raw lane size, and
+   a role at zero replicas loses nothing: a claim is bookkeeping with a TTL,
+   the work itself stays in the lane. A claim taken through this contract
+   does NOT remove its item from `offerable_total`: the item stays in
+   `items`, marked `claimed_by`/`claim_expires_at`, so the holder can renew
+   or release it (see the lane description above). A scaler that wants the
+   depth no worker is already on subtracts the items carrying a live
+   `claimed_by`.
+2. **Claim.** Acquire through the hub before doing any work: exactly one
+   runner can hold an item, keyed `login#instance` so the many workers
+   sharing one login serialize too.
+3. **Unique work.** Two runners never work the same item: a lost race
+   answers `409` and the worker picks the next item.
+4. **Release.** The holder releases explicitly on success, failure and
+   abort, so the item is immediately offerable again.
+5. **Timeout.** The claim is a lease: renewed by the holder's heartbeat at a
+   third of the TTL the hub granted, and when the holder disappears the
+   lease lapses and ANY runner may take the item. On the review lane a dead
+   holder's late verdict is refused as `409 stale holder` so it cannot
+   double-post (see [Deliver an outside review verdict](#deliver-an-outside-review-verdict));
+   the other lanes have no result-submission route to refuse.
+
+The library is mechanics only. The policy around a classification — the
+reviewer farm falls back to its local ledger when the hub claim cannot be
+relied on, the scanner worker retries the cycle — belongs to each
+entrypoint.
+
 ## Claim an item
 
 Claims are keyed by role, repository and item number, and are held without
 renewal for `hub.clanker_lane_claim_ttl_s` seconds (default 60, floor 15; the
-lane answer's `claim_ttl_s` reports the live value). The claim is the only
-thing keeping an item away from other workers, so the lifetime is short: a
-worker that dies without releasing strands its items for at most this long. A
-running worker renews at a third of `claim_ttl_s`. A hive.yaml hot reload
-applies a changed value to the next claim or renew.
+lane answer's `claim_ttl_s` reports the live value, and so does every claim
+and renew answer). The claim is the only thing keeping an item away from
+other workers, so the lifetime is short: a worker that dies without releasing
+strands its items for at most this long. A running worker renews at a third
+of `claim_ttl_s`. A hive.yaml hot reload applies a changed value to the next
+claim or renew.
+
+A caller that runs several workers behind one login (a reviewer farm, a
+scanner worker fleet) sends its worker id as `instance` on every claim, renew
+and release. The holder is then `login#instance`, so the registry serializes
+the fleet's workers and not just its logins: without it, every pod's claim of
+the same item arrives as the same holder, the second claim answers `renewed`
+instead of `held`, and both run the same turn. A caller that sends no
+instance keeps the one-holder-per-login behaviour. The instance is 1-64
+characters of letters, digits, dots, underscores or dashes; anything else is
+refused with `400` rather than silently dropped.
+
+The claim has a full lifecycle, not just an acquisition:
+
+- A worker that dies mid-turn stops renewing, and its claim is gone the
+  moment the TTL lapses: the next claim of that item succeeds immediately —
+  expiry-based takeover, no operator action and no manual cleanup. The TTL
+  is the only bound on how long a dead holder can keep an item away, which
+  is why it is short by default.
+- A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
+  carries its `instance` and `role`, and the hive checks them against the
+  lane claim: a STALE holder — a worker whose claim expired after it died
+  and whose item another worker of the SAME login took over — has its late
+  verdict refused with `409 stale holder` instead of racing the new holder's
+  turn. The live holder's verdict is accepted, a verdict with no instance
+  keeps today's claim-free behaviour, and a claim held by a different login
+  never refuses a verdict (the check runs after the verdict grant and names
+  no other contributor's holder).
 
 ```bash
 # take, or renew your own, one item
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1"}' \
   "$HIVE_URL/api/contribute/role-work/claim"
 
 # extend your claim while the turn runs
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1"}' \
   "$HIVE_URL/api/contribute/role-work/renew"
 
 # release it when the turn ends
 curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"role":"reviewer","repo":"owner/name","number":42,"outcome":"completed"}' \
+  -d '{"role":"reviewer","repo":"owner/name","number":42,"instance":"pod-a-worker-1","outcome":"completed"}' \
   "$HIVE_URL/api/contribute/role-work/release"
 ```
 
@@ -284,10 +351,29 @@ no hive restart and no farm restart. After the gate, a worker reads the gated
 review queue from `GET /api/contribute/review-queue`, atomically claims one PR,
 runs one reviewer turn, and releases the claim if the turn fails.
 
-The farm's claim is a local `mkdir` ledger under its state directory. It
-serializes the workers on that machine. The hive's `role-work` claim registry
-is a separate mechanism, so two farms on different machines are not serialized
-by it; the ranked queue's own reviewed state is what stops a repeat.
+The farm's claim is TWO locks. The local `mkdir` ledger under its state
+directory serializes the workers on that machine; the hive's `role-work`
+claim (`POST /api/contribute/role-work/claim`, carrying the worker's instance
+id, see [Claim an item](#claim-an-item)) serializes the whole fleet. The
+worker takes the local lock first, then the hub's: a `409 held` means a worker
+on another machine owns the PR, so it releases the local lock and takes the
+next row. If the hub claim endpoint is unreachable, or the hive is old enough
+to ignore the worker instance, the worker falls back to the local-only
+behaviour with one logged warning rather than failing the turn — which is
+also why the fallback is loud: while it lasts, workers on other machines may
+still pick the same PR.
+
+A worker offers a queue row when its current head is unreviewed (`reviewed`
+false), or when the hive marks it `review_incomplete`: every perspective that
+reported approved and the head still owes the rest. `reviewed` alone is not
+enough, because the hive sets it as soon as one perspective is recorded. A head
+every perspective reported on is settled and is not offered again, whatever its
+`confidence_score`; that score is lowered by findings and capped by a
+changes_requested verdict, so it is not a coverage count. Rows with
+`pending_since` set (a swarm dispatch in flight), rows outside
+`HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
+authored are skipped. `review_incomplete` is computed by the hive, so a farm
+pointed at a hive that predates the field skips every reviewed row, as before.
 
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
@@ -302,12 +388,15 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval |
-| `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | claim expiry in seconds |
+| `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
+| `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
 
-The claim is renewed at a third of its TTL while a reviewer turn runs, never
-faster than every 30 seconds, so a long turn is not pruned and claimed by
-another worker.
+The local claim is renewed at a third of its TTL while a reviewer turn runs,
+never faster than every 30 seconds, so a long turn is not pruned and claimed
+by another worker. The hub claim is renewed at a third of the lifetime the
+hive granted (the claim answer carries the live `claim_ttl_s`), which can be
+far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
@@ -361,8 +450,10 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The body is `{repo, number, head_sha, body, report}`, where `report` is one
-JSON verdict object for one perspective at the reviewed head. The response
-carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
+JSON verdict object for one perspective at the reviewed head, plus the
+optional `role` and `instance` of the reviewer-farm worker that claimed this
+PR's review lane (the hub composes the claim holder as `login#instance`). The
+response carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
 `comment_posted`, `recorded` and `github_username`.
 
 The hive applies the same admission a resident verdict gets:
@@ -384,9 +475,13 @@ The hive applies the same admission a resident verdict gets:
   and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
-`403` (unauthorized or author self-review), `409` (duplicate), `429` (rate
-limit), `422` (malformed or stale head) and `502` (the post or the record
-failed).
+`403` (unauthorized or author self-review), `409` (duplicate, or `stale
+holder` — the verdict's worker instance no longer holds the lane claim
+because it expired and another worker of the SAME login took the item over),
+`429` (rate limit), `422` (malformed or stale head) and `502` (the post or
+the record failed). The stale-holder check runs after the verdict grant and
+never names another contributor's holder; a claim held by a different login
+does not refuse a verdict.
 
 `bin/hive-review-verdict.sh` wraps the route and exits non-zero unless the
 hive answers `ok:true`:
@@ -396,10 +491,14 @@ bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
 
-It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`. The
-verdict file must be one object with a `head_sha`; `--head`, if given, may only
-confirm that value, and a mismatch is refused. `--body-file -` reads the
-comment from stdin; without it the report's `summary` is used.
+It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
+A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,
+defaulting to `reviewer`) and `HIVE_LANE_CLAIM_INSTANCE` (its worker
+instance), so the verdict carries the claim's `role` and `instance` for the
+stale-holder check. The verdict file must be one object with a `head_sha`;
+`--head`, if given, may only confirm that value, and a mismatch is refused.
+`--body-file -` reads the comment from stdin; without it the report's
+`summary` is used.
 
 ## Point Clankers at CI work
 

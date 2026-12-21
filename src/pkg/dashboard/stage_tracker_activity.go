@@ -500,8 +500,10 @@ func pluralVerb(n int, one, many string) string {
 // check name, red if any run of that name is red, green only if its latest
 // run succeeded. The state follows the count (hivecommons/hive#16630): red
 // when any name is red, running while names still lack a final result,
-// and unknown — "no check results observed" — only when the head has no
-// check run at all.
+// passing when every observed name passed (green for merge admission; the
+// merge endpoint enforces the required set the tracker cannot read), and
+// unknown — "no check results observed" — only when the head has no check
+// run at all.
 func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivity, now time.Time) {
 	type tally struct {
 		passing, failing bool
@@ -586,12 +588,54 @@ func stageTrackerCountHeadChecks(out *StageTrackerActivity, a *github.PRCIActivi
 		out.Caption = "CI unknown · " + stageTrackerCheckName(out.ChecksFailing[0]) + " red · required set unknown"
 		out.Detail = fmt.Sprintf("%s of the %s finished without success on the PR's current commit, but %s, so it cannot tell whether the red check gates the merge.", plural(out.ChecksFailed, "check"), observed, unknownSet)
 	default:
-		out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
-		out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		if stageTrackerUnknownSetAdmissible(a) {
+			// Green for merge admission, not a verdict about the required
+			// set: the head has check runs, every one of them passed (a
+			// skipped or neutral run counts as passed, as the merge gate
+			// treats it), and nothing is pending or red. The tracker's
+			// decision verbs used to read this head as inconclusive, so an
+			// approval or a merge was never offered while the automerge
+			// lane — which lets the merge endpoint enforce the required
+			// checks it cannot read — would have taken it. Gated on hive
+			// holding no required names at all: names whose producer
+			// binding is missing (RequiredKnown false with names) keep the
+			// unknown refusal, since a passing run of a required name
+			// cannot be attributed to the producer that requires it. The
+			// caption still names the unknown set, and a head with a
+			// failure, a pending check or no check run at all stays
+			// refused, as does one whose observed set is known to be
+			// partial (stageTrackerUnknownSetAdmissible).
+			out.State = "passing"
+			out.Caption = fmt.Sprintf("CI green · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s. The merge gate counts the head green — the merge endpoint enforces the real required checks — so approval and merge decisions are offered on it.", unknownSet)
+		} else {
+			out.Caption = fmt.Sprintf("CI unknown · all %s passed · required set unknown", observed)
+			out.Detail = fmt.Sprintf("Every check run observed on the PR's current commit succeeded, but %s, so it cannot call CI green.", unknownSet)
+		}
 	}
 	if len(out.ChecksSkipped) > 0 {
 		out.Detail += " " + stageTrackerSkippedChecksSentence(out.ChecksSkipped)
 	}
+}
+
+// stageTrackerUnknownSetAdmissible reports whether a head whose every
+// observed check passed may read green for merge admission although the
+// required set is unknown. Only when hive holds no required names at all
+// (RequiredKnown false and Required empty: no protection, ruleset or config
+// read named one — a branch GitHub reports unprotected reads as a known
+// empty set and never reaches here), and only when nothing says the observed
+// set is partial: a workflow run GitHub holds for approval or refused to
+// start produces no check runs, so the checks that did report cannot stand
+// for it. The merge endpoint still enforces the real required checks; this
+// gate only decides whether approval and merge are offered.
+func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
+	if a.RequiredKnown || len(a.Required) > 0 {
+		return false
+	}
+	if wa := a.WorkflowApproval; wa != nil && wa.Pending > 0 {
+		return false
+	}
+	return len(a.WorkflowStartupFailures) == 0
 }
 
 // stageTrackerLatestCheckTime is the newest timestamp of any check run or
@@ -827,15 +871,29 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 	default:
 		return
 	}
-	out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
-	if note := strings.TrimSpace(agg.Delta.Note); note != "" {
-		out.Detail += " (" + note + ")"
-	}
-	out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
-	if out.Source == "" || out.Source == "unavailable" {
-		out.Source = "delta-restamp"
+	source := "delta-restamp"
+	if agg.Delta.CleanBaseMerge && agg.Verdict == review.VerdictApprove {
+		// A clean merge of the base is not a change to the PR, so the
+		// approval still stands on this head. Say where it was earned and
+		// that the base merge carried it, not that no reviewer ran.
+		to := stageTrackerShortSHA(agg.HeadSHA)
+		if to == "" {
+			to = "this head"
+		}
+		out.Caption = "Review approved · carried across a clean base merge"
+		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
+		source = "clean-base-merge-carry"
 	} else {
-		out.Source += "+delta-restamp"
+		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		out.Detail += fmt.Sprintf(". Nothing was published for this commit; the review it carries is the one on %s.", from)
+	}
+	if out.Source == "" || out.Source == "unavailable" {
+		out.Source = source
+	} else {
+		out.Source += "+" + source
 	}
 	if out.Since == nil && !agg.RecordedAt.IsZero() {
 		out.Since = timePtr(agg.RecordedAt)

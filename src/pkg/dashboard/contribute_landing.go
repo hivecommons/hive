@@ -1395,6 +1395,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .ops-rail-inner{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;opacity:1;transition:opacity .2s ease}
 .ops-rail-head{padding:var(--sp-6) var(--sp-7);border-bottom:1px solid var(--line-strong);display:flex;align-items:center;gap:10px;flex-shrink:0}
 .ops-rail-head h3{font-size:.95rem;color:var(--text);margin:var(--sp-0)}
+.ops-rail .ops-grip.ops-rail-grip{display:none}
+.ops-rail.ops-drag-source{opacity:.45}
 .ops-rail .cc-log{flex:1 1 auto;max-height:none;min-height:0}
 /* The collapse toggle sits on the rail's leading edge (a slim handle). */
 .ops-rail-toggle{display:flex;align-items:center;gap:var(--sp-3);width:100%%;background:var(--surface-0);border:none;
@@ -1416,6 +1418,9 @@ select.admin-act{min-width:0;max-width:100%%}
   .ops-rail{flex-basis:auto;width:100%%;position:static;max-height:none}
   .ops-rail .cc-log{max-height:360px}
   .ops-rail.collapsed{flex-basis:auto}
+  .ops-rail .ops-grip.ops-rail-grip{display:inline-flex}
+  .ops-region>.ops-rail{margin:var(--sp-7) 0}
+  .ops-rail.ops-card-ghost{position:fixed}
 }
 @media(prefers-reduced-motion:reduce){
   .clanker-row.cc-enter,.clanker-row.cc-leave,.clanker-row.cc-landing,.cc-q-item,.cc-q-item.cc-q-enter,.cc-q-item.cc-leaving,.cc-q-item.cc-q-flip,.cc-log-line,.cc-ach,.cc-token{animation:none!important;transition:none!important}
@@ -2761,13 +2766,14 @@ It clears automatically when the period elapses. An operator can shorten or disa
      fade/slide-in animation, scrollback cap, empty state and the live status pill
      are unchanged — they were only relocated. aria-expanded on the toggle tracks
      the open/collapsed state for assistive tech. -->
-<aside class="ops-rail" id="ops-rail" aria-label="Live Activity">
+<aside class="ops-rail" id="ops-rail" data-ops-card="log" aria-label="Live Activity">
 <button type="button" class="ops-rail-toggle" id="ops-rail-toggle" aria-expanded="true" aria-controls="ops-rail" title="Collapse log">
   <span class="ops-rail-chevron" aria-hidden="true">&rsaquo;</span>
   <span class="ops-rail-toggle-label">Log</span>
 </button>
 <div class="ops-rail-inner">
 <div class="ops-rail-head">
+  <button type="button" class="ops-grip ops-rail-grip" data-ops-grip aria-label="Move Live Activity card" aria-pressed="false">⠿</button>
   <span class="feed-dot"></span>
   <h3>Live Activity</h3>
   <span class="ops-card-count" id="cc-log-count"></span>
@@ -2972,6 +2978,7 @@ var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
 var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
 var OPS_FOLD_KEY='hive.ops.folded';
 var opsCardFoldingInit=false;
+var OPS_RAIL_SLOT_KEY='hive.ops.rail-slot';
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -8374,27 +8381,32 @@ function ccSetLive(state){ // 'live' | 'poll' | 'connecting'
 function opsRegionEl(name){return document.querySelector('[data-ops-region="'+name+'"]');}
 function opsCardEl(id){return document.querySelector('[data-ops-card="'+id+'"]');}
 function opsLayoutAnnounce(msg){var live=document.getElementById('ops-layout-live');if(live)live.textContent=msg;}
-function opsLayoutCardName(card){var h=card&&card.querySelector('.ops-card-head h3,.ops-card-title');return h?h.textContent.trim():(card?card.getAttribute('data-ops-card'):'card');}
+function opsLayoutCardName(card){var h=card&&card.querySelector('.ops-card-head h3,.ops-card-title,.ops-rail-head h3');return h?h.textContent.trim():(card?card.getAttribute('data-ops-card'):'card');}
 function opsLayoutTemplateRegion(id){for(var i=0;i<OPS_LAYOUT_REGIONS.length;i++){var r=OPS_LAYOUT_REGIONS[i],arr=OPS_LAYOUT_TEMPLATE[r];if(arr.indexOf(id)>=0)return r;}return 'main';}
 function opsLayoutAllIds(){return OPS_LAYOUT_TEMPLATE.left.concat(OPS_LAYOUT_TEMPLATE.main,OPS_LAYOUT_TEMPLATE.wide);}
 function opsLayoutRegionAllowed(id,region){return !OPS_LAYOUT_ALLOWED_REGION[id]||OPS_LAYOUT_ALLOWED_REGION[id]===region;}
 function opsLayoutRead(){try{var raw=localStorage.getItem(OPS_LAYOUT_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
-function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var el=opsRegionEl(r);if(!el)return;Array.prototype.forEach.call(el.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(card){var id=card.getAttribute('data-ops-card');if(id)out[r].push(id);});});return out;}
-function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}}
+function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var el=opsRegionEl(r);if(!el)return;Array.prototype.forEach.call(el.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(card){var id=card.getAttribute('data-ops-card');if(id&&id!=='log')out[r].push(id);});});out.rail=opsRailSlotNow();return out;}
+function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsLayoutAnnounce('Operations card layout reset to the default order.');}
-function opsResetCard(card){if(!card)return;var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
 function opsMoveIndicator(slot){var indicator=opsDragState&&opsDragState.indicator;if(!indicator||!slot||!slot.region)return;if(slot.before)slot.region.insertBefore(indicator,slot.before);else slot.region.appendChild(indicator);}
 function opsClearIndicator(){if(opsDragState&&opsDragState.indicator&&opsDragState.indicator.parentElement)opsDragState.indicator.parentElement.removeChild(opsDragState.indicator);}
-function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
+function opsRailNarrow(){return !!(window.matchMedia&&window.matchMedia('(max-width:900px)').matches);}
+function opsRailSlotNow(){var rail=document.getElementById('ops-rail');if(!rail||!rail.parentElement)return null;var region=rail.parentElement.getAttribute('data-ops-region');if(!region)return null;var prev=rail.previousElementSibling;while(prev&&!prev.hasAttribute('data-ops-card'))prev=prev.previousElementSibling;return {region:region,after:prev?prev.getAttribute('data-ops-card'):null};}
+function opsRailReadSlot(){try{var raw=localStorage.getItem(OPS_RAIL_SLOT_KEY),s=raw?JSON.parse(raw):null;if(s&&OPS_LAYOUT_REGIONS.indexOf(s.region)>=0)return s;}catch(e){}return null;}
+function opsRailWriteSlot(){var s=opsRailSlotNow();if(!s)return;try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(s));}catch(e){}}
+function opsRailPlace(){var rail=document.getElementById('ops-rail'),shell=document.getElementById('ops-shell');if(!rail||!shell)return;if(!opsRailNarrow()){if(rail.parentElement!==shell)shell.appendChild(rail);return;}var s=opsRailReadSlot(),region=opsRegionEl(s?s.region:'wide');if(!region)return;var after=s&&s.after?opsCardEl(s.after):null;if(s&&s.after===null)region.insertBefore(rail,region.firstElementChild);else if(after&&after.parentElement===region)after.insertAdjacentElement('afterend',rail);else region.appendChild(rail);}
+function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
 function opsDragMove(ev){if(!opsDragState)return;var x=ev.clientX-opsDragState.dx,y=ev.clientY-opsDragState.dy;opsDragState.ghost.style.setProperty('--ops-ghost-x',x+'px');opsDragState.ghost.style.setProperty('--ops-ghost-y',y+'px');var region=opsNearestRegion(ev.clientX,ev.clientY,opsDragState.card),slot=opsLayoutSlot(region,ev.clientX,ev.clientY,opsDragState.card);opsDragState.slot=slot;opsMoveIndicator(slot);}
 function opsEndDrag(save){if(!opsDragState)return;var st=opsDragState;opsClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('ops-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){if(st.slot.before)st.slot.region.insertBefore(st.card,st.slot.before);else st.slot.region.appendChild(st.card);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(st.card)+' moved.');}else{opsLayoutAnnounce('Move cancelled.');}opsDragState=null;}
-function opsRestoreSnapshot(){if(!opsKeyboardSnapshot)return;opsApplyLayout(opsKeyboardSnapshot);opsLayoutWrite();opsKeyboardSnapshot=opsLayoutCurrent();opsLayoutAnnounce('Keyboard reorder cancelled.');}
+function opsRestoreSnapshot(){if(!opsKeyboardSnapshot)return;opsApplyLayout(opsKeyboardSnapshot);if(opsKeyboardSnapshot.rail){try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(opsKeyboardSnapshot.rail));}catch(e){}opsRailPlace();}opsLayoutWrite();opsKeyboardSnapshot=opsLayoutCurrent();opsLayoutAnnounce('Keyboard reorder cancelled.');}
 function opsMoveCardByKeyboard(card,key){var current=card.parentElement,regionName=current&&current.getAttribute('data-ops-region'),regions=OPS_LAYOUT_REGIONS,idx=regions.indexOf(regionName);if(key==='ArrowUp'){var prev=card.previousElementSibling;if(prev)current.insertBefore(card,prev);}else if(key==='ArrowDown'){var next=card.nextElementSibling;if(next)current.insertBefore(next,card);}else if(key==='ArrowLeft'||key==='ArrowRight'){var dir=key==='ArrowLeft'?-1:1;var target=opsRegionEl(regions[Math.max(0,Math.min(regions.length-1,idx+dir))]);if(target&&target!==current&&opsLayoutRegionAllowed(card.getAttribute('data-ops-card'),target.getAttribute('data-ops-region')))target.appendChild(card);}opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' moved to '+(card.parentElement.getAttribute('data-ops-region')||'main')+'.');}
-function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElementById('tab-ops');if(!tab)return;opsLayoutInit=true;opsApplyLayout(opsLayoutNormalize(opsLayoutRead()));var reset=document.getElementById('ops-layout-reset');if(reset)reset.addEventListener('click',opsResetLayout);tab.querySelectorAll(OPS_LAYOUT_GRIP_SELECTOR).forEach(function(grip){grip.addEventListener('pointerdown',function(ev){opsStartDrag(ev,grip);});grip.addEventListener('pointermove',function(ev){if(opsDragState){ev.preventDefault();opsDragMove(ev);}});grip.addEventListener('pointerup',function(ev){if(opsDragState){ev.preventDefault();opsEndDrag(true);}});grip.addEventListener('pointercancel',function(){opsEndDrag(false);});grip.addEventListener('dblclick',function(ev){ev.preventDefault();opsResetCard(grip.closest(OPS_LAYOUT_CARD_SELECTOR));});grip.addEventListener('focus',function(){opsKeyboardSnapshot=opsLayoutCurrent();});grip.addEventListener('blur',function(){opsKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');});grip.addEventListener('keydown',function(ev){var key=ev.key,card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','false');opsLayoutAnnounce('Dropped '+opsLayoutCardName(card)+'.');}else{opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Picked up '+opsLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();opsRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'||key==='ArrowLeft'||key==='ArrowRight'){ev.preventDefault();if(!opsKeyboardSnapshot)opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsMoveCardByKeyboard(card,key);}});});}
+function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElementById('tab-ops');if(!tab)return;opsLayoutInit=true;opsApplyLayout(opsLayoutNormalize(opsLayoutRead()));opsRailPlace();if(window.matchMedia){var opsRailMq=window.matchMedia('(max-width:900px)');if(opsRailMq.addEventListener)opsRailMq.addEventListener('change',opsRailPlace);else if(opsRailMq.addListener)opsRailMq.addListener(opsRailPlace);}var reset=document.getElementById('ops-layout-reset');if(reset)reset.addEventListener('click',opsResetLayout);tab.querySelectorAll(OPS_LAYOUT_GRIP_SELECTOR).forEach(function(grip){grip.addEventListener('pointerdown',function(ev){opsStartDrag(ev,grip);});grip.addEventListener('pointermove',function(ev){if(opsDragState){ev.preventDefault();opsDragMove(ev);}});grip.addEventListener('pointerup',function(ev){if(opsDragState){ev.preventDefault();opsEndDrag(true);}});grip.addEventListener('pointercancel',function(){opsEndDrag(false);});grip.addEventListener('dblclick',function(ev){ev.preventDefault();opsResetCard(grip.closest(OPS_LAYOUT_CARD_SELECTOR));});grip.addEventListener('focus',function(){opsKeyboardSnapshot=opsLayoutCurrent();});grip.addEventListener('blur',function(){opsKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');});grip.addEventListener('keydown',function(ev){var key=ev.key,card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','false');opsLayoutAnnounce('Dropped '+opsLayoutCardName(card)+'.');}else{opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Picked up '+opsLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();opsRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'||key==='ArrowLeft'||key==='ArrowRight'){ev.preventDefault();if(!opsKeyboardSnapshot)opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsMoveCardByKeyboard(card,key);}});});}
 
 // ── Dev-log RAIL collapse: open by default, persisted in localStorage ──────────
 // Key hive.ops.devlog.collapsed = '1' when the user last collapsed the rail, absent
@@ -8538,6 +8550,20 @@ function ccTaskRefLink(task){
   var m=/^\S+\s+([\w.-]+\/[\w.-]+)#(\d+):/.exec(task||'');
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
+}
+// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
+// (hivecommons/hive#25795). The hub builds it as
+// "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
+// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// link to that pull request. A task in any other shape stays plain text.
+function ccFixAttemptRefs(task){
+  var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
+  if(!m)return '<span class="ref">'+esc(task)+'</span>';
+  var links=m[1].split(', ').map(function(r){
+    var i=r.lastIndexOf('#');
+    return ccIssueLinkHTML({url:'https://github.com/'+r.slice(0,i)+'/pull/'+r.slice(i+1)},r,'ref');
+  });
+  return '<span class="ref">fix-pr</span> '+links.join(', ')+' <span class="ref">'+esc(m[2])+'</span>';
 }
 // ccFormatLoadout renders one contributor's loadout suffix -- the SHARED
 // formatter for both Live Activity views (the Operations rail via ccNarrate and
@@ -8683,6 +8709,8 @@ function ccNarrate(e){
     case 'picked up': body=who+' grabbed'+pickedRef; break;
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'');} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
+    // #25795: each PR a fix attempt names links to that pull request.
+    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':

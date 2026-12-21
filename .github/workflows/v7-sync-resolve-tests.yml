@@ -13,6 +13,8 @@ on:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-gap-guard.sh'
+      - '.github/scripts/test-v7-sync-gap-guard.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
   push:
@@ -21,6 +23,8 @@ on:
       - '.github/scripts/v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-stale-pin.sh'
       - '.github/scripts/test-v7-sync-resolve.sh'
+      - '.github/scripts/v7-sync-gap-guard.sh'
+      - '.github/scripts/test-v7-sync-gap-guard.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
 
@@ -42,3 +46,5 @@ jobs:
       # addition must still fail for a human.
       - name: Test v7-sync-resolve.sh
         run: bash .github/scripts/test-v7-sync-resolve.sh
+      - name: Test v7-sync-gap-guard.sh
+        run: bash .github/scripts/test-v7-sync-gap-guard.sh

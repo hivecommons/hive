@@ -84,30 +84,47 @@ func TestStageFacts_ClaimReleaseUnderExternalLedgerClaimDerives040(t *testing.T)
 	}
 }
 
-// Ledger claims the guard does not suppress for are no cover: a hive
-// non-closing reference annotates, a merged claim is a verification matter.
-// Neither costs a PR read, and the release derives 010 as before.
-func TestStageFacts_ClaimReleaseIgnoresWeakAndMergedLedgerClaims(t *testing.T) {
-	for name, claim := range map[string]IssueClaim{
-		"reference": {Repo: "r", Issue: 7, PRNumber: 8, PRRepo: "r", Reference: true},
-		"merged":    {Repo: "r", Issue: 7, PRNumber: 8, PRRepo: "r", MergedPR: true, MergedAt: time.Now()},
-	} {
-		t.Run(name, func(t *testing.T) {
-			srv := newStageFactsServer(t, stagelabels.Claimed.Label())
-			c := testClient(t, srv.srv.URL)
-			issue := claimedIssue(t, c)
-			c.SetPRClaimLookup(ledgerLookupFor(claim, true))
+// A hive-authored non-closing reference claim is an open PR claim too: the
+// scanner lane refuses it under open_pr_claim exactly as it refuses a closing
+// one, so a claim release re-derives 040 with the partial reason instead of
+// 010 (hivecommons/pluk#611). A MERGED claim is a verification matter and
+// stays out of it: the release derives 010 as before, with no PR read.
+func TestStageFacts_ClaimReleaseUnderReferenceLedgerClaim(t *testing.T) {
+	srv := newStageFactsServer(t, stagelabels.Claimed.Label())
+	c := testClient(t, srv.srv.URL)
+	c.coveredByPRLabel.mark("o/r")
+	issue := claimedIssue(t, c)
+	c.SetPRClaimLookup(ledgerLookupFor(IssueClaim{Repo: "r", Issue: 7, PRNumber: 8, PRRepo: "r", Reference: true}, true))
 
-			if err := c.StageFacts().ClaimReleased(context.Background(), issue, "mendezr"); err != nil {
-				t.Fatal(err)
-			}
-			if labels, _, _ := srv.snapshot(); stagelabels.Current(labels) != stagelabels.Actionable {
-				t.Fatalf("labels = %v, want 010", labels)
-			}
-			if srv.prReads != 0 {
-				t.Fatalf("PR read %d times for a non-covering claim", srv.prReads)
-			}
-		})
+	if err := c.StageFacts().ClaimReleased(context.Background(), issue, "mendezr"); err != nil {
+		t.Fatal(err)
+	}
+	labels, _, _ := srv.snapshot()
+	if stagelabels.Current(labels) != stagelabels.CoveredByPR {
+		t.Fatalf("labels = %v, want 040", labels)
+	}
+	rec, _ := stagelabels.Shared().Get(issue.Key())
+	if !stageengine.ReasonIsPartialCover(rec.Reason) {
+		t.Fatalf("record reason = %q, want the partial-cover reason", rec.Reason)
+	}
+}
+
+// A merged ledger claim is a verification matter, not a cover: the release
+// derives 010 and costs no PR read.
+func TestStageFacts_ClaimReleaseIgnoresMergedLedgerClaim(t *testing.T) {
+	srv := newStageFactsServer(t, stagelabels.Claimed.Label())
+	c := testClient(t, srv.srv.URL)
+	issue := claimedIssue(t, c)
+	c.SetPRClaimLookup(ledgerLookupFor(IssueClaim{Repo: "r", Issue: 7, PRNumber: 8, PRRepo: "r", MergedPR: true, MergedAt: time.Now()}, true))
+
+	if err := c.StageFacts().ClaimReleased(context.Background(), issue, "mendezr"); err != nil {
+		t.Fatal(err)
+	}
+	if labels, _, _ := srv.snapshot(); stagelabels.Current(labels) != stagelabels.Actionable {
+		t.Fatalf("labels = %v, want 010", labels)
+	}
+	if srv.prReads != 0 {
+		t.Fatalf("PR read %d times for a merged claim", srv.prReads)
 	}
 }
 
@@ -129,6 +146,27 @@ func TestStageFacts_ClaimUnderClosedLedgerPRDerivesClaimed(t *testing.T) {
 	}
 	if rec, _ := stagelabels.Shared().Get(issue.Key()); rec.CoveringPR != "" {
 		t.Fatalf("closed PR remembered as cover: %q", rec.CoveringPR)
+	}
+}
+
+func TestIssueClaimOpenPRClaim(t *testing.T) {
+	cases := []struct {
+		name  string
+		claim IssueClaim
+		want  bool
+	}{
+		{"hive closing", IssueClaim{PRNumber: 1, Closing: true}, true},
+		{"hive plain", IssueClaim{PRNumber: 1}, true},
+		{"hive reference", IssueClaim{PRNumber: 1, Reference: true}, true},
+		{"external reference", IssueClaim{PRNumber: 1, Reference: true, ExternalAuthor: true}, true},
+		{"merged", IssueClaim{PRNumber: 1, MergedPR: true}, false},
+		{"merged reference", IssueClaim{PRNumber: 1, Reference: true, MergedPR: true}, false},
+		{"no pr", IssueClaim{}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.claim.OpenPRClaim(); got != tc.want {
+			t.Errorf("%s: OpenPRClaim = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

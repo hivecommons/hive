@@ -194,13 +194,25 @@ if [ -z "$TOKEN" ]; then
 fi
 [ -n "$TOKEN" ] || die "no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)"
 
+# HIVE_LANE_CLAIM_INSTANCE, when set, is the reviewer-farm worker instance
+# that claimed this PR's review lane (the same login#instance the hub's
+# role-work claim registry holds). It rides along with the role so the hub
+# can refuse a STALE holder's verdict: if this worker's claim expired after
+# it died and another worker took the PR over, the late verdict is refused
+# instead of racing the new holder's turn. Empty keeps the verdict claim-free
+# (an on-pod or one-off reviewer), which the hive accepts unchanged.
+CLAIM_ROLE="${HIVE_WORKER_ROLE:-reviewer}"
+CLAIM_INSTANCE="${HIVE_LANE_CLAIM_INSTANCE:-}"
+
 PAYLOAD="$(jq -cn \
   --arg repo "$REPO" \
   --argjson number "$NUMBER" \
   --arg head "$HEAD" \
   --arg body "$BODY" \
   --argjson report "$REPORT" \
-  '{repo: $repo, number: $number, head_sha: $head, body: $body, report: $report}')"
+  --arg role "$CLAIM_ROLE" \
+  --arg instance "$CLAIM_INSTANCE" \
+  '{repo: $repo, number: $number, head_sha: $head, body: $body, report: $report, role: $role, instance: $instance}')"
 
 RESPONSE="$(
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$TOKEN" |

@@ -16,16 +16,27 @@ import (
 const sandboxRelayRefusedMsg = "sandbox read relay: refused Job request"
 
 // noteRelayRefusal counts one refusal and logs it at most once per status per
-// throttle gap, carrying the running 407/403/503 totals as diagnostics.
+// throttle gap, carrying the running 407/403/503 totals as diagnostics. A 503
+// additionally carries the recorded credential-mint cause: the refusal reason
+// is the stable "unavailable" message, and without the cause the
+// sandbox_relay_refused self-report could not say why the credential was
+// unavailable (hivecommons/hive#25778).
 func noteRelayRefusal(status int, reason string) {
 	logNow, suppressed := relaystats.Record(status, reason)
 	if !logNow {
 		return
 	}
 	n407, n403, n503 := relaystats.Counts()
-	slog.Warn(sandboxRelayRefusedMsg,
+	attrs := []any{
 		"status", status, "reason", reason, "suppressed_since_last_log", suppressed,
-		"total_407", n407, "total_403", n403, "total_503", n503)
+		"total_407", n407, "total_403", n403, "total_503", n503,
+	}
+	if status == http.StatusServiceUnavailable {
+		if mint := relaystats.LastMintFailure(); mint != "" {
+			attrs = append(attrs, "credential_mint_error", mint)
+		}
+	}
+	slog.Warn(sandboxRelayRefusedMsg, attrs...)
 }
 
 func writeRelayStatus(conn net.Conn, status int, msg, extraHeaders string) {

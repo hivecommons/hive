@@ -736,6 +736,7 @@ review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
 review.final_review.effort # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.final_review.model # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
+review.fix_exhausted_reroute_attempts # yaml-only reroute budget past the fix cap (see src/docs/review-swarm.md); Settings control pending
 review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
 review.preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
 review.preflight.dependencies # TODO #19069 (review preflight; Settings control pending)
