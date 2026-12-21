@@ -481,7 +481,7 @@ else
   bad "the aborted turn was not logged"
 fi
 
-# ── N. two workers on two machines take two different items ────────────────
+# ── 10. two workers on two machines take two different items ────────────────
 # Separate state dirs AND separate ledgers: two machines, so nothing local
 # can arbitrate and only the hub's instance-keyed claim (login#instance) can
 # keep the two workers off the same issue. The stub's single thread

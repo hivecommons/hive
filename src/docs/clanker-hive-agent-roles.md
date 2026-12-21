@@ -161,10 +161,13 @@ oldest item, using the same ranking `RankActionableIssues` uses
 own creation age. The relay's websocket selector applies the same order, so a
 lane worker and a relay never disagree about what is next.
 
-`capacity` reports how many items the caller may hold at once: a relay that
-advertised `parallel_sessions` (or `max_parallel_fixes`) may hold several; a
-relay that advertised no fan-out holds one. A grant's `max_runners` still caps
-it from above.
+`capacity` reports how many items ONE of the caller's worker instances may
+hold at once: a relay that advertised `parallel_sessions` (or
+`max_parallel_fixes`) may hold several; a relay that advertised no fan-out
+holds one, and so does a farm worker. A grant's `max_runners` separately caps
+the caller's whole fleet of worker instances together on the claim endpoint,
+so a farm sharing one login cannot multiply the grant's cap by minting
+instance strings.
 
 A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`) and the
 `head_sha` the agent pushed. A `head_pushed` release also settles the item:
@@ -227,8 +230,10 @@ registry. The contract that client implements, for every role's lane
    abort, so the item is immediately offerable again.
 5. **Timeout.** The claim is a lease: renewed by the holder's heartbeat at a
    third of the TTL the hub granted, and when the holder disappears the
-   lease lapses and ANY runner may take the item; a dead holder's late
-   result is refused as stale so it cannot double-post.
+   lease lapses and ANY runner may take the item. On the review lane a dead
+   holder's late verdict is refused as `409 stale holder` so it cannot
+   double-post (see [Deliver an outside review verdict](#deliver-an-outside-review-verdict));
+   the other lanes have no result-submission route to refuse.
 
 The library is mechanics only. The policy around a classification — the
 reviewer farm falls back to its local ledger when the hub claim cannot be
@@ -266,10 +271,12 @@ The claim has a full lifecycle, not just an acquisition:
 - A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
   carries its `instance` and `role`, and the hive checks them against the
   lane claim: a STALE holder — a worker whose claim expired after it died
-  and whose item another worker took over — has its late verdict refused
-  with `409 stale holder` instead of racing the new holder's turn. The live
-  holder's verdict is accepted, and a verdict with no instance keeps
-  today's claim-free behaviour.
+  and whose item another worker of the SAME login took over — has its late
+  verdict refused with `409 stale holder` instead of racing the new holder's
+  turn. The live holder's verdict is accepted, a verdict with no instance
+  keeps today's claim-free behaviour, and a claim held by a different login
+  never refuses a verdict (the check runs after the verdict grant and names
+  no other contributor's holder).
 
 ```bash
 # take, or renew your own, one item
@@ -440,8 +447,10 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The body is `{repo, number, head_sha, body, report}`, where `report` is one
-JSON verdict object for one perspective at the reviewed head. The response
-carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
+JSON verdict object for one perspective at the reviewed head, plus the
+optional `role` and `instance` of the reviewer-farm worker that claimed this
+PR's review lane (the hub composes the claim holder as `login#instance`). The
+response carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
 `comment_posted`, `recorded` and `github_username`.
 
 The hive applies the same admission a resident verdict gets:
@@ -463,9 +472,13 @@ The hive applies the same admission a resident verdict gets:
   and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
-`403` (unauthorized or author self-review), `409` (duplicate), `429` (rate
-limit), `422` (malformed or stale head) and `502` (the post or the record
-failed).
+`403` (unauthorized or author self-review), `409` (duplicate, or `stale
+holder` — the verdict's worker instance no longer holds the lane claim
+because it expired and another worker of the SAME login took the item over),
+`429` (rate limit), `422` (malformed or stale head) and `502` (the post or
+the record failed). The stale-holder check runs after the verdict grant and
+never names another contributor's holder; a claim held by a different login
+does not refuse a verdict.
 
 `bin/hive-review-verdict.sh` wraps the route and exits non-zero unless the
 hive answers `ok:true`:
@@ -475,10 +488,14 @@ bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
 
-It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`. The
-verdict file must be one object with a `head_sha`; `--head`, if given, may only
-confirm that value, and a mismatch is refused. `--body-file -` reads the
-comment from stdin; without it the report's `summary` is used.
+It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
+A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,
+defaulting to `reviewer`) and `HIVE_LANE_CLAIM_INSTANCE` (its worker
+instance), so the verdict carries the claim's `role` and `instance` for the
+stale-holder check. The verdict file must be one object with a `head_sha`;
+`--head`, if given, may only confirm that value, and a mismatch is refused.
+`--body-file -` reads the comment from stdin; without it the report's
+`summary` is used.
 
 ## Point Clankers at CI work
 

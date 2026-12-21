@@ -407,4 +407,38 @@ func TestExternalReviewVerdictRefusedForStaleLaneHolder(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("claim-free verdict = %d %s, want 200", w.Code, w.Body.String())
 	}
+
+	// A live claim held by ANOTHER login does not refuse the verdict: the
+	// lane claim serializes a login's own workers, and a reviewer that holds
+	// a claim must not be able to suppress a different worker's verdict.
+	if status, _ := st.Release("reviewer", "o/r", 50, "granted#worker-b"); status != "released" {
+		t.Fatalf("release = %q, want released", status)
+	}
+	if _, status, _, _ := st.ClaimCapped("reviewer", "o/r", 50, "review_queue", "another-login#worker-z", 0); status != "claimed" {
+		t.Fatalf("other login's claim = %q, want claimed", status)
+	}
+	w = postExternalVerdictAsReviewer(srv, staleHolderVerdictBody(t, "worker-a", "intent-alignment"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("verdict against another login's claim = %d %s, want 200", w.Code, w.Body.String())
+	}
+
+	// A caller the verdict grant does not admit learns nothing about the
+	// claim: the stale-holder check runs only after the grant, so the
+	// refusal is the grant's own and names no holder.
+	srv.userSessions["session-2"] = &userSession{
+		Username:        "stranger",
+		ExpiresAt:       time.Now().Add(time.Hour),
+		GitHubLogin:     "stranger",
+		GitHubLinkSetAt: time.Now(),
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/review-verdict", strings.NewReader(staleHolderVerdictBody(t, "worker-a", "style")))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-2"})
+	w2 := httptest.NewRecorder()
+	srv.handleContributeReviewVerdict(w2, req)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("ungranted caller = %d %s, want 403", w2.Code, w2.Body.String())
+	}
+	if strings.Contains(w2.Body.String(), "another-login") || strings.Contains(w2.Body.String(), "stale holder") {
+		t.Fatalf("ungranted caller's refusal discloses the claim: %s", w2.Body.String())
+	}
 }

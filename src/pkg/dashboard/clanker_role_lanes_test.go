@@ -592,6 +592,83 @@ func TestRoleWorkClaimSerializesOneLoginsWorkerInstances(t *testing.T) {
 	}
 }
 
+// TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin pins the capacity
+// contract's two bounds. The relay fan-out bounds ONE worker instance (a farm
+// worker holds one item), the grant's max_runners bounds the login's whole
+// fleet of instances TOGETHER — so many workers sharing one login can each
+// hold a different item, yet the login cannot multiply the grant's cap, and a
+// caller minting a fresh instance string per claim cannot reset the count.
+func TestRoleWorkClaimFleetCapCountsEveryInstanceOfTheLogin(t *testing.T) {
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "first bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(2), "title": "second bug", "author": "bob", "url": "https://x/2",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(3), "title": "third bug", "author": "bob", "url": "https://x/3",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	claimItem := func(instance string, number int) *httptest.ResponseRecorder {
+		return roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": number, "instance": instance})
+	}
+	decodeStatus := func(rec *httptest.ResponseRecorder) map[string]any {
+		t.Helper()
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode claim answer: %v (body %s)", err, rec.Body.String())
+		}
+		return body
+	}
+
+	// With no max_runners on the grant, the fan-out of 1 bounds each worker
+	// instance: the first worker's second item is refused at_cap.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "claimed" {
+		t.Fatalf("first worker's first item = %v, want claimed", body)
+	}
+	second := claimItem("worker-1", 3)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("first worker's second item = %d %s, want 429 at_cap", second.Code, second.Body.String())
+	}
+	if body := decodeStatus(second); body["status"] != "at_cap" || body["max_runners"] != float64(1) {
+		t.Fatalf("per-instance refusal = %v, want at_cap with the instance's fan-out of 1", body)
+	}
+	// A second worker of the SAME login takes a DIFFERENT item: the farm
+	// parallelism the instance-keyed holder exists for.
+	if body := decodeStatus(claimItem("worker-2", 2)); body["status"] != "claimed" {
+		t.Fatalf("second worker's own item = %v, want claimed", body)
+	}
+
+	// The grant now caps the login's fleet at two. A third claim from a
+	// FRESH instance string — the evasion a per-instance count would allow —
+	// is refused: the login's workers already hold two together.
+	cfg := s.deps.Config
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: 2}}
+	third := claimItem("worker-3", 3)
+	if third.Code != http.StatusTooManyRequests {
+		t.Fatalf("fresh instance over the fleet cap = %d %s, want 429 at_cap", third.Code, third.Body.String())
+	}
+	body := decodeStatus(third)
+	if body["status"] != "at_cap" || body["max_runners"] != float64(2) || body["running"] != float64(2) {
+		t.Fatalf("fleet refusal = %v, want at_cap max_runners 2 running 2", body)
+	}
+	if reason, _ := body["reason"].(string); !strings.Contains(reason, "whole fleet") {
+		t.Fatalf("fleet refusal reason %q does not name the fleet-wide bound", reason)
+	}
+	// Renewing a held item is never refused at the cap: it is not a new runner.
+	if body := decodeStatus(claimItem("worker-1", 1)); body["status"] != "renewed" {
+		t.Fatalf("renewal at the fleet cap = %v, want renewed", body)
+	}
+	// Releasing one of the login's items returns room to the whole fleet.
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "worker-1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if body := decodeStatus(claimItem("worker-3", 3)); body["status"] != "claimed" {
+		t.Fatalf("claim after a fleet-wide release = %v, want claimed", body)
+	}
+}
+
 // TestRoleWorkRefusesUngrantedAndNoLaneRoles pins that the pre-existing gate
 // still decides admission, and that a role with no lane is refused with its
 // reason rather than an empty page.

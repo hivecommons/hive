@@ -42,10 +42,19 @@
 # $HOSTNAME is the pod name, unique per pod. The hub composes the claim
 # holder as login#instance and bounds the instance to 64 characters of
 # letters, digits, dots, underscores and dashes, so the id is sanitized and
-# the machine part capped here.
+# the WHOLE composed instance bounded here: an over-long id would be refused
+# 400 on every claim, which the claim classifier reads as "unavailable", and
+# the worker would retry its lane forever without ever taking an item.
 lane_claims_instance() {
   local host="${HIVE_LANE_CLAIM_INSTANCE_HOST:-${HOSTNAME:-$(hostname 2>/dev/null || printf 'host')}}"
-  printf '%s-worker-%s' "$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)" "$1"
+  host="$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)"
+  # "-worker-" is 8 characters; the worker fragment gets whatever of the 64
+  # the host prefix leaves, so the composed id always fits. The fragment is
+  # sanitized with the same alphabet as the host: the hub refuses anything
+  # outside it.
+  local max=$(( 64 - 8 - ${#host} ))
+  (( max < 1 )) && max=1
+  printf '%s-worker-%s' "$host" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-"$max")"
 }
 
 # lane_claims_post <url> <body> — POST body with the token in a curl config
@@ -69,7 +78,6 @@ lane_claims_post() {
 }
 
 lane_claims_role() { printf '%s' "${LANE_CLAIMS_ROLE:-${ROLE:-}}"; }
-lane_claims_token() { printf '%s' "${LANE_CLAIMS_TOKEN:-${TOKEN:-}}"; }
 
 lane_claims_claim_body() { # <repo> <number>
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
@@ -174,10 +182,13 @@ lane_claims_release() {
 }
 
 # lane_claims_renew <repo> <number> — the lease heartbeat (contract property
-# 5). Returns 0 while the claim is live (renewed) or the hub could not be
-# asked (the lease may still be live; keep beating); returns 1 only when the
-# hive positively no longer recognizes this worker's claim, so a renewal
-# loop stops instead of fighting another holder.
+# 5). Returns 0 while the claim is live (renewed) or the answer is not a
+# positive refusal (the hub could not be asked, answered a transient 5xx, or
+# returned a body the classifier cannot read: the lease may still be live, so
+# keep beating — one blip must not lapse the claim and hand the item to
+# another machine mid-turn); returns 1 only when the hive POSITIVELY no
+# longer recognizes this worker's claim (held by another holder, or gone), so
+# a renewal loop stops instead of fighting the new holder.
 lane_claims_renew() {
   local repo="$1" number="$2" url body resp status
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/renew"
@@ -188,7 +199,17 @@ lane_claims_renew() {
   resp="$LANE_CLAIMS_BODY"
   status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
   LANE_CLAIM_STATUS="$status"
-  [[ "$status" == "renewed" || "$status" == "claimed" ]]
+  case "$status" in
+    renewed|claimed) return 0 ;;
+    # The hub's own positive refusals: another holder owns the item (held),
+    # or this worker's claim is gone (not_held). Only these stop the
+    # heartbeat.
+    held|not_held) return 1 ;;
+  esac
+  # Anything else — a 500, a 401, a proxy's error page, an unreadable body —
+  # is not the hub refusing the renewal: keep beating. The lease lapses on
+  # its own if the claim really is gone.
+  return 0
 }
 
 # lane_claims_renew_sec <claim-json> — the heartbeat interval: a third of
@@ -205,4 +226,15 @@ lane_claims_renew_sec() {
     return 0
   fi
   return 1
+}
+
+# lane_claims_local_renew_sec <ttl-seconds> — the renewal interval to start
+# from, before any claim answer carries the hub's own claim_ttl_s: a third
+# of the LOCAL ledger's TTL, floored at 30s so a long turn cannot outrun the
+# heartbeat. Both entrypoints compute this through the one helper so the
+# two cannot drift; lane_claims_renew_sec overrides it once the hub speaks.
+lane_claims_local_renew_sec() {
+  local secs=$(( $1 / 3 ))
+  (( secs < 30 )) && secs=30
+  printf '%s\n' "$secs"
 }

@@ -41,10 +41,12 @@ type externalVerdictHTTPRequest struct {
 	// composes the claim holder as login#instance. Both are optional; a
 	// verdict that sends them is checked against the lane claim so a STALE
 	// holder — a worker whose claim expired after it died and whose item was
-	// taken over by another worker — has its late verdict refused instead of
-	// racing the new holder's turn. A verdict without an instance keeps
-	// today's behaviour, and an item nobody holds is claim bookkeeping, not a
-	// verdict precondition.
+	// taken over by another worker of the SAME login — has its late verdict
+	// refused instead of racing the new holder's turn. The check runs after
+	// the verdict grant and never names another contributor: a claim held by
+	// a different login does not refuse a verdict. A verdict without an
+	// instance keeps today's behaviour, and an item nobody holds is claim
+	// bookkeeping, not a verdict precondition.
 	Instance string `json:"instance,omitempty"`
 	Role     string `json:"role,omitempty"`
 }
@@ -86,31 +88,37 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		jsonError(w, "GitHub identity required to submit a review verdict", http.StatusUnauthorized)
 		return
 	}
+	if s.deps == nil || s.deps.GHClient == nil {
+		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
+		return
+	}
+	s.installExternalReviewerGrant()
 	// A verdict that names the worker instance it claimed the review lane
-	// with is checked against that claim: when another worker holds a live
-	// claim (this one died, its claim expired after the lane TTL, and the
-	// item was taken over), the late verdict is refused as a stale holder
-	// instead of racing the new holder's turn. A verdict without an instance
-	// is not checked, and an item nobody holds is fine either way — the claim
-	// is bookkeeping, never a verdict precondition.
-	if req.Instance != "" {
+	// with is checked against that claim — but only after the verdict grant,
+	// and only against the caller's OWN login's fleet: the check exists for
+	// the takeover inside one login's farm (this worker died, its claim
+	// expired after the lane TTL, a coworker took the item over), so the late
+	// verdict is refused as a stale holder instead of racing the new holder's
+	// turn. A live claim held by ANOTHER login never refuses a verdict — the
+	// claim serializes a login's own workers, and a reviewer holding a claim
+	// must not be able to suppress a different worker's verdict — and a
+	// caller the grant does not admit learns nothing about any claim. A
+	// verdict without an instance is not checked, and an item nobody holds is
+	// fine either way — the claim is bookkeeping, never a verdict
+	// precondition.
+	if req.Instance != "" && s.deps.GHClient.ExternalReviewerAllowed(login, req.Repo) {
 		role := normalizeAgentRole(req.Role)
 		if role == "" {
 			role = "reviewer"
 		}
 		holder := laneClaimHolder(login, req.Instance)
 		if claims := s.clankerLaneClaims(); claims != nil {
-			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) {
-				jsonError(w, "stale holder: the "+role+" lane claim for "+req.Repo+"#"+strconv.Itoa(req.Number)+" is held by "+claim.Holder+"; this worker's claim expired and another worker took the item over", http.StatusConflict)
+			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) && holderBelongsToLogin(claim.Holder, login) {
+				jsonError(w, "stale holder: the "+role+" lane claim for "+req.Repo+"#"+strconv.Itoa(req.Number)+" is held by another worker of "+login+"; this worker's claim expired and a coworker took the item over", http.StatusConflict)
 				return
 			}
 		}
 	}
-	if s.deps == nil || s.deps.GHClient == nil {
-		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
-		return
-	}
-	s.installExternalReviewerGrant()
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,

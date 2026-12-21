@@ -121,8 +121,7 @@ if [[ -n "${HIVE_SCANNER_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_SCANNER_RENEW_SEC"
   RENEW_SEC_EXPLICIT=1
 else
-  RENEW_SEC=$(( CLAIM_TTL / 3 ))
-  (( RENEW_SEC < 30 )) && RENEW_SEC=30
+  RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
 LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
 POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
@@ -240,10 +239,12 @@ lane_json() {
 # so a run of tabs collapses and an item with an EMPTY claimed_by shifted its
 # title into claimed_by — every titled unclaimed item then read as held and
 # the worker skipped the whole lane. 0x1f is not IFS whitespace, so empty
-# fields keep their place.
+# fields keep their place. A newline inside a field would split the row the
+# same way, so the title's line breaks are flattened to spaces: unlike @tsv,
+# join() does not escape them, and one item must stay one line.
 lane_rows() {
   jq -r '.items[]?
-    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), (.title // "")]
+    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), ((.title // "") | gsub("[\\n\\r]"; " "))]
     | join("\u001f")'
 }
 
@@ -380,13 +381,18 @@ start_renewer() { # <repo> <number> <hub-claimed 0|1> <interval-seconds>
       # If the worker is gone (killed before its cleanup ran), stop here
       # rather than holding the issue for the fleet until someone clears it.
       kill -0 "$parent" 2>/dev/null || exit 0
-      # Refresh the local claim and the hive claim together. If the hive no
-      # longer recognizes the claim (pruned, or taken over), stop renewing
-      # rather than fighting the lane.
-      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || exit 0
+      # The hub lease renews FIRST, and a failed LOCAL renew stops the loop
+      # only when there is no hub claim: with a zero local TTL another
+      # worker's prune deletes the local claim mid-turn, and gating the hub
+      # renewal on the local renew would stop this loop before the hub was
+      # ever asked — the lease would lapse and another machine take the item
+      # over mid-turn. With the hub lease held, the hub claim is what
+      # serializes the fleet; the local ledger only adds same-machine
+      # locking, so its loss does not stop the heartbeat.
       if [[ "$hub_claimed" == "1" ]]; then
         lane_claims_renew "$repo" "$number" || exit 0
       fi
+      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || [[ "$hub_claimed" == "1" ]] || exit 0
     done
   ) &
   RENEW_PID=$!

@@ -93,16 +93,20 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
-# The farm's own machine-name override (HIVE_REVIEWER_FARM_INSTANCE_HOST,
-# see the config table below) feeds the shared lib's instance composition.
-if [[ -n "${HIVE_REVIEWER_FARM_INSTANCE_HOST:-}" ]]; then
-  export HIVE_LANE_CLAIM_INSTANCE_HOST="$HIVE_REVIEWER_FARM_INSTANCE_HOST"
-fi
-
 CONFIG_FILE="${HIVE_REVIEWER_FARM_CONFIG:-$HOME/.config/hive/reviewer-farm.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
   # shellcheck source=/dev/null
   source "$CONFIG_FILE"
+fi
+
+# The farm's own machine-name override (HIVE_REVIEWER_FARM_INSTANCE_HOST,
+# see the config table below) feeds the shared lib's instance composition.
+# Bridged AFTER the config file is sourced, so the knob works from either
+# place: bridging earlier would silently ignore a config-file setting and let
+# two hostname-colliding pods compose one holder — the exact duplicate-turn
+# race the knob exists to prevent.
+if [[ -n "${HIVE_REVIEWER_FARM_INSTANCE_HOST:-}" ]]; then
+  export HIVE_LANE_CLAIM_INSTANCE_HOST="$HIVE_REVIEWER_FARM_INSTANCE_HOST"
 fi
 
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
@@ -132,8 +136,7 @@ if [[ -n "${HIVE_REVIEWER_FARM_RENEW_SEC:-}" ]]; then
   RENEW_SEC="$HIVE_REVIEWER_FARM_RENEW_SEC"
   RENEW_SEC_EXPLICIT=1
 else
-  RENEW_SEC=$(( CLAIM_TTL / 3 ))
-  (( RENEW_SEC < 30 )) && RENEW_SEC=30
+  RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
 QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
 # Presence heartbeat: announce each worker to the hive for its WHOLE life, not
@@ -633,9 +636,21 @@ worker_once() {
       parent=$$
       while sleep "$renew_sec"; do
         kill -0 "$parent" 2>/dev/null || exit 0
-        "$BIN_DIR/reviewer-claim.sh" renew "$chosen_repo" "$chosen_number" "$wid" >/dev/null 2>&1 || exit 0
         if [[ "$hub_claimed" == "1" ]]; then
+          # The hub lease renews FIRST: with CLAIM_TTL=0 another worker's
+          # prune deletes the local claim mid-turn, and gating the hub
+          # renewal on the local renew would stop this loop before the hub
+          # was ever asked — the lease would lapse and another machine take
+          # the PR over mid-turn. The hub claim is what serializes the
+          # fleet; the local ledger only adds same-machine locking.
           lane_claims_renew "$chosen_repo" "$chosen_number" || exit 0
+        fi
+        if ! "$BIN_DIR/reviewer-claim.sh" renew "$chosen_repo" "$chosen_number" "$wid" >/dev/null 2>&1; then
+          # The local ledger claim is gone (with CLAIM_TTL=0, another
+          # worker's prune deletes it mid-turn). With the hub lease held,
+          # keep beating: the hub claim still serializes every worker. A
+          # local-only claim has no second lock, so its renewer stops.
+          [[ "$hub_claimed" == "1" ]] || exit 0
         fi
       done
     ) &
@@ -732,9 +747,10 @@ run_worker() {
   # verdict (HIVE_WORKER_INSTANCE), and an idle farm still lists its runners.
   export HIVE_WORKER_ROLE="$ROLE"
   export HIVE_WORKER_INSTANCE="worker-$id"
-  # The hub-side claim holder's instance for this worker (see farm_instance).
-  # hive-review-verdict.sh sends it with the verdict so the hub can refuse a
-  # STALE holder's late verdict after another worker took the PR over.
+  # The hub-side claim holder's instance for this worker (composed by
+  # lane_claims_instance). hive-review-verdict.sh sends it with the verdict so
+  # the hub can refuse a STALE holder's late verdict after another worker of
+  # the same login took the PR over.
   LANE_CLAIMS_INSTANCE="$(lane_claims_instance "$id")"
   export HIVE_LANE_CLAIM_INSTANCE="$LANE_CLAIMS_INSTANCE"
   presence_clear_item "worker-$id"

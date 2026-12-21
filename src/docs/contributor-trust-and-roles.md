@@ -182,8 +182,10 @@ so a relay that died without a clean close stops holding a slot when it drops
 out of the report). Local tools that read the review queue over HTTP without a
 relay connection, such as the reviewer farm's workers, are not counted there
 and `--role reviewer` in `bin/clanker-run.sh` is therefore not capped by the
-relay check; the role-work claim surface does count them, one claim per
-working runner, and refuses a new claim at the cap with `429 at_cap`. To see
+relay check; the role-work claim surface does count them — every worker
+instance's claim counts against the login's `max_runners` together, so a farm
+sharing one login cannot multiply the cap by minting instance strings — and
+refuses a new claim at the cap with `429 at_cap`. To see
 what is actually running, the contributor card and Settings > Hub show the
 live count next to each grant, and `GET /api/contribute/role-trust` returns
 `running` and `max_runners` alongside `allowed`, which stays cap-blind.
