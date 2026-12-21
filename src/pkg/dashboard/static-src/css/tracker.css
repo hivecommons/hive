@@ -399,10 +399,10 @@
     .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
     .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
     .ham-row-result-failed { color: var(--red); }
-    /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
-       regressed, and the human-decision chevron itself when its word
-       reads "Sentinel alert · needs human". Danger-tinted from the
-       status token the sentinel pill on the repo card already uses. */
+    /* The one Sentinel pill (#13535 follow-up): the row's badge position,
+       beside needs rebase / regressed. Danger-tinted from the status token
+       the sentinel pill on the repo card already uses; the info tint marks
+       a trusted-author notice. No other item surface draws a second pill. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     /* 072 adoption chip (maintainer-policy, hive PR 14524): "waiting on @author (maintainer, offline 26h) — adopt?" */
@@ -710,7 +710,6 @@
        rest lives under a collapsed Details. */
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
     .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); }
-    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
     .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
@@ -1156,9 +1155,11 @@
        compound rule sits after the disabled one and wins: the working colour, not faint/dashed. */
     .ham-lead-act[aria-busy="true"][aria-disabled="true"] { cursor: progress; opacity: 1; border-style: solid; border-color: var(--cue-work); background: color-mix(in srgb, var(--cue-work) 10%, transparent); color: var(--cue-work); }
     /* One human-gate control per gated row: a segmented pill whose left
-       segment names the reasons (👤 Needs human · review, sentinel) and whose
+       segment names the reasons (👤 Needs human · review, hold) and whose
        right segments are the verbs those reasons determine. Replaces the
-       scattered sentinel chip + Approve + Let hive decide + needs-human pill. */
+       scattered Approve + Let hive decide + needs-human pill. A sentinel
+       reason keeps its verbs and hover but its word rides the row's own
+       Sentinel badge, never this segment. */
     .ham-human-gate { display: inline-flex; align-items: stretch; max-width: 100%; overflow: hidden; border: var(--line-width) solid color-mix(in srgb, var(--amber) 60%, var(--line-subtle)); border-radius: var(--r-pill); background: color-mix(in srgb, var(--amber) 8%, var(--panel)); font-size: var(--fs-xs); line-height: 1.5; vertical-align: middle; }
     .ham-human-gate > .ham-gate-status { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: 0 var(--sp-2) 0 var(--sp-3); border: 0; background: transparent; color: var(--amber); font: inherit; font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-human-gate > .ham-gate-status > .ham-mod-word { overflow: hidden; text-overflow: ellipsis; }

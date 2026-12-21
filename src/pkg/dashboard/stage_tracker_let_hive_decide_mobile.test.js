@@ -110,7 +110,6 @@ function page(phone) {
       wired.push({ overlay: o, submit, close });
       return close;
     },
-    stageTrackerSentinelAlertChipHtml: f => '<span class="ham-plan-chip" title="' + f + '">⚠ Sentinel</span>',
     STAGE_TRACKER_SENTINEL_TIP: 'Sentinel flagged security-relevant changes',
     STAGE_TRACKER_ACTION_LABELS: { 'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…' },
     location: { host: 'hive.example' },

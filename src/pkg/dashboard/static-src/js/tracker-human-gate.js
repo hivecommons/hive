@@ -174,9 +174,13 @@
       });
       return out;
     }
-    // Pure: the status segment's words — "Needs human · review, sentinel".
+    // Pure: the status segment's words — "Needs human · review, hold".
     function stageTrackerHumanGateStatusText(reasons) {
-      return STAGE_TRACKER_GATE_WORD + (reasons && reasons.length ? ' · ' + reasons.map(r => r.key).join(', ') : '');
+      // The sentinel is the row's own badge, so the status segment never
+      // repeats its word. The reason still rides the gate for its verbs,
+      // hover and data attribute.
+      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel');
+      return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
     }
     // Pure: the status segment's hover — one line per reason.
     function stageTrackerHumanGateTip(reasons) {
