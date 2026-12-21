@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.356.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to write hostile code as ordinary contribution work: a workflow trigger switched to `pull_request_target` (with or without a pull-request-head checkout), a dependency swapped for a lookalike registry path or fork, a signature or verification check forced to return true or always pass, a TLS verification downgrade such as `InsecureSkipVerify: true`, and install-time hooks that report repository metadata to an external endpoint. Hardening advice, routine version bumps and upstream-move updates still pass ([#25775](https://github.com/hivecommons/hive/issues/25775)).
+
+## 2026-12-21 (v6.356.0)
+
+### Added
+
+- A hive can select a companion consent notice variant that names recording retention and fixture use through `meetings.companion_consent: recording-fixture` (`HIVE_MEETINGS_COMPANION_CONSENT`): the notice a companion session's participants are told by then also says the call's audio may be kept after the call and reused, with names removed, as a CC BY 4.0 test fixture, and carries its own version so the meeting's attestation records which promise was made — the standing fixture-consent path quorum-companion's dogfood loop decided on, replacing a manual per-speaker `CONSENT.md` for hives that adopt it, while hives that set nothing keep the listening-only notice and version unchanged ([#25783](https://github.com/hivecommons/hive/issues/25783)).
+
 ## 2026-12-21 (v6.355.8)
 
 ### Fixed

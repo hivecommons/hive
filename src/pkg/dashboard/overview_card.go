@@ -1423,6 +1423,15 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
 		}
+		// A 090 PR whose current head the hive's review returned for
+		// changes (the merge verdict's ReviewChangesRequested). A trusted
+		// bot's PR reaches 090 this way when auto_merge.trusted_bot_skip_review
+		// makes the verdict advisory for the stage. A person reads the review
+		// before any merge, so it is Review, never No rule matched
+		// (hivecommons/hive#25802).
+		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.ReviewChangesRequested {
+			return cardBand(cardBandReview, cardStageCode(stage, "review_changes_requested"), "Ready for a hand merge, but the hive's review asked for changes on this commit. Read the review before merging it, or close it.")
+		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)
 	}
