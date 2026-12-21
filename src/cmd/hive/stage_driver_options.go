@@ -86,8 +86,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.StageLabelPolicy = stageLabelPolicyFunc(cfg)
 	opts.StageEngine = stageEngineOptions(cfg, logger)
 	// The review fixer's standing on a head (hivecommons/hive#15744): an
-	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N.
-	opts.FixDispatchStatus = fixDispatchStatusReader()
+	// exhausted fixer parks the hive's own PR at 085 fixer-exhausted:N —
+	// unless the reroute policy (review.fix_exhausted_reroute_attempts) can
+	// still offer the head an untried fixer agent.
+	opts.FixDispatchStatus = fixDispatchStatusReader(cfg)
 	// Merge train (#15117) and adoption (#15307): a member or copy that
 	// would not replay onto its base is handed to the fixer's
 	// rebase-resolve episode under the shared two-attempt guard (#15104);

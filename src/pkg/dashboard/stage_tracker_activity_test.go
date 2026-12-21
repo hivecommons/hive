@@ -803,8 +803,11 @@ func TestStageTrackerActivityCIExcludesMergeGateContexts(t *testing.T) {
 		pr := github.PullRequest{HeadSHA: "head", CIActivity: &github.PRCIActivity{Head: "head", Source: "github-check-runs", ObservedAt: &now,
 			Checks: []github.PRActivityCheck{green("build"), {Name: "tide", State: "pending", Kind: "commit_status"}}}}
 		got := stageTrackerCIActivity(pr, now)
-		if got.State != "unknown" || got.Active || got.ChecksTotal != 1 || got.ChecksPassed != 1 || len(got.ChecksPending) != 0 {
+		if got.State != "passing" || got.Active || got.ChecksTotal != 1 || got.ChecksPassed != 1 || len(got.ChecksPending) != 0 {
 			t.Fatalf("tide counted on head without required set: %+v", got)
+		}
+		if !strings.Contains(got.Caption, "required set unknown") {
+			t.Fatalf("caption must name the unknown required set: %q", got.Caption)
 		}
 	})
 }
@@ -901,5 +904,106 @@ func TestStageTrackerRelistsStaleRunningCI(t *testing.T) {
 	pr := github.PullRequest{Repo: "hivecommons/promptargs", Number: 467, HeadSHA: "head", CIActivity: running(17*time.Minute, inProgress)}
 	if s.stageTrackerRelistStaleCI(pr, now) {
 		t.Fatalf("relisted with no GitHub client")
+	}
+}
+
+// A head whose required-check set is unknown is green for merge admission
+// when every check run observed on it passed: the tracker's decision verbs
+// (approve, merge now, queue merge) used to read it as inconclusive, so a
+// PR the automerge lane would have merged — the merge endpoint enforces
+// the required checks the tracker cannot read — could not be approved or
+// merged from the dashboard (operator ask, 2026-12-21: 13 of 32 open PRs
+// sat on it). A head with a failure, a pending check or no check run at
+// all stays refused.
+func TestStageTrackerCIUnknownRequiredAllPassedIsGreenForAdmission(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	at := now.Add(-5 * time.Minute)
+	run := func(name, state, conclusion string) github.PRActivityCheck {
+		return github.PRActivityCheck{Name: name, State: state, Conclusion: conclusion, Since: &at}
+	}
+	// 94 checks, every one a success: the operator's measured shape.
+	allPassed := &github.PRCIActivity{Head: "head", Source: "github-check-runs", ObservedAt: &now}
+	for i := 0; i < 94; i++ {
+		allPassed.Checks = append(allPassed.Checks, run(fmt.Sprintf("check-%02d", i), "completed", "success"))
+	}
+	oneFailure := *allPassed
+	oneFailure.Checks = append(append([]github.PRActivityCheck(nil), allPassed.Checks...), run("lint", "completed", "failure"))
+	onePending := *allPassed
+	onePending.Checks = append(append([]github.PRActivityCheck(nil), allPassed.Checks...), run("lint", "in_progress", ""))
+	pr := func(a *github.PRCIActivity) github.PullRequest {
+		return github.PullRequest{Repo: "acme/api", Number: 73, HeadSHA: "head", CIActivity: a}
+	}
+
+	got := stageTrackerCIActivity(pr(allPassed), now)
+	if got.State != "passing" || got.Active || got.ChecksPassed != 94 || got.ChecksTotal != 94 {
+		t.Fatalf("all passed with unknown required set: %+v", got)
+	}
+	if !strings.Contains(got.Caption, "required set unknown") || !strings.Contains(got.Caption, "CI green") {
+		t.Fatalf("caption must say green and name the unknown required set: %q", got.Caption)
+	}
+	if !strings.Contains(got.Detail, "merge endpoint enforces the real required checks") {
+		t.Fatalf("detail must say why the green is admissible: %q", got.Detail)
+	}
+	item := StageTrackerItem{Repo: "acme/api", Number: 73, Kind: "pr", Stage: 85, Head: "head",
+		Modifiers: []string{modNeedsDecision}, NeedsHuman: true, CIActivity: got}
+	if s := stageTrackerHumanGateCIState(item); s != gateCIGreen {
+		t.Fatalf("gate ci = %q, want green", s)
+	}
+	if stageTrackerCIGateBlocksVerb(item, decisionActionQueueMerge) {
+		t.Fatal("an all-passed head must not block the merge verbs")
+	}
+
+	failing := stageTrackerCIActivity(pr(&oneFailure), now)
+	if failing.State != "unknown" || failing.ChecksFailed != 1 || failing.Blocker != "lint" {
+		t.Fatalf("one failure with unknown required set must stay refused: %+v", failing)
+	}
+	failingItem := StageTrackerItem{Repo: "acme/api", Number: 73, Kind: "pr", Stage: 85, Head: "head",
+		Modifiers: []string{modNeedsDecision}, NeedsHuman: true, CIActivity: failing}
+	if s := stageTrackerHumanGateCIState(failingItem); s != gateCIInconclusive {
+		t.Fatalf("failing head gate ci = %q, want inconclusive", s)
+	}
+	if !stageTrackerCIGateBlocksVerb(failingItem, decisionActionQueueMerge) {
+		t.Fatal("a failing head must block the merge verbs")
+	}
+
+	zero := stageTrackerCIActivity(github.PullRequest{Repo: "acme/api", Number: 73, HeadSHA: "head"}, now)
+	if zero.State != "unknown" || zero.ChecksTotal != 0 {
+		t.Fatalf("zero checks must stay unknown: %+v", zero)
+	}
+	zeroItem := StageTrackerItem{Repo: "acme/api", Number: 73, Kind: "pr", Stage: 85, Head: "head",
+		Modifiers: []string{modNeedsDecision}, NeedsHuman: true, CIActivity: zero}
+	if s := stageTrackerHumanGateCIState(zeroItem); s != gateCIInconclusive {
+		t.Fatalf("zero-check head gate ci = %q, want inconclusive", s)
+	}
+
+	pending := stageTrackerCIActivity(pr(&onePending), now)
+	if pending.State != "running" || !pending.Active || len(pending.ChecksPending) != 1 {
+		t.Fatalf("pending check must read running, not green: %+v", pending)
+	}
+	pendingItem := StageTrackerItem{Repo: "acme/api", Number: 73, Kind: "pr", Stage: 85, Head: "head",
+		Modifiers: []string{modNeedsDecision}, NeedsHuman: true, CIActivity: pending}
+	if s := stageTrackerHumanGateCIState(pendingItem); s == gateCIGreen {
+		t.Fatal("a running head must not read green")
+	}
+
+	// The observed set is known to be partial, or hive holds required
+	// names it cannot bind: every observed pass is not enough.
+	partial := map[string]func(a *github.PRCIActivity){
+		"workflow held for approval": func(a *github.PRCIActivity) {
+			a.WorkflowApproval = &github.PRWorkflowApproval{Pending: 1, RunIDs: []int64{9}}
+		},
+		"workflow refused to start": func(a *github.PRCIActivity) {
+			a.WorkflowStartupFailures = []github.PRWorkflowStartupFailure{{RunID: 9, Name: "CI"}}
+		},
+		"required names without a producer binding": func(a *github.PRCIActivity) {
+			a.Required = []string{"check-00"}
+		},
+	}
+	for name, mutate := range partial {
+		a := *allPassed
+		mutate(&a)
+		if got := stageTrackerCIActivity(pr(&a), now); got.State == "passing" || strings.Contains(got.Caption, "CI green") {
+			t.Fatalf("%s must not read green: %+v", name, got)
+		}
 	}
 }

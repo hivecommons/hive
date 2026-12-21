@@ -214,6 +214,14 @@ type ReviewConfig struct {
 	// FixerFallbackAfterUndeliverable is the consecutive refusal threshold;
 	// zero uses 3, only when FixerFallbackAgents is non-empty.
 	FixerFallbackAfterUndeliverable int `yaml:"fixer_fallback_after_undeliverable,omitempty" json:"fixer_fallback_after_undeliverable,omitempty"`
+	// FixExhaustedRerouteAttempts is how many fix attempts past the
+	// re-engagement cap (escalation.MaxReEngagements) the reroute policy may
+	// spend before a head parks for a person: an extra attempt is dispatched
+	// to a fixer agent none of the PR's recorded attempts ran on (an explicit
+	// reroute to another clanker), and the head parks only when that too is
+	// exhausted or unavailable. 0 means DefaultFixExhaustedRerouteAttempts;
+	// negative disables the reroute (the cap parks as before).
+	FixExhaustedRerouteAttempts int `yaml:"fix_exhausted_reroute_attempts,omitempty" json:"fix_exhausted_reroute_attempts,omitempty"`
 	// Severity controls which review findings block vs. comment/backlog.
 	Severity ReviewSeverityConfig `yaml:"severity,omitempty" json:"severity,omitempty"`
 	// Backlog controls where non-blocking review findings are filed.

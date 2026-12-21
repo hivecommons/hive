@@ -88,6 +88,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
+	// The reroute policy's read side, resolved per snapshot so a config
+	// reload applies: while it can offer a head an untried fixer agent,
+	// the fixer status below reads fixable instead of exhausted.
+	reroute := review.RerouteViewFromConfig(cfg)
 	sentinelLabel := s.sentinelLabel()
 	bctx := s.blockerOptionsContext()
 	// Resolve the installation once per snapshot, and only when a workflow
@@ -637,7 +641,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		})
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, reroute, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
