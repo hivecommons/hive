@@ -167,8 +167,11 @@ func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, a
 		if err := l.RemoveLabel(ctx, owner, repo, number, lab); err != nil {
 			// A stage label we could not remove must not be joined by the
 			// derived one: that would leave the item wearing two stages.
-			// The next pass retries the removal before the add.
-			if IsStageLabel(lab) {
+			// The next pass retries the removal before the add. The label
+			// is lowercased first because Plan emits a removal in the
+			// spelling it found, and IsStageLabel's prefix cut is
+			// case-sensitive; a mis-cased stray must count the same way.
+			if IsStageLabel(strings.ToLower(strings.TrimSpace(lab))) {
 				stageRemoveFailed = true
 			}
 			if firstErr == nil {
@@ -205,8 +208,9 @@ func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, a
 // IsStageLabel reports whether label is an ordered pipeline stage label
 // (`stage/NNN-slug`, known or stale) as opposed to a health marker under the
 // same prefix. The prefix is case-sensitive, as the stage engine's labels
-// are; Plan lowercases a current label before asking, so a mis-cased
-// duplicate still comes off in the stage write.
+// are; callers that match a label a person may have re-cased (Plan on
+// current labels, applyPlan on a removal that failed) lowercase it first,
+// so a mis-cased duplicate is counted and repaired the same way.
 func IsStageLabel(label string) bool {
 	rest, ok := strings.CutPrefix(label, Prefix)
 	if !ok || len(rest) <= NumberWidth || rest[NumberWidth] != '-' {

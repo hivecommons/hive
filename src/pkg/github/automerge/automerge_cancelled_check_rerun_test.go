@@ -97,6 +97,14 @@ func TestRerunCancelledRequiredCheck(t *testing.T) {
 			{"needs-decision"},
 			{"blocked"},
 			{"do-not-merge/hold"},
+			// The hold family is prefix- and gate-matched, not listed
+			// verbatim: every variant a person can park a PR with counts.
+			{"do-not-merge/wip"},
+			{"do-not-merge/blocked"},
+			{"on-hold"},
+			{"hold/review"},
+			{"decision-needed"},
+			{"ready-for-review"},
 			{stagelabels.NeedsDecision.Label()},
 		} {
 			transport := &cancelledCheckRerunStubTransport{outcome: hgithub.CIShutdownRerunOutcome{Rerun: true}}

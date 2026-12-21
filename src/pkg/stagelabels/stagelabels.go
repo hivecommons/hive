@@ -879,6 +879,10 @@ type Desired struct {
 	ModelManaged []string
 	// ModelPreserve names input label patterns (a trailing * matches any
 	// suffix), even when another stage decision would clear the label.
+	// The stage family is the one exception: stage labels are mutually
+	// exclusive by construction, so a pattern matching a stray
+	// `stage/NNN-*` label never preserves it — Plan removes every stage
+	// label but the one it derives in the same write.
 	ModelPreserve []string
 }
 

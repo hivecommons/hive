@@ -596,6 +596,12 @@ func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, run *
 // was cancelled, including by its own timeout-minutes.
 const sharedCIConclusionCancelled = "cancelled"
 
+// sharedCIConclusionStale is GitHub's own conclusion for a check or run
+// that never finished reporting ("the check suite was not completed in
+// time"). It carries no verdict, like `cancelled`, and a re-run is the only
+// answer that does not push a new head.
+const sharedCIConclusionStale = "stale"
+
 // latestFailedWorkflowRuns returns, per workflow, the newest run for sha when
 // that run completed red: failure, timed_out, or cancelled (a job cut off
 // by timeout-minutes, which is how the shared-CI `mutation` incident of

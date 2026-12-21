@@ -20,7 +20,6 @@ package automerge
 
 import (
 	"context"
-	"strings"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -34,32 +33,32 @@ type cancelledCheckRerunTransport interface {
 	RerunCancelledCheckHead(ctx context.Context, repo string, number int, headSHA, author string) (hgithub.CIShutdownRerunOutcome, error)
 }
 
-// humanHoldLabels are the labels a person puts on a PR to keep the hive out.
-// A held PR is a person's: the cancelled-check re-run never touches it. The
-// stage modifiers are listed alongside the classic holds because any of them
-// parks the PR for a human (package stagelabels doc).
-var humanHoldLabels = []string{
-	"hold",
-	"do-not-merge",
-	"do-not-merge/hold",
-	"needs-human",
-	"needs-decision",
-	"blocked",
-}
+// humanParkLabels are the labels that park a PR for a person without being
+// hold-class: the relay's `needs-human` hand-off marker and the depends-on
+// `blocked` marker. A parked PR is a person's: the cancelled-check re-run
+// never touches it. The hold family itself is not listed here — it comes
+// from the sweep's own hold predicate and the stage modifiers below, so
+// this path grows with the configured hold set instead of a private copy.
+var humanParkLabels = []string{"needs-human", "blocked"}
 
 // sameStageRef reports whether two observations describe the same item.
 func sameStageRef(a, b stageObservation) bool {
 	return a.Owner == b.Owner && a.Repo == b.Repo && a.Number == b.Number
 }
 
-// humanHeld reports whether labels carry a human-held modifier.
-func humanHeld(labels []string) bool {
-	for _, l := range labels {
-		name := strings.ToLower(strings.TrimSpace(l))
-		for _, hold := range humanHoldLabels {
-			if name == hold {
-				return true
-			}
+// humanHeld reports whether labels park the PR for a person: a configured
+// hold (the sweep's single hold predicate, c.isHeld — the generic hold
+// substrings plus the hive-scoped `hive-pause/<id>` and the operator's
+// extras), a stage modifier from the stagelabels hold family (`hold`,
+// `do-not-merge/*`, `needs-decision`, `ready-for-review`,
+// `decision-needed`), or one of the non-hold park markers above.
+func (c *Engine) humanHeld(labels []string) bool {
+	if c.isHeld(labels) || len(stagelabels.Holds(labels)) > 0 {
+		return true
+	}
+	for _, park := range humanParkLabels {
+		if hasLabelFold(labels, park) {
+			return true
 		}
 	}
 	return false
@@ -88,7 +87,7 @@ func (c *Engine) rerunCancelledRequiredCheck(ctx context.Context, obs *stageObse
 	if obs.Detail.HumanChangeRequestHead == obs.HeadSHA {
 		return false
 	}
-	if obs.Hold != nil || humanHeld(obs.Labels) || stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
+	if obs.Hold != nil || c.humanHeld(obs.Labels) || stagelabels.Current(obs.Labels) == stagelabels.NeedsDecision {
 		return false
 	}
 	// Only a red CI reason. Pending is already progressing, and the

@@ -74,15 +74,11 @@ const transientCIRerunMaxPerHead = 1
 // API calls. Counted in the same per-head ledger as the other re-run causes.
 const cancelledCheckRerunMaxPerHead = 1
 
-// sharedCIConclusionStale is GitHub's own conclusion for a check or run
-// that never finished reporting ("the check suite was not completed in
-// time"). It carries no verdict, like `cancelled`, and a re-run is the only
-// answer that does not push a new head.
-const sharedCIConclusionStale = "stale"
-
 // ciHeadRerunCause is what a head-level re-run answers: a runner shutdown
-// (every red run cancelled) or the hive's own transient triage of every
-// failing check (hivecommons/hive#22886).
+// (every red run cancelled), the hive's own transient triage of every
+// failing check (hivecommons/hive#22886), or a cancelled or stale required
+// check on an approved, otherwise-ready PR
+// (hivecommons/forager#145).
 type ciHeadRerunCause struct {
 	// label names the cause in the write-back preview and errors.
 	label string
@@ -200,9 +196,9 @@ func (c *Client) RerunCancelledCheckHead(ctx context.Context, repo string, numbe
 	return c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseCancelledCheck)
 }
 
-// rerunRedCIHead is the re-run behind RerunShutDownCIHead and
-// RerunTransientCIHead; cause sets the budget and whether a non-cancelled
-// red run stops it.
+// rerunRedCIHead is the re-run behind RerunShutDownCIHead,
+// RerunTransientCIHead and RerunCancelledCheckHead; cause sets the budget
+// and whether a non-cancelled red run stops it.
 func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, headSHA, author string, cause ciHeadRerunCause) (CIShutdownRerunOutcome, error) {
 	if c == nil || c.client == nil {
 		return CIShutdownRerunOutcome{}, ErrNoGitHubClient
