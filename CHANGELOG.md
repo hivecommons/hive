@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.356.0)
+
+### Added
+
+- A hive can select a companion consent notice variant that names recording retention and fixture use through `meetings.companion_consent: recording-fixture` (`HIVE_MEETINGS_COMPANION_CONSENT`): the notice a companion session's participants are told by then also says the call's audio may be kept after the call and reused, with names removed, as a CC BY 4.0 test fixture, and carries its own version so the meeting's attestation records which promise was made — the standing fixture-consent path quorum-companion's dogfood loop decided on, replacing a manual per-speaker `CONSENT.md` for hives that adopt it, while hives that set nothing keep the listening-only notice and version unchanged ([#25783](https://github.com/hivecommons/hive/issues/25783)).
+
+## 2026-12-21 (v6.355.8)
+
+### Fixed
+
+- The activity monitor no longer tells you a PR's author "maintains this repository" under "maintainer_policy is ask" when it offers Adopt only because the author's lane is offline; that question now says the lane is offline and carries the reason `adoption:lane-offline` (hivecommons/hive#25710).
+
+## 2026-12-21 (v6.355.7)
+
+### Fixed
+
+- A delta re-review after a hive agent merges the base branch into its own pull request with git no longer asks reviewers to judge the base's files as the PR's change, so reviewers stop asking for the base's work to be split out of the PR and the fixer is not kicked over code that is not the PR's ([#25781](https://github.com/hivecommons/hive/issues/25781)).
+
+## 2026-12-21 (v6.355.6)
+
+### Fixed
+
+- Sandbox GitHub read relay refusals during a credential outage now carry the underlying mint error (`credential_mint_error`) in the throttled refusal WARN, so a `sandbox_relay_refused` self-report names the cause — a missing App installation, a refused permission or a token-endpoint outage — instead of only "credential unavailable" ([#25778](https://github.com/hivecommons/hive/issues/25778)).
+
+## 2026-12-21 (v6.355.5)
+
+### Fixed
+
+- Reviewer-farm and scanner workers now claim their lane items through the hive's role-work registry with a `login#instance` holder, so workers sharing one GitHub login on different machines can no longer all pick the same top-ranked item (measured live as 14 of 15 reviewers on one PR); the claim is a renewed lease that any runner takes over when its holder dies, and a stale holder's late review verdict is refused instead of double-posting ([#25726](https://github.com/hivecommons/hive/pull/25726)). A grant's `max_runners` still bounds how many claims the login's whole worker fleet may hold together, and the per-worker fan-out bounds one instance.
+
 ## 2026-12-21 (v6.355.4)
 
 ### Fixed

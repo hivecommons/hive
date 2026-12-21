@@ -99,6 +99,92 @@ func TestStartCompanionRecordsConsentAndPostsTheNoticeToTheOutbox(t *testing.T) 
 	}
 }
 
+// newVariantManager is newTestManager with the companion consent variant set.
+func newVariantManager(t *testing.T, q Quorum, variant string) *Manager {
+	t.Helper()
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewManager(Options{
+		Store: st, Quorum: q, BotName: "hive (notes)", ConsentText: testConsent,
+		CompanionConsent: variant,
+		LobbyTimeout:     time.Minute, ReconnectMin: 5 * time.Millisecond, ReconnectMax: 20 * time.Millisecond,
+		ConsentRetry: time.Millisecond, ResumeAttempts: 1, ResumeBackoff: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m
+}
+
+// TestCompanionConsentNoticeVariants pins the notice resolution: the empty
+// name is the default notice, the recording-fixture variant its own version
+// and a text that names retention and fixture use, and nothing else resolves.
+func TestCompanionConsentNoticeVariants(t *testing.T) {
+	if v, text, ok := CompanionConsentNotice(""); !ok || v != CompanionConsentVersion || text != CompanionConsentText {
+		t.Fatalf("default = %q, %q, %v", v, text, ok)
+	}
+	v, text, ok := CompanionConsentNotice(CompanionConsentRecordingFixture)
+	if !ok || v != CompanionRecordingConsentVersion || text != CompanionRecordingConsentText {
+		t.Fatalf("recording-fixture = %q, %q, %v", v, text, ok)
+	}
+	if v == CompanionConsentVersion {
+		t.Fatal("the variant must carry its own version, or an attestation could not say which promise was made")
+	}
+	for _, want := range []string{"kept after the call", "test fixture", "CC BY 4.0", "names removed"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("recording-fixture notice does not name %q: %q", want, text)
+		}
+	}
+	if v, _, ok := CompanionConsentNotice("typo"); ok || v != "" {
+		t.Fatalf("unknown variant = %q, %v", v, ok)
+	}
+}
+
+// TestStartCompanionRecordingConsentVariant checks that a hive that selected
+// the recording-fixture variant serves it: a start must acknowledge the
+// variant's version (the default notice's version no longer works) and the
+// meeting records the variant's version (#25783).
+func TestStartCompanionRecordingConsentVariant(t *testing.T) {
+	m := newVariantManager(t, newCompanionFake(), CompanionConsentRecordingFixture)
+	ctx := context.Background()
+
+	// The info the companion would fetch names the variant's notice.
+	if v, text := m.CompanionConsentNotice(); v != CompanionRecordingConsentVersion || text != CompanionRecordingConsentText {
+		t.Fatalf("notice = %q, %q", v, text)
+	}
+	// The default notice's version is no longer the current one.
+	req := validStart()
+	if _, err := m.StartCompanion(ctx, req); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("default version accepted = %v", err)
+	}
+	req.ConsentVersion = CompanionRecordingConsentVersion
+	mt, err := m.StartCompanion(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mt.Companion == nil || mt.Companion.ConsentVersion != CompanionRecordingConsentVersion {
+		t.Fatalf("companion info = %+v", mt.Companion)
+	}
+}
+
+// TestStartCompanionUnknownConsentVariant refuses a start on a manager
+// configured with a notice variant no hive can serve, instead of silently
+// downgrading the promise to the default notice.
+func TestStartCompanionUnknownConsentVariant(t *testing.T) {
+	m := newVariantManager(t, newCompanionFake(), "typo")
+	if v, text := m.CompanionConsentNotice(); v != CompanionConsentVersion || text != CompanionConsentText {
+		t.Fatalf("unknown variant fell back to %q, %q", v, text)
+	}
+	req := validStart()
+	req.ConsentVersion = CompanionConsentVersion
+	if _, err := m.StartCompanion(context.Background(), req); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unknown variant accepted = %v", err)
+	}
+}
+
 func TestStartCompanionRefusals(t *testing.T) {
 	m := newTestManager(t, newCompanionFake(), time.Minute)
 	ctx := context.Background()
