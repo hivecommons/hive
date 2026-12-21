@@ -891,7 +891,7 @@ type relayHelperSpec struct {
 	image      string
 	uid, gid   int
 	entrypoint string
-	envArgs    []string // explicit NAME=VALUE (non-secret) args
+	envArgs    []string // explicit NAME=VALUE (non-secret) args, or a bare NAME the runtime reads from the launcher env (a secret)
 	mounts     []relayHelperMount
 	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
 	// only the rootless-Docker chown helper needs any.
@@ -899,6 +899,18 @@ type relayHelperSpec struct {
 	// network keeps the helper on the default network; only the hub
 	// admission preflight and the local-model hostname resolution need it.
 	network bool
+	// hostNetwork runs the helper on the HOST's network stack instead: only
+	// the #25178 gateway forwarder, which must bind the container bridge's
+	// gateway address and reach the host's loopback — the network position
+	// the Justfile's host-run forwarder has. Incompatible with network (the
+	// default bridge), and never used for the relay container itself.
+	hostNetwork bool
+	// detached runs the helper with -d and the given --name instead of --rm:
+	// only the #25178 gateway forwarder, a long-lived helper whose lifetime
+	// the launch owns (cleanup removes it by name; a launcher killed without
+	// cleanup is swept by the next launch of the instance).
+	detached bool
+	name     string
 	// liveTree: the helper touches a staging tree the RUNNING contributor
 	// container has mounted (the omp sync-back timer). Under podman with
 	// SELinux a :Z mount would relabel that tree with the helper's own MCS
@@ -938,8 +950,16 @@ var relayHelperCapsChown = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH"}
 // label (:Z, :ro,Z), docker none; a spec.liveTree helper gets no label at
 // all and runs with label separation disabled instead.
 func relayHelperArgv(spec relayHelperSpec) []string {
-	argv := []string{spec.runtime, "run", "--rm"}
-	if !spec.network {
+	argv := []string{spec.runtime, "run"}
+	if spec.detached {
+		argv = append(argv, "-d", "--name="+spec.name)
+	} else {
+		argv = append(argv, "--rm")
+	}
+	switch {
+	case spec.hostNetwork:
+		argv = append(argv, "--network", "host")
+	case !spec.network:
 		argv = append(argv, "--network=none")
 	}
 	argv = append(argv, "--security-opt=no-new-privileges", "--cap-drop=ALL")
@@ -1039,6 +1059,9 @@ type relayLaunchStaging struct {
 	ghStage          string
 	configStage      string
 	containerStarted bool
+	// forwarderContainer is the #25178 gateway forwarder this launch started,
+	// named so cleanup can remove it with the relay's own container.
+	forwarderContainer string
 	// rootlessStages are the trees the rootless-Docker chown handed to uid
 	// 1000; cleanup hands them back before removing them.
 	rootlessStages []string
@@ -1578,16 +1601,24 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 		st.rootlessStages = rootlessStages
 	}
 
-	envArgs, err := p.containerEnvArgs(ctx, stage)
+	envArgs, err := p.containerEnvArgs(ctx, stage, st)
 	if err != nil {
 		cleanup("")
 		return err
 	}
 	containerName := "hive-contributor-" + InstanceName(p.cfg.Name)
+	// #25178: with a local model server, docker on Linux needs the host alias
+	// mapped to the host gateway (podman defines its own alias); the Justfile
+	// adds the same mapping inside its model-server block.
+	hostAlias := ""
+	if p.env.value(envModelServerURL) != "" && p.runtime != "podman" {
+		hostAlias = "host.docker.internal:host-gateway"
+	}
 	argv := relayRunArgv(relayRunSpec{
 		runtime: p.runtime, image: p.image, name: containerName,
 		memory: p.containerMemory(), cpus: p.containerCPUs(),
-		netHost: stage.netHost, volSuf: p.volSuf(), roSuf: p.roSuf(),
+		netHost: stage.netHost, hostAlias: hostAlias,
+		volSuf: p.volSuf(), roSuf: p.roSuf(),
 		configMountSrc: configMountSrc, envStage: st.envStage,
 		cliMounts: stage.mounts, cliEnvArgs: stage.envArgs,
 		ghMountSrc: ghMountSrc, ghSigninMounts: ghSigninMounts,
@@ -1851,6 +1882,13 @@ func (p *relayLaunchPlan) cleanup(st *relayLaunchStaging, finalExit string) {
 	if st.containerStarted {
 		_, _ = relayRuntimeOutput(bgCtx, p.env.environ(), p.runtime, "rm", "-f", "hive-contributor-"+InstanceName(p.cfg.Name))
 	}
+	// #25178: the gateway forwarder lives exactly as long as the relay's
+	// container; stop it before the launch ends. (A launcher killed without
+	// cleanup leaves it behind, and the next launch of this instance removes
+	// it by name before starting its own.)
+	if st.forwarderContainer != "" {
+		_, _ = relayRuntimeOutput(bgCtx, p.env.environ(), p.runtime, "rm", "-f", st.forwarderContainer)
+	}
 	// #7922: write the container's newer omp credential row back before the
 	// copy is destroyed — the host's row holds a revoked refresh token
 	// otherwise. Narrow by construction (only the selected provider's
@@ -1909,8 +1947,10 @@ func (p *relayLaunchPlan) chownStages(ctx context.Context, owner string, dirs []
 // state args (the relay's status, PID record, audit and token cache live in
 // the mounted config dir), the provider credentials by NAME only (values
 // never appear in the runtime argv), this run's model and effort selection,
-// the quota reserve, the local model server and the quota pool.
-func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBackendStage) ([]string, error) {
+// the quota reserve, the local model server and the quota pool. st records
+// the #25178 gateway forwarder this call may start, so the launch's cleanup
+// removes it with the container.
+func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBackendStage, st *relayLaunchStaging) ([]string, error) {
 	env := p.env
 	args := []string{
 		"-e=HIVE_HUB=" + p.hub,
@@ -1978,7 +2018,7 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 	// through the runtime's host alias, never host networking. The saved URL
 	// is re-checked (a public host is refused) and a loopback host is
 	// rewritten to the alias, by the same lib the Justfile runs.
-	if url := env.value("HIVE_LOCAL_MODEL_URL"); url != "" {
+	if url := env.value(envModelServerURL); url != "" {
 		switch p.backend {
 		case "claude", "codex", "opencode":
 		default:
@@ -1988,16 +2028,47 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		if p.runtime == "podman" {
 			alias = "host.containers.internal"
 		}
-		endpoint, err := p.runImageHelperNet(ctx, "node", nil, nil, "/usr/local/bin/lib/local-model-endpoint.js", url, alias)
+		// #25178: on a Linux host the alias lands on the container network's
+		// gateway address, which a model server bound only to loopback does
+		// not answer. The Justfile asks the forwarder helper --plan and runs
+		// --serve on the host; this launcher makes the same decision in Go
+		// (relayModelForwarderPlan) and runs --serve as a detached
+		// --network host container from the image, stopped with the relay's
+		// own by cleanup. Where the runtime translates the alias itself
+		// (Docker Desktop, rootless runtimes, podman machine) or the server
+		// already listens on the gateway, the plan says no and the alias
+		// endpoint stands.
+		//
+		// The forwarder authenticates every connection with the relay's model
+		// server key and the launch fails closed without one (#25634 review):
+		// the gateway is reachable beyond this relay's container.
+		helperArgs := []string{url, alias}
+		modelKey := ""
+		if keyEnv := env.value(envModelServerKey); keyEnv != "" {
+			modelKey = env.value(keyEnv)
+		}
+		forwarder, err := p.startModelForwarder(ctx, url, modelKey, st)
+		if err != nil {
+			return nil, err
+		}
+		if forwarder != nil {
+			helperArgs = append(helperArgs, strconv.Itoa(forwarder.port))
+		}
+		endpoint, err := p.runImageHelperNet(ctx, "node", nil, nil, append([]string{"/usr/local/bin/lib/local-model-endpoint.js"}, helperArgs...)...)
 		if err != nil {
 			return nil, fmt.Errorf("the relay's local model server URL %s is not usable: %s", url, strings.TrimSpace(endpoint))
 		}
 		args = append(args, "-e=HIVE_LOCAL_MODEL_ENDPOINT="+strings.TrimSpace(endpoint))
-		if keyEnv := env.value("HIVE_LOCAL_MODEL_KEY_ENV"); keyEnv != "" && env.value(keyEnv) != "" {
-			env.set("HIVE_LOCAL_MODEL_KEY", env.value(keyEnv))
+		if modelKey != "" {
+			env.set("HIVE_LOCAL_MODEL_KEY", modelKey)
 			args = append(args, "-e=HIVE_LOCAL_MODEL_KEY")
 		}
-		fmt.Fprintf(p.stderr, "Local model server: %s (from the container)\n", strings.TrimSpace(endpoint))
+		if forwarder != nil {
+			fmt.Fprintf(p.stderr, "Local model server: %s (from the container, via the gateway forwarder %s:%d -> %s:%d)\n",
+				strings.TrimSpace(endpoint), forwarder.bind, forwarder.port, forwarder.targetHost, forwarder.targetPort)
+		} else {
+			fmt.Fprintf(p.stderr, "Local model server: %s (from the container)\n", strings.TrimSpace(endpoint))
+		}
 	}
 	// Quota-guard command path (#6953): the pool dir is mounted, and shared
 	// (podman gets the shared z label, not the private Z, so a second
@@ -2030,9 +2101,15 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 // relayRunSpec is everything relayRunArgv needs; a pure builder so tests can
 // pin the contributor container's argv.
 type relayRunSpec struct {
-	runtime, image, name     string
-	memory, cpus             string
-	netHost                  bool
+	runtime, image, name string
+	memory, cpus         string
+	netHost              bool
+	// hostAlias, when set, adds a --add-host mapping for the local model
+	// server's alias (#25178): docker on Linux has no host.docker.internal
+	// of its own (Docker Desktop translates it), so it is mapped to the host
+	// gateway the way the Justfile does. Empty for podman, which defines
+	// host.containers.internal itself.
+	hostAlias                string
 	volSuf, roSuf            string
 	configMountSrc, envStage string
 	cliMounts, cliEnvArgs    []string
@@ -2064,6 +2141,9 @@ func relayRunArgv(spec relayRunSpec) []string {
 	}
 	if spec.netHost {
 		argv = append(argv, "--network", "host")
+	}
+	if spec.hostAlias != "" {
+		argv = append(argv, "--add-host="+spec.hostAlias)
 	}
 	argv = append(argv,
 		"-v="+spec.configMountSrc+":/home/dev/.config/hive"+spec.volSuf,

@@ -19,6 +19,9 @@ func TestCIAwarenessDefaultsAreSafe(t *testing.T) {
 	if c.EffectiveLookbackRuns() != 50 || c.EffectivePercentile() != 90 || c.EffectiveMarginMinutes() != 10 || c.EffectiveMaxSoakMinutes() != 360 {
 		t.Fatalf("unset defaults = %d runs p%d +%dm max %dm", c.EffectiveLookbackRuns(), c.EffectivePercentile(), c.EffectiveMarginMinutes(), c.EffectiveMaxSoakMinutes())
 	}
+	if got := c.EffectiveMaxAdvisoryHoldMinutes(); got != DefaultCIAwarenessMaxAdvisoryHoldMinutes {
+		t.Fatalf("unset max_advisory_hold_minutes = %d, want %d", got, DefaultCIAwarenessMaxAdvisoryHoldMinutes)
+	}
 	if got := c.EffectiveHoldLabels(); !slices.Equal(got, []string{"needs-e2e"}) {
 		t.Fatalf("hold labels = %v", got)
 	}
@@ -44,6 +47,7 @@ auto_merge:
     percentile: 75
     margin_minutes: 0
     max_soak_minutes: 120
+    max_advisory_hold_minutes: 45
     block_on_failed_runs: false
     ignore_workflows: [" Labeler ", "stale.yml"]
     hold_labels: []
@@ -64,6 +68,9 @@ auto_merge:
 	}
 	if c.EffectivePercentile() != 75 || c.EffectiveMarginMinutes() != 0 || c.EffectiveMaxSoakMinutes() != 120 {
 		t.Fatalf("explicit = p%d +%dm max %dm", c.EffectivePercentile(), c.EffectiveMarginMinutes(), c.EffectiveMaxSoakMinutes())
+	}
+	if c.EffectiveMaxAdvisoryHoldMinutes() != 45 {
+		t.Fatalf("max_advisory_hold_minutes = %d, want 45", c.EffectiveMaxAdvisoryHoldMinutes())
 	}
 	if got := c.EffectiveIgnoreWorkflows(); !slices.Equal(got, []string{"labeler", "stale.yml"}) {
 		t.Fatalf("ignore = %v", got)
@@ -90,6 +97,7 @@ func TestCIAwarenessValidate(t *testing.T) {
 		{CIAwarenessConfig{Percentile: -5}, "percentile"},
 		{CIAwarenessConfig{MarginMinutes: &neg}, "margin_minutes"},
 		{CIAwarenessConfig{MaxSoakMinutes: -10}, "max_soak_minutes"},
+		{CIAwarenessConfig{MaxAdvisoryHoldMinutes: -1}, "max_advisory_hold_minutes"},
 	} {
 		if err := tc.c.Validate(); err == nil || !strings.Contains(err.Error(), "auto_merge.ci_awareness."+tc.want) {
 			t.Errorf("%+v: err = %v, want one naming %s", tc.c, err, tc.want)

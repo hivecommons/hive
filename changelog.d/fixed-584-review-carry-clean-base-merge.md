@@ -1,0 +1,1 @@
+- An approving review is now carried across a clean merge of the base branch made by the hive's own update-branch, instead of resetting the pull request to not_started and paying a fresh reviewer for an unchanged patch; the new head is read back with retries because GitHub makes the merge asynchronously (hivecommons/pluk#584).

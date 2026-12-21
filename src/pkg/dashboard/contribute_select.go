@@ -330,6 +330,18 @@ const (
 	filterRoleMismatch               = "role_mismatch"
 	filterConfigFilter               = "denied_by_filter"
 	filterAssignedToOthers           = "assigned_to_others"
+	// filterRepoOutOfScope (the silent-drop half of the 2026-12-20 role-work
+	// incident): the connection's
+	// acknowledged repo scope excludes the repository. Counted so a scoped
+	// relay's "N listed items were not offered to you" arithmetic accounts for
+	// every item it can see rather than silently omitting the out-of-scope
+	// ones.
+	filterRepoOutOfScope = "repo_out_of_scope"
+	// filterRepoPushHold: this contributor's fork-push hold books the whole
+	// repository against them (contribute_repo_push_hold.go). The
+	// no_matching_work message already names the repositories; the count says
+	// how many items they hold.
+	filterRepoPushHold = "repo_push_hold"
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -691,6 +703,11 @@ const evalAssignType = "eval_assign"
 // other answer, including a production task and every operator or policy
 // refusal, is returned unchanged.
 func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
+	// hivecommons/hive#25133: a reviewer ClankeR takes review-queue work
+	// only, never issue tasks or eval.
+	if h.isClankerReviewer(c) {
+		return h.offerClankerReviewTask(c, time.Now())
+	}
 	selectProduction := h.evalSelectProduction
 	if selectProduction == nil {
 		selectProduction = h.selectTask
@@ -1238,6 +1255,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 		}
 		if !inScope {
+			// Counted, not silent (the 2026-12-20 role-work incident). A scoped
+			// relay's refused-ready
+			// summary must account for every listed item; an out-of-scope
+			// repository dropped without a count made an eligible item in a
+			// second repo invisible - neither offered nor named as withheld.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterRepoOutOfScope] += len(repo.ActionableIssues)
 			continue
 		}
 		if !eligible {
@@ -1276,6 +1300,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// #7869: the App could not mint a token scoped to this repo moments ago
 			// (renamed / deleted / dropped from the installation). Offering its items
 			// would fail the same way; skip the whole repo until the cooldown lapses.
+			// The skip is COUNTED, never silent - measured live (2026-12-20), an
+			// eligible unclaimed issue in an unmintable second repo was neither
+			// offered nor named in the relay's "N listed items were not offered
+			// to you" summary, so it was never dispatched and nobody could tell
+			// why.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[taskUnavailableRepoUnmintable] += len(repo.ActionableIssues)
 			h.logger.Info("[contribute-ws] skip: repo excluded after a repo-scoped token mint failure",
 				"repo", repo.Full, "items", len(repo.ActionableIssues))
 			continue
@@ -1288,6 +1319,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// nothing is booked against its issues. Logged once per hold, not on
 		// every scan.
 		if hold, held, first := h.contributorRepoPushHoldSkip(contributorFlapIdentity(c), repo.Full, time.Now()); held {
+			// Counted like every other drop: the message names the
+			// held repositories, and the filtered count says how many items
+			// they hold so the relay's arithmetic is total.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterRepoPushHold] += len(repo.ActionableIssues)
 			pushHeldRepos = append(pushHeldRepos, hold)
 			if first {
 				h.logger.Info("[contribute-ws] skip: "+contributorRepoPushHoldReason,
@@ -1840,12 +1876,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if unmintableRepoSeen {
 			// #14003: retain the recorded failure on later ready requests,
-			// not only in the selection call that discovered it.
-			return h.taskUnavailable(taskUnavailableRepoUnmintable)
+			// not only in the selection call that discovered it. The 2026-12-20
+			// role-work incident's own shape: the
+			// filtered counts ride along, so the relay's "N listed items were
+			// not offered to you" summary accounts for every item — the
+			// unmintable repository's issues AND the claimed / tracker drops
+			// of the same pass. Measured live, this bare answer is what made
+			// an eligible item in a second repo invisible.
+			msg := h.taskUnavailable(taskUnavailableRepoUnmintable)
+			msg.Filtered = filtered
+			return msg
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)
-			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure} {
+			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure, filterRepoOutOfScope} {
 				if count := filtered[reason]; count > 0 {
 					if msg.Filtered == nil {
 						msg.Filtered = make(map[string]int)
