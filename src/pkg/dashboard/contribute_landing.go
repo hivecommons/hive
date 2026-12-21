@@ -349,6 +349,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-time{color:var(--text-muted);font-size:var(--fs-sm);white-space:nowrap;flex-shrink:0}
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
+.cc-model-why{color:var(--cc-red)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
 @media(max-width:768px){.page{flex-direction:column}.sidebar{border-left:none;border-top:1px solid var(--line-strong);max-width:none;max-height:300px}}
 /* Management & Operations tab chrome — additive, does not touch onboarding content */
@@ -8578,36 +8579,62 @@ function ccEffortWithSource(o){
   return esc(ef)+' &middot; '+esc(src);
 }
 // ccModelStatusPhrase renders a resolved_model_status (hivecommons/hive#25034)
-// for the "router alias (upstream unknown: …)" marker, mirroring the Go
-// resolvedModelStatusPhrase. A status this page does not know (a newer
-// relay's) renders as sent, already bounded hub-side. Already escaped; ''
-// when there is nothing to say.
+// in plain words for the "real model unknown (…)" marker, mirroring the Go
+// resolvedModelStatusPhrase (hivecommons/hive#25789). ok and not_litellm
+// give no reason. A status this page does not know (a newer relay's) is named
+// as sent, already bounded hub-side. Already escaped; '' when there is nothing
+// to say.
 function ccModelStatusPhrase(st){
   st=String(st||'').trim();
-  if(!st)return '';
+  if(!st||st==='ok'||st==='not_litellm')return '';
   var known={
-    not_litellm:'the backend is not litellm',
-    no_endpoint:'HIVE_LITELLM_ENDPOINT is not set',
-    bad_endpoint:'HIVE_LITELLM_ENDPOINT is not a plain http(s) URL',
-    no_key:'no HIVE_LITELLM_API_KEY is set and the proxy answered 401',
-    timeout:'the model info lookup timed out',
-    bad_json:'the model info answer was not usable JSON',
-    error:'the model info request failed',
-    alias_missing:'the alias has no deployment in /model/info',
-    alias_ambiguous:'the alias maps to more than one upstream',
-    alias_invalid_upstream:"the alias's upstream is missing or invalid"
+    no_endpoint:"the relay wasn't told where their LiteLLM proxy is",
+    bad_endpoint:'the LiteLLM proxy address is malformed',
+    no_key:'no LiteLLM key was set for the lookup',
+    http_403:'their LiteLLM proxy refused the lookup',
+    timeout:"their LiteLLM proxy didn't answer in time",
+    bad_json:'the lookup to their LiteLLM proxy failed',
+    error:'the lookup to their LiteLLM proxy failed',
+    alias_missing:"their proxy doesn't list this alias",
+    alias_ambiguous:'this alias spreads requests over several models',
+    alias_invalid_upstream:'their proxy lists no usable model for this alias'
   };
   if(known[st])return esc(known[st]);
   var m=/^http_(\d+)$/.exec(st);
-  if(m)return esc('proxy answered '+m[1]+' to /model/info');
-  return esc('lookup status '+st);
+  if(m)return esc('their LiteLLM proxy returned error '+m[1]);
+  return esc('unrecognized lookup result '+st);
 }
-function ccModelStatusTip(st){return '';}
+// ccModelStatusTip is the tooltip on the red reason (hivecommons/hive#25789):
+// what the alias is, why its real model is unknown, and the contributor's fix.
+// Already escaped; '' when ccModelStatusPhrase gives no reason.
+function ccModelStatusTip(st){
+  st=String(st||'').trim();
+  if(!ccModelStatusPhrase(st))return '';
+  var asked='The hive asked that proxy which model the alias points to, and ';
+  var keyFix='set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.';
+  var reach='check that the proxy at HIVE_LITELLM_ENDPOINT is reachable from the relay.';
+  var known={
+    no_endpoint:['The relay was not told where that proxy is (HIVE_LITELLM_ENDPOINT is not set)','set HIVE_LITELLM_ENDPOINT to the proxy\'s URL.'],
+    bad_endpoint:['The proxy address the relay was given (HIVE_LITELLM_ENDPOINT) is not a plain http(s) URL','set HIVE_LITELLM_ENDPOINT to the proxy\'s http:// or https:// URL.'],
+    no_key:[asked+'the proxy asked for a key (HTTP 401) but none was set',keyFix],
+    http_403:[asked+'the proxy refused (HTTP 403)',keyFix],
+    timeout:[asked+'the proxy did not answer in time',reach],
+    bad_json:[asked+'the answer was not usable JSON','check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy itself.'],
+    error:[asked+'the request failed before the proxy answered',reach],
+    alias_missing:['That proxy\'s model list has no entry for this alias','make sure the model name the agent uses is a model_name in the proxy\'s config.'],
+    alias_ambiguous:['That proxy spreads this alias over more than one model','point the alias at a single model if runs should be credited to it.'],
+    alias_invalid_upstream:['That proxy\'s entry for this alias names no usable model','set litellm_params.model for this alias to the real model name (64 characters at most).']
+  };
+  var m=/^http_(\d+)$/.exec(st);
+  var k=known[st]||(m?[asked+'the proxy answered with an error (HTTP '+m[1]+')','check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy and that HIVE_LITELLM_API_KEY is accepted there.']:['The relay reported a lookup result this dashboard does not recognize ('+st+')','']);
+  return esc('This name is an alias set up in the contributor\'s own LiteLLM proxy. '+k[0]+', so this run isn\'t credited to any specific model.'+(k[1]?' Fix on the contributor\'s side: '+k[1]:''));
+}
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
-// router_alias with no resolved_model reads "alias &middot; router alias
-// (upstream unknown)", or "… (upstream unknown: why)" when the relay reported
-// why its LiteLLM lookup did not resolve (#25034), one with a resolved_model
+// router_alias with no resolved_model reads "alias &middot; real model
+// unknown", or "… real model unknown (why), the reason in red with a tooltip"
+// when the relay reported why its LiteLLM lookup did not resolve (#25034,
+// #25789), one with a resolved_model
 // reads "alias &rarr; resolved", a source the hub stored as unknown (the relay
 // sent none it recognized, #23794) reads "model &middot; model source unknown" so
 // it is never shown as a concrete model, and observed / configured / absent
@@ -8632,7 +8659,8 @@ function ccModelWithSource(o,model){
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   var why=ccModelStatusPhrase(o.resolved_model_status);
-  return esc(m)+' &middot; router alias (upstream unknown'+(why?': '+why:'')+')';
+  if(!why)return esc(m)+' &middot; real model unknown';
+  return esc(m)+' &middot; <span class="cc-model-why" title="'+ccModelStatusTip(o.resolved_model_status)+'">real model unknown ('+why+')</span>';
 }
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model
