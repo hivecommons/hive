@@ -141,6 +141,9 @@ func TestScannerLaneReturnsTheBoardsActionableBand(t *testing.T) {
 		if w.Reason != filterRoleMismatch {
 			t.Fatalf("#%d withheld reason = %q, want %q", n, w.Reason, filterRoleMismatch)
 		}
+		if w.Detail == "" || w.Detail == w.Reason {
+			t.Errorf("#%d detail = %q, want a sentence and not the raw code", n, w.Detail)
+		}
 	}
 }
 

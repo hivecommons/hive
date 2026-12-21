@@ -32,6 +32,8 @@ func cardLaneReasonBand(reason, code string) (OverviewCardBand, bool) {
 		return cardBand(cardBandNotWork, code, "A standing meta-tracker; its child issues carry the work."), true
 	case withheldReasonPartiallyAddressed:
 		return cardBand(cardBandDecide, code, "It is marked partially-addressed; a person decides what remains."), true
+	case filterRoleMismatch:
+		return cardBand(cardBandNotWork, code, "It is not in this role's lane; another role or stage owns it."), true
 	case withheldReasonSettledAfterPush:
 		return cardBand(cardBandWorking, code, "It was released after a push; CI or review owns it until its head moves."), true
 	case withheldReasonClosedRow, withheldReasonUnreadableRow, withheldReasonDuplicateRow, withheldReasonUnclassified:
