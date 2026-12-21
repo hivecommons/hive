@@ -43,9 +43,13 @@ func stageTrackerCoveredByUnstagedPR(items []StageTrackerItem) {
 			continue
 		}
 		// Every linked PR is stage 0: name the one the coverage claim rests
-		// on (the first) and say what is missing.
+		// on (the first) and say what is missing. The caption names no
+		// mechanism (why the PR is unstaged — no lane opinion, a hold, a
+		// draft, or a snapshot that does not carry the PR's row): the
+		// snapshot cannot tell those apart, and the fact that carries the
+		// message is that nothing is working it.
 		pr := it.LinkedPRs[0]
 		it.Caption = "An open PR #" + strconv.Itoa(pr.Number) +
-			" is linked to cover this issue, but it has no stage yet — no lane has placed it and nothing is working it, so this issue is not progressing until it is"
+			" is linked to cover this issue, but it has no stage yet and nothing is working it, so this issue is not progressing until it is"
 	}
 }

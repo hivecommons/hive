@@ -1454,6 +1454,13 @@ func resolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 // (the hold is the reason it is not staged, and the board narrates the hold
 // rather than the stage pass), a draft (a draft has no stage of its own and
 // the deriver abstains on it), and one already merged.
+//
+// It is deliberately cheaper than the deriver, not equivalent to it: the
+// deriver also refuses a PR whose lane did not evaluate the head this pass
+// (mergeable-unknown, base-refresh merge guard) and reads the wider
+// stagelabels.Holds park set. Such a PR passes here, reaches the reconciler
+// batch and abstains there — no write, just the fresh read — so the two
+// refusal sets disagree only in the safe, abstain direction.
 func stageEntryRungEligible(obs stageObservation, store *stagelabels.Store, key string) bool {
 	if obs.Merged || obs.Reason == approveUnholdReasonDraft {
 		return false

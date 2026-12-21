@@ -127,12 +127,22 @@ func TestRememberedPRNotForcedBackToEntryRung(t *testing.T) {
 func TestHeldPRNotPlacedByEntryRung(t *testing.T) {
 	s := newStagePassEngine(t, StageLabelPolicy{Enabled: true})
 
-	labels, _ := s.pass(t, 7, "aaa", handoffLanes(), "hold")
+	labels, held := s.pass(t, 7, "aaa", handoffLanes(), "hold")
 	if got := stageLabelOf(labels); got != "" {
 		t.Fatalf("held PR was forced into %q", got)
 	}
 	if _, ok := s.e.stageStoreOrShared().Get(stageKey("acme", "widget", 7)); ok {
 		t.Fatal("held PR got a store record, so the board would read it as placed")
+	}
+	// The refused item must count as skipped exactly once more than the
+	// same pass without the hold (which places the PR): the Skipped
+	// counter is the pass's record of "seen, deliberately not placed", and
+	// a mutation of the increment survived the suite (#17349) because no
+	// test read it. The held and plain passes see the same observations
+	// otherwise, so the difference isolates this one item.
+	_, plain := s.pass(t, 7, "aaa", handoffLanes())
+	if held.Skipped != plain.Skipped+1 {
+		t.Fatalf("held pass skipped %d, plain pass skipped %d; the refused item must count once", held.Skipped, plain.Skipped)
 	}
 }
 

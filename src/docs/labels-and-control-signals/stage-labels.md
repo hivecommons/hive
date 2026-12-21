@@ -457,8 +457,13 @@ lane has an opinion about a PR that has never been staged (the hive's own
 adoption and supersede PRs get `app-authored` from both the trusted-author
 and the contributor lane, which is a hand-off, not an opinion), the pass
 places it on the ladder's entry rung, `050-review-pending`, from the facts it
-already holds — open, no `stage/*` label, no store record, no hold
-(`stageengine.entryRungPRDecision`). The rung is a weak opinion: any lane's
+already holds — open, no `stage/*` label, no store record, no hold, not a
+draft, and no lane sat the head out this pass (a mergeable state still
+unknown, or a merge to the destination in flight, says nothing about the PR,
+so the rung waits for a pass that actually looked)
+(`stageengine.entryRungPRDecision`). When any of those refuse, `000-new`
+lasts until one of them changes — a held or draft PR keeps its stage-0 row
+for as long as it is held or a draft. The rung is a weak opinion: any lane's
 real opinion on a later pass replaces it. A PR the store remembers is never
 re-placed, so a pass that lost its lane opinions cannot churn it, and a held
 PR is never forced into a stage — the hold is why it is not staged, and the

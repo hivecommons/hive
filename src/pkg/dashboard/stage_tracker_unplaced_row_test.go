@@ -15,7 +15,10 @@ import (
 //
 // The row must never sort last: it leads the 'furthest' order in both
 // directions, and it is still recognisable as unplaced (its column anchor is
-// still the Open column), so every stage-0 predicate is unchanged.
+// still the Open column), so every stage-0 predicate is unchanged. Only the
+// genuinely New row leads: the payload `new` block gates the flag, so a
+// stage-0 row that is held (or blocked, a draft, filtered) keeps sinking by
+// tier instead of flooding the first page.
 const stageTrackerUnplacedRowFixture = `
 const assert = require('assert');
 const now = Date.parse('2026-01-01T12:00:00Z');
@@ -26,8 +29,9 @@ const row = (number, over) => Object.assign({ kind: 'pr', repo: 'a/b', number, s
 const items = [
   row(1, { stage: 80, stage_since: ago(3 * D), head: 'h1', ci_activity: { head: 'h1', state: 'passing' }, review_activity: { head: 'h1', state: 'approved' } }),
   row(2, { stage: 50, stage_since: ago(2 * D) }),
-  row(3, { stage: 0, created_at: ago(H), labels: [] }), // the new PR
+  row(3, { stage: 0, created_at: ago(H), labels: [], new: { since: ago(H), next_mover: 'hive', text: 'New · waiting for the stage-label pass (→ 050 review pending)' } }), // the new PR
   row(4, { stage: 10, stage_since: ago(D) }),
+  row(5, { stage: 0, created_at: ago(2 * H), labels: ['hold'], modifiers: ['hold'] }), // held: parked, not New
 ];
 const nums = (rows) => rows.map(it => it.number);
 const F = (over) => stageTrackerNormalizeFilter(Object.assign(stageTrackerDefaultFilter(), over));
@@ -36,12 +40,13 @@ const F = (over) => stageTrackerNormalizeFilter(Object.assign(stageTrackerDefaul
 // still the Open one, and its order key is the Open anchor.
 assert.strictEqual(stageTrackerSortKey(items[2], stages).anchor, 0, 'the order key is the Open column');
 assert.ok(!stageTrackerSortKey(items[0], stages).unplaced, 'a placed row is not unplaced');
+assert.ok(!stageTrackerSortKey(items[4], stages).unplaced, 'a held stage-0 row is not unplaced: only the payload new block leads');
 
 // It leads the default (furthest) order in both directions, so neither the
 // default view nor the arrow can bury it.
 assert.strictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' })))[0], 3, 'furthest desc leads with the unplaced row');
 assert.strictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest', dir: 'asc' })))[0], 3, 'the arrow never sinks the unplaced row');
-assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [3, 1, 2, 4], 'then furthest along, as before');
+assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [3, 1, 2, 4, 5], 'then furthest along, as before, with the held stage-0 row sunk last');
 
 // Still recognisable as unplaced: the COLUMN anchor is the Open column, so
 // the strip lights Open, the pager can offer the Open column, and every
@@ -58,7 +63,7 @@ assert.strictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'waiting' })))
 // The pager reports the whole set and page 1 opens on the unplaced row, so
 // the board's rows and its "showing X–Y of N" line agree on what exists.
 const paged = stageTrackerPage(stageTrackerSort(items, stages, F({ sort: 'furthest' })), F({ sort: 'furthest' }));
-assert.strictEqual(paged.total, 4, 'the pager counts every row, not just the page');
+assert.strictEqual(paged.total, 5, 'the pager counts every row, not just the page');
 assert.strictEqual(paged.rows[0].number, 3, 'page 1 opens on the unplaced row');
 console.log('ok');
 `
