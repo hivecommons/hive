@@ -224,7 +224,7 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		return stagelabels.None, false, reasonIssueLikelyDone
 	}
 	// A held issue is paused, not parked on a person: it shows as
-	// "Open · on hold" beside its 005-excluded stage, and hold outranks
+	// "Open · hold" beside its 005-excluded stage, and hold outranks
 	// needs-human / needs-decision / needs-spec (hivecommons/hive#13012).
 	// PR holds keep 085 (RouteHuman).
 	if is.HoldLabel != "" {
