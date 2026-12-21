@@ -212,10 +212,10 @@ func (e ownershipEnv) humanNeedFactsForPR(pr github.PullRequest) HumanNeedFacts 
 	if e.fixerLane != nil {
 		f.FixerLane = e.fixerLane(pr.Repo)
 	}
-	// The recorded fallback for a permission refusal is the fixer lane; and
-	// a branch the hive may modify (a fork PR with maintainer edit) can be
-	// pushed by adoption.
-	f.FallbackReady = f.FixerLane
+	// A branch the hive may modify (a fork PR with maintainer edit) is the
+	// one recorded fallback for a missing author permission: adoption can
+	// push the step itself. Without it the refusal stays a person's.
+	f.FallbackReady = pr.MaintainerCanModify
 	f.CanSupersedePush = pr.MaintainerCanModify
 	return f
 }
