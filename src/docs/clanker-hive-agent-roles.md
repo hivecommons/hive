@@ -417,6 +417,41 @@ far shorter than the local TTL.
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
 
+## Run a scanner worker
+
+A scanner that is connected only over the relay websocket never sees
+author-owned rework at `stage/072-returned-to-contributor`: `selectFixTask`
+serves the fix queue, not that rework. `bin/scanner-worker.sh` is the REST
+consumer for it. It re-checks `role-trust?role=scanner` every cycle, reads
+`GET /api/contribute/role-work?role=scanner`, claims the first item through
+`POST /api/contribute/role-work/claim` with this worker's instance, renews at
+a third of the granted `claim_ttl_s` while the turn runs, and releases with
+`completed`, `failed` or `abandoned` on every exit path — including a `stop`
+during a turn and a turn that ends without pushing.
+
+```bash
+bin/scanner-worker.sh gate
+bin/scanner-worker.sh start
+bin/scanner-worker.sh status
+bin/scanner-worker.sh stop
+```
+
+The lane carries the same sources the websocket relay serves
+(`issue_lane`, `fix_ci`, `fix_review`) as well as the lane-only rework. To
+keep the two consumers off the same item, the scanner worker's REST poll
+claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
+`rework_author_owned`; issue and fix work stays on the websocket. A pod with
+no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
+everything. The lane's own `withheld` rows are never in `items`, and an item
+another live worker holds (`claimed_by`) is skipped and logged once.
+
+The worker also announces itself through
+`POST /api/contribute/worker-presence` for its whole life
+(`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
+All agents as a runner with no active items, exactly as a reviewer farm
+worker does. Presence is display only; it is never a claim or a liveness
+signal.
+
 ## Deliver an outside review verdict
 
 A reviewer outside the hive can post a GitHub comment, but the Activity
