@@ -11,22 +11,23 @@ const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 // not `/unassign`.
 const ASSIGN_COMMAND = /^[ \t]*\/assign(?:[ \t]+[^\r\n]*)?[ \t]*$/im;
 // The plain-words requests the old reusable helper recognised.
+// Word boundaries keep `reassign`, `someone` and the like from matching.
 const ASSIGNMENT_REQUESTS = [
-  /can\s+you\s+assign/,
-  /could\s+you\s+assign/,
-  /please\s+assign/,
-  /assign\s+me/,
-  /can\s+i\s+be\s+assigned/,
-  /could\s+i\s+be\s+assigned/,
-  /i\s+would\s+like\s+to\s+be\s+assigned/,
-  /assign\s+this\s+to\s+me/,
-  /can\s+i\s+take\s+this/,
-  /can\s+i\s+work\s+on\s+this/,
-  /could\s+i\s+work\s+on\s+this/,
-  /i\s+want\s+to\s+work\s+on\s+this/,
-  /assign\s+.*\s+to\s+me/,
-  /can\s+.*\s+assign.*me/,
-  /could.*assign.*me/,
+  /\bcan\s+you\s+assign\b/,
+  /\bcould\s+you\s+assign\b/,
+  /\bplease\s+assign\b/,
+  /\bassign\s+me\b/,
+  /\bcan\s+i\s+be\s+assigned\b/,
+  /\bcould\s+i\s+be\s+assigned\b/,
+  /\bi\s+would\s+like\s+to\s+be\s+assigned\b/,
+  /\bassign\s+this\s+to\s+me\b/,
+  /\bcan\s+i\s+take\s+this\b/,
+  /\bcan\s+i\s+work\s+on\s+this\b/,
+  /\bcould\s+i\s+work\s+on\s+this\b/,
+  /\bi\s+want\s+to\s+work\s+on\s+this\b/,
+  /\bassign\s+.*\s+to\s+me\b/,
+  /\bcan\s+.*\s+assign\b.*\bme\b/,
+  /\bcould\b.*\bassign\b.*\bme\b/,
 ];
 const RELAY_DOCS_URL = 'https://github.com/hivecommons/hive/blob/v6/src/docs/contributor-relay.md#basic-setup';
 

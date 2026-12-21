@@ -35,10 +35,13 @@ test('a plain-words request gets the notice, not advice to use /assign', () => {
   assert.ok(got, 'expected a reply');
   assert.ok(got.includes('not reserved by assignment'), 'reply says assignment does not reserve the issue');
   assert.ok(!got.includes('To assign yourself'), 'reply does not tell them to use /assign');
+  for (const body of ['Could you assign this to me?', 'can someone assign it to me please', 'Please assign me']) {
+    assert.ok(replyFor({ body, association: 'NONE', login: 'newcomer', priorBodies: [] }), JSON.stringify(body));
+  }
 });
 
 test('unrelated comments and lookalikes get no reply', () => {
-  for (const body of ['/unassign', '/assignee foo', 'LGTM', '', 'We should reassign the owner of this module later']) {
+  for (const body of ['/unassign', '/assignee foo', 'LGTM', '', 'We should reassign the owner of this module later', 'Could we reassign this to someone else?', 'Can we reassign this to someone?']) {
     assert.equal(replyFor({ body, association: 'NONE', login: 'someone', priorBodies: [] }), null, JSON.stringify(body));
   }
 });
