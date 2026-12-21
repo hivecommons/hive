@@ -888,7 +888,7 @@ and exposes the editable rows.
 | `needs-spec` | Issue needs specification or acceptance criteria. | Labels in `project.issue_filter.hard_suppress_labels.needs_spec`; default `needs-spec`. | Settings → Labels → Triage buckets, or edit `hive.yaml`. |
 | Exempt labels | Issue or PR carries a deny-list label and is never agent work. | `governor.labels.exempt` plus permanent labels such as `do-not-merge`. | Settings → Labels → Exempt labels, or edit `hive.yaml`. |
 | Reporter triage | Reporter trust is enabled and the issue author is not trusted yet. | `project.issue_filter.reporter_trust` trusted associations/logins and untrusted required labels. | Settings → Labels → Reporter trust. |
-| Project issue filter | Issue lacks every required allow-list label. It carries no stage label, and a `/hive approve` on it names the label that would admit it. | `project.issue_filter.require_labels`. | Settings → Labels → Required labels. |
+| Project issue filter | Issue lacks every required allow-list label. It carries `stage/005-excluded` (reason `outside the pipeline: filtered`), and a `/hive approve` on it names the label that would admit it. | `project.issue_filter.require_labels`. | Settings → Labels → Required labels. |
 | Agent proposal | A non-human strategist or outreach proposal lacks an approved-direction label, human assignee, or acknowledged split parent, and the self-authorization hold is on for the repo (the gate is skipped where the hold is off, such as ACMM L6 or a per-repo override). The Activity Monitor reason is `Agent proposal awaiting approved-direction`. | `project.issue_filter.agent_proposal` (omitted for defaults; `agent_proposal: {}` disables the gate). | Edit `hive.yaml`; see [Agent-filed direction proposals](agent-configuration.md#agent-filed-direction-proposals). |
 | Standing meta/advisory | Hive's own advisory report or issue labelled `hive/advisory`; it is coordination state, not work. | Fixed scanner rule: advisory title/label. | Rename/close the advisory, or remove the advisory label if it should become work. |
 | Dependency dashboard | Bot dependency dashboard control panel, not a concrete task. | Fixed scanner rule: Renovate/Dependabot-style bot author plus Dependency/Renovate Dashboard title. | File concrete child issues or close/rename the dashboard issue. |
@@ -896,7 +896,8 @@ and exposes the editable rows.
 | Hold-adjacent/other | Safety remainder for open items that did not match a named actionable, held, blocked, or outside classifier. | Fixed scanner fallback. | Check labels and scanner rules; add a dedicated classifier if the remainder is meaningful. |
 
 A standing meta issue (bot Dependency Dashboard, Hive Advisory Report) derives
-no stage label, in the sweep and out of cycle: a `needs-human` a triage bot puts
+`stage/005-excluded` (reason `standing meta issue, not work: <bucket>`) rather
+than a work stage, in the sweep and out of cycle: a `needs-human` a triage bot puts
 on a Dependency Dashboard used to park it at `stage/045-needs-decision`
 (projectbluefin/gutenprint-printer-app#45). The stage writer takes such a 045
 off; the bot's own labels stay.

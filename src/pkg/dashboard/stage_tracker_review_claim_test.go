@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -154,5 +155,91 @@ func TestReviewClaimOnReadsBothSurfaces(t *testing.T) {
 	claim, ok = s.reviewClaimOn("hivecommons/hive", 25700)
 	if !ok || claim.Holder != "kelly" || claim.Source != reviewClaimSourcePresence {
 		t.Fatalf("presence claim not read after the lane claim expired: %+v ok=%v", claim, ok)
+	}
+}
+
+// A presence claim is live work only. A finished item state, or a worker the
+// live role/grant gate refuses, must not mark the PR as claimed: the record is
+// a liveness lease, not a permission lease, and a claim on a finished turn is
+// not work in flight.
+func TestReviewClaimOnIgnoresFinishedAndRefusedPresence(t *testing.T) {
+	now := time.Now()
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	presence := s.workerPresence()
+	presence.now = func() time.Time { return now }
+
+	presence.Announce("alice", "reviewer", "w1", []externalWorkerPresenceItem{
+		{Repo: "o/r", Number: 9, Kind: "review", State: "working"},
+	}, true, time.Minute)
+	if claim, ok := s.reviewClaimOn("o/r", 9); !ok || claim.Holder != "alice" || claim.Source != reviewClaimSourcePresence {
+		t.Fatalf("a live authorized claim was not read: %+v ok=%v", claim, ok)
+	}
+
+	// The turn ends. The farm clears its item list, but a runner that names
+	// the finished item explicitly is not claiming anything either.
+	presence.Announce("alice", "reviewer", "w1", []externalWorkerPresenceItem{
+		{Repo: "o/r", Number: 9, Kind: "review", State: "done"},
+	}, true, time.Minute)
+	if claim, ok := s.reviewClaimOn("o/r", 9); ok {
+		t.Fatalf("a finished review item read as a claim: %+v", claim)
+	}
+
+	// Back to working, then the grant is revoked mid-TTL: the claim goes at
+	// once (the roster still shows the worker, NotAuthorized).
+	presence.Announce("alice", "reviewer", "w1", []externalWorkerPresenceItem{
+		{Repo: "o/r", Number: 9, Kind: "review", State: "working"},
+	}, true, time.Minute)
+	s.deps.Config.Hub.ClankerAgentGrants = nil
+	if claim, ok := s.reviewClaimOn("o/r", 9); ok {
+		t.Fatalf("a revoked worker still claimed the review: %+v", claim)
+	}
+}
+
+// Two live presence records on one PR: the earliest claim is the one the row
+// narrates, as the lane branch already does, so the caption does not flip
+// between workers on each build.
+func TestReviewClaimOnPrefersTheEarliestPresenceClaim(t *testing.T) {
+	now := time.Now()
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{
+			{Login: "alice", Role: "reviewer"},
+			{Login: "bob", Role: "reviewer"},
+		})
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "bob",
+		ContributorID:  "c-bob",
+		TrustTier:      "trusted",
+	})
+	presence := s.workerPresence()
+	presence.now = func() time.Time { return now }
+	item := []externalWorkerPresenceItem{{Repo: "o/r", Number: 11, Kind: "review", State: "working"}}
+	presence.Announce("bob", "reviewer", "w2", item, true, 10*time.Minute)
+	presence.now = func() time.Time { return now.Add(time.Minute) }
+	presence.Announce("alice", "reviewer", "w1", item, true, 10*time.Minute)
+	presence.now = func() time.Time { return now.Add(2 * time.Minute) }
+
+	claim, ok := s.reviewClaimOn("o/r", 11)
+	if !ok || claim.Holder != "bob" {
+		t.Fatalf("earliest presence claim = %+v ok=%v, want bob", claim, ok)
+	}
+}
+
+// A claim that names no since-time does not invent one, and a nil server
+// reads no claim at all (the tracker builders can be called on a bare
+// Server; both guards are the row's only protection there).
+func TestStageTrackerReviewClaimZeroSinceAndNilServer(t *testing.T) {
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	out := &StageTrackerActivity{Head: "abc1234", State: "unassigned"}
+	stageTrackerApplyReviewClaim(out, stageTrackerReviewClaim{Holder: "betty", Source: reviewClaimSourceLaneClaim}, now)
+	if out.State != "assigned" || out.Since != nil {
+		t.Fatalf("a claim with no since-time invented one: %+v", out)
+	}
+
+	var s *Server
+	if claim, ok := s.reviewClaimOn("o/r", 1); ok || claim.Holder != "" {
+		t.Fatalf("a nil server read a claim: %+v ok=%v", claim, ok)
 	}
 }

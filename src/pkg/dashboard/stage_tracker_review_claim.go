@@ -90,8 +90,37 @@ func (s *Server) reviewClaimOn(repo string, number int) (stageTrackerReviewClaim
 		}
 		return stageTrackerReviewClaim{Holder: claim.Holder, Source: reviewClaimSourceLaneClaim, Since: claim.ClaimedAt}, true
 	}
-	for _, rec := range s.workerPresence().reviewClaims(repo, number) {
-		return stageTrackerReviewClaim{Holder: rec.Login, Source: reviewClaimSourcePresence, Since: rec.Since}, true
+	// A presence record is a liveness lease, not a permission lease: the
+	// row must not read "Review claimed" for a worker the live gate refuses
+	// (a revoked grant, a downgraded trust tier) or whose item reports the
+	// work finished. List is ordered (role, login, instance); the earliest
+	// live record wins, as the lane branch above does.
+	presence := s.workerPresence().reviewClaims(repo, number)
+	var claim *externalWorkerPresence
+	for i := range presence {
+		if !s.presenceClaimAuthorized(presence[i]) {
+			continue
+		}
+		if claim == nil || presence[i].Since.Before(claim.Since) {
+			claim = &presence[i]
+		}
+	}
+	if claim != nil {
+		return stageTrackerReviewClaim{Holder: claim.Login, Source: reviewClaimSourcePresence, Since: claim.Since}, true
 	}
 	return stageTrackerReviewClaim{}, false
+}
+
+// presenceClaimAuthorized re-validates a presence record against the live
+// role, grant and trust tier before its claim is shown, with the same gate
+// the heartbeat passed and the roster re-runs on every render
+// (externalWorkerAgents). A hub with no contributor configuration cannot have
+// stored a record at all — the heartbeat endpoint refuses one — so there is
+// no gate to apply and nothing to hide.
+func (s *Server) presenceClaimAuthorized(rec externalWorkerPresence) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return true
+	}
+	allowed, _, _ := s.localClankerGate(rec.Login, rec.Role)
+	return allowed
 }

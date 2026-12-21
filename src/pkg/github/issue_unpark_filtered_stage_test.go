@@ -128,3 +128,16 @@ func TestUnparkLabelDrivenReplyNeverClaimsAStageStillPresent(t *testing.T) {
 		t.Fatalf("reply does not say the stage label is still there:\n%s", reply)
 	}
 }
+
+// 005 is derived bookkeeping, not the park label: a reply that says removing
+// it would admit the issue is wrong, because the next sweep derives it again.
+func TestUnparkReplyExplainsExcludedStageStaying(t *testing.T) {
+	reply := renderUnparkLabelDrivenAcceptedReply("owner", "keep working", nil, nil, stagelabels.Excluded.Label(), nil, false)
+	if !strings.Contains(reply, "outside the pipeline") || strings.Contains(reply, "until that label is removed") {
+		t.Fatalf("the 005 reply reads like a park label:\n%s", reply)
+	}
+	ordinary := renderUnparkLabelDrivenAcceptedReply("owner", "keep working", nil, nil, NeedsDecisionStageLabel, nil, false)
+	if !strings.Contains(ordinary, "until that label is removed") {
+		t.Fatalf("an ordinary park label lost its explanation:\n%s", ordinary)
+	}
+}
