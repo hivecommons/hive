@@ -70,7 +70,7 @@ func TestStageTrackerIssueChurnHumanReasonAndDecision(t *testing.T) {
 	it := churnTestRow(stagelabels.Actionable)
 	stageTrackerApplyIssueChurn(&it, churnTestStash(contributorAdmissionReasonIssueChurn), "acme/widgets")
 	a := stageTrackerStageActor(it, nil, time.Now())
-	if got := stageTrackerHumanReason(it, &a); got != "check if it is finished" {
+	if got := stageTrackerHumanReason(it, a); got != "check if it is finished" {
 		t.Fatalf("human reason = %q, want %q", got, "check if it is finished")
 	}
 	d := stageTrackerDecisionNeededWith(it, nil, "", time.Now(), blockerOptionsContext{})
