@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.351.0)
+
+### Added
+
+- The Operations tab's Fleet work card now shows when each contributor's task or PR repair started ("started 2h ago"), the same way it already did for hive agents, so a long-running or stuck task is visible at a glance ([#25732](https://github.com/hivecommons/hive/issues/25732)).
+
 ## 2026-12-21 (v6.350.9)
 
 ### Fixed
