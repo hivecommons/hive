@@ -394,9 +394,14 @@ func TestBuiltAuthorRowWithRedCIAsksNoDecision(t *testing.T) {
 			OpenPrs: []any{FrontendPR{PullRequest: github.PullRequest{
 				Repo: "acme/widgets", Number: 42, Title: "Fix the redirect", Author: "karibhou", HeadSHA: head,
 				Labels: []string{"stage/072-returned-to-contributor", "author/human"},
-				CIActivity: &github.PRCIActivity{Head: head, Source: "check-runs", ObservedAt: &observed, Checks: []github.PRActivityCheck{
-					{Name: "build", State: "completed", Conclusion: conclusion, Since: &observed, Head: head},
-				}},
+				// A known required set: without one a red check fails closed to
+				// "unknown" CI, never to a red verdict.
+				CIActivity: &github.PRCIActivity{Head: head, Source: "check-runs", ObservedAt: &observed,
+					RequiredKnown: true, RequiredSource: "protection", Required: []string{"build"},
+					RequiredChecks: []github.PRRequiredCheck{{Name: "build", AppKnown: true}},
+					Checks: []github.PRActivityCheck{
+						{Name: "build", State: "completed", Conclusion: conclusion, Since: &observed, Head: head},
+					}},
 			}}},
 		}}
 		s.statusMu.Lock()
