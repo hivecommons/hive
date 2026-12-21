@@ -972,10 +972,6 @@
       return lines.filter((l, i) => l && lines.indexOf(l) === i).join('\n');
     }
 
-    // The sentinel pill: one helper, drawn in the chip area (beside needs
-    // rebase / regressed) in every lane that has not deferred it. It is the
-    // row's only sentinel rendering; the gate pill and the tooltip name the
-    // finding in words instead of repeating the word.
     // Pure: the "supersedes #N" chip on a live PR that replaced a closed
     // original (`supersedes`: {number, url, closed_at, open} — the hive's
     // close-first supersession, hivecommons/hive#15135). The closed PR is

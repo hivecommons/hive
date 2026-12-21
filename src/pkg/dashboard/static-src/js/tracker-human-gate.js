@@ -175,11 +175,13 @@
       return out;
     }
     // Pure: the status segment's words — "Needs human · review, hold".
-    function stageTrackerHumanGateStatusText(reasons) {
-      // The sentinel is the row's own badge, so the status segment never
-      // repeats its word. The reason still rides the gate for its verbs,
-      // hover and data attribute.
-      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel');
+    function stageTrackerHumanGateStatusText(reasons, item) {
+      // The sentinel is the row's own badge, so the status segment does not
+      // repeat its word. The reason still rides the gate for its verbs,
+      // hover and data attribute. While the badge is deferred to the merge
+      // queue the word stays here: Confirm safe never shows unexplained.
+      const badgeDeferred = !!item && Array.isArray(item.deferred_modifiers) && item.deferred_modifiers.indexOf('sentinel') >= 0;
+      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel' || badgeDeferred);
       return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
     }
     // Pure: the status segment's hover — one line per reason.
@@ -259,7 +261,7 @@
       // "nothing to act on" is never drawn (hivecommons/hive#18769).
       const verbs = stageTrackerHumanGateVerbs(reasons, shown, modelVerbs);
       const offered = verbs.filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
-      const text = stageTrackerHumanGateStatusText(reasons);
+      const text = stageTrackerHumanGateStatusText(reasons, shown);
       const tip = stageTrackerHumanGateTip(reasons);
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
       const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;

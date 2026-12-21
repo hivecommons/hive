@@ -49,16 +49,20 @@ const cleanRow = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 8, kind
 assert.strictEqual(pills(cleanRow), 0, 'no sentinel, no pill: ' + cleanRow);
 assert.ok(!cleanRow.includes('aria-label="Sentinel"'), cleanRow);
 
-// The trusted-author notice is the same pill with the info tint.
+// The trusted-author notice is the same pill with the info tint and an
+// accessible name of its own: the tint is not the only difference.
 const notice = Object.assign({}, flagged, { sentinel_notice: true });
 const noticeRow = stageTrackerRowHtml(notice, stages, ctx);
 assert.strictEqual(pills(noticeRow), 1, 'the notice draws the same one pill: ' + noticeRow);
-assert.ok(noticeRow.includes('ham-badge-sentinel ham-sentinel-notice') && noticeRow.includes('aria-label="Sentinel">Sentinel</span>'), noticeRow);
+assert.ok(noticeRow.includes('ham-badge-sentinel ham-sentinel-notice') && noticeRow.includes('aria-label="Sentinel notice">Sentinel</span>'), noticeRow);
 assert.ok(!noticeRow.includes('data-ham-gate-reasons="decision sentinel"'), 'the notice is not a gate: ' + noticeRow);
 
-// Deferred before the merge gate: no pill; the tooltip alone names it.
+// Deferred before the merge gate: no pill. A gate that still offers
+// Confirm safe on such a row names the reason itself.
 const deferred = Object.assign({}, flagged, { deferred_modifiers: ['sentinel'] });
-assert.strictEqual(pills(stageTrackerRowHtml(deferred, stages, ctx)), 0, 'a deferred pill waits');
+const deferredRow = stageTrackerRowHtml(deferred, stages, ctx);
+assert.strictEqual(pills(deferredRow), 0, 'a deferred pill waits');
+assert.ok(deferredRow.includes('>Confirm safe</button>') && deferredRow.includes('<span class="ham-mod-word">Needs human · decision, sentinel</span>'), 'with no badge drawn the gate word names the sentinel: ' + deferredRow);
 assert.ok(stageTrackerTooltip(deferred, Date.now()).includes(STAGE_TRACKER_DEFERRED_NOTE + 'sentinel'), 'the detail says it waits at the gate');
 `)
 }

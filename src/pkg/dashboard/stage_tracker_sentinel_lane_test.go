@@ -32,6 +32,7 @@ func stageTrackerSentinelJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerReturnedWord"),
 		jsFunc(t, html, "stageTrackerDirectionCarrier"),
 		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_PILL"),
+		jsConstLine(t, html, "STAGE_TRACKER_SENTINEL_NOTICE_NAME"),
 		jsFunc(t, html, "stageTrackerSentinelAlertOpen"),
 		jsFunc(t, html, "stageTrackerSentinelPillHtml"),
 	}, "\n")

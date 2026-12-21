@@ -2273,8 +2273,8 @@
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
     // The finding is the row's sentinel preface, or, when the row predates
-    // the alert, the plan's own sentinel_finding: the chip and the danger
-    // primary follow the server's sentinel label either way.
+    // the alert, the plan's own sentinel_finding: the danger
+    // primary follows the server's sentinel label either way.
     // Pure: the contributors the server could prove touched this item, in the
     // order it sent them (newest first). A malformed entry is dropped rather
     // than drawn as an empty face.

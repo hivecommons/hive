@@ -21,13 +21,15 @@
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
     // The one Sentinel pill. Every item surface that shows the signal draws
-    // this markup in the row's badge position: one class, one word and one
-    // accessible name. The human-gate pill keeps the reason for its verbs
-    // and hover but never repeats the word, the detail text says the
+    // this markup in the row's badge position: one class and one word. The
+    // human-gate pill keeps the reason for its verbs and hover but does not
+    // repeat the word while this pill is drawn, the detail text says the
     // finding in words, and the "Let hive decide" dialog carries the
     // finding as plain text under Details. The trusted-author notice is the
-    // same pill with the info tint.
+    // same pill with the info tint and its own accessible name, so the tint
+    // is not the only thing that tells it from a blocking alert.
     const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';
+    const STAGE_TRACKER_SENTINEL_NOTICE_NAME = 'Sentinel notice';
     function stageTrackerSentinelAlertOpen(item) {
       return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
@@ -38,7 +40,7 @@
       if (typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
       const tip = typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : STAGE_TRACKER_SENTINEL_TIP);
       const attr = String(tip).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + STAGE_TRACKER_SENTINEL_PILL + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
+      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + (item.sentinel_notice ? STAGE_TRACKER_SENTINEL_NOTICE_NAME : STAGE_TRACKER_SENTINEL_PILL) + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
