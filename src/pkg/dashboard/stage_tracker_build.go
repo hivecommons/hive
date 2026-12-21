@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/stallfallback"
 )
 
 // buildStageTracker assembles the response from status and store at now.
@@ -345,6 +346,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Caption, it.Actor = stageTrackerBotFixingCaption(*it), StageActorBot
 		}
 		it.History = stageTrackerHistory(rec)
+		// The reason's stall countdown: how many times this head has
+		// re-entered a stage it already visited on the same reason, the
+		// budget, and who acts when it is spent (pkg/stallfallback). The 2h
+		// age audit reads the same fields the board draws.
+		stall := stallfallback.Evaluate(rec, it.Reason, it.Head)
+		it.StallCycles, it.StallBudget = stall.Cycles, stall.Budget
+		it.StallAction, it.StallActor = string(stall.Action), stall.Actor
 	}
 	seen := map[string]bool{}
 	// Keyed on (repo, kind, number): the cross-kind collision (a PR echoed by

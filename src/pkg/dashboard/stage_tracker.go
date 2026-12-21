@@ -615,6 +615,17 @@ type StageTrackerItem struct {
 	RegressedTo     int        `json:"regressed_to,omitempty"`
 	RegressedAt     *time.Time `json:"regressed_at,omitempty"`
 	RegressedReason string     `json:"regressed_reason,omitempty"`
+	// StallCycles is how many times the item has re-entered a stage it had
+	// already visited with the current reason class on the current head
+	// (pkg/stallfallback). StallBudget is the reason's tolerance, and
+	// StallAction/StallActor name the fallback that runs when the budget is
+	// spent and who performs it, so the board and the 2h age audit see the
+	// countdown and its terminating outcome instead of an item that looks
+	// busy while it loops.
+	StallCycles int    `json:"stall_cycles,omitempty"`
+	StallBudget int    `json:"stall_budget,omitempty"`
+	StallAction string `json:"stall_action,omitempty"`
+	StallActor  string `json:"stall_actor,omitempty"`
 	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
 	// soak window is left now (the record's soak deadline; a record written
 	// before the deadline existed falls back to its `soaking(remaining=…)`

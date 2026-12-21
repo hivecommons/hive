@@ -387,6 +387,11 @@ type Server struct {
 	// reviewQuestionAuto is the reviewer-question auto-decide sweep's
 	// pacing and once-per-head ledger (review_question_autodecide.go).
 	reviewQuestionAuto reviewQuestionAutodecide
+	// stallFallbackMu guards stallFallbackRunning/LastAt, the pacing of the
+	// stall-budget sweep (stage_tracker_stall_fallback.go).
+	stallFallbackMu      sync.Mutex
+	stallFallbackRunning bool
+	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
 	operatorActionStore *operatorActionStore
@@ -4020,6 +4025,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// A reviewer's scope question on the hive's own green PR is the hive's
 	// to decide, not an 085 park (review_question_autodecide.go).
 	s.maybeAutoDecideReviewQuestions(status, time.Now().UTC())
+	// A reason that keeps returning an item between the same stages ends in
+	// its fallback once the cycle budget is spent (pkg/stallfallback).
+	s.maybeApplyStallFallbacks(status, time.Now().UTC())
 
 	s.AppendTokenSparkline(status)
 	s.AppendTrendHistory(status)

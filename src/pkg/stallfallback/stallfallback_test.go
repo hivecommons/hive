@@ -1,0 +1,178 @@
+package stallfallback
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// hop is one stage entry in a test history.
+func hop(from, to stagelabels.Stage, reason, head string, at time.Time) stagelabels.Hop {
+	return stagelabels.Hop{From: from, Stage: to, Reason: reason, Head: head, At: at}
+}
+
+// crux210History is the live sequence from hivecommons/crux#210: five moves
+// over 29 hours, every one of them on author-permission-missing.
+func crux210History() []stagelabels.Hop {
+	start := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	return []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.NeedsDecision, ReasonAuthorPermissionMissing, "abc123", start),
+		hop(stagelabels.NeedsDecision, stagelabels.ReturnedToContributor, ReasonAuthorPermissionMissing, "abc123", start.Add(6*time.Hour)),
+		hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, ReasonAuthorPermissionMissing, "abc123", start.Add(12*time.Hour)),
+		hop(stagelabels.NeedsDecision, stagelabels.ReturnedToContributor, ReasonAuthorPermissionMissing, "abc123", start.Add(18*time.Hour)),
+		hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, ReasonAuthorPermissionMissing, "abc123", start.Add(29*time.Hour)),
+	}
+}
+
+// TestCrux210SequenceAdoptsExactlyOnce pins the live case: 085 -> 072 -> 085
+// -> 072 -> 085 on the same reason ends in adoption exactly once, and a
+// recurrence after adoption escalates to needs-human rather than adopting
+// again, so the item never ping-pongs back through the same stage.
+func TestCrux210SequenceAdoptsExactlyOnce(t *testing.T) {
+	history := crux210History()
+	reason, head := ReasonAuthorPermissionMissing, "abc123"
+
+	if got, want := Cycles(history, reason, head), 3; got != want {
+		t.Fatalf("Cycles = %d, want %d", got, want)
+	}
+
+	// First look after the budget is spent: adopt, once.
+	rec := stagelabels.Record{History: history, Reason: reason}
+	action, stall, ok := Next(rec, reason, head)
+	if !ok || action != Adopt {
+		t.Fatalf("Next = (%q, ok=%v), want adopt", action, ok)
+	}
+	if !stall.Spent || stall.Budget != 1 || stall.Cycles != 3 {
+		t.Fatalf("stall = %+v, want spent at budget 1 with 3 cycles", stall)
+	}
+
+	// The sweep performed the adoption and wrote the ledger.
+	rec.StallReason, rec.StallHead, rec.StallAction, rec.StallCycles = ReasonAuthorPermissionMissing, head, string(Adopt), stall.Cycles
+
+	// It recurred on the same head: escalate to needs-human, never adopt
+	// a second time.
+	action, stall, ok = Next(rec, reason, head)
+	if !ok || action != NeedsHuman {
+		t.Fatalf("second Next = (%q, ok=%v), want a single needs-human escalation", action, ok)
+	}
+	if !stall.Applied || stall.AppliedAction != Adopt {
+		t.Fatalf("stall.Applied = %v action %q, want the recorded adopt", stall.Applied, stall.AppliedAction)
+	}
+
+	// The escalation is the end of the ladder: no further action.
+	rec.StallAction = string(NeedsHuman)
+	if action, _, ok := Next(rec, reason, head); ok {
+		t.Fatalf("after needs-human Next = %q, want no further action", action)
+	}
+}
+
+// TestSentinelReasonNeverAutoAdopts: a sentinel block is a person's call on
+// every cycle; the table can never answer adopt or reroute for it.
+func TestSentinelReasonNeverAutoAdopts(t *testing.T) {
+	for _, reason := range []string{ReasonSentinelBlocked, ReasonSentinelDecision, "sentinel-alert"} {
+		rule := RuleFor(reason)
+		if rule.Action != NeedsHuman || !rule.NeverAuto {
+			t.Fatalf("RuleFor(%q) = %+v, want needs-human and NeverAuto", reason, rule)
+		}
+		history := crux210History()
+		for _, h := range history {
+			h.Reason = reason
+		}
+		rec := stagelabels.Record{History: history}
+		action, stall, ok := Next(rec, reason, "abc123")
+		if !ok || action != NeedsHuman {
+			t.Fatalf("%q: Next = (%q, ok=%v), want needs-human", reason, action, ok)
+		}
+		if action == Adopt || action == Reroute {
+			t.Fatalf("%q answered %q; a sentinel reason must never auto-adopt or reroute", reason, action)
+		}
+		if stall.Actor != ActorOperator {
+			t.Fatalf("%q actor = %q, want %q", reason, stall.Actor, ActorOperator)
+		}
+	}
+}
+
+// TestUnknownReasonDefaultsToNeedsHuman: an unmapped reason is tolerated for
+// the default budget, then escalates to a person instead of looping.
+func TestUnknownReasonDefaultsToNeedsHuman(t *testing.T) {
+	reason, head := "some-new-reason:detail", "abc123"
+	rule := RuleFor(reason)
+	if rule.Action != NeedsHuman || rule.Budget != defaultRule.Budget || rule.Actor != ActorOperator {
+		t.Fatalf("RuleFor(unknown) = %+v, want the needs-human default", rule)
+	}
+
+	// Below the budget: nothing yet.
+	history := []stagelabels.Hop{
+		hop(stagelabels.None, stagelabels.ReturnedToContributor, reason, head, time.Now()),
+	}
+	if action, _, ok := Next(stagelabels.Record{History: history}, reason, head); ok {
+		t.Fatalf("below budget Next = %q, want no action", action)
+	}
+
+	// The second re-entry reaches the default budget of 2: needs-human
+	// exactly once.
+	history = append(history, hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, reason, head, time.Now()))
+	history = append(history, hop(stagelabels.NeedsDecision, stagelabels.ReturnedToContributor, reason, head, time.Now()))
+	history = append(history, hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, reason, head, time.Now()))
+	rec := stagelabels.Record{History: history}
+	action, stall, ok := Next(rec, reason, head)
+	if !ok || action != NeedsHuman || !stall.Spent {
+		t.Fatalf("at budget Next = (%q, ok=%v, spent=%v), want needs-human", action, ok, stall.Spent)
+	}
+	rec.StallReason, rec.StallHead, rec.StallAction = reason, head, string(NeedsHuman)
+	if action, _, ok := Next(rec, reason, head); ok {
+		t.Fatalf("after needs-human Next = %q, want no further action", action)
+	}
+}
+
+// TestCounterResetsOnNewHead: a new revision is new work, so a long history
+// on the old head contributes no cycles to the new one.
+func TestCounterResetsOnNewHead(t *testing.T) {
+	reason := ReasonAuthorPermissionMissing
+	history := crux210History()
+	if got := Cycles(history, reason, "abc123"); got != 3 {
+		t.Fatalf("Cycles on old head = %d, want 3", got)
+	}
+	// Two moves on the new head: the first entry of 085 and 072 only.
+	history = append(history, hop(stagelabels.NeedsDecision, stagelabels.ReturnedToContributor, reason, "def456", time.Now()))
+	history = append(history, hop(stagelabels.ReturnedToContributor, stagelabels.NeedsDecision, reason, "def456", time.Now()))
+	if got := Cycles(history, reason, "def456"); got != 0 {
+		t.Fatalf("Cycles on new head = %d, want 0 (restart)", got)
+	}
+	rec := stagelabels.Record{History: history, StallReason: reason, StallHead: "abc123", StallAction: string(Adopt)}
+	if action, _, ok := Next(rec, reason, "def456"); ok {
+		t.Fatalf("new head Next = %q, want no action (budget restarts)", action)
+	}
+}
+
+// TestRulesNameActorAndOutcome: every row the table can answer says who acts
+// and what happens when the budget is spent, and the default terminates.
+func TestRulesNameActorAndOutcome(t *testing.T) {
+	rules := Rules()
+	if len(rules) < 2 {
+		t.Fatalf("Rules() = %d rows, want the table plus the default", len(rules))
+	}
+	for _, r := range rules {
+		if r.Budget <= 0 {
+			t.Errorf("rule %q has budget %d, want > 0", r.Reason, r.Budget)
+		}
+		if r.Actor != ActorHive && r.Actor != ActorOperator {
+			t.Errorf("rule %q actor = %q, want hive or operator", r.Reason, r.Actor)
+		}
+		if r.Outcome == "" {
+			t.Errorf("rule %q has no outcome", r.Reason)
+		}
+		switch r.Action {
+		case Adopt, Reroute, NeedsHuman:
+		default:
+			t.Errorf("rule %q has unknown action %q", r.Reason, r.Action)
+		}
+	}
+	if rules[len(rules)-1].Action != NeedsHuman {
+		t.Errorf("default action = %q, want needs-human", rules[len(rules)-1].Action)
+	}
+	if ExhaustedReason("author-permission-missing(detail)") != ExhaustedReasonPrefix+"author-permission-missing" {
+		t.Errorf("ExhaustedReason = %q", ExhaustedReason("author-permission-missing(detail)"))
+	}
+}
