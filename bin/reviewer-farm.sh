@@ -451,11 +451,11 @@ PROMPT
 # build_fanout_prompt is the opt-in fan-out variant
 # (HIVE_REVIEWER_FARM_FANOUT=1). The worker stays the only publisher: it
 # spawns one read-only sub-agent per configured perspective, collects their
-# verdict objects, and delivers them with --progressive, so each perspective
-# is recorded as it arrives and the hive's "Review n/5" chevrons advance while
-# the turn works. The hive still posts exactly one aggregated comment at the
-# end. Read-only sub-agents cannot double-post because they have no delivery
-# path at all.
+# verdict objects, and delivers each one with --defer-comment as it arrives,
+# so the hive's "Review n/5" chevrons advance while the turn works; the last
+# perspective is submitted with the review body, and the hive posts exactly
+# one aggregated comment then. Read-only sub-agents cannot double-post because
+# they have no delivery path at all.
 build_fanout_prompt() {
   local repo="$1" number="$2" sha="$3"
   cat <<PROMPT
