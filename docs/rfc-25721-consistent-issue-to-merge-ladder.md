@@ -2,7 +2,7 @@
 
 Status: proposed. [#25721](https://github.com/hivecommons/hive/issues/25721)
 remains the decision and tracking thread, per the
-[RFC process](rfc-process.md). This record documents the stage ladder as it
+[RFC process](../src/docs/rfc-process.md). This record documents the stage ladder as it
 ships on `v6` and specifies the contract that makes it consistent and
 predictable. It adds, renames, merges and retires no stage label, and it
 changes no gate, dwell, adoption or merge behaviour. Where a sentence says
@@ -10,7 +10,7 @@ changes no gate, dwell, adoption or merge behaviour. Where a sentence says
 and its tests, or is filed as follow-up work this RFC links to.
 
 The normative reference for every rule restated here is
-[Stage labels: the pipeline state machine](labels-and-control-signals/stage-labels.md).
+[Stage labels: the pipeline state machine](../src/docs/labels-and-control-signals/stage-labels.md).
 That page stays authoritative for behaviour; this RFC is the layer a reader
 can hold in their head: for any item, **who owns it, and what one event moves
 it forward.**
@@ -73,7 +73,11 @@ These terms are used with fixed meanings throughout.
   time, but **nothing may rest in it as a decision point**: it never names an
   asked party, never gates a claim or a merge on its own, and its stall clock
   attributes to the underlying owner. The board renders it as progress, not
-  as an ask.
+  as an ask. This is a narrower sense than the normative page's: there,
+  "derived" also describes how the reconciler computes `015` and `018` from
+  labels and titles instead of `010`. Those two are still decision points
+  (states) in this RFC; only `030`, `040`, `060`, `095` and `100` are
+  derived/marker labels here.
 - **Retired spelling.** A label object that still exists in some repositories
   but that no current code writes; the engine renames it in place on the next
   write. The current spelling is authoritative for ownership; the retired
@@ -386,10 +390,15 @@ Each invariant is stated so a test can pin it against the current labels.
    `healed` path, `enforce_test.go`); the stage pass plans a stage or records
    a no-stage reason for every enumerated open item, counted in a metric; the
    unstaged backfill (in flight) drives the count to zero.
-2. **Every stage names an owner.** Each row of `stagelabels.Table` carries a
-   non-empty owner, and the tracker renders that owner's word on the row.
-   *Test:* a table-driven test over `stagelabels.Table` asserts the owner
-   field for all 19 current rows; a stage added without an owner fails CI.
+2. **Every stage names an owner.** Every row of `stagelabels.Table` has a
+   named owner (the Owner column of the ladder above), and the tracker
+   renders that owner's word on the row. `stagelabels.Definition` has no
+   owner field today, so the owner map lives in the test, not the Table.
+   *Test:* a table-driven test keeps its own stage→owner side table and
+   asserts it covers every row of `stagelabels.Table` (all 19 current rows)
+   with a non-empty owner; a stage added to the Table without an entry in
+   the side table fails CI. Moving the owner into `Definition` is a
+   possible later production change, not part of this contract.
 3. **Nothing rests in a derived/marker label as a decision point.** The
    derived set is closed: `030`, `040`, `060`, `095`, `100`. No ask (a
    Needs-attention row, a Decide card, a nudge, a Your Turn entry) may name a
@@ -465,19 +474,25 @@ stages `070 Fixing`, `071 Needs author`, `072 Returned to contributor` and
 
 ## Stuck-rule fixes this RFC references, not duplicates
 
-These are in flight as separate PRs; they change behaviour, this RFC does
-not. They are listed because they are the actionable half of the operator's
+These are in flight as separate PRs
+([#25727](https://github.com/hivecommons/hive/pull/25727) and
+[#25731](https://github.com/hivecommons/hive/pull/25731)); they change
+behaviour, this RFC does not. They are listed because they are the actionable half of the operator's
 "make it harder for items to get stuck" directive, and each is an instance of
 an invariant above:
 
-- **CI-unknown admission** (invariant 6): a head whose checks cannot be read
+- **CI-unknown admission** (invariant 6,
+  [#25727](https://github.com/hivecommons/hive/pull/25727)): a head whose checks cannot be read
   is admitted or held explicitly, never parked as if a person owed
   something the hive could not observe.
-- **Unstaged backfill** (invariant 1): the open items with no stage label
+- **Unstaged backfill** (invariant 1,
+  [#25731](https://github.com/hivecommons/hive/pull/25731)): the open items with no stage label
   get a stage or an explicit no-stage reason.
-- **Claimed-review marking** (invariant 2): a claimed item's review state is
+- **Claimed-review marking** (invariant 2,
+  [#25731](https://github.com/hivecommons/hive/pull/25731)): a claimed item's review state is
   marked so a `050` row names its owner rather than reading as unowned.
-- **Fixer-exhausted auto-handling** (invariant 4): the `fixer-exhausted`
+- **Fixer-exhausted auto-handling** (invariant 4,
+  [#25727](https://github.com/hivecommons/hive/pull/25727)): the `fixer-exhausted`
   park is resolved autonomously at L6 where policy allows, keeping the human
   stage for triage and merge approval.
 
@@ -499,8 +514,9 @@ Ordered, each step one PR, docs first:
 
 The three smallest follow-up PRs after this one:
 
-1. The owner-column test over `stagelabels.Table` (invariant 2) - one test
-   file, no production change.
+1. The owner test over `stagelabels.Table` (invariant 2) - one test file
+   carrying its own stage→owner side table, no production change (the
+   Table gains no Owner column).
 2. The derived-set routing assertion (invariant 3) - one test file over
    `RouteHuman` and the tracker's needs-human set.
 3. The reason-vocabulary classification test (invariant 4) - one test file
