@@ -121,13 +121,13 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 	switch action {
 	case stallfallback.Adopt:
 		comment := stallFallbackComment(stall, "the hive is adopting the head so the work keeps moving")
-		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, renderRepoItemDecisionAdoptComment(actor, comment)); err != nil {
+		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, renderRepoItemDecisionAdoptComment(actor, comment)); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("posting adoption note: %w", err)
 		}
 		if err := gh.EnsureIssueLabel(ctx, it.Repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
 			return fmt.Errorf("ensuring adoption request label: %w", err)
 		}
-		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{delegatedecision.LabelAdoptSupersede}); err != nil {
+		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{delegatedecision.LabelAdoptSupersede}); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("queuing adoption: %w", err)
 		}
 	case stallfallback.Reroute:
@@ -135,10 +135,10 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 			return fmt.Errorf("rerouting: %w", err)
 		}
 	case stallfallback.NeedsHuman:
-		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, stallFallbackComment(stall, "a person decides the next step")); err != nil {
+		if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, stallFallbackComment(stall, "a person decides the next step")); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("posting the escalation note: %w", err)
 		}
-		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{config.DefaultNeedsHumanLabel}); err != nil {
+		if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{config.DefaultNeedsHumanLabel}); err != nil { // writeback:solicited the item's own spent stall budget (pkg/stallfallback)
 			return fmt.Errorf("adding the needs-human label: %w", err)
 		}
 	default:

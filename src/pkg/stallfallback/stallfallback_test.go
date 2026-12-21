@@ -76,8 +76,8 @@ func TestSentinelReasonNeverAutoAdopts(t *testing.T) {
 			t.Fatalf("RuleFor(%q) = %+v, want needs-human and NeverAuto", reason, rule)
 		}
 		history := crux210History()
-		for _, h := range history {
-			h.Reason = reason
+		for i := range history {
+			history[i].Reason = reason
 		}
 		rec := stagelabels.Record{History: history}
 		action, stall, ok := Next(rec, reason, "abc123")
