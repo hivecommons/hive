@@ -15,6 +15,23 @@
        stack fell back to z-index:auto and the chat FAB (9000) covered the
        lowest toast's close × and text. Above the FAB and the modal chrome. */
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
+    /* HAM row left-edge tabs (traffic board). A notebook-page tab down the
+       left edge of a row that the operator starred (★) or that an end-user
+       customer filed. The two colours are named aliases of the existing
+       theme tokens — never literals — so both themes and every skin keep
+       their own contrast: starred reuses the bookmark/star amber, priority
+       reuses the "needs attention" orange. --ham-tab-ink is the glyph.
+       --ham-tab-w is the band's width, also the channel the row always
+       reserves (`.ham-row` below), so a tab appearing or disappearing can
+       never reflow the row or move its content. */
+    :root {
+      --ham-tab-w: 30px;
+      --ham-tab-glyph-size: var(--fs-sm);
+      --ham-tab-stripe-w: var(--sp-1);
+      --ham-tab-starred: var(--amber);
+      --ham-tab-priority: var(--status-attention);
+      --ham-tab-ink: var(--surface-0);
+    }
     /* The merge glyph's size (hivecommons/hive#15398: at --fs-lg the bee
        was "so small i can't see what it is") and the halo that lifts an
        emoji off either theme's panel: a soft shadow in the text colour, so
@@ -116,7 +133,10 @@
        grid, the slot takes the Merge gate column plus the ✓ cap and
        right-aligns the chip over the gate. It never wraps with the
        filter bar, so the chip stays put whatever the toolbar does. */
-    .ham-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-2); }
+    /* The left channel is reserved on every row, tab or not, so the tab is
+       decoration only: it cannot change the row's width or shift content
+       when it appears or disappears. Right/top/bottom padding unchanged. */
+    .ham-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-2) var(--sp-4) calc(var(--ham-tab-w) + var(--sp-2)); }
     /* Each entry is fenced by a hairline above it and lights up as a whole
        on hover, so a tall row (wrapped title, ↳ PR line) still reads as one
        block: its chip and age can only belong to the strip they sit beside. */
@@ -291,10 +311,10 @@
     .ham-train-icon { width: 14px; height: 14px; flex: 0 0 auto; vertical-align: -2px; }
     .ham-seg-t .ham-col-ico { display: inline-block; margin-right: 0.3em; }
     .ham-train-files { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ham-row.ham-train { padding-left: var(--sp-5); position: relative; }
-    .ham-row.ham-train::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: 0; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-row.ham-train { padding-left: calc(var(--ham-tab-w) + var(--sp-5)); position: relative; }
+    .ham-row.ham-train::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: 0; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-row.ham-train-last::before { bottom: 50%; }
-    .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
+    .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
@@ -778,14 +798,14 @@
        issues a PR also closes sit right under their primary, indented, on
        a rail that runs from the primary's pill to the last child's elbow.
        The primary's "also closes" pill carries the fold caret. Tokens only. */
-    .ham-row.ham-shared-child { position: relative; padding-left: var(--sp-6); }
-    .ham-row.ham-shared-child::before { content: ''; position: absolute; left: var(--sp-3); top: 0; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child { position: relative; padding-left: calc(var(--ham-tab-w) + var(--sp-6)); }
+    .ham-row.ham-shared-child::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 0; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-row.ham-shared-child.ham-shared-last::before { bottom: 50%; }
-    .ham-row.ham-shared-child::after { content: ''; position: absolute; left: var(--sp-3); top: 50%; width: var(--sp-3); border-top: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 50%; width: var(--sp-3); border-top: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-row.ham-shared-child + .ham-row.ham-shared-child { border-top-color: transparent; }
     .ham-row.ham-shared-head + .ham-row.ham-shared-child { border-top-color: transparent; }
     .ham-row.ham-shared-head { position: relative; }
-    .ham-row.ham-shared-head::before { content: ''; position: absolute; left: var(--sp-3); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-head::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-3)); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
     .ham-shared-toggle { appearance: none; background: none; border: 0; padding: 0 var(--sp-1) 0 0; margin: 0; font: inherit; color: inherit; cursor: pointer; line-height: 1; vertical-align: baseline; }
     .ham-shared-toggle:hover .ham-group-caret, .ham-shared-toggle:focus-visible .ham-group-caret { color: var(--text); }
     .ham-shared-toggle:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
@@ -1046,6 +1066,23 @@
        Tokens only (ADR-0018). */
     #activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }
     .ham-row { position: relative; }
+    /* Left-edge tab: an absolutely-positioned decoration inside the channel
+       the row always reserves, so it never changes the row's width and never
+       overlaps the gutter tools (which sit to its left), the title or an
+       action button (which start after the channel). It paints above the
+       row's own (hover / selected) background but below the in-flow content
+       and the train / shared-PR rails. No transition or animation. */
+    .ham-row.ham-tabbed { isolation: isolate; }
+    .ham-tab { position: absolute; z-index: -1; left: 0; top: 0; bottom: 0; width: var(--ham-tab-w); box-sizing: border-box; display: flex; align-items: flex-start; justify-content: center; padding-top: var(--sp-3); border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--ham-tab-starred); color: var(--ham-tab-ink); font-size: var(--ham-tab-glyph-size); line-height: 1; pointer-events: none; overflow: hidden; }
+    .ham-tab.ham-tab-priority { background: var(--ham-tab-priority); }
+    /* Both meanings on one row: the priority tab is the base and the starred
+       state rides inside it — an amber stripe down the tab's inner edge plus
+       the ★ glyph. */
+    .ham-tab.ham-tab-priority.ham-tab-starred::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--ham-tab-stripe-w); background: var(--ham-tab-starred); }
+    /* The glyph is the second, non-colour cue: ★ for starred, ! for an
+       end-user priority row. The aria-label names it for assistive tech. */
+    .ham-tab-glyph::before { content: '\2605'; }
+    .ham-tab.ham-tab-priority:not(.ham-tab-starred) .ham-tab-glyph::before { content: '!'; font-weight: var(--fw-bold); }
     .ham-row:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: calc(-1 * var(--focus-ring-width)); border-radius: var(--r-sm); }
     .ham-row.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
     .ham-row-tools { position: absolute; left: calc(-1 * var(--ham-gutter)); top: var(--sp-4); width: var(--ham-gutter); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); }
@@ -1548,6 +1585,9 @@
       /* The row padding out-specifies the phone tier's generic .ham-row
          padding-block so Compact / Comfortable really own the row height. */
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
+      /* The phone card reserves the same left tab channel as the desktop
+         row (same selector, so it wins the shorthand's left side). */
+      #activity-monitor-section .ham-row.ham-row-phone { padding-left: calc(var(--ham-tab-w) + var(--sp-4)); }
       .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
       .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
       .ham-phone-line .ham-repo-chip, .ham-phone-line .ham-base-pill { font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); color: var(--ham-phone-soft-ink); }
@@ -1650,6 +1690,7 @@
        nothing. Overrides only, so every desktop and card-tier rule stands. */
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-row.ham-row-phone { padding-left: calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
@@ -1670,7 +1711,7 @@
       #activity-monitor-section .ham-phone-meta { display: none; }
       #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
       #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
-      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: calc(var(--ham-tab-w) + var(--sp-3)); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
 
