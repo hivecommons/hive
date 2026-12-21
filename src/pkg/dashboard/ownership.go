@@ -1204,11 +1204,18 @@ func decideRepoOwnership(repos []FrontendRepo, cfg config.DashboardIssueBandsCon
 				}
 				_, liveClaim := issue.LiveClaim(env.now)
 				in := issueOwnershipInput{
-					repo:         issue.Repo,
-					number:       issue.Number,
-					labels:       issue.Labels,
+					repo:   issue.Repo,
+					number: issue.Number,
+					labels: issue.Labels,
+					// The stage label is the hive's own verdict that an open PR
+					// covers the issue (stage/040-covered-by-pr), and it is the
+					// fact the scanner lane refuses an offer under. A row that
+					// carries it is someone else's move even when this payload
+					// entry has no linked PR or claim context beside it: without
+					// it Actionable-now counted work no scanner could take
+					// (hivecommons/pluk#601, #611).
 					acknowledged: issue.HumanAcknowledged,
-					openLinkedPR: issueHasOpenLinkedPR(issue),
+					openLinkedPR: issueHasOpenLinkedPR(issue) || issueStageCovered(issue.Labels),
 					openBlockers: issue.OpenBlockers(),
 					createdAt:    issue.CreatedAt,
 					updatedAt:    issue.UpdatedAt,
