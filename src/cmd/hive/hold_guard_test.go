@@ -80,6 +80,7 @@ type holdGuardServer struct {
 	commits       map[int][]map[string]any // PR number -> commit list served
 	issueComments map[int][]map[string]any
 	issueEvents   map[int][]map[string]any
+	reviews       map[int][]map[string]any    // PR number -> review list served (#25725 GitHub head approval)
 	timeline      map[int][]map[string]any    // PR number -> issue timeline (#13603 gate-lift provenance)
 	checkSuites   map[string][]map[string]any // head SHA -> check suites (#13603: SHA-keyed, must not prove arrival)
 	statuses      map[string][]map[string]any // head SHA -> commit statuses (#13603: SHA-keyed, must not prove arrival)
@@ -191,6 +192,13 @@ func (s *holdGuardServer) handler(t *testing.T) http.Handler {
 				statuses = []map[string]any{}
 			}
 			_ = json.NewEncoder(w).Encode(statuses)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/reviews"):
+			number := pathPRNumber(t, r.URL.Path)
+			reviews := s.reviews[number]
+			if reviews == nil {
+				reviews = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(reviews)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 			if s.failComments {
 				http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
