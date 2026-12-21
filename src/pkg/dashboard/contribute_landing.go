@@ -1367,6 +1367,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
+.cc-log-body .cc-log-dur{display:block}
+.cc-log-body .ref.cc-log-err{color:var(--cc-red)}
 .cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
@@ -8669,6 +8671,13 @@ function ccPRLine(e){
   return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
 }
 
+// ccDurationLine renders the "took 47m" line of a "completed" or "failed" entry: how long
+// the run took, from the hub's duration_s. An entry without it (no known start,
+// or retained from an older hub) renders no line.
+function ccDurationLine(e){
+  var d=ccFmtDuration(e&&e.duration_s);
+  return d?'<span class="cc-log-dur">took '+esc(d)+'</span>':'';
+}
 // hivecommons/hive#25715: a completed run that opened no PR is not a
 // green "completed". An entry with no verdict (an older hub's) or a shipped
 // one keeps the old look; an unknown verdict reads as idle.
@@ -8693,8 +8702,8 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'');} break;
-    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'')+ccDurationLine(e);} break;
+    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref cc-log-err">('+esc(e.reason)+')</span>':'')+ccDurationLine(e); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':
