@@ -12,9 +12,10 @@ import (
 // its own read and its own authorize hook, so a caller's write-back gate
 // decides on the pull request's own facts (the separate gate
 // IssueStageLabels' contract demands). Implemented by the adapters that can
-// both read and label change requests: the Gitea family, whose
-// /issues/:number endpoints address pull requests too because Gitea and
-// Forgejo number issues and pull requests in one space. The GitLab adapter
+// both read and label change requests: today only Forgejo, which has the
+// PullFacts read and whose /issues/:number endpoints address pull requests
+// too (Forgejo numbers issues and pull requests in one space). The Gitea
+// adapter has no PullFacts read yet, and the GitLab adapter
 // does not implement it — its label writes target the issue tree
 // (gitlab_forge.go's write-path note) — so callers skip change-request
 // staging there rather than label the wrong namespace.
@@ -66,7 +67,7 @@ func (l *changeRequestLabeler) RemoveLabel(ctx context.Context, owner, repo stri
 }
 
 // OpenChangeRequestLabeler returns the Labeler for one Enforce on an open
-// change request of this Forgejo (or Gitea) repository. The read is
+// change request of this Forgejo repository. The read is
 // PullFacts (so it addresses the pull request, not the issue that shares
 // its number); the writes are the family's AddLabels and RemoveLabel, whose
 // /issues/:number endpoints address pull requests as well.

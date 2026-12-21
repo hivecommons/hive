@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
@@ -41,8 +42,8 @@ func forgeStageLabelerFor(cfg *config.Config, gate *writeback.Gate) func(stageen
 			return nil, fmt.Errorf("forge issue stages: no write-back gate")
 		}
 		repo := ref.FullRepo()
-		if (ref.Kind != stagelabels.IssueItem && ref.Kind != stagelabels.PRItem) || !cfg.IsManagedRepo(repo) || cfg.IsRepoPaused(repo) || ref.Source != cfg.ForgeKindForRepo(repo) {
-			return nil, fmt.Errorf("forge issue stages: not an active item on %s: %s", ref.Source, ref)
+		if ref.Kind != stagelabels.IssueItem || !cfg.IsManagedRepo(repo) || cfg.IsRepoPaused(repo) || ref.Source != cfg.ForgeKindForRepo(repo) {
+			return nil, fmt.Errorf("forge issue stages: not an active issue on %s: %s", ref.Source, ref)
 		}
 		f, err := nonGitHubForgeForRepo(cfg, repo)
 		if err != nil {
@@ -227,18 +228,25 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 	if !cfg.AllReposOffGitHub() && !hiveMixesForges(cfg) {
 		return
 	}
+	// shadow is the operator's dry run: the issue pass honours it through
+	// the reconciler, and this pass writes through the stage writer
+	// directly, so it must honour it here.
+	if stageEngineConfiguredMode(cfg) == stageengine.ModeShadow {
+		return
+	}
 	verdicts, err := review.LoadArtifact("")
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		logger.Warn("forge PR stages: review verdicts unreadable; no PR advances past CI this cycle", "error", err)
 	}
 	writer := github.NewForgeStageWriter(forgeStageSelector(cfg, gate))
 	writes := 0
+	// Only Items: a PR in Held is parked (hold labels, needs-decision), and
+	// this projection has no parked rung, so labelling it 050-100 would
+	// misdescribe who must act.
 	for _, pr := range result.PRs.Items {
-		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
-			writes += forgePRStageEnforce(ctx, writer, cfg, pr, stage, logger)
+		if !forgePRStageEligible(cfg, pr.Repo) {
+			continue
 		}
-	}
-	for _, pr := range result.PRs.Held {
 		if stage, ok := forgePRAdvancement(verdicts, pr); ok {
 			writes += forgePRStageEnforce(ctx, writer, cfg, pr, stage, logger)
 		}
@@ -246,6 +254,15 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 	if writes > 0 {
 		logger.Info("forge PR stages: labels applied", "writes", writes)
 	}
+}
+
+// forgePRStageEligible reports whether this pass may stage a PR of repo: it
+// must live on a forge whose adapter labels change requests (Forgejo). A
+// GitHub PR on a mixed hive belongs to the client's own stage engine, and a
+// Gitea or GitLab PR has no change-request labeler, so those are skipped up
+// front rather than failing (and warning) per PR per cycle.
+func forgePRStageEligible(cfg *config.Config, repo string) bool {
+	return !cfg.RepoOnGitHub(repo) && cfg.ForgeKindForRepo(repo) == config.ForgeForgejo && !cfg.IsRepoPaused(repo)
 }
 
 // forgePRAdvancement reports the rung the pass would move a change request
@@ -256,10 +273,17 @@ func syncForgePRStages(ctx context.Context, cfg *config.Config, result *github.A
 // merge-eligible list read before the sweep republished it, a CI status
 // the forge has not reported yet).
 func forgePRAdvancement(verdicts review.Artifact, pr github.PullRequest) (stagelabels.Stage, bool) {
+	// Red CI is 070 only for a PR the hive itself authored; a person's PR
+	// is 071 (the person must act), the split the GitHub derivation makes.
+	kind := authorkind.Human
+	if pr.AppAuthored {
+		kind = authorkind.Hive
+	}
 	stage := forgePRStage(
 		mergeTargetEligible(pr.Repo, pr.Number, pr.HeadSHA),
 		forgePRReviewVerdict(verdicts, pr.Repo, pr.Number, pr.HeadSHA),
 		pr.CIStatus,
+		stagelabels.FixingStageFor(pr.AppAuthored, kind),
 	)
 	if !stagelabels.Current(pr.Labels).Before(stage) {
 		return stage, false
@@ -306,14 +330,14 @@ const (
 // forgePRStage is the rung the pass projects for a forge change request
 // from the facts the hive holds. A pure function so the mapping is pinned
 // by TestForgePRStageLabel.
-func forgePRStage(eligible bool, verdict string, ciState string) stagelabels.Stage {
+func forgePRStage(eligible bool, verdict string, ciState string, fixing stagelabels.Stage) stagelabels.Stage {
 	switch {
 	case eligible:
 		return stagelabels.MergeQueue
 	case verdict == forgePRVerdictAdmitted && ciState == "success":
 		return stagelabels.AwaitingMergeAdmission
 	case ciState == "failure":
-		return stagelabels.Fixing
+		return fixing
 	case verdict != "":
 		return stagelabels.Reviewed
 	default:
@@ -331,6 +355,11 @@ func forgePRStage(eligible bool, verdict string, ciState string) stagelabels.Sta
 func forgePRReviewVerdict(a review.Artifact, repo string, number int, headSHA string) string {
 	want := bareRepoName(repo)
 	wantSHA := strings.TrimSpace(headSHA)
+	if wantSHA == "" {
+		// An unobserved head must not match a blank-head entry: no verdict
+		// was ever recorded for a head nobody saw.
+		return ""
+	}
 	var match review.Aggregate
 	found := false
 	for _, item := range a.Items {
@@ -355,8 +384,7 @@ func forgePRReviewVerdict(a review.Artifact, repo string, number int, headSHA st
 // the write-back gate deciding per write on the fresh read's facts. The
 // issue labeler must not be used here — its contract rejects change
 // requests, and on GitLab issue and merge-request numbers are separate
-// namespaces — so a forge without ChangeRequestStageLabels (GitLab today:
-// its label writes still target the issue tree) is an error the caller
+// namespaces — so a forge without ChangeRequestStageLabels (GitLab and Gitea today) is an error the caller
 // logs and skips, never a silent fallback onto the issue path.
 func forgePRStageLabelerFor(cfg *config.Config, gate *writeback.Gate) func(stageengine.Ref) (stagelabels.Labeler, error) {
 	return func(ref stageengine.Ref) (stagelabels.Labeler, error) {

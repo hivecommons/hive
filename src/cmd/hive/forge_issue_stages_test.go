@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -195,7 +196,7 @@ func TestForgePRStageLabel(t *testing.T) {
 		{"admission still needs green CI", false, forgePRVerdictAdmitted, "pending", "stage/060-reviewed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := forgePRStage(tc.eligible, tc.verdict, tc.ci).Label()
+			got := forgePRStage(tc.eligible, tc.verdict, tc.ci, stagelabels.Fixing).Label()
 			if got != tc.want {
 				t.Errorf("stage label = %q, want %q", got, tc.want)
 			}
@@ -309,5 +310,57 @@ func TestSyncForgePRStagesReadsRealVerdicts(t *testing.T) {
 	artifact.Items = append(artifact.Items, review.Aggregate{Repo: "acme/widgets", Number: 12, HeadSHA: "abc123", Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: now.Add(time.Minute)})
 	if got := forgePRReviewVerdict(artifact, "widgets", 12, "abc123"); got != forgePRVerdictAdmitted {
 		t.Errorf("latest verdict = %q, want %q", got, forgePRVerdictAdmitted)
+	}
+}
+
+// TestSyncForgePRStagesSkipsWhatItMustNotTouch pins the pass's guards: a
+// dry-run hive (engine.mode: shadow), a Gitea-kind repo (no change-request
+// labeler), and a parked (held) PR all make no forge request at all.
+func TestSyncForgePRStagesSkipsWhatItMustNotTouch(t *testing.T) {
+	t.Setenv(forgejoTestTokenEnv, forgejoTestToken)
+	var mu sync.Mutex
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	newCfg := func() (*config.Config, *writeback.Gate) {
+		cfg := forgejoOnlyConfig(srv.URL)
+		enabled := true
+		cfg.Governor.Labels.Stage.Enabled = &enabled
+		level := writeback.DefaultMinLevel
+		cfg.ACMMLevel = &level
+		return cfg, writeback.New(cfg.WritebackPolicy(), cfg.WritebackGateDeps(), "")
+	}
+	pr := github.PullRequest{Repo: "widgets", Number: 12, HeadSHA: "abc123", CIStatus: "pending"}
+	items := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{pr}}}
+	held := &github.ActionableResult{PRs: github.PRResult{Held: []github.PullRequest{pr}}}
+
+	cfg, gate := newCfg()
+	cfg.Governor.Labels.Stage.Engine.Mode = string(stageengine.ModeShadow)
+	syncForgePRStages(t.Context(), cfg, items, gate, discardLogger())
+
+	cfg, gate = newCfg()
+	cfg.Project.Forge = config.ForgeGitea
+	syncForgePRStages(t.Context(), cfg, items, gate, discardLogger())
+
+	cfg, gate = newCfg()
+	syncForgePRStages(t.Context(), cfg, held, gate, discardLogger())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 0 {
+		t.Fatalf("guarded passes made forge requests: %v", requests)
+	}
+}
+
+func TestForgePRReviewVerdictBlankHeadNeverMatches(t *testing.T) {
+	a := review.Artifact{Items: []review.Aggregate{{Repo: "acme/widgets", Number: 12, Verdict: review.VerdictApprove, MergeEligible: true, RecordedAt: time.Now()}}}
+	if got := forgePRReviewVerdict(a, "widgets", 12, ""); got != "" {
+		t.Errorf("blank head inherited verdict %q", got)
 	}
 }
