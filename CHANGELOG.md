@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v7.2.2)
+
+### Fixed
+
+- The dashboard's needs-human figure is now zero when nothing needs a person: one rule classifies an item's wait from its stage reason, so a CI check still running, the hive's own review gate awaiting a verdict, a red check a fixer lane will pick up, and a change request on the hive's own relay are no longer counted as human work (they keep their stage, caption and reason and read as moving), while a decision, a sentinel or needs-rebase confirmation, a held PR, the stale safety net, a missing App permission and a fork or workflow push refusal still are. The inbox, the status payload and the Activity monitor all read the same rule, and a stage reason recorded on an older head no longer counts, so the three can no longer disagree (#25763).
+- The stall fallback no longer labels `needs-human` on a pull request that is already waiting on a person (ready for a maintainer's merge, parked on a decision, or already labelled `needs-human`), and so no longer moves a hand-merge PR to "needs decision" or fires again on its own label; a row nobody is asked about is still escalated ([#25793](https://github.com/hivecommons/hive/issues/25793)).
+- An issue an open pull request claims is now always staged `stage/040-covered-by-pr` — the same fact the scanner lane refuses an offer under (`open_pr_claim`, including a hive-authored `Refs #N` claim), read from the same claim ledger the lane reads — instead of sitting at `stage/010-actionable`, and the issue-stage sweep, every-cycle claim backfill and out-of-cycle claim facts now agree on that predicate; closing the PR unmerged returns the issue to `stage/010-actionable` as before. The Overview's Actionable-now count no longer counts a row whose stage says a PR covers it, so the count can no longer advertise work no scanner can take while operators read the scanners as idle (hivecommons/pluk#601, [#611](https://github.com/hivecommons/pluk/issues/611)).
+
 ## 2026-12-20 (v7.2.1)
 
 ### Fixed
