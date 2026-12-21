@@ -155,8 +155,12 @@ func stageTrackerReviewPresenceState(out *StageTrackerActivity, status *StatusPa
 	} else {
 		out.Detail += " and picked it up just now;"
 	}
-	out.Detail += fmt.Sprintf(" %d of %s have posted a verdict for this commit, so the review is not stalled.",
-		out.PerspectivesDone, plural(out.PerspectivesTotal, "perspective"))
+	if out.PerspectivesTotal > 0 {
+		out.Detail += fmt.Sprintf(" %d of %s have posted a verdict for this commit, so the review is not stalled.",
+			out.PerspectivesDone, plural(out.PerspectivesTotal, "perspective"))
+	} else {
+		out.Detail += " the review is not stalled."
+	}
 	out.Actor = actor
 	out.Source = trackerReviewPresenceSource
 	out.Since = &since
