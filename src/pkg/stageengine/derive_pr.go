@@ -103,6 +103,9 @@ func ReviewFactsFrom(d stageDetail, head string) ReviewFacts {
 		HumanReviews:      d.Reviews,
 		HumanReviewsKnown: d.ReviewsKnown,
 		DecisionRequested: d.VerdictKnown && d.Verdict.DecisionRequested,
+		BundleHead:        d.Verdict.VerifiedBundleHead,
+		BundleComplete:    d.Verdict.VerifiedBundleComplete,
+		BundleVerdict:     d.Verdict.VerifiedBundleVerdict,
 	}
 	if approver := strings.TrimSpace(d.HumanApprover); approver != "" && strings.TrimSpace(d.HumanApprovalHead) != "" && strings.TrimSpace(d.HumanApprovalHead) == strings.TrimSpace(head) {
 		r.HumanApprover = approver
@@ -140,11 +143,14 @@ func VerdictStateFrom(d stageDetail) stagelabels.VerdictState {
 // round-trip classifies identically.
 func VerdictFromReviewFacts(r ReviewFacts) ContributorLaneVerdict {
 	return ContributorLaneVerdict{
-		ReviewPaused:      r.ReviewPaused,
-		Configured:        r.State != stagelabels.VerdictUnavailable,
-		Approved:          r.State == stagelabels.VerdictApproved,
-		Verdict:           r.Verdict,
-		DecisionRequested: r.DecisionRequested,
+		ReviewPaused:           r.ReviewPaused,
+		Configured:             r.State != stagelabels.VerdictUnavailable,
+		Approved:               r.State == stagelabels.VerdictApproved,
+		Verdict:                r.Verdict,
+		DecisionRequested:      r.DecisionRequested,
+		VerifiedBundleHead:     r.BundleHead,
+		VerifiedBundleComplete: r.BundleComplete,
+		VerifiedBundleVerdict:  r.BundleVerdict,
 	}
 }
 

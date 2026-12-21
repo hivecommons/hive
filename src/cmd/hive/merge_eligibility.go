@@ -365,18 +365,18 @@ func contributorLaneVerdictFunc(cfg *config.Config, logger *slog.Logger) automer
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				// Nothing was ever reviewed: no verdict for this head either.
-				return automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available}
+				return withVerifiedReviewBundle(cfg, repo, number, headSHA, automerge.ContributorLaneVerdict{Configured: true, ReviewOff: reviewOff, ReviewPaused: !available})
 			}
 			if logger != nil {
 				logger.Warn("contributor-lane verdict gate: review-verdicts.json unavailable; failing closed", "error", err)
 			}
-			return automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available}
+			return withVerifiedReviewBundle(cfg, repo, number, headSHA, automerge.ContributorLaneVerdict{Configured: true, ReviewPaused: !available})
 		}
 		approved := artifact.HasAggregateApproval(repo, number, headSHA)
 		v := contributorLaneVerdictFromArtifact(artifact, repo, number, headSHA, approved)
 		v.ReviewOff = reviewOff && !approved && strings.TrimSpace(v.Verdict) == ""
 		v.ReviewPaused = !available
-		return v
+		return withVerifiedReviewBundle(cfg, repo, number, headSHA, v)
 	}
 }
 
@@ -2413,4 +2413,25 @@ func nudgeRepeatAfter(cfg *config.Config) time.Duration {
 		return d
 	}
 	return cfg.AutoMerge.EffectiveNudgeRepeatAfter()
+}
+
+// withVerifiedReviewBundle attaches the head's verified review evidence
+// bundle reading to v: the head it covers, whether every configured
+// perspective posted for it, and its own aggregate verdict. The stage engine
+// uses it to advance a complete changes_requested review to the fixing stage
+// even while review-verdicts.json's aggregate still reads as awaiting
+// (hivecommons/hive#25460). A missing key, bundle or verification leaves the
+// fields empty, so every other route is unchanged.
+func withVerifiedReviewBundle(cfg *config.Config, repo string, number int, headSHA string, v automerge.ContributorLaneVerdict) automerge.ContributorLaneVerdict {
+	if cfg == nil || strings.TrimSpace(headSHA) == "" {
+		return v
+	}
+	verifier, err := github.NewReviewEvidenceVerifier(cfg.Evidence.SigningKeyPath())
+	if err != nil {
+		// No key means no bundle can be verified: keep today's routing.
+		return v
+	}
+	state := github.VerifiedReviewBundleState(repo, number, headSHA, verifier)
+	v.VerifiedBundleHead, v.VerifiedBundleComplete, v.VerifiedBundleVerdict = state.Head, state.Complete, state.Verdict
+	return v
 }
