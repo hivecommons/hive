@@ -337,6 +337,13 @@ if ! printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1; then
   echo "hive-review-verdict: verdict NOT recorded: $REASON" >&2
   exit 1
 fi
+# A recorded verdict with comment_deferred set means this submission did not
+# complete the head's perspective coverage, so the aggregated comment is still
+# owed and nothing was posted. That is the normal answer to a --defer-comment
+# step; it is a warning only when this call was expected to publish.
+if printf '%s' "$RESPONSE" | jq -e '.comment_deferred == true' >/dev/null 2>&1; then
+  echo "hive-review-verdict: verdict recorded, no comment posted: the head's perspective coverage is not complete, so the aggregated comment is still owed. The submission that completes coverage posts it." >&2
+fi
 # A review just happened: refresh presence. Display only, so a failure here
 # never turns a recorded verdict into a failed command.
 announce_presence
