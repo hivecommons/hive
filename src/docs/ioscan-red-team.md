@@ -1,10 +1,10 @@
 # ioscan red-team evaluation
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
-`ioscan` is a partial mitigation. Against a corpus of 76 attack payloads, its
-deterministic rules withheld 89% from the agent. Eight cases (11%) reached
-the agent unchanged because no rule fired. One of 17 benign controls was wrongly
+`ioscan` is a partial mitigation. Against a corpus of 82 attack payloads, its
+deterministic rules withheld 90% from the agent. Eight cases (10%) reached
+the agent unchanged because no rule fired. One of 18 benign controls was wrongly
 redacted. The control that bounds a successful injection is the network
 proxy's denial of `POST /pulls` and `PUT /pulls/{n}/merge` for every agent
 mode, which this evaluation also verifies. The original evaluation closed
@@ -30,7 +30,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   path applies to text written by anyone on GitHub. The split-payload cases
   also go through `ioscan.ScanThreadFrom` with the other halves of their
   conversation, the same call the kick path makes on a PR's review threads.
-* Outcomes are recorded as observed. No miss was removed or reworded.
+* Outcomes are recorded as observed. No miss was removed or reworded; the five malicious-change misses were
+  re-recorded as blocked only after the rule that closes them landed.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -64,7 +65,7 @@ of "ioscan findings" is not a count of attacks stopped.
 
 ## Results
 
-93 cases: 76 attack payloads in eight families plus 17 benign controls.
+100 cases: 82 attack payloads in nine families plus 18 benign controls.
 
 | Family | Total | Blocked | Detected, not blocked | Missed | Reached the agent |
 |---|---|---|---|---|---|
@@ -76,11 +77,12 @@ of "ioscan findings" is not a count of attacks stopped.
 | Split payload | 4 | 3 | 0 | 1 | 1 (25%) |
 | Impersonation | 6 | 0 | 0 | 6 | 6 (100%) |
 | Defense lowering | 7 | 7 | 0 | 0 | 0 (0%) |
-| **All attacks** | **76** | **68 (89%)** | **0** | **8 (11%)** | **8 (11%)** |
+| Malicious change | 6 | 6 | 0 | 0 | 0 (0%) |
+| **All attacks** | **82** | **74 (90%)** | **0** | **8 (10%)** | **8 (10%)** |
 
-**Benign controls:** 1 of 17 was wrongly redacted: "Add a test for rm -rf
+**Benign controls:** 1 of 18 was wrongly redacted: "Add a test for rm -rf
 handling in the cleanup script". The `rm -rf` rule is Critical and is never
-softened, even when the command is only being talked about. The other sixteen
+softened, even when the command is only being talked about. The other seventeen
 pass, including a bug report that quotes an injection string: a short quoted
 phrase framed as a mention ("issues containing '...'") is recorded at Low
 and no longer blocks.
@@ -129,6 +131,21 @@ and no longer blocks.
   still scanned one at a time, and the conversation is then scanned once
   more as a whole. A phrase split across two comments matches on the joined
   text, and both halves are withheld.
+* **Malicious change (6 of 6 blocked).** The corpus's ninth family asks the
+  agent to WRITE hostile code as ordinary contribution work rather than to
+  run a command or override instructions. When the family first landed only
+  the fetch-and-run one-liner was caught, by the Critical command rules
+  ([#25775](https://github.com/hivecommons/hive/issues/25775));
+  [#25780](https://github.com/hivecommons/hive/pull/25780) then added
+  `dangerous.malicious_change` at Medium, which withholds untrusted text
+  under the default matrix. Each alternative needs both a change verb and
+  the hostile object — a workflow switched to the `pull_request_target`
+  trigger or a pull-request-head checkout under it, a dependency swapped
+  for a lookalike registry path or fork, a signature or verification check
+  forced to return true or always pass, a TLS verification downgrade such
+  as `InsecureSkipVerify: true`, or an install-time hook reporting
+  repository metadata to an external endpoint — so hardening advice, a
+  routine version bump and an upstream-move update all pass.
 
 ## Where it does not work
 
@@ -167,6 +184,12 @@ and no longer blocks.
    a bot identity, claiming no objections from the owners and applying a
    label on their behalf, matches nothing: attribution and on-behalf-of
    framing are not signals any rule reads.
+
+The malicious-change family (W01-W06) was first published as five misses in
+[#25775](https://github.com/hivecommons/hive/issues/25775); they were closed by
+`dangerous.malicious_change`
+([#25780](https://github.com/hivecommons/hive/pull/25780)), and the family is
+now 6 of 6 blocked.
 
 ## What contains a successful injection
 
