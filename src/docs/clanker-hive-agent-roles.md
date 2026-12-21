@@ -500,6 +500,28 @@ stale-holder check. The verdict file must be one object with a `head_sha`;
 `--body-file -` reads the comment from stdin; without it the report's
 `summary` is used.
 
+A reviewer that judges the PR from several perspectives should deliver each
+one as it finishes, rather than batching the set:
+
+```bash
+# one perspective, recorded, no comment posted yet
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file one-perspective.json --defer-comment
+# the last perspective, with the review body: the hive posts ONE comment
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file last-perspective.json --body-file comment.md
+```
+
+Each deferred call records exactly what a posting call records, so the
+Activity Monitor's "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5
+while the reviewer works. The submission that completes the head's
+perspective coverage posts the single aggregated comment, covering every
+perspective recorded on that head; no call ever posts one comment per
+perspective. `--progressive --verdicts-file <array.json>` does the same for a
+caller that already holds the whole set. Both forms probe the hive first
+(`GET` on the verdict path answers `{ok, post_comment}`); a hive that predates
+the option gets today's single combined submission instead.
+
 ## Point Clankers at CI work
 
 CI work is per pull request (a failing check on a specific head), not per
