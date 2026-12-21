@@ -743,10 +743,6 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		}
 		return BranchUpdateState(pr, expectedHeadSHA, owner+"/"+repo+"#"+strconv.Itoa(number)), nil
 	}
-	// newHead is the merge commit the update created; empty when GitHub
-	// accepted the update asynchronously (202, no commit). Only a known new
-	// head can carry the approving verdict onto it.
-	var newHead string
 	_, err := effects.ExecuteReconciling(ctx, c.mutationBoundary(), effects.Claim{
 		Repo:   owner + "/" + repo,
 		Kind:   effects.KindBranchUpdate,
@@ -757,12 +753,11 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 		if expectedHeadSHA != "" {
 			opts = &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: gh.Ptr(expectedHeadSHA)}
 		}
-		commit, _, apiErr := c.client.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
+		_, _, apiErr := c.client.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
 		var accepted *gh.AcceptedError
 		if errors.As(apiErr, &accepted) {
 			apiErr = nil
 		}
-		newHead = strings.TrimSpace(commit.GetSHA())
 		return effects.Result{Provenance: owner + "/" + repo + "#" + strconv.Itoa(number)}, apiErr
 	})
 	if err != nil {
@@ -772,7 +767,14 @@ func (c *Client) updateBranch(ctx context.Context, repo string, number int, expe
 	// The update was required (a stale-red or missing-check refresh), but a
 	// clean merge of the base does not change the PR's patch: carry a valid
 	// approving verdict onto the new head instead of resetting review
-	// (hivecommons/pluk#584).
+	// (hivecommons/pluk#584). GitHub's update-branch response names no commit,
+	// so the new head is read back, and only when the old head was approved.
+	newHead := ""
+	if expectedHeadSHA != "" && headHasApprovingVerdictAt("", owner+"/"+repo, number, expectedHeadSHA) {
+		if pr, _, getErr := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:carry_review_after_update"), owner, repo, number); getErr == nil {
+			newHead = strings.TrimSpace(pr.GetHead().GetSHA())
+		}
+	}
 	if expectedHeadSHA != "" && newHead != "" && !strings.EqualFold(newHead, expectedHeadSHA) {
 		if _, carried, cerr := CarryApprovedReviewAcrossCleanBaseMerge(ctx, c.client, owner, repo, number, expectedHeadSHA, newHead, "", time.Now().UTC()); cerr != nil {
 			c.warn("could not carry the approving verdict across the base update", "repo", owner+"/"+repo, "pr", number, "from", expectedHeadSHA, "to", newHead, "error", cerr)

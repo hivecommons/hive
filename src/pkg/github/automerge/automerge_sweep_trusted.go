@@ -1306,10 +1306,6 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		}
 		return hgithub.BranchUpdateState(pr, headSHA, owner+"/"+repo+"#"+strconv.Itoa(number)), nil
 	}
-	// newHead is the merge commit GitHub made for the update; it is empty when
-	// GitHub accepted the update asynchronously (202, no commit) or nothing
-	// was applied. Only a known new head can carry the approval onto it.
-	var newHead string
 	_, err := effects.ExecuteReconciling(ctx, c.mutation, effects.Claim{
 		Repo:   owner + "/" + repo,
 		Kind:   effects.KindBranchUpdate,
@@ -1321,7 +1317,7 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		if strings.TrimSpace(headSHA) != "" {
 			opts = &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: gh.Ptr(headSHA)}
 		}
-		commit, _, apiErr := c.gh.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
+		_, _, apiErr := c.gh.PullRequests.UpdateBranch(ctx, owner, repo, number, opts)
 		var accepted *gh.AcceptedError
 		if errors.As(apiErr, &accepted) {
 			apiErr = nil
@@ -1329,7 +1325,6 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		if apiErr != nil {
 			return effects.Result{}, effects.NotApplied(apiErr)
 		}
-		newHead = strings.TrimSpace(commit.GetSHA())
 		return effects.Result{Provenance: owner + "/" + repo + "#" + strconv.Itoa(number)}, nil
 	})
 	var rejected *gh.ErrorResponse
@@ -1345,7 +1340,15 @@ func (c *Engine) executeUpdateBranchEffect(ctx context.Context, owner, repo stri
 		// The update was genuinely required (a missing required check, a
 		// conflicting or stale base). Keep it, but carry a valid approving
 		// verdict across the clean merge it made, so the admitted PR is not
-		// reset to not_started (hivecommons/pluk#584).
+		// reset to not_started (hivecommons/pluk#584). GitHub's update-branch
+		// response names no commit, so the new head is read back, and only
+		// when the old head was approved.
+		newHead := ""
+		if c.headApprovedAwaitingAdmission(owner, repo, number, headSHA) {
+			if pr, _, getErr := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_review_carry"), owner, repo, number); getErr == nil {
+				newHead = strings.TrimSpace(pr.GetHead().GetSHA())
+			}
+		}
 		if newHead != "" && !strings.EqualFold(newHead, headSHA) {
 			if _, carried, cerr := hgithub.CarryApprovedReviewAcrossCleanBaseMerge(ctx, c.gh, owner, repo, number, headSHA, newHead, "", time.Now().UTC()); cerr != nil {
 				c.warn("automerge: could not carry the approving verdict across the base update", "repo", displayRepo, "pr", number, "from", headSHA, "to", newHead, "error", cerr)
