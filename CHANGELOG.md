@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.4)
+
+### Fixed
+
+- A stage reason that keeps returning an item between the same stages now has a named cycle budget and a terminating fallback (adopt, reroute or needs-human), counted per head and exposed as `stall_cycles` on the Activity monitor row; an item that cycled on the same reason indefinitely (hivecommons/crux#210 went 085 → 072 → 085 five times on `author-permission-missing`) is adopted, rerouted or escalated to the operator once instead of ping-ponging again, and an unmapped reason defaults to needs-human.
+
 ## 2026-12-21 (v6.355.3)
 
 ### Fixed
