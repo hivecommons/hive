@@ -29,7 +29,7 @@
       const it = rows[0];
       const total = Number(it.dco_total) || 0;
       const of = total > 0 ? ' of ' + total + ' commit' + (total === 1 ? '' : 's') : ' commit' + (Number(it.dco_unsigned) === 1 ? '' : 's');
-      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt as hive PR" is the separate choice for that; approving does not adopt.';
+      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt now" is the separate choice for that; approving does not adopt.';
     }
     const STAGE_TRACKER_ACTION_LABELS = {
       'decide:delegate': 'Let hive decide', 'decide:delegate-all': 'Let hive decide — all PRs', 'decide:delegate:rerun': 'Re-run decision', 'decide:approve': 'Approve', 'decide:direction': 'Give direction',
@@ -42,9 +42,11 @@
       'decide:release-filed-for-help': 'Let the filer work on it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
-      'decide:adopt': 'Adopt (hive takes over)',
+      // Both decision ids are the one adopt offer; they share the one word
+      // (tracker-words.js) so the button, menu and chip never disagree.
+      'decide:adopt': STAGE_TRACKER_ADOPT_LABEL,
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
-      'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
+      'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       'claim:release': 'Release claim',
@@ -623,9 +625,13 @@
         out.push({ id: 'decide', label: 'Decide' + on + '…', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, submenu, target, sep: lead.length > 0 || triage });
       }
       // A nudged contributor PR the engine would adopt but for the owner's
-      // say-so (maintainer_policy: ask) offers Adopt (hivecommons/hive#14524).
+      // say-so (maintainer_policy: ask) offers the adopt action
+      // (hivecommons/hive#14524). The same offer also arrives as
+      // takeover.adopt_now; when it does, the takeover entry below is the
+      // one that renders, so the menu never shows two "Adopt now" rows.
       if (typeof stageTrackerBlockerActions === 'function') for (const a of stageTrackerBlockerActions(item, ctx)) out.push(a);
-      if (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
+      const adoptsNow = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(item);
+      if (!adoptsNow && typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // The unclaimed-queue release, Adopt's takeover-free alternative
       // (hivecommons/hive#25040): offered wherever Adopt is, under the same
       // gate, so the two are never both hidden or both shown.
@@ -838,7 +844,7 @@
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
       const state = a.enabled ? (tip ? ` title="${esc(tip)}"` : '') : ` aria-disabled="true" title="${esc(tip)}"`;
-      const tone = a.danger ? ' ham-menu-danger' : (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
+      const tone = (typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '')) || (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
       // A pill that opens GitHub carries ↗ in place of the in-Hive ▸.
       const github = typeof stageTrackerActionOpensGitHub === 'function' && stageTrackerActionOpensGitHub(a);
       const where = github ? ' ham-act-github' : '';
@@ -941,7 +947,8 @@
       }
       // A hint stacks under the label (ham-menu-item-hinted) and wraps, so
       // the consequence line never overflows the menu (#15165).
-      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${a.danger ? ' ham-menu-danger' : ''}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
+      const tone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '');
+      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${tone}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
     }
     // Pure: true when any action (or submenu action) carries a hint.
     function stageTrackerMenuHasHints(actions) {
@@ -1355,7 +1362,8 @@
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
       const primary = options && options.length ? (options.find(o => o.enabled) || options[0]) : null;
       const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
-      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
+      const primaryTone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(primary) : (primary && primary.danger ? ' ham-menu-danger' : '');
+      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primaryTone}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
       // Where the person leaves Hive: a 090 PR reviews its diff, every other
       // row opens on GitHub. Skipped when the primary already is that link.
       const mergeStage = item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE;
@@ -2617,7 +2625,7 @@
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: STAGE_TRACKER_ADOPT_LABEL + (items.length > 1 ? ' — ' + items.length + ' pull requests' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: STAGE_TRACKER_ADOPT_LABEL })) ? {} : null;
         }
         case 'claim:release': {
           // The reason is required and recorded in the claim ledger comment
@@ -2668,7 +2676,7 @@
     // login is interpolated into the wording.
     function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;

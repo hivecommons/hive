@@ -185,7 +185,7 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 		adoptOK, adoptWhy = false, takeoverAdoptNowDisabledWorkflowPath
 	}
 	d.Options = []StageTrackerDecisionOption{
-		decisionOption(decisionActionAdopt, "Adopt (hive takes over)", adoptOK, adoptWhy),
+		decisionOption(decisionActionAdopt, decisionLabelAdoptNow, adoptOK, adoptWhy),
 	}
 	d.Options = append(d.Options, takeoverDecisionOptions(it.Takeover, held)...)
 	d.Options = append(d.Options, decisionHoldOption(held))

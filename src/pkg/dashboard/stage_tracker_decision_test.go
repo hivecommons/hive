@@ -378,7 +378,7 @@ func TestStageTrackerDecisionForHumanMerge(t *testing.T) {
 		agent := it
 		agent.Author, agent.AuthorKind, agent.DCOUnsigned, agent.DCOTotal = "hive[bot]", "hive", 2, 3
 		d := stageTrackerDecisionNeeded(agent, nil, "")
-		if !strings.Contains(d.Detail, "2 of 3 commits have no Signed-off-by") || !strings.Contains(d.Detail, "Adopt as hive PR is the separate choice") {
+		if !strings.Contains(d.Detail, "2 of 3 commits have no Signed-off-by") || !strings.Contains(d.Detail, "Adopt now is the separate choice") {
 			t.Fatalf("details lack the DCO warning: %q", d.Detail)
 		}
 		if got := []string{d.Options[0].Action, d.Options[1].Action, d.Options[2].Action}; got[2] != decisionActionAdopt || got[0] != decisionActionQueueMerge || got[1] != decisionActionMergeNow {
@@ -390,7 +390,7 @@ func TestStageTrackerDecisionForHumanMerge(t *testing.T) {
 			}
 		}
 		re := d.Options[2]
-		if !re.Enabled || re.Label != "Adopt as hive PR" || !strings.Contains(re.Consequence, "nothing is merged as-is") {
+		if !re.Enabled || re.Label != decisionLabelAdoptNow || !strings.Contains(re.Consequence, "nothing is merged as-is") {
 			t.Fatalf("re-author = %+v", re)
 		}
 		human := it

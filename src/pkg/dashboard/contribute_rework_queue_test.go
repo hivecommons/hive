@@ -414,7 +414,7 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			DecisionNeeded: &StageTrackerDecision{
 				Question: "@castrojo has been offline for 29d and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker?",
 				Options: []StageTrackerDecisionOption{
-					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: true},
+					{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: true},
 					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
 					{Action: decisionActionHold, Label: "Hold", Enabled: true},
 				},
@@ -434,7 +434,7 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			DecisionNeeded: &StageTrackerDecision{
 				Question: "The hive cannot push to this fork's branch, so it will not adopt the PR; reroute or leave it?",
 				Options: []StageTrackerDecisionOption{
-					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: false, ReasonIfDisabled: takeoverAdoptNowDisabledFork},
+					{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: false, ReasonIfDisabled: takeoverAdoptNowDisabledFork},
 					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
 					{Action: decisionActionHold, Label: "Hold", Enabled: true},
 				},

@@ -1210,7 +1210,7 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    maintainer's PR for an owner's decision instead — the stage record
    notes `author-is-maintainer`, the activity monitor row reads
    "waiting on @author (maintainer, offline 26h) — adopt?" and its menu
-   offers **Adopt**, which sets `adoption/supersede` (the owner-delegate's
+   offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
    own request label) so the next sweep adopts as `contributor-offline`;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.

@@ -539,7 +539,10 @@ func TestStageTrackerAdoptionJS(t *testing.T) {
 		stageTrackerRowActionsPreamble(t, html),
 		jsFunc(t, html, "stageTrackerAdoptionTip"),
 		jsFunc(t, html, "stageTrackerAdoptOffered"),
+		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
+		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
+		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
 		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		stageTrackerPresenceJS(t, html),
 		`
@@ -552,9 +555,9 @@ assert.strictEqual(stageTrackerAdoptionTip(ask), 'waiting on @hanthor (maintaine
 assert.strictEqual(stageTrackerAdoptionTip(none), '');
 assert.strictEqual(stageTrackerAdoptOffered(ask), true);
 assert.strictEqual(stageTrackerAdoptOffered(plain), false);
-assert.strictEqual(stageTrackerAdoptionChipText(ask), 'adopt?');
+assert.strictEqual(stageTrackerAdoptionChipText(ask), 'Adopt now');
 assert.strictEqual(stageTrackerAdoptionChipText(plain), 'waiting on @zoe');
-assert.ok(stageTrackerAdoptionChipHtml(ask).includes('ham-badge-adoption-ask'));
+assert.ok(stageTrackerAdoptionChipHtml(ask).includes('class="ham-badge ham-adopt"'));
 assert.ok(stageTrackerAdoptionChipHtml(ask).includes('offline 26h'));
 assert.strictEqual(stageTrackerAdoptionChipHtml(none), '');
 const ids = (item, ctx) => stageTrackerRowActions(item, ctx).map(a => a.id);
@@ -564,7 +567,7 @@ assert.ok(!ids(plain, w).includes('decide:adopt'), 'plain 072 row must not offer
 assert.ok(!ids(none, w).includes('decide:adopt'));
 const ro = stageTrackerRowActions(ask, { write: false, user: '' }).find(a => a.id === 'decide:adopt');
 assert.ok(ro && ro.enabled === false && ro.why, 'read-only Adopt is listed but disabled');
-assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt (hive takes over)');
+assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt now');
 `,
 	}, "\n")
 	runStageTrackerRowActionsScript(t, script)
