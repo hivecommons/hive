@@ -83,37 +83,12 @@ func (c *Client) HoldGuardApproved(ctx context.Context, repo string, number int,
 	if notice == nil {
 		return false, nil
 	}
-	var reviews []*gh.PullRequestReview
-	opts = &gh.ListOptions{PerPage: 100}
-	for {
-		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
-		if err != nil {
-			return false, err
-		}
-		if resp == nil {
-			return false, nil
-		}
-		reviews = append(reviews, page...)
-		if resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
+	approvals, ok, err := c.trustedStandingApprovals(ctx, owner, name, number, head, trusted)
+	if err != nil || !ok {
+		return false, err
 	}
-	input := make([]reviewgate.Review, 0, len(reviews))
-	for i, rv := range reviews {
-		if rv == nil {
-			return false, nil
-		}
-		state := reviewgate.NormalizeState(rv.GetState(), false)
-		if (state == reviewgate.StateApproved || state == reviewgate.StateChangesRequested || state == reviewgate.StateDismissed) && rv.GetSubmittedAt().IsZero() {
-			return false, nil
-		}
-		input = append(input, reviewgate.Review{ID: int64(i), Reviewer: rv.GetUser().GetLogin(), State: rv.GetState(), SubmittedAt: rv.GetSubmittedAt().Time})
-	}
-	for _, standing := range reviewgate.Standing(input) {
-		rv := reviews[standing.ID]
-		user := rv.GetUser()
-		if standing.State == reviewgate.StateApproved && user != nil && strings.EqualFold(user.GetType(), "User") && !isBotUser(user) && !c.isHiveAccount(user) && trusted(user.GetLogin()) && strings.EqualFold(strings.TrimSpace(rv.GetCommitID()), strings.TrimSpace(head)) && rv.GetSubmittedAt().After(notice.GetCreatedAt().Time) {
+	for _, rv := range approvals {
+		if rv.GetSubmittedAt().After(notice.GetCreatedAt().Time) {
 			return true, nil
 		}
 	}
@@ -130,15 +105,28 @@ func (c *Client) HoldGuardHeadApproval(ctx context.Context, repo string, number 
 		return "", false, nil
 	}
 	owner, name := c.splitRepo(repo)
+	approvals, ok, err := c.trustedStandingApprovals(ctx, owner, name, number, head, trusted)
+	if err != nil || !ok || len(approvals) == 0 {
+		return "", false, err
+	}
+	return approvals[0].GetUser().GetLogin(), true, nil
+}
+
+// trustedStandingApprovals lists the reviews of a PR and returns the standing
+// approvals that are by a trusted human (not a bot or hive account) of exactly
+// head. ok is false when the review data is missing or incomplete, so callers
+// fail closed. Both hold-guard acceptance paths share this predicate.
+func (c *Client) trustedStandingApprovals(ctx context.Context, owner, name string, number int, head string, trusted func(string) bool) ([]*gh.PullRequestReview, bool, error) {
+	head = strings.TrimSpace(head)
 	var reviews []*gh.PullRequestReview
 	opts := &gh.ListOptions{PerPage: 100}
 	for {
 		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
 		if err != nil {
-			return "", false, err
+			return nil, false, err
 		}
 		if resp == nil {
-			return "", false, nil
+			return nil, false, nil
 		}
 		reviews = append(reviews, page...)
 		if resp.NextPage == 0 {
@@ -149,22 +137,23 @@ func (c *Client) HoldGuardHeadApproval(ctx context.Context, repo string, number 
 	input := make([]reviewgate.Review, 0, len(reviews))
 	for i, rv := range reviews {
 		if rv == nil {
-			return "", false, nil
+			return nil, false, nil
 		}
 		state := reviewgate.NormalizeState(rv.GetState(), false)
 		if (state == reviewgate.StateApproved || state == reviewgate.StateChangesRequested || state == reviewgate.StateDismissed) && rv.GetSubmittedAt().IsZero() {
-			return "", false, nil
+			return nil, false, nil
 		}
 		input = append(input, reviewgate.Review{ID: int64(i), Reviewer: rv.GetUser().GetLogin(), State: rv.GetState(), SubmittedAt: rv.GetSubmittedAt().Time})
 	}
+	var out []*gh.PullRequestReview
 	for _, standing := range reviewgate.Standing(input) {
 		rv := reviews[standing.ID]
 		user := rv.GetUser()
 		if standing.State == reviewgate.StateApproved && user != nil && strings.EqualFold(user.GetType(), "User") && !isBotUser(user) && !c.isHiveAccount(user) && trusted(user.GetLogin()) && strings.EqualFold(strings.TrimSpace(rv.GetCommitID()), head) {
-			return user.GetLogin(), true, nil
+			out = append(out, rv)
 		}
 	}
-	return "", false, nil
+	return out, true, nil
 }
 
 // HoldGuardHeadStillHeld rechecks the live head and label immediately before
