@@ -208,7 +208,10 @@ func TestStageTrackerRemediationKeepsOwnerWaitAndObservedWork(t *testing.T) {
 	stageTrackerApplyCodeActivity(it, review.DispatchState{}, nil, now)
 	stageTrackerApplyRemediation(it, review.DispatchState{}, nil, "scanner", now)
 	ca := it.CodeActivity
-	if ca.State != "waiting_owner" || ca.Caption != "Waiting for @erin · fix owed" || it.DisplayColumn != trackerNumberPRInProgress || it.Remediation != nil {
+	// The wait names whether a live runner holds the fix: with no roster row
+	// reporting it, the word says "unclaimed" (the same suffix the holder
+	// check added to the other waiting_owner words).
+	if ca.State != "waiting_owner" || ca.Caption != "Waiting for @erin · fix owed · unclaimed" || it.DisplayColumn != trackerNumberPRInProgress || it.Remediation != nil {
 		t.Fatalf("person-owned wait keeps its word with the red reason: state=%s caption=%q col=%d ev=%+v", ca.State, ca.Caption, it.DisplayColumn, it.Remediation)
 	}
 	// Observed code work already reads Remediating · agent; untouched.
