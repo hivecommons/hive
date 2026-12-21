@@ -966,7 +966,7 @@ func TestStageTrackerCIUnknownRequiredAllPassedIsGreenForAdmission(t *testing.T)
 		t.Fatal("a failing head must block the merge verbs")
 	}
 
-	zero := stageTrackerCIActivity(github.PullRequest{Repo: "acme/api", Number: 73, Kind: "pr", HeadSHA: "head"}, now)
+	zero := stageTrackerCIActivity(github.PullRequest{Repo: "acme/api", Number: 73, HeadSHA: "head"}, now)
 	if zero.State != "unknown" || zero.ChecksTotal != 0 {
 		t.Fatalf("zero checks must stay unknown: %+v", zero)
 	}
