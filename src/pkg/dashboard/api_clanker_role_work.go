@@ -1412,8 +1412,12 @@ func (s *Server) clankerRoleLaneDemand(role string) int {
 	case clankerLaneIssues:
 		// The whole lane, not a page of one: the count rides the warning's
 		// reason ("N item(s) are waiting in its lane"), so a capped page
-		// would always say 1.
-		return len(s.clankerIssueLaneItems(role, 0))
+		// would always say 1. The OFFERABLE count, not the raw lane: the
+		// demand this warns about is work a runner could take, and a lane
+		// whose every item is withheld (claimed, covered, cooled down) is
+		// not waiting on a runner.
+		items, _ := s.clankerIssueLaneItems(role, 0)
+		return len(items)
 	}
 	return 0
 }

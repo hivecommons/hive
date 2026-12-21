@@ -48,6 +48,15 @@ func roleWorkWithheldTestServer(t *testing.T) *Server {
 		return ghpkg.IssueClaim{}, false
 	}
 	expires := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	// The scanner lane matches the board's actionable band, not keywords
+	// (#25683): every fixture carries stage/010-actionable the way real
+	// scanner work does. The claimed issue additionally carries the
+	// enumerator's claim_advisory — the deliberately-not-honoured-claim shape
+	// (#13579) — which keeps it IN the band (scannerLaneClaimable skips the
+	// claim check for advisory claims) while the admission ladder still
+	// withholds it: exactly the incident's row, actionable-looking but not
+	// offerable.
+	scannerBand := []any{"stage/010-actionable"}
 	s.statusMu.Lock()
 	s.status = &StatusPayload{
 		Repos: []FrontendRepo{
@@ -60,10 +69,13 @@ func roleWorkWithheldTestServer(t *testing.T) *Server {
 						"url": "https://github.com/myorg/repo1/issues/1",
 						// A live issue claim (#8380): Karibhou is on it.
 						"claimed_by": "Karibhou", "claim_expires_at": expires,
+						"claim_advisory": "cool-off",
+						"labels":         scannerBand,
 					},
 					map[string]any{
 						"number": 2.0, "title": "bug covered by an open PR", "author": "bob",
-						"url": "https://github.com/myorg/repo1/issues/2",
+						"url":    "https://github.com/myorg/repo1/issues/2",
+						"labels": scannerBand,
 					},
 					map[string]any{
 						"number": 3.0, "title": "bug that is really a tracker", "author": "bob",
@@ -71,6 +83,7 @@ func roleWorkWithheldTestServer(t *testing.T) *Server {
 						// The enumerator's tracker flag: coordination-only,
 						// its children carry the work.
 						"is_tracker": true,
+						"labels":     scannerBand,
 					},
 				},
 			},
@@ -80,7 +93,8 @@ func roleWorkWithheldTestServer(t *testing.T) *Server {
 				ActionableIssues: []any{
 					map[string]any{
 						"number": 14.0, "title": "ordinary bug in the saw", "author": "bob",
-						"url": "https://github.com/hivecommons/buzzsaw/issues/14",
+						"url":    "https://github.com/hivecommons/buzzsaw/issues/14",
+						"labels": scannerBand,
 					},
 				},
 			},
@@ -290,6 +304,8 @@ func TestRoleWorkLaneTotalCountsPastTheWithheldPageCap(t *testing.T) {
 	for i := 1; i <= clankerLaneWorkMaxLimit+5; i++ {
 		issues = append(issues, map[string]any{
 			"number": float64(i), "title": "bug in a disabled repository", "author": "bob",
+			// The scanner lane matches the board's actionable band (#25683).
+			"labels": []any{"stage/010-actionable"},
 		})
 	}
 	s.statusMu.Lock()
