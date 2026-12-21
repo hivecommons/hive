@@ -303,7 +303,11 @@ type ownershipEnv struct {
 	// prParkReason reads the stage store's reason for a PR it has at
 	// stage/085-needs-decision, "" otherwise (prParkReasonFor). Nil reads
 	// none, and an 085 PR keeps its parking decision.
-	prParkReason          func(pr github.PullRequest) string
+	prParkReason func(pr github.PullRequest) string
+	// prMergeGateReason reads the stage store's reason for a PR it has at
+	// stage/080-awaiting-merge-admission on its current head, "" otherwise
+	// (prMergeGateReasonFor). Nil reads none.
+	prMergeGateReason     func(pr github.PullRequest) string
 	reviewerLaneAvailable func(repo string) bool
 	escalatedAt           func(repo string, number int) time.Time
 	// laneCanOpenPR reports whether the running agent serving a routed lane
