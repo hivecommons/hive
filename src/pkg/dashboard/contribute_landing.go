@@ -8551,6 +8551,20 @@ function ccTaskRefLink(task){
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
 }
+// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
+// (hivecommons/hive#25795). The hub builds it as
+// "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
+// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// link to that pull request. A task in any other shape stays plain text.
+function ccFixAttemptRefs(task){
+  var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
+  if(!m)return '<span class="ref">'+esc(task)+'</span>';
+  var links=m[1].split(', ').map(function(r){
+    var i=r.lastIndexOf('#');
+    return ccIssueLinkHTML({url:'https://github.com/'+r.slice(0,i)+'/pull/'+r.slice(i+1)},r,'ref');
+  });
+  return '<span class="ref">fix-pr</span> '+links.join(', ')+' <span class="ref">'+esc(m[2])+'</span>';
+}
 // ccFormatLoadout renders one contributor's loadout suffix -- the SHARED
 // formatter for both Live Activity views (the Operations rail via ccNarrate and
 // the Onboarding feed below), so the two cannot drift apart again.
@@ -8695,6 +8709,8 @@ function ccNarrate(e){
     case 'picked up': body=who+' grabbed'+pickedRef; break;
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'');} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
+    // #25795: each PR a fix attempt names links to that pull request.
+    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':

@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.356.3)
+
+### Fixed
+
+- The dashboard now lists a ready-for-merge pull request whose current commit the hive's review asked to change under Review, instead of "No rule matched", so a person reads the review before merging it (#25802).
+
+## 2026-12-21 (v6.356.2)
+
+### Fixed
+
+- An issue whose claim came from a contributor's no_work_needed verdict (or a cross-repo `Part of owner/repo#N`) no longer flips between `stage/010-actionable` and `stage/040-covered-by-pr` on every full scan: the duplicate-PR guard now keys the claim ledger by the configured repo spelling, which #18839 added but never switched on ([#25787](https://github.com/hivecommons/hive/issues/25787)).
+- The Live activity pane now links each pull request named on a "finished fix attempt" row to that PR on GitHub, the way it already links the issue on a "completed" row (hivecommons/hive#25795).
+
+## 2026-12-21 (v6.356.1)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to write hostile code as ordinary contribution work: a workflow trigger switched to `pull_request_target` (with or without a pull-request-head checkout), a dependency swapped for a lookalike registry path or fork, a signature or verification check forced to return true or always pass, a TLS verification downgrade such as `InsecureSkipVerify: true`, and install-time hooks that report repository metadata to an external endpoint. Hardening advice, routine version bumps and upstream-move updates still pass ([#25775](https://github.com/hivecommons/hive/issues/25775)).
+
+## 2026-12-21 (v6.356.0)
+
+### Added
+
+- A hive can select a companion consent notice variant that names recording retention and fixture use through `meetings.companion_consent: recording-fixture` (`HIVE_MEETINGS_COMPANION_CONSENT`): the notice a companion session's participants are told by then also says the call's audio may be kept after the call and reused, with names removed, as a CC BY 4.0 test fixture, and carries its own version so the meeting's attestation records which promise was made — the standing fixture-consent path quorum-companion's dogfood loop decided on, replacing a manual per-speaker `CONSENT.md` for hives that adopt it, while hives that set nothing keep the listening-only notice and version unchanged ([#25783](https://github.com/hivecommons/hive/issues/25783)).
+
 ## 2026-12-21 (v6.355.8)
 
 ### Fixed
