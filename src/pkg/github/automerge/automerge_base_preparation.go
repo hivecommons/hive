@@ -332,7 +332,9 @@ func (c *Engine) preparationRefreshCIInFlight(ctx context.Context, owner, repo s
 	if err != nil || !requirementsKnown || st.Green {
 		return false
 	}
-	return stageengine.ClassifyCIReason(st.Reason) == stageengine.CIReasonPending || strings.HasPrefix(st.Reason, "required-check-missing:")
+	return stageengine.ClassifyCIReason(st.Reason) == stageengine.CIReasonPending ||
+		strings.HasPrefix(st.Reason, "required-check-missing:") ||
+		strings.HasPrefix(st.Reason, "required-check-missing-unpublished:")
 }
 
 // preparationBaseDeltaOverlaps reports whether the base commits between

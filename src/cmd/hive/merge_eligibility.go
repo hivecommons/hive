@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
+	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -1161,7 +1162,12 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 			return mergeBucketFailing, blockedOrOutstanding("required-check-failing:" + pr.Protection.FailingRequiredChecks[0]), ""
 		}
 		if len(pr.Protection.MissingRequiredChecks) > 0 {
-			return mergeBucketSkip, blockedOrOutstanding("required-check-missing:" + pr.Protection.MissingRequiredChecks[0]), ""
+			missing := pr.Protection.MissingRequiredChecks[0]
+			reason := "required-check-missing:"
+			if checkdrift.Unsatisfiable(fullRepo, missing) {
+				reason = "required-check-missing-unpublished:"
+			}
+			return mergeBucketSkip, blockedOrOutstanding(reason + missing), ""
 		}
 	}
 

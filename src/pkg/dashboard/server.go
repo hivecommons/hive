@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
+	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
@@ -4813,6 +4814,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		failCount++
 	}
 
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes. One row per affected repo, naming the
+	// exact required/published pair. An unreadable protection answer is a
+	// row too, but "unknown" — never drift.
+	for _, f := range checkdrift.Findings() {
+		key := "required_check_drift:" + f.Repo
+		if f.Unknown {
+			checks[key] = map[string]any{"status": "unknown", "detail": f.Summary()}
+			continue
+		}
+		detail := f.Summary()
+		for _, m := range f.Mismatches {
+			detail += ". " + m.Recommendation
+		}
+		checks[key] = map[string]any{"status": "warn", "detail": detail}
+	}
+
 	etagInfo := github.ETagCacheInfoSnapshot()
 	if w := github.ETagCacheCapWarning(etagInfo, s.etagEvictions.baseline(etagInfo.Evictions, time.Now())); w != "" {
 		checks["etag_cache"] = map[string]any{"status": "warn", "detail": w}
@@ -6252,6 +6270,23 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	} else {
 		checks = append(checks, check{Name: "github_auth", Status: "fail", Detail: "no auth"})
 		fails++
+	}
+
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes, so the required check can never appear.
+	// One row per affected repo, naming the exact pair and the fix.
+	for _, f := range checkdrift.Findings() {
+		if f.Unknown {
+			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: "unknown: " + f.Summary()})
+			warns++
+			continue
+		}
+		detail := f.Summary()
+		for _, m := range f.Mismatches {
+			detail += ". " + m.Recommendation
+		}
+		checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: detail})
+		warns++
 	}
 
 	if status != nil && status.RepoTargetMisconfigured {

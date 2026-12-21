@@ -16,7 +16,8 @@ func ReasonIsPending(reason string) bool {
 		strings.HasPrefix(reason, "ci-reporting-unverified:") ||
 		strings.HasSuffix(reason, "-pending") ||
 		strings.HasPrefix(reason, "pending: ") ||
-		strings.HasPrefix(reason, "required-check-missing:")
+		strings.HasPrefix(reason, "required-check-missing:") ||
+		strings.HasPrefix(reason, "required-check-missing-unpublished:")
 }
 
 const (

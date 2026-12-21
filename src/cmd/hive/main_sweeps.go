@@ -1801,6 +1801,55 @@ func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, das
 	}
 }
 
+// requiredCheckDriftSweepInterval is how often the guard re-reads branch
+// protection and recent workflow evidence. A configuration change is rare,
+// so this is cheap housekeeping rather than a hot path.
+const requiredCheckDriftSweepInterval = 20 * time.Minute
+
+// runRequiredCheckDriftSweepIfDue detects a branch-protection configuration
+// no workflow can satisfy (hivecommons/pluk: protection required
+// `test (22)` while the workflow published `test (ubuntu-latest, 22)`).
+// It never edits protection; each finding is logged with the exact
+// recommendation and recorded for the dashboard health surface and the
+// commit-CI reason rewrite.
+func runRequiredCheckDriftSweepIfDue(ctx context.Context, ghClient *github.Client, lastRun *time.Time, logger *slog.Logger) {
+	if ghClient == nil {
+		return
+	}
+	now := time.Now()
+	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < requiredCheckDriftSweepInterval {
+		return
+	}
+	if lastRun != nil {
+		*lastRun = now
+	}
+	result, err := ghClient.SweepRequiredCheckDrift(ctx, github.RequiredCheckDriftOptions{})
+	if err != nil {
+		logger.Warn("required-check drift sweep failed", "error", err)
+		return
+	}
+	drift, unknown := 0, 0
+	for _, f := range result.Findings {
+		if f.Unknown {
+			unknown++
+			logger.Info("required-check drift unknown: branch protection could not be read", "repo", f.Repo, "detail", f.Summary())
+			continue
+		}
+		for _, m := range f.Mismatches {
+			drift++
+			logger.Warn("required-check drift: no workflow publishes the required context",
+				"repo", f.Repo,
+				"required", m.Required,
+				"closest_published", m.ClosestPublished,
+				"kind", m.Kind,
+				"recommendation", m.Recommendation)
+		}
+	}
+	if result.Scanned > 0 {
+		logger.Info("required-check drift sweep complete", "scanned", result.Scanned, "drift", drift, "unknown", unknown)
+	}
+}
+
 // runSharedCIRerunSweepIfDue re-runs failed jobs on open PRs deferred to a
 // [shared-ci] incident that has since closed (hivecommons/hive#12253), at most
 // once per sharedCIRerunInterval. Gates and dedupe live in
