@@ -281,16 +281,25 @@ queue_json() {
   auth_curl "$HIVE_URL/api/contribute/review-queue?limit=$QUEUE_LIMIT"
 }
 
-# reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row the
-# hive has not already given a verdict at the current head. A row with a
-# pending swarm dispatch (pending_since set) is skipped too: the policy marks it
-# dispatched@<sha> and says to skip it, and reviewing it again would duplicate
-# the in-flight review.
+# reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row
+# whose current head the hive still wants reviewed. reviewed alone is not
+# enough: the hive sets it as soon as ONE perspective is recorded, so it hid a
+# head that still owed perspectives (hivecommons/hive#25460 sat 20h with
+# perspectives missing and was never offered again). A row is offered when it
+# is unreviewed, or when the hive marks it review_incomplete: every perspective
+# that reported approved and the head still owes the rest. A head every
+# perspective reported on is settled and skipped, whatever its confidence_score:
+# that score is a mergeability score that findings and changes_requested lower
+# too, not a coverage count. A hive too old to send review_incomplete leaves it
+# absent, which reads as settled: the row is skipped exactly as before. A row
+# with a pending swarm dispatch (pending_since set) is skipped: the policy
+# marks it dispatched@<sha> and says to skip it, and reviewing it again would
+# duplicate the in-flight review.
 reviewable_rows() {
   jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
-    | select(.reviewed != true)
+    | select(.reviewed != true or .review_incomplete == true)
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))

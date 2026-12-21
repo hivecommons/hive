@@ -11,6 +11,80 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.2)
+
+### Fixed
+
+- The hold guard no longer re-holds a pull request whose current commit a trusted merger already approved on GitHub, so lifting a hold, updating the branch and then approving no longer needs a second approval ([#25725](https://github.com/hivecommons/hive/issues/25725)).
+
+## 2026-12-21 (v6.355.1)
+
+### Fixed
+
+- An approving review is now carried across a clean merge of the base branch made by the hive's own update-branch, instead of resetting the pull request to not_started and paying a fresh reviewer for an unchanged patch; the new head is read back with retries because GitHub makes the merge asynchronously (hivecommons/pluk#584).
+
+## 2026-12-21 (v6.355.0)
+
+### Added
+
+- On phones and other screens 900px wide or less, the Live Activity log on the Operations tab now has a drag grip and can be moved between the other cards; its place is remembered per browser, and wide screens keep the fixed right-hand rail ([#25741](https://github.com/hivecommons/hive/issues/25741)).
+
+### Fixed
+
+- A PR whose branch-protection required-check set hive has not read, but whose every observed check run passed (skipped and neutral counting as passed), is now green for merge admission on the dashboard: the tracker's CI track reads `CI green · all N checks passed · required set unknown` and the decide verbs (approve, merge now, queue merge) are offered on it, exactly as the automerge lane already treats it — the merge endpoint enforces the real required checks. Such heads read `CI unknown` and could not be approved or merged from the dashboard while nothing was failing or pending (13 of 32 open PRs on the measured hive sat on this). The green applies only when hive holds no required check names at all (no protection, ruleset or config read named one): a head whose required names lack a producer binding, or whose observed set is known to be partial (a workflow run held for approval or refused at startup), still reads `CI unknown`.
+- A head whose fixer spent the re-engagement cap no longer parks for a person by default. The new reroute policy (`review.fix_exhausted_reroute_attempts`, default 1, negative disables) spends a bounded number of extra fix attempts past the cap on a fixer agent none of the PR's recorded attempts ran on — an explicit reroute to another clanker, held to the workflow-push routing rule — and the head parks at 085 only when that budget is spent too or no untried agent exists, with the 085 comment naming a spent reroute only when the dispatch state records a rerouted attempt (never for an attempt a direction or regression grant allowed) and the rerouted fix prompt naming the agents that already tried. Once the dispatcher has parked a head on the cap since its last fix, readers show it parked, so a head the dispatcher cannot reroute never reads as fixing.
+
+## 2026-12-21 (v6.354.0)
+
+### Added
+
+- Every Operations card can now be collapsed to its header with a button at its right edge, and each browser remembers which cards are collapsed, so a phone can skip the cards you don't use ([#25743](https://github.com/hivecommons/hive/issues/25743)).
+
+## 2026-12-21 (v6.353.1)
+
+### Fixed
+
+- The CI-aware merge gate no longer lets an advisory workflow run hold a green, approved pull request indefinitely: a run whose workflow produced no check in the repository's required set now holds at most `auto_merge.ci_awareness.max_advisory_hold_minutes` (default 30) and is then released to the required checks, while a required run holds without bound as before. The reason and the stage caption name the bound (`ci-in-flight:mutation (advisory, held 12m/30m)`), so an operator sees why the merge waits and for how long. The required set is the operator-declared `auto_merge.required_checks`, never branch protection; where none is declared every run keeps the old unbounded hold. Reported on hivecommons/pluk#584, held 13 minutes by a 50-minute advisory "Mutation" run until a base merge destroyed the approval.
+- Recent merges now labels every row with its repository: the tracker's repo pill sits before the PR number (full `owner/repo` on hover and for screen readers), so a list spanning several repositories no longer leaves a reader guessing which repository a PR belongs to.
+
+## 2026-12-21 (v6.353.0)
+
+### Added
+
+- Both relay launchers — the Justfile recipe and hivectl's built-in checkout-free one — start a small gateway forwarder for a relay's local model server bound only to loopback, so the container reaches it through the host alias without host networking; the forwarder accepts only connections that present the relay's model server key and the launch refuses to start one without a key, so a loopback-only server is never exposed unauthenticated to other containers or the LAN ([#25178](https://github.com/hivecommons/hive/issues/25178)).
+- The forge enumeration now carries issue claim facts: the forge relay's `hive/claimed-by-*` labels and assignees populate the live-claim fields (TTL-bounded off the issue's activity, the same bound the assignee inference applies on GitHub), and an open change request whose body or title names an issue with a closing keyword ("Fixes #N") gives that issue covered-by-open-PR context with the synthesised label, so forge issues walk the stage ladder past actionable. `ChangeRequest` now carries the body that linkage reads ([#25723](https://github.com/hivecommons/hive/issues/25723)).
+
+### Changed
+
+- `review.external_verdicts.grants` can scope a reviewer grant by owner (`owner/*`) or by the set the hive itself manages (`@managed`) instead of enumerating every `owner/name`, and `*` covers every repository for a single-tenant hive. Matching is case-insensitive on the repository, exact on the login, and a login with no grant is still refused. Previously every repository the hive started covering refused outside review verdicts at delivery until the operator edited the grant, wasting the completed review; now an `@managed` grant extends and revokes delivery as `project.repos` changes, with the refusal naming the grant and the scopes it carried.
+
+## 2026-12-21 (v6.352.1)
+
+### Fixed
+
+- `GET /api/contribute/role-work` now reports offerable depth, not raw lane size: `items` is what the dispatcher would actually hand out, items the admission ladder withholds (a claim by another holder, an open covering PR, a tracker, a cooldown, a repository-level refusal) move to a `withheld` list carrying the reason, the `task_unavailable.filtered` key the relay already prints and a short phrase, and `offerable_total`/`lane_total` name both depths — scale replicas on `offerable_total`. Measured live on a hosted hive (2026-12-20): the scanner lane advertised a claimed issue and an issue covered by an open PR while the dispatcher refused both, and an eligible item in a second repository was silently absent from the relay's "N listed items were not offered to you" summary; the dispatcher's repository-level drops (`repo_unmintable`, `repo_out_of_scope`, `repo_push_hold`) are now counted — including on the `repo_unmintable` answer itself, which carried no counts — and on the board a withheld actionable issue wears a "held back · …" chip while a red unassigned PR names the issues it covers.
+
+## 2026-12-21 (v6.352.0)
+
+### Added
+
+- An owner can now set a connected contributor's relay to review pull requests from the dashboard: with `reviewer` in `hub.clanker_agent_roles`, a reviewer grant for that login, and a `review.external_verdicts` grant for the repositories, choosing **Acting as → reviewer** on the contributor's card makes the relay take PRs from the review queue on its next task, with no change on the contributor's machine. The relay reviews a credential-free checkout and the hive posts its COMMENT-only review and records the `correctness` perspective ([#25133](https://github.com/hivecommons/hive/issues/25133)).
+- The Inbox has a "Hidden from you" list for the owner, showing the items and folders whose privacy list leaves the owner out, each with a button to change its privacy, so an owner who hid something from themselves can get it back ([#25430](https://github.com/hivecommons/hive/issues/25430)).
+
+### Changed
+
+- The HAM Review track now reads a live reviewer worker heartbeat on a PR as "Review in progress" with how long the worker has held it and how many perspectives have posted, instead of "Review queued · unassigned" while a worker was actively reviewing; a review that sits queued with nobody on it for more than 20 minutes now names its queue age, so an operator can tell a review that is progressing from a queue that is not draining.
+
+### Fixed
+
+- "Let hive decide" on a contributor PR now names the missing or mismatched DCO sign-off whenever the hive's cached commit check finds one on the head, not only when the row is parked for DCO, so the author is no longer sent back without the one change the merge gate requires ([#25730](https://github.com/hivecommons/hive/issues/25730)).
+
+## 2026-12-21 (v6.351.0)
+
+### Added
+
+- The Operations tab's Fleet work card now shows when each contributor's task or PR repair started ("started 2h ago"), the same way it already did for hive agents, so a long-running or stuck task is visible at a glance ([#25732](https://github.com/hivecommons/hive/issues/25732)).
+
 ## 2026-12-21 (v6.350.9)
 
 ### Fixed

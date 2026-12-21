@@ -27104,7 +27104,7 @@
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27360,7 +27360,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27392,7 +27392,69 @@
                       "type": "integer"
                     },
                     "total": {
-                      "type": "integer"
+                      "type": "integer",
+                      "description": "Raw lane size: offerable plus withheld. Kept for callers that read the old field; lane_total says the same thing by name."
+                    },
+                    "lane_total": {
+                      "type": "integer",
+                      "description": "The whole lane: offerable items plus every withheld item, counted before the withheld array's 200-row page cap."
+                    },
+                    "offerable_total": {
+                      "type": "integer",
+                      "description": "How many items the dispatcher would actually hand out; a queue-depth autoscaler scales on this number."
+                    },
+                    "withheld": {
+                      "type": "array",
+                      "description": "Every lane item the admission ladder refuses, with its reason. Bounded at 200 rows; lane_total counts past the cap, and the one item that appears in neither this array nor items is one released after a push and still settling.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "description": "The admission ladder's refusal code (open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...)."
+                          },
+                          "filtered": {
+                            "type": "string",
+                            "description": "The task_unavailable.filtered key the relay already prints for the same refusal (claimed_by_pr, excluded, in_flight, cooldown, ...)."
+                          },
+                          "short": {
+                            "type": "string",
+                            "description": "One-scan phrase for a row: \"covered by #152\", \"tracker\", \"claimed by @user\"."
+                          },
+                          "detail": {
+                            "type": "string",
+                            "description": "The ladder's full one-line English for the refusal."
+                          },
+                          "claim_url": {
+                            "type": "string",
+                            "description": "Open-PR refusal only: the pull request behind the refusal."
+                          },
+                          "claim_author": {
+                            "type": "string",
+                            "description": "Open-PR refusal only: the author of that pull request."
+                          },
+                          "claimed_by": {
+                            "type": "string",
+                            "description": "Issue-claim or in-flight refusal only: the worker holding the item."
+                          },
+                          "cooldown_until": {
+                            "type": "string",
+                            "description": "Cooldown refusal only: when the cooldown lapses (RFC3339)."
+                          }
+                        }
+                      }
                     },
                     "claim_ttl_s": {
                       "type": "integer",

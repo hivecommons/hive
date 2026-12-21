@@ -89,6 +89,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
+	// The reroute policy's read side, resolved per snapshot so a config
+	// reload applies: while it can offer a head an untried fixer agent,
+	// the fixer status below reads fixable instead of exhausted.
+	reroute := review.RerouteViewFromConfig(cfg)
 	sentinelLabel := s.sentinelLabel()
 	bctx := s.blockerOptionsContext()
 	// Resolve the installation once per snapshot, and only when a workflow
@@ -645,7 +649,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		})
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, reroute, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
@@ -783,6 +787,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
+	// The 2026-12-20 role-work incident: an issue the ONE admission ladder
+	// withholds must not read as
+	// workable on the board. Runs after link resolution so covered rows keep
+	// their nested PRs, and before the human counts so a withheld row is not
+	// also counted as waiting on a person.
+	s.stageTrackerApplyWithheld(resp.Items, status, qualifyRepo)
 	// After link resolution: the block skips a nested PR whose issue is
 	// counted, and NestedUnder is only known from here on.
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)

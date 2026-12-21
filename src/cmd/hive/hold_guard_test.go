@@ -80,6 +80,7 @@ type holdGuardServer struct {
 	commits       map[int][]map[string]any // PR number -> commit list served
 	issueComments map[int][]map[string]any
 	issueEvents   map[int][]map[string]any
+	reviews       map[int][]map[string]any    // PR number -> review list served (#25725 GitHub head approval)
 	timeline      map[int][]map[string]any    // PR number -> issue timeline (#13603 gate-lift provenance)
 	checkSuites   map[string][]map[string]any // head SHA -> check suites (#13603: SHA-keyed, must not prove arrival)
 	statuses      map[string][]map[string]any // head SHA -> commit statuses (#13603: SHA-keyed, must not prove arrival)
@@ -191,6 +192,13 @@ func (s *holdGuardServer) handler(t *testing.T) http.Handler {
 				statuses = []map[string]any{}
 			}
 			_ = json.NewEncoder(w).Encode(statuses)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/reviews"):
+			number := pathPRNumber(t, r.URL.Path)
+			reviews := s.reviews[number]
+			if reviews == nil {
+				reviews = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(reviews)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 			if s.failComments {
 				http.Error(w, `{"message":"boom"}`, http.StatusInternalServerError)
@@ -1333,5 +1341,62 @@ func TestHoldGuardOperatorApprovalWithoutGitHubClientIsExactHeadOnly(t *testing.
 	}
 	if login, ok := holdGuardOperatorApproval(context.Background(), cfg, nil, "acme/widgets", 7, "m1"); ok {
 		t.Fatalf("approval on p1 must not cover m1 without a GitHub base-refresh check, got %q", login)
+	}
+}
+
+// #25725: a trusted merger's standing GitHub Approve of the exact current
+// head is accepted by enforceHoldGuard without a re-hold or drift comment.
+// Approvals that do not qualify must still re-hold.
+func TestEnforceHoldGuardGitHubHeadApprovalAcceptsMovedHead(t *testing.T) {
+	approve := func(login, userType, state, sha string) []map[string]any {
+		return []map[string]any{{"id": 1, "user": map[string]any{"login": login, "type": userType}, "state": state, "commit_id": sha, "submitted_at": "2026-10-22T18:20:00Z"}}
+	}
+	cases := []struct {
+		name    string
+		reviews []map[string]any
+		accept  bool
+	}{
+		{"trusted approval of current head", approve("merger", "User", "APPROVED", "f2"), true},
+		{"approval of an older head", approve("merger", "User", "APPROVED", "c1"), false},
+		{"untrusted approver", approve("stranger", "User", "APPROVED", "f2"), false},
+		{"bot approver", approve("merger", "Bot", "APPROVED", "f2"), false},
+		{"changes requested", approve("merger", "User", "CHANGES_REQUESTED", "f2"), false},
+		{"no reviews", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newTestHoldGuardStore(t)
+			fake := &holdGuardServer{commits: map[int][]map[string]any{
+				7: {ghCommit("c1", "strategist-bot", "docs: plan")},
+			}}
+			client := newHoldGuardClient(t, fake)
+			cfg := escalationTestConfig()
+			cfg.Dashboard.AuthorizedUsers = []string{"merger:merger"}
+
+			_ = enforceHoldGuard(context.Background(), cfg, client, client,
+				heldActionable(github.HoldItem{Repo: "widgets", Number: 7, Type: "pr", HeadSHA: "c1"}), discardLogger())
+
+			fake.mu.Lock()
+			fake.commits[7] = []map[string]any{
+				ghCommit("c1", "strategist-bot", "docs: plan"),
+				ghCommit("f1", "other-agent", "sneak: saas.go"),
+				ghCommit("f2", "other-agent", "sneak: wrapper"),
+			}
+			fake.reviews = map[int][]map[string]any{7: tc.reviews}
+			fake.mu.Unlock()
+			lifted := actionableWith(github.PullRequest{Repo: "widgets", Number: 7, Author: "strategist-bot", HeadSHA: "f2", CIStatus: "success", Mergeable: github.MergeableYes})
+
+			got := enforceHoldGuard(context.Background(), cfg, client, client, lifted, discardLogger())
+			_, recorded := store.Recorded("acme/widgets", 7)
+			if tc.accept {
+				if len(got) != 0 || len(fake.comments) != 0 || len(fake.labels) != 0 || recorded {
+					t.Fatalf("approved head must clear without re-hold: got=%v comments=%d labels=%v recorded=%v", got, len(fake.comments), fake.labels, recorded)
+				}
+				return
+			}
+			if !got["widgets/7"] || len(fake.comments) != 1 || len(fake.labels) != 1 {
+				t.Fatalf("non-qualifying approval must re-hold: got=%v comments=%d labels=%v", got, len(fake.comments), fake.labels)
+			}
+		})
 	}
 }
