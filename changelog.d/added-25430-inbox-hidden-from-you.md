@@ -1,1 +1,0 @@
-- The Inbox has a "Hidden from you" list for the owner, showing the items and folders whose privacy list leaves the owner out, each with a button to change its privacy, so an owner who hid something from themselves can get it back ([#25430](https://github.com/hivecommons/hive/issues/25430)).
