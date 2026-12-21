@@ -97,8 +97,14 @@ func externalVerdictOwnerWildcard(pattern string) (string, bool) {
 }
 
 // externalVerdictRepoOwner returns the owner segment of an owner/name repo.
+// A value with no slash has no owner: without this, a bare name equal to an
+// owner would look like a repository under that owner and an owner/* scope
+// would admit it.
 func externalVerdictRepoOwner(repo string) string {
-	owner, _, _ := strings.Cut(repo, "/")
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" {
+		return ""
+	}
 	return owner
 }
 
