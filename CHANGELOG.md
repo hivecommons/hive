@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.10)
+
+### Changed
+
+- build(deps): Bump github.com/nats-io/nats-server/v2 from 2.15.3 to 2.15.4 in /src (#25875)
+
 ## 2026-12-21 (v6.358.9)
 
 ### Fixed
