@@ -251,7 +251,10 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		if !repoScope.allows(repoScopeID(repoScopeDefaultForge, repoScopeDefaultHost, entry.Repo)) {
 			continue
 		}
-		if ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, entry.Repo); !ok {
+		// The same grant scopes the verdict route enforces decide which PRs
+		// this login's owner-assigned ClankeR may pick up, so an @managed or
+		// owner/* grant covers the review lane too.
+		if ok, _ := cfg.Review.ExternalVerdicts.Allowed(login, entry.Repo, cfg.ManagedRepos()); !ok {
 			continue
 		}
 		if skips[clankerReviewSkipKey(login, entry.Repo, entry.Number, entry.HeadSHA)] {

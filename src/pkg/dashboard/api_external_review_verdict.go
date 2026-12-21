@@ -150,11 +150,17 @@ func (s *Server) installExternalReviewerGrant() {
 		return
 	}
 	cfg := s.deps.Config
+	// The managed set is resolved per install, so an @managed grant follows
+	// project.repos without a restart and without enumerating it.
+	var managedRepos []string
+	if cfg != nil {
+		managedRepos = cfg.ManagedRepos()
+	}
 	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
 		if cfg == nil {
 			return false, "no hive config loaded; external review verdicts are refused"
 		}
-		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
+		return cfg.Review.ExternalVerdicts.Allowed(login, repo, managedRepos)
 	})
 	// The owner exemption to the self-review rule: a missing config fails
 	// closed (nobody is an owner).
