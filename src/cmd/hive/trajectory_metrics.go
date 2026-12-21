@@ -36,6 +36,12 @@ func trajectoryMetricsCounters(lane *trajectory.Lane) func() (dashboard.Trajecto
 			SkippedByReason: st.SkippedByReason,
 			RanByReason:     st.RanByReason,
 			Agents:          agents,
+
+			NoVerdict:         st.NoVerdict,
+			NoVerdictByReason: st.NoVerdictByReason,
+			RecentReviews:     st.RecentReviews,
+			RecentNoVerdict:   st.RecentNoVerdict,
+			NoVerdictWarning:  st.NoVerdictWarning,
 		}, true
 	}
 }

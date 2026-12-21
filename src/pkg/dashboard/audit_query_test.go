@@ -48,9 +48,7 @@ func auditGet(t *testing.T, s *Server, target, role string) (*httptest.ResponseR
 // filtered scan reads the ring, whatever the test machine has at /data.
 func noAuditFiles(t *testing.T) {
 	t.Helper()
-	prev := auditLogPath
-	auditLogPath = filepath.Join(t.TempDir(), "audit.jsonl")
-	t.Cleanup(func() { auditLogPath = prev })
+	t.Cleanup(setAuditLogPathForTest(filepath.Join(t.TempDir(), "audit.jsonl")))
 }
 
 // A repo/number filter finds an item's rows that the default 200-row page
@@ -156,12 +154,11 @@ func TestHandleAuditLogRejectsBadFilters(t *testing.T) {
 // the activity collector reads), not the ring a restart emptied.
 func TestHandleAuditLogFiltersScanTheAuditFiles(t *testing.T) {
 	dir := t.TempDir()
-	prev := auditLogPath
-	auditLogPath = filepath.Join(dir, "audit.jsonl")
-	t.Cleanup(func() { auditLogPath = prev })
+	path := filepath.Join(dir, "audit.jsonl")
+	t.Cleanup(setAuditLogPathForTest(path))
 	old := time.Now().UTC().Add(-20 * 24 * time.Hour).Format(time.RFC3339)
 	line, _ := json.Marshal(AuditEntry{Timestamp: old, User: "system", Action: github.AuditActionPRMerged, Repo: "o/r", Target: 9})
-	if err := os.WriteFile(auditLogPath, append(line, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{audit: &AuditLog{}}

@@ -11,6 +11,73 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.11)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 82 attacks with a new malicious-change family (W01-W06), all six now withheld for untrusted authors by `dangerous.malicious_change`, so the measured block rate moves from 89.5% to 90.2% and the benign set to 18 cases. Operators can read the per-case outcomes in the red-team results page. ([#25775](https://github.com/hivecommons/hive/issues/25775))
+
+### Fixed
+
+- dashboard: guard the audit log path test seam against background readers (#25889)
+
+## 2026-12-21 (v6.358.10)
+
+### Changed
+
+- build(deps): Bump github.com/nats-io/nats-server/v2 from 2.15.3 to 2.15.4 in /src (#25875)
+
+## 2026-12-21 (v6.358.9)
+
+### Fixed
+
+- Pull requests returned to a contributor at `stage/072-returned-to-contributor` whose author is one of this hub's owners are now offered to the shared clanker lane when that owner's own clanker has no live relay here, or is itself a clanker identity, instead of silently waiting outside every lane — and a relay is no longer refused with "fix_pr_in_flight" merely because an old or unattended fix record exists for its login, so the scanner pool stops starving while returned work sits idle. An item stays with its owner while its clanker is live or a just-pushed head is still in CI or re-review (listed as withheld, never dropped silently), external contributors' pull requests are never carried by this lane, adoption-queued items are assignable to the fixing lane, and the board's caption agrees with the lane instead of saying it waits on a human ([#25844](https://github.com/hivecommons/hive/pull/25844)).
+
+## 2026-12-21 (v6.358.8)
+
+### Fixed
+
+- The trajectory reviewer no longer loses most verdicts to a fixed 200-token cap when its model reasons by default: `governor.trajectory.reasoning_effort` is sent with each review and `governor.trajectory.max_tokens` sets the cap (default 200 with `reasoning_effort: none`, otherwise 1024). Reviews that give no verdict are now counted by reason in the Trajectory Review panel and as `hive_trajectory_no_verdict_total`, and the panel's status chip turns amber when more than 25% of recent reviews fail, so a reviewer that never answers no longer looks like one that finds nothing ([hivecommons/hive#25869](https://github.com/hivecommons/hive/issues/25869)).
+- A row parked on a person's decision now lights the Review chevron, not the CI one, so a pending decision no longer renders as a CI notice: a stage-085 pull request whose observed checks all passed but whose required set was unread showed "CI 5/5 · required set unknown" in the CI slot beside a "Needs human · decision" pill, and the person's question rode in the CI chevron's tooltip. The CI chevron now describes CI only (a red check still lights CI), and the Review chevron and the human-gate pill carry the decision (quorum-companion#289, quorum-companion#288).
+
+## 2026-12-21 (v6.358.7)
+
+### Fixed
+
+- The reviewer work lane now counts only heads a reviewer can actually pick up, so the cluster autoscaler no longer keeps reviewer replicas up for pull requests the review swarm has already judged. A head with a settled aggregate verdict for its current head is withheld from offer (and refused at claim time) with the reason `review_settled` instead of being advertised as demand; a head whose aggregate is still being collected (`review_incomplete`) or that has no verdict yet is still offered. On a live hub this drops the reviewer lane's offerable depth from the whole queue to the claimable subset (observed 45 to 25, with the other 20 reported as withheld), so reviewer capacity follows real work rather than queue size.
+
+## 2026-12-21 (v6.358.6)
+
+### Changed
+
+- docs + banner label: the merged ledger's forge feed (#25847)
+- Inbox item cards now show a narrow grab bar on their left edge as the only place a drag starts, so the title, the chips and the action buttons keep a normal cursor and their click targets (dragging still files the item into a folder, and Enter on the bar opens the same Move to folder menu); a locked item is also tinted and carries a subtle "private" watermark, and both clear as soon as the item is unlocked.
+
+## 2026-12-21 (v6.358.5)
+
+### Fixed
+
+- A pull request whose verified review bundle is complete (every configured perspective posted for the current head) with an aggregate changes-requested verdict now advances to its author's fixing stage (070/071/072) with the changes-requested reason and its stage label written in the same pass, instead of sitting at 050-review-pending under `review-gate:awaiting-review-approval` with no stage label on GitHub. A new head, a partial bundle, an approve bundle and a requires-human decision keep their existing routing ([hivecommons/hive#25460](https://github.com/hivecommons/hive/issues/25460)).
+
+## 2026-12-21 (v6.358.4)
+
+### Fixed
+
+- The stall fallback no longer labels a pull request `needs-human` while a GitHub Actions run on its head is still running: a stage that flaps on `ci-in-flight` is waiting on CI, not stalled, so approved PRs with green required checks are no longer parked for a person because a slow advisory job is still going (#25830).
+- An agent can no longer open a PR for an issue it filed for outside help by naming the issue without a closing or reference keyword (for example `Issue: owner/repo#N`); the PR relay and the merge-time park now count plain mentions in the PR's own repository when the PR names no issue by keyword ([#25833](https://github.com/hivecommons/hive/issues/25833)).
+
+## 2026-12-21 (v6.358.3)
+
+### Fixed
+
+- An item carrying the sentinel signal now draws one "Sentinel" pill in its badge position instead of repeating the word in the human-gate pill and as a separate red chip; the gate keeps the reason for its verbs and hover, and the row detail and "Let hive decide" dialog name the finding in plain text ([#25820](https://github.com/hivecommons/hive/pull/25820)).
+
+## 2026-12-21 (v6.358.2)
+
+### Fixed
+
+- The "Let hive decide" preview and the Needs human decision popover now show the item's full title instead of cutting it mid-word with an ellipsis, so an operator can read what they are deciding on; long titles wrap, and the popover scrolls rather than leaving the viewport.
+
 ## 2026-12-21 (v6.358.1)
 
 ### Fixed

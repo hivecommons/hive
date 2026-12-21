@@ -36,7 +36,7 @@ func TestStageTrackerHumanAvailabilityCannotComeFromAnAgentHeartbeat(t *testing.
 				Stage: stagelabels.ReturnedToContributor.Number()}
 			if kind == authorKindClanker {
 				rec.AdoptBlockedHead, rec.AdoptBlockedBy = it.Head, stagelabels.AdoptBlockedAuthorPerson
-				it.Adoption = stageTrackerAdoption(it, rec, true, lookup, "", stageTrackerAdoptionClock{}, now)
+				it.Adoption = stageTrackerAdoption(it, rec, true, lookup, "", stageTrackerAdoptionClock{}, now, false)
 				if a := stageTrackerStageActor(it, nil, now); a.Kind != StageActorHuman || !stageTrackerNeedsHuman(it) {
 					t.Fatalf("registry clanker identity overrode current human ownership: %+v", a)
 				}
