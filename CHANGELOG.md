@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.4)
+
+### Fixed
+
+- The stall fallback no longer labels a pull request `needs-human` while a GitHub Actions run on its head is still running: a stage that flaps on `ci-in-flight` is waiting on CI, not stalled, so approved PRs with green required checks are no longer parked for a person because a slow advisory job is still going (#25830).
+- An agent can no longer open a PR for an issue it filed for outside help by naming the issue without a closing or reference keyword (for example `Issue: owner/repo#N`); the PR relay and the merge-time park now count plain mentions in the PR's own repository when the PR names no issue by keyword ([#25833](https://github.com/hivecommons/hive/issues/25833)).
+
 ## 2026-12-21 (v6.358.3)
 
 ### Fixed
