@@ -376,9 +376,22 @@
     }
     // List order: furthest along the strip first — a covered issue counts as
     // far along as its furthest covering PR — then longest-waiting first.
+    // A stage-less row (000-new: the stage-label pass has not placed it yet)
+    // carries `unplaced` so the 'furthest' comparator can lead with it. The
+    // default sort is 'furthest' DESCENDING, and the row's anchor is the Open
+    // column (0) — the lowest — so it used to sort below every row that is
+    // already moving, several pages in, where neither scrolling nor the
+    // browser's in-page find could reach it (hivecommons/hive#25848). The
+    // anchor stays the Open column: it is the row's COLUMN (the strip, the
+    // group distribution and every stage-0 predicate read it), and ordering
+    // is a separate key.
     function stageTrackerSortKey(item, stages) {
       const l = stageTrackerLead(item, stages);
-      return { anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false), since: Date.parse(l.since) || Infinity };
+      return {
+        anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false),
+        since: Date.parse(l.since) || Infinity,
+        unplaced: stageTrackerUnplacedStage(l.stage),
+      };
     }
 
     /* ---- Repo chip and group-by-repo (pure; run under node by

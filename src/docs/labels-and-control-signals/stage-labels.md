@@ -444,13 +444,26 @@ and until something places it the row reads `000-new` in the **Open** column
 with a caption naming the next mover — a maintainer (the triage gate is the
 next hop; the caption says which label to add) or the hive (the stage-label
 pass marks it `010-actionable`, then the scanner claims it, `020`) — and the
-governor's next-pass countdown. The gates ahead are always the same three,
+next-pass countdown. The gates ahead are always the same three,
 in order: **triage** (reporter gate, skipped for admitted reporters and the
 hive's own filings) → **actionable** (`010`, written by the stage-label pass)
 → **claimed** (`020`, the scanner). `triage/accepted` plus `help wanted` on
 a human-filed issue is actionable work at every level: once the label lands
 the next pass writes `010` and the scanner may claim it. The dashboard
 legend is in [dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor).
+
+`000-new` lasts one pass for an ordinary pull request, not several: when no
+lane has an opinion about a PR that has never been staged (the hive's own
+adoption and supersede PRs get `app-authored` from both the trusted-author
+and the contributor lane, which is a hand-off, not an opinion), the pass
+places it on the ladder's entry rung, `050-review-pending`, from the facts it
+already holds — open, no `stage/*` label, no store record, no hold
+(`stageengine.entryRungPRDecision`). The rung is a weak opinion: any lane's
+real opinion on a later pass replaces it. A PR the store remembers is never
+re-placed, so a pass that lost its lane opinions cannot churn it, and a held
+PR is never forced into a stage — the hold is why it is not staged, and the
+row says so. Before [#25848](https://github.com/hivecommons/hive/issues/25848)
+a PR no lane judged was skipped outright and sat at stage 0 indefinitely.
 
 ### How a PR's stage is decided
 
