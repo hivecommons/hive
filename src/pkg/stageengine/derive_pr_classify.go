@@ -864,6 +864,15 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	if name := authorRedCheck(o); name != "" {
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		// A verified review bundle that is complete for this head and asks
+		// for changes is a decision, not a wait: the author owes a fix
+		// whatever the lane's reason or the artifact's lagging aggregate
+		// says (hivecommons/hive#25460). It is consulted before the
+		// review-pending outcomes below so a complete changes-requested
+		// bundle can never leave the head at 050.
+		return v
+	}
 	if reason == contributorLaneReasonNoVerdict {
 		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
 		if o.Detail.VerdictKnown && o.Detail.Verdict.ReviewPaused {
@@ -906,6 +915,40 @@ func ReviewGateStage(reason string, fixing stagelabels.Stage) (stageVerdict, boo
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
 	}
 	return stageVerdict{}, false
+}
+
+// VerifiedChangesRequestedStage is the fixing opinion for a head whose
+// verified review evidence bundle is complete (every configured perspective
+// posted for it) and whose own aggregate asks for changes. It is a decision,
+// not a pending wait: the author owes a fix, so the stage engine advances to
+// the head's fixing stage (070 for the hive's own PR, 071/072 for a person's
+// or a contributor's) with the same changes-requested reason the review-gate
+// path records, instead of leaving the item at 050 under
+// review-gate:awaiting-review-approval (hivecommons/hive#25460).
+//
+// The advance is head-gated: VerifiedBundleHead must equal the observation's
+// head, so a new head drops it until its own bundle is complete. It yields to
+// a person's decision (a requires_human / decision-requested verdict keeps
+// its 085 routing) and to a trusted human's approval of the head, which
+// outranks the swarm's change request as it does everywhere else.
+func VerifiedChangesRequestedStage(o stageObservation) (stageVerdict, bool) {
+	d := NormalizeStageDetail(o.Detail)
+	v := d.Verdict
+	head := strings.TrimSpace(o.HeadSHA)
+	if !d.VerdictKnown || !v.VerifiedBundleComplete || head == "" ||
+		!strings.EqualFold(strings.TrimSpace(v.VerifiedBundleHead), head) {
+		return stageVerdict{}, false
+	}
+	if strings.ToLower(strings.TrimSpace(v.VerifiedBundleVerdict)) != "changes_requested" {
+		return stageVerdict{}, false
+	}
+	if VerdictNeedsHuman(d) || TrustedHumanApprovedHead(d, head) {
+		return stageVerdict{}, false
+	}
+	if DecisionAnswered(d, head) && d.Verdict.DecisionDirective == prstage.DecisionDirectiveApprove {
+		return stageVerdict{}, false
+	}
+	return stageVerdict{Stage: FixingStage(o), Rank: stageRankOwned, Reason: stagelabels.LaneReasonChangesRequested}, true
 }
 
 // RequiresHumanStage is the 085 opinion for a head whose reviewer verdict
@@ -986,6 +1029,16 @@ func PreserveNeedsDecisionOnSameHead(prev stagelabels.Record, hadPrev bool, obs 
 	// human's answer: it releases the hold without waiting for the merge.
 	if prev.AdmittedHead != "" && strings.EqualFold(strings.TrimSpace(prev.AdmittedHead), head) {
 		return stageVerdict{}, false
+	}
+	if _, ok := prstage.ParseReReviewRequested(prev.Reason); ok &&
+		verdict.Stage == stagelabels.Reviewed &&
+		ClassifyCIReason(obs.Reason) == CIReasonPending &&
+		!TrustedHumanApprovedHead(d, head) {
+		// The PR waits on a reviewer's re-review, and all this pass learnt is
+		// that a check is running again, usually because the hive's own label
+		// write restarted it. The reviewer still owes the re-review, so the
+		// ask stays up (hivecommons/hive#25639).
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: prev.Reason}, true
 	}
 	if UnclearableBlockerReason(prev.Reason) {
 		// A fork guard or a step the App is not permitted to take: neither
@@ -1111,13 +1164,14 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	// weakLabelRole is the tier the PR already carries as seen by lanes
 	// with no owning opinion this pass.
 	weakLabelRole := stagelabels.RoleNone
-	// mergeableUnknown: a lane saw GitHub's mergeable_state still
-	// "unknown" and stopped before it evaluated the head (ClassifyStage).
-	mergeableUnknown := false
-	var unknownObs stageObservation
+	// unevaluated: a lane stopped before it evaluated the head, because
+	// GitHub's mergeable_state was still "unknown" or because another sweep
+	// held the destination-merge lock (ClassifyStage).
+	unevaluated := false
+	var unevaluatedObs stageObservation
 	for _, o := range list {
-		if o.Reason == prstage.StageReasonMergeableUnknown {
-			mergeableUnknown, unknownObs = true, o
+		if o.Reason == prstage.StageReasonMergeableUnknown || o.Reason == prstage.StageReasonBaseRefreshMergeGuard {
+			unevaluated, unevaluatedObs = true, o
 		}
 		v := ClassifyStage(o)
 		if v.Rank > best.Rank {
@@ -1162,10 +1216,10 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 			// them has nothing to say about the stage. Leave it as is. A
 			// weak 085 (requires_human verdict, #13115) is deliberately
 			// kept: the decision is owed whoever the author is (except on a
-			// mergeable-unknown pass, below, where it waits one pass).
+			// pass that did not evaluate the head, below, where it waits one pass).
 			best = stageVerdict{}
 		}
-		if mergeableUnknown {
+		if unevaluated {
 			// The lane that evaluates the head said nothing this pass, so
 			// another lane's weak opinion (the trusted-author lane's
 			// untrusted-author-role 090 candidate) does not replace the
@@ -1176,10 +1230,10 @@ func ResolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	}
 	if best.Rank == stageRankNone {
 		bestObs = list[0]
-		if mergeableUnknown {
+		if unevaluated {
 			// Abstain under the reason that held the stage, not the first
 			// lane's (the dashboard's simulate view shows it).
-			bestObs = unknownObs
+			bestObs = unevaluatedObs
 		}
 	}
 	return best, role, bestObs

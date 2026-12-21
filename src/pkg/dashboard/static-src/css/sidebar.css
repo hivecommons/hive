@@ -178,6 +178,54 @@
     /* Instance count on a person+role row that collapsed N relay instances
        into one line. The per-instance relay ids stay in the row's hover. */
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+    /* Expandable person+role row: a real button so Enter/Space work, styled
+       like the neighbouring nav rows. The arrow follows the same collapsed
+       convention as .oc-tree-toggle. */
+    .oc-clanker-group { display: flex; flex-direction: column; }
+    .oc-clanker-group-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
+    .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
+    .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
+    /* Instance rows sit clearly under the role row that expands. The inset
+       is the SAME calc the role row's own .oc-nav-item padding uses (plus one
+       step), with the row's 8px margin mirrored, so the guide line begins
+       under the role row's text — never left of it, and never flush with the
+       panel edge. A flat --sp-6 (16px) was smaller than the role row's
+       content inset (~46px), so children rendered flush with the container
+       (#25611 follow-up). Both track the nav tokens, so a grip/gap change
+       moves parent and children together. */
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-0) 8px; padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); }
+    .oc-clanker-instances.collapsed { display: none; }
+    /* One instance, ONE line: the id and its active item (or "idle") share
+       the row, baseline-aligned, instead of stacking as separate rows. */
+    .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .oc-clanker-instance-sep { flex: 0 0 auto; color: var(--muted); }
+    /* Honest transport marker: only a non-relay instance carries one. */
+    .oc-clanker-transport { flex-shrink: 0; padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-active-item { display: inline; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+    a.oc-clanker-active-item:hover .oc-clanker-item-ref { text-decoration: underline; }
+    .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-state { color: var(--muted); }
+    .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    /* A granted role with no live instance: visible, quiet, and never counted
+       as a live agent. */
+    .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
+    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    /* LIVE BUT NOT AUTHORIZED: a runner whose role the hub would refuse
+       today. A lock pill in the status-error colour — visually distinct from
+       both the ClankeR badge (a normal runner) and the dashed unregistered
+       badge (nothing connected). The reason names the missing gate and rides
+       the pill's hover. */
+    .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
+    /* The per-instance marker keeps the same vocabulary on the child row. */
+    .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
+    /* Owner actions under a not-authorized role row: Authorize writes the
+       missing grant, Block revokes the runner. A sibling of the disclosure
+       button (a button cannot nest buttons), one compact bar, owner only. */
+    .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-auth-reason { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    .oc-clanker-auth-actions { display: flex; gap: var(--sp-1); flex: 0 0 auto; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }

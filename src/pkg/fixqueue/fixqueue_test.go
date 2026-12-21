@@ -145,15 +145,18 @@ func TestBoundaryServesFixesFirst(t *testing.T) {
 	}
 }
 
-// Human changes_requested outranks CI-red even when younger.
-func TestHumanChangesRequestedOutranksCIRed(t *testing.T) {
+// PR age takes precedence over review status; review breaks an age tie.
+func TestFixQueueOrdersByAgeThenHumanChangesRequested(t *testing.T) {
 	c := newClock()
 	s := newSched(c)
 	s.Enqueue("dan", red(1, 5*time.Hour, c))
 	young := red(2, time.Minute, c)
 	young.HumanChangesRequested = true
 	s.Enqueue("dan", young)
-	if got := keys(s.Queued("dan")); !eq(got, []int{2, 1}) {
+	sameAge := red(3, 5*time.Hour, c)
+	sameAge.HumanChangesRequested = true
+	s.Enqueue("dan", sameAge)
+	if got := keys(s.Queued("dan")); !eq(got, []int{3, 1, 2}) {
 		t.Fatalf("order=%v", got)
 	}
 }

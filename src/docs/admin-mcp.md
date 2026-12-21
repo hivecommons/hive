@@ -355,7 +355,7 @@ capped at 256 KiB.
 | `contributor_model_stats_read` | Contributor run stats by model: runs, verified-PR share, failure rate; optional `days` (0-365, default 7)                                        |
 | `effective_models_read`        | Operations → Most effective models: hive-agent or contributor PRs, coverage (see note 8); optional `window`, `filter`                            |
 | `github_api_usage`             | GitHub API budget and who is spending it (see note 7); optional `limit`                                                                          |
-| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; show-only, `acting` is `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
+| `budget_pace_read`             | Budget pace (actual against expected spend, projected exhaustion) and the pace offload recommendation; advice only, `acting` is always `false` (see [Budget pace offload](agent-configuration.md#budget-pace-offload)) |
 
 **Agents, runs and plans**
 
@@ -1260,6 +1260,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
 | Governor                     | `governor.feature_settings`, `governor.general_settings`, `governor.producer_hold`, `governor.thresholds`, `governor.threshold_scaling`                                                                                                 |
@@ -1285,6 +1286,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Budget                       | `budget.update`, `budget.reset`, `budget.ignore`                                                                                                                                                                                        |
 | Contributor queue            | `contributor_queue.order`, `contributor_queue.hold`, `contributor_queue.hold_clear`                                                                                                                                                     |
 | Contributor admission        | `contribute.admission` (model filter and reasoning effort floor) |
+| ClankeR role grants          | `contribute.clanker_grant` (one contributor's grant to run one hive agent role) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
@@ -1304,6 +1306,13 @@ an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
 `version_read.startedAt` for a new process start before retrying. `hive.upgrade`
 is not exposed; the self-upgrade exclusion is unchanged.
+
+`upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
+hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
+and ends the pause. Both go through the owner-only `/api/upgrade-pause`, which
+relays to the hub with the hive's own dashboard token. The hub keeps the
+pause, so it works only for hives the hub upgrades. **Upgrade now** still
+works during a pause.
 
 The two GitHub API cap operations change the API proxy's per-agent hourly
 cap, the same settings as the dashboard's Forge App and agent General
@@ -2276,6 +2285,15 @@ What the previews show and check:
 The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
+
+`contribute.clanker_grant` gives, changes or removes one contributor's grant to
+run one hive agent role in a ClankeR (`hub.clanker_agent_grants`), through the
+owner-only `PUT /api/config/governor/hub`. Pass `login`, `role` and `granted`.
+`max_runners` caps that contributor's runners of the role (`0` means no cap;
+leave it out to keep the current cap). If ClankeRs may not run the role yet,
+pass `permit_role: true` to add it to `hub.clanker_agent_roles`. Removing a
+grant disconnects that contributor's live runners of the role. To see the
+current grants, use `settings_read` section `governor`.
 
 `contribute.admission` changes the contributor model filter, model notice,
 and reasoning effort floor (Governor → Hub) through the owner-only

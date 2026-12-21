@@ -113,6 +113,31 @@
       return parts.join('; ') + '. Period length is governor.budget.period_days.';
     }
 
+    // Budget pace (GET /api/governor/budget-pace): spend against an even
+    // spread over the window. Advice only; the hive does not move roles.
+    let _budgetPace = null; // null until the first fetch
+    async function fetchBudgetPace() {
+      try {
+        const r = await fetch('/api/governor/budget-pace');
+        if (!r.ok) return;
+        _budgetPace = await r.json();
+      } catch { /* non-critical; the line stays hidden until the next fetch */ }
+    }
+
+    function budgetPaceLine() {
+      const st = _budgetPace;
+      const p = st && st.pace;
+      if (budgetIgnored || !st || st.mode === 'off' || !st.pace_ok || !p) return '';
+      const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
+      let text = `Pace: ${(Number(p.ratio) || 0).toFixed(2)}× · ${pct(p.used_fraction)} used, ${pct(p.elapsed_fraction)} of the window gone`;
+      if (p.exhausts_before_reset) text += ` · on track to run out ${formatDashboardDateTime(p.projected_exhaustion)}`;
+      const rec = st.recommendation || {};
+      const tip = rec.action === 'offload'
+        ? `${rec.contributor} is online and could take the ${rec.role} role. The hive does not move roles by itself.`
+        : '1.00× spends the budget evenly over the window; higher runs out early.';
+      return `<div class="budget-pace-line ${p.exhausts_before_reset ? 'text-warn' : 'text-muted'}" style="font-size:var(--fs-xs);margin-top:3px" title="${esc(tip)}">${esc(text)}</div>`;
+    }
+
     function renderBudgetBar(budget) {
       if (!budget || (!budget.BUDGET_WEEKLY && !budget.COIN_BUDGET && !budget.USD_BUDGET)) return '';
       const PCT_SAFE = 50;
@@ -187,6 +212,7 @@
           <span>Projected: ${useCoinPrimary ? '—' : fmtTokens(used + burnRate * hoursLeft)} (${useCoinPrimary ? Math.round(pctUsed) : projPct}%)</span>
         </div>
         <div style="font-size:var(--fs-xs);margin-top:3px">${govAction}</div>
+        ${budgetPaceLine()}
         ${budgetHistoryChart()}
       </div>`;
     }

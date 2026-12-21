@@ -338,6 +338,9 @@ type Client struct {
 	// carries no live marker: the 🔒 comment is budgeted and can be
 	// suppressed, and a claim the ledger holds must still read as a claim.
 	issueClaimLedger func(repo string, number int) (issueclaim.Claim, bool)
+	// issueClaimLedgerReady reports whether a ledger really backs
+	// issueClaimLedger (SetIssueClaimLedgerReady); nil means it always does.
+	issueClaimLedgerReady func() bool
 	// prClaimLookup resolves the duplicate-PR claim ledger's record for an
 	// issue (SetPRClaimLookup). An out-of-cycle fact on an issue the ledger
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
@@ -361,6 +364,9 @@ type Client struct {
 	// the same demand snapshot. Nil keeps the legacy label-first path for
 	// clients with no ledger (standalone use, tests).
 	issueClaimCommit IssueClaimCommit
+	// issueClaimRelease drops an agent's own claim when its relayed comment
+	// says `/unclaim` (issue_agent_unclaim.go). Nil releases nothing.
+	issueClaimRelease IssueClaimRelease
 	// issueClaimBundle is the claim-time correlation gate
 	// (issue_claim_bundle.go, hivecommons/hive#22416): a `claim` on a child
 	// whose work bundle is formable lands on the family root instead. Nil
@@ -427,6 +433,12 @@ type Client struct {
 	// change rather than once per enumeration. Guarded by issueClaimMu.
 	issueClaimCache map[string]issueClaimCacheEntry
 	issueClaimMu    sync.Mutex
+	// stageRevisions remembers the stage the issue reconciler wrote per item,
+	// so an out-of-cycle stage fact derived from an overtaken snapshot cannot
+	// put a stage back in the same cycle (stage_revision.go,
+	// hivecommons/hive#25097). Guarded by stageRevisionMu.
+	stageRevisions  map[string]stageRevisionStamp
+	stageRevisionMu sync.Mutex
 	// personComments remembers the newest person comment read for a
 	// reporter_triage issue at a given updated_at (issue_person_comment.go).
 	personComments issuePersonComments
@@ -830,6 +842,10 @@ type Client struct {
 	// re-installs it while the PR-request watcher goroutine may be reading it.
 	hiveIdentityMu sync.RWMutex
 	hiveIdentity   HiveIdentity
+	// relayOwnPRs remembers the open PRs ("repo#number") whose body carried a
+	// contributor relay's footer, because a later body edit can drop it
+	// (hivecommons/hive#25677).
+	relayOwnPRs sync.Map
 	// commitTrees memoizes "owner/repo@commitSHA" -> tree SHA for the
 	// duplicate-payload guard (pr_duplicate_tree.go, #5111). A commit's tree
 	// can never change, so unlike defaultBranches this cache has no staleness
@@ -1339,7 +1355,8 @@ type Issue struct {
 	// `hive:claim` marker comment, or an assignee. They are set together and
 	// only while governor.claims.enabled is on, so a hive with claims off
 	// emits an envelope byte-for-byte identical to before. ClaimSource is
-	// issueclaim.SourceMarker or issueclaim.SourceAssignee.
+	// issueclaim.SourceMarker, SourceAssignee or SourceLabel (the forge
+	// enumeration's label-derived claim).
 	//
 	// ClaimStartedAt is the marker's at= (the ledger record's "since when"),
 	// which lets Activity Detail render a live claim from the claim record
@@ -3946,6 +3963,12 @@ func isIgnorableCICheck(name string) bool {
 		// ("never blocks a PR", continue-on-error: true). A cancelled run
 		// must not wedge an otherwise-green PR (#22711).
 		return true
+	case "mobile-shots", "render-evidence":
+		// The dashboard screenshot jobs (dashboard-mobile-shots.yml and
+		// dashboard-render-evidence.yml) are reporting-only and
+		// continue-on-error: their workflows say they never block a merge
+		// (#25580).
+		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
 		return true
@@ -4052,6 +4075,18 @@ func (c *Client) fetchFailureExcerpts(ctx context.Context, owner, repo string, r
 				msg = msg[:300]
 			}
 			msgs = append(msgs, msg)
+		}
+		if len(msgs) == 0 {
+			// No annotations: an app check such as DCO says why only in its
+			// summary (hivecommons/hive#25690).
+			if run, _, err := c.client.Checks.GetCheckRun(ctx, owner, repo, id); err == nil {
+				for _, line := range checkSummaryLines(run.GetOutput().GetSummary()) {
+					if !seen[line] {
+						seen[line] = true
+						msgs = append(msgs, line)
+					}
+				}
+			}
 		}
 		// A bare "exit code N" annotation only earns a slot when the run
 		// has no more informative message to report.
@@ -4429,6 +4464,11 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
 		return res, fmt.Errorf("ensuring %s label: %w", label, err)
 	}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+		}
+	}
 	body := fmt.Sprintf("Approved by @%s for Hive auto-merge on green CI.", queuedBy)
 	if note = strings.TrimSpace(note); note != "" {
 		body += "\n\n" + note
@@ -4481,8 +4521,21 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		}
 		c.info("auto-merge queue: the PR is the hive's own, approval left as a comment instead of a review", "repo", full, "pr", number, "queued_by", queuedBy, "head", headSHA)
 	}
-	if err := c.AddLabels(ctx, full, number, []string{label}); err != nil {
-		return res, fmt.Errorf("adding %s label: %w", label, err)
+	// Tide needs both `lgtm` and `approved` on the head. The queue used to
+	// apply only the configured merge label (`lgtm` on a Prow repo) and bind
+	// the prow/lgtm status, so a queue-merge decision left Tide pending
+	// "Needs approved, lgtm labels" forever: the row claimed it was queued
+	// for merge and nothing could merge it (hivecommons/hive#25635). The
+	// operator's decision is an approval, so the App records the approve
+	// plugin's `approved` label beside `lgtm` for the head it was made on.
+	// Prow removes the label when the head moves, so this never outlives the
+	// reviewed head.
+	labels := []string{label}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		labels = append(labels, prowApprovedLabel)
+	}
+	if err := c.AddLabels(ctx, full, number, labels); err != nil {
+		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
 	}
 	if strings.EqualFold(label, prowLgtmLabel) {
 		if err := c.bindProwLgtm(ctx, owner, repoName, number, headSHA, queuedBy); err != nil {
@@ -6952,26 +7005,51 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // issues themselves and among every remaining row, so the SLA order is
 // unchanged outside the one class that is deliberately front-loaded.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := effectivePriorityLabels()
-	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
-		if issues[i].EndUser != issues[j].EndUser {
-			return issues[i].EndUser
-		}
-		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
-		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
-		if leftTier != rightTier {
-			return leftTier < rightTier
-		}
-		if leftTier == 0 {
-			leftRank := actionableIssuePriorityRank(issues[i], order)
-			rightRank := actionableIssuePriorityRank(issues[j], order)
-			if leftRank != rightRank {
-				return leftRank < rightRank
-			}
-		}
-		return issues[i].AgeMinutes > issues[j].AgeMinutes
+		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+}
+
+// ActionableIssueRank is one issue's position in the operator's claim order:
+// end-user first (the customers `end-user` tag), then the priority tier (a
+// human-filed issue carrying a priority label leads, then other human work,
+// then hive-filed work a person acknowledged, then the rest), then the mapped
+// priority label itself, and finally age — oldest first.
+//
+// It is EXPORTED so the other offer surfaces (the Clanker lane endpoint and the
+// relay websocket selector) read the SAME order instead of re-deriving it.
+// There is exactly one ranking of an actionable issue.
+type ActionableIssueRank struct {
+	EndUser      bool
+	Tier         int
+	PriorityRank int
+	AgeMinutes   int
+}
+
+// ActionableIssueRankOf computes the rank of one issue with the live priority
+// configuration.
+func ActionableIssueRankOf(issue Issue) ActionableIssueRank {
+	tier := actionableIssueRankTier(issue, effectivePriorityLabels())
+	rank := ActionableIssueRank{EndUser: issue.EndUser, Tier: tier, AgeMinutes: issue.AgeMinutes}
+	if tier == 0 {
+		rank.PriorityRank = actionableIssuePriorityRank(issue, effectivePriorityOrder())
+	}
+	return rank
+}
+
+// Less reports whether r is offered before other: end user, then tier, then
+// priority label, then older first.
+func (r ActionableIssueRank) Less(other ActionableIssueRank) bool {
+	if r.EndUser != other.EndUser {
+		return r.EndUser
+	}
+	if r.Tier != other.Tier {
+		return r.Tier < other.Tier
+	}
+	if r.PriorityRank != other.PriorityRank {
+		return r.PriorityRank < other.PriorityRank
+	}
+	return r.AgeMinutes > other.AgeMinutes
 }
 
 func makeLabelSet(labels []string) map[string]struct{} {

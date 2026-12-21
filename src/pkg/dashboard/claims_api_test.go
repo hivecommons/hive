@@ -820,3 +820,55 @@ func TestClaimsAPI_ExpiredClaimIsNotListedAndDoesNotWithhold(t *testing.T) {
 		t.Fatal("the per-issue claim route still reports an expired claim as held")
 	}
 }
+
+// TestClaims_APIReworkFields pins the wire shape of the rework-call fields on
+// GET /api/claims and GET /api/claims/{repo}/{n}: absent with no open call,
+// present with one.
+func TestClaims_APIReworkFields(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 7, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s code=%d", path, w.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := get("/api/claims")
+	for _, k := range []string{"rework_offers", "rework_unclaimed_total"} {
+		if _, ok := out[k]; ok {
+			t.Fatalf("%s present with no open call: %v", k, out)
+		}
+	}
+	if _, ok := get("/api/claims/o/r/7")["rework_offer"]; ok {
+		t.Fatal("rework_offer present with no open call")
+	}
+
+	now := time.Now()
+	hub.reworkMu.Lock()
+	hub.reworkOffers = map[string]*reworkOfferState{claims.Key("o/r", 7): {
+		Holder: "alice", Kind: claims.KindHuman, Blocker: "o/r#9|abc|ci", PRKey: "o/r#9",
+		Head: "abc", Reason: "ci", OfferedAt: now, ExpiresAt: now.Add(time.Minute),
+	}}
+	hub.reworkMu.Unlock()
+
+	offers, _ := get("/api/claims")["rework_offers"].([]any)
+	if len(offers) != 1 {
+		t.Fatalf("rework_offers = %v, want one row", offers)
+	}
+	row, _ := offers[0].(map[string]any)
+	if row["repo"] != "o/r" || row["holder"] != "alice" || row["pr"] != "o/r#9" || row["kind"] != "human" {
+		t.Fatalf("rework_offers row = %v", row)
+	}
+	if _, ok := get("/api/claims/o/r/7")["rework_offer"].(map[string]any); !ok {
+		t.Fatal("rework_offer missing on single-claim GET with an open call")
+	}
+}

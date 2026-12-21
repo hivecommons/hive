@@ -514,6 +514,10 @@ func oneScannerActionableIssue(s *Server) {
 		"url":    "https://github.com/myorg/repo1/issues/101",
 		"author": "someone-else",
 		"lane":   "scanner",
+		// The scanner lane reads the board's actionable band, so the fixture
+		// must sit in it (stage/010-actionable) the way real scanner work
+		// does — the lane field alone no longer routes an issue to a scanner.
+		"labels": []any{"stage/010-actionable"},
 	})
 }
 

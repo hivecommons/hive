@@ -1661,6 +1661,11 @@ func (b *boot) bootGovernor() {
 	// A same-repo, non-fork PR the relay's ownership record says the relay
 	// opened is a stack prerequisite like an App-authored one (#22907): the
 	// person's-PR base gate already trusts the same record.
+	// The churn guard (#7995) withholds an issue from contributors until a
+	// maintainer says what is left; the hive's own kicks follow it too (#25707).
+	b.sched.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
+		return getClaimLedger(b.logger).Churn(repo, number)
+	})
 	b.sched.SetRelayOpenedPRLookup(func(repo string, number int) bool {
 		return b.ghClient != nil && b.ghClient.RelayOpenedPR(repo, number)
 	})
@@ -2745,6 +2750,19 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			Mutation: b.mutationBoundary,
 			Gate:     b.writebackGate(),
 			Logger:   b.logger,
+			// The dashSrv is built later in boot; resolve it at call time so
+			// every forge-sweep merge writes the pr_merged audit event the
+			// merged ledger observes, exactly as the GitHub merge paths do
+			// (client.RecordPRMergedAudit). Without this a forge-sweep merge
+			// reaches the forge but the dashboard's merge feed never sees it.
+			OnMerged: func(repo string, number int, method, sha string) {
+				if b.dashSrv == nil {
+					return
+				}
+				b.dashSrv.AuditLogRecord("hive", github.AuditActionPRMerged,
+					"method="+method+", sha="+sha+", path="+github.PRAuditPathForge,
+					"governor", repo, number)
+			},
 		}, forgejoSweepInterval)
 		startGiteaForgejoHint(b.ctx, func() *config.Config { return b.cfg }, b.logger, giteaForgejoHintInterval)
 	}
@@ -4073,6 +4091,7 @@ func attachReviewLinksForDashboard(payload *dashboard.StatusPayload, logger *slo
 // inception watcher loops.
 func (b *boot) bootDashboardAPI() {
 	b.gov.SetBoostUsageGauge(b.boostUsageGauge)
+	b.gov.SetPaceUsageGauge(b.paceUsageGauge)
 	b.gov.SetBoostObserver(func(ev governor.BoostEvent) {
 		b.dashSrv.AuditBoostEvent(ev)
 		persistState(b.agentMgr, b.gov, b.cfg, spokeStatePath, b.logger, b.dashSrv, b.wd)
@@ -4241,6 +4260,10 @@ func (b *boot) bootDashboardAPIWith(deps bootDashboardAPIDeps) {
 
 	b.dashSrv.SetGitHubAppRequired(b.githubAppRequired)
 	b.dashSrv.SetUpgradeDrainSource(selfUpgradeDrain.Report)
+	// The closed sweep's reader for repos that do not live on GitHub:
+	// without it, a merge by anyone but the hive's own forge sweep never
+	// reaches the merged ledger (#25602 part 2).
+	b.dashSrv.SetForgeClosedListFn(forgeClosedLister(b.cfg))
 	// Order matters: SetGitHubAppRequired(false) clears both fields, so the
 	// classified state is applied only after it, and only when a failure was
 	// actually detected.

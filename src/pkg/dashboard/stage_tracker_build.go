@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/stallfallback"
 )
 
 // buildStageTracker assembles the response from status and store at now.
@@ -88,6 +89,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	if st, err := review.LoadDispatchState(""); err == nil {
 		dispatchState = st
 	}
+	// The reroute policy's read side, resolved per snapshot so a config
+	// reload applies: while it can offer a head an untried fixer agent,
+	// the fixer status below reads fixable instead of exhausted.
+	reroute := review.RerouteViewFromConfig(cfg)
 	sentinelLabel := s.sentinelLabel()
 	bctx := s.blockerOptionsContext()
 	// Resolve the installation once per snapshot, and only when a workflow
@@ -138,6 +143,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			t := rec.StageSinceAt()
 			it.StageSince = &t
 			it.Reason = rec.Reason
+			// The reason describes the head the stage pass last saw
+			// (Record.ActivityHead). When the PR has since been pushed, it is
+			// about an older commit: the caption may still show it, but the
+			// one human-need rule must read it as no reason (human_need.go),
+			// as the ownership pass's stageReasonFor already does.
+			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -345,6 +356,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Caption, it.Actor = stageTrackerBotFixingCaption(*it), StageActorBot
 		}
 		it.History = stageTrackerHistory(rec)
+		// The reason's stall countdown: how many times this head has
+		// re-entered a stage it already visited on the same reason, the
+		// budget, and who acts when it is spent (pkg/stallfallback). The 2h
+		// age audit reads the same fields the board draws.
+		stall := stallfallback.Evaluate(rec, it.Reason, it.Head)
+		it.StallCycles, it.StallBudget = stall.Cycles, stall.Budget
+		it.StallAction, it.StallActor = string(stall.Action), stall.Actor
 	}
 	seen := map[string]bool{}
 	// Keyed on (repo, kind, number): the cross-kind collision (a PR echoed by
@@ -415,8 +433,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stage = s.stageTrackerAcceptedTriageStage(stage, rec, ok, issue.Labels)
 		// A held issue is "Open · on hold" whatever stage label or store
 		// record the hold caught it with; the reconciler drops both on its
-		// next cycle (hivecommons/hive#13012).
-		if len(holdLabels(issue.Labels, status.HiveID)) > 0 {
+		// next cycle (hivecommons/hive#13012). 005-excluded is the one
+		// exception: it IS the hold's explicit stage, written by the same
+		// reconciler, so the row keeps it and stays in a lane instead of
+		// reading as stageless.
+		if len(holdLabels(issue.Labels, status.HiveID)) > 0 && stage != stagelabels.Excluded {
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
@@ -637,7 +658,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		})
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
-		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
+		stageTrackerApplyFixerStatus(&it, stageTrackerFixerStatus(dispatchState, verdictArtifact, reroute, qualifyRepo(repoName), pr.Number, pr.HeadSHA), workers)
 		activityPR := pr
 		activityPR.Repo = qualifyRepo(repoName)
 		// Checks delivered by webhook since the last listing, laid over it;
@@ -665,6 +686,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
+		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
 		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 		stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(&it, pr, reviewerLane))
 		// The decision above was derived before the row knew its CI, its
@@ -756,8 +778,16 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			}
 			it.ReviewActivity = stageTrackerReviewActivity(currentPR, bundle, currentAggregate, dispatchState, status, now)
 			stageTrackerCountPerspectives(it.ReviewActivity, currentPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
+			stageTrackerReviewPresenceState(it.ReviewActivity, status, currentPR.Repo, it.Number, now)
 			stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 			stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(it, currentPR, reviewerLane))
+		}
+		// A review an external reviewer has claimed reads as work in flight
+		// (assigned to the holder), not as an unassigned queue entry: the
+		// claim is the only record of it before the first verdict lands
+		// (stage_tracker_review_claim.go).
+		if claim, ok := s.reviewClaimOn(activityItem.Repo, it.Number); ok {
+			stageTrackerApplyReviewClaim(it.ReviewActivity, claim, now)
 		}
 		activityItem.CIActivity, activityItem.ReviewActivity = it.CIActivity, it.ReviewActivity
 		activityItem.Deferral = stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL)
@@ -793,6 +823,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
+	// The 2026-12-20 role-work incident: an issue the ONE admission ladder
+	// withholds must not read as
+	// workable on the board. Runs after link resolution so covered rows keep
+	// their nested PRs, and before the human counts so a withheld row is not
+	// also counted as waiting on a person.
+	s.stageTrackerApplyWithheld(resp.Items, status, qualifyRepo)
 	// After link resolution: the block skips a nested PR whose issue is
 	// counted, and NestedUnder is only known from here on.
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)
@@ -807,6 +843,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveActivityActors(resp.Items)
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
+	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	// Identity facts (relay id, tier, live role/admission, current load) are
 	// filled once here so every avatar hover is a client-side map lookup.
@@ -900,6 +937,17 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	return !stageTrackerAuthorWorkOnly(it)
 }
 
+// stageTrackerReasonOnOtherHead reports that a store record's reason was
+// observed on a different head than the row's: the stage pass notes the head
+// it saw in Record.ActivityHead, and when both that and the PR's head are
+// known and differ, the reason describes an older commit. It is the same gate
+// stageReasonFor and prParkReasonFor (ownership_review_refusal.go) apply
+// before feeding a reason to the ownership decision.
+func stageTrackerReasonOnOtherHead(rec stagelabels.Record, head string) bool {
+	seen, current := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(head)
+	return seen != "" && current != "" && !strings.EqualFold(seen, current)
+}
+
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an
 // ownership decision (stageTrackerHumanCounts); it mirrors the dashboard's
 // stageTrackerItemOnHold fallback: the row wears the hold pill.
@@ -908,39 +956,46 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header. When a row carries
-// the ownership decision (stageTrackerSetFinisher), that decision alone
-// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
-// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
-// per-item flags, the payload totals and the chips cannot disagree. A held
-// row that is not the operator's turn counts as on hold whether or not it is
-// waiting on someone else: no row wearing the hold pill drops out of both
-// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
-// caller that must skip every held row (the automated pickers) checks the
-// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
-// never NeedsHuman, and a row that is not NeedsHuman carries no
-// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
-// below.
+// flag and returns the three totals for the payload header. One rule decides
+// NeedsHuman for every row (stageTrackerHumanNeed, human_need.go) — the same
+// rule the server's your-turn decision and the status payload use — and the
+// result is the same field the SPA's chip and filter read (dashboard
+// stageTrackerItemNeedsHuman / stageTrackerItemOnHold), so the per-item
+// flags, the payload totals and the chips cannot disagree. A machine wait in
+// flight (CI running, the review gate waiting on a verdict, a fixer lane
+// about to pick a red check up) is not NeedsHuman: the row keeps its stage,
+// caption and reason and reads as waiting elsewhere. A held row that is not
+// the operator's turn counts as on hold whether or not it is waiting on
+// someone else: no row wearing the hold pill drops out of both chips. A held
+// NeedsHuman row with a stored decision is not OnHold, so a caller that must
+// skip every held row (the automated pickers) checks the hold pill itself
+// (stageTrackerOnHold), never OnHold alone; a decision-less held row keeps
+// its hold pill either way. An advisory is never NeedsHuman, and a row that
+// is not NeedsHuman carries no NeedsHumanWhy. Rows without a decision keep
+// the stage/modifier predicates below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
+		// One rule decides every row (human_need.go): a machine wait in
+		// flight is not Needs human, whether the row carries a stored
+		// your-turn decision or falls back to its stage and modifiers.
+		items[i].NeedsHuman = stageTrackerHumanNeed(items[i]) == HumanNeedPerson
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
+		// A held row that is not the operator's turn counts as on hold
+		// whether or not it waits on someone else, so no held row drops out
+		// of both chips. A decision-less held row keeps its hold pill even
+		// when the row also needs a person (a hive hold states both).
 		if o := items[i].Ownership; o != nil {
-			// An advisory waits on nobody whatever the decision says: the
-			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
-			// (hivecommons/hive#15381).
-			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
 			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
-			if !items[i].NeedsHuman {
-				// The reason rides only a row that needs a human: the SPA
-				// shows it on needs_human rows alone, so a reason on a row
-				// the decision says is not the operator's turn would claim
-				// a wait the flag denies.
-				items[i].NeedsHumanWhy = nil
-			}
 		} else {
-			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
+		if !items[i].NeedsHuman {
+			// The reason rides only a row that needs a human: the SPA
+			// shows it on needs_human rows alone, so a reason on a row
+			// the rule says is not a person's wait would claim a need the
+			// flag denies.
+			items[i].NeedsHumanWhy = nil
 		}
 		if items[i].NeedsHuman {
 			needsHuman++
@@ -1258,7 +1313,7 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	if s.stageTrackerBuildFn != nil {
 		build = s.stageTrackerBuildFn
 	}
-	resp := build(status, s.stageStoreOrShared(), now)
+	resp := build(stageTrackerStatusWithPresence(s, status, now), s.stageStoreOrShared(), now)
 	s.stageTrackerEnrichSoftLinks(resp.Items, stageTrackerRepoQualifier(status), now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()

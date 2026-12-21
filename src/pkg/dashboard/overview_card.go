@@ -340,6 +340,9 @@ type cardInputs struct {
 	// until the first lazy load.
 	dispatch       review.DispatchState
 	dispatchLoaded bool
+	// reroute is the fix-reroute policy's read side
+	// (review.RerouteViewFromConfig), for the fixer status a 070 row reads.
+	reroute review.RerouteView
 	// laneCanOpenPR reports whether a routed lane may open PRs in a repo.
 	laneCanOpenPR func(lane, repo string) bool
 	// reviewers is the reviewer autoscaler's snapshot; nil when autoscale
@@ -357,6 +360,9 @@ func (s *Server) overviewCardInputs(now time.Time) cardInputs {
 	if s.deps != nil {
 		in.cfg = s.deps.Config
 	}
+	// The reroute policy's read side, resolved per publish so a config
+	// reload applies (cardFixerExcluded reads it through the fixer status).
+	in.reroute = review.RerouteViewFromConfig(in.cfg)
 	in.stash = s.cardStashSnapshot()
 	in.dispatch, in.dispatchLoaded = s.cardDispatchCached()
 	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
@@ -552,7 +558,7 @@ func cardTurnBand(verb, reasonCode, kind string) string {
 				return cardBandDecide
 			case OwnershipReasonBotPRReviewChanges, OwnershipReasonBotPRReviewRerun, OwnershipReasonCIReportingStalled,
 				OwnershipReasonHandMergeRunsAwaitingApproval, OwnershipReasonHandMergeCheckMissing,
-				OwnershipReasonReviewAnsweredCheckMissing:
+				OwnershipReasonReviewAnsweredCheckMissing, OwnershipReasonMergeGateFailedRun:
 				return cardBandTurnOther
 			}
 		}
@@ -929,6 +935,8 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandToClose, code, "An agent found no work needed; close it or say what is left.")
 	case completionVerdictNeedsDecision:
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
+	case withheldReasonReviewSettled:
+		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		// A person ends the guard only by closing the issue or adding the
@@ -1379,7 +1387,7 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		if !in.dispatchLoaded {
 			return cardBand(cardBandWorking, cardStageCode(stage, "dispatch_unread"), "The hive's fixer is on it (fix dispatch state not read yet).")
 		}
-		if why, excluded := cardFixerExcluded(in.dispatch, in.workers, row.repoFull, pr); excluded {
+		if why, excluded := cardFixerExcluded(in.dispatch, in.reroute, in.workers, row.repoFull, pr); excluded {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "fixer_excluded"), "Nobody is fixing it: "+why+".")
 		}
 		return cardBand(cardBandWorking, cardStageCode(stage, "fixing"), "The hive's fixer is on it.")
@@ -1426,6 +1434,15 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 		// Merge by hand by this point.
 		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.BlockedOnPendingCI() {
 			return cardBand(cardBandTurnOther, cardStageCode(stage, "ci_pending"), cardMergeCIPendingReason)
+		}
+		// A 090 PR whose current head the hive's review returned for
+		// changes (the merge verdict's ReviewChangesRequested). A trusted
+		// bot's PR reaches 090 this way when auto_merge.trusted_bot_skip_review
+		// makes the verdict advisory for the stage. A person reads the review
+		// before any merge, so it is Review, never No rule matched
+		// (hivecommons/hive#25802).
+		if stage == trackerNumberReadyForHuman && row.verdict != nil && row.verdict.ReviewChangesRequested {
+			return cardBand(cardBandReview, cardStageCode(stage, "review_changes_requested"), "Ready for a hand merge, but the hive's review asked for changes on this commit. Read the review before merging it, or close it.")
 		}
 		reason := fmt.Sprintf("At stage %03d, but the hive did not put it in your turn.", stage)
 		return cardUnexplained(fmt.Sprintf("stage_%03d_not_your_turn", stage), reason)

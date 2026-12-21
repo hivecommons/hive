@@ -214,6 +214,8 @@ func humanVerdict(v ContributorLaneVerdict) stagelabels.VerdictState {
 		return stagelabels.VerdictChangesRequested
 	case verdictNeedsHuman(stageDetail{Verdict: v, VerdictKnown: true}):
 		return stagelabels.VerdictRequiresHuman
+	case strings.EqualFold(strings.TrimSpace(v.Verdict), trustedBotAdvisoryVerdict):
+		return stagelabels.VerdictAdvisory
 	}
 	return stagelabels.VerdictPending
 }
@@ -548,6 +550,13 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 		// review's changes request on this head (foldAuthorReplyApproval):
 		// route on that, not on the reviewer's raw verdict.
 		contributorVerdict = authorReplyApproved(contributorVerdict, by, obs.HeadSHA)
+	}
+	if lane, ok := c.sweepLaneForAuthor(obs.Author); ok {
+		// The stored verdict is the raw one. Route a trusted bot's PR on the
+		// verdict its lane acts on (auto_merge.trusted_bot_skip_review), or
+		// an advisory changes_requested turns the 090 ClassifyStage chose
+		// into 070, where nobody fixes a bot's PR.
+		contributorVerdict = c.trustedBotLaneVerdict(obs.Display, obs.Number, obs.HeadSHA, lane, contributorVerdict)
 	}
 	// A head that touches auto_merge.human_merge_paths is a person's merge:
 	// an owner's approval releases the workflow fence only into the
@@ -1454,9 +1463,28 @@ func (c *Engine) fixerExhaustedRoute(obs stageObservation, fixer review.FixDispa
 	}
 	summary := fixerExhaustedSummary(v, obs.LaneReason)
 	if contributor {
-		return stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary)
+		return withRerouteSpent(stagelabels.FixerExhaustedContributorRoute(obs.HeadSHA, fixer.Attempts, summary), fixer.Rerouted)
 	}
-	return stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom)
+	return withRerouteSpent(stagelabels.FixerExhaustedRoute(obs.HeadSHA, fixer.Attempts, summary, reauthoredFrom), fixer.Rerouted)
+}
+
+// withRerouteSpent names a spent reroute in the 085 route's reasons when
+// the dispatch state records rerouted attempts (FixDispatchStatus.Rerouted):
+// fixes the reroute policy sent past the cap to a fixer agent the PR's
+// earlier attempts never ran on, which did not clear the review either. It
+// counts only attempts the reroute itself dispatched, never the attempt
+// count past the cap, so an attempt a direction or regression grant allowed
+// — or a hive with the reroute disabled — never reads as a reroute.
+func withRerouteSpent(r stagelabels.Route, rerouted int) stagelabels.Route {
+	if rerouted <= 0 {
+		return r
+	}
+	word := "attempt"
+	if rerouted != 1 {
+		word = "attempts"
+	}
+	r.Reasons = append(r.Reasons, "the reroute policy spent "+strconv.Itoa(rerouted)+" extra "+word+" past the fix cap on another fixer agent too, and the review still blocks")
+	return r
 }
 
 // botAuthorFinding returns the author login when obs is another bot's PR

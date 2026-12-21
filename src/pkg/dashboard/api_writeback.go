@@ -72,8 +72,30 @@ type statusWithWriteback struct {
 	Writeback *writeback.Status `json:"writeback,omitempty"`
 }
 
-// statusForDashboard includes live write-back data in status polls and SSE frames.
-func (s *Server) statusForDashboard(status *StatusPayload, now time.Time) statusWithWriteback {
+// clankerStatusRows are the live Clanker rows a served status carries.
+type clankerStatusRows struct {
+	agents       []FrontendClankerAgent
+	unregistered []FrontendUnregisteredClankerRole
+	doctors      []FrontendDoctor
+}
+
+// clankerStatusRows reads the live Clanker rows for statusForDashboard. Call
+// it BEFORE taking statusMu: counting a lane's waiting work takes statusMu's
+// read lock itself, and Go's RWMutex deadlocks on a second read lock once a
+// writer is queued (and at once under the write lock). That froze every status
+// read and the liveness probe with it.
+func (s *Server) clankerStatusRows(now time.Time) clankerStatusRows {
+	return clankerStatusRows{
+		agents:       s.contributeHub.ClankerAgents(now),
+		unregistered: s.unregisteredClankerRoles(now),
+		doctors:      s.contributeHub.ClankerDoctors(now),
+	}
+}
+
+// statusForDashboard includes live write-back data in status polls and SSE
+// frames. Callers hold statusMu, so it must not take it; rows comes from
+// clankerStatusRows, read before the lock.
+func (s *Server) statusForDashboard(status *StatusPayload, now time.Time, rows clankerStatusRows) statusWithWriteback {
 	served := s.statusWithOverviewBands(status, now)
 	// Live Clanker runs are connection state, not enumeration state, so they
 	// are stamped on this response copy at serve time, the same place
@@ -83,9 +105,9 @@ func (s *Server) statusForDashboard(status *StatusPayload, now time.Time) status
 	// agent-status SSE frame) can be suppressed for long stretches on a busy
 	// hive (BroadcastAgentStatus's 5s full-broadcast skip), which is exactly
 	// how live Clanker rows disappeared from the sidebar.
-	served.ClankerAgents = s.contributeHub.ClankerAgents(now)
-	served.UnregisteredClankerRoles = s.unregisteredClankerRoles(now)
-	served.Doctors = s.contributeHub.ClankerDoctors(now)
+	served.ClankerAgents = rows.agents
+	served.UnregisteredClankerRoles = rows.unregistered
+	served.Doctors = rows.doctors
 	return statusWithWriteback{
 		StatusPayload: served,
 		Writeback:     s.writebackStatus(status.Repos),

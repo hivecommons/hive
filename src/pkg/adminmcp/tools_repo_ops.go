@@ -134,7 +134,12 @@ func (budgetUpdateOp) Description() string {
 	return "Update budget settings through PUT /api/config/governor/budget."
 }
 func (budgetUpdateOp) InputSchema() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{"totalTokens": map[string]any{"type": "integer", "minimum": 0}, "periodDays": map[string]any{"type": "integer", "minimum": 1}, "criticalPct": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": false}
+	return map[string]any{"type": "object", "properties": map[string]any{"totalTokens": map[string]any{"type": "integer", "minimum": 0}, "periodDays": map[string]any{"type": "integer", "minimum": 1}, "criticalPct": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+		"paceOffload":      map[string]any{"type": "string", "enum": []string{"off", "recommend"}},
+		"paceUpperRatio":   map[string]any{"type": "number", "minimum": 0},
+		"paceLowerRatio":   map[string]any{"type": "number", "minimum": 0},
+		"paceNeverOffload": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+	}, "additionalProperties": false}
 }
 func (budgetUpdateOp) Preview(_ context.Context, args map[string]any) (WritePreview, error) {
 	body := map[string]any{}
@@ -145,10 +150,33 @@ func (budgetUpdateOp) Preview(_ context.Context, args map[string]any) (WritePrev
 			body[key] = v
 		}
 	}
+	if raw, present := args["paceOffload"]; present {
+		mode, ok := raw.(string)
+		if !ok || (mode != "off" && mode != "recommend") {
+			return WritePreview{}, fmt.Errorf("paceOffload must be off or recommend")
+		}
+		body["paceOffload"] = mode
+	}
+	for _, key := range []string{"paceUpperRatio", "paceLowerRatio"} {
+		raw, present := args[key]
+		if !present {
+			continue
+		}
+		ratio, ok := raw.(float64)
+		if !ok || ratio < 0 {
+			return WritePreview{}, fmt.Errorf("%s must be 0 (the default) or a positive number", key)
+		}
+		body[key] = ratio
+	}
+	if roles, ok, err := stringSliceArg(args, "paceNeverOffload"); err != nil {
+		return WritePreview{}, err
+	} else if ok {
+		body["paceNeverOffload"] = append([]string{}, roles...)
+	}
 	if len(body) == 0 {
 		return WritePreview{}, fmt.Errorf("at least one budget field is required")
 	}
-	return WritePreview{Operation: WriteOpBudgetUpdate, Summary: "Update budget settings", Target: "governor budget", Request: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: body}, Effects: []string{"Changes the token budget gate and alert threshold used by the governor."}, WideningDisclosure: "May widen or narrow agent activity depending on whether the budget limit is raised, lowered, or disabled.", ConfirmationMessage: "Confirm updating budget settings.", Details: body}, nil
+	return WritePreview{Operation: WriteOpBudgetUpdate, Summary: "Update budget settings", Target: "governor budget", Request: WriteRequest{Method: http.MethodPut, Path: "/api/config/governor/budget", Body: body}, Effects: []string{"Changes the token budget gate, its alert threshold, or the advice-only budget pace settings."}, WideningDisclosure: "May widen or narrow agent activity depending on whether the budget limit is raised, lowered, or disabled.", ConfirmationMessage: "Confirm updating budget settings.", Details: body}, nil
 }
 
 func (budgetResetOp) Name() string                { return WriteOpBudgetReset }

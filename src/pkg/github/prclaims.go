@@ -383,6 +383,25 @@ func (c IssueClaim) CoversOpenIssue() bool {
 	return c.ExternalAuthor || !c.Reference
 }
 
+// OpenPRClaim reports whether an open pull request claims the issue at all —
+// closing keyword or non-closing reference, hive-authored or not. It is the
+// fact the contribute admission ladder refuses a candidate under
+// (issueClaimedByOpenPR → open_pr_claim): that ladder excludes only a MERGED
+// reference, so a hive-authored `Refs #N` claim withholds an issue exactly as
+// a `Fixes #N` claim does. The stage side must read the same fact: an issue
+// with an open claim is stage/040-covered-by-pr (the partial reason for a
+// reference), never stage/010-actionable, or the board advertises work the
+// scanner lane will not hand out (hivecommons/pluk#601, #611).
+//
+// CoversOpenIssue is narrower on purpose: it decides what the agent-side
+// duplicate guard suppresses, and a hive-authored reference keeps the
+// remainder visible there. This predicate answers the stage/admission
+// question, so it includes reference claims. The red+stale release valve is
+// not part of either predicate; its decision rides in the claim context.
+func (c IssueClaim) OpenPRClaim() bool {
+	return c.PRNumber > 0 && !c.MergedPR
+}
+
 // SettledAt is the instant the settled evidence was produced: the merge for
 // a merged-PR claim, otherwise the first observation. Zero for an unsettled
 // claim.
@@ -2896,6 +2915,15 @@ func ApplyDuplicatePRGuardScoped(
 ) int {
 	if ledger == nil || result == nil {
 		return 0
+	}
+	// Key every claim by the configured repo spelling before the scan and the
+	// filter read the ledger. #18839 added the canonicalizer but nothing in
+	// production set it, so an owner-qualified verdict claim was invisible to
+	// the filter while BackfillCoveredByLedger still found it, and the issue
+	// flipped 010 <-> 040 every pass (hivecommons/pluk#601, #25787).
+	// Idempotent. A nil client (a forge-only hive) has no configured spelling.
+	if client != nil {
+		ledger.SetRepoCanonicalizer(client.canonicalRepo)
 	}
 
 	scan, err := client.FetchClaimScanFor(ctx, identity, scanRepo)

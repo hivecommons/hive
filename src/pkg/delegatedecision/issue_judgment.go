@@ -108,7 +108,7 @@ var selfreportOpsRemedies = map[string]string{
 	"proxy_connect_dial_failed":              "restore the spoke's outbound proxy or network path",
 	"terminal_proxy_unreachable":             "start the spoke's ttyd terminal backend (check its exit log for the respawn loop's rc; in socket mode the /var/run/hive socket directory must exist, be owned by the hive uid and be 0700)",
 	"proxy_plain_forward_failed":             "check the requested HTTP host, DNS and outbound network path on the spoke",
-	"proxy_tls_handshake_failed":             "fix the spoke's proxy TLS trust (certificate or CA bundle)",
+	"proxy_tls_handshake_failed":             "read the warning's tls_failure field: client_rejected_certificate means the agent does not trust the spoke's proxy CA (fix its CA bundle); record_integrity (bad record MAC), not_tls or protocol point at the named agent's TLS client or something rewriting bytes between it and the proxy, not the CA",
 	"crux_runtime_unavailable":               "restart or re-deploy the crux runtime sidecar on the spoke",
 	"model_discovery_degraded":               "check the model endpoint and credentials the spoke's provider is configured with",
 	"proxy_upstream_degraded":                "restore the spoke's egress path to the GitHub host named in the log (cluster network, DNS, firewall or outbound proxy); the failures have persisted for over an hour",

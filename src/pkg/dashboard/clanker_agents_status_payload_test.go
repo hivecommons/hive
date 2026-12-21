@@ -53,7 +53,7 @@ func TestStatusForDashboardCarriesLiveClankerAgents(t *testing.T) {
 	hub.mu.Unlock()
 
 	status := &StatusPayload{HiveID: "h"}
-	served := s.statusForDashboard(status, now)
+	served := s.statusForDashboard(status, now, s.clankerStatusRows(now))
 
 	if len(served.ClankerAgents) != 2 {
 		t.Fatalf("served clankerAgents = %+v, want alice and bob", served.ClankerAgents)

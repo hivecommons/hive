@@ -362,6 +362,16 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 			out.Since = nil
 		}
 		out.Caption = prProgressUnassignedWord
+		// The 2026-12-20 role-work incident: "Unassigned" beside a non-empty
+		// role-work lane read as available work. A covering PR names the
+		// issues it holds back ("covers #152, #25245 +1"), so the operator
+		// can tell the work behind it is not on offer. An issue the ladder
+		// withholds never reaches this caption — remediation runs on PR rows
+		// only (stageTrackerApplyWithheld marks issue rows) — its row wears
+		// the "held back · …" chip instead.
+		if covers := stageTrackerCoveredIssueWord(it); covers != "" {
+			out.Caption += " · " + covers
+		}
 		if r := it.Rework; r != nil && r.Evidence == reworkEvidenceQueued && r.Actor != "" {
 			out.Caption += fmt.Sprintf(" · fixer queued, %d ahead", r.Ahead)
 			next = "@" + r.Actor + "'s clanker"

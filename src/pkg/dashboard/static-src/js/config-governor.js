@@ -2590,6 +2590,19 @@
           <label>Critical Percent ${settingHelpMark('settings', 'budget', 'Critical Percent', `When token usage exceeds this percentage of the total budget, the governor enters budget-critical mode: downgrading models to cheaper alternatives and potentially skipping non-essential kicks. Default is 90%.`)}</label>
           <input type="number" value="${b.criticalPct || 90}" data-change-action="gh45">
         </div>
+        <div class="config-field">
+          <label>Budget pace advice ${yamlHint('governor.budget.pace_offload')}</label>
+          <select data-ux-tier="intermediate" data-change-action="budgetPaceMode"><option value="recommend" ${b.paceOffload === 'off' ? '' : 'selected'}>Show</option><option value="off" ${b.paceOffload === 'off' ? 'selected' : ''}>Off</option></select>
+          <div class="config-help">Suggests a role a contributor could take when the budget will run out early. The hive never moves a role by itself.</div>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Suggest above pace ${yamlHint('governor.budget.pace_offload_policy.upper_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceUpperRatio || 1.2}" data-ux-tier="advanced" data-change-action="budgetPaceUpper"></div>
+          <div class="config-field"><label>Back on pace below ${yamlHint('governor.budget.pace_offload_policy.lower_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceLowerRatio || 1}" data-ux-tier="advanced" data-change-action="budgetPaceLower"></div>
+        </div>
+        <div class="config-field">
+          <label>Never suggest these roles ${yamlHint('governor.budget.pace_offload_policy.never_offload[]')}</label>
+          <input type="text" value="${esc((b.paceNeverOffload || []).join(', '))}" data-ux-tier="advanced" data-change-action="budgetPaceNever">
+        </div>
         <div class="config-field" style="margin-top:14px">
           <label>Per-Agent Exemptions ${settingHelpMark('settings', 'budget', 'Per-Agent Exemptions', `Exempt agents keep getting kicked even while an exhausted budget suppresses everyone else. Toggles apply immediately (no Save needed). The governor panel's global "ignore budget" checkbox bypasses enforcement for ALL agents; these exemptions are per-agent.`)}</label>
           <div id="budget-exempt-list"><div class="var-empty">Loading exemptions...</div></div>

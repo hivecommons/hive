@@ -463,15 +463,16 @@ func TestClanker_EditedNoticesAndLinkedIssues(t *testing.T) {
 // TestClanker_NoticeWithoutLinkedIssues: a PR that links no issue leaves
 // out the linked-issue text entirely.
 func TestClanker_NoticeWithoutLinkedIssues(t *testing.T) {
-	body := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", defaultClankerCloseMessage, nil, "")
+	const text = "Closed.\n\nIt is linked to {linked_issues}."
+	body := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", text, nil, "")
 	if strings.Contains(body, "linked to") {
 		t.Errorf("notice with no linked issues must drop the linked-issue line:\n%s", body)
 	}
-	one := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", defaultClankerCloseMessage, []int{12}, "")
+	one := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", text, []int{12}, "")
 	if !strings.Contains(one, "#12") {
 		t.Errorf("notice must name the linked issue:\n%s", one)
 	}
-	two := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", defaultClankerCloseMessage, []int{12, 34}, "")
+	two := renderClankerNotice(ClankerRequestedCloseNoticeMarker, "", text, []int{12, 34}, "")
 	if !strings.Contains(two, "#12, #34") {
 		t.Errorf("notice must name both linked issues:\n%s", two)
 	}

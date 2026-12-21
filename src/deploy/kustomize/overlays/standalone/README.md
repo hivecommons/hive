@@ -120,16 +120,20 @@ deliberate — there is no hub to auto-upgrade a standalone hive.
 
   | Tag | Release line | Moved by |
   |---|---|---|
-  | `v5-latest`, `candidate`, `latest` | `v5` | every green merge to `v5` |
-  | `stable` | `v5` | the stable-promotion workflow (`promote-stable.yml`), by digest, after the soak gate |
-  | `v6-latest`, `edge` | `v6` | every green merge to `v6` |
+  | `v5-latest` | `v5` | every green merge to `v5` |
+  | `v6-latest`, `candidate`, `edge` | `v6` | every green merge to `v6` |
+  | `stable`, `latest` | `v6` | the stable-promotion workflow (`promote-stable.yml`), by digest, after the soak gate; promotion also re-points `latest` when `stable` already carries the soaked digest |
   | `v4-latest` | `v4` | every green merge to `v4` (maintenance line; publishes **no** channel) |
 
-  `latest` follows `candidate` (both are the newest green `v5` merge); the
-  earlier flapping between lines was fixed by
-  [#6711](https://github.com/hivecommons/hive/issues/6711) / the
-  [#7721](https://github.com/hivecommons/hive/issues/7721) channel ownership
-  cut-over. Prefer naming the channel or a digest anyway.
+  `latest` follows the `v6` `stable` digest (promotion moves both together).
+  `v5`'s `docker.yml` still writes `latest` on its own merges until a v5-side
+  change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)), so
+  a v5 merge can re-point it between promotions; v5's `docker.yml` may also
+  still retag `candidate` until
+  [#23194](https://github.com/hivecommons/hive/pull/23194) merges. The channel
+  is in transition while v5 still publishes. `hive-mx:latest` deliberately
+  stays on the v5 line.
+  Prefer naming the channel or a digest anyway.
 
   So `edge` is an **active-development `v6` build, not a newer `stable`** — see
   [release-channels.md](../../../../docs/release-channels.md). A standalone hive

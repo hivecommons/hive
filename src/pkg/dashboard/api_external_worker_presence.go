@@ -235,6 +235,54 @@ func (st *externalWorkerPresenceStore) List(now time.Time) []externalWorkerPrese
 	return out
 }
 
+// externalWorkerPresenceTerminalStates are the item states that mean the work
+// is over. The reviewer farm clears its item list when a turn ends, but any
+// runner may name a finished item explicitly instead, and a finished item is
+// not a live claim. Unknown words stay live: the field is free-form, and an
+// unrecognised word must not silently drop a worker's claim.
+var externalWorkerPresenceTerminalStates = map[string]bool{
+	"done":      true,
+	"finished":  true,
+	"complete":  true,
+	"completed": true,
+	"idle":      true,
+	"released":  true,
+	"failed":    true,
+	"stopped":   true,
+}
+
+// reviewClaims returns the live presence records whose reported work is an
+// active review of one PR (kind "review", state not terminal), across every
+// role and instance. repo may be short or qualified; a farm's items name
+// owner/name, so the match reuses the lane claim's rule (laneRepoMatches).
+// It is the external ClankeR reviewer's claim path as the stage tracker reads
+// it: a heartbeat that says a worker is on the PR is the record that a review
+// is in flight before any verdict lands. Authorization is the caller's: the
+// store has no configuration, so reviewClaimOn re-applies the live gate.
+func (st *externalWorkerPresenceStore) reviewClaims(repo string, number int) []externalWorkerPresence {
+	now := time.Now()
+	if st != nil {
+		now = st.now()
+	}
+	records := st.List(now)
+	var out []externalWorkerPresence
+	for _, rec := range records {
+		for _, item := range rec.Items {
+			if item.Number != number || !strings.EqualFold(strings.TrimSpace(item.Kind), "review") {
+				continue
+			}
+			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
+				continue
+			}
+			if laneRepoMatches(item.Repo, repo) {
+				out = append(out, rec)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // workerPresence returns the server's presence store, building it on first use.
 func (s *Server) workerPresence() *externalWorkerPresenceStore {
 	if s == nil {
@@ -253,9 +301,11 @@ func (s *Server) workerPresence() *externalWorkerPresenceStore {
 // Every record is re-validated against the LIVE role, grant and trust tier
 // before it is rendered, with the same gate the heartbeat used. A stored
 // record only proves the worker was admitted once; the TTL is a liveness
-// lease, not a permission lease. Without this re-check a revoked runner would
-// keep its row (and its items) for up to ttl_s, and would keep its role
-// "covered" in unregisteredClankerRoles.
+// lease, not a permission lease. A record that no longer passes is not
+// silently dropped: the worker is still heartbeating, so its row stays with
+// NotAuthorized set and the hub's own refusal as the reason — "connected but
+// will be refused" is a state the operator must see, not one the roster
+// hides. Such a row never covers its role in unregisteredClankerRoles.
 func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 	st := s.workerPresence()
 	if st == nil {
@@ -265,9 +315,7 @@ func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 	out := make([]FrontendClankerAgent, 0, len(records))
 	rendered := 0
 	for _, rec := range records {
-		if allowed, _, _ := s.localClankerGate(rec.Login, rec.Role); !allowed {
-			continue
-		}
+		allowed, reason, _ := s.localClankerGate(rec.Login, rec.Role)
 		items := make([]FrontendClankerAgentItem, 0, len(rec.Items))
 		for _, item := range rec.Items {
 			if rendered >= externalWorkerPresenceMaxRenderedItems {
@@ -289,6 +337,9 @@ func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 			Instance:  rec.Instance,
 			Items:     items,
 			ExpiresAt: rec.ExpiresAt.UTC().Format(time.RFC3339),
+
+			NotAuthorized:       !allowed,
+			AuthorizationReason: reason,
 		})
 	}
 	return out
@@ -416,33 +467,47 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 
 // unregisteredClankerRoles lists every role some contributor holds a Clanker
 // grant for when neither a live relay connection nor a fresh presence record
-// covers it. It answers the operator's invariant: nothing a Clanker may run is
-// silently invisible. It never grants anything and reads no connection state
-// beyond the display roster.
+// covers it AND the role has a reason to want a runner: runnable work in its
+// lane, a configured replica floor, or a grant that caps max_runners (a cap
+// only makes sense when runners are expected). A granted role whose lane is
+// empty and whose runners the autoscaler deliberately keeps at zero is quiet
+// — the warning means "this role SHOULD be running and is not", not "this
+// grant is unoccupied". It never grants anything and reads no connection
+// state beyond the display roster.
 func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredClankerRole {
 	cfg := s.laneConfig()
 	if cfg == nil {
 		return nil
 	}
 	granted := map[string][]string{}
+	capped := map[string]bool{}
 	for _, grant := range cfg.Hub.ClankerAgentGrants {
 		role := normalizeAgentRole(grant.Role)
 		if role == "" {
 			continue
 		}
 		granted[role] = append(granted[role], strings.TrimSpace(grant.Login))
+		// An explicit max_runners is an operator saying runners are expected
+		// for this grant; without one, an uncapped grant alone expects
+		// nothing (it is permission, not a reservation).
+		if grant.MaxRunners > 0 {
+			capped[role] = true
+		}
 	}
 	if len(granted) == 0 {
 		return nil
 	}
-	// Only a row that really is a Clanker covers the role: an admitted
-	// granted-agent relay, or an external presence heartbeat. An ordinary
-	// contributor relay holding the same role through the delegatable-role
-	// path is NOT evidence that a granted Clanker is running, so it must not
-	// hide the warning.
+	// A role with at least one live AUTHORIZED runner is covered, whatever
+	// transport carried it: an admitted granted-agent relay, an ordinary
+	// relay role claim, or an external presence heartbeat. A runner the hub
+	// would refuse (NotAuthorized) does not cover its role — its own row
+	// carries the lock pill instead. Counting only admitted runners
+	// duplicated every granted role next to its own live "scanner @login xN"
+	// row — the placeholder said "no runner registered" while eight runners
+	// were listed right above it.
 	covered := map[string]bool{}
 	for _, agent := range s.contributeHub.ClankerAgents(now) {
-		if agent.Role != "" && (agent.Admitted || agent.Transport == "external") {
+		if agent.Role != "" && !agent.NotAuthorized {
 			covered[agent.Role] = true
 		}
 	}
@@ -451,13 +516,27 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 		if covered[role] {
 			continue
 		}
+		demand := s.clankerRoleLaneDemand(role)
+		floor := s.clankerRoleRunnerFloor(role)
+		if demand == 0 && floor == 0 && !capped[role] {
+			continue
+		}
 		sort.Slice(logins, func(i, j int) bool {
 			return strings.ToLower(logins[i]) < strings.ToLower(logins[j])
 		})
+		reason := "granted to a contributor but no live relay and no presence heartbeat is registered for this role"
+		switch {
+		case demand > 0:
+			reason += fmt.Sprintf("; %d item(s) are waiting in its lane", demand)
+		case floor > 0:
+			reason += fmt.Sprintf("; the role is configured to run %d replica(s)", floor)
+		default:
+			reason += "; the grant caps its runners, so at least one is expected"
+		}
 		out = append(out, FrontendUnregisteredClankerRole{
 			Role:          role,
 			GrantedLogins: logins,
-			Reason:        "granted to a contributor but no live relay and no presence heartbeat is registered for this role",
+			Reason:        reason,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Role < out[j].Role })
@@ -489,9 +568,15 @@ func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http
 // and Number identify the item; Kind names what it is (task, fix-pr, review,
 // issue, ...) and State is the runner's own word for its progress. It is a
 // display record only.
+//
+// Title, URL and TaskID are set only for a relay row, where the hub holds the
+// task; an external announcement carries none of them.
 type FrontendClankerAgentItem struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
 	Kind   string `json:"kind,omitempty"`
 	State  string `json:"state,omitempty"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
 }

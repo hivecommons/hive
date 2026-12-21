@@ -3,6 +3,8 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -34,6 +36,19 @@ type externalVerdictHTTPRequest struct {
 	HeadSHA string          `json:"head_sha"`
 	Body    string          `json:"body"`
 	Report  json.RawMessage `json:"report"`
+	// Instance and Role identify the reviewer-farm worker that claimed this
+	// item's review lane (POST /api/contribute/role-work/claim): the hub
+	// composes the claim holder as login#instance. Both are optional; a
+	// verdict that sends them is checked against the lane claim so a STALE
+	// holder — a worker whose claim expired after it died and whose item was
+	// taken over by another worker of the SAME login — has its late verdict
+	// refused instead of racing the new holder's turn. The check runs after
+	// the verdict grant and never names another contributor: a claim held by
+	// a different login does not refuse a verdict. A verdict without an
+	// instance keeps today's behaviour, and an item nobody holds is claim
+	// bookkeeping, not a verdict precondition.
+	Instance string `json:"instance,omitempty"`
+	Role     string `json:"role,omitempty"`
 }
 
 // resolveExternalReviewerIdentity returns the server-verified GitHub login of
@@ -77,29 +92,41 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
 		return
 	}
-	// Install the grant resolver from the live config on every request, so a
-	// grant added or removed in the dashboard applies without a hive restart.
-	// A missing config fails closed.
-	cfg := s.deps.Config
-	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
-		if cfg == nil {
-			return false, "no hive config loaded; external review verdicts are refused"
+	s.installExternalReviewerGrant()
+	// A verdict that names the worker instance it claimed the review lane
+	// with is checked against that claim — but only after the verdict grant,
+	// and only against the caller's OWN login's fleet: the check exists for
+	// the takeover inside one login's farm (this worker died, its claim
+	// expired after the lane TTL, a coworker took the item over), so the late
+	// verdict is refused as a stale holder instead of racing the new holder's
+	// turn. A live claim held by ANOTHER login never refuses a verdict — the
+	// claim serializes a login's own workers, and a reviewer holding a claim
+	// must not be able to suppress a different worker's verdict — and a
+	// caller the grant does not admit learns nothing about any claim. A
+	// verdict without an instance is not checked, and an item nobody holds is
+	// fine either way — the claim is bookkeeping, never a verdict
+	// precondition.
+	if req.Instance != "" && s.deps.GHClient.ExternalReviewerAllowed(login, req.Repo) {
+		role := normalizeAgentRole(req.Role)
+		if role == "" {
+			role = "reviewer"
 		}
-		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
-	})
-	// The owner exemption to the self-review rule is installed from the live
-	// config too, so an owner added or removed applies without a restart. A
-	// missing config fails closed (nobody is an owner).
-	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
-	// Install the admission limits the same way, so a limit raised in the
-	// dashboard applies to the next verdict without a hive restart. The
-	// config loader has already validated them; an absent config keeps the
-	// defaults.
-	reviewerLimit, prLimit := config.DefaultExternalVerdictReviewerLimitPerHour, config.DefaultExternalVerdictPRLimitPerHour
-	if cfg != nil {
-		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
+		holder := laneClaimHolder(login, req.Instance)
+		if claims := s.clankerLaneClaims(); claims != nil {
+			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) && holderBelongsToLogin(claim.Holder, login) {
+				// The same {ok, status, reason} shape every other verdict
+				// refusal answers with, so a client reading `.reason` (the
+				// shipped bin/hive-review-verdict.sh) prints this one too.
+				writeJSONStatus(w, http.StatusConflict, map[string]any{
+					"ok":              false,
+					"status":          "stale_holder",
+					"reason":          "stale holder: the " + role + " lane claim for " + req.Repo + "#" + strconv.Itoa(req.Number) + " is held by another worker of " + login + "; this worker's claim expired and a coworker took the item over",
+					"github_username": login,
+				})
+				return
+			}
+		}
 	}
-	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,
@@ -160,4 +187,38 @@ func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// installExternalReviewerGrant installs the review.external_verdicts grant,
+// the owner exemption and the admission limits from the live config, so a
+// change applies to the next verdict without a restart. A missing config
+// fails closed. Both the HTTP verdict route and owner-assigned ClankeR
+// reviews (hivecommons/hive#25133) call it before SubmitExternalVerdict.
+func (s *Server) installExternalReviewerGrant() {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return
+	}
+	cfg := s.deps.Config
+	// The managed set is resolved per install, so an @managed grant follows
+	// project.repos without a restart and without enumerating it.
+	var managedRepos []string
+	if cfg != nil {
+		managedRepos = cfg.ManagedRepos()
+	}
+	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
+		if cfg == nil {
+			return false, "no hive config loaded; external review verdicts are refused"
+		}
+		return cfg.Review.ExternalVerdicts.Allowed(login, repo, managedRepos)
+	})
+	// The owner exemption to the self-review rule: a missing config fails
+	// closed (nobody is an owner).
+	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
+	// The config loader has already validated the limits; an absent config
+	// keeps the defaults.
+	reviewerLimit, prLimit := config.DefaultExternalVerdictReviewerLimitPerHour, config.DefaultExternalVerdictPRLimitPerHour
+	if cfg != nil {
+		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
+	}
+	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
 }

@@ -55,6 +55,7 @@ var stageTrackerSummaryKeys = []string{
 	"linked_prs", "linked_issues", "nested_under", "superseded_by",
 	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak_remaining_seconds",
 	"regressed_from", "regressed_to", "regressed_reason",
+	"stall_cycles", "stall_budget", "stall_action", "stall_actor",
 	"last_operator_action", "decided", "updated_at",
 }
 

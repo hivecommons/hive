@@ -44,16 +44,25 @@ func TestSweepDoesNotMergeOverOpenChangeRequest(t *testing.T) {
 		reviews     []map[string]any
 		permissions map[string]string
 		wantMerge   bool
+		wantReason  string
 	}{
 		{
 			name:        "open change request from a writer blocks the merge",
 			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha6", "not yet")},
 			permissions: writer,
+			wantReason:  "re-review-requested:maint",
 		},
 		{
 			name:        "a later comment does not clear it",
 			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha6", "not yet"), laterReview(43, "maint", "COMMENTED")},
 			permissions: writer,
+			wantReason:  "re-review-requested:maint",
+		},
+		{
+			name:        "a change request on the head stays the author's turn",
+			reviews:     []map[string]any{humanReview(42, "maint", "CHANGES_REQUESTED", "sha7", "not yet")},
+			permissions: writer,
+			wantReason:  autoMergeReasonHumanChangesRequested,
 		},
 		{
 			name:        "approval from the same reviewer releases it",
@@ -92,8 +101,8 @@ func TestSweepDoesNotMergeOverOpenChangeRequest(t *testing.T) {
 			if mergeCalls != 0 || event.MergeSHA != "" {
 				t.Fatalf("merge calls = %d, event = %+v; want no merge over an open change request", mergeCalls, event)
 			}
-			if reason != autoMergeReasonHumanChangesRequested {
-				t.Fatalf("reason = %q, want %q", reason, autoMergeReasonHumanChangesRequested)
+			if reason != tt.wantReason {
+				t.Fatalf("reason = %q, want %q", reason, tt.wantReason)
 			}
 		})
 	}
@@ -157,6 +166,23 @@ func TestChangesRequestedSkipReasonUnreadable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "could not read reviews") {
 		t.Fatalf("error = %q", err)
+	}
+}
+
+// TestChangeRequestGateReasonUnreadable: when the standing check cannot read
+// the reviews, the refusal reports the gate as unreadable instead of the
+// author's turn (human-changes-requested), and other reasons pass through.
+func TestChangeRequestGateReasonUnreadable(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer api.Close()
+	c := newAutoMergeSweepClient(api.URL)
+	if got := c.changeRequestGateReason(context.Background(), "acme", "widget", 7, "sha7", autoMergeReasonHumanChangesRequested); got != autoMergeReasonChangesRequestedUnreadable {
+		t.Fatalf("reason = %q, want %q", got, autoMergeReasonChangesRequestedUnreadable)
+	}
+	if got := c.changeRequestGateReason(context.Background(), "acme", "widget", 7, "sha7", "sentinel"); got != "sentinel" {
+		t.Fatalf("reason = %q, want sentinel unchanged", got)
 	}
 }
 

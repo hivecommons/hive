@@ -15,6 +15,8 @@ func TestQueuePRAutoMergeApprovesThenLabels(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7":
 			json.NewEncoder(w).Encode(map[string]any{"head": map[string]string{"sha": "head7"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+prowApprovedLabel:
+			json.NewEncoder(w).Encode(map[string]string{"name": prowApprovedLabel})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+AutoMergeQueuedLabel:
 			http.NotFound(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/labels":
@@ -45,7 +47,7 @@ func TestQueuePRAutoMergeApprovesThenLabels(t *testing.T) {
 				t.Fatal("label must not be applied before approval succeeds")
 			}
 			sawLabel = true
-			json.NewEncoder(w).Encode([]map[string]any{{"name": AutoMergeQueuedLabel}})
+			json.NewEncoder(w).Encode([]map[string]any{{"name": AutoMergeQueuedLabel}, {"name": prowApprovedLabel}})
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}

@@ -39,3 +39,51 @@ func TestClassifyStageReReviewRequestedWaitsOnTheReviewer(t *testing.T) {
 		t.Fatalf("changes requested on the head classified as %+v, want 072", v)
 	}
 }
+
+// hivecommons/hive#25639: the hive's own 085 label write restarts the PR's
+// checks. A pending check on the same approved head must not withdraw the
+// request for the reviewer's re-review.
+func TestReReviewRequestHoldsAcrossPendingChecks(t *testing.T) {
+	prev := stagelabels.Record{
+		Stage:        stagelabels.NeedsDecision,
+		Reason:       prstage.ReReviewRequestedReason([]string{"alice"}),
+		ActivityHead: goldenHead,
+	}
+	approved := stageObservation{
+		Lane:    stageLaneSelf,
+		HeadSHA: goldenHead,
+		Reason:  "check-pending",
+		Detail: stageDetail{
+			VerdictKnown: true,
+			Verdict:      ContributorLaneVerdict{Configured: true, Verdict: "approve", Approved: true},
+		},
+	}
+	reviewed := stageVerdict{Stage: stagelabels.Reviewed, Rank: stageRankOwned}
+
+	got, ok := PreserveNeedsDecisionOnSameHead(prev, true, approved, reviewed)
+	if !ok || got.Stage != stagelabels.NeedsDecision || !got.Human || got.Reason != prev.Reason {
+		t.Errorf("pending check on the same head: got %+v, ok=%v, want 085 held with reason %q", got, ok, prev.Reason)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*stageObservation)
+		verdict stageVerdict
+	}{
+		{name: "new head", mutate: func(o *stageObservation) { o.HeadSHA = "feed5678" }, verdict: reviewed},
+		{name: "red check", mutate: func(o *stageObservation) { o.Reason = "check-failing:unit" }, verdict: stageVerdict{Stage: stagelabels.Fixing, Rank: stageRankOwned}},
+		{name: "fixing while a check is pending", mutate: func(*stageObservation) {}, verdict: stageVerdict{Stage: stagelabels.Fixing, Rank: stageRankOwned}},
+		{name: "checks finished", mutate: func(o *stageObservation) { o.Reason = "" }, verdict: reviewed},
+		{name: "trusted approval of this head", mutate: func(o *stageObservation) {
+			o.Detail.HumanApprover, o.Detail.HumanApprovalHead = "alice", goldenHead
+		}, verdict: reviewed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obs := approved
+			tc.mutate(&obs)
+			if got, ok := PreserveNeedsDecisionOnSameHead(prev, true, obs, tc.verdict); ok {
+				t.Fatalf("must release the hold, got %+v", got)
+			}
+		})
+	}
+}

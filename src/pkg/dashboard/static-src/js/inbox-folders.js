@@ -153,6 +153,7 @@
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
+        (typeof inboxHiddenFromYouButtonHtml === 'function' ? inboxHiddenFromYouButtonHtml() : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
@@ -499,10 +500,22 @@
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 
-    // ── Drag and drop ── Desktop uses HTML5 drag-and-drop (with a drag
-    // image that carries the item title); touch uses a long press, because
-    // iOS has no HTML5 DnD. A press that moves before the long-press fires
-    // is a scroll and cancels, so list scrolling is never broken.
+    // ── Drag and drop ── Dragging an item files it into a folder (the list
+    // is not reorderable): drop it on a folder row in the rail, or use the
+    // 📁 Move to folder button. The card is not a drag handle: only the
+    // narrow grab bar on its left edge is, so the title, the chips and the
+    // action buttons keep their normal cursor and click targets. Desktop
+    // drags the bar with HTML5 DnD (the drag image carries the item title);
+    // touch holds it, because iOS has no HTML5 DnD. A press that moves
+    // before the long-press fires is a scroll and cancels, so list scrolling
+    // is never broken. The bar is focusable and Enter opens the same Move
+    // to folder menu, so filing never depends on a pointer.
+    function inboxItemGrabBarHtml(it) {
+      if (!inboxFoldersCanFile() || !it) return '';
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const key = escapeHtml(it.source + '/' + it.id);
+      return '<span class="inbox-grab-bar" role="button" tabindex="0" draggable="true" data-inbox-drag="' + key + '" data-action="inboxMoveMenu" data-ux-tier="beginner" data-keydown-action="inboxMoveMenu" data-keys="Enter" data-arg0="' + src + '" data-arg1="' + id + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move this item to a folder" title="Drag this bar onto a folder to file the item, or press Enter to choose a folder"><span class="inbox-grab-grip" aria-hidden="true"></span></span>';
+    }
     function inboxDragCleanup() {
       _inboxDragKey = '';
       if (_inboxDragGhost) { _inboxDragGhost.remove(); _inboxDragGhost = null; }

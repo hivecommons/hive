@@ -26,6 +26,10 @@ type FixDispatchStatus struct {
 	// LastDispatched is when the newest fix recorded for the PR (any head)
 	// was kicked; zero when none is.
 	LastDispatched time.Time
+	// Rerouted counts the distinct attempts the reroute policy dispatched
+	// for the PR (PendingFix.Reroute / FixAttempt.Reroute): attempts past
+	// the cap that a direction or regression grant allowed are not counted.
+	Rerouted int
 }
 
 // DirectionGrantOpen reports whether req, the person's answer standing on
@@ -84,6 +88,7 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 	if number <= 0 {
 		return out
 	}
+	rerouted := map[int]bool{}
 	headMatches := func(sha string) bool {
 		return strings.TrimSpace(head) == "" || SameHeadSHA(sha, head)
 	}
@@ -96,6 +101,9 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 		}
 		if f.Dispatched.After(out.LastDispatched) {
 			out.LastDispatched = f.Dispatched
+		}
+		if f.Reroute {
+			rerouted[f.Attempts] = true
 		}
 		if headMatches(f.HeadSHA) {
 			out.Active, out.Agent = true, f.Agent
@@ -111,7 +119,11 @@ func FixDispatchStatusFor(state DispatchState, repo string, number int, head str
 		if f.Dispatched.After(out.LastDispatched) {
 			out.LastDispatched = f.Dispatched
 		}
+		if f.Reroute {
+			rerouted[f.Attempts] = true
+		}
 	}
+	out.Rerouted = len(rerouted)
 	if out.Active {
 		return out
 	}

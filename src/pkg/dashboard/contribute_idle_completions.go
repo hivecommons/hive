@@ -53,6 +53,10 @@ const (
 	// punctuation), so the hub demoted the verdict to idle
 	// (reclassifyToolingBlockedVerdict). The agent did not report complete.
 	idleCompletionBlockedNoReason = "agent reported blocked without saying what it waits on"
+	// idleCompletionHeadPushed: the relay saw a head pushed from the task's
+	// own checkout and released for CI/review, but no PR was visible yet. The
+	// task did produce work, so it is not "no conclusion".
+	idleCompletionHeadPushed = "agent pushed a head but no pull request is visible yet"
 	// idleCompletionNotGiven: a relay that sends neither a reason nor a
 	// completion signal (one predating both fields, or the headless path).
 	idleCompletionNotGiven = "no reason given"
@@ -122,6 +126,8 @@ func normalizeIdleCompletionReason(reported, signal string) string {
 		return idleCompletionNoConclusion
 	case completionSignalVerdict:
 		return idleCompletionCompleteNoReason
+	case completionSignalHeadPushed:
+		return idleCompletionHeadPushed
 	}
 	return idleCompletionNotGiven
 }

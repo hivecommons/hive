@@ -87,7 +87,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		// /metrics and /api/status count fact-driven writes too.
 		Metrics: stageengine.DefaultCounters(),
 	})
-	return stageengine.NewFactSink(r, stageengine.FactSinkOptions{Enrich: func(ctx context.Context, f stageengine.Facts) (stageengine.Facts, error) {
+	sink := stageengine.NewFactSink(r, stageengine.FactSinkOptions{Enrich: func(ctx context.Context, f stageengine.Facts) (stageengine.Facts, error) {
 		f, err := c.enrichStageFacts(ctx, f)
 		if err != nil {
 			return f, err
@@ -97,6 +97,10 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		}
 		return enrichTriageClearYield(store, f, c.logger), nil
 	}})
+	// A fact derived from a snapshot the issue reconciler has just overtaken
+	// must not put a stage back in the same cycle (stage_revision.go,
+	// hivecommons/hive#25097).
+	return &revisionGatedFactSink{c: c, inner: sink}
 }
 
 // enrichTriageClearYield tells the deriver whether the hive yielded the
@@ -312,15 +316,16 @@ func (c *Client) rememberedCoveringPR(store *stagelabels.Store, issue stageengin
 // fact that followed (lease revoked once the PR covered the work) had no
 // memory to fall back on and re-derived 010 — nine issues sat at
 // stage/010-actionable with bucket=claimed_by_pr for hours while cached
-// cycles planned around them. Only a claim FilterClaimedIssues would
-// suppress the issue for counts (IssueClaim.CoversOpenIssue); the ledger is
-// keyed by the configured repo spelling, so both the bare and the
-// owner-qualified name are tried. A contributor lease revoked while the
-// holder's own PR covers the issue now keeps the claim as a PR-held claim
+// cycles planned around them. The predicate is the scanner lane's
+// (IssueClaim.OpenPRClaim), so a hive-authored non-closing reference claim
+// the lane refuses under open_pr_claim re-derives 040 here too rather than
+// 010; the ledger is keyed by the configured repo spelling, so both the bare
+// and the owner-qualified name are tried. A contributor lease revoked while
+// the holder's own PR covers the issue now keeps the claim as a PR-held claim
 // (hivecommons/hive#17300); this fallback still covers every other release.
 func (c *Client) ledgerCoveringPR(issue stageengine.Ref) (pr stageengine.Ref, partial bool, ok bool) {
 	claim, found := c.ledgerClaim(issue)
-	if !found || !claim.CoversOpenIssue() {
+	if !found || !claim.OpenPRClaim() {
 		return stageengine.Ref{}, false, false
 	}
 	pr, ok = c.claimPRRef(claim, issue)

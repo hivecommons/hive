@@ -169,6 +169,7 @@ github.com/hivecommons/hive/pkg/spoke
 github.com/hivecommons/hive/pkg/spokebackup
 github.com/hivecommons/hive/pkg/stageengine
 github.com/hivecommons/hive/pkg/stagelabels
+github.com/hivecommons/hive/pkg/stallfallback
 github.com/hivecommons/hive/pkg/standby
 github.com/hivecommons/hive/pkg/taskworkflow
 github.com/hivecommons/hive/pkg/terminalassert

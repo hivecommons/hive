@@ -39,9 +39,10 @@
 // issueclaim.Claim; an ok report restores the claim, because eligibility is
 // computed from the latest status every time, never stored.
 //
-// This package is the usage model and the takeover predicate only. No claim
-// reader calls EffectiveClaim yet: until the contributor MCP wires it in
-// (#25286), claims still release on their TTL alone.
+// This package is the usage model and the takeover predicate only. The
+// contributor queue (pkg/contributorqueue) records report_usage into a
+// Ledger, shows the Summary in whoami and list_tasks, and applies
+// EffectiveClaim in its reaper (#25288).
 package contributorusage
 
 import (
@@ -155,8 +156,8 @@ type Status struct {
 	receivedAt time.Time
 }
 
-// Summary is the JSON shape usage is meant to take in the contributor MCP's
-// whoami and list results once those are wired (#25286).
+// Summary is the JSON shape usage takes in the contributor MCP's whoami and
+// list_tasks results.
 type Summary struct {
 	State       State      `json:"state"`
 	ResetsAt    *time.Time `json:"resets_at,omitempty"`
@@ -276,10 +277,22 @@ type entry struct {
 
 // NewLedger returns an empty ledger. staleAfter <= 0 means DefaultStaleAfter.
 func NewLedger(staleAfter time.Duration) *Ledger {
+	return NewLedgerAt(staleAfter, nil)
+}
+
+// NewLedgerAt is NewLedger with now as the ledger's clock: the time it
+// stamps a reading's receipt with, which dates a freeze run and bounds how
+// long a frozen reading stands. A caller with its own clock (the contributor
+// queue's Options.Now) passes it so receipt and Status agree on the time.
+// A nil now means time.Now.
+func NewLedgerAt(staleAfter time.Duration, now func() time.Time) *Ledger {
 	if staleAfter <= 0 {
 		staleAfter = DefaultStaleAfter
 	}
-	return &Ledger{staleAfter: staleAfter, now: time.Now, entries: map[string]map[Source]*entry{}}
+	if now == nil {
+		now = time.Now
+	}
+	return &Ledger{staleAfter: staleAfter, now: now, entries: map[string]map[Source]*entry{}}
 }
 
 func validIdentity(id string) error {

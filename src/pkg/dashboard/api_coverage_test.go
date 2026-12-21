@@ -4079,3 +4079,48 @@ func TestHealthReportsCruxRuntime(t *testing.T) {
 		t.Fatalf("degraded health = %v", body)
 	}
 }
+
+func TestHandleGovernorBudget_PaceSettings(t *testing.T) {
+	s, deps := apiServer(t)
+	seedBudget(deps, 1000)
+	rec := doPutRaw(s, "/api/config/governor/budget", `{"paceOffload":"off","paceUpperRatio":1.5,"paceLowerRatio":1.1,"paceNeverOffload":["reviewer"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	b := deps.Config.Governor.Budget
+	if b.PaceOffload != "off" || b.PaceOffloadPolicy.UpperRatio != 1.5 || b.PaceOffloadPolicy.LowerRatio != 1.1 || !b.PaceOffloadPolicy.IsNeverOffload("reviewer") {
+		t.Fatalf("stored pace settings = %q %+v", b.PaceOffload, b.PaceOffloadPolicy)
+	}
+	if b.TotalTokens != 1000 || b.PeriodDays != budgetTestPeriodDays {
+		t.Fatalf("a pace change touched the budget: %+v", b)
+	}
+	for _, bad := range []string{`{"paceOffload":"on"}`, `{"paceOffload":"x"}`, `{"paceUpperRatio":-1}`, `{"paceLowerRatio":1.5}`} {
+		if rec := doPutRaw(s, "/api/config/governor/budget", bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", bad, rec.Code)
+		}
+	}
+	if got := deps.Config.Governor.Budget.PaceOffloadPolicy; got.UpperRatio != 1.5 || got.LowerRatio != 1.1 {
+		t.Fatalf("a refused change was stored: %+v", got)
+	}
+}
+
+// TestHandleGovernorBudget_PaceLowerOnlyKeepsBandInOrder covers a lower
+// ratio saved on its own, above the default upper ratio, on a hive with
+// neither ratio stored. Validate passes (upper is 0), and the effective band
+// must still be in order: Effective moves the unset upper above the lower.
+func TestHandleGovernorBudget_PaceLowerOnlyKeepsBandInOrder(t *testing.T) {
+	s, deps := apiServer(t)
+	seedBudget(deps, 1000)
+	rec := doPutRaw(s, "/api/config/governor/budget", `{"paceLowerRatio":1.5}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	stored := deps.Config.Governor.Budget.PaceOffloadPolicy
+	if stored.UpperRatio != 0 || stored.LowerRatio != 1.5 {
+		t.Fatalf("stored pace policy = %+v, want lower 1.5 and upper unset", stored)
+	}
+	eff := stored.Effective()
+	if eff.LowerRatio != 1.5 || eff.UpperRatio <= eff.LowerRatio {
+		t.Fatalf("effective band = lower %g upper %g, want upper above lower 1.5", eff.LowerRatio, eff.UpperRatio)
+	}
+}

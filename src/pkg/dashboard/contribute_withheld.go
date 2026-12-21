@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -78,6 +77,13 @@ const (
 	// refusal is still in force, so selection skips it without another read.
 	// The value is the filtered-map key the gate already counted under.
 	withheldReasonLiveGate = filterLiveGate
+	// withheldReasonReviewSettled: the review swarm already recorded an
+	// aggregate verdict for this exact head, so no reviewer can legitimately
+	// claim it again (hivecommons/hive#25740's sibling on the reviewer lane).
+	// The reviewer lane withholds it instead of counting it as demand; the
+	// head re-enters only when ReviewIncomplete is true (a partially collected
+	// aggregate still owes perspectives) or its head moves.
+	withheldReasonReviewSettled = "review_settled"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -115,6 +121,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
+	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -167,6 +174,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",
+	withheldReasonReviewSettled:                 "Reviewed",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",
@@ -365,35 +373,6 @@ func (c *withheldCollector) add(item AdmissionWithheldItem) {
 		return
 	}
 	c.items = append(c.items, item)
-}
-
-// addReason is the common case: a gate with no evidence beyond its own code.
-func (c *withheldCollector) addReason(cand withheldCandidate, reason string) {
-	if c == nil || !c.accepts(reason) {
-		return
-	}
-	c.add(newWithheldItem(cand, reason))
-}
-
-// decodeActionableIssue normalises one raw ActionableIssues entry into the map
-// form the ladder reads plus its canonical identity. Returns ok=false for an
-// entry that cannot be decoded or has no identity at all — the same two cases
-// the ladder itself skips, so an undecodable candidate is never explained as
-// something it is not.
-func decodeActionableIssue(repoFull string, raw any) (map[string]any, worksource.Ref, bool) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	var issue map[string]any
-	if err := json.Unmarshal(b, &issue); err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	ref := refFromIssueMap(repoFull, issue)
-	if ref.Key() == "" {
-		return nil, worksource.Ref{}, false
-	}
-	return issue, ref, true
 }
 
 // withheldCandidateFrom lifts the public metadata a withheld row carries out of

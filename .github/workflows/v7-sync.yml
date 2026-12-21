@@ -74,6 +74,18 @@ name: v7 Sync
 # workflow-file delta with an actionable error instead of failing at the push.
 # The auto-port additionally needs CRUX_SYNC_TOKEN (fallback: TOPUP_PUSH_TOKEN)
 # to write hivecommons/crux; without it that step fails loud and the run stops.
+#
+# SUCCESS MEANS THE GAP CLOSED, NOT THAT A PR EXISTS. The run used to end
+# green as soon as a sync PR was open, so while that PR sat unmergeable (a
+# red gate, a missing lgtm, the needs-human hold) every v6 push produced
+# another green "refresh" and v7 silently fell behind (2026-12-21: 107
+# commits through a day of green runs). The final step now runs
+# v7-sync-gap-guard.sh: refreshing an already-open sync PR fails the run
+# loudly with the PR number and the action needed, and the resolved tree's
+# build step regenerates NOTICE (the pin bump changes the module graph, and
+# a stale NOTICE is exactly the red gate that made the 2026-12-21 PR
+# unmergeable). A run is green only when v7 was already level or the sync
+# PR was opened fresh for the gap.
 
 on:
   push:
@@ -247,6 +259,14 @@ jobs:
             echo "No ${src} on this ref; a conflict will go to a maintainer."
             echo "available=false" >> "$GITHUB_OUTPUT"
           fi
+          # The gap guard runs after the merge step has checked out v7's
+          # tree, which may predate it; stage it from the triggering ref the
+          # same way. Absent (first run after this change lands): the guard
+          # step skips itself with a warning.
+          gap=.github/scripts/v7-sync-gap-guard.sh
+          if [ -f "${gap}" ]; then
+            cp "${gap}" "$RUNNER_TEMP/v7-sync-gap-guard.sh"
+          fi
 
       - name: Forward-merge v6 into the sync branch
         id: merge
@@ -401,7 +421,7 @@ jobs:
       # first on PATH; the PyYAML pin in the build step is unchanged.
       - name: Set up Python for the regenerate step
         if: steps.merge.outputs.resolved == 'true'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -471,6 +491,14 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
           python3 .github/scripts/generate-integration-ci.py
           bash src/scripts/check-release-lines.sh >/dev/null
+          # The pin bump above changed the module graph, so NOTICE no longer
+          # matches it byte-for-byte. Without this regen the sync PR lands
+          # with a permanently red "NOTICE matches the module graph" gate,
+          # nothing can merge it, and every later run just refreshes the
+          # unmergeable PR (the 2026-12-21 no-op: 107 commits behind through
+          # a day of green runs). The stale-pin path already regenerates
+          # NOTICE; this is the same regen for the clean path.
+          bash src/scripts/generate-notice.sh
           git add -A
           # --no-edit reuses the merge message the merge step set; --signoff
           # because the DCO audit treats a merge commit like any other.
@@ -612,11 +640,13 @@ jobs:
                 -F body=@"$RUNNER_TEMP/v7-sync-body.md" >/dev/null
               echo "number=${number}" >> "$GITHUB_OUTPUT"
               echo "bot=true" >> "$GITHUB_OUTPUT"
+              echo "refreshed=true" >> "$GITHUB_OUTPUT"
               echo "PR #${number} already open for this sync; the force-push refreshed it and its carried-head marker."
             else
               echo "::warning::PR #${number} on sync/v6-to-v7 was not opened by this workflow; its body and labels were left alone, so no carried-head marker is recorded and it is not auto-labelled."
               echo "number=${number}" >> "$GITHUB_OUTPUT"
               echo "bot=false" >> "$GITHUB_OUTPUT"
+              echo "refreshed=true" >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -626,6 +656,7 @@ jobs:
           number="${url##*/}"
           echo "number=${number}" >> "$GITHUB_OUTPUT"
           echo "bot=true" >> "$GITHUB_OUTPUT"
+          echo "refreshed=false" >> "$GITHUB_OUTPUT"
           echo "Opened ${url}"
 
       # The established merge path is label-driven: `tide/merge-method-merge`
@@ -679,3 +710,24 @@ jobs:
             done <<< "$pending"
           done
           echo "re-ran ${rerun} startup-failure run(s) for ${head}"
+
+      # A green run must mean v7 advanced (nothing to sync) or the sync
+      # moved forward (this run opened the PR for the gap). When this run
+      # only refreshed an already-open sync PR, the previous sync never
+      # landed and the gap is still open; the refresh is kept (the branch
+      # stays current) but the run fails loudly instead of reporting
+      # success over an unmerged gap (2026-12-21: v7 sat 107 commits behind
+      # v6 through a day of green refreshes of an unmergeable PR).
+      - name: The run does not succeed while the gap persists
+        if: steps.merge.outputs.conflict == 'false' && (steps.merge.outputs.resolved != 'true' || steps.build.outputs.ok == 'true')
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          REFRESHED: ${{ steps.pr.outputs.refreshed }}
+          BEHIND: ${{ steps.drift.outputs.behind }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/v7-sync-gap-guard.sh" ]; then
+            echo "::warning::v7-sync-gap-guard.sh is not on this ref; the gap check is skipped this run."
+            exit 0
+          fi
+          bash "$RUNNER_TEMP/v7-sync-gap-guard.sh"

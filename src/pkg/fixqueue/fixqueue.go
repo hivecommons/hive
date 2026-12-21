@@ -388,14 +388,21 @@ func (s *Scheduler) Enqueue(user string, it Item) bool {
 	return true
 }
 
-// sortQueue orders human changes_requested first, then oldest PR first.
+// sortQueue orders the queue the way the lane offers it: the OLDEST PR first,
+// whether it failed CI or review. Age is the operator's priority signal, so a
+// review-requested PR is no longer lifted above an older CI-red one — it only
+// breaks a tie between two items of the same age. A PR's age is its own
+// creation age (OpenedAt), not the age of its failing head: the head moves on
+// every push, including an attempted fix, and would keep resetting the age.
+// The same comparator is mirrored by the lane's unclaimed order
+// (pkg/dashboard/unclaimed_order.go).
 func sortQueue(q []Item) {
 	sort.SliceStable(q, func(i, j int) bool {
-		if q[i].HumanChangesRequested != q[j].HumanChangesRequested {
-			return q[i].HumanChangesRequested
-		}
 		if !q[i].OpenedAt.Equal(q[j].OpenedAt) {
 			return q[i].OpenedAt.Before(q[j].OpenedAt)
+		}
+		if q[i].HumanChangesRequested != q[j].HumanChangesRequested {
+			return q[i].HumanChangesRequested
 		}
 		return q[i].Number < q[j].Number
 	})
@@ -926,10 +933,10 @@ func (s *Scheduler) InFlight(user string) []Dispatch {
 //
 // unleasedGrace is the acceptance window: how long a relay has to take a
 // dispatch it was handed before it counts as unattended. The dashboard's
-// call sites pass the documented 60s default; the hub.rework_accept_window_s
-// operator knob arrives with the claims rework call
-// (hivecommons/hive#25423). A non-positive value falls back to
-// DefaultLeaseTTL so a zero window cannot resurrect the forever hold.
+// call sites pass the hub.rework_accept_window_s window (default 60s), the same
+// knob that times the claims rework call. A non-positive value, which is what
+// the knob's "off" setting 0 resolves to, falls back to DefaultLeaseTTL so a
+// zero window cannot resurrect the forever hold.
 func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []Dispatch {
 	if unleasedGrace <= 0 {
 		unleasedGrace = DefaultLeaseTTL

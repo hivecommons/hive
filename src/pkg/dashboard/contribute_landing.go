@@ -349,6 +349,7 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .feed-time{color:var(--text-muted);font-size:var(--fs-sm);white-space:nowrap;flex-shrink:0}
 .feed-role{color:var(--cc-accent);font-weight:500}
 .feed-cli{color:var(--text-muted);font-size:.8rem}
+.cc-model-why{color:var(--cc-red)}
 .feed-empty{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:.85rem}
 @media(max-width:768px){.page{flex-direction:column}.sidebar{border-left:none;border-top:1px solid var(--line-strong);max-width:none;max-height:300px}}
 /* Management & Operations tab chrome — additive, does not touch onboarding content */
@@ -400,6 +401,11 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .ops-card-collapse-toggle{background:none;border:0;color:inherit;font:inherit;padding:var(--sp-0);margin:var(--sp-0)}
 .ops-card-head .section-header-toggle{width:auto}
 .ops-card-collapse-toggle:focus-visible{outline:2px solid var(--cc-accent);outline-offset:3px;border-radius:var(--r-sm)}
+.ops-fold{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:1.55rem;height:1.55rem;margin-left:auto;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--text-muted);font:inherit;line-height:1;cursor:pointer}
+.ops-card-count~.ops-fold{margin-left:var(--sp-2)}
+.ops-fold:hover,.ops-fold:focus-visible{color:var(--text);border-color:var(--line-strong);background:var(--surface-2);outline:none}
+.ops-card.ops-card-folded>:not(.ops-card-head){display:none!important}
+.ops-card.ops-card-folded>.ops-card-head{border-bottom:0}
 .ops-card-title{font-size:var(--fs-base);color:var(--text);font-weight:600}
 .ops-filters{display:flex;gap:var(--sp-2);padding:var(--sp-5) var(--sp-7);border-bottom:1px solid var(--line-subtle);flex-wrap:wrap}
 /* .ops-scope (the Fleet work All/Mine chips, #6945) shares the chip LOOK with the
@@ -1362,6 +1368,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
 .cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
+.cc-log-body .cc-log-dur{display:block}
+.cc-log-body .ref.cc-log-err{color:var(--cc-red)}
 .cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
@@ -1390,6 +1398,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .ops-rail-inner{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;opacity:1;transition:opacity .2s ease}
 .ops-rail-head{padding:var(--sp-6) var(--sp-7);border-bottom:1px solid var(--line-strong);display:flex;align-items:center;gap:10px;flex-shrink:0}
 .ops-rail-head h3{font-size:.95rem;color:var(--text);margin:var(--sp-0)}
+.ops-rail .ops-grip.ops-rail-grip{display:none}
+.ops-rail.ops-drag-source{opacity:.45}
 .ops-rail .cc-log{flex:1 1 auto;max-height:none;min-height:0}
 /* The collapse toggle sits on the rail's leading edge (a slim handle). */
 .ops-rail-toggle{display:flex;align-items:center;gap:var(--sp-3);width:100%%;background:var(--surface-0);border:none;
@@ -1411,6 +1421,9 @@ select.admin-act{min-width:0;max-width:100%%}
   .ops-rail{flex-basis:auto;width:100%%;position:static;max-height:none}
   .ops-rail .cc-log{max-height:360px}
   .ops-rail.collapsed{flex-basis:auto}
+  .ops-rail .ops-grip.ops-rail-grip{display:inline-flex}
+  .ops-region>.ops-rail{margin:var(--sp-7) 0}
+  .ops-rail.ops-card-ghost{position:fixed}
 }
 @media(prefers-reduced-motion:reduce){
   .clanker-row.cc-enter,.clanker-row.cc-leave,.clanker-row.cc-landing,.cc-q-item,.cc-q-item.cc-q-enter,.cc-q-item.cc-leaving,.cc-q-item.cc-q-flip,.cc-log-line,.cc-ach,.cc-token{animation:none!important;transition:none!important}
@@ -2529,7 +2542,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
      keyed on the window only. -->
 <div id="effective-models-verdicts" class="effective-verdicts"></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. A row marked <b>%% of turns on other models</b> spent at least a fifth of its recorded turns (and at least ten) on models other than the row&rsquo;s — subagents and mid-run switches, from the relay&rsquo;s own session records; the score still credits the row&rsquo;s model alone. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
@@ -2756,13 +2769,14 @@ It clears automatically when the period elapses. An operator can shorten or disa
      fade/slide-in animation, scrollback cap, empty state and the live status pill
      are unchanged — they were only relocated. aria-expanded on the toggle tracks
      the open/collapsed state for assistive tech. -->
-<aside class="ops-rail" id="ops-rail" aria-label="Live Activity">
+<aside class="ops-rail" id="ops-rail" data-ops-card="log" aria-label="Live Activity">
 <button type="button" class="ops-rail-toggle" id="ops-rail-toggle" aria-expanded="true" aria-controls="ops-rail" title="Collapse log">
   <span class="ops-rail-chevron" aria-hidden="true">&rsaquo;</span>
   <span class="ops-rail-toggle-label">Log</span>
 </button>
 <div class="ops-rail-inner">
 <div class="ops-rail-head">
+  <button type="button" class="ops-grip ops-rail-grip" data-ops-grip aria-label="Move Live Activity card" aria-pressed="false">⠿</button>
   <span class="feed-dot"></span>
   <h3>Live Activity</h3>
   <span class="ops-card-count" id="cc-log-count"></span>
@@ -2965,6 +2979,9 @@ var OPS_LAYOUT_TEMPLATE={left:['clankers','pipeline'],main:['mine','assignments'
 var OPS_LAYOUT_ALLOWED_REGION={triage:'main'};
 var OPS_LAYOUT_GRIP_SELECTOR='[data-ops-grip]';
 var OPS_LAYOUT_CARD_SELECTOR='[data-ops-card]';
+var OPS_FOLD_KEY='hive.ops.folded';
+var opsCardFoldingInit=false;
+var OPS_RAIL_SLOT_KEY='hive.ops.rail-slot';
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -3121,6 +3138,7 @@ function activateTab(t,push){
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
+    try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
     // PR-link lookup never delays the page. A throw must not abort the panels above.
     try{ccTriagePoll();}catch(e){console.error('ccTriagePoll failed',e);}
@@ -3743,9 +3761,16 @@ function renderEffectiveModels(data){
         var modelLabel=x.model==='router-alias-unresolved'?'router alias (model not resolved)':(x.model||'unknown');
         var heading=x.heading||(modelLabel+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
+        // #25038: mixed-model note. A row whose runs spent a large share of
+        // their recorded turns on other models (subagents, mid-run switches)
+        // says so, so the reader knows the score is not one model alone; the
+        // score itself keeps crediting the row's model.
+        var mixedLabel=(Number(x.turn_count||0)>0&&Number(x.other_model_turns||0)>=10&&Number(x.other_model_turn_share||0)>=0.2)
+          ?(' · <span title="'+esc(Number(x.other_model_turns||0)+' of '+Number(x.turn_count||0)+' recorded turns ran on other models (subagents, mid-run switches); the score still credits this model alone')+'">'+Math.round(Number(x.other_model_turn_share||0)*100)+'%% of turns on other models</span>')
+          :'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
-        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
+        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+mixedLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
@@ -6791,6 +6816,8 @@ function renderWork(list){
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
+    var since=w.started_at?rel(w.started_at):'';
+    var started=since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
@@ -6805,7 +6832,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+started+'</div>'+preview+'</div>';
   }).join('');
 }
 // ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
@@ -6951,6 +6978,27 @@ function ccPRAuthorNote(r,idx,user){
   if(user&&a.toLowerCase()===user.toLowerCase())return ' <span class="run-pr-author">(own PR)</span>';
   return ' <span class="run-pr-author">&middot; PR by '+ccAuthorLink(a)+'</span>';
 }
+// ccModelsUsedNote (#25038) renders a run's models_used breakdown: the
+// models beyond the recorded one — mostly subagents — with their turn
+// counts, so a run's model line says what else worked on it. '' when the
+// relay reported no breakdown (an older relay, or a backend whose
+// transcripts expose no models), and when the breakdown names no model
+// besides the recorded one.
+function ccModelsUsedNote(r){
+  var rows=(r&&r.models_used)||[];
+  var main=String((r&&r.model)||'').trim();
+  var parts=[];
+  rows.forEach(function(m){
+    if(!m||!m.model)return;
+    var name=String(m.model).trim();
+    if(!name||(main&&name===main))return;
+    var t=Number(m.turns||0);
+    if(!(t>0))return;
+    var sub=Number(m.subagent_turns||0);
+    parts.push(esc(name)+' &middot; '+t+' turn'+(t===1?'':'s')+(sub===t?' (subagents)':(sub>0?' ('+sub+' subagent)':'')));
+  });
+  return parts.length?('models used: '+parts.join(', ')):'';
+}
 function ccRenderRuns(user,data,target){
   // target: the person panel (#24414) renders the same rows into its own list.
   var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
@@ -7020,6 +7068,9 @@ function ccRenderRuns(user,data,target){
       if(advisor)recorded+=(recorded?' + ':'')+advisor;
       bits.push((recorded?recorded+' | ':'')+(rc&&rc.legacy?'legacy / ':'')+'configuration unknown');
     }
+    // #25038: what else the run's session worked on, subagents included.
+    var mu=ccModelsUsedNote(r);
+    if(mu)bits.push('<span class="run-models-used">'+mu+'</span>');
     if(r.ts)bits.push(esc(rel(r.ts)));
     var reason=r.reason||r.verdict_reason||'';
     var kind=r.failure_kind&&r.failure_kind!=='unspecified'?('<b>'+esc(r.failure_kind)+'</b> &middot; '):'';
@@ -8333,27 +8384,32 @@ function ccSetLive(state){ // 'live' | 'poll' | 'connecting'
 function opsRegionEl(name){return document.querySelector('[data-ops-region="'+name+'"]');}
 function opsCardEl(id){return document.querySelector('[data-ops-card="'+id+'"]');}
 function opsLayoutAnnounce(msg){var live=document.getElementById('ops-layout-live');if(live)live.textContent=msg;}
-function opsLayoutCardName(card){var h=card&&card.querySelector('.ops-card-head h3,.ops-card-title');return h?h.textContent.trim():(card?card.getAttribute('data-ops-card'):'card');}
+function opsLayoutCardName(card){var h=card&&card.querySelector('.ops-card-head h3,.ops-card-title,.ops-rail-head h3');return h?h.textContent.trim():(card?card.getAttribute('data-ops-card'):'card');}
 function opsLayoutTemplateRegion(id){for(var i=0;i<OPS_LAYOUT_REGIONS.length;i++){var r=OPS_LAYOUT_REGIONS[i],arr=OPS_LAYOUT_TEMPLATE[r];if(arr.indexOf(id)>=0)return r;}return 'main';}
 function opsLayoutAllIds(){return OPS_LAYOUT_TEMPLATE.left.concat(OPS_LAYOUT_TEMPLATE.main,OPS_LAYOUT_TEMPLATE.wide);}
 function opsLayoutRegionAllowed(id,region){return !OPS_LAYOUT_ALLOWED_REGION[id]||OPS_LAYOUT_ALLOWED_REGION[id]===region;}
 function opsLayoutRead(){try{var raw=localStorage.getItem(OPS_LAYOUT_KEY);return raw?JSON.parse(raw):null;}catch(e){return null;}}
-function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var el=opsRegionEl(r);if(!el)return;Array.prototype.forEach.call(el.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(card){var id=card.getAttribute('data-ops-card');if(id)out[r].push(id);});});return out;}
-function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}}
+function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var el=opsRegionEl(r);if(!el)return;Array.prototype.forEach.call(el.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(card){var id=card.getAttribute('data-ops-card');if(id&&id!=='log')out[r].push(id);});});out.rail=opsRailSlotNow();return out;}
+function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsLayoutAnnounce('Operations card layout reset to the default order.');}
-function opsResetCard(card){if(!card)return;var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
 function opsMoveIndicator(slot){var indicator=opsDragState&&opsDragState.indicator;if(!indicator||!slot||!slot.region)return;if(slot.before)slot.region.insertBefore(indicator,slot.before);else slot.region.appendChild(indicator);}
 function opsClearIndicator(){if(opsDragState&&opsDragState.indicator&&opsDragState.indicator.parentElement)opsDragState.indicator.parentElement.removeChild(opsDragState.indicator);}
-function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
+function opsRailNarrow(){return !!(window.matchMedia&&window.matchMedia('(max-width:900px)').matches);}
+function opsRailSlotNow(){var rail=document.getElementById('ops-rail');if(!rail||!rail.parentElement)return null;var region=rail.parentElement.getAttribute('data-ops-region');if(!region)return null;var prev=rail.previousElementSibling;while(prev&&!prev.hasAttribute('data-ops-card'))prev=prev.previousElementSibling;return {region:region,after:prev?prev.getAttribute('data-ops-card'):null};}
+function opsRailReadSlot(){try{var raw=localStorage.getItem(OPS_RAIL_SLOT_KEY),s=raw?JSON.parse(raw):null;if(s&&OPS_LAYOUT_REGIONS.indexOf(s.region)>=0)return s;}catch(e){}return null;}
+function opsRailWriteSlot(){var s=opsRailSlotNow();if(!s)return;try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(s));}catch(e){}}
+function opsRailPlace(){var rail=document.getElementById('ops-rail'),shell=document.getElementById('ops-shell');if(!rail||!shell)return;if(!opsRailNarrow()){if(rail.parentElement!==shell)shell.appendChild(rail);return;}var s=opsRailReadSlot(),region=opsRegionEl(s?s.region:'wide');if(!region)return;var after=s&&s.after?opsCardEl(s.after):null;if(s&&s.after===null)region.insertBefore(rail,region.firstElementChild);else if(after&&after.parentElement===region)after.insertAdjacentElement('afterend',rail);else region.appendChild(rail);}
+function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
 function opsDragMove(ev){if(!opsDragState)return;var x=ev.clientX-opsDragState.dx,y=ev.clientY-opsDragState.dy;opsDragState.ghost.style.setProperty('--ops-ghost-x',x+'px');opsDragState.ghost.style.setProperty('--ops-ghost-y',y+'px');var region=opsNearestRegion(ev.clientX,ev.clientY,opsDragState.card),slot=opsLayoutSlot(region,ev.clientX,ev.clientY,opsDragState.card);opsDragState.slot=slot;opsMoveIndicator(slot);}
 function opsEndDrag(save){if(!opsDragState)return;var st=opsDragState;opsClearIndicator();if(st.ghost&&st.ghost.parentElement)st.ghost.parentElement.removeChild(st.ghost);st.card.classList.remove('ops-drag-source');st.grip.setAttribute('aria-pressed','false');if(save&&st.slot&&st.slot.region){if(st.slot.before)st.slot.region.insertBefore(st.card,st.slot.before);else st.slot.region.appendChild(st.card);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(st.card)+' moved.');}else{opsLayoutAnnounce('Move cancelled.');}opsDragState=null;}
-function opsRestoreSnapshot(){if(!opsKeyboardSnapshot)return;opsApplyLayout(opsKeyboardSnapshot);opsLayoutWrite();opsKeyboardSnapshot=opsLayoutCurrent();opsLayoutAnnounce('Keyboard reorder cancelled.');}
+function opsRestoreSnapshot(){if(!opsKeyboardSnapshot)return;opsApplyLayout(opsKeyboardSnapshot);if(opsKeyboardSnapshot.rail){try{localStorage.setItem(OPS_RAIL_SLOT_KEY,JSON.stringify(opsKeyboardSnapshot.rail));}catch(e){}opsRailPlace();}opsLayoutWrite();opsKeyboardSnapshot=opsLayoutCurrent();opsLayoutAnnounce('Keyboard reorder cancelled.');}
 function opsMoveCardByKeyboard(card,key){var current=card.parentElement,regionName=current&&current.getAttribute('data-ops-region'),regions=OPS_LAYOUT_REGIONS,idx=regions.indexOf(regionName);if(key==='ArrowUp'){var prev=card.previousElementSibling;if(prev)current.insertBefore(card,prev);}else if(key==='ArrowDown'){var next=card.nextElementSibling;if(next)current.insertBefore(next,card);}else if(key==='ArrowLeft'||key==='ArrowRight'){var dir=key==='ArrowLeft'?-1:1;var target=opsRegionEl(regions[Math.max(0,Math.min(regions.length-1,idx+dir))]);if(target&&target!==current&&opsLayoutRegionAllowed(card.getAttribute('data-ops-card'),target.getAttribute('data-ops-region')))target.appendChild(card);}opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' moved to '+(card.parentElement.getAttribute('data-ops-region')||'main')+'.');}
-function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElementById('tab-ops');if(!tab)return;opsLayoutInit=true;opsApplyLayout(opsLayoutNormalize(opsLayoutRead()));var reset=document.getElementById('ops-layout-reset');if(reset)reset.addEventListener('click',opsResetLayout);tab.querySelectorAll(OPS_LAYOUT_GRIP_SELECTOR).forEach(function(grip){grip.addEventListener('pointerdown',function(ev){opsStartDrag(ev,grip);});grip.addEventListener('pointermove',function(ev){if(opsDragState){ev.preventDefault();opsDragMove(ev);}});grip.addEventListener('pointerup',function(ev){if(opsDragState){ev.preventDefault();opsEndDrag(true);}});grip.addEventListener('pointercancel',function(){opsEndDrag(false);});grip.addEventListener('dblclick',function(ev){ev.preventDefault();opsResetCard(grip.closest(OPS_LAYOUT_CARD_SELECTOR));});grip.addEventListener('focus',function(){opsKeyboardSnapshot=opsLayoutCurrent();});grip.addEventListener('blur',function(){opsKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');});grip.addEventListener('keydown',function(ev){var key=ev.key,card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','false');opsLayoutAnnounce('Dropped '+opsLayoutCardName(card)+'.');}else{opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Picked up '+opsLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();opsRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'||key==='ArrowLeft'||key==='ArrowRight'){ev.preventDefault();if(!opsKeyboardSnapshot)opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsMoveCardByKeyboard(card,key);}});});}
+function initOpsCardLayout(){if(opsLayoutInit)return;var tab=document.getElementById('tab-ops');if(!tab)return;opsLayoutInit=true;opsApplyLayout(opsLayoutNormalize(opsLayoutRead()));opsRailPlace();if(window.matchMedia){var opsRailMq=window.matchMedia('(max-width:900px)');if(opsRailMq.addEventListener)opsRailMq.addEventListener('change',opsRailPlace);else if(opsRailMq.addListener)opsRailMq.addListener(opsRailPlace);}var reset=document.getElementById('ops-layout-reset');if(reset)reset.addEventListener('click',opsResetLayout);tab.querySelectorAll(OPS_LAYOUT_GRIP_SELECTOR).forEach(function(grip){grip.addEventListener('pointerdown',function(ev){opsStartDrag(ev,grip);});grip.addEventListener('pointermove',function(ev){if(opsDragState){ev.preventDefault();opsDragMove(ev);}});grip.addEventListener('pointerup',function(ev){if(opsDragState){ev.preventDefault();opsEndDrag(true);}});grip.addEventListener('pointercancel',function(){opsEndDrag(false);});grip.addEventListener('dblclick',function(ev){ev.preventDefault();opsResetCard(grip.closest(OPS_LAYOUT_CARD_SELECTOR));});grip.addEventListener('focus',function(){opsKeyboardSnapshot=opsLayoutCurrent();});grip.addEventListener('blur',function(){opsKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');});grip.addEventListener('keydown',function(ev){var key=ev.key,card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','false');opsLayoutAnnounce('Dropped '+opsLayoutCardName(card)+'.');}else{opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Picked up '+opsLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();opsRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'||key==='ArrowLeft'||key==='ArrowRight'){ev.preventDefault();if(!opsKeyboardSnapshot)opsKeyboardSnapshot=opsLayoutCurrent();grip.setAttribute('aria-pressed','true');opsMoveCardByKeyboard(card,key);}});});}
 
 // ── Dev-log RAIL collapse: open by default, persisted in localStorage ──────────
 // Key hive.ops.devlog.collapsed = '1' when the user last collapsed the rail, absent
@@ -8406,6 +8462,11 @@ function initOpsCollapsiblePanels(){
     btn.addEventListener('click',function(){ccToggleOpsSection(sectionId);});
   });
 }
+function opsFoldRead(){try{var a=JSON.parse(localStorage.getItem(OPS_FOLD_KEY)||'[]');return Array.isArray(a)?a:[];}catch(e){return [];}}
+function opsFoldWrite(ids){try{if(ids.length)localStorage.setItem(OPS_FOLD_KEY,JSON.stringify(ids));else localStorage.removeItem(OPS_FOLD_KEY);}catch(e){}}
+function opsFoldApply(card,folded){var btn=card.querySelector('.ops-fold'),name=opsLayoutCardName(card);card.classList.toggle('ops-card-folded',folded);if(!btn)return;btn.setAttribute('aria-expanded',folded?'false':'true');btn.setAttribute('aria-label',(folded?'Expand ':'Collapse ')+name+' card');btn.setAttribute('title',folded?'Expand card':'Collapse card');var ch=btn.querySelector('.section-chevron');if(ch)ch.classList.toggle('collapsed',folded);}
+function opsFoldToggle(card){var id=card.getAttribute('data-ops-card'),folded=!card.classList.contains('ops-card-folded'),ids=opsFoldRead().filter(function(x){return x!==id;});if(folded)ids.push(id);opsFoldWrite(ids);opsFoldApply(card,folded);}
+function initOpsCardFolding(){if(opsCardFoldingInit)return;var cards=document.querySelectorAll('.ops-card[data-ops-card]');if(!cards.length)return;opsCardFoldingInit=true;var saved=opsFoldRead();Array.prototype.forEach.call(cards,function(card){var head=card.querySelector(':scope > .ops-card-head');if(!head||head.querySelector('[data-ops-section]'))return;var btn=document.createElement('button');btn.type='button';btn.className='ops-fold';var ch=document.createElement('span');ch.className='section-chevron';ch.setAttribute('aria-hidden','true');ch.textContent='▼';btn.appendChild(ch);head.appendChild(btn);btn.addEventListener('click',function(){opsFoldToggle(card);});opsFoldApply(card,saved.indexOf(card.getAttribute('data-ops-card'))>=0);});}
 
 // ── Ops panel reload-bridge cache ───────────────────────────────────────────────
 // On a page refresh the ready-work queue, opportunistic work, and my-work panels
@@ -8493,6 +8554,20 @@ function ccTaskRefLink(task){
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
 }
+// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
+// (hivecommons/hive#25795). The hub builds it as
+// "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
+// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// link to that pull request. A task in any other shape stays plain text.
+function ccFixAttemptRefs(task){
+  var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
+  if(!m)return '<span class="ref">'+esc(task)+'</span>';
+  var links=m[1].split(', ').map(function(r){
+    var i=r.lastIndexOf('#');
+    return ccIssueLinkHTML({url:'https://github.com/'+r.slice(0,i)+'/pull/'+r.slice(i+1)},r,'ref');
+  });
+  return '<span class="ref">fix-pr</span> '+links.join(', ')+' <span class="ref">'+esc(m[2])+'</span>';
+}
 // ccFormatLoadout renders one contributor's loadout suffix -- the SHARED
 // formatter for both Live Activity views (the Operations rail via ccNarrate and
 // the Onboarding feed below), so the two cannot drift apart again.
@@ -8519,16 +8594,69 @@ function ccEffortWithSource(o){
   if(src==='unknown'&&ef.toLowerCase()==='default')return 'default-legacy';
   return esc(ef)+' &middot; '+esc(src);
 }
+// ccModelStatusPhrase renders a resolved_model_status (hivecommons/hive#25034)
+// in plain words for the "real model unknown (…)" marker, mirroring the Go
+// resolvedModelStatusPhrase (hivecommons/hive#25789). ok and not_litellm
+// give no reason. A status this page does not know (a newer relay's) is named
+// as sent, already bounded hub-side. Already escaped; '' when there is nothing
+// to say.
+function ccModelStatusPhrase(st){
+  st=String(st||'').trim();
+  if(!st||st==='ok'||st==='not_litellm')return '';
+  var known={
+    no_endpoint:"the relay wasn't told where their LiteLLM proxy is",
+    bad_endpoint:'the LiteLLM proxy address is malformed',
+    no_key:'no LiteLLM key was set for the lookup',
+    http_403:'their LiteLLM proxy refused the lookup',
+    timeout:"their LiteLLM proxy didn't answer in time",
+    bad_json:'the lookup to their LiteLLM proxy failed',
+    error:'the lookup to their LiteLLM proxy failed',
+    alias_missing:"their proxy doesn't list this alias",
+    alias_ambiguous:'this alias spreads requests over several models',
+    alias_invalid_upstream:'their proxy lists no usable model for this alias'
+  };
+  if(known[st])return esc(known[st]);
+  var m=/^http_(\d+)$/.exec(st);
+  if(m)return esc('their LiteLLM proxy returned error '+m[1]);
+  return esc('unrecognized lookup result '+st);
+}
+// ccModelStatusTip is the tooltip on the red reason (hivecommons/hive#25789):
+// what the alias is, why its real model is unknown, and the contributor's fix.
+// Already escaped; '' when ccModelStatusPhrase gives no reason.
+function ccModelStatusTip(st){
+  st=String(st||'').trim();
+  if(!ccModelStatusPhrase(st))return '';
+  var asked='The hive asked that proxy which model the alias points to, and ';
+  var keyFix='set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.';
+  var reach='check that the proxy at HIVE_LITELLM_ENDPOINT is reachable from the relay.';
+  var known={
+    no_endpoint:['The relay was not told where that proxy is (HIVE_LITELLM_ENDPOINT is not set)','set HIVE_LITELLM_ENDPOINT to the proxy\'s URL.'],
+    bad_endpoint:['The proxy address the relay was given (HIVE_LITELLM_ENDPOINT) is not a plain http(s) URL','set HIVE_LITELLM_ENDPOINT to the proxy\'s http:// or https:// URL.'],
+    no_key:[asked+'the proxy asked for a key (HTTP 401) but none was set',keyFix],
+    http_403:[asked+'the proxy refused (HTTP 403)',keyFix],
+    timeout:[asked+'the proxy did not answer in time',reach],
+    bad_json:[asked+'the answer was not usable JSON','check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy itself.'],
+    error:[asked+'the request failed before the proxy answered',reach],
+    alias_missing:['That proxy\'s model list has no entry for this alias','make sure the model name the agent uses is a model_name in the proxy\'s config.'],
+    alias_ambiguous:['That proxy spreads this alias over more than one model','point the alias at a single model if runs should be credited to it.'],
+    alias_invalid_upstream:['That proxy\'s entry for this alias names no usable model','set litellm_params.model for this alias to the real model name (64 characters at most).']
+  };
+  var m=/^http_(\d+)$/.exec(st);
+  var k=known[st]||(m?[asked+'the proxy answered with an error (HTTP '+m[1]+')','check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy and that HIVE_LITELLM_API_KEY is accepted there.']:['The relay reported a lookup result this dashboard does not recognize ('+st+')','']);
+  return esc('This name is an alias set up in the contributor\'s own LiteLLM proxy. '+k[0]+', so this run isn\'t credited to any specific model.'+(k[1]?' Fix on the contributor\'s side: '+k[1]:''));
+}
 // ccModelWithSource renders a model name with its identity provenance
 // (hivecommons/hive#23356, #23360), mirroring the Go modelSourceLabel: a
-// router_alias with no resolved_model reads "alias &middot; router alias
-// (upstream unknown)", one with a resolved_model reads "alias &rarr; resolved",
-// a source the hub stored as unknown (the relay sent none it recognized,
-// #23794) reads "model &middot; model source unknown" so it is never shown as
-// a concrete model, and observed / configured / absent render the model
-// unchanged. Kept apart from the effort suffix, which is never merged with
-// this marker. Accepts the fleet, activity and runs records alike. Already
-// escaped.
+// router_alias with no resolved_model reads "alias &middot; real model
+// unknown", or "… real model unknown (why), the reason in red with a tooltip"
+// when the relay reported why its LiteLLM lookup did not resolve (#25034,
+// #25789), one with a resolved_model
+// reads "alias &rarr; resolved", a source the hub stored as unknown (the relay
+// sent none it recognized, #23794) reads "model &middot; model source unknown" so
+// it is never shown as a concrete model, and observed / configured / absent
+// render the model unchanged. Kept apart from the effort suffix, which is
+// never merged with this marker. Accepts the fleet, activity and runs records
+// alike. Already escaped.
 function ccModelWithSource(o,model){
   var m=String(model!==undefined?model:(o&&o.model)||'').trim();
   if(!m)return '';
@@ -8546,7 +8674,9 @@ function ccModelWithSource(o,model){
     return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
   }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
-  return esc(m)+' &middot; router alias (upstream unknown)';
+  var why=ccModelStatusPhrase(o.resolved_model_status);
+  if(!why)return esc(m)+' &middot; real model unknown';
+  return esc(m)+' &middot; <span class="cc-model-why" title="'+ccModelStatusTip(o.resolved_model_status)+'">real model unknown ('+why+')</span>';
 }
 // Effort is rendered INDEPENDENTLY of model: a contributor can set
 // AGENT_REASONING_EFFORT without AGENT_MODEL (codex then runs its default model
@@ -8584,6 +8714,25 @@ function ccPRLine(e){
   return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
 }
 
+// ccDurationLine renders the "took 47m" line of a "completed" or "failed" entry: how long
+// the run took, from the hub's duration_s. An entry without it (no known start,
+// or retained from an older hub) renders no line.
+function ccDurationLine(e){
+  var d=ccFmtDuration(e&&e.duration_s);
+  return d?'<span class="cc-log-dur">took '+esc(d)+'</span>':'';
+}
+// hivecommons/hive#25715: a completed run that opened no PR is not a
+// green "completed". An entry with no verdict (an older hub's) or a shipped
+// one keeps the old look; an unknown verdict reads as idle.
+function ccCompletedLook(e){
+  var v=String((e&&e.verdict)||'');
+  if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var l=looks[v]||looks.idle;
+  return {ic:l[0],verb:l[1],ok:false};
+}
+window.ccCompletedLook=ccCompletedLook;
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -8596,8 +8745,10 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
-    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'')+ccDurationLine(e);} break;
+    case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref cc-log-err">('+esc(e.reason)+')</span>':'')+ccDurationLine(e); break;
+    // #25795: each PR a fix attempt names links to that pull request.
+    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':
@@ -8638,7 +8789,7 @@ function ccAchievement(head,sub,ic){
   setTimeout(function(){d.classList.add('cc-ach-out');setTimeout(function(){d.remove();},420);},3600);
 }
 function ccMaybeAchieve(e){
-  if(e.action==='completed'){
+  if(e.action==='completed'&&ccCompletedLook(e).ok){
     var u=e.username||'?';
     ccCompleteStreak[u]=(ccCompleteStreak[u]||0)+1;
     var n=ccCompleteStreak[u];
@@ -9356,8 +9507,9 @@ const html=act.activity.slice().reverse().map((e,i)=>{
 const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const tz=d.toLocaleTimeString([],{timeZoneName:'short'}).split(' ').pop();
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
-const icon=icons[e.action]||'⚡';
-const verb=verbs[e.action]||e.action;
+const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
+const icon=look?look.ic:(icons[e.action]||'⚡');
+const verb=look?look.verb:(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

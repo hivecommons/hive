@@ -96,6 +96,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("POST /api/self-upgrade", s.handleSelfUpgrade)
 	s.mux.HandleFunc("POST /api/upgrade/announce", s.handleUpgradeAnnounce)
 	s.mux.HandleFunc("POST /api/release-channel", s.handleReleaseChannelSwitch)
+	s.mux.HandleFunc("PUT /api/upgrade-pause", s.handleUpgradePause)
+	s.mux.HandleFunc("DELETE /api/upgrade-pause", s.handleUpgradePause)
 	// Self-service, owner-only spoke backup (encrypted; includes the bead
 	// ledger the fleet-wide hub backup excludes — see issue #2318).
 	s.mux.HandleFunc("GET /api/backup/status", s.handleBackupStatus)
@@ -815,6 +817,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// runner. Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/contribute/worker-presence", s.handleExternalWorkerPresence)
 	s.mux.HandleFunc("GET /api/contribute/worker-presence", s.handleExternalWorkerPresenceList)
+	// The All agents inspector's owner actions on a not-authorized Clanker
+	// row (Authorize / Block): writes hub.clanker_agent_grants through the
+	// same config path the governor hub settings use, and refuses the live
+	// runner on a block. Owner-only (requireOwnerRole inside).
+	s.mux.HandleFunc("POST /api/contribute/clanker-grant", s.handleContributeClankerGrant)
 }
 
 var (

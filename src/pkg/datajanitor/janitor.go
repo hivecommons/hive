@@ -26,9 +26,11 @@ const maxPathsPerRule = 20
 
 // RuleReport is what one rule selected and freed in one run.
 type RuleReport struct {
-	Selected   int      `json:"selected"`
-	Removed    int      `json:"removed"`
-	Failed     int      `json:"failed"`
+	Selected int `json:"selected"`
+	Removed  int `json:"removed"`
+	Failed   int `json:"failed"`
+	// LastError is the error of the rule's most recent failed removal.
+	LastError  string   `json:"last_error,omitempty"`
 	Refused    int      `json:"refused"`
 	FreedBytes int64    `json:"freed_bytes"`
 	FreedFiles int64    `json:"freed_files"`
@@ -312,6 +314,7 @@ func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Repor
 			if err := withParent(j.s.DataRoot, c.path, j.remove); err != nil {
 				rr.Failed++
 				rep.Failed++
+				rr.LastError = err.Error()
 				j.logger.Debug("data janitor: remove failed", "rule", c.rule, "path", c.path, "err", err)
 				return
 			}
@@ -366,6 +369,11 @@ func (j *Janitor) run(ctx context.Context, trigger string, emergency bool) Repor
 	j.logger.Log(ctx, level, "data janitor run complete", "trigger", trigger, "dry_run", rep.DryRun,
 		"freed_bytes", rep.FreedBytes, "freed_files", rep.FreedFiles, "freed_dirs", rep.FreedDirs,
 		"failed", rep.Failed, "pruned_repos", rep.PrunedRepos, "duration", rep.FinishedAt.Sub(start).Round(time.Millisecond))
+	for rule, rr := range rep.Rules {
+		if rr.Failed > 0 {
+			j.logger.Warn("data janitor: removals failed", "rule", rule, "failed", rr.Failed, "selected", rr.Selected, "last_error", rr.LastError)
+		}
+	}
 
 	j.mu.Lock()
 	finished := rep.FinishedAt
@@ -541,6 +549,9 @@ func guardStatusMessage(u Usage, thresholdPercent int, thresholdFiles int64, gua
 		freed = 0
 	}
 	msg += fmt.Sprintf(" The janitor freed %d files and could not substantially lower the count; remaining files may be retained by rules or outside them.", freed)
+	if last.Failed > 0 {
+		msg += fmt.Sprintf(" %d selected paths could not be removed; see last_error under data_janitor.last_run.rules in /api/status.", last.Failed)
+	}
 	if len(guard.TopDirs) > 0 {
 		msg += " Largest directories:"
 		for i, dir := range guard.TopDirs {

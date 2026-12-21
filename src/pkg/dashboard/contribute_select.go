@@ -330,6 +330,18 @@ const (
 	filterRoleMismatch               = "role_mismatch"
 	filterConfigFilter               = "denied_by_filter"
 	filterAssignedToOthers           = "assigned_to_others"
+	// filterRepoOutOfScope (the silent-drop half of the 2026-12-20 role-work
+	// incident): the connection's
+	// acknowledged repo scope excludes the repository. Counted so a scoped
+	// relay's "N listed items were not offered to you" arithmetic accounts for
+	// every item it can see rather than silently omitting the out-of-scope
+	// ones.
+	filterRepoOutOfScope = "repo_out_of_scope"
+	// filterRepoPushHold: this contributor's fork-push hold books the whole
+	// repository against them (contribute_repo_push_hold.go). The
+	// no_matching_work message already names the repositories; the count says
+	// how many items they hold.
+	filterRepoPushHold = "repo_push_hold"
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -545,14 +557,22 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
-	// before any new issue at every task boundary.
-	if msg := h.selectFixTask(c); msg != nil {
-		return msg
+	// before any new issue at every task boundary. The one exception is the
+	// operator's priority order (#25060 follow-up): an END-USER issue, or any
+	// item OLDER than the queued fix, is offered first. The lane endpoint
+	// sorts by the same rule (unclaimed_order.go), so the relay and a lane
+	// worker see one queue.
+	fixFirst := h.fixBeforeIssue(c)
+	if fixFirst {
+		if msg := h.selectFixTask(c); msg != nil {
+			return msg
+		}
 	}
 	// #7869: one selection may drop a candidate whose repository the App cannot
 	// mint a token for and scan again; skippedUnmintable counts those drops so the
 	// re-scan is bounded and an empty re-scan can name the real cause.
 	pass := &selectPassState{}
+	var result *WSMessage
 	for {
 		pass.retry = false
 		msg := h.selectTaskPass(c, pass)
@@ -569,8 +589,104 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 			// operator fixes the repo list rather than the App credential.
 			msg.Reason = taskUnavailableRepoUnmintable
 		}
-		return msg
+		result = msg
+		break
 	}
+	if !fixFirst && (result == nil || (result.Type == "task_unavailable" &&
+		(result.Reason == taskUnavailableNoMatchingWork || result.Reason == taskUnavailableQueueEmpty))) {
+		// No admissible issue at this end of the queue: the queued fix is the
+		// next item after all. A policy refusal (role, tier, quota) is returned
+		// above unchanged; it is not answered with fix work.
+		if msg := h.selectFixTask(c); msg != nil {
+			return msg
+		}
+	}
+	return result
+}
+
+// fixBeforeIssue reports whether the next queued fix is preferred to the best
+// admissible issue under the operator's unclaimed order: an end-user issue
+// first, then the older item. It is a cheap PEEK (the fix queue's head and a
+// status-snapshot scan); the real selection still runs the full gates, so a
+// peeking mistake costs a fallback, never a wrong assignment.
+func (h *ContributeWSHub) fixBeforeIssue(c *ContributorConnection) bool {
+	// A ready crossing a primary fix refill must reach selectFixTask's
+	// one-shot guard regardless of the issue's rank.
+	if c != nil {
+		c.mu.Lock()
+		_, primaryHeld := c.fixTasks[c.unseenPrimaryFix]
+		c.mu.Unlock()
+		if primaryHeld {
+			return true
+		}
+	}
+	fixRank, ok := h.headQueuedFixRank(c)
+	if !ok {
+		// Let selectFixTask recover orphaned or directed rework even when
+		// the queue is currently empty.
+		return true
+	}
+	issueRank, ok := h.bestIssueRank(c)
+	if !ok {
+		return true
+	}
+	return !unclaimedLess(issueRank, fixRank)
+}
+
+// headQueuedFixRank is the rank of the oldest queued fix this relay could take.
+// The queue is kept oldest-first (fixqueue.sortQueue), so its head is the
+// oldest; capacity/lease eligibility is not decided here.
+func (h *ContributeWSHub) headQueuedFixRank(c *ContributorConnection) (unclaimedRank, bool) {
+	if h == nil || c == nil || c.profile == nil || !relaySupportsFixPR(c) {
+		return unclaimedRank{}, false
+	}
+	items := h.fixQueue().Queued("")
+	if len(items) == 0 {
+		return unclaimedRank{}, false
+	}
+	return prUnclaimedRank(items[0], time.Now()), true
+}
+
+// bestIssueRank is the rank of the head of the issue lane's own unclaimed
+// order: end-user first, then priority, then oldest. It reads the same snapshot
+// and lane matcher the selection pass and the lane endpoint use, so the three
+// agree on the head of the queue.
+func (h *ContributeWSHub) bestIssueRank(c *ContributorConnection) (unclaimedRank, bool) {
+	if h == nil || h.server == nil {
+		return unclaimedRank{}, false
+	}
+	h.server.statusMu.RLock()
+	status := h.server.status
+	h.server.statusMu.RUnlock()
+	if status == nil {
+		return unclaimedRank{}, false
+	}
+	role := ""
+	if c != nil {
+		role = normalizeAgentRole(c.role)
+	}
+	var disabled []string
+	if h.server.deps != nil && h.server.deps.Config != nil {
+		disabled = h.server.deps.Config.Hub.DisabledRepos
+	}
+	matcher := &ContributeWSHub{server: h.server}
+	best := unclaimedRank{}
+	found := false
+	for _, repo := range status.Repos {
+		if len(repo.ActionableIssues) == 0 || config.RepoMatchesAny(repo.Full, repo.Name, disabled) {
+			continue
+		}
+		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, _ worksource.Ref) {
+			if role != "" && !matcher.issueMatchesAgentRole(role, repo.Full, issue) {
+				return
+			}
+			rank := issueUnclaimedRank(actionableIssueRankFromMap(issue))
+			if !found || unclaimedLess(rank, best) {
+				best, found = rank, true
+			}
+		})
+	}
+	return best, found
 }
 
 // evalAssignType is the frame an eval dispatch is sent as
@@ -587,6 +703,11 @@ const evalAssignType = "eval_assign"
 // other answer, including a production task and every operator or policy
 // refusal, is returned unchanged.
 func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
+	// hivecommons/hive#25133: a reviewer ClankeR takes review-queue work
+	// only, never issue tasks or eval.
+	if h.isClankerReviewer(c) {
+		return h.offerClankerReviewTask(c, time.Now())
+	}
 	selectProduction := h.evalSelectProduction
 	if selectProduction == nil {
 		selectProduction = h.selectTask
@@ -744,7 +865,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			if h.server.deps != nil {
 				cfg = h.server.deps.Config
 			}
-			if lane := resolveClankerLane(cfg, requestedRole); lane.Kind == clankerLaneNone {
+			lane := resolveClankerLane(cfg, requestedRole)
+			// A ci_queue role has work, but it is pull requests served by
+			// GET /api/contribute/role-work, never issues from this
+			// selector. Refuse here with a reason that names the route, so
+			// a relay authenticating with the role is not handed CI-labelled
+			// issues by keyword (the issue match refuses the lane kind too).
+			if lane.Kind == clankerLaneCIQueue {
+				lane = clankerLane{Kind: clankerLaneNone, Reason: "its work is pull requests on GET /api/contribute/role-work?role=" + requestedRole + ", not issues"}
+			}
+			if lane.Kind == clankerLaneNone {
 				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
 					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)
 				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
@@ -1015,11 +1145,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		stage          string
 		labels         []string
 		lane           string
-		// endUser marks an issue an end-user customer filed. It leads the
-		// offer order below the operator's own queue ordering, so the case
-		// the hive exists for reaches a relay before ordinary work.
-		endUser bool
-		isOwn   bool
+		// issueRank is the ONE actionable-issue rank (end-user, priority tier,
+		// priority label, age) github.RankActionableIssues sorts by. The lane
+		// endpoint reuses the same key (unclaimed_order.go), so a relay and a
+		// lane worker see one priority order.
+		issueRank ghpkg.ActionableIssueRank
+		isOwn     bool
 		// interestMatch is true when the issue carries a label the contributor has
 		// opted into (#2637). It is a SOFT priority tier below own-work: matching
 		// work is offered first, but a contributor with no match still gets other
@@ -1124,6 +1255,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			}
 		}
 		if !inScope {
+			// Counted, not silent (the 2026-12-20 role-work incident). A scoped
+			// relay's refused-ready
+			// summary must account for every listed item; an out-of-scope
+			// repository dropped without a count made an eligible item in a
+			// second repo invisible - neither offered nor named as withheld.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterRepoOutOfScope] += len(repo.ActionableIssues)
 			continue
 		}
 		if !eligible {
@@ -1162,6 +1300,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// #7869: the App could not mint a token scoped to this repo moments ago
 			// (renamed / deleted / dropped from the installation). Offering its items
 			// would fail the same way; skip the whole repo until the cooldown lapses.
+			// The skip is COUNTED, never silent - measured live (2026-12-20), an
+			// eligible unclaimed issue in an unmintable second repo was neither
+			// offered nor named in the relay's "N listed items were not offered
+			// to you" summary, so it was never dispatched and nobody could tell
+			// why.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[taskUnavailableRepoUnmintable] += len(repo.ActionableIssues)
 			h.logger.Info("[contribute-ws] skip: repo excluded after a repo-scoped token mint failure",
 				"repo", repo.Full, "items", len(repo.ActionableIssues))
 			continue
@@ -1174,6 +1319,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// nothing is booked against its issues. Logged once per hold, not on
 		// every scan.
 		if hold, held, first := h.contributorRepoPushHoldSkip(contributorFlapIdentity(c), repo.Full, time.Now()); held {
+			// Counted like every other drop: the message names the
+			// held repositories, and the filtered count says how many items
+			// they hold so the relay's arithmetic is total.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterRepoPushHold] += len(repo.ActionableIssues)
 			pushHeldRepos = append(pushHeldRepos, hold)
 			if first {
 				h.logger.Info("[contribute-ws] skip: "+contributorRepoPushHoldReason,
@@ -1524,7 +1674,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				filtered[filterExcluded]++
 				return
 			}
-			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, title, labels, lane) {
+			if requestedRole != "" && !h.issueMatchesAgentRole(requestedRole, repo.Full, issue) {
 				filtered[filterRoleMismatch]++
 				return
 			}
@@ -1571,9 +1721,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				// The issue's own labels travel with the candidate so the chosen
 				// task_assign can populate the Labels envelope field (kubestellar/
 				// hive#2393 item 8). They're already computed for filtering above.
-				labels:  labels,
-				lane:    lane,
-				endUser: issueEndUserFromMap(issue),
+				labels:    labels,
+				lane:      lane,
+				issueRank: actionableIssueRankFromMap(issue),
 				// "Own work" is the only #2390 signal available today: the
 				// candidate was authored by the connected contributor. When the
 				// username is unknown (empty), nothing is own → we keep today's
@@ -1726,12 +1876,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if unmintableRepoSeen {
 			// #14003: retain the recorded failure on later ready requests,
-			// not only in the selection call that discovered it.
-			return h.taskUnavailable(taskUnavailableRepoUnmintable)
+			// not only in the selection call that discovered it. The 2026-12-20
+			// role-work incident's own shape: the
+			// filtered counts ride along, so the relay's "N listed items were
+			// not offered to you" summary accounts for every item — the
+			// unmintable repository's issues AND the claimed / tracker drops
+			// of the same pass. Measured live, this bare answer is what made
+			// an eligible item in a second repo invisible.
+			msg := h.taskUnavailable(taskUnavailableRepoUnmintable)
+			msg.Filtered = filtered
+			return msg
 		}
 		if repoScope.restricts() {
 			msg := h.taskUnavailable(taskUnavailableNoSelectedWork)
-			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure} {
+			for _, reason := range []string{filterUnsupportedForge, filterMissingForgejoCredential, filterForgejoCapabilityRequired, filterForgejoTierIneligible, filterForgejoExternalUnsupported, filterCIPressure, filterRepoOutOfScope} {
 				if count := filtered[reason]; count > 0 {
 					if msg.Filtered == nil {
 						msg.Filtered = make(map[string]int)
@@ -1813,8 +1971,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		if ri, rj := orderRank(ownFirst[i]), orderRank(ownFirst[j]); ri != rj {
 			return ri < rj // operator-pinned (lower rank) sorts ahead
 		}
-		if ownFirst[i].endUser != ownFirst[j].endUser {
-			return ownFirst[i].endUser // an end-user customer's issue next
+		// The repository's ONE issue order: end-user first, then priority tier
+		// and label, then oldest first. The lane endpoint sorts by the same key
+		// (unclaimed_order.go), so a relay and a lane worker see one order.
+		if ownFirst[i].issueRank.Less(ownFirst[j].issueRank) {
+			return true
+		}
+		if ownFirst[j].issueRank.Less(ownFirst[i].issueRank) {
+			return false
 		}
 		if ownFirst[i].isOwn != ownFirst[j].isOwn {
 			return ownFirst[i].isOwn // own work sorts ahead of non-own

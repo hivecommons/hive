@@ -915,7 +915,8 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspective
 		}
 		for j, repo := range repos {
 			if !externalVerdictRepoShape(repo) {
-				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos[%d] %q must be owner/name", i, j, repo)
+				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos[%d] %q must be owner/name, owner/*, %q or %q",
+					i, j, repo, config.ExternalVerdictScopeManagedRepos, config.ExternalVerdictScopeAllRepos)
 			}
 		}
 		out.Grants = append(out.Grants, config.ExternalVerdictGrant{Login: login, Role: role, Repos: repos})
@@ -940,16 +941,12 @@ func trimmedExternalVerdictRepos(in []string) []string {
 	return out
 }
 
-// externalVerdictRepoShape reports whether repo is exactly owner/name: one
-// slash with a non-empty segment on each side. The loader accepts any value
-// containing a slash, which also lets owner/name/extra through; the API names
-// that as not owner/name instead of storing it.
+// externalVerdictRepoShape reports whether repo is an accepted grant scope:
+// owner/name, owner/*, @managed or *. It delegates to the config package's
+// rule so the dashboard and the YAML loader accept exactly the same shapes and
+// a value saved here is never one the loader (or the route) would refuse.
 func externalVerdictRepoShape(repo string) bool {
-	if strings.Count(repo, "/") != 1 {
-		return false
-	}
-	owner, name, _ := strings.Cut(repo, "/")
-	return owner != "" && name != ""
+	return config.ExternalVerdictRepoPatternValid(repo)
 }
 
 // perspectivesSourceError is a refusal from parsePerspectivesSourceBody.

@@ -2639,6 +2639,45 @@ func (r HeadroomResponse) LowestPctRemainingForProviders(providers []string) (fl
 	return r.lowestPctRemaining(func(h Headroom) bool { return want[h.Provider] })
 }
 
+// PaceWindow is the plan window a budget pace is measured against: for each
+// provider with a reading, its longest account-wide window that states its
+// length and a future reset; across providers, the most used of those. The
+// longest window is used because a five-hour window refills long before a
+// weekly one. ok is false when no reading has such a window.
+func (r HeadroomResponse) PaceWindow(now time.Time) (LimitWindow, bool) {
+	var best LimitWindow
+	found := false
+	for _, h := range r.Providers {
+		if _, ok := headroomReading(h); !ok {
+			continue
+		}
+		var longest LimitWindow
+		for _, w := range h.Limits {
+			if w.DurationMins <= 0 || !w.ResetAt.After(now) || !accountWide(w) {
+				continue
+			}
+			if w.DurationMins > longest.DurationMins || (w.DurationMins == longest.DurationMins && w.PercentUsed > longest.PercentUsed) {
+				longest = w
+			}
+		}
+		if longest.DurationMins > 0 && (!found || longest.PercentUsed > best.PercentUsed) {
+			best, found = longest, true
+		}
+	}
+	return best, found
+}
+
+// accountWide reports whether w limits the whole account rather than one
+// model or feature. A scope that only names the unit is still account-wide.
+func accountWide(w LimitWindow) bool {
+	for _, key := range []string{codexScopeModelKey, "limit_name", "scope", "binding"} {
+		if w.Scope[key] != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // lowestPctRemaining scans the readings match admits and returns the lowest
 // one, false when none counts. One reading counts only when it measured
 // something (headroomReading).

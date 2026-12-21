@@ -305,10 +305,18 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// in-progress sweep: a ledger claim whose 🔒 comment was budget-suppressed
 	// must still read as a claim (claimswire.go, ledgerClaimLookup).
 	client.SetIssueClaimLedger(ledgerClaimLookup(func() *claims.Ledger { return b.issueClaims }))
+	// The lookup above is installed for every client but is empty while no
+	// ledger exists (claims off, or boot not yet past buildClaimsLedger). That
+	// state must read as "cannot tell", not "no claim": the label reconciler and
+	// the orphan-assignee filter act only on a real ledger's silence.
+	client.SetIssueClaimLedgerReady(func() bool { return b.issueClaims != nil })
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).
 	client.SetIssueClaimCommit(issueClaimCommit(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
+	// An agent that gives an issue back with `/unclaim` frees it at once
+	// (hivecommons/hive#25645).
+	client.SetIssueClaimRelease(issueClaimRelease(func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))
 	// Correlation-first dispatch (hivecommons/hive#22416): a claim on a child
 	// whose work bundle is formable lands on the bundle's root.
 	client.SetIssueClaimBundle(issueClaimBundle(b.claimBundleScheduler, func() *claims.Ledger { return b.issueClaims }, b.cfg.Project.Org))

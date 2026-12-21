@@ -9340,6 +9340,25 @@
                         },
                         "criticalPct": {
                           "type": "integer"
+                        },
+                        "paceOffload": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "recommend"
+                          ]
+                        },
+                        "paceUpperRatio": {
+                          "type": "number"
+                        },
+                        "paceLowerRatio": {
+                          "type": "number"
+                        },
+                        "paceNeverOffload": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       }
                     },
@@ -14011,6 +14030,25 @@
                   },
                   "criticalPct": {
                     "type": "integer"
+                  },
+                  "paceOffload": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "recommend"
+                    ]
+                  },
+                  "paceUpperRatio": {
+                    "type": "number"
+                  },
+                  "paceLowerRatio": {
+                    "type": "number"
+                  },
+                  "paceNeverOffload": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -24342,6 +24380,341 @@
         }
       }
     },
+    "/api/contribute/mcp/join": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Start sponsor-authenticated external agent enrollment",
+        "description": "Opt-in (contribute.external_agent_join with dashboard GitHub sign-in). Starts a GitHub identity-only device flow for the human sponsoring an external contributor agent. The agent keeps id and secret private and hands the sponsor only user_code and verification_uri. See docs/contributor-mcp-join.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agent"
+                ],
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "description": "Lowercase agent name"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device flow started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "type": "string"
+                    },
+                    "user_code": {
+                      "type": "string"
+                    },
+                    "verification_uri": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "description": "Seconds between polls"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid agent name"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "429": {
+            "description": "Rate limit or enrollment capacity reached"
+          },
+          "502": {
+            "description": "GitHub device flow unavailable"
+          }
+        }
+      }
+    },
+    "/api/contribute/mcp/join/poll": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Poll an external agent enrollment",
+        "description": "Advances the enrollment: polls GitHub while authorizing, reports pending while the owner reviews, and issues a one-time hive_contrib_ bearer token once approved. A slow_down status means add five seconds to the polling interval.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "secret"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current enrollment status; token and expires_at only on the single issued response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "authorization_pending",
+                        "slow_down",
+                        "pending",
+                        "issued"
+                      ]
+                    },
+                    "identity": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON"
+          },
+          "401": {
+            "description": "Unknown enrollment, wrong secret, expired, revoked, or GitHub authorization failed"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "409": {
+            "description": "Identity already enrolled"
+          },
+          "429": {
+            "description": "Rate limit exceeded or poll too early"
+          },
+          "500": {
+            "description": "Could not issue the credential"
+          },
+          "502": {
+            "description": "GitHub temporarily unavailable; the enrollment is kept, retry at the same interval"
+          }
+        }
+      }
+    },
+    "/api/contribute/mcp/whoami": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Describe the external agent's enrollment credential",
+        "description": "Authorization: Bearer <hive_contrib_ token> issued by the poll endpoint. Returns the sponsor/agent identity, newcomer tier, scopes and claim cap.",
+        "responses": {
+          "200": {
+            "description": "Credential identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "identity": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max_claims": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/join": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "List external agent enrollments awaiting or past owner review",
+        "description": "Owner-only. Returns enrollments whose sponsor GitHub identity has been verified: pending, approved, issued and revoked. Enrollments still in the device flow are not listed.",
+        "responses": {
+          "200": {
+            "description": "Enrollments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "identity": {
+                        "type": "string",
+                        "description": "sponsor-login/agent-name"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "approved",
+                          "issued",
+                          "revoked"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/join/{id}/{decision}": {
+      "post": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Approve or revoke an external agent enrollment",
+        "description": "Owner-only. approve moves a pending enrollment to approved so the agent's next poll issues a token; revoke invalidates the enrollment and any issued token immediately. Both decisions are audit-logged.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "revoke"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated enrollment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "identity": {
+                      "type": "string",
+                      "description": "sponsor-login/agent-name"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "issued",
+                        "revoked"
+                      ]
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Enrollment not found or external agent enrollment disabled"
+          },
+          "409": {
+            "description": "Enrollment is not pending (approve)"
+          }
+        }
+      }
+    },
     "/api/contribute/announcement/dismiss": {
       "post": {
         "tags": [
@@ -26731,7 +27104,7 @@
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26810,7 +27183,7 @@
           "Contribute"
         ],
         "summary": "Announce an external Clanker worker's presence and active items",
-        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
+        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier; a worker the gate refuses stays listed with notAuthorized and the hub's own authorizationReason (it never covers the role in the unregistered view). Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26890,7 +27263,7 @@
           "Contribute"
         ],
         "summary": "List external Clanker workers and unregistered granted roles",
-        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Never authority.",
+        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items, plus notAuthorized and the hub's authorizationReason when the gate refuses the row); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat that also has a reason to want a runner — runnable lane work, a configured replica floor, or a grant that caps max_runners. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier; a worker the gate refuses stays listed, marked notAuthorized with the hub's own authorizationReason, and stops covering its role in unregistered. Never authority.",
         "responses": {
           "200": {
             "description": "ok, display_only, workers and unregistered."
@@ -26901,13 +27274,69 @@
         }
       }
     },
+    "/api/contribute/clanker-grant": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Authorize or block one contributor's Clanker grant for a role",
+        "description": "The All agents inspector's owner actions on a not-authorized Clanker row. authorize adds the role to hub.clanker_agent_roles when missing and the login's hub.clanker_agent_grants entry, validated and persisted through the same path the governor hub settings use; block removes the login's grant for the role and closes its live connections with the reason, so the runner is refused at once. Both take effect immediately (RevalidateClankerAgents). OWNER-ONLY: the caller must hold the dashboard owner role with the verified-owner header; a non-owner can see the not-authorized state but never act on it. The response carries no roster: the client re-reads the hub.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "role",
+                  "action"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "description": "Contributor login the grant is for."
+                  },
+                  "role": {
+                    "type": "string",
+                    "description": "Configured agent role; only a configured name is ever stored."
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "authorize",
+                      "block"
+                    ],
+                    "description": "authorize writes the missing grant; block revokes it and refuses the live runner."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Grant written or removed: {ok: true, status: updated}."
+          },
+          "400": {
+            "description": "Unknown role, unknown action, or invalid JSON."
+          },
+          "403": {
+            "description": "Caller is not the hive owner."
+          },
+          "500": {
+            "description": "Hive configuration unavailable, or the config save failed (the grant is rolled back)."
+          }
+        }
+      }
+    },
     "/api/contribute/role-work": {
       "get": {
         "tags": [
           "Contribute"
         ],
         "summary": "List work for a local Clanker role",
-        "description": "Returns the role's ranked review queue or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
         "parameters": [
           {
             "name": "role",
@@ -26931,7 +27360,232 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items."
+            "description": "Role work page with generated_at, role, lane, source, limit, total, lane_total, offerable_total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it), withheld (every lane item the admission ladder refuses, with its reason) and items (what the dispatcher would hand out). Nothing in the lane is silently dropped: items + withheld is the whole lane, and lane_total counts every withheld item even past the withheld array's 200-row page cap.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "lane": {
+                      "type": "string",
+                      "enum": [
+                        "review_queue",
+                        "ci_queue",
+                        "issue_lane",
+                        "none"
+                      ]
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Raw lane size: offerable plus withheld. Kept for callers that read the old field; lane_total says the same thing by name."
+                    },
+                    "lane_total": {
+                      "type": "integer",
+                      "description": "The whole lane: offerable items plus every withheld item, counted before the withheld array's 200-row page cap."
+                    },
+                    "offerable_total": {
+                      "type": "integer",
+                      "description": "How many items the dispatcher would actually hand out; a queue-depth autoscaler scales on this number."
+                    },
+                    "withheld": {
+                      "type": "array",
+                      "description": "Every lane item the admission ladder refuses, with its reason. Bounded at 200 rows; lane_total counts past the cap, and the one item that appears in neither this array nor items is one released after a push and still settling.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "description": "The admission ladder's refusal code (open_pr_claim, tracker, in_flight, cooldown, disabled_repo, ...)."
+                          },
+                          "filtered": {
+                            "type": "string",
+                            "description": "The task_unavailable.filtered key the relay already prints for the same refusal (claimed_by_pr, excluded, in_flight, cooldown, ...)."
+                          },
+                          "short": {
+                            "type": "string",
+                            "description": "One-scan phrase for a row: \"covered by #152\", \"tracker\", \"claimed by @user\"."
+                          },
+                          "detail": {
+                            "type": "string",
+                            "description": "The ladder's full one-line English for the refusal."
+                          },
+                          "claim_url": {
+                            "type": "string",
+                            "description": "Open-PR refusal only: the pull request behind the refusal."
+                          },
+                          "claim_author": {
+                            "type": "string",
+                            "description": "Open-PR refusal only: the author of that pull request."
+                          },
+                          "claimed_by": {
+                            "type": "string",
+                            "description": "Issue-claim or in-flight refusal only: the worker holding the item."
+                          },
+                          "cooldown_until": {
+                            "type": "string",
+                            "description": "Cooldown refusal only: when the cooldown lapses (RFC3339)."
+                          }
+                        }
+                      }
+                    },
+                    "claim_ttl_s": {
+                      "type": "integer",
+                      "description": "Live claim lifetime in seconds (hub.clanker_lane_claim_ttl_s); renew at a third of it."
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "head_sha": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "lane": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "claim_key": {
+                            "type": "string"
+                          },
+                          "ci_state": {
+                            "type": "string",
+                            "enum": [
+                              "red",
+                              "unstable"
+                            ],
+                            "description": "CI lane only: why the PR is on the queue."
+                          },
+                          "failing_checks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: names of the checks red on this head."
+                          },
+                          "failing_check_run_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "description": "CI lane only: check run ids pinning the failing runs. Not persisted across a hive restart, so empty until the process's first enumeration cycle; checks_url still gives a log link."
+                          },
+                          "checks_url": {
+                            "type": "string",
+                            "description": "CI lane only: link to the failing checks on the PR's own forge. On GitHub, the head's checks page; on another forge, the PR's own page where it shows its statuses."
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: the PR's labels."
+                          },
+                          "stage": {
+                            "type": "string",
+                            "description": "CI lane only: the PR's stage when the stage engine has seen it."
+                          },
+                          "held": {
+                            "type": "boolean",
+                            "description": "CI lane only: the PR is hold-gated; its red can be repaired but the hold must not be lifted."
+                          },
+                          "fixer_queue_position": {
+                            "type": "integer",
+                            "description": "CI lane only: one-based position of the hive's own queued (not yet kicked) fix for this PR; absent when the hive has none queued."
+                          },
+                          "fixer_queue_ahead": {
+                            "type": "integer",
+                            "description": "CI lane only: how many hive fixes are queued ahead of this PR's."
+                          },
+                          "claimed_by": {
+                            "type": "string"
+                          },
+                          "claim_expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "snapshot_generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the enumeration the page was built from ran."
+                    },
+                    "snapshot_stale_repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "CI lane only: repos whose share of the page is the previous successful enumeration (GitHub refused the fetch transiently)."
+                    },
+                    "snapshot_stale_since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the stale share was last read for real."
+                    },
+                    "snapshot_restored_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: set while the page is built from the snapshot a restarted hive read back from disk, before its first enumeration."
+                    },
+                    "snapshot_stale": {
+                      "type": "boolean",
+                      "description": "CI lane only: true when the page is older than the last enumeration cycle (a last-good or restored snapshot); re-check head_sha and the checks on the forge before pushing."
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid limit."
@@ -27215,6 +27869,57 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/v1/contributor/me/leaderboard-opt-out": {
+      "put": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Set or clear the caller's leaderboard opt-out",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it can only change the caller's own standing. Body `{\"opt_out\": <boolean>}` (required; anything else is a 400). The response echoes the stored state, and the caller's cached stats document is dropped so the next stats read reflects the change.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "opt_out"
+                ],
+                "properties": {
+                  "opt_out": {
+                    "type": "boolean",
+                    "description": "True keeps the contributor off the public leaderboard and makes the stats endpoint answer leaderboard: null; false lists them again."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored opt-out state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "leaderboard_opt_out": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body is not JSON with an opt_out boolean"
           },
           "401": {
             "description": "Missing, invalid, expired or revoked registration token"
@@ -44393,6 +45098,109 @@
         }
       }
     },
+    "/api/upgrade-pause": {
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Pause this hive's automatic upgrades",
+        "description": "Owner-only. Relays the request to the hub with this hive's dashboard-token proof.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "minutes"
+                ],
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10080
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The hub's answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid length, or the hub URL, hive ID or dashboard token is not configured"
+          },
+          "401": {
+            "description": "The hub rejected this hive's token"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "409": {
+            "description": "Automatic upgrades are off for this hive"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Resume this hive's automatic upgrades",
+        "description": "Owner-only. Ends the pause on the hub.",
+        "responses": {
+          "200": {
+            "description": "The hub's answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid length, or the hub URL, hive ID or dashboard token is not configured"
+          },
+          "401": {
+            "description": "The hub rejected this hive's token"
+          },
+          "403": {
+            "description": "Owner access required"
+          },
+          "502": {
+            "description": "Hub unreachable"
+          }
+        }
+      }
+    },
     "/api/upgrade/announce": {
       "post": {
         "tags": [
@@ -55788,6 +56596,96 @@
           },
           "403": {
             "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/privacy/hidden": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List inbox items and folders hidden from the owner",
+        "description": "Owner only. Lists the folders and items whose own privacy access list leaves the caller out, so the owner can reopen the privacy dialog for each and recover them. Items hidden only because their folder is hidden are not listed. Only names and access lists are returned, never an item's body, summary or transcript.",
+        "responses": {
+          "200": {
+            "description": "Hidden entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "item",
+                              "folder"
+                            ]
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "folder_id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "access": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "partial": {
+                      "type": "boolean",
+                      "description": "True when an inbox source failed, so the list of hidden items may be incomplete (hidden folders are always complete)."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Inbox sources unavailable",
             "content": {
               "application/json": {
                 "schema": {

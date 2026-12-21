@@ -43,6 +43,8 @@ func newAPIV1QueueServer(t *testing.T, role, tokenUser, prAuthor, headSHA string
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 			// No reviews: the open change-request gate (#20067) passes.
 			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/approved":
+			json.NewEncoder(w).Encode(map[string]string{"name": "approved"})
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+ghpkg.AutoMergeQueuedLabel:
 			http.NotFound(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/labels":
@@ -63,7 +65,7 @@ func newAPIV1QueueServer(t *testing.T, role, tokenUser, prAuthor, headSHA string
 			json.NewEncoder(w).Encode(map[string]any{"id": 1, "state": "APPROVED"})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
 			labelAdded = true
-			json.NewEncoder(w).Encode([]map[string]any{{"name": ghpkg.AutoMergeQueuedLabel}})
+			json.NewEncoder(w).Encode([]map[string]any{{"name": ghpkg.AutoMergeQueuedLabel}, {"name": "approved"}})
 		case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/statuses/"+headSHA:
 			// Prow's commit-bound lgtm needs a prow/lgtm status beside the label (hivecommons/hive#13616).
 			w.WriteHeader(http.StatusCreated)

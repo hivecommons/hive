@@ -201,10 +201,14 @@ const governorKickDisplacementLimit = 2
 type kickLaneFairness struct {
 	mu        sync.Mutex
 	displaced map[string]int
+
+	// warned latches the "governor goes first" WARN to once per agent per
+	// displacement episode (hivecommons/hive#25441).
+	warned map[string]bool
 }
 
 func newKickLaneFairness() *kickLaneFairness {
-	return &kickLaneFairness{displaced: map[string]int{}}
+	return &kickLaneFairness{displaced: map[string]int{}, warned: map[string]bool{}}
 }
 
 // GovernorFirst reports whether this agent's governor kick has been
@@ -227,6 +231,25 @@ func (f *kickLaneFairness) Displaced(agent string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.displaced[agent]
+}
+
+// WarnOnce reports whether the "governor kick goes first" WARN should be
+// logged for this agent now: true the first time GovernorFirst holds in a
+// displacement episode, false on every later pass until a delivered
+// governor kick ends the episode. The guard is re-checked on every eval
+// pass while the agent's lane is busy, and a WARN per pass was
+// self-reported as unclassified_error_repeated (hivecommons/hive#25441).
+func (f *kickLaneFairness) WarnOnce(agent string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.displaced[agent] < governorKickDisplacementLimit || f.warned[agent] {
+		return false
+	}
+	f.warned[agent] = true
+	return true
 }
 
 // ObserveCycle updates the per-agent counters from one dispatch pass:
@@ -273,6 +296,7 @@ func (f *kickLaneFairness) ObserveCycle(assembled, delivered []scheduler.KickMes
 		case !l.hadGovernor:
 		case l.governorDelivered:
 			delete(f.displaced, agent)
+			delete(f.warned, agent)
 		case l.fixDelivered:
 			f.displaced[agent]++
 		}

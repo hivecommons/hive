@@ -24,13 +24,15 @@ const stageTrackerFixerExhaustedSummaryMax = 140
 // engine, so the row does not say "the hive will not re-kick it" right
 // after Give direction (hivecommons/hive#23538). With the verdict artifact
 // (nil where none is read), a head holding the regression grant reads
-// fixable too (review.RegressionGrantFor, hivecommons/hive#23643).
-func stageTrackerFixerStatus(state review.DispatchState, artifact *review.Artifact, repo string, number int, head string) review.FixDispatchStatus {
+// fixable too (review.RegressionGrantFor, hivecommons/hive#23643), and a
+// head the reroute policy can still hand to an untried fixer agent reads
+// fixable the same way (review.WithRerouteGrant).
+func stageTrackerFixerStatus(state review.DispatchState, artifact *review.Artifact, reroute review.RerouteView, repo string, number int, head string) review.FixDispatchStatus {
 	status := review.FixDispatchStatusFor(state, repo, number, head).WithDirectionGrant(repoItemDecisionChangeRequests(), repo, number, head)
 	if artifact != nil {
 		status = status.WithRegressionGrant(state, *artifact, repo, number, head)
 	}
-	return status
+	return status.WithRerouteGrant(state, reroute, repo, number, head)
 }
 
 // stageTrackerApplyFixerStatus rewrites the caption and stage actor of a

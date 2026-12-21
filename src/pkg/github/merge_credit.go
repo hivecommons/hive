@@ -196,7 +196,7 @@ func (m *MergeCreditor) Prepare(ctx context.Context, owner, repo string, pr *gh.
 		}
 		credit.Added = uncreditedAuthors(commits, authors)
 		if len(credit.Added) > 0 {
-			credit.CommitMessage = squashCreditMessage(commits, credit.Added)
+			credit.CommitMessage = withCommitAuthors(commits, pr.GetUser().GetLogin(), squashCreditMessage(commits, credit.Added))
 		}
 	}
 	return credit
@@ -295,6 +295,32 @@ func (m *MergeCreditor) listCommits(ctx context.Context, owner, repo string, num
 	return all, nil
 }
 
+// creditedIdentities returns the identity keys the Co-authored-by trailers
+// in message already credit: the lowercased address, and login-shaped keys —
+// any address's local part with an id+ prefix stripped, and the display name —
+// each prefixed with "login:" so a login never collides with an address. The
+// issue-author credit (uncreditedAuthors) and the commit-author credit
+// (withCommitAuthors) both match against these keys, so one person is never
+// named twice whichever shape their existing trailer uses.
+func creditedIdentities(message string) map[string]bool {
+	ids := map[string]bool{}
+	for _, m := range coAuthoredByRE.FindAllStringSubmatch(message, -1) {
+		if addr := strings.ToLower(strings.TrimSpace(m[2])); addr != "" {
+			ids[addr] = true
+			if local, _, ok := strings.Cut(addr, "@"); ok {
+				if _, login, hasID := strings.Cut(local, "+"); hasID {
+					local = login
+				}
+				ids["login:"+local] = true
+			}
+		}
+		if name := strings.ToLower(strings.TrimSpace(m[1])); name != "" {
+			ids["login:"+name] = true
+		}
+	}
+	return ids
+}
+
 // uncreditedAuthors drops the authors whose Co-authored-by already appears
 // on a branch commit (a hive-opened PR carries it from issue-coauthor.sh),
 // matched by address or by login, so the squash never names one person
@@ -302,20 +328,8 @@ func (m *MergeCreditor) listCommits(ctx context.Context, owner, repo string, num
 func uncreditedAuthors(commits []*gh.RepositoryCommit, authors []IssueAuthorCredit) []IssueAuthorCredit {
 	existing := map[string]bool{}
 	for _, rc := range commits {
-		for _, m := range coAuthoredByRE.FindAllStringSubmatch(rc.GetCommit().GetMessage(), -1) {
-			if addr := strings.ToLower(strings.TrimSpace(m[2])); addr != "" {
-				existing[addr] = true
-				if local, _, ok := strings.Cut(addr, "@"); ok {
-					if _, login, hasID := strings.Cut(local, "+"); hasID {
-						existing["login:"+login] = true
-					} else {
-						existing["login:"+local] = true
-					}
-				}
-			}
-			if name := strings.ToLower(strings.TrimSpace(m[1])); name != "" {
-				existing["login:"+name] = true
-			}
+		for key := range creditedIdentities(rc.GetCommit().GetMessage()) {
+			existing[key] = true
 		}
 	}
 	var out []IssueAuthorCredit
@@ -328,15 +342,31 @@ func uncreditedAuthors(commits []*gh.RepositoryCommit, authors []IssueAuthorCred
 	return out
 }
 
+// defuseQuotedClosingRefs rewrites a closing reference quoted in a code span
+// or fence ("`Fixes #12`" becomes "`Fixes issue 12`"). A commit message is
+// not Markdown: GitHub closes the issue on the quoted form too. A reference
+// outside code is the author's own closing trailer and is kept.
+func defuseQuotedClosingRefs(message string) string {
+	defuse := func(code string) string {
+		return gitHubClosingRefPattern.ReplaceAllStringFunc(code, func(ref string) string {
+			i := strings.LastIndex(ref, "#")
+			return strings.TrimRight(ref[:i], " \t") + " issue " + ref[i+1:]
+		})
+	}
+	message = fencedCodeBlockPattern.ReplaceAllStringFunc(message, defuse)
+	return inlineCodeSpanPattern.ReplaceAllStringFunc(message, defuse)
+}
+
 // squashCreditMessage rebuilds GitHub's default squash body from the branch
 // commits — a single commit's body, or one `* subject` paragraph per commit
 // with its body — and appends the credit trailers after it. Merge-from-base
 // commits are left out, as GitHub leaves them out. Every line the commits
 // carried, Signed-off-by included, is kept where it was; the post-merge DCO
-// monitor scans the whole body, not just the final trailer block. The one
-// exception is AI tool attribution (a Co-authored-by naming Claude, Copilot
-// and the like, or a "Generated with" footer): it is dropped, so it never
-// lands on the default branch (hivecommons/hive#20620).
+// monitor scans the whole body, not just the final trailer block. Two
+// exceptions: AI tool attribution (a Co-authored-by naming Claude, Copilot
+// and the like, or a "Generated with" footer) is dropped, so it never lands
+// on the default branch (hivecommons/hive#20620), and a closing keyword
+// quoted in code is defused (defuseQuotedClosingRefs).
 func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCredit) string {
 	var messages []string
 	for _, rc := range commits {
@@ -344,7 +374,7 @@ func squashCreditMessage(commits []*gh.RepositoryCommit, added []IssueAuthorCred
 			continue
 		}
 		msg, _ := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
-		if msg = strings.TrimSpace(msg); msg != "" {
+		if msg = strings.TrimSpace(defuseQuotedClosingRefs(msg)); msg != "" {
 			messages = append(messages, msg)
 		}
 	}

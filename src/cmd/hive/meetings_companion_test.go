@@ -98,6 +98,50 @@ func TestMeetingsDashboardCompanion(t *testing.T) {
 	}
 }
 
+// TestMeetingsDashboardCompanionRecordingConsent checks that a hive
+// configured with the recording-fixture consent variant
+// (meetings.companion_consent, hivecommons/hive#25783) serves that variant's
+// notice and version from GET /api/companion/info and refuses a start
+// attesting the default notice.
+func TestMeetingsDashboardCompanionRecordingConsent(t *testing.T) {
+	store, err := meetings.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := &companionStubQuorum{stubQuorum: stubQuorum{events: make(chan meetings.Event, 8)}}
+	mgr, err := meetings.NewManager(meetings.Options{
+		Store: store, Quorum: q, ConsentText: "consent",
+		CompanionConsent: meetings.CompanionConsentRecordingFixture,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	d := &meetingsDashboard{mgr: mgr}
+	ctx := context.Background()
+
+	info, ok := d.CompanionInfo().(companionInfo)
+	if !ok || info.ConsentVersion != meetings.CompanionRecordingConsentVersion || info.ConsentText != meetings.CompanionRecordingConsentText {
+		t.Fatalf("info = %+v", d.CompanionInfo())
+	}
+	if _, err := d.StartCompanion(ctx, dashboard.CompanionStartRequest{
+		ConsentVersion: meetings.CompanionConsentVersion, ConsentAttested: true,
+	}, "ana"); !errors.Is(err, dashboard.ErrMeetingInvalid) {
+		t.Fatalf("default notice accepted = %v", err)
+	}
+	v, err := d.StartCompanion(ctx, dashboard.CompanionStartRequest{
+		Title: "Fixture session", App: "zoom",
+		ConsentVersion: meetings.CompanionRecordingConsentVersion, ConsentAttested: true,
+	}, "ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, ok := v.(meetings.Meeting)
+	if !ok || mt.Companion == nil || mt.Companion.ConsentVersion != meetings.CompanionRecordingConsentVersion {
+		t.Fatalf("start = %+v", v)
+	}
+}
+
 func companionTestManager(t *testing.T, q meetings.Quorum) *meetings.Manager {
 	t.Helper()
 	store, err := meetings.NewStore(t.TempDir())

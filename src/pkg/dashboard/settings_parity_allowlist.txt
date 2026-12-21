@@ -232,6 +232,7 @@ auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run 
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.margin_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.max_soak_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.max_advisory_hold_minutes # bounds an advisory run's hold (pluk#584); yaml-only
 auto_merge.ci_awareness.block_on_failed_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.ignore_workflows[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.hold_labels[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
@@ -260,6 +261,7 @@ code_scanning.repos.<key>.max_new_issues_per_run # per-repository override: set 
 code_scanning.repos.<key>.min_severity # per-repository override: set through PUT /api/config/code-scanning, the admin MCP or hive.yaml; the Features tab shows it and keeps it on save
 compliance.frameworks[] # TODO #11854
 data.nous_dir # TODO #11854
+contribute.external_agent_join # opt-in external agent enrollment; yaml-only, see contributor-mcp-join.md (#25285)
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
 convergence.mutation.max_writers_per_target # boundary capacity tuning; yaml-only (#14645)
@@ -359,15 +361,11 @@ governor.budget.coins.<key>.budget # TODO #11854
 governor.budget.coins.<key>.label # TODO #11854
 governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
-governor.budget.pace_offload # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.lower_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.max_roles # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.min_elapsed_pct # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.min_step_minutes # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.never_offload[] # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.role_cooldown_steps # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.stopped # TODO #24945 (pace offload Settings/governor-card controls pending)
-governor.budget.pace_offload_policy.upper_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.max_roles # advice-only budget pace; yaml-only
+governor.budget.pace_offload_policy.min_elapsed_pct # advice-only budget pace; yaml-only
+governor.budget.pace_offload_policy.min_step_minutes # advice-only budget pace; yaml-only
+governor.budget.pace_offload_policy.role_cooldown_steps # advice-only budget pace; yaml-only
+governor.budget.pace_offload_policy.stopped # advice-only budget pace; yaml-only
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
 governor.ci_pressure.mode # CI pressure signal mode, off|observe|enforce (#22649); yaml-only
@@ -738,6 +736,7 @@ review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
 review.final_review.effort # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.final_review.model # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
+review.fix_exhausted_reroute_attempts # yaml-only reroute budget past the fix cap (see src/docs/review-swarm.md); Settings control pending
 review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
 review.preflight.cache_ttl # TODO #19069 (review preflight; Settings control pending)
 review.preflight.dependencies # TODO #19069 (review preflight; Settings control pending)

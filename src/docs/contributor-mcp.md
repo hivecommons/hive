@@ -68,6 +68,27 @@ same as a contributor today without Contributor MCP.
 | Submit      | `submit_work` | Validates the PR references the issue, links it, and releases the claim into the review lane; grants no merge authority |
 | Release     | `release_task`| Voluntary unclaim back to actionable, when the agent decides not to finish                                 |
 
+### On a hive-lite spoke repository
+
+On a repository a hive-lite spoke (reef, school) serves, hive-lite's own
+workers honour only hive-lite's lease, not the stage labels. So the same tools
+also carry that lease
+([#25290](https://github.com/hivecommons/hive/issues/25290)):
+
+| Tool             | On a spoke repository, additionally                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `list_tasks`     | Lists only what the spoke would lease (`hivelitequeue.Offerable`)                                                       |
+| `claim_task`     | Takes the lease first and writes no claim if hive-lite offers another item; leaves `hive-lite/actionable` in place; the claim expires within the lease length (30 minutes) |
+| `heartbeat`      | Renews the lease before the claim. A lost lease ends the claim back at `stage/010-actionable`. A writer holding no lease answers `ErrLeaseElsewhere` and leaves the claim alone while the lease stands |
+| `submit_work`    | Reports the PR through the lease so hive-lite adopts it, then moves the stage. A retry does not report it again        |
+| `release_task`   | Gives the lease back as declined                                                                                         |
+| `report_blocked` | Gives the lease back, or reports `task_failed` when the issue is parked for a person                                    |
+
+The reaper also gives back the lease of a claim it ends (lapsed, or a usage
+takeover), so the item can be claimed again at once. See
+[stage labels](labels-and-control-signals/stage-labels.md) for the full
+contract.
+
 Work itself happens the way it already does for any contributor: fork,
 branch, PR. Contributor MCP replaces label-scraping and guessed claim
 semantics with one claim/heartbeat/submit contract on top of that. See

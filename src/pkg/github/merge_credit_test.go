@@ -402,3 +402,33 @@ func TestMergePRViaSendsIssueAuthorCredit(t *testing.T) {
 		})
 	}
 }
+
+// hivecommons/hive#25540 quoted `Fixes #25285.` in its commit message as an
+// example. Backticks mean nothing in a commit message, so GitHub closed the
+// unrelated #25285 when the hive's squash landed. A keyword quoted in code
+// is defused in the message the hive builds; a real trailer is not.
+func TestSquashMessageDefusesQuotedClosingKeywords(t *testing.T) {
+	const signoff = "\n\nSigned-off-by: a <a@example.com>"
+	incident := "adoption: keep a closing line that ends in punctuation\n\n" +
+		"GitHub accepts a closing line with trailing sentence punctuation, such as\n" +
+		"`Fixes #25285.`, and closes the issue on it." + signoff
+	for _, tc := range []struct{ name, message, want string }{
+		{"the incident", incident, "GitHub accepts a closing line with trailing sentence punctuation, such as\n" +
+			"`Fixes issue 25285.`, and closes the issue on it." + signoff},
+		{"another repository", "s\n\nSee `Closes acme/widget#12`." + signoff, "See `Closes acme/widget issue 12`." + signoff},
+		{"a fenced block", "s\n\n```\nCloses: #7\n```" + signoff, "```\nCloses: issue 7\n```" + signoff},
+		{"a real trailer stays", "s\n\nCloses #129" + signoff, "Closes #129" + signoff},
+		{"a quoted number without a keyword stays", "s\n\nSee `#12`.\n\nFixes #9" + signoff, "See `#12`.\n\nFixes #9" + signoff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commits := []*gh.RepositoryCommit{commitWithMessage(tc.message)}
+			if got := squashCreditMessage(commits, nil); got != tc.want {
+				t.Fatalf("squashCreditMessage =\n%s\nwant\n%s", got, tc.want)
+			}
+			got, err := squashSignoffMessage(commits, "")
+			if err != nil || got != tc.want {
+				t.Fatalf("squashSignoffMessage err=%v message =\n%s\nwant\n%s", err, got, tc.want)
+			}
+		})
+	}
+}

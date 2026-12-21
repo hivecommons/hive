@@ -61,6 +61,8 @@ func (f *fakeForgejoRelayWrites) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"number": 5, "state": "closed"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == repo+"/pulls/7":
 			_, _ = w.Write([]byte(`{"number": 7, "title": "t", "body": "b"}`))
+		case r.Method == http.MethodGet && r.URL.Path == repo+"/pulls/7":
+			_, _ = w.Write([]byte(`{"number": 7, "head": {"ref": "feat", "sha": "sha-head-1"}, "base": {"ref": "main"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == repo+"/pulls/7/reviews":
 			_, _ = w.Write([]byte(`{"id": 11}`))
 		case r.Method == http.MethodPost && r.URL.Path == repo+"/pulls/7/comments/12/replies":
@@ -182,5 +184,94 @@ func TestGiteaRelayWriteReplyToReviewComment(t *testing.T) {
 	fake.replyFail = true
 	if err := poster.ReplyToChangeRequestReviewComment(context.Background(), "widgets", 7, 12, "again"); err == nil {
 		t.Fatal("reply to a non-review comment: want the forge's refusal")
+	}
+}
+
+// Inline comments ride the one create-review call as line-anchored threads
+// (hivecommons/hive#25490): a RIGHT comment lands on new_position, a LEFT
+// one on old_position, and the threads are pinned to the head the adapter
+// reads in the same request, so the forge — not this code — refuses a line
+// the diff cannot anchor.
+func TestGiteaRelayWritePostReviewInlineComments(t *testing.T) {
+	fake := newFakeForgejoRelayWrites()
+	f := newRelayWriteForge(t, KindGitea, fake)
+	poster := f.(ReviewPoster)
+	err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventRequestChanges, "two findings",
+		ReviewInlineComment{Path: "src/a.go", Line: 12, Body: "first"},
+		ReviewInlineComment{Path: "src/b.go", Line: 3, Side: "LEFT", Body: "second"})
+	if err != nil {
+		t.Fatalf("PostChangeRequestReview with inline comments: %v", err)
+	}
+	const key = "POST /api/v1/repos/acme/widgets/pulls/7/reviews"
+	got := fake.lastBody(key)
+	for _, want := range []string{`"commit_id":"sha-head-1"`, `"path":"src/a.go"`, `"new_position":12`, `"path":"src/b.go"`, `"old_position":3`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("review body = %s, want it to carry %s", got, want)
+		}
+	}
+	// Without comments the post is exactly what it always was: no head read,
+	// no commit_id, no comments list.
+	if err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventComment, "note"); err != nil {
+		t.Fatalf("PostChangeRequestReview: %v", err)
+	}
+	if got := fake.lastBody(key); strings.Contains(got, "commit_id") || strings.Contains(got, "comments") {
+		t.Errorf("review body without comments = %s, want no commit_id or comments", got)
+	}
+	// Invalid comments are refused locally, even before reading the head.
+	for _, tc := range []struct {
+		name string
+		rc   ReviewInlineComment
+		want string
+	}{
+		{"no path", ReviewInlineComment{Line: 1, Body: "b"}, "requires a repository-relative path"},
+		{"root path", ReviewInlineComment{Path: "/etc/passwd", Line: 1, Body: "b"}, "requires a repository-relative path"},
+		{"zero line", ReviewInlineComment{Path: "a.go", Body: "b"}, "requires a positive line"},
+		{"negative line", ReviewInlineComment{Path: "a.go", Line: -1, Body: "b"}, "requires a positive line"},
+		{"bad side", ReviewInlineComment{Path: "a.go", Line: 1, Side: "UP", Body: "b"}, "side must be RIGHT or LEFT"},
+		{"no body", ReviewInlineComment{Path: "a.go", Line: 1, Body: " "}, "requires a body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventComment, "b", tc.rc)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if got := len(fake.allBodies(key)); got != 2 {
+		t.Errorf("posted %d reviews, want only the two valid ones", got)
+	}
+	if got := len(fake.allBodies("GET /api/v1/repos/acme/widgets/pulls/7")); got != 1 {
+		t.Errorf("read head %d times, want only one read for the valid inline review", got)
+	}
+}
+
+func TestIsReviewValidationRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		status   int
+		message  string
+		fold     bool
+		own      bool
+	}{
+		{"anchor", "/pulls/7/reviews", 422, "the comment position is not part of the diff", true, false},
+		{"other validation", "/pulls/7/reviews", 422, "validation failed", true, false},
+		{"own approval", "/pulls/7/reviews", 422, "approve your own pull is not allowed", false, true},
+		{"own rejection", "/pulls/7/reviews", 422, "reject your own pull is not allowed", false, true},
+		{"head read", "/pulls/7", 422, "validation failed", false, false},
+		{"bad request", "/pulls/7/reviews", 400, "the comment position is not part of the diff", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &giteaStatusError{label: "forgejo", endpoint: tc.endpoint, status: tc.status, body: tc.message}
+			if got := IsReviewValidationRefusal(err); got != tc.fold {
+				t.Errorf("IsReviewValidationRefusal = %t, want %t", got, tc.fold)
+			}
+			if got := IsOwnReviewRefusal(err); got != tc.own {
+				t.Errorf("IsOwnReviewRefusal = %t, want %t", got, tc.own)
+			}
+		})
+	}
+	if IsReviewValidationRefusal(nil) || IsOwnReviewRefusal(nil) {
+		t.Error("nil: want both predicates false")
 	}
 }

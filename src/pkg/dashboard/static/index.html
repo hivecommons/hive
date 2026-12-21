@@ -355,6 +355,29 @@
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+    .oc-clanker-group { display: flex; flex-direction: column; }
+    .oc-clanker-group-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
+    .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
+    .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-0) 8px; padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); }
+    .oc-clanker-instances.collapsed { display: none; }
+    .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .oc-clanker-instance-sep { flex: 0 0 auto; color: var(--muted); }
+    .oc-clanker-transport { flex-shrink: 0; padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-active-item { display: inline; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+    a.oc-clanker-active-item:hover .oc-clanker-item-ref { text-decoration: underline; }
+    .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-state { color: var(--muted); }
+    .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
+    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
+    .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-auth-reason { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    .oc-clanker-auth-actions { display: flex; gap: var(--sp-1); flex: 0 0 auto; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
@@ -1664,7 +1687,8 @@
     .ham-credit-ico { margin-right: 0.25em; }
     .ham-credit-sep { color: var(--text-muted); }
     .ham-repo-chip { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid color-mix(in srgb, var(--ham-repo-tint) 45%, transparent); background: color-mix(in srgb, var(--ham-repo-tint) 12%, transparent); color: var(--ham-repo-tint); cursor: pointer; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
-    .ham-repo-chip:hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
+    .ham-repo-chip:not(.ham-repo-chip-label):hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
+    .ham-repo-chip-label { cursor: default; }
     .ham-repo-chip:focus-visible { outline: var(--focus-ring-width) solid var(--ham-repo-tint); outline-offset: 1px; }
     .ham-repo-tint-0 { --ham-repo-tint: var(--ham-repo-tint-0); }
     .ham-repo-tint-1 { --ham-repo-tint: var(--ham-repo-tint-1); }
@@ -1772,6 +1796,7 @@
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
+    .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
     .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
     .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
@@ -1915,8 +1940,7 @@
     .ham-notes-submit { flex: 0 0 auto; white-space: nowrap; }
     .ham-adopted-from { color: var(--muted); text-decoration: none; }
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
-    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); }
-    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); overflow-wrap: anywhere; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
     .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
@@ -2050,7 +2074,8 @@
     .ham-merged-pop-head { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-weight: var(--fw-semibold); }
     .ham-merged-pop-head .ham-merged-pop-sum { color: var(--text-faint); font-weight: var(--fw-medium); }
     .ham-merged-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-    .ham-merged-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: baseline; }
+    .ham-merged-list li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: baseline; }
+    .ham-merged-list .ham-merged-repo { justify-self: start; min-width: 0; }
     .ham-merged-list .ham-merged-num { color: var(--amber); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); white-space: nowrap; }
     .ham-merged-list .ham-merged-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ham-merged-list .ham-merged-meta { color: var(--text-faint); white-space: nowrap; font-size: var(--fs-xs); }
@@ -2060,7 +2085,6 @@
     .ham-merged-pop-foot { margin-top: var(--sp-3); color: var(--text-faint); font-size: var(--fs-xs); }
     .ham-merged-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); }
     .ham-merged-filter select { min-width: 0; max-width: 100%; font-size: var(--fs-xs); }
-    .ham-merged-list .ham-merged-repo { display: none; }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .ham-pop-sheet .ham-merged-pop-head > span:first-child { display: none; }
       .ham-pop-sheet .ham-merged-pop-head { margin-bottom: var(--sp-3); }
@@ -2068,7 +2092,7 @@
       .ham-pop-sheet .ham-merged-list .ham-merged-title { grid-area: title; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
       .ham-pop-sheet .ham-merged-list .ham-merged-num { grid-area: num; }
       .ham-pop-sheet .ham-merged-list .ham-merged-meta { grid-area: meta; font-size: var(--fs-sm); }
-      .ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; display: inline-block; justify-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--sp-0) var(--sp-2); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); color: var(--text-faint); font-size: var(--fs-xs); }
+      .ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; }
       .ham-pop-sheet .ham-merged-list a { display: inline-flex; align-items: center; min-height: var(--tap-target); }
       .ham-pop-sheet .ham-merged-pop-foot { padding-bottom: var(--safe-area-bottom); }
     }
@@ -2140,7 +2164,7 @@
     .ham-sel[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface-0); }
     .ham-sel[aria-checked="true"]::before { content: '✓'; font-weight: var(--fw-bold); }
     .ham-menu { position: fixed; z-index: 9000; min-width: 14em; max-width: min(22em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-1); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
-    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     .ham-menu-sep { height: var(--line-width); margin: var(--sp-1) 0; background: var(--line-subtle); }
     .ham-menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
     .ham-menu-item:hover, .ham-menu-item:focus-visible { background: var(--panel-strong); outline: none; }
@@ -2163,10 +2187,10 @@
     button.ham-decision-trigger { cursor: pointer; display: inline; margin: 0; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; line-height: inherit; text-align: inherit; }
     button.ham-decision-trigger.ham-badge { display: inline-block; padding: 0 var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-faint); }
     .ham-decision-trigger:focus-visible, .ham-decision-trigger[aria-expanded="true"] { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
-    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
     .ham-decision-pop:focus { outline: none; }
     .ham-decision-pop p { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
-    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     .ham-decision-h { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-faint); text-transform: uppercase; }
     .ham-decision-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
     .ham-decision-facts dt { color: var(--text-faint); }
@@ -6189,7 +6213,7 @@
     .inbox-toolbar .hv-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .inbox-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .inbox-list { max-height: none; }
-    .inbox-item { cursor: default; }
+    .inbox-item { cursor: default; position: relative; }
     .inbox-item-focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r); }
     .inbox-check { display: flex; align-items: flex-start; padding-top: var(--sp-1); }
     .inbox-icon { flex-shrink: 0; font-size: var(--fs-lg); line-height: 1; padding-top: var(--sp-1); }
@@ -6375,10 +6399,18 @@
     .inbox-list-count { flex: none; }
     .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
     .inbox-date-group + .kb-fact-item { border-top: 0; }
-    .inbox-item-draggable { cursor: grab; }
+    .inbox-grab-bar { position: absolute; inset-block: var(--sp-0); inset-inline-start: var(--sp-0); display: flex; align-items: center; justify-content: center; width: var(--inbox-grab-bar-w); border-start-start-radius: var(--r); border-end-start-radius: var(--r); background: transparent; cursor: grab; touch-action: none; }
+    .inbox-grab-bar:hover, .inbox-grab-bar:focus-visible { background: color-mix(in srgb, var(--accent) var(--component-tint), transparent); }
+    .inbox-grab-bar:focus-visible { outline: var(--inbox-grab-bar-focus-ring) solid var(--accent); outline-offset: calc(-1 * var(--inbox-grab-bar-focus-ring)); }
+    .inbox-grab-grip { width: var(--inbox-grab-grip-w); height: var(--inbox-grab-grip-h); border-radius: var(--r-pill); background: var(--line-strong); }
+    .inbox-grab-bar:hover .inbox-grab-grip, .inbox-grab-bar:focus-visible .inbox-grab-grip { background: var(--accent); }
     .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
-    body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
+    body.inbox-pointer-dragging .inbox-grab-bar { cursor: grabbing; }
+    .inbox-item.is-private { background: var(--inbox-private-tint); border-color: var(--inbox-private-border); }
+    .inbox-item.is-private:hover { background: color-mix(in srgb, var(--accent) var(--component-tint-soft), var(--inbox-private-tint)); border-color: var(--accent); }
+    .inbox-item.is-private > .inbox-check, .inbox-item.is-private > .inbox-icon, .inbox-item.is-private > .kb-fact-body { position: relative; z-index: var(--inbox-watermark-content-z); }
+    .inbox-private-watermark { position: absolute; z-index: var(--inbox-watermark-z); inset-inline-end: var(--inbox-watermark-offset); inset-block-end: var(--inbox-watermark-offset); color: var(--inbox-private-watermark-ink); font-size: var(--fs-2xs, var(--fs-xs)); font-weight: var(--fw-bold); letter-spacing: var(--inbox-watermark-tracking); text-transform: uppercase; transform: rotate(var(--inbox-watermark-rotate)); transform-origin: 100% 100%; pointer-events: none; user-select: none; }
     .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .inbox-folder-pill { cursor: default; }
     #inbox-section[data-role-hidden="true"] { display: none !important; }
@@ -11129,10 +11161,10 @@ html[data-ff="phone"] .hive-row-menu {
       <div class="gh-app-desc" id="clanker-requested-banner-list"></div>
     </div>
   </div>
-  <div id="clanker-requested-note" class="gh-app-install-banner" hidden>
+  <div id="clanker-requested-note" class="gh-app-install-banner operator-issue" hidden>
     <span class="fs-2xl">&#8505;&#65039;</span>
     <div class="gh-app-body">
-      <div class="gh-app-desc">This hive receives no GitHub event delivery, so the clanker-requested policy handles PRs through the backstop poll alone.</div>
+      <div class="gh-app-desc">GitHub has never sent this hive an event, so it finds new PRs by checking on a timer. The clanker-requested policy, which handles PRs from unapproved authors, still works but acts with a delay.</div>
     </div>
   </div>
   <div id="issues-disabled-banner" class="gh-app-install-banner perm-issue" hidden>
@@ -11377,7 +11409,13 @@ html[data-ff="phone"] .hive-row-menu {
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents() -->
+          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents().
+               That renderer also draws the Clanker rows: one expandable
+               person+role row (×N) whose disclosure lists each live instance
+               (live relay or external presence) and, under it, the items that
+               instance is working on right now, plus quiet "unregistered"
+               rows for grants with no live instance. No Clanker markup is
+               static here because every row is live connection state. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
@@ -20208,14 +20246,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function _clankerGroupKey(a) {
       // Missing fields are folded with String(), so a malformed entry groups
       // with its malformed peers instead of throwing during a render.
-      const base = String((a && a.role) || '') + ':' + String((a && a.login) || '');
-      // An external (heartbeat) runner is one row PER INSTANCE so the items it
-      // is working on stay attached to the worker that reported them. Relay
-      // rows keep the historical per-person+role grouping.
-      if (a && a.transport === 'external') {
-        return base + ':external:' + String(a.instance || '');
-      }
-      return base;
+      // The key is (role, login) for BOTH transports: relay sockets and
+      // external presence heartbeats of the same person+role are ONE group
+      // whose child rows are the instances. Splitting external rows per
+      // instance produced five top-level "reviewer @login" rows for a
+      // five-worker farm while relay instances of the same role grouped
+      // into one "×N" row; the items stay attached to their instance
+      // because they ride the child rows, not the group key.
+      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
     }
 
     // One line per active item a group of runners reports. Empty when nobody
@@ -20284,6 +20322,144 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Array.isArray(status.doctors) ? status.doctors : [];
     }
 
+    // ── Clanker instances (expandable rows) ────────────────────────────────
+    // The aggregated row is one person+role. Expanding it shows one row per
+    // live instance, and under each instance the items it holds RIGHT NOW.
+    // Collapsed by default; the expanded state persists through the same
+    // hive-sidebar-collapsed object the sidebar's other collapsible sections
+    // use, keyed by a clanker-specific name so it can never collide with a
+    // user's group name.
+    function _clankerPersistKey(role, login) {
+      return 'clanker:' + String(role || '') + ':' + String(login || '');
+    }
+
+    function _clankerDomKey(role, login) {
+      return ('oc-clanker-instances-' + String(role || '') + '-' + String(login || ''))
+        .replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    // Only an absolute http(s) URL is followed. Everything else renders as
+    // plain text, so a task URL can never smuggle a javascript: link in.
+    function _clankerSafeURL(raw) {
+      const url = String(raw || '');
+      return /^https?:\/\//i.test(url) ? url : '';
+    }
+
+    // The server owns the link (it knows the task's forge); the client never
+    // guesses a host. An item with no URL renders as plain text.
+    function _clankerActiveItemURL(item) {
+      return _clankerSafeURL(item && item.url);
+    }
+
+    // One active item: repo#number, title and the state word. Titles and refs
+    // are escaped exactly like the neighbouring rows; no innerHTML of server
+    // text. Inline markup: it shares the instance row's line.
+    function _clankerActiveItemHTML(item) {
+      const repo = String((item && item.repo) || '');
+      const number = Number((item && item.number) || 0) || 0;
+      const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
+      const title = String((item && item.title) || '');
+      const state = String((item && item.state) || '');
+      const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
+        (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+      const url = _clankerActiveItemURL(item);
+      if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
+      return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
+        ' title="' + esc((title ? title + ' - ' : '') + ref) + '">' + inner + '</a>';
+    }
+
+    // One instance row, ONE line: the instance id and the work it holds right
+    // now sit together ("c-…-1 · acme/widgets#42 working", "c-…-2 · idle"),
+    // indented under the role row that expands. Its id (contributor id +
+    // ordinal) is what tells two instances of the same role+person apart.
+    // Active items only: a relay's completed work is never stored on the
+    // connection and an external announcement carries only what the worker
+    // holds now, so there is no history to filter out. External presence
+    // announcements render identically apart from an honest transport marker.
+    function _clankerInstanceHTML(instance, index) {
+      const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
+      const since = String((instance && instance.since) || '');
+      const transport = String((instance && instance.transport) || 'relay');
+      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const transportBadge = transport && transport !== 'relay'
+        ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
+        : '';
+      // The hub's own refusal word for this runner, verbatim: it names the
+      // missing gate (grant, allow-list, trust floor) instead of the UI
+      // guessing. Only a not-authorized runner carries one.
+      const unauthReason = String((instance && instance.authorizationReason) || '');
+      const unauthBadge = instance && instance.notAuthorized
+        ? '<span class="oc-clanker-instance-unauth" title="' + esc(unauthReason || 'the hub will not admit this runner for this role') + '">not authorized</span>'
+        : '';
+      const body = items.length
+        ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
+        : '<span class="oc-clanker-idle">idle</span>';
+      return '<div class="oc-clanker-instance">' +
+        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
+        transportBadge +
+        unauthBadge +
+        '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+        body + '</div>';
+    }
+
+    // Toggle one aggregated row, persist the choice and keep aria-expanded in
+    // step. A <button> already gives keyboard activation (Enter/Space).
+    function ocToggleClankerInstances(el) {
+      if (!el) return;
+      const body = document.getElementById(el.getAttribute('aria-controls') || '');
+      el.classList.toggle('collapsed');
+      if (body) body.classList.toggle('collapsed');
+      const collapsed = el.classList.contains('collapsed');
+      el.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      const key = String(el.dataset.clankerGroup || '');
+      if (key) {
+        const saved = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
+        saved[key] = collapsed;
+        try { localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved)); } catch (_) {}
+      }
+    }
+
+    // Owner actions on a not-authorized Clanker row: Authorize writes the
+    // missing grant through the hub's config path, Block revokes it and
+    // refuses the live runner. Both POST /api/contribute/clanker-grant
+    // (owner-gated server side) and then ask for a full status refresh, so
+    // the row re-renders from what the hub now says rather than from an
+    // optimistic flip. A failure re-syncs the same way: the buttons carry no
+    // local state of their own.
+    async function ocClankerRunnerAuthAction(el, action) {
+      const key = String((el && el.dataset && el.dataset.clankerAgent) || '');
+      const split = key.indexOf(':');
+      if (split <= 0) return;
+      const role = key.slice(0, split);
+      const login = key.slice(split + 1);
+      if (el) el.disabled = true;
+      try {
+        const resp = await fetch('/api/contribute/clanker-grant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ login: login, role: role, action: action })
+        });
+        if (!resp.ok) throw new Error(await resp.text());
+        if (typeof showToast === 'function') {
+          showToast(action === 'authorize'
+            ? 'Grant written for ' + role + ' — refreshing from the hub'
+            : 'Runner refused for ' + role + ' — refreshing from the hub', 'success');
+        }
+      } catch (err) {
+        if (typeof showToast === 'function') {
+          showToast('Clanker grant action failed: ' + (err && err.message ? err.message : err), 'error');
+        }
+      } finally {
+        if (el) el.disabled = false;
+        if (typeof refreshStatus === 'function') refreshStatus();
+      }
+    }
+
+    function ocClankerAuthorize(el) { return ocClankerRunnerAuthAction(el, 'authorize'); }
+
+    function ocClankerBlock(el) { return ocClankerRunnerAuthAction(el, 'block'); }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -20324,20 +20500,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
       // Clanker-run agents are their own rows, keyed by person and role, never
       // a relabel of the hive's in-process agent of that role. One row per
-      // person+role: several relay instances of the same role collapse into a
-      // single line with a "×N" suffix, and the hover names every relay id,
-      // oldest first, so the individual instances are still identifiable.
-      // A grouped row is not an activation target: like every Clanker row it
-      // carries no data-action or click handler (`.oc-clanker-agent` is
-      // cursor:default), so collapsing N rows never widens a row action to
-      // all N instances. A future action must pick the first member
-      // explicitly, not fan out.
+      // person+role: several instances of the same role collapse into a single
+      // line with a "×N" suffix. The row is a disclosure (a real <button>, so
+      // Enter/Space work): expanding it lists each instance and, under it, the
+      // items that instance holds right now. Collapsed by default.
+      // Doctors get their own section below, so a live doctor row is not
+      // repeated here.
+      const clankerCollapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
+      // Before rows were grouped per person+role, an external row was keyed
+      // per instance (clanker:role:login:instance). Carry an expanded choice
+      // saved under such a legacy key over to its group key, unless the group
+      // key already holds a choice of its own, so an upgrade does not
+      // silently collapse a row the operator had opened.
+      Object.keys(clankerCollapsed).forEach(function(k) {
+        const m = /^clanker:([^:]*):([^:]*):.+$/.exec(k);
+        if (!m || clankerCollapsed[k] !== false) return;
+        const groupKey = _clankerPersistKey(m[1], m[2]);
+        if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
+      });
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
+        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
             const role = String((first && first.role) || '');
+            // The count is the number of live instances in the group, relay
+            // sockets and presence heartbeats together.
             const n = group.length;
             // The contributor id is a relay identity (c-<hex>) with no avatar
             // of its own; the face is drawn from the login, and the id rides
@@ -20345,41 +20533,75 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // has many ids, so it carries none of its own: the hover lists
             // them instead.
             const cid = n === 1 ? String((first && first.contributorId) || '') : '';
-            // A row that arrived through the presence heartbeat, not a relay
-            // socket. It is display only; the badge says so.
-            const external = String((first && first.transport) || '') === 'external';
-            const instance = external ? String((first && first.instance) || '') : '';
+            // A group may mix transports: relay sockets and presence
+            // heartbeats of the same person+role are one row. The row badge
+            // says "external" only when EVERY instance arrived through the
+            // heartbeat channel; a mixed group keeps the ClankeR badge and
+            // each child instance carries its own transport marker.
+            const externalCount = group.filter(function(m) { return m && m.transport === 'external'; }).length;
+            const external = externalCount === n;
+            // LIVE BUT NOT AUTHORIZED: the hub would refuse this person's
+            // role claim today (revoked grant, missing allow-list entry,
+            // trust floor). Distinct from "no runner registered", which
+            // means nothing is connected at all. The server stamps each row
+            // with its refusal reason; the pill's hover and the group's own
+            // hover carry it verbatim so the owner can see WHICH gate is
+            // missing without a second round trip.
+            const unauthorizedCount = group.filter(function(m) { return m && m.notAuthorized; }).length;
+            const unauthorizedReasons = [];
+            group.forEach(function(m) {
+              if (!m || !m.notAuthorized) return;
+              const reason = String(m.authorizationReason || 'the hub will not admit this runner for this role');
+              if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
+            });
+            const instance = n === 1 ? String((first && first.instance) || '') : '';
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
             // for a group, any ordinary relay claim makes the caveat apply.
-            const unadmitted = group.filter(function(m) { return m && m.admitted === false; }).length;
+            // Only relay members count: a presence heartbeat always arrives
+            // with admitted:false (the field has no omitempty and the presence
+            // builder never sets it), and it is display only, not a relay role
+            // claim, so it must not flip a mixed group's admitted status.
+            const unadmitted = group.filter(function(m) { return m && m.transport !== 'external' && m.admitted === false; }).length;
             const admitted = unadmitted === 0;
             const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
               ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
               : null;
             const cardText = cardActor ? actorCardText(cardActor) : '';
+            const relayCount = n - externalCount;
             const caveat = admitted
               ? ''
-              : (n > 1 && unadmitted < n
-                ? '\n' + unadmitted + ' of ' + n + ' runs are an ordinary relay role claim, not a granted agent'
+              : (relayCount > 1 && unadmitted < relayCount
+                ? '\n' + unadmitted + ' of ' + relayCount + ' relay runs are ordinary role claims, not a granted agent'
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
               : (external
-                ? role + ' is running as an external worker for ' + login +
+                ? role + ' is running as ' + (n === 1 ? 'an external worker' : 'external workers') + ' for ' + login +
                   (instance ? ' (instance ' + instance + ')' : '') +
                   ' - presence heartbeat only, display only'
                 : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
                   (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (!external && externalCount > 0) {
+              tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
+            }
             if (itemsText) tip += '\n' + itemsText;
+            if (unauthorizedCount > 0) {
+              tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
+                ' - the hub would refuse this role claim today:' +
+                unauthorizedReasons.map(function(reason) { return '\n  ' + reason; }).join('');
+            }
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
-              // connection time (not the array position) orders the ids.
+              // connection time (not the array position) orders the ids. An
+              // external instance has no contributor id; its worker name is
+              // its id.
               const ids = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
-                .map(function(m) { return String((m && m.contributorId) || '') || '(relay id unavailable)'; });
-              tip += '\n' + n + ' relay instances, oldest first: ' + ids.join(', ');
+                .map(function(m) { return String((m && m.contributorId) || (m && m.instance) || '') || '(relay id unavailable)'; });
+              tip += '\n' + n + ' instances, oldest first: ' + ids.join(', ');
             }
+            tip += '\nExpand to see each instance and the items it is working on now.';
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
@@ -20389,16 +20611,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const badge = external
               ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
               : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+            const unauthTitle = unauthorizedReasons.length
+              ? unauthorizedReasons.join('\n')
+              : 'the hub will not admit this runner for this role';
+            const unauthPill = unauthorizedCount > 0
+              ? '<span class="oc-clanker-unauthorized" role="img" aria-label="Live but not authorized: the hub will refuse this role claim" title="' + esc(unauthTitle) + '">🔒 ' +
+                (unauthorizedCount === n ? 'not authorized' : esc(String(unauthorizedCount)) + ' not authorized') + '</span>'
+              : '';
+            // Owner actions for a not-authorized row. They sit OUTSIDE the
+            // disclosure button (buttons cannot nest) as a sibling bar the
+            // owner can reach without expanding; a non-owner sees the state
+            // and no actions. Both buttons end in a hub refresh, never an
+            // optimistic flip of the row.
+            const authRow = unauthorizedCount > 0 && window._hiveRole === 'owner'
+              ? '<div class="oc-clanker-auth-row">' +
+                '<span class="oc-clanker-auth-reason" title="' + esc(unauthTitle) + '">' + esc(unauthTitle) + '</span>' +
+                '<span class="oc-clanker-auth-actions">' +
+                '<button type="button" class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="ocClankerAuthorize" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Write the missing grant so ' + esc(login) + ' may run ' + esc(role) + '">Authorize</button>' +
+                '<button type="button" class="hv-btn btn-danger" data-ux-tier="advanced" data-action="ocClankerBlock" data-clanker-agent="' + esc(role + ':' + login) + '" data-stop="1" data-prevent="1" title="Revoke ' + esc(login) + '\'s grant and refuse the runner">Block</button>' +
+                '</span></div>'
+              : '';
+            // One DOM/persistence key per person+role: a group is the group,
+            // whatever mix of transports its instances arrived by.
+            const domKey = _clankerDomKey(role, login);
+            const persistKey = _clankerPersistKey(role, login);
+            // Absent means collapsed: an expanded row is an explicit choice.
+            const isCollapsed = clankerCollapsed[persistKey] !== false;
+            const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+              .map(_clankerInstanceHTML).join('');
+            return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
+              ' data-clanker-group="' + esc(persistKey) + '"' +
+              ' data-ux-tier="intermediate"' +
+              ' data-action="ocToggleClankerInstances"' +
+              ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
+              ' aria-controls="' + esc(domKey) + '"' +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
+              '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + '</div>';
+              badge + unauthPill + '</button>' +
+              authRow +
+              '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
+              ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
+              '</div>';
           }).join('') + '</div>';
       }
 
@@ -25385,32 +25647,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     const STAGE_TRACKER_TRAIL_HOPS = 4;
     // Sentinel alert on a PR (payload sentinel_alert, from the sentinel-alert
-    // label or the head's evidence bundle): the human-decision lane names
-    // it in the chevron word itself; every other lane adds a chip. The
-    // words come from the hive's sentinel (possible security override,
-    // privilege escalation or codebase damage), so a maintainer reads the
-    // security reason before the row's "needs human".
+    // label or the head's evidence bundle). The words come from the hive's
+    // sentinel (possible security override, privilege escalation or codebase
+    // damage), so a maintainer reads the security reason before the row's
+    // "needs human".
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
-    // The one red "⚠ Sentinel" chip. The row and the "Let hive decide"
-    // dialog both draw it through stageTrackerSentinelAlertChipHtml, and both
-    // decide whether it shows through stageTrackerSentinelAlertOpen, from the
-    // payload's sentinel_alert minus the trusted-author notice. The dialog
-    // showed it for a PR whose row only said "sentinel" inside the amber
-    // gate pill's word, so the two could not be read side by side.
-    const STAGE_TRACKER_SENTINEL_ALERT_CHIP = '⚠ Sentinel';
+    // The one Sentinel pill. Every item surface that shows the signal draws
+    // this markup in the row's badge position: one class and one word. The
+    // human-gate pill keeps the reason for its verbs and hover but does not
+    // repeat the word while this pill is drawn, the detail text says the
+    // finding in words, and the "Let hive decide" dialog carries the
+    // finding as plain text under Details. The trusted-author notice is the
+    // same pill with the info tint and its own accessible name, so the tint
+    // is not the only thing that tells it from a blocking alert.
+    const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';
+    const STAGE_TRACKER_SENTINEL_NOTICE_NAME = 'Sentinel notice';
     function stageTrackerSentinelAlertOpen(item) {
       return !!(item && item.sentinel_alert && !item.sentinel_notice);
     }
-    // Pure: the chip markup; finding is its hover (the sentinel line, with
-    // the files when the caller has them). '' without a finding.
-    function stageTrackerSentinelAlertChipHtml(finding) {
-      const text = String(finding == null ? '' : finding);
-      if (!text.trim()) return '';
-      const attr = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      // The finding is the accessible name too, not only the hover.
-      return '<span class="ham-plan-chip" title="' + attr + '" aria-label="Sentinel alert — ' + attr + '">' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>';
+    // Pure: the pill markup from the payload's single sentinel_alert fact;
+    // '' without an alert or while the pill waits at the merge queue.
+    function stageTrackerSentinelPillHtml(item) {
+      if (!item || !item.sentinel_alert) return '';
+      if (typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
+      const tip = typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : STAGE_TRACKER_SENTINEL_TIP);
+      const attr = String(tip).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + (item.sentinel_notice ? STAGE_TRACKER_SENTINEL_NOTICE_NAME : STAGE_TRACKER_SENTINEL_PILL) + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
@@ -25508,11 +25772,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (mods.indexOf('stalled') >= 0) return 'Stalled';
       if (mods.indexOf('regressed') >= 0 && !stageTrackerRegressionHandled(item)) return 'Sent back';
       // Advisory (hivecommons/hive#15381): the chip is the headline.
-      if (n === 0 && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
+      if ((n === 0 || n === 5) && item.kind !== 'pr' && item.advisory && typeof item.advisory === 'object') return item.advisory.chip || 'Advisory · read & close';
       // One state for a row a person must move (gated by the hive and the like).
       if (typeof stageTrackerOpenNeedsHuman === 'function' && stageTrackerOpenNeedsHuman(item)) return STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + String(item.needs_human_why.reason || '').trim();
-      if (n === 0 && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
-      if (n === 0 && mods.indexOf('blocked') >= 0) return 'Open · blocked';
+      if ((n === 0 || n === 5) && mods.indexOf('hold') >= 0) return 'Open · on hold' + (holdLabels.length ? ' (' + holdLabels.join(', ') + ')' : '');
+      if ((n === 0 || n === 5) && mods.indexOf('blocked') >= 0) return 'Open · blocked';
       if (n === 0 && mods.indexOf('draft') >= 0) return 'Open · draft';
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       // An open contributor PR rides the triage word (hivecommons/hive#19843).
@@ -25524,6 +25788,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const viaPR = item.kind === 'issue' && n >= 50 && (n !== 85 || item.via_pr) ? ' (its PR)' : '';
       switch (n) {
         case 0: return 'Open';
+        case 5: return 'Out of the pipeline';
         case 10: return 'Waiting for a worker';
         case 15: return 'Triage needed' + triagePR;
         case 17: return 'Possibly exists · needs author';
@@ -27556,6 +27821,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const done = n('perspectives_done');
       const count = 'Review' + (total ? ' ' + done + '/' + total : '');
       const actor = matches && a.actor ? String(a.actor) : '';
+      // How long a reviewer has held the PR, or how long a review has sat
+      // queued with nobody on it (the server's elapsed word). It is what
+      // separates "someone is on it" from "this queue is not draining".
+      const elapsed = matches && a.elapsed ? ' · ' + String(a.elapsed) : '';
       const code = item.code_activity;
       const push = item.push;
       const newHead = !!((code && code.head === item.head && code.state === 'pushed') || (push && push.state === 'pushed' && push.sha === item.head) || (typeof stageTrackerHiveOwesReReview === 'function' && stageTrackerHiveOwesReReview(item)));
@@ -27579,10 +27848,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (typeof stageTrackerGateAnswered === 'function' && stageTrackerGateAnswered(item)) return count + ' · ' + stageTrackerGateAnsweredWord(item);
           return count + (mine ? ' · needs your sign-off' : ' · needs owner sign-off');
         }
-        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress');
+        case 'reviewing': return count + ' · ' + (actor ? actor + ' reviewing' : 'in progress') + elapsed;
         case 'adjudicating': return count + ' · ' + (actor ? actor + ' adjudicating' : 'adjudicating');
-        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + stageTrackerQueueAheadWord(a);
-        case 'unassigned': return count + ' · queued' + stageTrackerQueueAheadWord(a);
+        case 'assigned': return count + ' · ' + (actor ? actor + ' queued' : 'queued') + elapsed + stageTrackerQueueAheadWord(a);
+        case 'unassigned': return count + ' · queued' + elapsed + stageTrackerQueueAheadWord(a);
         // Derived from the PR's own state when no reviewer has touched the
         // head (stage_tracker_review_fallback.go): the words are the
         // statement itself (hivecommons/hive#16661).
@@ -28381,6 +28650,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (lastIdle) lines.push(lastIdle.charAt(0).toUpperCase() + lastIdle.slice(1) + (item.last_idle.contributor ? ' (@' + item.last_idle.contributor + ')' : ''));
       if (item.kind === 'issue' && Array.isArray(item.linked_prs) && item.linked_prs.length) lines.push('Covering PR: ' + item.linked_prs.map(lp => Number(lp.number) || 0).sort((x, y) => x - y).map(n => '#' + n).join(', '));
       else if (item.kind === 'issue' && item.linked_pr) lines.push('Covering PR: #' + item.linked_pr + (typeof stageTrackerLineageClause === 'function' ? stageTrackerLineageClause(item) : ''));
+      // Why the hive is not handing this issue to a contributor while its
+      // stage reads as workable (the 2026-12-20 role-work incident).
+      if (item.withheld && (item.withheld.short || item.withheld.detail)) lines.push('Held back from offer: ' + String(item.withheld.short || '') + (item.withheld.detail ? ' — ' + String(item.withheld.detail) : ''));
       let actorLine = stageTrackerActorTip(item).replace(/^ · /, '');
       // The 035 next-move why is the caption again in lower case ("a human
       // decision is owed — workflow path"): said once, the next-move line
@@ -28420,8 +28692,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return lines.filter((l, i) => l && lines.indexOf(l) === i).join('\n');
     }
 
-    // The sentinel chip: drawn in the chip area (beside needs rebase /
-    // regressed) on every lane but the one whose word already says it.
     // Pure: the "supersedes #N" chip on a live PR that replaced a closed
     // original (`supersedes`: {number, url, closed_at, open} — the hive's
     // close-first supersession, hivecommons/hive#15135). The closed PR is
@@ -28441,16 +28711,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const attrs = `class="ham-badge ham-badge-supersedes" title="${esc(tip)}" aria-label="${esc(tip)}"`;
       if (sp.url) return `<a ${attrs} href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
       return `<span ${attrs}>${esc(text)}</span>`;
-    }
-    function stageTrackerSentinelChipHtml(item) {
-      if (!item || !item.sentinel_alert || stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
-      // An open alert draws the same red chip as the "Let hive decide"
-      // dialog, beside the human-gate pill too: the gate pill's word alone
-      // hid what the dialog flagged.
-      if (stageTrackerSentinelAlertOpen(item)) {
-        return stageTrackerSentinelAlertChipHtml(typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : stageTrackerSentinelTip(item));
-      }
-      return `<span class="ham-badge ham-badge-sentinel ham-sentinel-notice" title="${esc(stageTrackerSentinelTip(item))}" aria-label="${esc('Informational security notice — ' + stageTrackerSentinelTip(item))}">${esc(STAGE_TRACKER_SENTINEL_CHIP)}</span>`;
     }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
@@ -28476,6 +28736,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!h) return '';
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
+    }
+    // An issue the hive withholds from contributor offer while its stage
+    // still reads as workable: the server's
+    // `withheld` carries the ladder's refusal. The chip says why in the
+    // operator's own scan ("covered by #152", "tracker", "claimed by
+    // @Karibhou") and its hover carries the ladder's sentence plus the
+    // filtered key the relay prints for the same refusal. It answers the
+    // question the live incident left open: rows read "Unassigned" beside a
+    // non-empty role-work lane while the dispatcher refused every item.
+    function stageTrackerWithheldChipHtml(item) {
+      const w = item && item.withheld;
+      if (!w) return '';
+      const short = String(w.short || w.reason || 'withheld');
+      const label = 'Not offerable: ' + short;
+      const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
+      return `<span class="ham-badge ham-badge-withheld"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(label)}">${esc('held back · ' + short)}</span>`;
     }
     // An issue an end-user customer filed: the hive's own classification
     // (customers `end-user` tag) arrives as `end_user_issue`, and the server
@@ -28524,8 +28800,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // hold / needs-human reasons itself — those chips step aside. The red
-      // sentinel chip stays beside it, as in the "Let hive decide" dialog.
+      // hold / needs-human reasons itself — those chips step aside. The one
+      // Sentinel pill stays beside it; the gate keeps the reason for its
+      // verbs and hover without repeating the word.
       const gated = !!(opts && opts.gate);
       // A row Hive cannot finish on its own: the server's your-turn decision
       // (item.finisher, from the status refresh rather than the current step)
@@ -28541,7 +28818,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const folded = allMods.filter(personMod).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
-      const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The person chip leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -28549,7 +28826,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // stage chip, only for the operator who watches it (the list is
       // per-viewer, from GET /api/pr-follow).
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
-      const lead = person + endUser + sentinel + watch;
+      const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
+      const lead = person + endUser + withheldChip + sentinel + watch;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
@@ -35291,7 +35569,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // nested menu toggled by its item). A menu with hints is ham-menu-hinted
     // (wider, hints stacked and wrapping).
     function stageTrackerMenuHtml(actions, head) {
-      return `<div class="ham-menu${stageTrackerMenuHasHints(actions) ? ' ham-menu-hinted' : ''}" role="menu" aria-label="Row actions" tabindex="-1">${head ? `<div class="ham-menu-head">${esc(head)}</div>` : ''}${actions.map(stageTrackerMenuItemHtml).join('')}</div>`;
+      return `<div class="ham-menu${stageTrackerMenuHasHints(actions) ? ' ham-menu-hinted' : ''}" role="menu" aria-label="Row actions" tabindex="-1">${head ? `<div class="ham-menu-head" title="${esc(head)}">${esc(head)}</div>` : ''}${actions.map(stageTrackerMenuItemHtml).join('')}</div>`;
     }
     // Pure: place the menu at the pointer, flipped/clamped to stay on screen.
     function stageTrackerMenuPosition(x, y, w, h, vw, vh) {
@@ -35751,7 +36029,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const redundantOf = Number(d.redundant_of) || 0;
       const redundantChip = redundantOf ? `<p class="ham-decision-redundant"><span class="ham-chip" title="${esc('A reviewer found this change already on the base through #' + redundantOf)}">redundant of #${redundantOf}</span></p>` : '';
       return `<div class="ham-decision-pop" role="dialog" aria-label="${esc('Needs human on ' + ref)}" tabindex="-1">
-        <div class="ham-decision-head">${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}</div>
+        <div class="ham-decision-head" title="${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}">${esc(ref)}${item.title ? ' · ' + esc(item.title) : ''}</div>
         <h4 class="ham-decision-h">Why Hive is waiting</h4>
         <p class="ham-decision-q">${esc(whyOne)}</p>${redundantChip}
         ${typeof stageTrackerPresenceTip === 'function' && stageTrackerPresenceTip(item, nowMs) ? `<p class="ham-decision-presence">${stageTrackerPresenceDotHtml(item, nowMs)}${esc(stageTrackerPresenceTip(item, nowMs))}</p>` : ''}
@@ -36456,7 +36734,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_PLAN_TITLE = 'Let hive decide';
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
-    const STAGE_TRACKER_PLAN_TITLE_MAX = 48;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
     // the dialog is a deliberate read, not a dense row.
@@ -36471,10 +36748,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       text = text.charAt(0).toUpperCase() + text.slice(1);
       return /[.!?]$/.test(text) ? text : text + '.';
     }
-    function stageTrackerPlanTruncate(text, max) {
-      text = String(text || '').trim();
-      return text.length > max ? text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : text;
-    }
     // Pure: one view model for every decision the preview can show — a
     // PR or an issue; direction, adopt, close, approve, recommend-only.
     //   { title, subject, finding, decisions: [{ ref, sentence, why, unchecked, next[], saw[], rule, rationale }],
@@ -36483,8 +36756,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
     // The finding is the row's sentinel preface, or, when the row predates
-    // the alert, the plan's own sentinel_finding: the chip and the danger
-    // primary follow the server's sentinel label either way.
+    // the alert, the plan's own sentinel_finding: the danger
+    // primary follows the server's sentinel label either way.
     // Pure: the contributors the server could prove touched this item, in the
     // order it sent them (newest first). A malformed entry is dropped rather
     // than drawn as an empty face.
@@ -36571,7 +36844,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let subject = plans.length + ' items';
       if (plans.length === 1) {
         subject = plans[0].ref || ('#' + plans[0].number);
-        if (plans[0].title) subject += ' · ' + stageTrackerPlanTruncate(plans[0].title, STAGE_TRACKER_PLAN_TITLE_MAX);
+        // The subject names the decision in full: never cut the title the
+        // operator is deciding on (the dialog wraps it, the phone sheet
+        // scrolls) — a mid-word "…" hid what was at stake.
+        if (plans[0].title) subject += ' · ' + plans[0].title;
       }
       const decisions = plans.map(pl => ({
         ref: pl.ref || ('#' + pl.number),
@@ -36648,7 +36924,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -36802,7 +37078,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'
@@ -36877,7 +37153,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }).join('');
       const retry = stageTrackerDelegatePlanRetryable(failed);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject">' + esc(subject) + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">'
         + blocks
         + '<p class="ham-plan-error-rails">' + esc(STAGE_TRACKER_PLAN_NO_PREVIEW_NO_DECISION) + '</p>'
@@ -36888,7 +37164,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerDelegatePlanSubject(items) {
       items = items || [];
       if (items.length !== 1) return items.length + ' items';
-      return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + stageTrackerPlanTruncate(items[0].title, STAGE_TRACKER_PLAN_TITLE_MAX) : '');
+      return stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '');
     }
     // Pure: what the preview shows once load() settles, as { html } for the
     // content (the buttons stay put) plus { view, would } when there is a
@@ -38038,9 +38314,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       return out;
     }
-    // Pure: the status segment's words — "Needs human · review, sentinel".
-    function stageTrackerHumanGateStatusText(reasons) {
-      return STAGE_TRACKER_GATE_WORD + (reasons && reasons.length ? ' · ' + reasons.map(r => r.key).join(', ') : '');
+    // Pure: the status segment's words — "Needs human · review, hold".
+    function stageTrackerHumanGateStatusText(reasons, item) {
+      // The sentinel is the row's own badge, so the status segment does not
+      // repeat its word. The reason still rides the gate for its verbs,
+      // hover and data attribute. While the badge is deferred to the merge
+      // queue the word stays here: Confirm safe never shows unexplained.
+      const badgeDeferred = !!item && Array.isArray(item.deferred_modifiers) && item.deferred_modifiers.indexOf('sentinel') >= 0;
+      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel' || badgeDeferred);
+      return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
     }
     // Pure: the status segment's hover — one line per reason.
     function stageTrackerHumanGateTip(reasons) {
@@ -38119,7 +38401,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // "nothing to act on" is never drawn (hivecommons/hive#18769).
       const verbs = stageTrackerHumanGateVerbs(reasons, shown, modelVerbs);
       const offered = verbs.filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
-      const text = stageTrackerHumanGateStatusText(reasons);
+      const text = stageTrackerHumanGateStatusText(reasons, shown);
       const tip = stageTrackerHumanGateTip(reasons);
       const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
       const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
@@ -39176,6 +39458,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const fact = typeof _stageTrackerTerminalFacts !== 'undefined' && _stageTrackerTerminalFacts ? _stageTrackerTerminalFacts[key] : null;
       return fact && fact.merged_by ? String(fact.merged_by).trim() : '';
     }
+    // Pure: the repo label on a Recent-merges row. It is the board's
+    // .ham-repo-chip — same palette slot from the repo's string hash — but a
+    // non-interactive label, not a filter button, so the row's only tab stop
+    // stays the PR number link. The short name is the text; owner/repo rides
+    // the tooltip and the accessible name.
+    function stageTrackerMergedRepoPillHtml(repo) {
+      const full = String(repo || '');
+      if (!full) return '';
+      return `<span class="ham-merged-repo ham-repo-chip ham-repo-chip-label ham-repo-tint-${stageTrackerRepoTint(full)}" title="${esc(full)}" aria-label="${esc(full)}">${esc(stageTrackerRepoShort(full))}</span>`;
+    }
     // Pure: the popover's inner HTML. filter (default: the tab's
     // _stageTrackerMergedFilter, when the page has one) narrows the list to
     // GET /api/merged-prs's answer for its since / merged-by / repo.
@@ -39194,7 +39486,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // History opens the item's audit trail, ledger entry and row
         // (GET /api/audit/item, the admin MCP's item_history_read).
         const hist = e.repo && Number(e.number) > 0 ? `<button type="button" class="ham-merged-hist" data-action="openAuditItemHistory" data-arg0="${esc(String(e.repo))}" data-arg1="${n}" data-arg-types="s,j" data-stop="1" title="Everything the hive recorded about this PR">history</button>` : '';
-        return `<li><span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-repo">${esc(String(e.repo || ''))}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
+        return `<li>${stageTrackerMergedRepoPillHtml(e.repo)}<span class="ham-merged-num" title="${esc(String(e.repo || ''))}#${n}">${num}</span><span class="ham-merged-title" title="${esc(e.title || '')}">${esc(e.title || e.repo)}</span><span class="ham-merged-meta">${meta}${hist}</span></li>`;
       }).join('');
       let head = `<div class="ham-merged-pop-head"><span>Recent merges</span><span class="ham-merged-pop-sum">${esc(String(txt.today))} today · ${esc(String(txt.week))} this week · ${esc(String(txt.total30d))} in 30 days</span></div>`;
       let body = rows ? `<ol class="ham-merged-list">${rows}</ol>` : `<div class="ham-empty">No merges recorded yet.</div>`;
@@ -39286,6 +39578,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       Object.assign(_stageTrackerPRTitle, stageTrackerPRTitles(d));
       _stageTrackerMerged = stageTrackerMergedNext(_stageTrackerMerged, d, fresh, nowMs, _stageTrackerCelebratePending);
       stageTrackerMergedCountDraw(false, Array.isArray(fresh) && fresh.length > 0);
+      // A banner that fired before the ledger's recent list landed its merge
+      // heals its title line here: the toast is built once, at discovery,
+      // but the title can arrive a payload later.
+      if (typeof stageTrackerMergeBannerFillTitles === 'function') stageTrackerMergeBannerFillTitles();
     }
     // The node is cached on the function itself (not a module var) so a
     // lifted copy of it (tests) is self-contained; a detached chip stays
@@ -40053,25 +40349,37 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let box = document.getElementById('merge-banners');
       if (!box) { box = document.createElement('div'); box.id = 'merge-banners'; box.className = 'merge-banners'; box.setAttribute('aria-live', 'polite'); document.body.appendChild(box); }
       const repo = stageTrackerMergeBannerRepo(b);
-      const recent = repo ? ((_stageTrackerMerged.server && _stageTrackerMerged.server.recent) || []).find(e => stageTrackerMergeBannerRepo(e).toLowerCase() === repo.toLowerCase() && stageTrackerMergeBannerNumber(e) === stageTrackerMergeBannerNumber(b)) : null;
-      const info = Object.assign({ title: _stageTrackerPRTitle[b.key] || '', merged_by: '', lane: '', url: '' }, recent || {}, b, { repo });
+      const recent = stageTrackerMergeBannerRecent(b, repo);
+      // The title is seeded from every source that can already know it: the
+      // tab's PR-title map, this tab's local merge ledger, then the server's
+      // recent entry. A merge discovered the instant it happened can predate
+      // all of them (the PR row is already gone from the payload and the
+      // ledger lists it a sweep later), so the banner also heals in place —
+      // stageTrackerMergeBannerFillTitle — once a later payload carries it.
+      const info = Object.assign({ title: _stageTrackerPRTitle[b.key] || ((_stageTrackerMerged.local || {})[b.key] || {}).title || '', merged_by: '', lane: '', url: '' }, recent || {}, b, { repo });
       // The ledger's merged_at is when it merged; b.at is only when this tab
       // noticed, the same instant for every merge one poll turns up.
       if (recent && recent.at > 0 && !b.preview) info.at = recent.at;
       if (!info.merged_by && !b.preview) info.merged_by = stageTrackerMergedByOf(b.key, typeof _stageTracker !== 'undefined' ? _stageTracker : null);
       const num = stageTrackerMergeBannerNumber(info);
       const repoChip = stageTrackerRepoChipHtml(repo, { repoChips: { primary: stageTrackerPrimaryRepo(), active: _stageTrackerFilter.repo } });
-      // A live merge the ledger has not listed yet still links: the key carries owner/name.
-      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `https://github.com/${info.repo}/pull/${num}`;
+      // A live merge the ledger has not listed yet still links: the key carries owner/name. The
+      // fallback host is the configured GitHub base (a forge repo's ledger entry carries its own
+      // forge URL, so this only serves a GitHub hive's not-yet-listed live merge).
+      if (!info.url && info.repo && info.repo.indexOf('/') > 0 && num && !info.preview) info.url = `${((typeof window !== 'undefined' && window._githubBaseUrl) || 'https://github.com').replace(/\/+$/, '')}/${info.repo}/pull/${num}`;
       const t = stageTrackerMergeBannerText(info, Date.now());
       const el = document.createElement('div');
       el.className = 'merge-banner';
       el.setAttribute('role', 'status');
+      if (b.key) el.setAttribute('data-merge-key', b.key);
+      // The title line falls back to the repo when nothing knew the title
+      // yet; the flag tells the healer (below) the line is still waiting.
+      el.setAttribute('data-merge-title-pending', String(info.title || '').trim() ? '0' : '1');
       if (b.rowKey) el.setAttribute('data-ham-row', b.rowKey);
       // The banner itself is the dismiss target (a tap on a phone, a click
       // anywhere on a desktop); its links carry data-stop so they still act.
       el.setAttribute('data-action', 'hamBannerDismiss'); el.setAttribute('data-arg-types', 't');
-      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
+      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on ${esc(String(info.url).replace(/^https?:\/\//, '').split('/')[0])} ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
       box.appendChild(el);
       while (stageTrackerMergeBannerList(box).length > STAGE_TRACKER_MERGE_BANNER_MAX) { const oldest = stageTrackerMergeBannerList(box)[0]; toastCountdownCancel(oldest); oldest.remove(); }
       stageTrackerMergeBannerLayout(box);
@@ -40080,6 +40388,62 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerMergeBannerList(box) {
       return Array.prototype.filter.call(box.children, c => c.classList && c.classList.contains('merge-banner'));
+    }
+    // The hub's merged-ledger entry for one banner merge, when the list
+    // already carries it. Exact repo spelling first (two repos can share a
+    // short name, and a banner must never borrow another repo's metadata);
+    // when nothing matches exactly, a SHORT-name match is accepted only
+    // while it is unambiguous, so a ledger that records "hive" still titles
+    // a banner keyed "hivecommons/hive" — the same tolerance the chip's
+    // identity comparison applies, minus the collisions.
+    function stageTrackerMergeBannerRecent(b, repo) {
+      const num = stageTrackerMergeBannerNumber(b);
+      if (!repo || !num) return null;
+      const list = (_stageTrackerMerged.server && _stageTrackerMerged.server.recent) || [];
+      for (const e of list) {
+        if (stageTrackerMergeBannerRepo(e).toLowerCase() === repo.toLowerCase() && stageTrackerMergeBannerNumber(e) === num) return e;
+      }
+      const want = stageTrackerMergedIdent(repo, num);
+      let candidate = null;
+      for (const e of list) {
+        if (stageTrackerMergeBannerNumber(e) !== num) continue;
+        if (stageTrackerMergedIdent(stageTrackerMergeBannerRepo(e), num) !== want) continue;
+        if (candidate) return null; // ambiguous: two repos share the short name
+        candidate = e;
+      }
+      return candidate;
+    }
+    // Heal a banner whose title line is still empty: the toast is built the
+    // instant a merge is discovered — from a row transition or from the
+    // server list — which can be before the merged ledger's recent entry
+    // lands, and the PR's own row is already gone from the payload, so no
+    // source knew the title yet. Once a later payload carries it (the
+    // ledger's entry, this tab's local ledger, or the PR-title map), the
+    // visible title line and its hover are patched in place; the countdown
+    // bar and the links are untouched.
+    function stageTrackerMergeBannerFillTitle(el) {
+      if (!el || typeof el.querySelector !== 'function' || typeof el.getAttribute !== 'function') return;
+      const key = String(el.getAttribute('data-merge-key') || '');
+      if (!key || el.getAttribute('data-merge-title-pending') !== '1') return;
+      const titleEl = el.querySelector('.merge-banner-title');
+      if (!titleEl) return;
+      const i = key.indexOf('/pr#');
+      if (i < 0) return;
+      const repo = key.slice(0, i), number = Number(key.slice(i + 4)) || 0;
+      const entry = stageTrackerMergeBannerRecent({ number }, repo) || (_stageTrackerMerged.local || {})[key] || null;
+      const title = String((entry && entry.title) || _stageTrackerPRTitle[key] || '').trim();
+      if (!title) return;
+      titleEl.textContent = title;
+      el.setAttribute('data-merge-title-pending', '0');
+      const textEl = el.querySelector('.merge-banner-text');
+      if (textEl && typeof textEl.setAttribute === 'function') {
+        textEl.setAttribute('title', (title + ' ' + String(textEl.getAttribute('title') || '')).trim());
+      }
+    }
+    function stageTrackerMergeBannerFillTitles() {
+      const box = typeof document !== 'undefined' && document ? document.getElementById('merge-banners') : null;
+      if (!box) return;
+      stageTrackerMergeBannerList(box).forEach(stageTrackerMergeBannerFillTitle);
     }
     function stageTrackerMergeBannerMatches(query) {
       return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !!window.matchMedia(query).matches;
@@ -52988,6 +53352,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       noteStatusMutation(ok.minStatusSeq);
       showToast('Budget window reset — spend restarts at 0, suppressed kicks resume', 'success');
       fetchBudgetHistory(); // a reset closes a window → new history row; refetch so the chart shows it
+      fetchBudgetPace();
       refreshStatus(); // repaint budget bar/banners in place; errors swallowed inside
     }
 
@@ -53106,6 +53471,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return parts.join('; ') + '. Period length is governor.budget.period_days.';
     }
 
+    // Budget pace (GET /api/governor/budget-pace): spend against an even
+    // spread over the window. Advice only; the hive does not move roles.
+    let _budgetPace = null; // null until the first fetch
+    async function fetchBudgetPace() {
+      try {
+        const r = await fetch('/api/governor/budget-pace');
+        if (!r.ok) return;
+        _budgetPace = await r.json();
+      } catch { /* non-critical; the line stays hidden until the next fetch */ }
+    }
+
+    function budgetPaceLine() {
+      const st = _budgetPace;
+      const p = st && st.pace;
+      if (budgetIgnored || !st || st.mode === 'off' || !st.pace_ok || !p) return '';
+      const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
+      let text = `Pace: ${(Number(p.ratio) || 0).toFixed(2)}× · ${pct(p.used_fraction)} used, ${pct(p.elapsed_fraction)} of the window gone`;
+      if (p.exhausts_before_reset) text += ` · on track to run out ${formatDashboardDateTime(p.projected_exhaustion)}`;
+      const rec = st.recommendation || {};
+      const tip = rec.action === 'offload'
+        ? `${rec.contributor} is online and could take the ${rec.role} role. The hive does not move roles by itself.`
+        : '1.00× spends the budget evenly over the window; higher runs out early.';
+      return `<div class="budget-pace-line ${p.exhausts_before_reset ? 'text-warn' : 'text-muted'}" style="font-size:var(--fs-xs);margin-top:3px" title="${esc(tip)}">${esc(text)}</div>`;
+    }
+
     function renderBudgetBar(budget) {
       if (!budget || (!budget.BUDGET_WEEKLY && !budget.COIN_BUDGET && !budget.USD_BUDGET)) return '';
       const PCT_SAFE = 50;
@@ -53180,6 +53570,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <span>Projected: ${useCoinPrimary ? '—' : fmtTokens(used + burnRate * hoursLeft)} (${useCoinPrimary ? Math.round(pctUsed) : projPct}%)</span>
         </div>
         <div style="font-size:var(--fs-xs);margin-top:3px">${govAction}</div>
+        ${budgetPaceLine()}
         ${budgetHistoryChart()}
       </div>`;
     }
@@ -64821,7 +65212,16 @@ function burnAreaChart() {
         ? inboxRenameEditorHtml(it)
         : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
           (typeof inboxRenameButtonHtml === 'function' ? inboxRenameButtonHtml(it) : '');
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+      // The card itself is never a drag handle (its text, chips and buttons
+      // keep a normal cursor): the left-edge grab bar is the only place a
+      // filing drag starts. A private item carries the tint and the
+      // decorative watermark; both come from the live payload, so unlocking
+      // drops them on the next render without a reload.
+      const privateClass = typeof inboxItemPrivateClass === 'function' ? inboxItemPrivateClass(it) : '';
+      const grabBar = canFile && typeof inboxItemGrabBarHtml === 'function' ? inboxItemGrabBarHtml(it) : '';
+      const watermark = typeof inboxItemPrivateWatermarkHtml === 'function' ? inboxItemPrivateWatermarkHtml(it) : '';
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + privateClass + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+        grabBar +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
         '<div class="kb-fact-body">' +
@@ -64834,7 +65234,7 @@ function burnAreaChart() {
         (pills ? '<div class="inbox-pills">' + pills + '</div>' : '') +
         inboxTranscriptionHtml(it, key) +
         '<div class="inbox-actions">' + actions + '</div>' +
-        inboxTranscriptHtml(it, key) + '</div></div>';
+        inboxTranscriptHtml(it, key) + '</div>' + watermark + '</div>';
     }
 
     function inboxToggleSummary(src, id) {
@@ -66258,6 +66658,7 @@ function burnAreaChart() {
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
+        (typeof inboxHiddenFromYouButtonHtml === 'function' ? inboxHiddenFromYouButtonHtml() : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
         (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
@@ -66604,10 +67005,22 @@ function burnAreaChart() {
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 
-    // ── Drag and drop ── Desktop uses HTML5 drag-and-drop (with a drag
-    // image that carries the item title); touch uses a long press, because
-    // iOS has no HTML5 DnD. A press that moves before the long-press fires
-    // is a scroll and cancels, so list scrolling is never broken.
+    // ── Drag and drop ── Dragging an item files it into a folder (the list
+    // is not reorderable): drop it on a folder row in the rail, or use the
+    // 📁 Move to folder button. The card is not a drag handle: only the
+    // narrow grab bar on its left edge is, so the title, the chips and the
+    // action buttons keep their normal cursor and click targets. Desktop
+    // drags the bar with HTML5 DnD (the drag image carries the item title);
+    // touch holds it, because iOS has no HTML5 DnD. A press that moves
+    // before the long-press fires is a scroll and cancels, so list scrolling
+    // is never broken. The bar is focusable and Enter opens the same Move
+    // to folder menu, so filing never depends on a pointer.
+    function inboxItemGrabBarHtml(it) {
+      if (!inboxFoldersCanFile() || !it) return '';
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const key = escapeHtml(it.source + '/' + it.id);
+      return '<span class="inbox-grab-bar" role="button" tabindex="0" draggable="true" data-inbox-drag="' + key + '" data-action="inboxMoveMenu" data-ux-tier="beginner" data-keydown-action="inboxMoveMenu" data-keys="Enter" data-arg0="' + src + '" data-arg1="' + id + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move this item to a folder" title="Drag this bar onto a folder to file the item, or press Enter to choose a folder"><span class="inbox-grab-grip" aria-hidden="true"></span></span>';
+    }
     function inboxDragCleanup() {
       _inboxDragKey = '';
       if (_inboxDragGhost) { _inboxDragGhost.remove(); _inboxDragGhost = null; }
@@ -66805,15 +67218,23 @@ function burnAreaChart() {
     function inboxFolderPrivacyTitle(name) {
       return 'Privacy for “' + escapeHtml(name || 'folder') + '”';
     }
+    // The entries of the last "Hidden from you" list. GET /api/inbox leaves
+    // them out, so without this the dialog would open a private entry as "not
+    // private", and Save would make it public.
+    let _inboxHiddenEntries = [];
+    function inboxHiddenEntryState(kind, source, id) {
+      const e = _inboxHiddenEntries.find(x => x && x.kind === kind && (kind === 'folder' ? x.folder_id === id : x.source === source && x.item_id === id));
+      return e ? { private: true, access: Array.isArray(e.access) ? e.access : [] } : null;
+    }
     function inboxFolderPrivacyOpen(folderId, name) {
       if (!inboxPrivacyCanEdit()) return;
       const id = folderId || 'inbox';
       _inboxPrivacyPending = { folderId: id };
       let current = null;
       if (id === 'inbox' || id === 'archive' || id === 'trash') {
-        current = (((_inboxCache || {}).system_folders) || []).find(f => f.id === id) || { private: false, access: [] };
+        current = (((_inboxCache || {}).system_folders) || []).find(f => f.id === id) || inboxHiddenEntryState('folder', '', id) || { private: false, access: [] };
       } else {
-        current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || { private: false, access: [] };
+        current = (((_inboxCache || {}).folders) || []).find(f => f.id === id) || inboxHiddenEntryState('folder', '', id) || { private: false, access: [] };
       }
       kbShowModal(inboxFolderPrivacyTitle(name),
         inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
@@ -66824,7 +67245,7 @@ function burnAreaChart() {
 
     function inboxItemPrivacyOpen(src, id) {
       if (!inboxPrivacyCanEdit()) return;
-      const it = (typeof inboxFind === 'function' ? inboxFind(src, id) : null) || {};
+      const it = (typeof inboxFind === 'function' ? inboxFind(src, id) : null) || inboxHiddenEntryState('item', src, id) || {};
       _inboxPrivacyPending = { source: src, itemId: id };
       kbShowModal('Privacy for this item',
         inboxPrivacyDialogHtml('item', { private: it.private, access: it.access }, 'Default: owner and read-write see this item. A private item is visible only to the people checked.'),
@@ -66872,6 +67293,47 @@ function burnAreaChart() {
       if (!it || !it.private) return '';
       const n = (it.access || []).length;
       return '<span class="kc-pill inbox-private-pill" title="Private: only the selected people can see this item">🔒 private' + (n ? ' (' + n + ')' : '') + '</span> ';
+    }
+    // The card-level marking of a locked item: a tint class and a decorative
+    // watermark. The watermark is aria-hidden and non-interactive, so it is
+    // never announced and never a click target; the 🔒 private pill above and
+    // the item's lock button are what a screen reader hears. Both are read
+    // from the live payload on every render, so unlocking drops them at once
+    // (no reload) once fetchInbox re-renders the list.
+    function inboxItemPrivateClass(it) { return it && it.private ? ' is-private' : ''; }
+    function inboxItemPrivateWatermarkHtml(it) {
+      if (!it || !it.private) return '';
+      return '<span class="inbox-private-watermark" aria-hidden="true">private</span>';
+    }
+
+    // The way back from an access list that omitted the owner: list what is
+    // hidden from the caller and reopen the privacy dialog for each entry.
+    function inboxHiddenFromYouButtonHtml() {
+      if (!inboxPrivacyCanEdit()) return '';
+      return '<button type="button" class="hv-btn btn-secondary btn-sm inbox-hidden-from-you" data-action="inboxHiddenFromYouOpen" data-ux-tier="beginner" title="Items and folders whose privacy leaves you out" aria-label="Hidden from you">Hidden from you</button>';
+    }
+    function inboxHiddenFromYouHtml(entries, partial) {
+      const note = partial ? '<p class="muted-note">Some inbox sources could not be read, so this list may be incomplete.</p>' : '';
+      if (!Array.isArray(entries) || !entries.length) return note + '<p class="muted-note m-0">' + (partial ? 'No hidden entries found.' : 'Nothing is hidden from you.') + '</p>';
+      return note + '<ul class="inbox-hidden-list">' + entries.map(e => {
+        const label = escapeHtml(e.name || (e.kind === 'folder' ? e.folder_id : e.item_id) || 'unnamed');
+        const btn = e.kind === 'folder'
+          ? '<button type="button" class="hv-btn btn-sm" data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.folder_id) + '" data-arg1="' + escapeHtml(e.name || '') + '" data-arg-types="s,s">Change privacy</button>'
+          : '<button type="button" class="hv-btn btn-sm" data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="' + escapeHtml(e.source) + '" data-arg1="' + escapeHtml(e.item_id) + '" data-arg-types="s,s">Change privacy</button>';
+        return '<li class="inbox-hidden-entry">' + (e.kind === 'folder' ? '📁 ' : '') + label + ' ' + btn + '</li>';
+      }).join('') + '</ul>';
+    }
+    async function inboxHiddenFromYouOpen() {
+      if (!inboxPrivacyCanEdit()) return;
+      try {
+        const r = await fetch('/api/inbox/privacy/hidden');
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        _inboxHiddenEntries = Array.isArray(data.entries) ? data.entries : [];
+        kbShowModal('Hidden from you', inboxHiddenFromYouHtml(data.entries, data.partial), { width: '460px' });
+      } catch (e) {
+        showToast('Could not list hidden entries: ' + e.message, 'error');
+      }
     }
 
     // ── Inbox mail actions (hivecommons/hive#24422), on the folder shell:
@@ -80761,6 +81223,9 @@ function burnAreaChart() {
         case 'ocRenameSidebarGroup': ocRenameSidebarGroup(el.dataset.group); break;
         case 'ocRemoveSidebarGroup': ocRemoveSidebarGroup(el.dataset.group); break;
         case 'ocToggleSidebarGroup': ocToggleSidebarGroup(el); break;
+        case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;
+        case 'ocClankerAuthorize': ocClankerAuthorize(el); break;
+        case 'ocClankerBlock': ocClankerBlock(el); break;
         case 'switchConfigTab': switchConfigTab(el.dataset.tab || el.dataset.arg0); break;
         case 'applyCadenceTemplate': applyCadenceTemplate(el.dataset.arg0 || el.dataset.template); break;
         case 'nousSetMode': nousSetMode(el.dataset.mode || el.dataset.arg0); break;
@@ -92294,9 +92759,12 @@ function burnAreaChart() {
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
               const lane = clankerLanes[r] || {};
-              const hasLane = lane.lane === 'review_queue' || lane.lane === 'issue_lane';
+              const laneLabel = lane.lane === 'review_queue' ? 'review queue'
+                : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'issue_lane' ? 'issue lane' : '';
+              const hasLane = laneLabel !== '';
               const note = hasLane
-                ? ('work lane: ' + (lane.lane === 'review_queue' ? 'review queue' : 'issue lane') + ' (still needs a grant)')
+                ? ('work lane: ' + laneLabel + ' (still needs a grant)')
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
@@ -97324,6 +97792,19 @@ function burnAreaChart() {
         <div class="config-field">
           <label>Critical Percent ${settingHelpMark('settings', 'budget', 'Critical Percent', `When token usage exceeds this percentage of the total budget, the governor enters budget-critical mode: downgrading models to cheaper alternatives and potentially skipping non-essential kicks. Default is 90%.`)}</label>
           <input type="number" value="${b.criticalPct || 90}" data-change-action="gh45">
+        </div>
+        <div class="config-field">
+          <label>Budget pace advice ${yamlHint('governor.budget.pace_offload')}</label>
+          <select data-ux-tier="intermediate" data-change-action="budgetPaceMode"><option value="recommend" ${b.paceOffload === 'off' ? '' : 'selected'}>Show</option><option value="off" ${b.paceOffload === 'off' ? 'selected' : ''}>Off</option></select>
+          <div class="config-help">Suggests a role a contributor could take when the budget will run out early. The hive never moves a role by itself.</div>
+        </div>
+        <div class="config-field-row">
+          <div class="config-field"><label>Suggest above pace ${yamlHint('governor.budget.pace_offload_policy.upper_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceUpperRatio || 1.2}" data-ux-tier="advanced" data-change-action="budgetPaceUpper"></div>
+          <div class="config-field"><label>Back on pace below ${yamlHint('governor.budget.pace_offload_policy.lower_ratio')}</label><input type="number" step="0.05" min="0" value="${b.paceLowerRatio || 1}" data-ux-tier="advanced" data-change-action="budgetPaceLower"></div>
+        </div>
+        <div class="config-field">
+          <label>Never suggest these roles ${yamlHint('governor.budget.pace_offload_policy.never_offload[]')}</label>
+          <input type="text" value="${esc((b.paceNeverOffload || []).join(', '))}" data-ux-tier="advanced" data-change-action="budgetPaceNever">
         </div>
         <div class="config-field" style="margin-top:14px">
           <label>Per-Agent Exemptions ${settingHelpMark('settings', 'budget', 'Per-Agent Exemptions', `Exempt agents keep getting kicked even while an exhausted budget suppresses everyone else. Toggles apply immediately (no Save needed). The governor panel's global "ignore budget" checkbox bypasses enforcement for ALL agents; these exemptions are per-agent.`)}</label>
@@ -104255,7 +104736,7 @@ function burnAreaChart() {
         <hr class="config-section-rule">
         <div class="config-subgroup">Kick logs</div>
         <div class="config-field">
-          <label>Kick log source ${settingHelpMark('agent-logging', 'per-kick-log-history', 'Kick log source', `What each per-kick agent log — the archives on an agent&apos;s 🕘 kick history page and the live full log — is built from. <b>Scrollback</b> (default) is the tmux capture of what the CLI painted; tool output the CLI collapsed (&quot;(N lines hidden)&quot;) is not in it. <b>CLI transcript</b> renders the backend&apos;s own session transcript as plain text instead: every turn and every tool call with its full arguments (the shell command) and full output, timestamped, for this kick only. Transcript readers exist today for Copilot CLI and Claude Code; a backend without one, or a missing or unparseable transcript, falls back to the scrollback with one warning in the hive log. <b>Auto</b> uses the transcript when the backend has a reader and the transcript is usable, else the scrollback, silently. Applies to the next kick without a restart. Every log&apos;s header carries a <code>source:</code> line (also the source column on the kick history page) so you can verify which was used. <code>HIVE_KICK_LOG_SOURCE</code> on the deployment overrides this setting.`)}</label>
+          <label>Kick log source ${settingHelpMark('agent-logging', 'per-kick-log-history', 'Kick log source', `What each per-kick agent log — the archives on an agent&apos;s 🕘 kick history page and the live full log — is built from. <b>Scrollback</b> (default) is the tmux capture of what the CLI painted; tool output the CLI collapsed (&quot;(N lines hidden)&quot;) is not in it. <b>CLI transcript</b> renders the backend&apos;s own session transcript as plain text instead: every turn and every tool call with its full arguments (the shell command) and full output, timestamped, for this kick only. Transcript readers exist today for Copilot CLI, Claude Code and IBM Bob (its SQLite task store, read with node:sqlite); a backend without one, or a missing or unparseable transcript, falls back to the scrollback with one warning in the hive log. <b>Auto</b> uses the transcript when the backend has a reader and the transcript is usable, else the scrollback, silently. Applies to the next kick without a restart. Every log&apos;s header carries a <code>source:</code> line (also the source column on the kick history page) so you can verify which was used. <code>HIVE_KICK_LOG_SOURCE</code> on the deployment overrides this setting.`)}</label>
           <select data-change-action="markDirty" data-arg0="logging" data-arg1="kickLogSource" data-arg-types="s,s,v"${envLocked ? ' disabled' : ''}>${options}</select>
           ${lockNote}
         </div>`;
@@ -116372,6 +116853,7 @@ function burnAreaChart() {
           ['history', () => fetchTrendHistory().then(() => fetchHistory()).then(() => { dashboardSetInterval('history', fetchHistory, HISTORY_REFRESH_MS); })],
           ['budget-ignore', () => fetch('/api/budget-ignore').then(r => r.json()).then(d => { budgetIgnored = d.ignored; }).catch(console.error)],
           ['budget-history', () => fetchBudgetHistory().then(() => { dashboardSetInterval('budget-history', fetchBudgetHistory, HISTORY_REFRESH_MS); })],
+          ['budget-pace', () => fetchBudgetPace().then(() => { dashboardSetInterval('budget-pace', fetchBudgetPace, HISTORY_REFRESH_MS); })],
           ['nous-status', () => ensureNousPolling()],
           ['public-knowledge', () => fetchPublicKnowledgeSetting()],
           ['knowledge-stats', () => fetchKnowledgeStats().then(() => { dashboardSetInterval('knowledge-stats', fetchKnowledgeStats, KB_POLL_MS); })],
@@ -116612,6 +117094,10 @@ function burnAreaChart() {
       gh43: function (event, A) { markDirty('budget','totalTokens',Number(this.value)); },
       gh44: function (event, A) { markDirty('budget','periodDays',Number(this.value)); },
       gh45: function (event, A) { markDirty('budget','criticalPct',Number(this.value)); },
+      budgetPaceMode: function (event, A) { markDirty('budget','paceOffload',this.value); },
+      budgetPaceUpper: function (event, A) { markDirty('budget','paceUpperRatio',Number(this.value)); },
+      budgetPaceLower: function (event, A) { markDirty('budget','paceLowerRatio',Number(this.value)); },
+      budgetPaceNever: function (event, A) { markDirty('budget','paceNeverOffload',this.value.split(',').map(s=>s.trim()).filter(Boolean)); },
       gh85: function (event, A) { markDirty('budget','usd',Number(this.value)); },
       gh86: function (event, A) { markDirty('budget','coinBudget',Number(this.value)); },
       gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus(); },
