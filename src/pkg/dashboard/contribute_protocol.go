@@ -506,6 +506,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		AgentCLIVersion:      sanitizeCapabilityField(c.AgentCLIVersion),
 		RelayProtocolVersion: sanitizeCapabilityField(c.RelayProtocolVersion),
 		RelayVersion:         sanitizeCapabilityField(c.RelayVersion),
+		RelayStartedAt:       sanitizeCapabilityField(c.RelayStartedAt),
 		RelayCapabilities:    sanitizeCapabilityTokens(c.RelayCapabilities),
 		CredentialType:       sanitizeCapabilityField(c.CredentialType),
 		IsolationClass:       sanitizeCapabilityField(c.IsolationClass),
