@@ -84,6 +84,8 @@ func TestQueuePRAutoMergeHandlerReportsProwBinding(t *testing.T) {
 				case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 					// No reviews: the open change-request gate (#20067) passes.
 					json.NewEncoder(w).Encode([]any{})
+				case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/approved":
+					json.NewEncoder(w).Encode(map[string]string{"name": "approved"})
 				case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/labels/"+github.AutoMergeQueuedLabel:
 					http.NotFound(w, r)
 				case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/labels":
@@ -91,7 +93,7 @@ func TestQueuePRAutoMergeHandlerReportsProwBinding(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{"name": github.AutoMergeQueuedLabel})
 				case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/issues/7/labels":
 					labelAdded = true
-					json.NewEncoder(w).Encode([]map[string]any{{"name": github.AutoMergeQueuedLabel}})
+					json.NewEncoder(w).Encode([]map[string]any{{"name": github.AutoMergeQueuedLabel}, {"name": "approved"}})
 				case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":
 					reviewCreated = true
 					w.WriteHeader(http.StatusCreated)

@@ -366,7 +366,7 @@ func (g ReviewStallGroup) ReviewStallEvidence(dispatchEnabled bool, queueDepth i
 	if resolved := g.resolvedConfig(); resolved != "" {
 		fmt.Fprintf(&b, "resolved config: %s\n", resolved)
 	} else {
-		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewers.autoscale.enabled, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
+		b.WriteString("resolved config: review.require_approval, review.fan_out, review.reviewer_agents, review.reviewers.autoscale.enabled, review.trusted_approval_satisfies, governor.review_gate.mode, auto_merge.contributor_lane.require_reviewer_verdict\n")
 	}
 	fmt.Fprintf(&b, "affected cause: %s\n", strings.TrimSpace(g.Cause))
 	fmt.Fprintf(&b, "affected hives: %d\n", g.HiveCount())
@@ -406,7 +406,13 @@ func (g ReviewStallGroup) ReviewStallAction() string {
 	if g.Cause == ReviewStallCauseDispatchDisabled {
 		return "set review.require_approval: true (it implies review.fan_out; review.fan_out alone dispatches no reviewer) so the swarm can review these heads, or turn off the knob that requires the verdict; the gate cannot clear without a verdict."
 	}
-	return "free reviewer capacity for these repositories: add a replica to a fixed reviewer pool or set review.reviewers.autoscale.enabled: true."
+	// review.trusted_approval_satisfies (#24888, added after this action text
+	// was written) is a third remedy that costs no reviewer capacity: a trusted
+	// merger's APPROVED review on a held head stands in for the missing
+	// verdict, and the planner stops asking the swarm about that head. Name it
+	// so an operator with an already-approved head does not add capacity to
+	// clear a stall one config key clears (hivecommons/hive#25614).
+	return "free reviewer capacity for these repositories: add a replica to a fixed reviewer pool or set review.reviewers.autoscale.enabled: true; for heads a maintainer already approved, review.trusted_approval_satisfies: true lets that approval stand in for the verdict."
 }
 
 // ReviewStallCauseLabel is the observation kind for a stall, stable per cause

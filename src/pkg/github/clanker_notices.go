@@ -32,21 +32,26 @@ const clankerContributeURLPlaceholder = "{contribute_url}"
 // clankerContributeLinkText is the link text for the contributor page.
 const clankerContributeLinkText = "this hive's contributor page"
 
-// defaultClankerCloseMessage is the built-in close notice wording. The
-// linked-issues sentence sits on its own line so it can be dropped whole
-// when the PR links no issue.
-const defaultClankerCloseMessage = "Thanks for the pull request. This repository takes changes from people outside the project only through its contributor relay, so this PR has been closed.\n\n" +
-	"It is linked to {linked_issues}.\n\n" +
-	"Start on {contribute_url}: sign in with GitHub there and connect your relay.\n\n" +
-	"To contribute through the relay, follow {relay_setup_url}. You can also open an issue describing the change instead, and the project will pick it up from there."
+// clankerNoticeIssueFirst opens both built-in notices: an issue is what the
+// project wants from an author who is not in the contributor pool.
+const clankerNoticeIssueFirst = "Thanks for the pull request. **Please submit the problem or idea as an issue instead.** Once a maintainer accepts the issue, it goes into the queue to be worked on.\n\n" +
+	"Pull requests here are created by a shared pool of contributors, who are handed accepted issues to work on through the project's contributor relay. "
 
-// defaultClankerParkMessage is the built-in park notice wording: today's
-// notice, with the relay link rendered through the placeholder so the custom
-// and default texts share one renderer.
-const defaultClankerParkMessage = "Thanks for the PR. This hive only works changes from outside the project when they come through its contributor relay, " +
-	"so this PR is parked with the `{label}` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" +
-	clankerRequestedPointer + "\n\n" +
-	"Start on {contribute_url}: sign in with GitHub there and connect your relay."
+// clankerNoticeJoinPool closes both built-in notices. The contributor page
+// sentence sits on its own line so it can be dropped whole when the hive
+// knows no public origin.
+const clankerNoticeJoinPool = "Want to join the pool? Start on {contribute_url}: sign in with GitHub there and connect your relay.\n\n" +
+	"For full instructions, see {relay_setup_url}."
+
+// defaultClankerCloseMessage is the built-in close notice wording.
+const defaultClankerCloseMessage = clankerNoticeIssueFirst +
+	"This PR didn't come through the relay, so it has been closed.\n\n" +
+	clankerNoticeJoinPool
+
+// defaultClankerParkMessage is the built-in park notice wording.
+const defaultClankerParkMessage = clankerNoticeIssueFirst +
+	"This PR didn't come through the relay, so it is parked with the `{label}` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" +
+	clankerNoticeJoinPool
 
 // clankerRelaySetupLink renders the relay setup placeholder as a markdown
 // link.
@@ -142,8 +147,8 @@ func renderClankerNotice(marker, custom, builtIn string, linked []int, addendum 
 
 // ClankerNoticeDefaultText returns the built-in notice template for kind,
 // with its placeholders unfilled, for the dashboard's notice editor and its
-// reset control. The close template carries {linked_issues} and
-// {relay_setup_url}; the park template carries {label} and the relay link.
+// reset control. Both templates carry {contribute_url} and
+// {relay_setup_url}; the park template also carries {label}.
 func ClankerNoticeDefaultText(kind config.ClankerAction) string {
 	if kind == config.ClankerActionClose {
 		return defaultClankerCloseMessage

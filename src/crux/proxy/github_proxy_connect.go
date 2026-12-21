@@ -250,7 +250,8 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		if isClientHangup(handshakeErr) {
 			p.logger.Debug("proxy client hung up before TLS handshake", "error", handshakeErr)
 		} else {
-			p.logger.Warn("transparent proxy TLS handshake failed", "error", handshakeErr)
+			p.logger.Warn("transparent proxy TLS handshake failed", "agent", agentName, "host", host,
+				"tls_failure", classifyClientTLSError(handshakeErr), "error", handshakeErr)
 		}
 		return
 	}

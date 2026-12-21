@@ -819,7 +819,7 @@ Each per-UID agent runs with its own durable `HOME` under `/data/home/agents/<na
 | `.gemini/antigravity-cli/`, `.gemini/settings.json`, `oauth_creds.json`, `google_accounts.json`, `installation_id` | dir / file | yes | agy and Gemini CLI sign-in and settings |
 | `.gemini/GEMINI.md`, `.gemini/tmp/` | per-agent | **no** | Gemini's saved memory and session checkpoints |
 | `.bob/settings.json`, `.bob/settings/` | file / dir | yes | the auth-method/provider pins hive asserts for every bob agent |
-| `.bob/tmp/`, `.bob/trustedFolders.json` | per-agent | **no** | chat recordings and folder trust |
+| `.bob/tmp/`, `.bob/trustedFolders.json`, `.bob/db/` | per-agent | **no** | chat recordings, folder trust, and the bobshell 2.x task store (`bob.db`, the kick log transcript source) |
 | `.copilot/config.json` | file | yes | the Copilot CLI token map |
 | `.copilot/session-state/` | per-agent | **no** | Copilot CLI transcripts |
 | `.claude.json`, `.bash_history`, `.npm/`, `.local/`, `.gitconfig` | per-agent | **no** | contended session identity, shell history, npm cache, XDG data/state, git identity |
@@ -1311,22 +1311,24 @@ agents:
 ### Budget pace offload
 
 When the inference budget is on pace to run out before the window resets, the
-governor can hand a hive agent role to an eligible contributor and hand it back
-once the pace recovers ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+governor can suggest a hive agent role that a connected contributor could take.
+This is advice only: it never moves a role. To have contributors do a role's
+work on their own inference, use
+[contributor-first lanes](#contributor-first-lanes-contributor_first).
 
 ```yaml
 governor:
   budget:
-    pace_offload: recommend      # off | recommend | on; default recommend
+    pace_offload: recommend      # off | recommend (on is accepted and means the same as recommend)
     pace_offload_policy:
-      upper_ratio: 1.2           # offload while actual / expected spend is above this
-      lower_ratio: 1.0           # hand back below this; must be below upper_ratio
-      max_roles: 2               # roles offloaded at once
-      min_step_minutes: 30       # minimum time between two automatic steps
-      never_offload: [ci-maintainer] # roles kept on the hive
-      stopped: false             # kill switch for automatic steps
+      upper_ratio: 1.2           # recommend a role while actual / expected spend is above this
+      lower_ratio: 1.0           # stop recommending below this; must be below upper_ratio
+      max_roles: 2               # roles recommended at once
+      min_step_minutes: 30       # minimum time between two recommendation changes
+      never_offload: [ci-maintainer] # roles never recommended
+      stopped: false             # stops the recommendation entirely
       min_elapsed_pct: 5         # no pace before this much of the window has passed
-      role_cooldown_steps: 4     # step cool-downs before a handed-back role goes again
+      role_cooldown_steps: 4     # step cool-downs before a role is recommended again
 ```
 
 The pace compares the spend so far with the spend expected at this point of the
@@ -1337,8 +1339,8 @@ contributor relays that could take one: online, with a model the hive accepts,
 in an approved tier (`trusted`, `merger` or `advisor`) and not already working
 that role. It logs the step it recommends whenever that changes.
 
-**Show-only for now.** In every mode, `on` included, the governor only shows
-the recommendation; it does not yet assign roles. Read it at
+**Advice only.** In every mode, `on` included, the governor only shows the
+recommendation. Read it at
 `GET /api/governor/budget-pace` or with the admin MCP's `budget_pace_read`;
 `acting` is `false` and, under `on`, `note` says so. With no token budget
 (`total_tokens: 0`), the pace uses the longest account-wide window the

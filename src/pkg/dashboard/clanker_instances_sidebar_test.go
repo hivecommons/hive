@@ -20,11 +20,12 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 		`' data-action="ocToggleClankerInstances"'`,
 		`' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"'`,
 		`' aria-controls="' + esc(domKey) + '"'`,
-		// Aggregate content is unchanged: role, @login, ×N and the badge.
+		// Aggregate content is unchanged: role, @login, ×N and the badge,
+		// with the not-authorized lock pill last when a row carries one.
 		`<span class="oc-clanker-owner">@' + esc(login) + '</span>`,
 		`'<span class="oc-clanker-count">×' + esc(String(n)) + '</span>'`,
 		`aria-label="Runs in a ClankeR">ClankeR</span>'`,
-		`badge + '</button>' +`,
+		`badge + unauthPill + '</button>' +`,
 		// Expanded state persists through the sidebar's existing mechanism.
 		`localStorage.getItem('hive-sidebar-collapsed')`,
 		`saved[key] = collapsed;`,
@@ -42,8 +43,11 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 		// Both transports render; only a non-relay carries the marker.
 		`transport !== 'relay'`,
 		`'<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">'`,
-		// The toggle is wired into the shared action delegation.
+		// The toggle is wired into the shared action delegation, and so are
+		// the owner's not-authorized actions.
 		`case 'ocToggleClankerInstances': ocToggleClankerInstances(el); break;`,
+		`case 'ocClankerAuthorize': ocClankerAuthorize(el); break;`,
+		`case 'ocClankerBlock': ocClankerBlock(el); break;`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("generated sidebar is missing Clanker-instance wiring %q (run make dashboard-gen)", want)
@@ -67,6 +71,38 @@ func TestClankerInstanceExpandWiring(t *testing.T) {
 	for _, want := range []string{"esc(ref)", "esc(title)", "esc(state)", "esc(url)"} {
 		if !strings.Contains(itemFn, want) {
 			t.Errorf("_clankerActiveItemHTML does not escape %q", want)
+		}
+	}
+}
+
+// TestClankerGroupKeyIsRoleAndLoginOnly pins the operator's grouping rule at
+// the bundle level: ONE top-level row per (role, login) across BOTH transports.
+// The key once appended ":external:<instance>" for presence-heartbeat rows, so
+// a five-worker reviewer farm rendered five separate "reviewer @login" rows
+// while relay instances of the same role grouped into one "×N" row. The
+// instances (and their items) must live in the child rows, never in the key.
+func TestClankerGroupKeyIsRoleAndLoginOnly(t *testing.T) {
+	page := indexHTML(t)
+	keyFn := jsFunc(t, page, "_clankerGroupKey")
+	// Comments may name the transports; the KEY may not read them. The check
+	// is on member accesses and the split literal, not on prose.
+	for _, forbidden := range []string{".transport", ".instance", ":external:"} {
+		if strings.Contains(keyFn, forbidden) {
+			t.Errorf("_clankerGroupKey still reads %q; grouping must be role+login only: %s", forbidden, keyFn)
+		}
+	}
+	if !strings.Contains(keyFn, `String((a && a.role) || '') + ':' + String((a && a.login) || '')`) {
+		t.Errorf("_clankerGroupKey lost its role:login key: %s", keyFn)
+	}
+	// The aggregate row and its panel are keyed by the pair alone, so two
+	// instances of one pair can never render two parents.
+	renderFn := jsFunc(t, page, "ocUpdateSidebarAgents")
+	for _, want := range []string{
+		`const domKey = _clankerDomKey(role, login);`,
+		`const persistKey = _clankerPersistKey(role, login);`,
+	} {
+		if !strings.Contains(renderFn, want) {
+			t.Errorf("ocUpdateSidebarAgents must key a group's DOM by role+login only, missing %q", want)
 		}
 	}
 }

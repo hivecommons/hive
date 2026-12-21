@@ -5,12 +5,16 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 
 `GET /api/stage-tracker` adds independent PR `ci_activity`, `review_activity`
 and `code_activity` observations, also copied to `linked_prs[]`. Each is
-`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_skipped?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?}`.
+`{head, state, caption, detail?, actor?, source, observed_at?, since?, blocker?, url?, active?, checks_passed?, checks_total?, checks_failed?, checks_failing?, checks_pending?, checks_skipped?, checks_stuck?, stuck_since?, perspectives_done?, perspectives_total?, perspectives?, tide?}`.
 These are display evidence, **not merge authorization**. An absent timestamp
 means unknown freshness; a different head invalidates the observation.
 `detail?` is the longer, plain-language sentence behind caption. `checks_failing?`
 and `checks_pending?` are string lists of check names; `perspectives?` list
-per-perspective verdicts on the head. `checks_stuck?` names the pending checks
+per-perspective verdicts on the head. `tide?` (on `ci_activity` only) is Prow's
+Tide commit status on the head while it has not concluded success, as
+`{state, conclusion?, description?, url?}`; it stays out of the check counts, and
+the merge-gate row reads Tide's description and names a missing `lgtm` /
+`approved` label from it ([#25635](https://github.com/hivecommons/hive/issues/25635)). `checks_stuck?` names the pending checks
 that have been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER`
 (default `2h`) and `stuck_since?` is when the oldest of them started: such a
 check is not running in any useful sense, and when every pending check is stuck
@@ -151,7 +155,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:495` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:496` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:497` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2358` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2372` |
 
 ### Activity observation provenance
 

@@ -129,6 +129,14 @@ type ContributorConnection struct {
 	resolvedModel       string
 	resolvedModelSource string
 	resolvedModelStatus string
+	// modelsUsed is the current task's model breakdown (hivecommons/hive
+	// #25038), refreshed on every frame that carries it so the run booked at
+	// task end — including an abandoned one, which has no terminal frame —
+	// reads the last report. Nil until a relay that reports breakdowns has a
+	// task in flight. modelsUsedTask is the task that report belongs to; the
+	// first frame for a different task drops it.
+	modelsUsed     []RunModelUsage
+	modelsUsedTask string
 	// modelPendingSince is when this relay was admitted without a model under
 	// contribute_reject_unknown_models (#24113); zero once it reported an
 	// accepted one, or when it was never pending. No work is assigned while
@@ -765,6 +773,13 @@ type WSMessage struct {
 	// total tokens for the executor, prewalk planner and advisor. Optional
 	// and additive; nil means no report, which is unknown, never zero.
 	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
+	// ModelsUsed is the per-run model breakdown a relay reads from its task
+	// session's own records (hivecommons/hive#25038): every model the main
+	// thread and the subagents used, each with its turn count. Optional and
+	// additive on task_progress and the terminal frames; an older relay
+	// omits it and an older hub ignores it. Model stays the main model;
+	// display only, never routing authority.
+	ModelsUsed []RunModelUsage `json:"models_used,omitempty"`
 	// KnowledgeLoaded is optional on auth_response/knowledge_state: nil means an
 	// old relay did not report whether ~/agent.md loaded, not false.
 	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
@@ -1394,8 +1409,10 @@ type ActivityEntry struct {
 	// (#21979), else omitted.
 	AdvisorState string `json:"advisor_state,omitempty"`
 	Task         string `json:"task,omitempty"`
-	// Reason is the bounded, scrubbed failure reason carried ONLY by "failed"
-	// entries, so the feed says why a run failed instead of just that it did.
+	// Reason is the bounded, scrubbed failure reason carried by "failed"
+	// entries, so the feed says why a run failed instead of just that it did,
+	// and by "completed" entries whose verdict is not shipped
+	// (hivecommons/hive#25715): the hub's reason the run produced no PR.
 	Reason string `json:"reason,omitempty"`
 	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253),
 	// when the connection reported them.
@@ -1415,6 +1432,11 @@ type ActivityEntry struct {
 	// entries retained from older hubs, which render exactly as before.
 	PRURL string `json:"pr_url,omitempty"`
 	PRRef string `json:"pr_ref,omitempty"`
+	// Verdict is the hub's normalized completion verdict on a "completed"
+	// entry (hivecommons/hive#25715): shipped, idle, no_work_needed,
+	// blocked, needs_decision or wrong_base. Omitted on every other entry and
+	// on entries retained from older hubs, which render exactly as before.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
@@ -2490,14 +2512,25 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 }
 
 // addCompletedActivity books a "completed" feed entry carrying the pull
-// request the run opened (hivecommons/hive#24397). verifiedPR must be the
-// hub's own verified PR URL; "" books the entry with no PR, as before.
-func (h *ContributeWSHub) addCompletedActivity(verifiedPR, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntry("", verifiedPR, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+// request the run opened (hivecommons/hive#24397) and the hub's verdict
+// (hivecommons/hive#25715). verifiedPR must be the hub's own verified PR
+// URL; "" books the entry with no PR. verdictReason is shown only when the
+// verdict is not shipped: it says why the run produced no PR.
+func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReason, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	reason := ""
+	if verdict != completionVerdictShipped {
+		reason = verdictReason
+	}
+	h.addActivityEntryVerdict(reason, verifiedPR, verdict, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntry is the one place a feed entry is built and appended.
+// addActivityEntry is addActivityEntryVerdict with no verdict.
 func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityEntryVerdict(reason, verifiedPR, "", username, action, role, cli, model, effort, effortSource, task, advisor...)
+}
+
+// addActivityEntryVerdict is the one place a feed entry is built and appended.
+func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2554,6 +2587,7 @@ func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action,
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
+		entry.Verdict = verdict
 	}
 	if adv.ModelSource != "" {
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
@@ -2980,6 +3014,7 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		ResolvedModel:       c.resolvedModel,
 		ResolvedModelSource: c.resolvedModelSource,
 		ResolvedModelStatus: c.resolvedModelStatus,
+		ModelsUsed:          c.modelsUsed,
 		AdvisorModel:        c.advisorModel,
 		AdvisorEffort:       c.advisorEffort,
 		Role:                c.role,
@@ -5999,6 +6034,10 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 		}
 		// #23359: a mid-session model change carries its provenance with it.
 		s.contributor.setModelProvenanceLocked(msg)
+		// #25038: and the task's model breakdown with it, so a run that
+		// never sends a terminal frame (abandoned, disconnected) is booked
+		// with the last report.
+		s.contributor.setModelsUsedLocked(msg.TaskID, msg.ModelsUsed)
 		// #21934: the phase of the held task. With no task the running model
 		// is only a selection, not evidence that a role did any work. The
 		// first executor report for a task is the handoff, booked once per
@@ -6122,7 +6161,14 @@ func (s *wsSession) applyTerminalModelSource(msg WSMessage) {
 // applyTerminalModelSourceLocked is applyTerminalModelSource for a caller
 // already holding s.contributor.mu.
 func (s *wsSession) applyTerminalModelSourceLocked(msg WSMessage) {
-	if s.contributor == nil || msg.ModelSource == "" {
+	if s.contributor == nil {
+		return
+	}
+	// #25038: the per-task model breakdown refreshes even on the
+	// preserved-evidence path below — the terminal frame is the task's last
+	// and most complete report of what its session used.
+	s.contributor.setModelsUsedLocked(msg.TaskID, msg.ModelsUsed)
+	if msg.ModelSource == "" {
 		return
 	}
 	c := s.contributor
@@ -6150,6 +6196,23 @@ func (c *ContributorConnection) setModelProvenanceLocked(msg WSMessage) {
 		c.profile.ResolvedModel = c.resolvedModel
 		c.profile.ResolvedModelSource = c.resolvedModelSource
 	}
+}
+
+// setModelsUsedLocked records the model breakdown a relay reported for the
+// task in flight (hivecommons/hive#25038), bounded by sanitizeModelsUsed.
+// The breakdown belongs to one task: the first frame naming a different task
+// drops the previous task's report, and a frame that carries none keeps the
+// last report for the SAME task — it is an older relay or a backend whose
+// transcripts expose no models, never a report of "one model only".
+func (c *ContributorConnection) setModelsUsedLocked(taskID string, reported []RunModelUsage) {
+	if taskID != "" && taskID != c.modelsUsedTask {
+		c.modelsUsedTask = taskID
+		c.modelsUsed = nil
+	}
+	if len(reported) == 0 {
+		return
+	}
+	c.modelsUsed = sanitizeModelsUsed(reported)
 }
 
 // setResolvedModelStatusLocked records the relay-reported lookup status on
@@ -6296,6 +6359,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			var prDetail ghpkg.PRVerification
 			if completedTask != nil {
 				prDetail = h.verifyReportedPRForTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername)
+				// #25717: a relay that opened the PR with the hive's App
+				// token has the App bot as its author, not the contributor.
+				prDetail = h.acceptRelayAppTokenPR(completedTask, prDetail, msg.PRURL, taskIssuedAt)
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
@@ -6606,8 +6672,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
 			// #24397: the feed names the PR the run opened — the VERIFIED one
-			// only, never the relay's unverified msg.PRURL.
-			h.addCompletedActivity(verifiedPR, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
+			// only, never the relay's unverified msg.PRURL. #25715: the entry
+			// also carries the hub's verdict, and for a run without a PR its
+			// reason, so the feed never draws a run that produced nothing as a
+			// green "completed".
+			h.addCompletedActivity(verifiedPR, verdict, verdictReason, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task complete",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,
@@ -6652,6 +6721,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				ResolvedModel:       s.contributor.resolvedModel,
 				ResolvedModelSource: s.contributor.resolvedModelSource,
 				ResolvedModelStatus: s.contributor.resolvedModelStatus,
+				ModelsUsed:          s.contributor.modelsUsed,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
@@ -7049,6 +7119,7 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				ResolvedModel:       s.contributor.resolvedModel,
 				ResolvedModelSource: s.contributor.resolvedModelSource,
 				ResolvedModelStatus: s.contributor.resolvedModelStatus,
+				ModelsUsed:          s.contributor.modelsUsed,
 				Effort:              s.contributor.reasoningEffort,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,

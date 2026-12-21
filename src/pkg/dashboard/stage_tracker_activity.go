@@ -66,6 +66,58 @@ type StageTrackerActivity struct {
 	// (dissent preserved) so the tooltip can explain a settled review
 	// (hivecommons/hive#16617).
 	Perspectives []StageTrackerPerspective `json:"perspectives,omitempty"`
+	// Tide is Prow's merge-bot status on the current head when it is not
+	// successful. Prow states the missing merge prerequisites in its
+	// description ("Not mergeable. Needs approved, lgtm labels."), so the
+	// merge-gate row can name the real blocker instead of saying only
+	// "waiting on the merge queue" (hivecommons/hive#25635).
+	Tide *StageTrackerTide `json:"tide,omitempty"`
+}
+
+// StageTrackerTide is one non-successful Tide commit status on the head.
+type StageTrackerTide struct {
+	State       string `json:"state"`
+	Conclusion  string `json:"conclusion,omitempty"`
+	Description string `json:"description,omitempty"`
+	URL         string `json:"url,omitempty"`
+}
+
+// Pending reports a Tide status that has not concluded success.
+func (t *StageTrackerTide) Pending() bool {
+	return t != nil && !(t.State == "completed" && t.Conclusion == "success")
+}
+
+// stageTrackerTideOnHead returns the newest Tide status on the head, or nil
+// when the head carries none or the only one observed succeeded.
+func stageTrackerTideOnHead(a *github.PRCIActivity) *StageTrackerTide {
+	newest := stageTrackerNewestPendingTide(a)
+	if newest == nil {
+		return nil
+	}
+	return &StageTrackerTide{State: newest.State, Conclusion: newest.Conclusion, Description: strings.TrimSpace(newest.Description), URL: newest.URL}
+}
+
+// stageTrackerNewestPendingTide returns the newest Tide check on the PR's
+// head, or nil when there is none or it already succeeded. It is the one
+// selection rule both the row's tide field and the CI detail read.
+func stageTrackerNewestPendingTide(a *github.PRCIActivity) *github.PRActivityCheck {
+	if a == nil {
+		return nil
+	}
+	var newest *github.PRActivityCheck
+	for i := range a.Checks {
+		check := &a.Checks[i]
+		if !strings.EqualFold(check.Name, stageTrackerTideContext) || (check.Head != "" && !strings.EqualFold(check.Head, a.Head)) {
+			continue
+		}
+		if newest == nil || (check.Since != nil && (newest.Since == nil || check.Since.After(*newest.Since))) {
+			newest = check
+		}
+	}
+	if newest == nil || (newest.State == "completed" && newest.Conclusion == "success") {
+		return nil
+	}
+	return newest
 }
 
 // StageTrackerPerspective is one perspective's current verdict on the head
@@ -91,6 +143,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	}
 	// The gates stay on `full`: Tide's words and link are read from it.
 	full := a
+	out.Tide = stageTrackerTideOnHead(full)
 	a = stageTrackerCITestActivity(a)
 	out.Source, out.ObservedAt = a.Source, a.ObservedAt
 	if a.RequiredSource != "" {
@@ -401,17 +454,8 @@ func stageTrackerAttachTide(out *StageTrackerActivity, a *github.PRCIActivity, w
 	if len(waiting) == 0 || out.State == "passing" {
 		return
 	}
-	var tide *github.PRActivityCheck
-	for i := range a.Checks {
-		check := &a.Checks[i]
-		if !strings.EqualFold(check.Name, stageTrackerTideContext) || (check.Head != "" && !strings.EqualFold(check.Head, a.Head)) {
-			continue
-		}
-		if tide == nil || (check.Since != nil && (tide.Since == nil || check.Since.After(*tide.Since))) {
-			tide = check
-		}
-	}
-	if tide == nil || (tide.State == "completed" && tide.Conclusion == "success") {
+	tide := stageTrackerNewestPendingTide(a)
+	if tide == nil {
 		return
 	}
 	if desc := strings.TrimSpace(tide.Description); desc != "" {

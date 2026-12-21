@@ -364,6 +364,9 @@ type Client struct {
 	// the same demand snapshot. Nil keeps the legacy label-first path for
 	// clients with no ledger (standalone use, tests).
 	issueClaimCommit IssueClaimCommit
+	// issueClaimRelease drops an agent's own claim when its relayed comment
+	// says `/unclaim` (issue_agent_unclaim.go). Nil releases nothing.
+	issueClaimRelease IssueClaimRelease
 	// issueClaimBundle is the claim-time correlation gate
 	// (issue_claim_bundle.go, hivecommons/hive#22416): a `claim` on a child
 	// whose work bundle is formable lands on the family root instead. Nil
@@ -839,6 +842,10 @@ type Client struct {
 	// re-installs it while the PR-request watcher goroutine may be reading it.
 	hiveIdentityMu sync.RWMutex
 	hiveIdentity   HiveIdentity
+	// relayOwnPRs remembers the open PRs ("repo#number") whose body carried a
+	// contributor relay's footer, because a later body edit can drop it
+	// (hivecommons/hive#25677).
+	relayOwnPRs sync.Map
 	// commitTrees memoizes "owner/repo@commitSHA" -> tree SHA for the
 	// duplicate-payload guard (pr_duplicate_tree.go, #5111). A commit's tree
 	// can never change, so unlike defaultBranches this cache has no staleness
@@ -4068,6 +4075,18 @@ func (c *Client) fetchFailureExcerpts(ctx context.Context, owner, repo string, r
 			}
 			msgs = append(msgs, msg)
 		}
+		if len(msgs) == 0 {
+			// No annotations: an app check such as DCO says why only in its
+			// summary (hivecommons/hive#25690).
+			if run, _, err := c.client.Checks.GetCheckRun(ctx, owner, repo, id); err == nil {
+				for _, line := range checkSummaryLines(run.GetOutput().GetSummary()) {
+					if !seen[line] {
+						seen[line] = true
+						msgs = append(msgs, line)
+					}
+				}
+			}
+		}
 		// A bare "exit code N" annotation only earns a slot when the run
 		// has no more informative message to report.
 		if len(msgs) > 1 {
@@ -4444,6 +4463,11 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	if err := c.ensureLabel(ctx, owner, repoName, label); err != nil {
 		return res, fmt.Errorf("ensuring %s label: %w", label, err)
 	}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		if err := c.ensureLabel(ctx, owner, repoName, prowApprovedLabel); err != nil {
+			return res, fmt.Errorf("ensuring %s label: %w", prowApprovedLabel, err)
+		}
+	}
 	body := fmt.Sprintf("Approved by @%s for Hive auto-merge on green CI.", queuedBy)
 	if note = strings.TrimSpace(note); note != "" {
 		body += "\n\n" + note
@@ -4496,8 +4520,21 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 		}
 		c.info("auto-merge queue: the PR is the hive's own, approval left as a comment instead of a review", "repo", full, "pr", number, "queued_by", queuedBy, "head", headSHA)
 	}
-	if err := c.AddLabels(ctx, full, number, []string{label}); err != nil {
-		return res, fmt.Errorf("adding %s label: %w", label, err)
+	// Tide needs both `lgtm` and `approved` on the head. The queue used to
+	// apply only the configured merge label (`lgtm` on a Prow repo) and bind
+	// the prow/lgtm status, so a queue-merge decision left Tide pending
+	// "Needs approved, lgtm labels" forever: the row claimed it was queued
+	// for merge and nothing could merge it (hivecommons/hive#25635). The
+	// operator's decision is an approval, so the App records the approve
+	// plugin's `approved` label beside `lgtm` for the head it was made on.
+	// Prow removes the label when the head moves, so this never outlives the
+	// reviewed head.
+	labels := []string{label}
+	if strings.EqualFold(label, prowLgtmLabel) {
+		labels = append(labels, prowApprovedLabel)
+	}
+	if err := c.AddLabels(ctx, full, number, labels); err != nil {
+		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
 	}
 	if strings.EqualFold(label, prowLgtmLabel) {
 		if err := c.bindProwLgtm(ctx, owner, repoName, number, headSHA, queuedBy); err != nil {

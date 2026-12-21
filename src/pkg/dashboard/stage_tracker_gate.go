@@ -54,6 +54,67 @@ const (
 	gateWaitMergeQueue    = "merge-queue"
 )
 
+// The labels Prow's Tide requires on a head before it merges one.
+const (
+	stageTrackerProwLgtmLabel     = "lgtm"
+	stageTrackerProwApprovedLabel = "approved"
+)
+
+// stageTrackerMergeQueueMissingLabels names the Tide labels absent from the
+// row's labels, in the order Tide needs them. Only called when Tide is
+// pending on the head, so a non-Prow repo (no Tide status) never gets a claim
+// about labels its merger does not read.
+func stageTrackerMergeQueueMissingLabels(labels []string) []string {
+	has := func(want string) bool {
+		for _, l := range labels {
+			if strings.EqualFold(strings.TrimSpace(l), want) {
+				return true
+			}
+		}
+		return false
+	}
+	var missing []string
+	for _, want := range []string{stageTrackerProwLgtmLabel, stageTrackerProwApprovedLabel} {
+		if !has(want) {
+			missing = append(missing, want)
+		}
+	}
+	return missing
+}
+
+// stageTrackerMergeQueueWaitText builds the merge-gate wait sentence. Tide's
+// pending status says what the merge still needs; when the row's labels show
+// one of Tide's labels is missing, that label is named first, then Tide's own
+// words. A row nothing can name keeps the historical "the merge queue"
+// (hivecommons/hive#25635).
+func stageTrackerMergeQueueWaitText(it StageTrackerItem) string {
+	text := "the merge queue"
+	var tide *StageTrackerTide
+	if it.CIActivity != nil {
+		tide = it.CIActivity.Tide
+	}
+	if !tide.Pending() {
+		if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
+			text += " (" + strings.TrimSpace(mg.Reason) + ")"
+		}
+		return text
+	}
+	var why []string
+	if missing := stageTrackerMergeQueueMissingLabels(it.Labels); len(missing) > 0 {
+		why = append(why, "missing "+strings.Join(missing, " and ")+" "+pluralVerb(len(missing), "label", "labels"))
+	}
+	if d := strings.TrimSpace(tide.Description); d != "" {
+		why = append(why, "tide, Prow's merge bot, is pending: "+d)
+	} else {
+		why = append(why, "tide, Prow's merge bot, is pending on this head")
+	}
+	text += " (" + strings.Join(why, "; ") + ")"
+	if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
+		text += " (" + strings.TrimSpace(mg.Reason) + ")"
+	}
+	return text
+}
+
 // The CI states a row's decision verbs depend on (human_gate.ci). A red or
 // inconclusive head offers no approval and no merge: the one thing a person
 // can usefully ask for there is a fix. The SPA's
@@ -478,13 +539,32 @@ func stageTrackerHumanGateWaitingOn(it StageTrackerItem, now time.Time) *StageTr
 		}
 	}
 	if it.Stage >= trackerNumberAwaitingMerge || it.MergeGate != nil || it.MergeTrain != nil {
-		text := "the merge queue"
-		if mg := it.MergeGate; mg != nil && strings.TrimSpace(mg.Reason) != "" {
-			text += " (" + strings.TrimSpace(mg.Reason) + ")"
-		}
-		return &StageTrackerHumanGateWait{Kind: gateWaitMergeQueue, Text: text}
+		return &StageTrackerHumanGateWait{Kind: gateWaitMergeQueue, Text: stageTrackerMergeQueueWaitText(it)}
 	}
 	return nil
+}
+
+// stageTrackerLogMergeQueueBlockers writes one Debug line per item per
+// tracker build (the build reruns on every webhook, so Info would flood)
+// naming an item that sits at the merge gate and still cannot merge, with
+// the reason the row carries. The fall-back loop used to be invisible:
+// the row said "waiting on the merge queue" and no log said which label or
+// check was missing (hivecommons/hive#25635).
+func (s *Server) stageTrackerLogMergeQueueBlockers(items []StageTrackerItem) {
+	if s == nil || s.deps == nil || s.deps.Logger == nil {
+		return
+	}
+	for _, it := range items {
+		if it.Kind != "pr" || it.Stage < trackerNumberAwaitingMerge {
+			continue
+		}
+		gate := it.HumanGate
+		if gate == nil || gate.WaitingOn == nil || gate.WaitingOn.Kind != gateWaitMergeQueue {
+			continue
+		}
+		s.deps.Logger.Debug("stage/080 item cannot merge yet",
+			"repo", it.Repo, "number", it.Number, "head", it.Head, "reason", gate.WaitingOn.Text)
+	}
 }
 
 // stageTrackerHumanGateSpan prints a wait as whole hours or minutes.

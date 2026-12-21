@@ -98,6 +98,39 @@ func TestMergeNowRefusesPendingDCO(t *testing.T) {
 	assertMergeNowWroteNothing(t, srv, mock)
 }
 
+// TestQueueMergeRefusesFailingDCO: the queue-merge red refusal reads the
+// same summary as merge-now's CI gate, where the DCO sign-off is counted
+// apart from the CI checks. A red sign-off must refuse queue-merge too — the
+// sweep's merge gate refuses on it, so queueing would park the row in the
+// merge band on a head that can never merge (hivecommons/hive#25635).
+func TestQueueMergeRefusesFailingDCO(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prDCORed: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"queue-merge","type":"pr"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not queue") || !strings.Contains(w.Body.String(), "DCO") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMergeNowWroteNothing(t, srv, mock)
+	if actions := decisionAuditActions(srv); slices.Contains(actions, auditRepoItemDecisionQueue) {
+		t.Fatalf("a refused queue-merge must not audit a queue: %v", actions)
+	}
+}
+
+// TestQueueMergeWaitsForPendingDCO: a sign-off that has not concluded is a
+// running check, and the queue is allowed to wait for those: a pending DCO
+// does not refuse queue-merge.
+func TestQueueMergeWaitsForPendingDCO(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prDCOPending: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"queue-merge","type":"pr"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("queue-merge on a pending-DCO head: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(mock.merges) != 0 {
+		t.Fatalf("queue-merge must not merge: %v", mock.merges)
+	}
+}
+
 // TestMergeNowRefusesMovedHead: the head the row showed is no longer the PR
 // head, so merge-now refuses instead of merging a version nobody saw.
 func TestMergeNowRefusesMovedHead(t *testing.T) {

@@ -140,6 +140,8 @@ flag accepts `completed` or `not_planned` (also as `--state-reason=value`).
 Omitting it leaves GitHub's default (`completed`). The flag is ignored when
 closing a pull request and does not bypass any close gate for issues.
 
+Pass `--override-reason "<text>"` (or `--body`) to say why you are closing. The hive posts that text on the item just before it closes it, so the reader sees the reason. On a person's bug report under the reporter-confirmation gate, the same text is posted inside the override note instead.
+
 A `close` request for an issue that still has an open GitHub sub-issue is
 refused: the request is parked as `.denied`, never retried, and the result
 carries the reason (`issue close refused: <owner/repo>#<n> has 2 open
@@ -675,6 +677,12 @@ never as individual work. Kicks apply the same rule: such children are
 withheld from every other lane's list (named in its in-flight note) and from
 the contributor relay's offers, and a work package is listed ahead of single
 issues — only a human-filed, priority-labelled issue precedes it.
+
+An agent gives its own claim back with a `comment` request that has `/unclaim`
+on its own line or at the end of a line. The hive posts the comment, releases
+the claim at once and makes the issue available again. It releases only the
+claim held by the agent that asked, never one held by a person, a contributor
+or another agent.
 
 ### Filing your own next step
 

@@ -50,6 +50,22 @@ func RebindPendingHead(state DispatchState, repo string, number int, perspective
 	return state, true
 }
 
+// SetPendingBodyDigest sets the body digest of the pending rows for one PR
+// perspective at head, after a verdict for the PR's current head moved them
+// there: the review they wait for read the current title and body
+// (hivecommons/hive#25637).
+func SetPendingBodyDigest(state DispatchState, repo string, number int, perspective Perspective, head, bodyDigest string) DispatchState {
+	out := make([]PendingReview, len(state.Pending))
+	copy(out, state.Pending)
+	for i := range out {
+		if out[i].Perspective == perspective && samePRHead(out[i].Repo, out[i].Number, out[i].HeadSHA, repo, number, head) {
+			out[i].BodyDigest = bodyDigest
+		}
+	}
+	state.Pending = out
+	return state
+}
+
 // HeadMoveRebind is one pending row the planner carried from the head it was
 // dispatched against to the PR's current head.
 type HeadMoveRebind struct {

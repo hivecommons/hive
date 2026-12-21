@@ -276,3 +276,64 @@ func TestStageTrackerHumanGateAnsweredVia(t *testing.T) {
 		})
 	}
 }
+
+// TestStageTrackerMergeQueueWaitNamesTideBlocker is hivecommons/hive#25635:
+// a PR at the merge gate whose only non-passing status is Tide's pending
+// "Not mergeable. Needs approved, lgtm labels." must say which label is
+// missing, not only "waiting on the merge queue". When the labels are all
+// present the row keeps Tide's own words.
+func TestStageTrackerMergeQueueWaitNamesTideBlocker(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	const head = "47598f58eb89a09f9bc94895773c88849cdf2cf2"
+	tide := func() *github.PRCIActivity {
+		return &github.PRCIActivity{Head: head, Required: []string{"build-and-test"}, RequiredKnown: true, RequiredChecks: []github.PRRequiredCheck{{Name: "build-and-test"}},
+			Checks: []github.PRActivityCheck{
+				{Name: "build-and-test", State: "completed", Conclusion: "success", Head: head},
+				{Name: stageTrackerTideContext, State: "pending", Kind: "commit_status", Head: head,
+					Description: "Not mergeable. Needs approved, lgtm labels."},
+			}}
+	}
+	row := func(labels ...string) StageTrackerItem {
+		return StageTrackerItem{Repo: "hivecommons/hive", Number: 25635, Kind: "pr", Stage: 80, Head: head,
+			Labels: labels, CIActivity: stageTrackerCIActivity(github.PullRequest{HeadSHA: head, CIActivity: tide()}, now)}
+	}
+
+	missingApproved := stageTrackerHumanGateFor(row("lgtm", "size/M"), now)
+	if missingApproved == nil || missingApproved.WaitingOn == nil || missingApproved.WaitingOn.Kind != gateWaitMergeQueue {
+		t.Fatalf("gate = %+v, want a merge-queue wait", missingApproved)
+	}
+	text := missingApproved.WaitingOn.Text
+	if !strings.Contains(text, "missing approved label") || !strings.Contains(text, "Not mergeable. Needs approved, lgtm labels.") {
+		t.Fatalf("wait text = %q, want the missing label and Tide's words", text)
+	}
+	if strings.TrimSpace(text) == "the merge queue" {
+		t.Fatal("the row still says only 'the merge queue'")
+	}
+
+	both := stageTrackerHumanGateFor(row("lgtm", stageTrackerProwApprovedLabel), now)
+	if both == nil || both.WaitingOn == nil || strings.Contains(both.WaitingOn.Text, "missing ") || !strings.Contains(both.WaitingOn.Text, "Not mergeable") {
+		t.Fatalf("wait text = %+v, want Tide's words only", both)
+	}
+}
+
+// TestStageTrackerActivityKeepsTide: the CI tally stays green (Tide is a
+// merge bot, not a test), while the row can still read Tide's pending
+// status. Without this, the gate had no way to tell a green head waiting on
+// labels from one waiting on a check (hivecommons/hive#25635).
+func TestStageTrackerActivityKeepsTide(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	const head = "47598f58eb89a09f9bc94895773c88849cdf2cf2"
+	a := stageTrackerCIActivity(github.PullRequest{HeadSHA: head, CIActivity: &github.PRCIActivity{
+		Head: head, Required: []string{"build"}, RequiredKnown: true, RequiredSource: "protection", RequiredChecks: []github.PRRequiredCheck{{Name: "build", AppKnown: true}},
+		Checks: []github.PRActivityCheck{
+			{Name: "build", State: "completed", Conclusion: "success", Head: head},
+			{Name: stageTrackerTideContext, State: "pending", Kind: "commit_status", Head: head, Description: "Not mergeable. Needs approved, lgtm labels."},
+		},
+	}}, now)
+	if a.State != "passing" {
+		t.Fatalf("CI state = %q, want passing: tide must not count as a test", a.State)
+	}
+	if a.Tide == nil || !a.Tide.Pending() || !strings.Contains(a.Tide.Description, "Needs approved, lgtm labels") {
+		t.Fatalf("tide = %+v, want the pending status with its description", a.Tide)
+	}
+}

@@ -2529,7 +2529,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
      keyed on the window only. -->
 <div id="effective-models-verdicts" class="effective-verdicts"></div>
 <div id="effective-models-ranked"><div class="ops-empty">Loading effective models&hellip;</div></div>
-<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
+<p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. A row marked <b>%% of turns on other models</b> spent at least a fifth of its recorded turns (and at least ten) on models other than the row&rsquo;s — subagents and mid-run switches, from the relay&rsquo;s own session records; the score still credits the row&rsquo;s model alone. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
 <!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
@@ -3743,9 +3743,16 @@ function renderEffectiveModels(data){
         var modelLabel=x.model==='router-alias-unresolved'?'router alias (model not resolved)':(x.model||'unknown');
         var heading=x.heading||(modelLabel+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
+        // #25038: mixed-model note. A row whose runs spent a large share of
+        // their recorded turns on other models (subagents, mid-run switches)
+        // says so, so the reader knows the score is not one model alone; the
+        // score itself keeps crediting the row's model.
+        var mixedLabel=(Number(x.turn_count||0)>0&&Number(x.other_model_turns||0)>=10&&Number(x.other_model_turn_share||0)>=0.2)
+          ?(' · <span title="'+esc(Number(x.other_model_turns||0)+' of '+Number(x.turn_count||0)+' recorded turns ran on other models (subagents, mid-run switches); the score still credits this model alone')+'">'+Math.round(Number(x.other_model_turn_share||0)*100)+'%% of turns on other models</span>')
+          :'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
-        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
+        return tierRow+'<tr><td><div class="effective-model"><b>'+(x.effectiveness_rank?'#'+Number(x.effectiveness_rank)+' ':'')+esc(heading)+'</b></div><div class="effective-sub">'+esc(x.backend||'unknown')+' · '+esc(x.runtime||'unknown')+splitLabel+seenSpellings+versionLabel+mixedLabel+(x.tier?' · tier '+Number(x.tier):'')+'</div></td>'+
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
@@ -6791,6 +6798,8 @@ function renderWork(list){
     var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
     var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
+    var since=w.started_at?rel(w.started_at):'';
+    var started=since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
@@ -6805,7 +6814,7 @@ function renderWork(list){
       :'';
     return '<div class="work-item"><div class="work-repo">'+ccIssueLinkHTML(w,repoLabel)+'</div>'+
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
-      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
+      '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+started+'</div>'+preview+'</div>';
   }).join('');
 }
 // ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
@@ -6951,6 +6960,27 @@ function ccPRAuthorNote(r,idx,user){
   if(user&&a.toLowerCase()===user.toLowerCase())return ' <span class="run-pr-author">(own PR)</span>';
   return ' <span class="run-pr-author">&middot; PR by '+ccAuthorLink(a)+'</span>';
 }
+// ccModelsUsedNote (#25038) renders a run's models_used breakdown: the
+// models beyond the recorded one — mostly subagents — with their turn
+// counts, so a run's model line says what else worked on it. '' when the
+// relay reported no breakdown (an older relay, or a backend whose
+// transcripts expose no models), and when the breakdown names no model
+// besides the recorded one.
+function ccModelsUsedNote(r){
+  var rows=(r&&r.models_used)||[];
+  var main=String((r&&r.model)||'').trim();
+  var parts=[];
+  rows.forEach(function(m){
+    if(!m||!m.model)return;
+    var name=String(m.model).trim();
+    if(!name||(main&&name===main))return;
+    var t=Number(m.turns||0);
+    if(!(t>0))return;
+    var sub=Number(m.subagent_turns||0);
+    parts.push(esc(name)+' &middot; '+t+' turn'+(t===1?'':'s')+(sub===t?' (subagents)':(sub>0?' ('+sub+' subagent)':'')));
+  });
+  return parts.length?('models used: '+parts.join(', ')):'';
+}
 function ccRenderRuns(user,data,target){
   // target: the person panel (#24414) renders the same rows into its own list.
   var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
@@ -7020,6 +7050,9 @@ function ccRenderRuns(user,data,target){
       if(advisor)recorded+=(recorded?' + ':'')+advisor;
       bits.push((recorded?recorded+' | ':'')+(rc&&rc.legacy?'legacy / ':'')+'configuration unknown');
     }
+    // #25038: what else the run's session worked on, subagents included.
+    var mu=ccModelsUsedNote(r);
+    if(mu)bits.push('<span class="run-models-used">'+mu+'</span>');
     if(r.ts)bits.push(esc(rel(r.ts)));
     var reason=r.reason||r.verdict_reason||'';
     var kind=r.failure_kind&&r.failure_kind!=='unspecified'?('<b>'+esc(r.failure_kind)+'</b> &middot; '):'';
@@ -8611,6 +8644,18 @@ function ccPRLine(e){
   return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
 }
 
+// hivecommons/hive#25715: a completed run that opened no PR is not a
+// green "completed". An entry with no verdict (an older hub's) or a shipped
+// one keeps the old look; an unknown verdict reads as idle.
+function ccCompletedLook(e){
+  var v=String((e&&e.verdict)||'');
+  if(!v||v==='shipped')return {ic:'✅',verb:'completed',ok:true};
+  var looks={idle:['➖','ended with no PR on'],no_work_needed:['☑️','found nothing to do on'],blocked:['⛔','was blocked on'],needs_decision:['❓','parked for a decision on'],wrong_base:['↩️','stopped (wrong base branch) on']};
+  var l=looks[v]||looks.idle;
+  return {ic:l[0],verb:l[1],ok:false};
+}
+window.ccCompletedLook=ccCompletedLook;
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -8623,7 +8668,7 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
+    case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+look.verb+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?' <span class="ref">('+esc(e.reason)+')</span>':'');} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
@@ -8665,7 +8710,7 @@ function ccAchievement(head,sub,ic){
   setTimeout(function(){d.classList.add('cc-ach-out');setTimeout(function(){d.remove();},420);},3600);
 }
 function ccMaybeAchieve(e){
-  if(e.action==='completed'){
+  if(e.action==='completed'&&ccCompletedLook(e).ok){
     var u=e.username||'?';
     ccCompleteStreak[u]=(ccCompleteStreak[u]||0)+1;
     var n=ccCompleteStreak[u];
@@ -9383,8 +9428,9 @@ const html=act.activity.slice().reverse().map((e,i)=>{
 const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});const tz=d.toLocaleTimeString([],{timeZoneName:'short'}).split(' ').pop();
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
-const icon=icons[e.action]||'⚡';
-const verb=verbs[e.action]||e.action;
+const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
+const icon=look?look.ic:(icons[e.action]||'⚡');
+const verb=look?look.verb:(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

@@ -1369,9 +1369,19 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			c.denyIssueRequest(path, req, refusal, nowFn)
 			return
 		}
+		closeNote := ""
+		if strings.TrimSpace(req.OverrideReason) != "" {
+			// The agent's reason is agent-written text like a comment body:
+			// the same relay filter and attribution trailer apply.
+			closeNote = c.relayBody(req.Agent, req.OverrideReason)
+			if c.attributionTrailerOn() {
+				closeNote = AppendTrailer(closeNote, meta)
+			}
+		}
 		closedPR, err = c.closeIssue(ctx, req.Repo, req.Number, IssueCloseOptions{
 			OverrideReason: req.OverrideReason,
 			StateReason:    req.StateReason,
+			CloseComment:   closeNote,
 		})
 		if err == nil {
 			resp.OK = true
@@ -1540,6 +1550,16 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 
 	if startSignal != "" {
 		c.notifyAgentStart(req.Agent, req.Repo, req.Number, startSignal)
+	}
+
+	// The agent gave the issue back in its own comment: release its claim now
+	// instead of at the end of the claim's TTL. Read req.Body, not the posted
+	// text, where the command is escaped (hivecommons/hive#25645).
+	if kind == "comment" && c.issueClaimRelease != nil && agentUnclaimLine.MatchString(req.Body) {
+		if c.issueClaimRelease(req.Repo, req.Number, req.Agent) {
+			c.logger.Info("issue-request watcher: agent released its own issue claim",
+				slog.String("repo", req.Repo), slog.Int("number", req.Number), slog.String("agent", req.Agent))
+		}
 	}
 
 	// Notify agent activity hook for all successful relay writes.
