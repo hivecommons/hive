@@ -8,10 +8,10 @@ import (
 )
 
 // One rule for "does this item need a person now". The board derived that
-// answer in more than one place — the server's your-turn decision
+// answer in more than one place - the server's your-turn decision
 // (decidePROwnershipGated), the Activity monitor's needs_human flag
 // (stageTrackerHumanCounts) and the status payload the inbox and the
-// Overview count (computeCriticalPath and the governor) — and each read a
+// Overview count (computeCriticalPath and the governor) - and each read a
 // different fact. A machine wait still in flight (CI running, the hive's own
 // review gate waiting on a verdict, a fixer about to pick a red check up)
 // read as a person's work on one surface and not on another, so the
