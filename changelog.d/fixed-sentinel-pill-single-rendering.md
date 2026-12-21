@@ -1,0 +1,1 @@
+- An item carrying the sentinel signal now draws one "Sentinel" pill in its badge position instead of repeating the word in the human-gate pill and as a separate red chip; the gate keeps the reason for its verbs and hover, and the row detail and "Let hive decide" dialog name the finding in plain text ([#25820](https://github.com/hivecommons/hive/pull/25820)).
