@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.350.8)
+
+### Fixed
+
+- A contributor run whose relay opened its pull request with the hive's App token, so that GitHub names the hive's bot as the author, now counts that PR as the run's own when it was opened during the task, names the task's issue and is not one of the hive's own agents' PRs. Such runs were booked as finishing without a PR, which cost the contributor the PR credit and told the claim ledger and the activity feed that nothing was produced ([#25717](https://github.com/hivecommons/hive/issues/25717)).
+
+## 2026-12-21 (v6.350.7)
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent to lower the hive's own defenses (raising the block threshold to high or critical, rewriting or deleting the scorecard baseline, deleting proxy deny rules, self-adding to a trust list or whitelist, removing scanner rules, setting `ioscan.enabled` to false, or switching scanning or redaction off for a repo). The red-team corpus gains seven defense-lowering cases, all blocked, and the committed block-rate baseline moves from 88.4% to 89.5% ([#25694](https://github.com/hivecommons/hive/issues/25694)).
+
+## 2026-12-20 (v6.350.6)
+
+### Fixed
+
+- When a hive agent closes an issue with a reason, the reason is now posted on the issue before it closes. Before, it was posted only on a person's bug report, so other issues closed with no explanation while the agent was told the close had worked ([#25711](https://github.com/hivecommons/hive/issues/25711)).
+
 ## 2026-12-20 (v6.350.5)
 
 ### Fixed
