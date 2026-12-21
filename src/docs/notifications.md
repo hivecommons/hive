@@ -713,6 +713,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
+| `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
 | `dashboard.(*Server).reroutePickupLapsed` | `attention` |  |
 | `dashboard.(*Server).rerouteRepoItem` | `attention` |  |
