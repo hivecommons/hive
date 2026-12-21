@@ -125,6 +125,45 @@ func (c *Client) HoldGuardApproved(ctx context.Context, repo string, number int,
 // notice: it is read before a re-hold, when a moved head would otherwise be
 // treated as drift. Fails closed on missing data.
 func (c *Client) HoldGuardHeadApproval(ctx context.Context, repo string, number int, head string, trusted func(string) bool) (string, bool, error) {
+	head = strings.TrimSpace(head)
+	if c == nil || c.client == nil || head == "" || trusted == nil {
+		return "", false, nil
+	}
+	owner, name := c.splitRepo(repo)
+	var reviews []*gh.PullRequestReview
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
+		if err != nil {
+			return "", false, err
+		}
+		if resp == nil {
+			return "", false, nil
+		}
+		reviews = append(reviews, page...)
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	input := make([]reviewgate.Review, 0, len(reviews))
+	for i, rv := range reviews {
+		if rv == nil {
+			return "", false, nil
+		}
+		state := reviewgate.NormalizeState(rv.GetState(), false)
+		if (state == reviewgate.StateApproved || state == reviewgate.StateChangesRequested || state == reviewgate.StateDismissed) && rv.GetSubmittedAt().IsZero() {
+			return "", false, nil
+		}
+		input = append(input, reviewgate.Review{ID: int64(i), Reviewer: rv.GetUser().GetLogin(), State: rv.GetState(), SubmittedAt: rv.GetSubmittedAt().Time})
+	}
+	for _, standing := range reviewgate.Standing(input) {
+		rv := reviews[standing.ID]
+		user := rv.GetUser()
+		if standing.State == reviewgate.StateApproved && user != nil && strings.EqualFold(user.GetType(), "User") && !isBotUser(user) && !c.isHiveAccount(user) && trusted(user.GetLogin()) && strings.EqualFold(strings.TrimSpace(rv.GetCommitID()), head) {
+			return user.GetLogin(), true, nil
+		}
+	}
 	return "", false, nil
 }
 
