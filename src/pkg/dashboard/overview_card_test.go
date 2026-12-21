@@ -264,6 +264,7 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonNeedsHuman:                    cardBandReview,
 		withheldReasonMetaTracker:                   cardBandNotWork,
 		withheldReasonPartiallyAddressed:            cardBandDecide,
+		filterRoleMismatch:                          cardBandNotWork,
 		withheldReasonSettledAfterPush:              cardBandWorking,
 		withheldReasonClosedRow:                     cardBandNotWork,
 		withheldReasonUnreadableRow:                 cardBandNotWork,

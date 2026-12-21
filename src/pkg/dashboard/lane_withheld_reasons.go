@@ -46,6 +46,14 @@ var laneWithheldReasons = map[string]laneWithheldReason{
 		short:    "partially addressed",
 		filtered: filterExcluded,
 	},
+	// Outside the asking role's band: the dispatcher's own filtered key, used
+	// here as a row reason too.
+	filterRoleMismatch: {
+		label:    "Actionable, but not in this role's lane; another role or stage owns it",
+		tag:      "Another role's work",
+		short:    "role mismatch",
+		filtered: filterRoleMismatch,
+	},
 	// Released after a push: CI/review own the item, the same reason the
 	// dispatcher counts an in-flight refusal under.
 	withheldReasonSettledAfterPush: {
