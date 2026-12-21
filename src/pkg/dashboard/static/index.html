@@ -6214,7 +6214,7 @@
     .inbox-toolbar .hv-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .inbox-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .inbox-list { max-height: none; }
-    .inbox-item { cursor: default; }
+    .inbox-item { cursor: default; position: relative; }
     .inbox-item-focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r); }
     .inbox-check { display: flex; align-items: flex-start; padding-top: var(--sp-1); }
     .inbox-icon { flex-shrink: 0; font-size: var(--fs-lg); line-height: 1; padding-top: var(--sp-1); }
@@ -6400,10 +6400,18 @@
     .inbox-list-count { flex: none; }
     .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
     .inbox-date-group + .kb-fact-item { border-top: 0; }
-    .inbox-item-draggable { cursor: grab; }
+    .inbox-grab-bar { position: absolute; inset-block: var(--sp-0); inset-inline-start: var(--sp-0); display: flex; align-items: center; justify-content: center; width: var(--inbox-grab-bar-w); border-start-start-radius: var(--r); border-end-start-radius: var(--r); background: transparent; cursor: grab; touch-action: none; }
+    .inbox-grab-bar:hover, .inbox-grab-bar:focus-visible { background: color-mix(in srgb, var(--accent) var(--component-tint), transparent); }
+    .inbox-grab-bar:focus-visible { outline: var(--inbox-grab-bar-focus-ring) solid var(--accent); outline-offset: calc(-1 * var(--inbox-grab-bar-focus-ring)); }
+    .inbox-grab-grip { width: var(--inbox-grab-grip-w); height: var(--inbox-grab-grip-h); border-radius: var(--r-pill); background: var(--line-strong); }
+    .inbox-grab-bar:hover .inbox-grab-grip, .inbox-grab-bar:focus-visible .inbox-grab-grip { background: var(--accent); }
     .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
-    body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
+    body.inbox-pointer-dragging .inbox-grab-bar { cursor: grabbing; }
+    .inbox-item.is-private { background: var(--inbox-private-tint); border-color: var(--inbox-private-border); }
+    .inbox-item.is-private:hover { background: color-mix(in srgb, var(--accent) var(--component-tint-soft), var(--inbox-private-tint)); border-color: var(--accent); }
+    .inbox-item.is-private > .inbox-check, .inbox-item.is-private > .inbox-icon, .inbox-item.is-private > .kb-fact-body { position: relative; z-index: var(--inbox-watermark-content-z); }
+    .inbox-private-watermark { position: absolute; z-index: var(--inbox-watermark-z); inset-inline-end: var(--inbox-watermark-offset); inset-block-end: var(--inbox-watermark-offset); color: var(--inbox-private-watermark-ink); font-size: var(--fs-2xs, var(--fs-xs)); font-weight: var(--fw-bold); letter-spacing: var(--inbox-watermark-tracking); text-transform: uppercase; transform: rotate(var(--inbox-watermark-rotate)); transform-origin: 100% 100%; pointer-events: none; user-select: none; }
     .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .inbox-folder-pill { cursor: default; }
     #inbox-section[data-role-hidden="true"] { display: none !important; }
@@ -65203,7 +65211,16 @@ function burnAreaChart() {
         ? inboxRenameEditorHtml(it)
         : '<div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (titleTip ? ' title="' + titleTip + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
           (typeof inboxRenameButtonHtml === 'function' ? inboxRenameButtonHtml(it) : '');
-      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+      // The card itself is never a drag handle (its text, chips and buttons
+      // keep a normal cursor): the left-edge grab bar is the only place a
+      // filing drag starts. A private item carries the tint and the
+      // decorative watermark; both come from the live payload, so unlocking
+      // drops them on the next render without a reload.
+      const privateClass = typeof inboxItemPrivateClass === 'function' ? inboxItemPrivateClass(it) : '';
+      const grabBar = canFile && typeof inboxItemGrabBarHtml === 'function' ? inboxItemGrabBarHtml(it) : '';
+      const watermark = typeof inboxItemPrivateWatermarkHtml === 'function' ? inboxItemPrivateWatermarkHtml(it) : '';
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + privateClass + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (flagged ? ' is-flagged' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
+        grabBar +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
         '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
         '<div class="kb-fact-body">' +
@@ -65216,7 +65233,7 @@ function burnAreaChart() {
         (pills ? '<div class="inbox-pills">' + pills + '</div>' : '') +
         inboxTranscriptionHtml(it, key) +
         '<div class="inbox-actions">' + actions + '</div>' +
-        inboxTranscriptHtml(it, key) + '</div></div>';
+        inboxTranscriptHtml(it, key) + '</div>' + watermark + '</div>';
     }
 
     function inboxToggleSummary(src, id) {
@@ -66987,10 +67004,22 @@ function burnAreaChart() {
       return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
     }
 
-    // ── Drag and drop ── Desktop uses HTML5 drag-and-drop (with a drag
-    // image that carries the item title); touch uses a long press, because
-    // iOS has no HTML5 DnD. A press that moves before the long-press fires
-    // is a scroll and cancels, so list scrolling is never broken.
+    // ── Drag and drop ── Dragging an item files it into a folder (the list
+    // is not reorderable): drop it on a folder row in the rail, or use the
+    // 📁 Move to folder button. The card is not a drag handle: only the
+    // narrow grab bar on its left edge is, so the title, the chips and the
+    // action buttons keep their normal cursor and click targets. Desktop
+    // drags the bar with HTML5 DnD (the drag image carries the item title);
+    // touch holds it, because iOS has no HTML5 DnD. A press that moves
+    // before the long-press fires is a scroll and cancels, so list scrolling
+    // is never broken. The bar is focusable and Enter opens the same Move
+    // to folder menu, so filing never depends on a pointer.
+    function inboxItemGrabBarHtml(it) {
+      if (!inboxFoldersCanFile() || !it) return '';
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const key = escapeHtml(it.source + '/' + it.id);
+      return '<span class="inbox-grab-bar" role="button" tabindex="0" draggable="true" data-inbox-drag="' + key + '" data-action="inboxMoveMenu" data-ux-tier="beginner" data-keydown-action="inboxMoveMenu" data-keys="Enter" data-arg0="' + src + '" data-arg1="' + id + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move this item to a folder" title="Drag this bar onto a folder to file the item, or press Enter to choose a folder"><span class="inbox-grab-grip" aria-hidden="true"></span></span>';
+    }
     function inboxDragCleanup() {
       _inboxDragKey = '';
       if (_inboxDragGhost) { _inboxDragGhost.remove(); _inboxDragGhost = null; }
@@ -67263,6 +67292,17 @@ function burnAreaChart() {
       if (!it || !it.private) return '';
       const n = (it.access || []).length;
       return '<span class="kc-pill inbox-private-pill" title="Private: only the selected people can see this item">🔒 private' + (n ? ' (' + n + ')' : '') + '</span> ';
+    }
+    // The card-level marking of a locked item: a tint class and a decorative
+    // watermark. The watermark is aria-hidden and non-interactive, so it is
+    // never announced and never a click target; the 🔒 private pill above and
+    // the item's lock button are what a screen reader hears. Both are read
+    // from the live payload on every render, so unlocking drops them at once
+    // (no reload) once fetchInbox re-renders the list.
+    function inboxItemPrivateClass(it) { return it && it.private ? ' is-private' : ''; }
+    function inboxItemPrivateWatermarkHtml(it) {
+      if (!it || !it.private) return '';
+      return '<span class="inbox-private-watermark" aria-hidden="true">private</span>';
     }
 
     // The way back from an access list that omitted the owner: list what is

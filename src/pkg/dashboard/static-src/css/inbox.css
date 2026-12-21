@@ -12,7 +12,9 @@
     .inbox-toolbar .hv-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .inbox-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .inbox-list { max-height: none; }
-    .inbox-item { cursor: default; }
+    /* Every card is the positioning box for its left-edge grab bar and its
+       private watermark, whether or not this viewer can file items. */
+    .inbox-item { cursor: default; position: relative; }
     .inbox-item-focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r); }
     .inbox-check { display: flex; align-items: flex-start; padding-top: var(--sp-1); }
     .inbox-icon { flex-shrink: 0; font-size: var(--fs-lg); line-height: 1; padding-top: var(--sp-1); }
@@ -261,11 +263,33 @@
     /* Date group headers between items (Today, Yesterday, then the date). */
     .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
     .inbox-date-group + .kb-fact-item { border-top: 0; }
-    /* Draggable items and the drag ghost, which carries the item title. */
-    .inbox-item-draggable { cursor: grab; }
+    /* Filing a card and the drag ghost, which carries the item title. The
+       card is not a drag handle: only the narrow bar on its left edge is,
+       so the title, the meta line, the chips and the action buttons keep a
+       normal cursor and their click targets. The bar sits inside the card's
+       existing start padding, so it costs no layout width and its grip is
+       the only thing that hints at it until hover. */
+    .inbox-grab-bar { position: absolute; inset-block: var(--sp-0); inset-inline-start: var(--sp-0); display: flex; align-items: center; justify-content: center; width: var(--inbox-grab-bar-w); border-start-start-radius: var(--r); border-end-start-radius: var(--r); background: transparent; cursor: grab; touch-action: none; }
+    .inbox-grab-bar:hover, .inbox-grab-bar:focus-visible { background: color-mix(in srgb, var(--accent) var(--component-tint), transparent); }
+    .inbox-grab-bar:focus-visible { outline: var(--inbox-grab-bar-focus-ring) solid var(--accent); outline-offset: calc(-1 * var(--inbox-grab-bar-focus-ring)); }
+    .inbox-grab-grip { width: var(--inbox-grab-grip-w); height: var(--inbox-grab-grip-h); border-radius: var(--r-pill); background: var(--line-strong); }
+    .inbox-grab-bar:hover .inbox-grab-grip, .inbox-grab-bar:focus-visible .inbox-grab-grip { background: var(--accent); }
     .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
-    body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
+    body.inbox-pointer-dragging .inbox-grab-bar { cursor: grabbing; }
+    /* A locked item (inbox-privacy.js) is tinted and carries a decorative
+       watermark. The tint and the ink both mix a shared palette token over
+       the card surface, so light, dark and every skin keep their own
+       palette and no literal colour is baked in. The watermark is painted
+       under the card's content (which keeps its own colour and contrast)
+       and is aria-hidden: the 🔒 private pill and the lock button, not the
+       watermark, are what convey "private" to assistive tech. */
+    .inbox-item.is-private { background: var(--inbox-private-tint); border-color: var(--inbox-private-border); }
+    /* The tint outranks the shared card hover recipe, so a locked item keeps
+       its own hover: the same accent hint the other cards give, over the tint. */
+    .inbox-item.is-private:hover { background: color-mix(in srgb, var(--accent) var(--component-tint-soft), var(--inbox-private-tint)); border-color: var(--accent); }
+    .inbox-item.is-private > .inbox-check, .inbox-item.is-private > .inbox-icon, .inbox-item.is-private > .kb-fact-body { position: relative; z-index: var(--inbox-watermark-content-z); }
+    .inbox-private-watermark { position: absolute; z-index: var(--inbox-watermark-z); inset-inline-end: var(--inbox-watermark-offset); inset-block-end: var(--inbox-watermark-offset); color: var(--inbox-private-watermark-ink); font-size: var(--fs-2xs, var(--fs-xs)); font-weight: var(--fw-bold); letter-spacing: var(--inbox-watermark-tracking); text-transform: uppercase; transform: rotate(var(--inbox-watermark-rotate)); transform-origin: 100% 100%; pointer-events: none; user-select: none; }
     .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .inbox-folder-pill { cursor: default; }
     /* Access control: the Inbox section and its nav item are hidden for

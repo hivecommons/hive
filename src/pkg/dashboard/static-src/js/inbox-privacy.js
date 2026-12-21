@@ -167,6 +167,17 @@
       const n = (it.access || []).length;
       return '<span class="kc-pill inbox-private-pill" title="Private: only the selected people can see this item">🔒 private' + (n ? ' (' + n + ')' : '') + '</span> ';
     }
+    // The card-level marking of a locked item: a tint class and a decorative
+    // watermark. The watermark is aria-hidden and non-interactive, so it is
+    // never announced and never a click target; the 🔒 private pill above and
+    // the item's lock button are what a screen reader hears. Both are read
+    // from the live payload on every render, so unlocking drops them at once
+    // (no reload) once fetchInbox re-renders the list.
+    function inboxItemPrivateClass(it) { return it && it.private ? ' is-private' : ''; }
+    function inboxItemPrivateWatermarkHtml(it) {
+      if (!it || !it.private) return '';
+      return '<span class="inbox-private-watermark" aria-hidden="true">private</span>';
+    }
 
     // The way back from an access list that omitted the owner: list what is
     // hidden from the caller and reopen the privacy dialog for each entry.
