@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.350.8)
+
+### Fixed
+
+- A contributor run whose relay opened its pull request with the hive's App token, so that GitHub names the hive's bot as the author, now counts that PR as the run's own when it was opened during the task, names the task's issue and is not one of the hive's own agents' PRs. Such runs were booked as finishing without a PR, which cost the contributor the PR credit and told the claim ledger and the activity feed that nothing was produced ([#25717](https://github.com/hivecommons/hive/issues/25717)).
+
 ## 2026-12-21 (v6.350.7)
 
 ### Security
