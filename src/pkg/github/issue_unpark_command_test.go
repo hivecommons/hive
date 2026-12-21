@@ -426,8 +426,9 @@ func TestSweepIssueUnparkCommandsNeedsDirectionClearsParkingLabel(t *testing.T) 
 	if strings.Contains(removed, "hold") {
 		t.Fatalf("hold must never be removed, got %v", rec.removed[6])
 	}
-	if len(rec.added[6]) != 1 || rec.added[6][0] != HumanAckLabel {
-		t.Fatalf("expected %s added, got %v", HumanAckLabel, rec.added[6])
+	// The issue keeps its `hold`, so the reconcile writes the excluded stage.
+	if len(rec.added[6]) != 2 || rec.added[6][0] != HumanAckLabel || rec.added[6][1] != stagelabels.Excluded.Label() {
+		t.Fatalf("expected %s then %s added, got %v", HumanAckLabel, stagelabels.Excluded.Label(), rec.added[6])
 	}
 	// v6 names the labels actually removed rather than the built-in ones.
 	if joined := strings.Join(rec.posted[6], "\n"); !strings.Contains(joined, "`"+issueNeedsDirectionLabel+"` removed") {
