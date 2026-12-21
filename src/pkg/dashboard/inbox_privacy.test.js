@@ -96,3 +96,53 @@ test('a hostile folder name renders inert text in the dialog title', () => {
   assert.doesNotMatch(title, /<img/i, title);
   assert.match(title, /&lt;img src=x onerror=alert\(1\)&gt;/, title);
 });
+
+const hiddenHarness = entries => {
+  const src = [fnSrc('inboxHiddenFromYouHtml'), 'return inboxHiddenFromYouHtml(' + JSON.stringify(entries) + ');'].join('\n');
+  // eslint-disable-next-line no-new-func
+  return new Function('escapeHtml', src)(escapeHtml);
+};
+
+test('hidden-from-you list: empty state', () => {
+  assert.match(hiddenHarness([]), /Nothing is hidden from you/);
+});
+
+test('hidden-from-you list: one Change privacy button per entry, wired to the existing dialogs', () => {
+  const out = hiddenHarness([
+    { kind: 'item', source: 'plaud', item_id: 'rec-1', name: 'Standup' },
+    { kind: 'folder', folder_id: 'fld-1', name: 'Specs' },
+  ]);
+  assert.equal((out.match(/Change privacy/g) || []).length, 2, out);
+  assert.match(out, /data-action="inboxItemPrivacyOpen" data-ux-tier="beginner" data-arg0="plaud" data-arg1="rec-1"/);
+  assert.match(out, /data-action="inboxFolderPrivacyOpen" data-ux-tier="beginner" data-arg0="fld-1" data-arg1="Specs"/);
+});
+
+test('hidden-from-you list: names are escaped', () => {
+  assert.doesNotMatch(hiddenHarness([{ kind: 'item', source: 's', item_id: 'i', name: '<b>x</b>' }]), /<b>x<\/b>/);
+});
+
+test('a hidden private entry opens as private with its current people checked', () => {
+  const entries = [
+    { kind: 'item', source: 'plaud', item_id: 'rec-1', name: 'Standup', access: ['bole'] },
+    { kind: 'folder', folder_id: 'archive', name: 'archive', access: ['bole'] },
+    { kind: 'folder', folder_id: 'fld-1', name: 'Specs', access: ['bole'] },
+  ];
+  const src = [
+    "let _inboxPrivacyPending = null, _inboxCache = { items: [], folders: [], system_folders: [], access_people: [{ identity: 'ana', role: 'owner' }, { identity: 'bole', role: 'read-write' }] };",
+    'let _inboxHiddenEntries = ' + JSON.stringify(entries) + ';',
+    'const shown = [], inboxPrivacyCanEdit = () => true, inboxFind = () => undefined;',
+    'const kbShowModal = (title, body) => shown.push(body), document = { getElementById: () => null };',
+    ...['inboxPrivacyPeople', 'inboxPersonLabel', 'inboxPrivacyPeopleHtml', 'inboxPrivacyDialogHtml', 'inboxFolderPrivacyTitle',
+      'inboxHiddenEntryState', 'inboxFolderPrivacyOpen', 'inboxItemPrivacyOpen'].map(fnSrc),
+    "inboxItemPrivacyOpen('plaud', 'rec-1'); inboxFolderPrivacyOpen('archive', 'archive'); inboxFolderPrivacyOpen('fld-1', 'Specs');",
+    'return shown;',
+  ].join('\n');
+  // eslint-disable-next-line no-new-func
+  const shown = new Function('escapeHtml', src)(escapeHtml);
+  assert.equal(shown.length, 3);
+  for (const body of shown) {
+    assert.match(body, /id="inbox-privacy-private" checked/);
+    assert.match(body, /value="bole" checked/);
+    assert.doesNotMatch(body, /value="ana" checked/);
+  }
+});

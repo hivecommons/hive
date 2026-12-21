@@ -453,24 +453,36 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 			jsonError(w, fmt.Sprintf("agent role %q is not assignable", role), http.StatusBadRequest)
 			return
 		}
-
-		// Probe with the profile AS IT IS. Pre-seeding the grant here was the
-		// #3011 bypass: it made the grant check below tautological.
-		probe := &ContributorConnection{profile: p}
-		if s.contributeHub == nil {
-			s.contributeHub = NewContributeWSHub(s.logger, s)
-		}
-		if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
-			jsonError(w, reason, http.StatusBadRequest)
-			return
-		}
-		// Belt and braces: roleClaimAllowed returns early for the no-config
-		// hubs used by unit tests and legacy deployments, so re-assert the
-		// grant requirement here unconditionally. No grant is ever WRITTEN by
-		// this handler — that is handleContributorAgentRoleGrants' job.
-		if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(p, role) {
-			jsonError(w, fmt.Sprintf("agent role %q requires an operator grant", role), http.StatusBadRequest)
-			return
+		if ownerAssignableClankerRoles[role] {
+			// ClankeR path (hivecommons/hive#25133): the gate is the hive's
+			// hub.clanker_agent_roles plus this login's clanker grant.
+			if allowCfg == nil {
+				jsonError(w, "no hive config loaded; ClankeR roles cannot be assigned", http.StatusBadRequest)
+				return
+			}
+			if ok, reason := allowCfg.Hub.ClankerAgentAllowed(p.GitHubUsername, role); !ok {
+				jsonError(w, reason, http.StatusBadRequest)
+				return
+			}
+		} else {
+			// Probe with the profile AS IT IS. Pre-seeding the grant here was the
+			// #3011 bypass: it made the grant check below tautological.
+			probe := &ContributorConnection{profile: p}
+			if s.contributeHub == nil {
+				s.contributeHub = NewContributeWSHub(s.logger, s)
+			}
+			if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
+				jsonError(w, reason, http.StatusBadRequest)
+				return
+			}
+			// Belt and braces: roleClaimAllowed returns early for the no-config
+			// hubs used by unit tests and legacy deployments, so re-assert the
+			// grant requirement here unconditionally. No grant is ever WRITTEN by
+			// this handler; that is handleContributorAgentRoleGrants' job.
+			if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(p, role) {
+				jsonError(w, fmt.Sprintf("agent role %q requires an operator grant", role), http.StatusBadRequest)
+				return
+			}
 		}
 		p.AssignedAgentRole = role
 	}

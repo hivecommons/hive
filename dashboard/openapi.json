@@ -56550,6 +56550,96 @@
         }
       }
     },
+    "/api/inbox/privacy/hidden": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List inbox items and folders hidden from the owner",
+        "description": "Owner only. Lists the folders and items whose own privacy access list leaves the caller out, so the owner can reopen the privacy dialog for each and recover them. Items hidden only because their folder is hidden are not listed. Only names and access lists are returned, never an item's body, summary or transcript.",
+        "responses": {
+          "200": {
+            "description": "Hidden entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "item",
+                              "folder"
+                            ]
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "folder_id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "access": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "partial": {
+                      "type": "boolean",
+                      "description": "True when an inbox source failed, so the list of hidden items may be incomplete (hidden folders are always complete)."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Inbox sources unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inbox/privacy/item": {
       "post": {
         "tags": [
