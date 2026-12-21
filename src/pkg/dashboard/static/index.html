@@ -1770,7 +1770,6 @@
     .ham-badge-mod.ham-mod-stalled, .ham-badge-mod.ham-mod-regressed { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
     .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge.ham-finisher-person { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
     .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
@@ -1839,8 +1838,6 @@
     .ham-seg.active.ham-remediation-deferred .ham-incident-link { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
     .ham-seg.done.ham-fix-pushed { color: var(--green); }
 .ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }
-.ham-needs-human-pill { cursor: pointer; font: inherit; }
-.ham-needs-human-pill:hover, .ham-needs-human-pill:focus-visible { text-decoration: underline; }
     .ham-seg.todo { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.5; }
     .ham-seg.blank { visibility: hidden; }
     .ham-sub { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); position: relative; }
@@ -24838,12 +24835,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!clause) return '';
       return clause.length > STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX ? clause.slice(0, STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX - 1).replace(/\s+\S*$/, '') + '…' : clause;
     }
-    // The lit 045 / 085 chevron's caption: "Needs human · edits CI
-    // workflows" rather than a bare "Needs human decision". '' when no
-    // short reason is known (the plain stage word stands).
+    // The one needs-human label: exactly "Needs human", never a second
+    // variant with the reason glued on. '' when no short reason is known
+    // (the plain stage word stands). The reason rides the pill's hover and
+    // the row's detail line instead.
     function stageTrackerNeedsHumanWord(item) {
-      const short = stageTrackerNeedsHumanShort(item);
-      return short ? STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + short : '';
+      return stageTrackerNeedsHumanShort(item) ? STAGE_TRACKER_NEEDS_HUMAN_WORD : '';
     }
     // A decomposed parent at 010 (server `open_children` > 0, hive#16481)
     // reads "Tracking · 3/4" (children known) or "Tracking · 1 open child",
@@ -28364,7 +28361,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // A person's move says what for after the word, unless the word
         // already carries a why ("Ready for human merge · workflow files").
         const wordText = String(sg.detour ? sg.detour.text : (sg.short || ''));
-        const reasonHtml = active && !sg.cap && humanReason && !gateWord && wordText.indexOf(' · ') < 0 && wordText.toLowerCase().indexOf(humanReason.toLowerCase()) < 0 ? `<span class="ham-human-reason"> · ${esc(humanReason)}</span>` : '';
+        // A row that wears the one needs-human pill does not repeat "needs a
+        // person" after the chevron word: the pill already names the person
+        // owed and the hover keeps the actor's reason.
+        const needsHumanPill = active && !sg.cap && ((typeof stageTrackerHumanGateReasons === 'function' && stageTrackerHumanGateReasons(item).length > 0) || item.finisher === 'person');
+        const reasonHtml = active && !sg.cap && humanReason && !gateWord && !needsHumanPill && wordText.indexOf(' · ') < 0 && wordText.toLowerCase().indexOf(humanReason.toLowerCase()) < 0 ? `<span class="ham-human-reason"> · ${esc(humanReason)}</span>` : '';
         // A lit "PR in progress" names who works the PR with their kind
         // icon, the way "Waiting for @x" names its person (hive#16770): "PR in progress
         // · @thatguywob" + robot. The name rides inside the clamped copy
@@ -28805,22 +28806,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // hold / needs-human reasons itself — those chips step aside. The red
       // sentinel chip stays beside it, as in the "Let hive decide" dialog.
       const gated = !!(opts && opts.gate);
-      // A row Hive cannot finish on its own: the server's your-turn decision
-      // (item.finisher, from the status refresh rather than the current step)
-      // says a person must act, now or at a gate further on such as a
-      // required approval or a hand merge. The verb and reason are on hover.
-      // The chip already says a person must act, so the needs-human and
-      // needs-decision pills beside it would only repeat it ("🧑 needs a
-      // person" next to "needs human"); they fold into the chip's hover.
-      const why = [item.finisher_verb, item.finisher_reason].filter(Boolean).join(' — ');
-      const isPerson = item.finisher === 'person';
-      const personMod = m => isPerson && (m === 'needs-human' || m === 'needs-decision');
+      // A row Hive cannot finish on its own: the server's finisher
+      // (item.finisher, from the status refresh rather than the current
+      // step) says a person must act, now or at a gate further on such as a
+      // required approval or a hand merge. When the row has no gate reason
+      // this draws the SAME .ham-human-gate pill (one word, one accessible
+      // name) instead of a second "🧑 needs a person" chip; when a gate pill
+      // is already on the row this fact folds into its hover, so the row
+      // never wears two needs-human pills.
       const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
-      const folded = allMods.filter(personMod).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
-      const person = isPerson
-        ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
+      const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
       const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
-      // The person chip leads, then the end-user mark (an issue a customer
+      // The human pill leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
       // The viewer's own watch on a PR (#25219): the eye badge beside the
@@ -28829,20 +28826,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
       const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
       const lead = person + endUser + withheldChip + sentinel + watch;
+      // needs-human / needs-decision are never a modifier pill: the one
+      // human pill above (or the gate pill beside these chips) is their only
+      // rendering (operator, 2026-12-21). A row that also carries another
+      // modifier keeps that modifier's own pill.
       const mods = allMods.slice()
-        .filter(m => !personMod(m))
+        .filter(m => m !== 'needs-human' && m !== 'needs-decision')
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
         .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
-      // A 085 PR a person acts on lights its real stage (CI / Review), so
-      // the chevron no longer says "Needs human decision": the ask rides
-      // here as the needs-decision pill (hivecommons/hive#17453). The server
-      // re-adds the modifier (stageTrackerApplyPersonActsOnPRPill); this
-      // covers a payload that predates it. Any pill that already names the
-      // person owed (unauthorized, hold …) stands in for it.
-      if (!gated && item.kind === 'pr' && !mods.some(m => STAGE_TRACKER_HUMAN_MODS.indexOf(m) >= 0) && typeof stageTrackerPersonActsOnPR === 'function' && stageTrackerPersonActsOnPR(item)) {
-        mods.push('needs-decision');
-        mods.sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
-      }
       if (!mods.length) return lead;
       // A regression the hive is working through yields the lead pill to any
       // other modifier and, alone, draws muted as "stage reset" rather than red.
@@ -28874,14 +28865,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the regressed pill explains itself; a blocked pill names what it waits on;
       // failing all three, a draft pill does.
       const anyBlockedPR = mods.indexOf('blocked') >= 0 ? stageTrackerBlockedOnPR(item) : null;
-      // A needs-human pill's hover is the full ask (hivecommons/docs#612
-      // showed a bare muted "needs human" with no reason anywhere on the row).
-      const askable = mods[0] === 'needs-human' || mods[0] === 'needs-decision';
-      const ask = (askable && typeof stageTrackerHumanAttentionOf === 'function' && stageTrackerHumanAttentionOf(item))
-        || (askable && typeof stageTrackerNeedsHumanAsk === 'function' && stageTrackerNeedsHumanAsk(item)) || null;
       const tip = (mods.indexOf('unauthorized') >= 0 && String(item.unauthorized || '').trim()) || regressed
         || (decisionPR ? 'Blocked only because PR #' + Number(decisionPR.number) + ' waits on a human decision' + (decisionPR.decision_needed && decisionPR.decision_needed.question ? ' — ' + decisionPR.decision_needed.question : '') : '')
-        || (ask ? ask.reason : '')
         || (holdPill && typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '')
         || (mods.indexOf('blocked') >= 0 && Array.isArray(item.blocked_on) && item.blocked_on.length ? 'Withheld from the scanner until ' + item.blocked_on.join(', ') + (item.blocked_on.length > 1 ? ' close' : ' closes') : '')
         || (anyBlockedPR ? anyBlockedPR.tip : '')
@@ -28890,25 +28875,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const inner = `${esc(text)}${mods.length > 1 ? ' +' + (mods.length - 1) : ''}`;
       // The lead pill of a row blocked on a PR is the link to that PR.
       if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
-      // A lead needs-human / needs human decision pill opens the decision
-      // popover (what to decide, who asked, the applicable actions) instead
-      // of a native tooltip.
-      // A hive-set hold is a decision too (release or keep): its pill opens the same popover.
-      // The lead needs-human / needs-human-decision pill (and a hive-set
-      // hold) opens the one popover for every needs-human row
-      // (hivecommons/hive#24141 P1-1): the server's needs_human_why is the
-      // ask's source, so a row with no decision question opens it too
-      // instead of falling back to a reveal-only tooltip.
-      const popAsk = (mods[0] === 'needs-human' || mods[0] === 'needs-decision' || decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
-      // The ask pill wears the person icon; in the stacked head layout the
-      // words fold into the icon so a nested PR's title keeps its line and
-      // the popover / hover still carry the question (hivecommons/hive#17453).
-      const askIco = askable && typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
-      // No popover to open (the ask is the issue's own while a covering
-      // PR drives the strip): the pill is a button that reveals the row's
-      // "Needs human: …" note line and carries the full reason as its hover.
-      if (ask && typeof stageTrackerItemKey === 'function') return lead + `<button type="button" class="ham-badge ham-badge-mod ${esc(cls)} ham-needs-human-pill" data-action="stageTrackerNeedsHumanReveal" data-arg0="${esc(stageTrackerItemKey(item))}" data-stop="1" title="${esc(tip)}" aria-label="${esc(text + ' — ' + ask.reason + '. Click to show why on the row.')}">${inner}</button>`;
+      // A hive-set hold is a decision too (release or keep): its pill opens
+      // the one decision popover every parked row shares
+      // (hivecommons/hive#24141 P1-1).
+      const popAsk = (decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
+      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, inner, tip, 'ham-badge ham-badge-mod ' + cls + ' ham-mod-ask');
       return lead + `<span class="ham-badge ham-badge-mod ${esc(cls)}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     }
 
@@ -30668,7 +30639,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const title = `<button type="button" class="ham-phone-title-text" data-action="hamTitleToggle" data-arg-types="e,t" aria-expanded="false" title="${esc(item.title || titleText)}">${esc(titleText)}</button>`;
 
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(shown) : [];
-      const person = reasons.length ? `<span class="ham-phone-person" role="img" aria-label="needs a person" title="${esc(stageTrackerHumanGateTip(reasons))}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
+      // The phone card's compact marker carries the same accessible name as
+      // the desktop pill ("Needs human"), never a second wording.
+      const person = reasons.length || shown.finisher === 'person'
+        ? `<span class="ham-phone-person" role="img" aria-label="${esc(typeof STAGE_TRACKER_GATE_WORD === 'string' ? STAGE_TRACKER_GATE_WORD : 'Needs human')}" title="${esc(typeof stageTrackerHumanGateTip === 'function' ? stageTrackerHumanGateTip(reasons, shown) : '')}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
       // The same end-user mark the desktop strip shows; the phone card has no
       // badges row, so it rides the state line.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -31317,20 +31291,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nowMs = Date.now();
       stageTrackerNoteEventSet(key, stageTrackerNoteToggled(ev, nowMs, stageTrackerNoteTuckSetting()));
       stageTrackerNoteSync(document.getElementById('activity-monitor-panel'), nowMs);
-    }
-    // The row's "needs human" pill: bring its "Needs human: …" line into
-    // view, untucked. rowKey: the row's data-ham-key.
-    function stageTrackerNeedsHumanReveal(rowKey) {
-      const panel = document.getElementById('activity-monitor-panel');
-      if (!panel || !rowKey) return;
-      const rows = panel.querySelectorAll('.ham-row[data-ham-key]');
-      let row = null;
-      for (const r of rows) if (r.getAttribute('data-ham-key') === String(rowKey)) { row = r; break; }
-      if (!row) return;
-      const line = row.querySelector('.ham-human-context[data-cue-key]');
-      if (!line) return;
-      if (line.classList.contains('cue-event-tucked')) stageTrackerNoteToggle(line.getAttribute('data-cue-key'));
-      if (typeof line.scrollIntoView === 'function') line.scrollIntoView({ block: 'nearest' });
     }
     // Hidden tab: stop the clock on every open line; visible again: give
     // back the hidden time and re-arm.
@@ -38149,10 +38109,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        have no controls to take action, others have too many."
 
        Now every gated row carries exactly ONE segmented pill:
-         [👤 Needs human · <reasons>] [verb] [verb] [verb] [… more]
-       The status segment names why (review / decision / sentinel / hold,
-       comma-separated when they stack) and carries the reviewer's question
-       or the sentinel rule as its hover and popover; the verb segments are
+         [👤 Needs human] [verb] [verb] [verb] [… more]
+       The status segment's word never varies ("Needs human") and its
+       accessible name is always "Needs human"; why the row is parked
+       (review / decision / sentinel / hold / the server's finisher) rides
+       data-ham-gate-reasons, the hover and the decision popover — never a
+       second pill elsewhere on the row (operator, 2026-12-21: the same fact
+       showed as "🧑 needs a person", "Needs human · decision", a lowercase
+       "needs human" modifier pill and a "Needs human decision" chevron).
+       A row a person must finish that is not parked at a gate
+       (stageTrackerNeedsHumanOnlyHtml) draws the same component, word and
+       accessible name without verbs; the verb segments are
        the fixed set for those reasons (STAGE_TRACKER_GATE_VERBS), unioned
        and de-duplicated, at most STAGE_TRACKER_GATE_VISIBLE visible with the
        rest behind a `…` menu. "Needs human" is never a chevron word: the lit
@@ -38314,13 +38281,95 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       return out;
     }
-    // Pure: the status segment's words — "Needs human · review, sentinel".
+    // Pure: the status segment's words. Always the one label "Needs human":
+    // the operator saw the same fact as "🧑 needs a person", "Needs human ·
+    // decision", a lowercase "needs human" modifier pill and a
+    // "Needs human decision" chevron in different positions on one row
+    // (2026-12-21: "consolidate to 1 way to pin and show it"). Why the row
+    // is parked (review / decision / sentinel / hold) rides the
+    // data-ham-gate-reasons attribute, the hover and the decision popover,
+    // never a second word inside the pill. `reasons` is still accepted so
+    // every caller passes the one computed list.
     function stageTrackerHumanGateStatusText(reasons) {
-      return STAGE_TRACKER_GATE_WORD + (reasons && reasons.length ? ' · ' + reasons.map(r => r.key).join(', ') : '');
+      return STAGE_TRACKER_GATE_WORD;
     }
-    // Pure: the status segment's hover — one line per reason.
-    function stageTrackerHumanGateTip(reasons) {
-      return (reasons || []).map(r => r.key + ': ' + r.tip).join('\n');
+    // Pure: the status segment's hover — one line per reason, then the
+    // server's finisher fact when the row carries one (it is no longer a
+    // second chip of its own).
+    function stageTrackerHumanGateTip(reasons, item) {
+      const lines = (reasons || []).map(r => r.key + ': ' + r.tip);
+      const why = finisherWhy(item);
+      if (why) lines.push('finishing: ' + why);
+      return lines.join('\n');
+    }
+    // The server's "a person must finish this" reason (payload finisher,
+    // from the status refresh rather than the current step). '' otherwise.
+    function finisherWhy(item) {
+      if (!item || item.finisher !== 'person') return '';
+      const why = [item.finisher_verb, item.finisher_reason].filter(Boolean).join(' — ');
+      return 'Hive cannot finish this on its own' + (why ? ': ' + why : '');
+    }
+    // The one pill's status segment: the person icon plus the one word. Both
+    // the gated pill and a finisher-only row draw it, so every needs-human
+    // indicator on a row is the same component with the same accessible name.
+    function stageTrackerNeedsHumanInnerHtml() {
+      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
+      return `${ico}<span class="ham-mod-word">${esc(STAGE_TRACKER_GATE_WORD)}</span>`;
+    }
+    // Pure: the one computed "this row waits on a person" fact. Every
+    // needs-human pill on a row is decided here, so the needs_human flag,
+    // the needs-human / needs-decision modifiers, the human-gate reason list
+    // and the server's finisher cannot each grow a pill of their own.
+    //   { gate: true, reasons }  — the row draws the segmented gate pill
+    //   { gate: false, tip }     — it draws the same pill without verbs
+    //   null                     — no needs-human pill at all
+    function stageTrackerNeedsHumanOf(item) {
+      if (!item) return null;
+      const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(item) : [];
+      if (reasons.length) return { gate: true, reasons, tip: stageTrackerHumanGateTip(reasons, item) };
+      const tip = stageTrackerNeedsHumanOnlyTip(item);
+      return tip ? { gate: false, reasons: [], tip } : null;
+    }
+    // Pure: the reason for a row that waits on a person but not at a gate —
+    // the server's finisher: 'person', or a needs-human / needs-decision
+    // input whose gate a more specific pill (unauthorized, a structured
+    // blocker …) names instead. '' when the row waits on nobody.
+    function stageTrackerNeedsHumanOnlyTip(item) {
+      if (!item || item.advisory || item.superseded || item.superseded_by || item.adopted_by || item.state === 'closed') return '';
+      if (Number(item.stage) >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110)) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      if (mods.indexOf('merged') >= 0 || mods.indexOf('draft') >= 0) return '';
+      const asked = item.needs_human === true || mods.indexOf('needs-human') >= 0 || mods.indexOf('needs-decision') >= 0;
+      let tip = finisherWhy(item);
+      if (!tip && asked) {
+        const ask = (typeof stageTrackerHumanAttentionOf === 'function' && stageTrackerHumanAttentionOf(item))
+          || (typeof stageTrackerNeedsHumanAsk === 'function' && stageTrackerNeedsHumanAsk(item)) || null;
+        const why = item.needs_human_why || {};
+        tip = String((ask && (ask.reason || ask.question)) || why.reason || item.caption || '').trim() || 'Automated work is exhausted; a person must act.';
+      }
+      return tip;
+    }
+    // Pure: the whole status-only pill for a row a person must finish that
+    // is not parked at a gate. Same .ham-human-gate component, word and
+    // accessible name as the gated pill; it carries no verbs, so the row
+    // keeps its own lead action beside it.
+    function stageTrackerNeedsHumanOnlyHtml(item) {
+      const fact = stageTrackerNeedsHumanOf(item);
+      if (!fact || fact.gate) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const tip = fact.tip;
+      if (!tip) return '';
+      const folded = mods.filter(m => m === 'needs-human' || m === 'needs-decision').map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
+      const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
+      const inner = stageTrackerNeedsHumanInnerHtml();
+      const fullTip = tip + (folded.length ? ' · also flagged: ' + folded.join(', ') : '');
+      // The same decision popover every parked row opens, when the server
+      // supplies an ask for this one (needs_human_why / human_attention).
+      const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
+      const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
+        ? stageTrackerDecisionTriggerHtml(ask, inner, fullTip, 'ham-gate-status ham-mod-ask')
+        : `<span class="ham-gate-status ham-mod-ask" title="${esc(fullTip)}" aria-label="${esc(STAGE_TRACKER_GATE_WORD)}">${inner}</span>`;
+      return `<span class="ham-human-gate ham-human-gate-only" data-ham-gate="${esc(key)}" role="group" aria-label="${esc(STAGE_TRACKER_GATE_WORD)}">${status}</span>`;
     }
     // Pure: whether a verb is enabled for this viewer and why not. The
     // row's own lead actions (server-judged delegate, approve) are trusted
@@ -38366,7 +38415,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerHumanGateHtml(item, shown, nowMs, subRows, opts) {
       shown = shown || item;
       if (!item) return '';
-      const reasons = stageTrackerHumanGateReasons(shown);
+      const fact = stageTrackerNeedsHumanOf(shown);
+      const reasons = fact && fact.gate ? fact.reasons : [];
       if (!reasons.length) return '';
       // A secondary row of a shared PR (drawn under another issue's row,
       // hivecommons/hive#17333) never carries the gate: the primary row
@@ -38396,9 +38446,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const verbs = stageTrackerHumanGateVerbs(reasons, shown, modelVerbs);
       const offered = verbs.filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
       const text = stageTrackerHumanGateStatusText(reasons);
-      const tip = stageTrackerHumanGateTip(reasons);
-      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
+      const tip = stageTrackerHumanGateTip(reasons, shown);
+      const inner = stageTrackerNeedsHumanInnerHtml();
       // Every needs-human row opens the one popover (hivecommons/hive#24141
       // P1-1): the server's needs_human_why is enough, so a row with no
       // decision question is not left with a hover-only explanation. On the
@@ -38407,7 +38456,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(shown) : null;
       const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
         ? stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')
-        : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
+        : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text)}">${inner}</span>`;
       const visibleCount = stageTrackerHumanGateVisible();
       const shownVerbs = offered.slice(0, visibleCount);
       const moreVerbs = offered.slice(visibleCount);
@@ -38423,7 +38472,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const flightWhy = typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '';
       const flightWord = flightWhy ? String(stageTrackerMidFlightOf(shown).text).trim() : '';
       const wait = flightWhy ? `<span class="ham-gate-wait" data-ham-gate-wait="${esc(String(stageTrackerMidFlightOf(shown).kind || ''))}" title="${esc(flightWhy)}" role="status">waiting on ${esc(flightWord)}</span>` : '';
-      return `<span class="ham-human-gate" data-ham-gate="${esc(key)}" data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}" role="group" aria-label="${esc(text + (flightWord ? ' — waiting on ' + flightWord : ''))}">${status}${wait}${acts}${more}</span>`;
+      return `<span class="ham-human-gate" data-ham-gate="${esc(key)}" data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}" role="group" aria-label="${esc(text)}">${status}${wait}${acts}${more}</span>`;
     }
     // The pill's optimistic state after one of its verbs ran: the status
     // reads "settling…" until the next snapshot re-renders the row.
