@@ -445,8 +445,10 @@ func TestClosedSweepFeedsMergedLedgerFromForge(t *testing.T) {
 	s.status.Repos = []FrontendRepo{{Name: "guinea-pig", Full: "clubanderson/guinea-pig", Forge: "gitea"}}
 	read := make(chan struct{}, 1)
 	s.SetForgeClosedListFn(func(_ context.Context, repo string, since time.Time) ([]github.WebhookItemSnapshot, error) {
-		if repo != "guinea-pig" {
-			t.Errorf("forge list read repo %q, want guinea-pig", repo)
+		// The sweep hands the forge list the full slug, which is what the
+		// adapters' RecentlyMergedPulls expect.
+		if repo != "clubanderson/guinea-pig" {
+			t.Errorf("forge list read repo %q, want clubanderson/guinea-pig", repo)
 		}
 		if since.IsZero() {
 			t.Error("forge list read needs a since")
