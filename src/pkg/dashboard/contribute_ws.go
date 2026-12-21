@@ -1409,8 +1409,10 @@ type ActivityEntry struct {
 	// (#21979), else omitted.
 	AdvisorState string `json:"advisor_state,omitempty"`
 	Task         string `json:"task,omitempty"`
-	// Reason is the bounded, scrubbed failure reason carried ONLY by "failed"
-	// entries, so the feed says why a run failed instead of just that it did.
+	// Reason is the bounded, scrubbed failure reason carried by "failed"
+	// entries, so the feed says why a run failed instead of just that it did,
+	// and by "completed" entries whose verdict is not shipped
+	// (hivecommons/hive#25715): the hub's reason the run produced no PR.
 	Reason string `json:"reason,omitempty"`
 	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253),
 	// when the connection reported them.
@@ -1430,6 +1432,11 @@ type ActivityEntry struct {
 	// entries retained from older hubs, which render exactly as before.
 	PRURL string `json:"pr_url,omitempty"`
 	PRRef string `json:"pr_ref,omitempty"`
+	// Verdict is the hub's normalized completion verdict on a "completed"
+	// entry (hivecommons/hive#25715): shipped, idle, no_work_needed,
+	// blocked, needs_decision or wrong_base. Omitted on every other entry and
+	// on entries retained from older hubs, which render exactly as before.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
@@ -2505,14 +2512,25 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 }
 
 // addCompletedActivity books a "completed" feed entry carrying the pull
-// request the run opened (hivecommons/hive#24397). verifiedPR must be the
-// hub's own verified PR URL; "" books the entry with no PR, as before.
-func (h *ContributeWSHub) addCompletedActivity(verifiedPR, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntry("", verifiedPR, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+// request the run opened (hivecommons/hive#24397) and the hub's verdict
+// (hivecommons/hive#25715). verifiedPR must be the hub's own verified PR
+// URL; "" books the entry with no PR. verdictReason is shown only when the
+// verdict is not shipped: it says why the run produced no PR.
+func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReason, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	reason := ""
+	if verdict != completionVerdictShipped {
+		reason = verdictReason
+	}
+	h.addActivityEntryVerdict(reason, verifiedPR, verdict, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntry is the one place a feed entry is built and appended.
+// addActivityEntry is addActivityEntryVerdict with no verdict.
 func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityEntryVerdict(reason, verifiedPR, "", username, action, role, cli, model, effort, effortSource, task, advisor...)
+}
+
+// addActivityEntryVerdict is the one place a feed entry is built and appended.
+func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2569,6 +2587,7 @@ func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action,
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
+		entry.Verdict = verdict
 	}
 	if adv.ModelSource != "" {
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
@@ -6653,8 +6672,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
 			// #24397: the feed names the PR the run opened — the VERIFIED one
-			// only, never the relay's unverified msg.PRURL.
-			h.addCompletedActivity(verifiedPR, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
+			// only, never the relay's unverified msg.PRURL. #25715: the entry
+			// also carries the hub's verdict, and for a run without a PR its
+			// reason, so the feed never draws a run that produced nothing as a
+			// green "completed".
+			h.addCompletedActivity(verifiedPR, verdict, verdictReason, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task complete",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,

@@ -1,0 +1,1 @@
+- The Live activity feed no longer draws a contributor run that opened no pull request as a green "✅ completed": it says how the run ended (no PR, nothing to do, blocked, parked for a decision, wrong base) with the hive's reason, and such runs no longer count toward a contributor's shipping streak ([#25715](https://github.com/hivecommons/hive/issues/25715)).
