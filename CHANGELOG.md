@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.352.1)
+
+### Fixed
+
+- `GET /api/contribute/role-work` now reports offerable depth, not raw lane size: `items` is what the dispatcher would actually hand out, items the admission ladder withholds (a claim by another holder, an open covering PR, a tracker, a cooldown, a repository-level refusal) move to a `withheld` list carrying the reason, the `task_unavailable.filtered` key the relay already prints and a short phrase, and `offerable_total`/`lane_total` name both depths — scale replicas on `offerable_total`. Measured live on a hosted hive (2026-12-20): the scanner lane advertised a claimed issue and an issue covered by an open PR while the dispatcher refused both, and an eligible item in a second repository was silently absent from the relay's "N listed items were not offered to you" summary; the dispatcher's repository-level drops (`repo_unmintable`, `repo_out_of_scope`, `repo_push_hold`) are now counted — including on the `repo_unmintable` answer itself, which carried no counts — and on the board a withheld actionable issue wears a "held back · …" chip while a red unassigned PR names the issues it covers.
+
 ## 2026-12-21 (v6.352.0)
 
 ### Added
