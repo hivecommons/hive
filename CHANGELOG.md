@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.8)
+
+### Fixed
+
+- The trajectory reviewer no longer loses most verdicts to a fixed 200-token cap when its model reasons by default: `governor.trajectory.reasoning_effort` is sent with each review and `governor.trajectory.max_tokens` sets the cap (default 200 with `reasoning_effort: none`, otherwise 1024). Reviews that give no verdict are now counted by reason in the Trajectory Review panel and as `hive_trajectory_no_verdict_total`, and the panel's status chip turns amber when more than 25% of recent reviews fail, so a reviewer that never answers no longer looks like one that finds nothing ([hivecommons/hive#25869](https://github.com/hivecommons/hive/issues/25869)).
+- A row parked on a person's decision now lights the Review chevron, not the CI one, so a pending decision no longer renders as a CI notice: a stage-085 pull request whose observed checks all passed but whose required set was unread showed "CI 5/5 · required set unknown" in the CI slot beside a "Needs human · decision" pill, and the person's question rode in the CI chevron's tooltip. The CI chevron now describes CI only (a red check still lights CI), and the Review chevron and the human-gate pill carry the decision (quorum-companion#289, quorum-companion#288).
+
 ## 2026-12-21 (v6.358.7)
 
 ### Fixed
