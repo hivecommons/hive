@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.358.12)
+
+### Fixed
+
+- The permissions watcher no longer floods the log with one `chown failed` WARN per path once more than 4096 distinct paths fail their chown with EPERM: paths past the gave-up set's capacity now fold into the existing one-line-per-tick summary like any other path past the per-path budget, instead of each earning an individual WARN through the deduper (4087 lines in ten minutes on one hive; hivecommons/hive#25877).
+
 ## 2026-12-21 (v6.358.11)
 
 ### Changed
