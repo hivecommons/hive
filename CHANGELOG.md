@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-21 (v6.355.8)
+
+### Fixed
+
+- The activity monitor no longer tells you a PR's author "maintains this repository" under "maintainer_policy is ask" when it offers Adopt only because the author's lane is offline; that question now says the lane is offline and carries the reason `adoption:lane-offline` (hivecommons/hive#25710).
+
 ## 2026-12-21 (v6.355.7)
 
 ### Fixed
