@@ -65,6 +65,12 @@ const (
 	withheldReasonFailureCooldown = "failure_cooldown"
 	// withheldReasonInFlight: a contributor is working the issue right now.
 	withheldReasonInFlight = "in_flight"
+	// withheldReasonOwnerWorking: an author-owned rework item whose owner has
+	// its own live clanker on it. The shared lane withholds it rather than
+	// dropping it silently, so the board keeps saying who is working it
+	// (measured live, 2026-12-21). The value stays in the snake_case wire
+	// vocabulary the other reason codes use.
+	withheldReasonOwnerWorking = "owner_working"
 	// withheldReasonContributorFilter: the hub's title / author / label
 	// contributor filters rejected the candidate.
 	withheldReasonContributorFilter = "contributor_filter"
@@ -118,6 +124,7 @@ var withheldReasonLabels = map[string]string{
 	completionVerdictNeedsDecision:              "Waiting on a maintainer decision",
 	withheldReasonFailureCooldown:               "Failure cooldown",
 	withheldReasonInFlight:                      "Already in flight",
+	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
@@ -171,6 +178,7 @@ var withheldReasonTags = map[string]string{
 	completionVerdictNeedsDecision:              "Needs a decision",
 	withheldReasonFailureCooldown:               "Failed recently",
 	withheldReasonInFlight:                      "Agent working",
+	withheldReasonOwnerWorking:                  "Owner's clanker working",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",

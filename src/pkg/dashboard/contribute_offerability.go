@@ -322,7 +322,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight:
+	case withheldReasonInFlight, withheldReasonOwnerWorking:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -381,6 +381,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonOwnerWorking:
+		return "owner is working it"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:
