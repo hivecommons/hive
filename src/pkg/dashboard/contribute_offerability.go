@@ -67,7 +67,6 @@ func (h *ContributeWSHub) newAdmissionLadder(now time.Time, repos []FrontendRepo
 // when the refusal lapses (the repo-unmintable cooldown); zero otherwise.
 type repoOfferRefusal struct {
 	Reason string
-	Detail string
 	Until  time.Time
 }
 
@@ -91,14 +90,18 @@ func (lc *admissionLadder) repoRefusal(repo FrontendRepo) *repoOfferRefusal {
 	if _, _, _, eligible := contributorRepoIdentity(lc.cfg, repo.Full); !eligible {
 		return &repoOfferRefusal{Reason: contributorRepoRefusal(lc.cfg, repo.Full)}
 	}
-	if until := h.repoUnmintableUntil(repo.Full, lc.now); !until.IsZero() {
-		return &repoOfferRefusal{Reason: withheldReasonRepoUnmintable, Until: until}
+	// The remaining three gates run in selectTaskPass's order (CI pressure,
+	// archived, mint cooldown) so a repository refused by more than one of
+	// them reports the same reason code here and in the relay's filtered
+	// counts. The gate set is unchanged; only the tie-break order is.
+	if h.ciPressureRelayPaused(repo.Full) {
+		return &repoOfferRefusal{Reason: filterCIPressure}
 	}
 	if h.repoArchived(repo.Full) {
 		return &repoOfferRefusal{Reason: filterArchivedRepo}
 	}
-	if h.ciPressureRelayPaused(repo.Full) {
-		return &repoOfferRefusal{Reason: filterCIPressure}
+	if until := h.repoUnmintableUntil(repo.Full, lc.now); !until.IsZero() {
+		return &repoOfferRefusal{Reason: withheldReasonRepoUnmintable, Until: until}
 	}
 	return nil
 }
@@ -112,6 +115,34 @@ type admissionOutcome struct {
 	offered  *ReadyQueueItem
 	heldItem *ReadyQueueItem
 	withheld *AdmissionWithheldItem
+}
+
+// classifyCandidate is the ONE entry point every offerability surface calls:
+// the repository-level refusal first (every issue in a refused repository is
+// withheld for the same connection-independent reason), then the per-issue
+// ladder. Folding the repo gate into the same call means a future caller of
+// the ladder cannot apply classifyIssue alone and quietly re-introduce the
+// defect this file exists to fix (an item advertised by a surface that the
+// dispatcher refuses). refusal is the pass's repoRefusal(repo) result, read
+// once per repository; passing nil is re-checked rather than trusted, so a
+// caller that forgets the per-repository read still gets the repo gate (at
+// the cost of one repo-level read per item).
+func (lc *admissionLadder) classifyCandidate(repo FrontendRepo, issue map[string]any, ref worksource.Ref, refusal *repoOfferRefusal) admissionOutcome {
+	if refusal == nil {
+		refusal = lc.repoRefusal(repo)
+	}
+	if refusal != nil {
+		w := lc.withholdRefusal(repo, issue, ref, refusal)
+		return admissionOutcome{withheld: &w}
+	}
+	return lc.classifyIssue(repo, issue, ref)
+}
+
+// withholdRefusal projects one repository-level refusal onto a candidate row.
+// It is the single definition of that projection, so the three surfaces (and
+// any future one) cannot disagree about how a refused repository is worded.
+func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]any, ref worksource.Ref, refusal *repoOfferRefusal) AdmissionWithheldItem {
+	return withheldCooldownItem(withheldCandidateFrom(repo.Full, ref, issue), refusal.Reason, refusal.Until)
 }
 
 // classifyIssue runs the per-issue admission ladder ONCE for one candidate:

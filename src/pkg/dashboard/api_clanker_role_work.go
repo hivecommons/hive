@@ -928,9 +928,9 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 			if repoRefusal != nil {
 				// The whole repository is withheld (disabled, unsupported
 				// forge, mint cooldown, archived, CI pressure): every in-lane
-				// issue says so.
-				w := withheldCooldownItem(cand, repoRefusal.Reason, repoRefusal.Until)
-				withheld = append(withheld, clankerWithheldRow(w))
+				// issue says so, before the released-and-settling case below
+				// can take it off the list.
+				withheld = append(withheld, clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal)))
 				return
 			}
 			if claims != nil && claims.settledFor(role, repo.Full, ref.Number, "") {
@@ -940,6 +940,8 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 				// the item is not being refused, it is owned elsewhere.
 				return
 			}
+			// The repository-level refusal was applied above, before the
+			// released-and-settling check; the per-issue ladder runs here.
 			res := ladder.classifyIssue(repo, issue, ref)
 			if res.heldItem != nil {
 				w := newWithheldItem(cand, filterOperatorHold)

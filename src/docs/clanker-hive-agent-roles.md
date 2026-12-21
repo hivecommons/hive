@@ -127,7 +127,11 @@ each row carrying `repo`, `number`, `reason` (the ladder's code, e.g.
 `open_pr_claim`, `tracker`, `in_flight`), `filtered` (the
 `task_unavailable.filtered` key a relay already prints for the same
 refusal, e.g. `claimed_by_pr`, `excluded`), `short` ("covered by #152",
-"tracker", "claimed by @Karibhou") and `detail`. The dispatcher still keeps
+"tracker", "claimed by @Karibhou") and `detail`, together with the evidence
+for the refusal it names: `title` and `url` always, and, depending on the
+reason, `claim_url` and `claim_author` (an open pull request),
+`claimed_by` (an issue claim or a task in flight) or `cooldown_until`
+(when a cooldown lapses). The dispatcher still keeps
 a few connection-level gates the lane does not count — the connection's
 repo scope and push holds, and the hold an active stacking plan
 (`governor.stacked_prs`) puts on a candidate — so on a stacking-configured

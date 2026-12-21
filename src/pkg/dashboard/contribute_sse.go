@@ -359,21 +359,14 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
-		if refusal := ladder.repoRefusal(repo); refusal != nil {
-			// #6902: a repository-level refusal (disabled, identity-ineligible,
-			// inside its post-mint-failure cooldown, archived, or paused by CI
-			// pressure) refuses all its candidates before the per-issue ladder,
-			// so explain them here. Skip decoding when diagnostics are not being
-			// collected.
-			if scope.collects() {
-				for _, raw := range repo.ActionableIssues {
-					issue, ref, ok := decodeActionableIssue(repo.Full, raw)
-					if !ok {
-						continue
-					}
-					withheld.add(withheldCooldownItem(withheldCandidateFrom(repo.Full, ref, issue), refusal.Reason, refusal.Until))
-				}
-			}
+		// #6902: a repository-level refusal (disabled, identity-ineligible,
+		// inside its post-mint-failure cooldown, archived, or paused by CI
+		// pressure) refuses all its candidates before the per-issue ladder.
+		// classifyCandidate applies it, so its rows are explained below by the
+		// same path as every other refusal. Skip decoding entirely when
+		// diagnostics are not being collected.
+		refusal := ladder.repoRefusal(repo)
+		if refusal != nil && !scope.collects() {
 			continue
 		}
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
@@ -382,7 +375,7 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 			// ladder now (contribute_offerability.go): this projection, the
 			// role-work lanes and the tracker's withheld badge read the same
 			// classification, so no surface can advertise work another refuses.
-			res := ladder.classifyIssue(repo, issue, ref)
+			res := ladder.classifyCandidate(repo, issue, ref, refusal)
 			if res.heldItem != nil {
 				heldItems = append(heldItems, *res.heldItem)
 				return

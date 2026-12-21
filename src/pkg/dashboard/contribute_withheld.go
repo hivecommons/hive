@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -365,27 +364,6 @@ func (c *withheldCollector) add(item AdmissionWithheldItem) {
 		return
 	}
 	c.items = append(c.items, item)
-}
-
-// decodeActionableIssue normalises one raw ActionableIssues entry into the map
-// form the ladder reads plus its canonical identity. Returns ok=false for an
-// entry that cannot be decoded or has no identity at all — the same two cases
-// the ladder itself skips, so an undecodable candidate is never explained as
-// something it is not.
-func decodeActionableIssue(repoFull string, raw any) (map[string]any, worksource.Ref, bool) {
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	var issue map[string]any
-	if err := json.Unmarshal(b, &issue); err != nil {
-		return nil, worksource.Ref{}, false
-	}
-	ref := refFromIssueMap(repoFull, issue)
-	if ref.Key() == "" {
-		return nil, worksource.Ref{}, false
-	}
-	return issue, ref, true
 }
 
 // withheldCandidateFrom lifts the public metadata a withheld row carries out of

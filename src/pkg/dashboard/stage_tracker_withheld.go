@@ -55,17 +55,15 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 		}
 		refusal := ladder.repoRefusal(repo)
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			var w AdmissionWithheldItem
-			if refusal != nil {
-				// The whole repository is withheld; every issue says so.
-				w = withheldCooldownItem(withheldCandidateFrom(repo.Full, ref, issue), refusal.Reason, refusal.Until)
-			} else {
-				res := ladder.classifyIssue(repo, issue, ref)
-				if res.withheld == nil {
-					return
-				}
-				w = *res.withheld
+			// classifyCandidate applies the repository-level refusal first
+			// (the whole repository is withheld; every issue says so) and
+			// then the per-issue ladder, so the board reads the same
+			// classification as the queue and the lane.
+			res := ladder.classifyCandidate(repo, issue, ref, refusal)
+			if res.withheld == nil {
+				return
 			}
+			w := *res.withheld
 			refusals[strings.ToLower(repo.Full)+"#"+strconv.Itoa(ref.Number)] = w
 			if name := strings.ToLower(strings.TrimSpace(repo.Name)); name != "" && name != strings.ToLower(repo.Full) {
 				refusals[name+"#"+strconv.Itoa(ref.Number)] = w
