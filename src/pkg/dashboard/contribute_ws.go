@@ -1447,6 +1447,12 @@ type ActivityEntry struct {
 	// blocked, needs_decision or wrong_base. Omitted on every other entry and
 	// on entries retained from older hubs, which render exactly as before.
 	Verdict string `json:"verdict,omitempty"`
+	// DurationS is how long a "completed" or "failed" run took, in whole
+	// seconds, from its original assignment to the completion or failure
+	// frame: the same anchor as the run log's duration_s. Omitted when the hub
+	// does not know when the run started, on every other entry, and on
+	// entries retained from older hubs.
+	DurationS int `json:"duration_s,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
@@ -2539,21 +2545,27 @@ func (h *ContributeWSHub) addActivityWithReason(reason, username, action, role, 
 // (hivecommons/hive#25715). verifiedPR must be the hub's own verified PR
 // URL; "" books the entry with no PR. verdictReason is shown only when the
 // verdict is not shipped: it says why the run produced no PR.
-func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReason, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReason string, durationS int, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	reason := ""
 	if verdict != completionVerdictShipped {
 		reason = verdictReason
 	}
-	h.addActivityEntryVerdict(reason, verifiedPR, verdict, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, verdict, durationS, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntry is addActivityEntryVerdict with no verdict.
+// addFailedActivity books a "failed" feed entry with the relay's reason and
+// how long the run took (0 when its start is unknown).
+func (h *ContributeWSHub) addFailedActivity(reason string, durationS int, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.addActivityEntryVerdict(reason, "", "", durationS, username, "failed", role, cli, model, effort, effortSource, task, advisor...)
+}
+
+// addActivityEntry is addActivityEntryVerdict with no verdict and no duration.
 func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntryVerdict(reason, verifiedPR, "", username, action, role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addActivityEntryVerdict is the one place a feed entry is built and appended.
-func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2611,6 +2623,9 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, u
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
 		entry.Verdict = verdict
+	}
+	if durationS > 0 {
+		entry.DurationS = durationS
 	}
 	if adv.ModelSource != "" {
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
@@ -6761,7 +6776,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// also carries the hub's verdict, and for a run without a PR its
 			// reason, so the feed never draws a run that produced nothing as a
 			// green "completed".
-			h.addCompletedActivity(verifiedPR, verdict, verdictReason, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
+			completedDurationS := 0
+			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
+				completedDurationS = int(d)
+			}
+			h.addCompletedActivity(verifiedPR, verdict, verdictReason, completedDurationS, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, completedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task complete",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,
@@ -7173,7 +7192,11 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			if s.contributor.cliBackend == "pi" {
 				provider, _, _ = strings.Cut(s.contributor.model, "/")
 			}
-			h.addActivityWithReason(msg.Reason, s.contributor.profile.GitHubUsername, "failed", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, failedDesc, s.contributor.advisor())
+			failedDurationS := 0
+			if d, ok := runDurationSeconds(runStart, time.Now()); ok {
+				failedDurationS = int(d)
+			}
+			h.addFailedActivity(msg.Reason, failedDurationS, s.contributor.profile.GitHubUsername, s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, failedDesc, s.contributor.advisor())
 			h.logger.Info("[contribute-ws] task failed",
 				"username", s.contributor.profile.GitHubUsername,
 				"task", msg.TaskID,
