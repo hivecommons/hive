@@ -50,6 +50,34 @@ func prParkReasonFor(org string) func(pr github.PullRequest) string {
 	}
 }
 
+// stageReasonFor is the ownership pass's read of the stage store's current
+// reason for a pull request at any stage, the fact the one human-need rule
+// (human_need.go) classifies. It reads the same record the Activity monitor
+// shows; no GitHub call. A record observed on another head than the one the
+// PR now has describes an older commit and reads as none, as prParkReasonFor
+// does.
+func stageReasonFor(org string) func(pr github.PullRequest) string {
+	return func(pr github.PullRequest) string {
+		store := adoptedPushStore()
+		if store == nil || pr.Number <= 0 {
+			return ""
+		}
+		repo := strings.TrimSpace(pr.Repo)
+		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
+			repo = strings.TrimSpace(org) + "/" + repo
+		}
+		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		if !ok {
+			return ""
+		}
+		seen, head := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(pr.HeadSHA)
+		if seen != "" && head != "" && !strings.EqualFold(seen, head) {
+			return ""
+		}
+		return rec.Reason
+	}
+}
+
 // prParkedForRefusedReview reports a PR at stage/085-needs-decision whose
 // stage reason is merge-refused:review-required (a human-approved suffix
 // aside: an approval GitHub still counts short of its rule leaves the same
