@@ -1,7 +1,7 @@
 # Published-image companion to src/compose-contributor.yaml.
 services:
   contributor:
-    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:latest}
+    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:v5-latest}
     restart: unless-stopped
     init: true
     user: "1000:1000"

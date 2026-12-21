@@ -614,8 +614,11 @@ else
   if [[ "$_cred_opt_in" == "1" ]]; then
     _cred="${HOME}/.claude/.credentials.json"
     if [[ -f "$_cred" && ! -L "$_cred" && -O "$_cred" && ! -L "${HOME}/.claude" ]]; then
-      ( umask 077 && : > "${_cred}.hive-launcher" )
-      echo "Claude credential in this container's own HOME marked as launcher-owned."
+      if ( umask 077 && : > "${_cred}.hive-launcher" ) 2>/dev/null; then
+        echo "Claude credential in this container's own HOME marked as launcher-owned."
+      else
+        echo "WARNING: could not create the launcher-owned marker next to ${_cred} (is ~/.claude writable?); leaving the Claude credential unrefreshed." >&2
+      fi
     elif [[ ! -e "$_cred" && ! -L "$_cred" ]]; then
       # No Claude login in this HOME (e.g. a Codex-only setup): nothing to
       # mark, and nothing the operator needs to act on.

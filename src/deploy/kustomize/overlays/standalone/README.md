@@ -114,12 +114,12 @@ deliberate — there is no hub to auto-upgrade a standalone hive.
 
   | Tag | Release line | Moved by |
   |---|---|---|
-  | `v5-latest`, `candidate`, `latest` | `v5` | every green merge to `v5` |
-  | `stable` | `v5` | the stable-promotion workflow (`promote-stable.yml`), by digest, after the soak gate |
-  | `v6-latest`, `edge` | `v6` | every green merge to `v6` |
+  | `v5-latest` | `v5` | every green merge to `v5` (maintenance line; publishes **no** channel) |
+  | `stable`, `latest` | `v6` build | the stable-promotion workflow (`promote-stable.yml`), by digest, after the soak gate; `latest` moves with `stable` |
+  | `v6-latest`, `candidate`, `edge` | `v6` | every green merge to `v6` |
   | `v4-latest` | `v4` | every green merge to `v4` (maintenance line; publishes **no** channel) |
 
-  `latest` follows `candidate` (both are the newest green `v5` merge); the
+  `latest` follows `stable` (it is no longer moved by `v5` merges); the
   earlier flapping between lines was fixed by
   [#6711](https://github.com/hivecommons/hive/issues/6711) / the
   [#7721](https://github.com/hivecommons/hive/issues/7721) channel ownership

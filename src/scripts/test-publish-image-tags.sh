@@ -161,8 +161,8 @@ if grep -q 'SIGN_LATEST_TAG: "true"' "$workflow"; then
   echo "docker workflow still signs :latest from the v5 lane" >&2
   exit 1
 fi
-if grep -q 'v5 true\|v5 true candidate\|v5 true stable\|v5 true candidate,stable\|CHANNELS: "candidate\|CHANNELS: "stable' "$workflow"; then
-  echo "docker workflow still publishes a channel tag from the v5 lane" >&2
+if grep -q 'v5 true\|CHANNELS: "candidate\|CHANNELS: "stable' "$workflow"; then
+  echo "docker workflow still publishes :latest or a channel tag from the v5 lane" >&2
   exit 1
 fi
 if grep -q 'v5 true edge\|v5 false edge\|CHANNELS: "edge' "$workflow"; then
