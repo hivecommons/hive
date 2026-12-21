@@ -70,10 +70,13 @@ const (
 	// permission, so waiting another cycle is waiting on nothing.
 	ReasonAuthorPermissionMissing = "author-permission-missing"
 	// ReasonContributorNoDCO: the contributor lane returned the PR for a
-	// missing DCO sign-off (prstage.ContributorLaneReasonNoDCO, spelled
-	// `contributor-lane:no_dca` by the lane). The author may fix it; if they
-	// do not, the hive can reroute or adopt.
+	// missing DCO sign-off (prstage.ContributorLaneReasonNoDCO). The author
+	// may fix it; if they do not, the hive can reroute or adopt.
 	ReasonContributorNoDCO = prstage.ContributorLaneReasonNoDCO
+	// ReasonContributorNoDCA is the older spelling the same lane reason was
+	// recorded under (`contributor-lane:no_dca/...`); both must terminate,
+	// so the table carries a row for each.
+	ReasonContributorNoDCA = "contributor-lane:no_dca"
 	// ReasonSentinelBlocked: the sentinel alert blocks the PR. A person must
 	// judge the finding; the hive never adopts or reroutes through it.
 	ReasonSentinelBlocked = prstage.ContributorLaneReasonSentinelBlocked
@@ -117,6 +120,13 @@ var table = []Rule{
 	},
 	{
 		Reason:  ReasonContributorNoDCO,
+		Action:  Reroute,
+		Budget:  2,
+		Actor:   ActorHive,
+		Outcome: "the hive reroutes the fix to any online clanker; when none can take it, the item escalates to needs-human",
+	},
+	{
+		Reason:  ReasonContributorNoDCA,
 		Action:  Reroute,
 		Budget:  2,
 		Actor:   ActorHive,

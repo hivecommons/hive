@@ -184,6 +184,9 @@ func TestRuleForPrefixAndEmpty(t *testing.T) {
 	if r := RuleFor("contributor-lane:no_dca/abc123"); r.Action != Reroute || r.Budget != 2 {
 		t.Fatalf("no_dca detail matched %+v, want the reroute rule", r)
 	}
+	if r := RuleFor(ReasonContributorNoDCO); r.Action != Reroute || r.Budget != 2 {
+		t.Fatalf("no_dco matched %+v, want the reroute rule", r)
+	}
 	if r := RuleFor(" author-permission-missing(x) "); r.Action != Adopt || r.Budget != 1 {
 		t.Fatalf("parenthesised reason matched %+v, want the adopt rule", r)
 	}
