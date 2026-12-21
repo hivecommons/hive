@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -73,48 +74,61 @@ func stringFromAny(v any) string {
 	return s
 }
 
-// forEachActionableIssue converts each entry of one repo's ActionableIssues
-// (`[]any` holding ghpkg.Issue structs or maps that survived a JSON
-// round-trip through the status payload) into a map and invokes fn with its
-// canonical, source-aware worksource.Ref (kubestellar/hive#4245).
+// readActionableIssueRow converts one entry of a repo's ActionableIssues (a
+// ghpkg.Issue struct or a map that survived a JSON round-trip through the
+// status payload) into a map and its canonical, source-aware worksource.Ref
+// (kubestellar/hive#4245).
 //
-// This is the single place the []any -> map[string]any conversion and the
-// #4245 identity/skip contract live; selectTask (contribute_ws.go) and
-// admissionQueueSnapshot (contribute_sse.go) both drove this by hand, which
-// is exactly the kind of duplication that let the two projections drift.
+// This is the single place the conversion and the #4245 identity/skip contract
+// live. skip is "" for a usable row; otherwise it is the accounting reason the
+// row is not a candidate: withheldReasonClosedRow, or
+// withheldReasonUnreadableRow when it cannot be decoded (err says why) or has
+// no usable identity. forEachActionableIssue passes over such a row; the
+// role-work lane reports it.
+func readActionableIssueRow(repoFull string, raw any) (issue map[string]any, ref worksource.Ref, skip string, err error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, worksource.Ref{}, withheldReasonUnreadableRow, fmt.Errorf("marshal: %w", err)
+	}
+	if err := json.Unmarshal(b, &issue); err != nil {
+		return nil, worksource.Ref{}, withheldReasonUnreadableRow, fmt.Errorf("unmarshal: %w", err)
+	}
+	ref = refFromIssueMap(repoFull, issue)
+	if strings.EqualFold(stringFromAny(issue["state"]), "closed") {
+		return issue, ref, withheldReasonClosedRow, nil
+	}
+	if ref.Key() == "" {
+		return issue, ref, withheldReasonUnreadableRow, nil
+	}
+	return issue, ref, "", nil
+}
+
+// forEachActionableIssue reads each entry of one repo's ActionableIssues with
+// readActionableIssueRow and invokes fn for every usable one. selectTask
+// (contribute_ws.go) and admissionQueueSnapshot (contribute_sse.go) both drove
+// this by hand, which is exactly the kind of duplication that let the two
+// projections drift.
 //
 // An entry is skipped without invoking fn when it fails to marshal/unmarshal,
-// or when refFromIssueMap finds it has NO usable identity at all — no issue
-// number AND no external key — which is the one case where any key would be
-// fabricated. logger may be nil to skip logging on a marshal/unmarshal
+// when its state is closed, or when refFromIssueMap finds it has NO usable
+// identity at all — no issue number AND no external key — which is the one
+// case where any key would be fabricated. logger may be nil to skip logging on a marshal/unmarshal
 // failure or a no-identity skip (some call sites never logged these).
 // logTag prefixes any such log line, e.g. "[contribute-ws]".
 func forEachActionableIssue(logger *slog.Logger, logTag string, repoFull string, raw []any, fn func(issue map[string]any, ref worksource.Ref)) {
 	for _, item := range raw {
-		b, err := json.Marshal(item)
-		if err != nil {
+		issue, ref, skip, err := readActionableIssueRow(repoFull, item)
+		switch {
+		case err != nil:
 			if logger != nil {
-				logger.Debug(logTag+" marshal fail", "repo", repoFull, "error", err)
+				logger.Debug(logTag+" skip: item could not be decoded", "repo", repoFull, "error", err)
 			}
-			continue
-		}
-		var issue map[string]any
-		if err := json.Unmarshal(b, &issue); err != nil {
-			if logger != nil {
-				logger.Debug(logTag+" unmarshal fail", "repo", repoFull, "error", err)
-			}
-			continue
-		}
-		if state, _ := issue["state"].(string); strings.EqualFold(state, "closed") {
-			continue
-		}
-		ref := refFromIssueMap(repoFull, issue)
-		if ref.Key() == "" {
+		case skip == withheldReasonUnreadableRow:
 			if logger != nil {
 				logger.Info(logTag+" skip: item has no usable identity (no number, no external id)", "repo", repoFull)
 			}
-			continue
+		case skip == "":
+			fn(issue, ref)
 		}
-		fn(issue, ref)
 	}
 }
