@@ -428,8 +428,10 @@ type ContributorConnection struct {
 	// forbids concurrent writes to one connection ("Applications are responsible
 	// for ensuring that no more than one goroutine calls the write methods
 	// concurrently"), yet a live connection is written from many goroutines: the
-	// per-connection heartbeat ping ticker, the message-handling read loop, and
-	// the operator revoke/yank/reassign + lease-reclaim paths. Without this the
+	// per-connection heartbeat ping ticker, the read loop's own pong reply and
+	// the per-connection worker that runs every other handler (ws_inbox.go,
+	// #26207), and the operator revoke/yank/reassign + lease-reclaim paths.
+	// Without this the
 	// races surface as a "concurrent write to websocket connection" panic (seen in
 	// TestStaleGeneration_RevokedWorkerCannotOverwriteNewOwner). It is a SEPARATE
 	// lock from mu (which guards the state fields above): no write path holds mu

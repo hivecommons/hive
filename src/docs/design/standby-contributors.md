@@ -93,9 +93,11 @@ phase map stays small.
   relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:1167`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:85`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
-  peers already ignore message types they do not know: the hub's read-loop
-  `switch msg.Type` has no default case
-  (`src/pkg/dashboard/contribute_ws.go:1867-1902`) and the relay's logs and
+  peers already ignore message types they do not know: the hub's
+  `switch msg.Type` in `wsSession.dispatch` — run by the connection's
+  per-connection worker (`ws_inbox.go`), not the read goroutine, since
+  [#26207](https://github.com/hivecommons/hive/issues/26207) — has no default
+  case (`src/pkg/dashboard/contribute_ws.go:3897-3979`) and the relay's logs and
   continues (`bin/contributor-relay.js:7424`).
 - **A consecutive-streak ledger with a reset.** `advanceNoPRStreakLocked`
   (`src/pkg/dashboard/contribute_ledgers.go:173`) over `noPRStreakRecord`

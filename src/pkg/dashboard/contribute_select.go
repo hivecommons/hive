@@ -870,11 +870,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// claim — the scoped-token mint and the push-permission lookup — run AFTER
 	// the unlock below (hivecommons/hive#7775). They used to run inside this
 	// section, which serialized every contributor's `ready` behind one
-	// contributor's GitHub latency; and because handleReady runs on the
-	// connection's read goroutine, a contributor queued behind a few slow
-	// selections stopped reading the hub's pongs, was hung up on by the
-	// heartbeat loop, and then had an assignment committed to its dead socket.
-	// The claim itself (currentTask, the lease, the rate-window slot) IS the
+	// contributor's GitHub latency; and before #26207, when handleReady still
+	// ran on the connection's read goroutine, a contributor queued behind a
+	// few slow selections stopped reading the hub's pongs, was hung up on by
+	// the heartbeat loop, and then had an assignment committed to its dead
+	// socket. Selection now runs on the connection's worker (ws_inbox.go)
+	// with the read loop left free for liveness frames, and the
+	// selectionCancelled check below gives the lock straight back when the
+	// socket dies while its request waits. The claim itself (currentTask, the
+	// lease, the rate-window slot) IS the
 	// reservation other selections see, so it can safely be decorated unlocked
 	// and rolled back if the decoration fails.
 	h.selectMu.Lock()

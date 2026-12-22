@@ -113,6 +113,10 @@ func (s *wsSession) runInbound(done chan struct{}) {
 		// own recover on the handler goroutine. Off that goroutine it would
 		// take the whole hive down, so it is confined here the same way.
 		if r := recover(); r != nil {
+			// The lock-free contributorUsername here is deliberate, unlike
+			// the lock-taking s.username() the read loop uses: a handler that
+			// panicked may have died holding c.mu, and taking it here would
+			// turn a confined connection panic into a dead worker.
 			s.h.logger.Error("[contribute-ws] panic handling a relay frame; closing the connection",
 				"id", s.connID, "username", contributorUsername(s.contributor), "panic", fmt.Sprint(r))
 			stop()
