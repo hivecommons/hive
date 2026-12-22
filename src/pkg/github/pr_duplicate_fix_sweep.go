@@ -173,16 +173,16 @@ func RenderDuplicateFixRelayComment(keeper, issue int) string {
 		"and returned to its author; close it if #%d covers the change, or let the delegate decide.", duplicateFixMarker, keeper, issue, keeper)
 }
 
-// renderDuplicateFixEscalationComment is the one comment the escalated later
-// PR receives: the pair is genuinely ambiguous (the earlier PR is red or
+// renderDuplicateFixEscalationComment is the body of the one comment the
+// escalated later PR receives (the poster prefixes duplicateFixMarker): the pair is genuinely ambiguous (the earlier PR is red or
 // stale while this one is green), so the owner picks. The "#<keeper> opened
 // first" phrase appears only in this flavour, and the supersession release
 // matches it to lift the park once the pair dissolves
 // (duplicateFixEscalationKeeper).
 func renderDuplicateFixEscalationComment(keeper, issue int, earlierChecks DuplicateFixCheckState, stale bool) string {
-	return fmt.Sprintf("%s\nBoth this PR and #%d fix #%d. #%d opened first but its checks are %s%s while this PR is green, "+
+	return fmt.Sprintf("Both this PR and #%d fix #%d. #%d opened first but its checks are %s%s while this PR is green, "+
 		"so the hive is asking the owner to pick rather than closing either.",
-		duplicateFixMarker, keeper, issue, keeper, earlierChecks, duplicateFixStaleNote(stale))
+		keeper, issue, keeper, earlierChecks, duplicateFixStaleNote(stale))
 }
 
 // duplicateFixEscalationKeeperRe reads the keeper PR number out of the
@@ -372,7 +372,7 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 			if earlierChecks != DuplicateFixChecksRed {
 				event.Reason = "earlier-stale-later-green"
 			}
-			body := renderDuplicateFixEscalationComment(keeper.GetNumber(), link.Issue, earlierChecks, earlierStale)
+			body := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), link.Issue, earlierChecks, earlierStale)
 			if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
 				return events, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
 			}

@@ -1222,7 +1222,7 @@ func TestSweepSupersededOpenPRs_ReleasesOwnParkWhenCauseIsGone(t *testing.T) {
 // (which parks nothing) all stay.
 func TestSweepSupersededOpenPRs_ReleasesDissolvedDuplicateFixPark(t *testing.T) {
 	org, repo := "hivecommons", "hive"
-	escalation := renderDuplicateFixEscalationComment(22, 3, DuplicateFixChecksRed, false)
+	escalation := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(22, 3, DuplicateFixChecksRed, false)
 	closeFlavour := RenderDuplicateFixComment(22, 3, false)
 	hiveApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "hive-app[bot]"}}
 	personApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "maintainer"}}
