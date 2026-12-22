@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.360.1)
+
+### Fixed
+
+- The Needs human list excludes author-stage PRs whose only blocker is CI, editable fork PRs the hive can supersede, and review questions whose recorded answer leaves the next action with the hive or another account. Owner-authored `requires_human` holds with the author's own recorded approval now read "Waiting on a second trusted account", returning to the operator's turn after three days if none approves (nothing notifies that account), and the opt-in delegate can default-approve verified heads — ones with no open question, or whose question is answered by the recorded approval of a person other than the PR's author — never on a PR the owner authored, question or no question, where the second trusted account's approval stays a person's ([#25370](https://github.com/hivecommons/hive/issues/25370), [#25366](https://github.com/hivecommons/hive/issues/25366)).
+- Hive activity monitor: the **Since** filter now names and honours its basis. Bare choices (`Opened over 1 hour` / `1 day` / `1 week`) measure the item's own age from when it was opened — the default, and stable when the stage label is rewritten; new `In stage over 1 hour` / `1 day` choices measure time in the current stage for operators who want that view. Rows with no readable timestamp for the chosen basis are left out rather than guessed, and the count badge and section line now come from the same filtered rows as the list under a Since choice. Old `am.age=1h` links and saved filters keep working and now mean item age, and a hub Fleet activity board link keeps the same `am.age` keys — the hub normalises them so the link survives, but does not filter by age (the digest carries no timestamps; the key stays in the URL for the spoke) ([#25843](https://github.com/hivecommons/hive/pull/25843)).
+
 ## 2026-12-22 (v6.360.0)
 
 ### Added
