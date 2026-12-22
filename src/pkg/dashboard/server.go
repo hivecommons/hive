@@ -5243,6 +5243,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.UpgradeProgress = s.upgradeProgress(status, now)
 	payload.Hotspots = s.HotspotStatusBlock()
+	payload.MergeTrains = s.MergeTrainStatusBlock()
 	// Child beads land straight in the architect's store (the daemon ingests
 	// the plan file the architect writes), which does not rebuild this snapshot. /api/plan/{id} reads the store
 	// live, so serving the snapshot's planning block made the two surfaces
