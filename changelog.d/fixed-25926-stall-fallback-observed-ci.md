@@ -1,0 +1,1 @@
+- Stage stall fallback: a pull request whose checks are still running on its current commit no longer gets `needs-human` for "check pending"; the fallback waits for the run, and still escalates when the checks are missing, red, stuck or older than the stuck window ([#25926](https://github.com/hivecommons/hive/issues/25926)).

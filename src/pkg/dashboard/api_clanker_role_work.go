@@ -999,6 +999,13 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry))
 				continue
 			}
+			// A head the swarm is already reviewing is not demand either: the
+			// local farm and the relay both pass it over, so counting it would
+			// scale the pool for work no worker takes.
+			if reviewerLaneDispatchPending(entry) {
+				withheldRows = append(withheldRows, reviewerLaneDispatchPendingRow(entry))
+				continue
+			}
 			offerableTotal++
 			if len(resp.Items) >= limit {
 				continue
@@ -1011,6 +1018,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				HeadSHA:  entry.HeadSHA,
 				Title:    entry.Title,
 				URL:      entry.URL,
+				Author:   entry.Author,
 				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
 			}
 			if claims != nil {
@@ -1482,6 +1490,11 @@ func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) 
 		// A judged head is listed as withheld, so it must not be claimable:
 		// the same predicate the listing applied decides the claim.
 		if !reviewerLaneHeadClaimable(entry) {
+			return "", false
+		}
+		// Withheld from the listing while a swarm review is in flight, so
+		// refused here too: listing and claiming must not disagree.
+		if reviewerLaneDispatchPending(entry) {
 			return "", false
 		}
 		return entry.Repo, true
