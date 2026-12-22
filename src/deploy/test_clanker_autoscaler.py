@@ -393,11 +393,54 @@ class HoldOnBadRead(Harness):
             self.assertEqual(kube.replicas["clanker-architect"], 6)
 
     def test_refused_lane_is_no_demand_not_a_bad_read(self):
-        hive = FakeHive(lanes={"architect": http_error(403)})
+        # 409 is the status the hive's role-work endpoint actually answers for
+        # a role it has no lane for (unconfigured, disabled, lane-table-only),
+        # so it must be refused here, not held as a bad read.
+        for code in (400, 403, 404, 409):
+            hive = FakeHive(lanes={"architect": http_error(code)})
+            sig, log = self.sense(hive)
+            self.assertNotIn("architect", sig["hold"])
+            self.assertEqual(sig["lanes"]["architect"], 0)
+            self.assertIn("lane architect refused (HTTP %d)" % code, log)
+
+    def test_refused_lane_driven_role_scales_down_not_holds(self):
+        # The same refusal for a lane-driven role (scanner/reviewer) used to
+        # fall into the generic bad-read branch and hold the pool at its
+        # current size forever; it must shrink to its floor instead.
+        hive = FakeHive(lanes={"scanner": http_error(409),
+                               "reviewer": {"offerable_total": 41, "generated_at": FRESH},
+                               "architect": {"total": 8}})
         sig, log = self.sense(hive)
-        self.assertNotIn("architect", sig["hold"])
-        self.assertEqual(sig["lanes"]["architect"], 0)
-        self.assertIn("lane architect refused (HTTP 403)", log)
+        self.assertNotIn("scanner", sig["hold"])
+        self.assertEqual(sig["offerable"]["scanner"], 0)
+        self.assertEqual(sig["refused"], {"scanner"})
+        self.assertIn("lane scanner refused (HTTP 409)", log)
+        want, reason, mode = self.mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (1, self.mod.MODE_LANE),
+                         "a refused lane leaves the never-zero floor, not a hold")
+        self.assertIn("lane refused: no measurable demand", reason)
+        self.assertIn("stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used", reason)
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
+        state = self.mod.new_state()
+        first = self.round(kube, hive, state, NOW)
+        scanner = self.role_line(first, "scanner")
+        self.assertIn("20 -> 1 HELD by down-streak (1/2 rounds", scanner)
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 20 -> 1", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 1)
+        self.assertIn(("clanker-reviewer", 25), kube.patched, "a readable lane still scales")
+
+    def test_stage_take_max_never_widens_a_refused_lane(self):
+        # LANE_STAGE_TAKE_MAX takes the larger of the lane depth and the
+        # stage-tracker depth, but only for a lane that was READ: a refused
+        # lane must not be widened to 290 stage rows.
+        mod = load({"ROLES": "scanner", "LANE_STAGE_TAKE_MAX": "1"})
+        mod.hive_get = FakeHive(lanes={"scanner": http_error(409)})
+        sig = mod.sense(now=NOW)
+        want, reason, mode = mod.want_for("scanner", sig)
+        self.assertEqual((want, mode), (1, mod.MODE_LANE))
+        self.assertIn("seen but not used", reason)
+        self.assertNotIn("took 290", reason)
 
     def test_stale_lane_listing_holds(self):
         hive = FakeHive(lanes={"scanner": {"offerable_total": 60, "generated_at": STALE}})

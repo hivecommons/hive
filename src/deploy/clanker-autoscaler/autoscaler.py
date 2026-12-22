@@ -57,9 +57,10 @@ with it, in this order.
     LANE_STALE_SECONDS, or reports an implausible offerable_total.
   The stage-tracker counts are still logged on a held round, but they are
   never used to size a role: a backlog the hive cannot serve is not a reason
-  to add workers. (A lane the hive REFUSES for a role - HTTP 400/403/404, the
-  role is not runnable by a ClankeR - is not a bad read: that role simply has
-  no measurable demand and sits at its floor.)
+  to add workers. (A lane the hive REFUSES for a role - HTTP 400/403/404/409,
+  409 being what its role-work endpoint answers for a role it has no lane for
+  - is not a bad read: that role simply has no measurable demand and sits at
+  its floor.)
 
   The lane sanity bound is relative to the board: offerable_total is valid up
   to max(LANE_OFFERABLE_BOARD_SLACK, LANE_OFFERABLE_BOARD_FACTOR x the number
@@ -204,7 +205,12 @@ HTTP_NOT_FOUND = 404
 
 # A lane the hive refuses for a role (the role is not runnable by a ClankeR)
 # answers one of these. That is "no measurable demand", not a bad read.
-LANE_REFUSED_STATUSES = frozenset({400, 403, 404})
+# 409 Conflict is the status the hive's role-work endpoint actually answers
+# for a role it has no lane for (unconfigured, disabled, or a lane-table-only
+# role such as strategist or redteam): api_clanker_role_work.go writes
+# http.StatusConflict there, so a 409 must shrink the pool to its floor, not
+# hold it forever as a bad read.
+LANE_REFUSED_STATUSES = frozenset({400, 403, 404, 409})
 
 # The lane can UNDER-report its own work: items that are returned to a
 # contributor are pinned to that contributor's clanker upstream of the lane, so
@@ -582,12 +588,25 @@ def sense(now=None):
 
     # The lane is authoritative for what reviewer/scanner pods can claim now.
     offerable = {}
+    refused = set()
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
         try:
             lane = hive_get("/api/contribute/role-work?role=%s" % role)
             offerable[role] = lane_depth(lane, board_total, now)
+        except urllib.error.HTTPError as exc:
+            if exc.code in LANE_REFUSED_STATUSES:
+                # A refused lane is not a bad read: the hive has no lane for
+                # this role, so it has no measurable demand, and the
+                # stage-tracker count must not widen a lane the hive refuses
+                # to serve (that would add workers that can never claim).
+                log("lane %s refused (HTTP %d); no measurable demand, role sits at its floor" % (role, exc.code))
+                offerable[role] = 0
+                refused.add(role)
+            else:
+                offerable[role] = None
+                hold[role] = "lane %s unavailable (%s)" % (role, describe_read_error(exc))
         except Exception as exc:  # noqa: BLE001 - a bad read holds the role
             offerable[role] = None
             hold[role] = "lane %s unavailable (%s)" % (role, describe_read_error(exc))
@@ -614,6 +633,7 @@ def sense(now=None):
         "nh": int(nh),
         "lanes": lanes,
         "offerable": offerable,
+        "refused": refused,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -717,6 +737,13 @@ def want_for(role, sig):
         stage_demand = sig["needs_review"]
         if held:
             return None, "%s; stage-tracker needs_review=%d seen but not used" % (held, stage_demand), MODE_HOLD
+        if role in (sig.get("refused") or ()):
+            # The hive refused the lane (it has none for this role): no
+            # measurable demand, and the stage count never widens a refused
+            # lane, so the pool shrinks to its floor instead of being held.
+            return clamp_role(0, cfg), (
+                "lane refused: no measurable demand; stage-tracker needs_review=%d seen but not used"
+                % stage_demand), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:
@@ -735,6 +762,12 @@ def want_for(role, sig):
         if held:
             return None, "%s; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used" % (
                 held, sig["actionable"], sig["needs_remediation"], stage_demand), MODE_HOLD
+        if role in (sig.get("refused") or ()):
+            # As reviewer: a refused lane is no measurable demand, and the
+            # stage count never widens it.
+            return clamp_role(0, cfg), (
+                "lane refused: no measurable demand; stage-tracker (actionable=%d + needs_remediation=%d)=%d seen but not used"
+                % (sig["actionable"], sig["needs_remediation"], stage_demand)), MODE_LANE
         lane_demand = sig["offerable"].get(role)
         demand = lane_demand
         if LANE_STAGE_TAKE_MAX and stage_demand > lane_demand:

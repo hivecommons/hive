@@ -101,9 +101,14 @@ The stage-tracker counts are still printed on a held line, marked
 hive cannot serve is not a reason to add workers: the old behaviour (fall back
 to raw board counts and scale) added workers against a stalled hive.
 
-A lane the hive *refuses* for a role (HTTP 400, 403 or 404: the role is not
-runnable by a ClankeR) is not a bad read. That role has no measurable demand
-and sits at its floor.
+A lane the hive *refuses* for a role is not a bad read. That role has no
+measurable demand and sits at its floor. The hive's role-work endpoint
+answers **HTTP 409 Conflict** for a role it has no lane for (unconfigured,
+disabled, or a lane-table-only role such as `strategist` or `redteam`), and
+400, 403 or 404 for the other refusals, so all four are "no demand". A
+refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
+count is printed on the refused line, marked `seen but not used`, because
+workers of a role the hive will not serve a lane for can never claim it.
 
 **The lane sanity bound is relative to the board.** An `offerable_total` is
 valid from 0 up to
@@ -225,7 +230,7 @@ and at least 85 percent busy for a sustained period. The shipped
 | `LANE_OFFERABLE_SANE_MAX` | `10000` | Absolute ceiling of the bound. No longer the bound itself. |
 | `STATUS_STALE_SECONDS` | `1800` | A `/api/status` snapshot older than this holds every role. `0` disables the check. The hive republishes its snapshot every governor cycle and a healthy one has been seen up to ten minutes old, so the default sits well above that. |
 | `LANE_STALE_SECONDS` | `1800` | A lane listing older than this holds that role. `0` disables the check. |
-| `LANE_STAGE_TAKE_MAX` | `1` | `1`: when the lane was read and the board shows more waiting work than the lane offers, size on the larger. `0`: size on the lane alone (the shipped ConfigMap sets `0`). Never replaces a lane that could not be read. |
+| `LANE_STAGE_TAKE_MAX` | `1` | `1`: when the lane was read and the board shows more waiting work than the lane offers, size on the larger. `0`: size on the lane alone (the shipped ConfigMap sets `0`). Never replaces a lane that could not be read, and never widens one the hive refused. |
 
 ### Utilisation
 
