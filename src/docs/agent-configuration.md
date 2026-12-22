@@ -2090,7 +2090,10 @@ A relay counts as covering the role only when all of these hold:
   contributor's trust tier). The hub refuses such a relay work
   (`hourly_limit` / `daily_limit`) until the window rolls, so it covers
   nothing in the meantime. Coverage and task assignment use the same check,
-  so they always agree on which limits apply and how they are counted;
+  so they always agree on which limits apply and how they are counted. A
+  ClankeR-run agent is sized by its grant (`max_runners`), not by
+  `hub.tier_limits`, so it is never dropped for this reason
+  ([#26130](https://github.com/hivecommons/hive/issues/26130));
 - its access is not revoked and its trust tier is not in
   `hub.disabled_tiers`. The hub refuses such a relay work (`tier_disabled`),
   using the same check as coverage, and covers again as soon as you re-enable

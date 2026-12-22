@@ -412,8 +412,10 @@ else
   bad "a worker took a head held by a different instance"
 fi
 
-# A record with no readable expiry cannot be called live from here: the row is
-# tried and the hub claim decides.
+# A record of ANOTHER holder with no readable expiry cannot be called lapsed
+# from here, so it stays held: the worker passes it over and takes the next
+# head. Reading it as lapsed is what sent workers after rows other workers
+# held (the cases below).
 cat >"$tmp/lane-noexpiry.json" <<'JSON'
 {"role":"reviewer","offerable_total":1,"withheld":[],"items":[
   {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":66,"head_sha":"l66","author":"bob",
@@ -421,10 +423,102 @@ cat >"$tmp/lane-noexpiry.json" <<'JSON'
 ]}
 JSON
 lane_case "$tmp/lane-noexpiry.json" 66 ""
-if grep -qx 'acme/widget#66' "$INVOCATIONS"; then
-  ok "a claim record with no expiry is tried rather than skipped"
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable' "$tmp/w66.log"; then
+  ok "another holder's claim record with no expiry stays held"
 else
-  bad "a claim record with no expiry hid its head"
+  bad "a claim record with no expiry was read as lapsed: reviewed $(tr '\n' ' ' <"$INVOCATIONS")"
+fi
+
+# The hive has sent claim_expires_at with a LOCAL OFFSET instead of "Z"
+# ("2026-12-22T08:30:00-05:00"). jq's fromdateiso8601 reads only "Z", the
+# failed parse was mapped to "expired", and every live claim read as lapsed:
+# each worker asked for rows other workers held. expiry_case serves one row
+# another worker holds with the given expiry, and a free row behind it, and
+# prints which of the two the worker took.
+expiry_case() { # $1=worker id, $2=claim_expires_at value (a JSON literal)
+  cat >"$tmp/lane-expiry-$1.json" <<JSON
+{"role":"reviewer","offerable_total":2,"withheld":[],"items":[
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":${1}1,"head_sha":"held","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-1","claim_expires_at":$2},
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":${1}2,"head_sha":"free","author":"bob"}
+]}
+JSON
+  lane_case "$tmp/lane-expiry-$1.json" "$1" "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-idle"
+  tr '\n' ' ' <"$INVOCATIONS"
+}
+# Live claims: the held row is passed over and the free row behind it taken.
+while IFS='|' read -r wid stamp what; do
+  [[ -n "$wid" ]] || continue
+  took="$(expiry_case "$wid" "$stamp")"
+  if [[ "$took" == "acme/widget#${wid}2 " ]]; then
+    ok "a live claim of another worker is held when its expiry is $what"
+  else
+    bad "live claim, expiry $what ($stamp): took '$took', want only acme/widget#${wid}2: $(cat "$tmp/w$wid.log")"
+  fi
+done <<'CASES'
+70|"2099-01-01T00:00:00Z"|a Z stamp
+71|"2099-01-01T08:30:00-05:00"|a negative-offset stamp
+72|"2099-01-01T08:30:00.123456789+05:30"|a positive-offset stamp with fractional seconds
+73|"2099-01-01T08:30:00.5-0500"|an offset stamp with no colon
+74|"next tuesday"|unparsable
+75|""|an empty string
+76|20990101|not a string
+77|"2099-01-01"|a date with no time
+CASES
+# Lapsed claims, in both shapes: the row is takeable, and it is listed first.
+while IFS='|' read -r wid stamp what; do
+  [[ -n "$wid" ]] || continue
+  took="$(expiry_case "$wid" "$stamp")"
+  if [[ "$took" == "acme/widget#${wid}1 " ]]; then
+    ok "a lapsed claim is offered when its expiry is $what"
+  else
+    bad "lapsed claim, expiry $what ($stamp): took '$took', want acme/widget#${wid}1: $(cat "$tmp/w$wid.log")"
+  fi
+done <<'CASES'
+78|"2020-01-01T00:00:00Z"|a Z stamp
+79|"2020-01-01T00:00:00-05:00"|a negative-offset stamp
+80|"2020-01-01T00:00:00.123456789+05:30"|a positive-offset stamp with fractional seconds
+CASES
+# The offset is applied, not dropped: a stamp whose wall-clock reading is
+# hours ahead but whose instant has passed is lapsed, and one whose wall clock
+# has passed but whose instant is still ahead is live. Both are built around
+# the present, 14 hours off UTC, with a one-hour margin.
+OFFSET_EDGE_SEC=3600
+now_epoch="$(date -u +%s)"
+ahead_wall="$(jq -rn --argjson t "$((now_epoch - OFFSET_EDGE_SEC))" '($t + 14 * 3600) | strftime("%Y-%m-%dT%H:%M:%S") + "+14:00"')"
+behind_wall="$(jq -rn --argjson t "$((now_epoch + OFFSET_EDGE_SEC))" '($t - 12 * 3600) | strftime("%Y-%m-%dT%H:%M:%S") + "-12:00"')"
+took="$(expiry_case 81 "\"$ahead_wall\"")"
+if [[ "$took" == "acme/widget#811 " ]]; then
+  ok "an offset stamp that lapsed an hour ago is offered although its wall clock reads ahead"
+else
+  bad "lapsed +14:00 stamp ($ahead_wall): took '$took', want acme/widget#811"
+fi
+took="$(expiry_case 82 "\"$behind_wall\"")"
+if [[ "$took" == "acme/widget#822 " ]]; then
+  ok "an offset stamp with an hour left is held although its wall clock reads past"
+else
+  bad "live -12:00 stamp ($behind_wall): took '$took', want only acme/widget#822"
+fi
+# The worker's own record stays selectable whatever its expiry reads as: the
+# hive answers the holder's own claim as a renewal.
+cat >"$tmp/lane-own-offset.json" <<'JSON'
+{"role":"reviewer","offerable_total":2,"withheld":[],"items":[
+  {"source":"review-queue","role":"reviewer","repo":"acme/widget","number":831,"head_sha":"o1","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-83","claim_expires_at":"2099-01-01T08:30:00-05:00"}
+]}
+JSON
+lane_case "$tmp/lane-own-offset.json" 83 "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-busy"
+if grep -qx 'acme/widget#831' "$INVOCATIONS"; then
+  ok "a worker retakes its own claim when the expiry carries an offset"
+else
+  bad "a worker waited out its own offset-stamped claim: $(cat "$tmp/w83.log")"
+fi
+sed 's/"claim_expires_at":"[^"]*"/"claim_expires_at":"next tuesday"/' "$tmp/lane-own-offset.json" >"$tmp/lane-own-garbled.json"
+lane_case "$tmp/lane-own-garbled.json" 83 "HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-busy"
+if grep -qx 'acme/widget#831' "$INVOCATIONS"; then
+  ok "a worker retakes its own claim when the expiry is unparsable"
+else
+  bad "a worker waited out its own claim with an unparsable expiry: $(cat "$tmp/w83.log")"
 fi
 
 # A head with a swarm review in flight is WITHHELD by the lane (reason
@@ -2560,13 +2654,18 @@ if STUB_DROP_NUMBERS=7 hub_stub "$h_events"; then
   done
   kill "$next_pid" 2>/dev/null || true
   wait "$next_pid" 2>/dev/null || true
-  if grep -q 'could not claim acme/widget#7: the claim endpoint was unreachable (HTTP 000); not starting the review without a confirmed hub claim, trying the next candidate' "$tmp/h-next.log" &&
-    [[ "$(cat "$INVOCATIONS")" == "acme/widget#8" ]] && [[ "$(claimed_numbers "$h_events")" == "7 8 " ]]; then
+  # The worker reads the lane again as soon as #8 is finished (12n), and that
+  # second pass asks for the unreachable #7 again and backs off. This case is
+  # about the FIRST pass, so it reads the log up to the finished turn and the
+  # first two claim calls.
+  sed '/finished acme\/widget#8/q' "$tmp/h-next.log" >"$tmp/h-next-first.log"
+  if grep -q 'could not claim acme/widget#7: the claim endpoint was unreachable (HTTP 000); not starting the review without a confirmed hub claim, trying the next candidate' "$tmp/h-next-first.log" &&
+    [[ "$(cat "$INVOCATIONS")" == "acme/widget#8" ]] && [[ "$(claimed_numbers "$h_events" | cut -d' ' -f1-2)" == "7 8" ]]; then
     ok "an unreachable claim on one row is followed by a confirmed claim on the next row in the same pass"
   else
     bad "unreachable-then-next: claim calls '$(claimed_numbers "$h_events")', reviewed '$(tr '\n' ' ' <"$INVOCATIONS")': $(cat "$tmp/h-next.log")"
   fi
-  if ! grep -q 'retrying the claim in' "$tmp/h-next.log" && ! grep -q 'confirmed no hub claim this pass' "$tmp/h-next.log"; then
+  if ! grep -q 'retrying the claim in' "$tmp/h-next-first.log" && ! grep -q 'confirmed no hub claim this pass' "$tmp/h-next-first.log"; then
     ok "a pass that confirmed a claim does not back off"
   else
     bad "the worker backed off although a claim was confirmed: $(cat "$tmp/h-next.log")"
@@ -2654,6 +2753,81 @@ if STUB_DROP_NUMBERS=7 STUB_HELD_NUMBERS=8 hub_stub "$h_events"; then
     ok "a 409 is not counted with the unconfirmed claims of its pass"
   else
     bad "a 409 was counted as an unconfirmed claim: $(cat "$tmp/h-mixed.log")"
+  fi
+  hub_stub_stop
+fi
+
+# 12n. A worker that just delivered a review reads the lane again at once: it
+#      does not sit out POLL_SEC beside unclaimed work. Two free rows and a
+#      poll interval far longer than the case: both are reviewed by ONE
+#      worker, back to back, and the worker naps only after the pass that
+#      found nothing left to take.
+lane_reads() {
+  jq -r 'select(.kind == "lane") | .kind' "$1" 2>/dev/null | wc -l | tr -d ' '
+}
+NO_NAP_POLL_SEC=300
+if hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC="$NO_NAP_POLL_SEC" \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 87 >"$tmp/h-nonap.log" 2>&1 &
+  nonap_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'found no reviewable' "$tmp/h-nonap.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  nonap_reads="$(lane_reads "$h_events")"
+  kill "$nonap_pid" 2>/dev/null || true
+  wait "$nonap_pid" 2>/dev/null || true
+  if [[ "$(sort "$INVOCATIONS" | tr '\n' ' ')" == "acme/widget#7 acme/widget#8 " ]] &&
+    [[ "$(grep -c 'finished a turn; reading the lane again without waiting' "$tmp/h-nonap.log")" == "2" ]]; then
+    ok "a worker that delivered a review takes the next unclaimed row without waiting out the poll interval"
+  else
+    bad "no-nap: reviewed '$(tr '\n' ' ' <"$INVOCATIONS")' (want #7 and #8 inside one ${NO_NAP_POLL_SEC}s poll interval): $(cat "$tmp/h-nonap.log")"
+  fi
+  if [[ "$nonap_reads" == "3" ]] && grep -q 'found no reviewable' "$tmp/h-nonap.log"; then
+    ok "the pass that finds nothing left to take ends the run of back-to-back turns"
+  else
+    bad "no-nap: $nonap_reads lane reads (want 3: two turns, then the empty pass): $(cat "$tmp/h-nonap.log")"
+  fi
+  hub_stub_stop
+fi
+# A turn that was NOT DELIVERED still waits out the poll interval: the worker
+# must not go straight back to the lane with an agent that delivers nothing.
+# NOT_DELIVERED_SETTLE_SEC is how long the case watches for a second pass.
+NOT_DELIVERED_SETTLE_SEC=2
+if hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$silent_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC="$NO_NAP_POLL_SEC" \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 88 >"$tmp/h-napfail.log" 2>&1 &
+  napfail_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'reviewer turn failed' "$tmp/h-napfail.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  sleep "$NOT_DELIVERED_SETTLE_SEC"
+  napfail_reads="$(lane_reads "$h_events")"
+  kill "$napfail_pid" 2>/dev/null || true
+  wait "$napfail_pid" 2>/dev/null || true
+  if grep -q 'NOT DELIVERED' "$tmp/h-napfail.log" && [[ "$napfail_reads" == "1" ]] &&
+    [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] &&
+    ! grep -q 'reading the lane again without waiting' "$tmp/h-napfail.log"; then
+    ok "a turn that was not delivered still waits out the poll interval"
+  else
+    bad "not-delivered turn: $napfail_reads lane read(s), $(wc -l <"$INVOCATIONS" | tr -d ' ') turn(s) (want 1 and 1): $(cat "$tmp/h-napfail.log")"
   fi
   hub_stub_stop
 fi
@@ -2865,6 +3039,49 @@ if hub_stub "$s_events"; then
   done
   hub_stub_stop
 fi
+
+# ── renew retries an unanswered renewal inside one heartbeat ───────────────
+# A renewal the hub did not answer (no reply, a 500, a 429) is asked again
+# after a short pause, not left until the next heartbeat while the lease runs
+# down (hivecommons/hive#26188). The hub's own refusals stop at once.
+renew_case() { # <answers, space separated: none|500|renewed|held|not_held> -> "<rc> <calls> <status>"
+  (
+    # shellcheck source=/dev/null
+    source "$LANE_LIB"
+    HIVE_URL="http://hub.invalid" LANE_CLAIMS_INSTANCE="w-1" LANE_CLAIMS_ROLE="reviewer"
+    LANE_CLAIMS_RENEW_RETRY_S=0
+    answers=($1)
+    calls=0
+    lane_claims_post() {
+      local answer="${answers[$calls]:-none}"
+      calls=$((calls + 1))
+      LANE_CLAIMS_BODY="" LANE_CLAIMS_HTTP_CODE="000"
+      case "$answer" in
+        none) return 1 ;;
+        500) LANE_CLAIMS_HTTP_CODE="500" LANE_CLAIMS_BODY='{"ok":false,"reason":"lane_unreadable"}' ;;
+        *) LANE_CLAIMS_HTTP_CODE="200" LANE_CLAIMS_BODY="{\"status\":\"$answer\"}" ;;
+      esac
+    }
+    rc=0
+    lane_claims_renew "acme/widget" 7 || rc=$?
+    printf '%s %s %s' "$rc" "$calls" "$LANE_CLAIM_STATUS"
+  )
+}
+for renew_want in \
+  "renewed|0 1 renewed|an answered renewal is asked once" \
+  "none renewed|0 2 renewed|an unanswered renewal is asked again and succeeds" \
+  "500 none renewed|0 3 renewed|a 500 then no answer is retried to the third try" \
+  "none none none renewed|0 3 |three unanswered tries keep the heartbeat and stop asking" \
+  "none held|1 2 held|a retry the hub answers held stops the heartbeat" \
+  "not_held|1 1 not_held|a lost claim stops the heartbeat without a retry"; do
+  IFS='|' read -r renew_answers renew_expect renew_name <<<"$renew_want"
+  renew_got="$(renew_case "$renew_answers")"
+  if [[ "$renew_got" == "$renew_expect" ]]; then
+    ok "renew: $renew_name"
+  else
+    bad "renew: $renew_name (got '$renew_got', want '$renew_expect')"
+  fi
+done
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

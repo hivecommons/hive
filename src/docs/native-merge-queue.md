@@ -804,7 +804,8 @@ metadata, not a fabricated last-member PR event.
   PR still fails closed. Membership and mutable PR/review state are re-read
   before success, and the synthetic ref must still name this group.
   Missing/pending evidence has a bounded wait; API errors, inconsistent
-  membership and untrusted provenance fail the check. A later owner rerun
+  membership and untrusted provenance fail the check (a 5xx and a rate-limit
+  refusal are waited on like pending evidence, below). A later owner rerun
   must read current evidence again; it cannot bless a vanished group.
 - A late hive status does not strand the check
   ([#26079](https://github.com/hivecommons/hive/issues/26079)). The hive's
@@ -833,6 +834,41 @@ metadata, not a fabricated last-member PR event.
     the exact head again: the re-evaluator supplies no evidence and no
     verdict. Set the repository variable `HIVE_NATIVE_QUEUE_REEVALUATE=off`
     to keep it reporting what it would do without re-running anything.
+- A spent API budget is not a verdict
+  ([#26198](https://github.com/hivecommons/hive/issues/26198)). The policy
+  job reads the REST API with the workflow token, whose budget is per
+  repository and per hour and is separate from the hive App's. On 2026-12-22
+  82 PRs opened in 30 minutes spent it, GitHub refused the reads with
+  `API rate limit exceeded for installation`, and the required check went red
+  on approved PRs with nothing to fix. Now:
+  - A refused read (403 or 429 with `x-ratelimit-remaining: 0`, a
+    `retry-after` header, or GitHub's rate-limit wording) is pending
+    evidence. The wait sleeps once, to just past the reset GitHub named, and
+    reads again. A 403 without any of those is still a hard failure.
+  - When the reset falls after the 20 minute wait, the job ends at once as
+    `Rate limited: ...` instead of holding a runner. It is a failure, never a
+    pass: no evidence was read. The job uploads a `native-queue-rate-limited`
+    artifact (an upload spends no REST budget) to mark the run.
+  - `native-queue-policy-rate-limit-sweep.yml` runs every 15 minutes from the
+    default branch. It re-runs nothing while fewer than 200 requests are left
+    of the budget; otherwise it lists the marker artifacts of the last 3
+    hours and re-runs the failed jobs of each marked `pull_request` run of
+    `native-queue-policy.yml` that is still failed, was marked by its latest
+    attempt, and is under 3 attempts, at most 20 per pass and newest first.
+    A pass with nothing marked costs one listing. It honours
+    `HIVE_NATIVE_QUEUE_REEVALUATE=off` like the re-evaluator.
+  - A cosmetic label flip whose replay is refused falls through to the same
+    wait instead of failing.
+  - The wait spends less: a finished Actions provider is bound to its
+    workflow run once per job, not on every poll, and the poll interval grows
+    from 15 s to 30 s after 2 minutes and 60 s after 6 minutes. A wait that
+    runs out makes about 30 polls of 3 to 4 calls where it made about 80 polls
+    of about 10.
+  - The hive reads a job that failed on GitHub's rate-limit refusal, or on
+    the `Rate limited:` failure above, as infrastructure, like a git-transport
+    fault: its bounded CI re-run paths re-run it instead of returning the PR
+    to a fixer (`apiRateLimitSignatures` in
+    `src/pkg/github/ci_git_transport.go`).
 
 Hive's per-head author trust, internal reviewer verdicts, admission approvals,
 soak and mutation boundary remain authoritative **before enqueue**. The

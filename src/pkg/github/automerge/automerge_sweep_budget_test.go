@@ -31,7 +31,7 @@ func newBudgetSweepClient(apiURL string, tracker *StageTracker) *Engine {
 // waiting on the hive), never contributor or fix work.
 func TestSweepSelfAuthoredBehindPastBudgetKeepsUpdateBranchCause(t *testing.T) {
 	var merged []int
-	updateCounts := make([]int, selfAuthoredSweepMaxBranchUpdates+3)
+	updateCounts := make([]int, DefaultBranchUpdatesMaxPerRepoPerSweep+3)
 	prs := make([]selfAuthoredPR, 0, len(updateCounts))
 	for i := range updateCounts {
 		prs = append(prs, selfAuthoredPR{
@@ -50,8 +50,8 @@ func TestSweepSelfAuthoredBehindPastBudgetKeepsUpdateBranchCause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SweepSelfAuthoredAutoMerges returned error: %v", err)
 	}
-	if result.UpdatedBranches != selfAuthoredSweepMaxBranchUpdates {
-		t.Fatalf("UpdatedBranches = %d, want %d", result.UpdatedBranches, selfAuthoredSweepMaxBranchUpdates)
+	if result.UpdatedBranches != DefaultBranchUpdatesMaxPerRepoPerSweep {
+		t.Fatalf("UpdatedBranches = %d, want %d", result.UpdatedBranches, DefaultBranchUpdatesMaxPerRepoPerSweep)
 	}
 
 	reasons := map[int]stageObservation{}
@@ -69,7 +69,7 @@ func TestSweepSelfAuthoredBehindPastBudgetKeepsUpdateBranchCause(t *testing.T) {
 		if !ok {
 			t.Fatalf("PR %d: no self-authored stage observation", number)
 		}
-		if i < selfAuthoredSweepMaxBranchUpdates {
+		if i < DefaultBranchUpdatesMaxPerRepoPerSweep {
 			if o.Reason == autoMergeReasonBehindBudgetExhausted {
 				t.Fatalf("PR %d was updated within the budget but recorded %q", number, o.Reason)
 			}
