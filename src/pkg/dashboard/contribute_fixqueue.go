@@ -1315,12 +1315,31 @@ func (h *ContributeWSHub) connectionFixClaims(c *ContributorConnection, now time
 // takes rework only. It gets the queued fix a task boundary would serve, or
 // task_unavailable; never an issue or an eval.
 func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage {
+	// The round-robin follows this `ready` to its answer exactly as selectTask
+	// follows an ordinary one (hivecommons/hive#26265): a fix-only relay is an
+	// idle worker asking for rework, so its contributor waits on rework, a
+	// queued fix that is another contributor's turn is left for that
+	// contributor, and a fix it is handed is booked as the hand-out and undone
+	// when it does not ship. Without this wrap the fix_only path served the
+	// queue with no pass, so it skipped the turn filter and the booking
+	// altogether — the steady state of every relay that used up its batch.
+	turn := h.rotationRelayBegin(c)
+	return h.rotationRelaySettle(c, turn, h.selectFixOnlyTaskInTurn(c), time.Now())
+}
+
+// selectFixOnlyTaskInTurn is the fix-only selection itself, inside the
+// rotation's record of the `ready`.
+func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// The gates this path has let the connection through, and it asks for
+	// rework only: that is what makes its contributor wait on rework in the
+	// round-robin.
+	h.rotationRelayAskFixOnly(c, time.Now())
 	if msg := h.selectFixTask(c); msg != nil {
 		return msg
 	}

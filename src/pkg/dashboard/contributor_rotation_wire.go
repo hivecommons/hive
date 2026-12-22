@@ -231,13 +231,33 @@ func (h *ContributeWSHub) rotationRelayForget(c *ContributorConnection) {
 // is called from the selection pass after every worker-level gate (role
 // grant, tier limits, quota hold, failure streak) let the connection through.
 func (h *ContributeWSHub) rotationRelayAsk(c *ContributorConnection, now time.Time) {
+	h.rotationRelayAskFor(c, nil, now)
+}
+
+// rotationRelayAskFixOnly marks c as an idle, eligible worker asking for
+// rework only: a `ready` with fix_only (hivecommons/hive#22785) takes no
+// issue, so its contributor waits on rework alone and only a rework item can
+// be reserved for it off the back of that ask. A relay that cannot run
+// fix-pr tasks takes nothing at all on that ready and is not waiting for
+// anything.
+func (h *ContributeWSHub) rotationRelayAskFixOnly(c *ContributorConnection, now time.Time) {
+	if !relaySupportsFixPR(c) {
+		return
+	}
+	h.rotationRelayAskFor(c, []string{rotationSourceRework}, now)
+}
+
+// rotationRelayAskFor is the shared body of the two asks. sources nil means
+// the worker takes every lane source; a relay that cannot run fix-pr tasks
+// never takes rework however it asked.
+func (h *ContributeWSHub) rotationRelayAskFor(c *ContributorConnection, sources []string, now time.Time) {
 	rot, _ := h.rotationOn(c)
 	pass := c.rotationPassRef()
 	if rot == nil || pass == nil {
 		return
 	}
-	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c)}
-	if !relaySupportsFixPR(c) {
+	ask := rotationAsk{Role: pass.role, Worker: relayRotationWorker(c), Login: relayRotationLogin(c), Sources: sources}
+	if sources == nil && !relaySupportsFixPR(c) {
 		ask.Sources = []string{clankerLaneSourceIssue}
 	}
 	if scope := acknowledgedRepoScope(c); scope.restricts() {
@@ -318,14 +338,16 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 		return result
 	}
 	if result == nil || result.Type != "task_unavailable" ||
-		(result.Reason != taskUnavailableNoMatchingWork && result.Reason != taskUnavailableQueueEmpty) {
+		(result.Reason != taskUnavailableNoMatchingWork && result.Reason != taskUnavailableQueueEmpty && result.Reason != taskUnavailableFixOnlyNoFix) {
 		// A hand-out that failed on the way (a lease that did not persist, a
 		// token that did not mint) says nothing about what the worker would
 		// take: it keeps its call on what is reserved for its contributor.
 		return result
 	}
 	// It looked at everything and took nothing: what was reserved for its
-	// contributor passes on.
+	// contributor passes on. fix_only_no_fix is the fix-only ready's version
+	// of the same answer: the rework queue is that relay's whole world, and
+	// it left it empty-handed too (hivecommons/hive#26265 review).
 	rot.Declined(pass.role, worker)
 	if pass.withheld > 0 || rot.ShouldAskSoon(pass.role, relayRotationLogin(c), cfg.TurnPassAfter, now) {
 		// Ask again inside the turn bound instead of backing off: an item

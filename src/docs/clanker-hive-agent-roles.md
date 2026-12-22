@@ -1101,7 +1101,11 @@ worker-level gate, and was given nothing. Eligibility is not changed: the role
 grant, the tier limits, a quota hold, a failure streak, the repository scope
 and every per-item hold and cooldown decide exactly as before. A relay asks
 with its `ready`; a relay that closes or is handed work stops counting at
-once. A lane worker asks when it lists the lane with its `instance`
+once. A `ready` with `fix_only` — the steady state of a relay that has used
+up its task batch — is an ask for rework only: its contributor waits on
+rework alone, so only a rework item can be reserved for it, and its queued
+fixes are filtered by whose turn it is like any other hand-out. A lane worker
+asks when it lists the lane with its `instance`
 (`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll); a
 worker that holds a claim, or whose login is at the grant's `max_runners`, is
 not waiting. A listing without an instance is not an ask, so an older worker
@@ -1149,7 +1153,9 @@ with a time limit, never a lock.
   `contributor_turn` or `contributor_continuity`, with the reason in
   `message` and `retry_after_s` (a third of the turn bound, 30s by default).
   A relay that reads `retry_after_s` asks again then instead of backing off to
-  five minutes. The hive also sends it to an idle relay while an item is
+  five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
+  `message` and `retry_after_s`, and the relay honours the hint over its batch
+  poll interval. The hive also sends it to an idle relay while an item is
   reserved for its contributor, or while another contributor is waiting on a
   lane that handed out work in the last ten turn bounds, because an item
   reserved for a relay that comes back in five minutes has lapsed long before;

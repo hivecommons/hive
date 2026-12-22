@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 )
 
 // hivecommons/hive#26265: new work is shared in turn across contributors, not
@@ -695,6 +696,63 @@ func TestRoundRobinRelayIsWithheldForAnotherContributorsTurn(t *testing.T) {
 		if row.Login == "alice" && row.IdleWorkers != 0 {
 			t.Fatalf("alice idle workers = %d after its only idle relay closed, want 0", row.IdleWorkers)
 		}
+	}
+}
+
+// A `ready` with fix_only is a relay ask like any other (hivecommons/hive#22785
+// meets #26265): the fix-only relay's contributor waits on rework, a queued fix
+// that is another contributor's turn is left for that contributor — the
+// fix-only steady state of every relay that has used up its task batch — and
+// the fix the reserved-for contributor's relay is handed is booked as its
+// hand-out.
+func TestRoundRobinFixOnlyReadyTakesQueuedReworkInTurn(t *testing.T) {
+	hub, s := covK2Hub(t)
+	hub.fixPushAccessHook = fixAccessByLogin(nil, fixAccessAllowed)
+	// Alice was served a moment ago, so the next rework is bob's turn.
+	s.contributorRotationStore().Grant(rotationTestRole, "relay:seed", "alice",
+		rotationIssueItem("org/r", "org/r#1", false), false, time.Now())
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	alice.role = rotationTestRole
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
+	bob.role = rotationTestRole
+
+	// Bob's fix-only relay asks first and finds nothing: its contributor waits.
+	if msg := hub.selectFixOnlyTask(bob); msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableFixOnlyNoFix {
+		t.Fatalf("bob's fix-only ready on an empty queue = %+v, want fix_only_no_fix", msg)
+	}
+	// Carol's PR comes back for rework, past the continuity window.
+	if !hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 5, HeadSHA: "abc", Author: "carol", OpenedAt: time.Now().Add(-time.Hour)}) {
+		t.Fatal("the rework item was not queued")
+	}
+	// Alice's fix-only relay asks: the rework is bob's turn, so it is withheld,
+	// and the answer says so and asks the relay back inside the turn bound.
+	hint := int(rotationRetryAfter(config.DefaultRoundRobinTurnPassAfter) / time.Second)
+	msg := hub.selectFixOnlyTask(alice)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableFixOnlyNoFix ||
+		msg.RetryAfterS != hint || !strings.Contains(msg.Message, "another contributor's turn") {
+		t.Fatalf("alice's fix-only ready = %+v, want fix_only_no_fix, retry_after_s %d and the turn reason", msg, hint)
+	}
+	if queued := hub.fixQueue().Queued(""); len(queued) != 1 || queued[0].Number != 5 {
+		t.Fatalf("queued after alice's ask = %+v, want the rework still queued", queued)
+	}
+	alice.mu.Lock()
+	held := len(alice.fixTasks)
+	alice.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("alice was handed %d fix tasks out of turn", held)
+	}
+	// Bob's fix-only relay asks again and is handed the rework reserved for it.
+	if msg := hub.selectFixOnlyTask(bob); msg == nil || msg.Type != "task_assign" || msg.Kind != taskKindFixPR || msg.Number != 5 {
+		t.Fatalf("bob's fix-only ready = %+v, want the queued rework #5", msg)
+	}
+	// The hand-out is booked: the reservation spent bob's turn, and neither of
+	// the two asking relays waits any longer.
+	rows := map[string]FrontendContributorRotationRow{}
+	for _, row := range s.contributorRotationStatus(time.Now(), nil).Lanes[0].Contributors {
+		rows[row.Login] = row
+	}
+	if rows["alice"].Given != 1 || rows["bob"].Given != 1 || rows["bob"].IdleWorkers != 0 || rows["bob"].Reserved != 0 || rows["bob"].Passed != 0 {
+		t.Fatalf("rows = %+v, want alice given 1 (the seed), bob given 1 with nothing idle, reserved or passed", rows)
 	}
 }
 

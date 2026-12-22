@@ -18583,12 +18583,19 @@ function handleMessage(data, hub) {
       }
       // hivecommons/hive#22785: a fix-only ask with no rework waiting. Ask
       // again at the batch poll interval, and say so once, not every retry.
+      // hivecommons/hive#26265: the hive's retry hint outranks the poll
+      // interval — an item reserved for this contributor, or another
+      // contributor waiting on the lane, is only worth coming back for inside
+      // the turn bound; at the batch poll interval a reserved item has long
+      // lapsed.
       if (msg.reason === FIX_ONLY_NO_FIX_REASON) {
+        const fixOnlyDelayMs = hubRetryHintMs(msg) || BATCH_CONFIG.pollMs;
         if (hub.noWorkReason !== msg.reason) {
-          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(BATCH_CONFIG.pollMs / 1000)}s`);
+          console.log(`No fix-pr rework waiting on ${hiveShortName(hub)} (fix-only mode); asking again every ${Math.round(fixOnlyDelayMs / 1000)}s`);
+          if (msg.message) console.log(sanitizeHubText(msg.message));
         }
         hub.noWorkReason = msg.reason;
-        scheduleReadyRetry(hub, 'fix_only', BATCH_CONFIG.pollMs);
+        scheduleReadyRetry(hub, 'fix_only', fixOnlyDelayMs);
         break;
       }
       // #2436 finding 1/2/3 (and #2546): the hub explicitly declined to assign

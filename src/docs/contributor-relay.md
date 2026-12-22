@@ -155,7 +155,10 @@ HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
   that sets `fix_only: true`: it answers with a queued fix, including rework
   queued while the relay was offline, or `task_unavailable` with reason
   `fix_only_no_fix`, never a new issue. The relay then asks again at the poll
-  interval. An older hub is not asked at all and only pushes rework.
+  interval, or sooner when the answer carries `retry_after_s` (the hive shares
+  rework in turn across contributors and has an item reserved, or another
+  contributor is waiting). An older hub is not asked at all and only pushes
+  rework.
 - While idle, it re-reads the PRs this run opened or reworked every five
   minutes (`HIVE_BATCH_POLL_INTERVAL`) with your own `gh` login. Once each one
   is merged, closed, or labelled `stage/085-needs-decision`,
