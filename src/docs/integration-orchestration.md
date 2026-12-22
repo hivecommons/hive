@@ -254,6 +254,8 @@ integration_orchestration:
   admission_runner_minutes: 10 # explicit outstanding allocation per admission
   admission_jobs: 1            # explicit fan-out allocation, not predicted capacity
   policies: []                # optional pinned existing workflow reader contracts
+  lock_wait: 2s             # 100ms–30s; one writer's wait for the journal's file lock
+  lock_stale_after: 2m      # 90s–1h; a lock busy this long with a holder record as old is replaced
 ```
 
 OFF preserves dispatch and never observes workflow events or polls. ADVISORY
@@ -326,6 +328,21 @@ never deleted by hive.
   without an authoritative deployment producer.
 - `POST /api/integration-orchestration/reconcile`: bounded observation repair;
   shared with the governor's three-minute minimum reconciliation cadence.
+
+An issue carries no base. Work in an enrolled repository is attributed to that
+repository's one enrolled base, whatever branch its pull request is later
+opened against; work in a repository with no enrolled scope is not evaluated
+and does not touch the journal. A scope whose base is no longer the branch the
+hive works on therefore still covers every issue of its repository: remove or
+update it.
+
+Recording and checking are separate. A dispatch records the intent: the
+governor's kick enumeration, the claim admission callback and a new
+contributor lease, once per piece of work. The surfaces that only look (the
+contributor queue and status projections, the role-work lane listings and the
+selector's candidate scan) check without writing. Work that no dispatch has
+recorded yet is reported there as would-block with "qualified change intent
+unavailable".
 
 Dispatch creates unknown-scope intents for previously unseen canonical work and
 attaches an existing approved DAG when a canonical issue/external-ref binding is
@@ -493,6 +510,155 @@ reads occur under its lock. Replay is bounded to 256 MiB, 100,000 records and
 file with a checkpoint, as described above. If the journal reaches a bound
 without successful compaction, or if it is corrupt, new observations and
 admission fail explicitly; audit is retained and disabling remains possible.
+
+The wait for the journal's file lock (`<journal>.lock`) is bounded. A writer
+waits at most `lock_wait` (2 seconds) for it, then fails that one operation
+with "integration journal writer lock is held by another writer" and refuses
+further operations without waiting for the next 5 seconds. If the lock is busy
+when the hive first opens the journal, the open is tried again 15 seconds
+later, and on each later use, until it succeeds; no restart is needed once the
+lock is free. While the journal is unavailable, `advisory` mode keeps
+dispatching and records the would-block reason "integration ledger
+unavailable", and `enforce` mode refuses the enrolled scopes with that reason.
+The configuration dialog does not show `lock_wait` and `lock_stale_after`; a
+save from it keeps the stored values.
+
+Reads never take the file lock. An admission check, an already recorded
+intent, the inspector and every decision that does not append a reservation
+are answered from the state the process has replayed; only an append takes the
+lock, and the lock is what replays other writers' records. A process that only
+reads therefore sees another process's writes at its own next write or
+reconcile.
+
+### A lock left behind, and the writer that was replaced
+
+A holder writes a record (host, process id, time taken, generation) into the
+lock file each time it takes the lock. A lock that has been busy for
+`lock_stale_after` (2 minutes) without a break, and whose holder record is as
+old (or, for a lock file with no record, whose modification time is), is
+treated as left behind by a process that is gone: a shared network volume can
+keep such a lock after its holder died, and a restart does not clear it. The
+hive then replaces the lock file in one rename with a new one that carries the
+next generation, with no operator action. A live holder takes the lock for
+milliseconds and rewrites its record each time, so it is never replaced.
+
+What the takeover cannot rule out is a holder that is alive but was stopped
+inside its write for the whole threshold, and resumes after it was replaced.
+The journal is built so that such a writer cannot damage it:
+
+- The first holder after a replacement rewrites the journal as a checkpoint
+  in a new file before it appends anything (a journal with nothing folded
+  from it is replaced by a new empty file). If that rewrite cannot be done
+  the write fails and the next holder tries again. The same rewrite is done
+  whenever a journal that has a head generation does not have the lock's, so
+  the two are equal before anything is appended.
+- A writer opens the journal file first, then confirms its lock file is still
+  the one at the lock path, then writes to the file it opened. A writer that
+  was replaced after that confirmation therefore still holds the file that
+  was the journal before the rewrite (now an archive), and its write lands
+  there, not in the new journal. It checks its lock again after the write and
+  reports the write as not recorded.
+- A compaction ends in a rename over the journal path, which cannot be bound
+  to a file. A replaced writer checks, before it renames, that the path still
+  holds the file it folded, and gives up if not. If it was stopped after that
+  check, its rename does land and the path then holds its stale checkpoint.
+  Every compaction writes its checkpoint to a temporary file of its own
+  (`<journal>.compact-<pid>-<time>`, so two writers never share one; one left
+  behind is deleted by a later compaction after an hour) and first gives the
+  file it installs a second name, `<journal>.live-g<generation>`. Replay compares the newest such file with
+  the path: if they are different files and the live one was written under a
+  later generation, the live one is the journal. Replay folds it, reports the
+  path as superseded, and the next writer rewrites the path.
+- Every appended record carries the position it was written for (the journal
+  file's head checkpoint and the byte offset). Replay folds a positioned
+  record only where it sits, so a complete record from a writer that had not
+  replayed the journal to that point is counted and skipped, not folded, even
+  if it does reach the journal.
+- A compaction ends the file it replaces with a retirement record, and every
+  writer looks the journal's directory up again before it resolves the
+  journal path. On a network volume another machine keeps resolving the path
+  to the old file after a rename (measured on NFSv3: 22 seconds; with the
+  directory looked up again: under 0.1 seconds), and because the old file
+  lives on as the archive nothing fails by itself. A writer that finds the
+  retirement record knows it is reading a replaced file: it looks again for
+  up to a second and then refuses the write ("this machine's view of the
+  integration journal is behind the journal") instead of appending to the
+  archive. A writer also refuses, with the same error, when the journal file
+  is longer than what it has just replayed: a machine can be told "no such
+  file" for a journal another machine has just created.
+- A store keeps the journal file it has folded open. It recognizes the file by
+  inode number, and a filesystem gives a deleted file's number to the next
+  file created; holding the file open keeps the number from being reused, so
+  a journal replaced twice cannot pass for the one the store remembers.
+- A store that finds a lock generation other than the one it last held drops
+  what it folded and replays from the start, so the replaced writer converges
+  on the journal instead of carrying its own view forward.
+
+What holds: nothing a writer recorded under the current lock generation is
+lost or contradicted by a writer that was replaced, and a replay from disk
+equals the memory of the writer that kept running. This rests on three
+assumptions. A rename over the journal path takes effect at once for the
+machine that makes it and, on the others, no later than their next look at
+the directory (measured on NFSv3; a machine opening a name whose file was
+just replaced and unlinked can get a "no such file" or "stale file handle"
+error for a moment, which fails that one call).
+`lock_stale_after` is longer than the time the volume's client may answer a
+file's attributes from its cache (60 seconds by default on Linux NFS), which
+is why it cannot be set below 90 seconds: a writer stopped for the whole
+threshold then looks its lock file up again instead of trusting a cached
+answer. And an operator who removes the lock file by hand while a writer is
+running takes over that guarantee: a new lock file gets the next generation
+but no rewrite.
+
+A last record with no newline is a write that was cut short by a crash or a
+full volume. It was never acknowledged (an append is acknowledged only after
+the whole record and its newline are synced), so replay leaves it out, reports
+it as `torn_tail_bytes`, and the next append removes it before writing. A file
+with no complete record at all is still refused.
+
+What does not hold: a torn or overwritten record in the middle of the journal
+file is still refused, as any damaged journal is ("A corrupt journal refuses
+observations/enforcement"). Reaching that state takes a replaced writer whose
+open file is the new journal, which the order above excludes. The hive then
+starts normally with the integration ledger unavailable, as described at the
+top of this section, until the journal is repaired by hand.
+
+A build that predates this (no generation, no positions) reads a journal
+written by this one: it ignores the fields it does not know. What it writes
+after a rollback is read back by this build as before, and a checkpoint it
+writes, which has no generation, is taken as the journal whatever live link
+was left behind.
+
+`src/pkg/convergence/integration/multiprocess_locktest_test.go` (build tag
+`locktest`) is a harness for running these cases with real processes on a
+real shared volume across machines; its header says how to build and run it.
+Records written before positions existed carry none and are folded as before.
+Holders' clocks differing by more than the threshold can make a live holder's
+record look old; the lock must also have been busy without a break for the
+threshold as seen by the process taking over, and the measures above apply if
+both are wrong.
+
+`GET /api/integration-orchestration` reports under `journal` the lock
+generation, `superseded_records` (records replay did not fold because a
+replaced writer wrote them), `superseded_head` (the journal path holds a
+replaced writer's file and is being read from its live link) and
+`torn_tail_bytes`.
+
+The lock is not fair: a waiter polls, so under sustained contention from
+several writers that never pause, one of them can wait out `lock_wait` and be
+refused for 5 seconds while the others proceed. Journal writes are occasional
+(one per piece of work handed out, plus observations), so this does not arise
+in operation; it shows in a stress test.
+
+A lock held past its wait, or replaced, is reported by `GET /api/health`
+(`file_locks`, with the file name and how long), by `GET /api/health/deep`
+(check `file_locks`) and in the health summary behind the header pill: `fail`
+while a lock is busy, `warn` for 24 hours after a replacement or while a
+replacement cannot be done. The same bounded wait (10 seconds) and reporting
+apply to the other state lock files that go through `pkg/filelock`: the lane
+claim ledger (2 seconds), bead stores, merge lane records, review evidence,
+base preparation, the mutation claim ledger, retro lessons, the doctor ledger
+and the hivectl profiles file. Those are not replaced automatically.
 
 ## Existing preparation visibility
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 const (
@@ -364,7 +365,7 @@ func lockRetroLessonDir(dir string) func() {
 	if err != nil {
 		return retroLessonRepeatMu.Unlock
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := filelock.LockExclusive(f, filelock.DefaultWait); err != nil {
 		_ = f.Close()
 		return retroLessonRepeatMu.Unlock
 	}

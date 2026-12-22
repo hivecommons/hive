@@ -20,6 +20,12 @@ func (c *Engine) acquireDestinationMerge(ctx context.Context, owner, repo string
 		return ctx, nil, err
 	}
 	guarded, unlock, err := hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), owner+"/"+repo, pr.GetBase().GetRef())
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) && c.ownsBasePreparation(owner, repo, pr.GetBase().GetRef(), number) {
+		// Every PR that needs a refresh queues behind this one, so its turn
+		// is not thrown away because another lane is evaluating a PR on the
+		// same destination this instant (hivecommons/hive#26044).
+		guarded, unlock, err = c.waitDestinationMergeForOwner(ctx, owner, repo, pr.GetBase().GetRef(), number)
+	}
 	if err != nil {
 		return guarded, nil, &destinationGuardError{err}
 	}

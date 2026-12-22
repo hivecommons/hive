@@ -24,6 +24,23 @@ const (
 	DefaultIntegrationAdmissionMinutes = 10
 	DefaultIntegrationAdmissionJobs    = 1
 	MaxIntegrationScopes               = 8
+	// DefaultIntegrationLockWait is how long a journal writer waits for the
+	// journal's file lock before it fails that one operation.
+	DefaultIntegrationLockWait = 2 * time.Second
+	// DefaultIntegrationLockStaleAfter is how long the journal's file lock
+	// must have been busy, with a holder record as old, before it is treated
+	// as left behind by a process that is gone and replaced.
+	DefaultIntegrationLockStaleAfter = 2 * time.Minute
+	// MinIntegrationLockStaleAfter keeps the stale threshold above the
+	// longest time a network volume's client may answer a file's attributes
+	// from its cache (60 seconds by default on Linux NFS). A holder stopped
+	// for the whole threshold then looks its lock file up again before it
+	// trusts that it is still the current one.
+	MinIntegrationLockStaleAfter = 90 * time.Second
+	// The accepted ranges of the two lock settings.
+	MinIntegrationLockWait       = 100 * time.Millisecond
+	MaxIntegrationLockWait       = 30 * time.Second
+	MaxIntegrationLockStaleAfter = time.Hour
 )
 
 // IntegrationOrchestrationConfig controls admission, never merge authority.
@@ -42,6 +59,10 @@ type IntegrationOrchestrationConfig struct {
 	AdmissionJobs          int                        `yaml:"admission_jobs,omitempty" json:"admission_jobs"`
 	Policies               []IntegrationPolicy        `yaml:"policies,omitempty" json:"policies"`
 	Execution              IntegrationExecutionConfig `yaml:"execution,omitempty" json:"execution"`
+	// LockWait and LockStaleAfter tune the journal's file lock: the bounded
+	// wait of one writer, and the age at which a busy lock is replaced.
+	LockWait       time.Duration `yaml:"lock_wait,omitempty" json:"lock_wait,omitempty"`
+	LockStaleAfter time.Duration `yaml:"lock_stale_after,omitempty" json:"lock_stale_after,omitempty"`
 }
 
 // IntegrationPolicy pins an already-reviewed workflow blob and its exact jobs.
@@ -99,6 +120,12 @@ func (c IntegrationOrchestrationConfig) Effective() IntegrationOrchestrationConf
 	if c.MaxObservationAge == 0 {
 		c.MaxObservationAge = DefaultIntegrationMaxAge
 	}
+	if c.LockWait == 0 {
+		c.LockWait = DefaultIntegrationLockWait
+	}
+	if c.LockStaleAfter == 0 {
+		c.LockStaleAfter = DefaultIntegrationLockStaleAfter
+	}
 	return c
 }
 
@@ -135,6 +162,11 @@ func (c IntegrationOrchestrationConfig) Validate() error {
 		c.MaxActive < 1 || c.MaxActive > 32 || c.MaxJobs < 1 || c.MaxJobs > 1000 ||
 		c.MaxAttempts < 1 || c.MaxAttempts > 10 || math.IsNaN(c.MaxRunnerMinutes) || math.IsInf(c.MaxRunnerMinutes, 0) || c.MaxRunnerMinutes <= 0 || c.MaxRunnerMinutes > 10000 {
 		return fmt.Errorf("integration_orchestration bounds invalid: lease 1-15m, window 1m-24h, observation age 1m-1h, active 1-32, jobs 1-1000, attempts 1-10, minutes (0,10000]")
+	}
+	if c.LockWait < MinIntegrationLockWait || c.LockWait > MaxIntegrationLockWait ||
+		c.LockStaleAfter < MinIntegrationLockStaleAfter || c.LockStaleAfter > MaxIntegrationLockStaleAfter {
+		return fmt.Errorf("integration_orchestration lock bounds invalid: lock_wait %s-%s, lock_stale_after %s-%s",
+			MinIntegrationLockWait, MaxIntegrationLockWait, MinIntegrationLockStaleAfter, MaxIntegrationLockStaleAfter)
 	}
 	seen := map[string]bool{}
 	for _, s := range c.Scopes {

@@ -883,6 +883,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 	for _, it := range items {
 		if h.repoArchived(it.Repo) {
 			h.dropArchivedFix("", it)
+			h.noteReleaseDropped(it, fixRemoveRepoArchived)
 			dropped = true
 			continue
 		}
@@ -919,12 +920,14 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		if state == fixPRStateArchived {
 			h.noteRepoArchived(it.Repo)
 			h.dropArchivedFix("", it)
+			h.noteReleaseDropped(it, fixRemoveRepoArchived)
 			dropped = true
 			continue
 		}
 		if state == fixPRStateHeadMoved {
 			if sched.RemoveQueued("", it, fixRemoveReasonCleared) {
 				h.forgetFixOwner("", it.Key())
+				h.noteReleaseDropped(it, releaseDroppedHeadMoved)
 				h.logger.Info("[contribute-ws] fix queue: dropped a check failure from a superseded head", "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
 			}
 			dropped = true
@@ -936,6 +939,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 				// the one to fix, so no fix-pr for the constituent.
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveCarried)
 				h.forgetFixOwner("", it.Key())
+				h.noteReleaseDropped(it, fixRemoveCarried)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR carried by an open stack PR", "pr", it.Key(), "stack", stack, "head", shortSHA(it.HeadSHA))
 				dropped = true
 				continue
@@ -943,6 +947,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			if stale := h.fixReasonStale(context.Background(), it); stale != "" {
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveReasonCleared)
 				h.forgetFixOwner("", it.Key())
+				h.noteReleaseDropped(it, stale)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR whose queued reason no longer holds", "pr", it.Key(), "reason", it.Cause.Signature, "why", stale, "head", shortSHA(it.HeadSHA))
 				dropped = true
 			}
@@ -950,6 +955,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		sched.RemoveFor("", it.Repo, it.Number, fixRemovePRClosed)
 		h.forgetFixOwner("", it.Key())
+		h.noteReleaseDropped(it, fixRemovePRClosed)
 		h.logger.Info("[contribute-ws] fix queue: dropped a PR that is no longer open", "pr", it.Key(), "state", reason, "head", shortSHA(it.HeadSHA))
 		dropped = true
 	}
@@ -1098,6 +1104,9 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 		}
 		prs = append(prs, pr)
 		h.rememberFixOwner(owner, it.Key())
+		if it.ReleasedToQueue {
+			h.noteReleaseTaken(it, owner, d.ID)
+		}
 	}
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
@@ -1399,7 +1408,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 		dispatchedAt = d.At
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -1432,10 +1441,18 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	} else {
 		// #25017: verify the push with GitHub off the session read loop.
 		h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, res, func(push string, checked bool) (string, bool) {
+			release := push
 			if !checked {
-				return relayPush, false
+				// The run log keeps the relay's own report when GitHub gave
+				// no answer (#25017), but the operator's row does not take
+				// a relay's word for a push: an end GitHub could not
+				// confirm reads as unknown (hivecommons/hive#26254).
+				push = relayPush
+				release = ""
 			}
-			return push, true
+			// hivecommons/hive#26254: a released PR's row reads this answer.
+			h.noteReleaseEnded(prs, taskID, release)
+			return push, checked
 		})
 	}
 	// hivecommons/hive#25016: a completion whose push GitHub refused is not
