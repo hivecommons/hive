@@ -165,7 +165,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(409, {"ok": False, "status": "held", "held_by": current})
                 return
             del claims[key]
-            self.send(200, {"ok": True, "status": "released"})
+            answer = {"ok": True, "status": "released"}
+            # An adjudication verdict's answer says what the hive did about
+            # needs-human. This stub is a hive on the default: the hold stays
+            # for a maintainer.
+            if body.get("outcome") in ("repair", "de-escalate"):
+                answer["adjudication"] = {"outcome": body["outcome"], "needs_human_lifted": False, "closed": False,
+                                          "needs_human_kept": "setting_off", "awaiting": "maintainer_confirmation"}
+            self.send(200, answer)
             return
         self.send(404, {"error": "no such action"})
 
@@ -1278,6 +1285,28 @@ if release_body | jq -e 'select(.role == "adjudicator" and .number == 80 and .ou
   ok "a repair verdict is released with outcome=repair and its evidence"
 else
   bad "the repair verdict was not released as a structured outcome"
+fi
+# The roster names the item as adjudication work, never as a review (the hive
+# reads kind "review" as a review in flight) and not as an issue.
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body | select(.role == "adjudicator") | .items[]? | select(.repo == "acme/widget" and .number == 80 and .kind == "adjudication" and .state == "working")' "$requests" >/dev/null 2>&1 \
+   && ! jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.kind == "review" or .kind == "issue")' "$requests" >/dev/null 2>&1; then
+  ok "the adjudicator's presence names its pull request with kind adjudication"
+else
+  bad "the adjudicator's presence did not name its pull request with kind adjudication"
+fi
+if grep -q 'Whether a repair or de-escalate lifts needs-human at once or waits' "$tmp/case19a/prompt.txt" \
+   && grep -q 'never write a /hive command' "$tmp/case19a/prompt.txt" \
+   && ! grep -q 'it is the hive that lifts needs-human' "$tmp/case19a/prompt.txt"; then
+  ok "the contract does not promise the agent that its verdict lifts needs-human"
+else
+  bad "the contract still promises that a repair lifts needs-human"
+fi
+# The worker's log says what the hive did about the hold, so an operator can
+# tell a kept hold from a lifted one without opening the pull request.
+if grep -q 'verdict recorded for acme/widget#80 (outcome=repair needs_human_lifted=false needs_human_kept=setting_off)' "$tmp/case19a/out.log"; then
+  ok "the log says the hold was kept for a maintainer when the hive's switch is off"
+else
+  bad "the log did not say the hold was kept: $(grep 'verdict' "$tmp/case19a/out.log" | tr '\n' ' ')"
 fi
 
 adjudicate case19b "de-escalate the failure was a flake in the shared cache job; re-ran it"

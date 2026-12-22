@@ -1479,7 +1479,9 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type
 
 | `outcome` | The hive, with its own identity | `needs-human` |
 | --- | --- | --- |
-| `repair`, `de-escalate` | comments the verdict and its evidence, adds `reviewer-passed` | removed |
+| `repair`, `de-escalate`, lift off (the default) | comments the verdict and its evidence under a first line naming the maintainer's step (confirm, then reply `/hive approve`), adds `reviewer-handoff` | kept |
+| `repair`, `de-escalate`, lift on and the hive applied the label | comments the verdict and its evidence, adds `reviewer-passed` | removed |
+| `repair`, `de-escalate`, lift on and a person applied the label, or its applier cannot be read | as with the lift off | kept |
 | `recommend-close` | comments the recommendation, adds `reviewer-recommend-close` | kept |
 | `hand-off` | comments the next step (`next_step`, one line) and the evidence, adds `reviewer-handoff` | kept |
 
@@ -1492,13 +1494,58 @@ frees the claim and writes nothing. A farm verdict never closes or merges a pull
 request at any level: closing after `recommend-close` stays with the in-pod
 adjudicator at level 6 or with a person.
 
-**What the grant means.** There is no separate verdict grant. Permitting the
-role and granting it to a login is the authority to deliver these verdicts, and
-`repair` and `de-escalate` lift the hive's `needs-human` from a hive-authored
-pull request, returning it to the automated lane where it can merge on green.
-Grant `adjudicator` only to an identity you would let release that gate. The
-grant does not admit `reviewer`, and it gives no write access by itself: a
-repair is pushed with the worker's own forge credentials.
+The answer's `adjudication` object says what happened to the hold:
+`needs_human_lifted` is `true` or `false`, and when it stayed after a `repair`
+or `de-escalate`, `needs_human_kept` is `setting_off`, `person_applied` or
+`applier_unknown`, with `awaiting: "maintainer_confirmation"` and the name of
+the setting.
+
+**What the grant means, and what it does not.** Permitting the role and
+granting it to a login lets that login's ClankeR work the lane and record the
+four verdicts. It does not let it lift `needs-human`. That is a separate
+setting, off by default:
+
+```yaml
+hub:
+  clanker_adjudicator_lifts_needs_human: false
+```
+
+- **Off (default).** A `repair` or `de-escalate` is recorded and handed to a
+  maintainer. `needs-human` stays, `reviewer-handoff` goes on, and the comment
+  opens with the maintainer's one step. A trusted merger's `/hive approve`
+  lifts the hive's own `needs-human`, removes `reviewer-handoff` and adds
+  `reviewer-passed`, exactly as for a hand-off. The pull request leaves the
+  lane either way: one pass per pull request.
+- **On.** The hive lifts a `needs-human` it applied itself as soon as the
+  verdict is delivered, and the pull request can merge on green with no person
+  involved. A `needs-human` a person applied is never lifted by a ClankeR
+  verdict, and neither is one whose applier the hive cannot read.
+
+The setting is an owner-only write (`PUT /api/config/governor/hub` with
+`{"clanker_adjudicator_lifts_needs_human": true}`, or the toggle under the
+role list in **Settings**), is audited under its own action, and applies to
+the next verdict without a restart. The owner's one-click authorize in All
+agents adds the role and the grant and never changes it. Turn it on only when
+every login holding an `adjudicator` grant is one you would let release that
+gate.
+
+What else bounds a farm verdict, and what does not:
+
+- It is accepted only from the worker holding the live adjudication claim, on
+  a row the lane lists: escalated, authored by one of the hive's own
+  identities, with no earlier verdict label. A person's pull request is never
+  in the lane.
+- A reviewer's `requires_human` on a head is not answered by a verdict: it is
+  held by the review record, not by the label, and still needs a person's
+  approval of that head.
+- There is no per-repository scope on the grant, no hourly verdict limit
+  beyond one verdict per pull request and one claim per worker, and the
+  verdict is not bound to a head SHA. The lane holds only the hive's own pull
+  requests, so a worker whose login is one of the hive's identities rules on
+  pull requests that login authored; there is no self-review refusal here as
+  there is on the review queue.
+- The grant does not admit `reviewer`, and it gives no write access by itself:
+  a repair is pushed with the worker's own forge credentials.
 
 **The worker.** `bin/scanner-worker.sh` runs any role with a pull-request lane;
 set `HIVE_SCANNER_ROLE=adjudicator`. It claims one item, gives the agent the
@@ -1510,7 +1557,30 @@ the claim and leaves the pull request with a person. A reviewer farm started
 with `HIVE_REVIEWER_FARM_ROLE=adjudicator` asks the hive for the role's lane
 and hands the worker over to `scanner-worker.sh`, so an existing farm
 deployment needs no new entrypoint. The worker registers presence under role
-`adjudicator`, which is the group it appears in under All agents, idle or not.
+`adjudicator`, which is the group it appears in under All agents, idle or not;
+while it holds a pull request the row reads
+`working on: owner/repo#42 (adjudication)`. Its log says what the hive did with
+each verdict: `verdict recorded for owner/repo#42 (outcome=repair
+needs_human_lifted=false needs_human_kept=setting_off)`.
+
+**Why a worker is not listed.** Presence is refused for a role that is not
+permitted or not granted to the caller, so a farm started before the role is
+enabled has no row in All agents at all, and nothing to click there. Its own
+log carries the reason (`refused: agent role "adjudicator" is not permitted to
+be run by a Clanker; add it to hub.clanker_agent_roles`). Permit the role and
+grant it (Settings, the hub configuration, or
+`POST /api/contribute/clanker-grant` with
+`{"login":"<login>","role":"adjudicator","action":"authorize"}`, which does
+both); the worker's next poll passes the gate and its row appears within one
+heartbeat.
+
+**Sizing a pool.** Size on `offerable_total` of
+`GET /api/contribute/role-work?role=adjudicator`, one worker per item, between
+a floor and a ceiling you choose, and bound the login with `max_runners` on
+its grant. The board's count of pull requests whose review state reads
+adjudicating is not the lane: it also counts pull requests already handed to a
+person or already ruled on. The adjudicator's queue effect is `resolves`, so
+Drain mode, which pauses agents that produce, does not pause it.
 
 ## Point Clankers at CI work
 

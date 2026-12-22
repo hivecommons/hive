@@ -288,15 +288,22 @@ presence_post() {
   return 0
 }
 
-# presence_item_file <instance> — holds "repo number" for the item this worker
-# holds right now. Empty (or absent) means idle. The loop re-reads it every
-# beat, so the worker only writes it when its work changes.
+# presence_item_file <instance> — holds "repo number [kind]" for the item this
+# worker holds right now. Empty (or absent) means idle. The loop re-reads it
+# every beat, so the worker only writes it when its work changes. The kind is
+# the word the roster prints after the item ("working on: o/r#7 (adjudication)");
+# it defaults to issue, and is never "review", which the hive reads as a review
+# in flight.
 presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
 
-presence_set_item() { # <instance> <repo> <number>
+# The kind an adjudicator's item is announced with.
+PRESENCE_KIND_DEFAULT="issue"
+PRESENCE_KIND_ADJUDICATION="adjudication"
+
+presence_set_item() { # <instance> <repo> <number> [kind]
   local f
   f="$(presence_item_file "$1")"
-  printf '%s %s\n' "$2" "$3" >"$f.tmp" && mv "$f.tmp" "$f"
+  printf '%s %s %s\n' "$2" "$3" "${4:-$PRESENCE_KIND_DEFAULT}" >"$f.tmp" && mv "$f.tmp" "$f"
 }
 
 presence_clear_item() {
@@ -304,13 +311,19 @@ presence_clear_item() {
 }
 
 presence_beat() { # <instance>
-  local instance="$1" line repo="" number=0
+  local instance="$1" line repo="" number=0 kind="$PRESENCE_KIND_DEFAULT" rest
   line="$(cat "$(presence_item_file "$instance")" 2>/dev/null || true)"
   if [[ -n "$line" ]]; then
+    # "repo number [kind]": a file written before the kind was recorded has
+    # two fields and keeps the default.
     repo="${line%% *}"
-    number="${line##* }"
+    rest="${line#* }"
+    number="${rest%% *}"
+    if [[ "$rest" == *" "* ]]; then
+      kind="${rest#* }"
+    fi
   fi
-  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" issue)"
+  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" "$kind")"
 }
 
 # start_presence_loop <instance> — announce the worker for its whole life. The
@@ -565,8 +578,10 @@ There is no other verdict: no hold, no wait.
 
 Hard rules:
 - Do NOT comment on the pull request, add or remove labels, close it, approve
-  it or merge it. The hive records your verdict, and for repair and
-  de-escalate it is the hive that lifts needs-human.
+  it or merge it, and never write a /hive command. The hive records your
+  verdict. Whether a repair or de-escalate lifts needs-human at once or waits
+  for a maintainer to confirm it is the hive's own setting, not yours: either
+  way your part ends with the verdict line.
 - Do not write a verdict you did not verify. If you could not reach a verdict,
   write nothing and exit non-zero: the pull request stays with a person.
 - After a push, do not wait for or poll CI.
@@ -797,6 +812,14 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
     log "verdict NOT recorded for $repo#$number (outcome=$outcome): the hive answered '${LANE_CLAIM_STATUS:-no status}'; nothing was posted or relabelled, and the item returns to the lane when the claim lapses"
     ledger release "$repo" "$number" "$WORKER_ID" || true
     return 0
+  fi
+  if [[ "$verdict" == "1" ]]; then
+    # Say what the hive did about needs-human: lifted it, or kept it for a
+    # maintainer's confirmation (hub.clanker_adjudicator_lifts_needs_human).
+    local lifted kept
+    lifted="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.adjudication.needs_human_lifted | if . == null then "unknown" else tostring end' 2>/dev/null || printf 'unknown')"
+    kept="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.adjudication.needs_human_kept // ""' 2>/dev/null || printf '')"
+    log "verdict recorded for $repo#$number (outcome=$outcome needs_human_lifted=${lifted}${kept:+ needs_human_kept=$kept})"
   fi
   case "$LANE_CLAIM_STATUS" in
     released) log "released $repo#$number (outcome=$outcome)" ;;
@@ -1048,7 +1071,11 @@ one_cycle() {
   # Announce the claimed item at once; the presence loop keeps it fresh and
   # clears it when the turn ends. This is the registration the reviewer farm
   # sends, so a scanner runner is listed in "All agents" even with no relay.
-  presence_set_item "${ROLE}-${WORKER_ID}" "$chosen_repo" "$chosen_number"
+  local presence_kind="$PRESENCE_KIND_DEFAULT"
+  if [[ "$chosen_source" == "$ADJUDICATION_SOURCE" ]]; then
+    presence_kind="$PRESENCE_KIND_ADJUDICATION"
+  fi
+  presence_set_item "${ROLE}-${WORKER_ID}" "$chosen_repo" "$chosen_number" "$presence_kind"
   presence_beat "${ROLE}-${WORKER_ID}"
 
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
