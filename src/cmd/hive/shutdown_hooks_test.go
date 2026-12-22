@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"regexp"
 	"strings"
@@ -43,7 +44,7 @@ func TestShutdownHooksRunsBothArchiveAndDrain(t *testing.T) {
 			"rather than appended", got)
 	}
 
-	hooks.run()
+	hooks.run(nil)
 
 	mu.Lock()
 	if !archived {
@@ -72,7 +73,7 @@ func TestShutdownHooksRunsBothArchiveAndDrain(t *testing.T) {
 	if got := plain.count(); got != 2 {
 		t.Fatalf("add() is destructive: count = %d after two registrations, want 2", got)
 	}
-	plain.run()
+	plain.run(nil)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -105,7 +106,7 @@ func TestShutdownHooksAddUrgentRunsFirst(t *testing.T) {
 	hooks.add("other", record("other"))
 	hooks.addUrgent("drain", record("drain"))
 
-	hooks.run()
+	hooks.run(nil)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -133,7 +134,7 @@ func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 	})
 
 	// Must not propagate the panic out of run().
-	hooks.run()
+	hooks.run(nil)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -142,17 +143,36 @@ func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 	}
 }
 
+// TestShutdownHooksPanicIsLoggedWithHookName pins #26055's other half: a
+// panicking hook was recovered but silently — the hook names registered for
+// "panic reporting" never reached a log. The panic must name the hook.
+func TestShutdownHooksPanicIsLoggedWithHookName(t *testing.T) {
+	var hooks shutdownHooks
+	hooks.add("boom", func() { panic("hook exploded") })
+	hooks.add("archive", func() {})
+
+	var sb strings.Builder
+	hooks.run(slog.New(slog.NewTextHandler(&sb, nil)))
+
+	out := sb.String()
+	for _, want := range []string{"shutdown hook panicked", "boom", "hook exploded"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in hook panic log:\n%s", want, out)
+		}
+	}
+}
+
 // TestShutdownHooksZeroValueAndNilAreSafe covers the signal handler firing
 // before anything registered — a SIGTERM during early startup.
 func TestShutdownHooksZeroValueAndNilAreSafe(t *testing.T) {
 	var hooks shutdownHooks
-	hooks.run() // must not panic
+	hooks.run(nil) // must not panic
 	hooks.add("nil-fn", nil)
 	hooks.addUrgent("nil-urgent", nil)
 	if got := hooks.count(); got != 0 {
 		t.Errorf("nil hooks were registered: count = %d, want 0", got)
 	}
-	hooks.run()
+	hooks.run(nil)
 }
 
 // TestMainRegistersBothPreShutdownHooks is a STRUCTURAL guard on the wiring in
@@ -192,7 +212,7 @@ func TestMainRegistersBothPreShutdownHooks(t *testing.T) {
 	}
 
 	// Ordering: hooks must run before cancel() in the signal goroutine.
-	runIdx := strings.Index(body, "preShutdownHooks.run()")
+	runIdx := strings.Index(body, "preShutdownHooks.run(")
 	if runIdx < 0 {
 		t.Fatal("signal handler no longer runs the pre-shutdown hooks")
 	}

@@ -350,7 +350,7 @@ func TestBootLaunchWithAbortsLaunchOnShutdown(t *testing.T) {
 }
 
 func TestDefaultBootLaunchDepsWaitStaggerHonorsContext(t *testing.T) {
-	deps := defaultBootLaunchDeps()
+	deps := defaultBootLaunchDeps(nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if deps.waitStagger(ctx) {
