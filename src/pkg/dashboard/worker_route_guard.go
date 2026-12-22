@@ -276,9 +276,10 @@ type inflightGroup[T any] struct {
 }
 
 type inflightCall[T any] struct {
-	done   chan struct{}
-	val    T
-	failed bool
+	done    chan struct{}
+	val     T
+	failed  bool
+	waiters int
 }
 
 // inflightSharedPanic is what a waiter panics with when the caller that ran
@@ -292,6 +293,7 @@ const inflightSharedPanic = "shared call failed: the caller that ran it panicked
 func (g *inflightGroup[T]) do(key string, fn func() T) (val T, shared bool) {
 	g.mu.Lock()
 	if call, ok := g.calls[key]; ok {
+		call.waiters++
 		g.mu.Unlock()
 		<-call.done
 		if call.failed {
@@ -314,4 +316,16 @@ func (g *inflightGroup[T]) do(key string, fn func() T) (val T, shared bool) {
 	call.val = fn()
 	call.failed = false
 	return call.val, false
+}
+
+// waiting reports how many callers are waiting on the run in flight for key.
+// It is how a test knows a fleet has gathered behind one run without
+// sleeping.
+func (g *inflightGroup[T]) waiting(key string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if call, ok := g.calls[key]; ok {
+		return call.waiters
+	}
+	return 0
 }

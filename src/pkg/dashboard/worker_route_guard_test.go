@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -29,6 +31,16 @@ import (
 // workerFleetSize is how many workers call at once in the concurrency tests:
 // more than the thirty the issue names.
 const workerFleetSize = 40
+
+// workerTokenSeq makes each test token unique for the life of the process.
+var workerTokenSeq atomic.Int64
+
+// uniqueWorkerToken returns a token no other test, and no earlier run of the
+// same test under -count, has presented: the token validation cache is
+// process-wide, so a reused token is answered from another run's entry.
+func uniqueWorkerToken(name string) string {
+	return "ghp_25981_" + name + "_" + strconv.FormatInt(workerTokenSeq.Add(1), 10)
+}
 
 // workerRouteLogCapture collects the guard's log lines as JSON objects.
 type workerRouteLogCapture struct {
@@ -76,20 +88,28 @@ func captureWorkerRouteLog(s *Server) *workerRouteLogCapture {
 
 // identityStub is a GitHub /user stand-in whose answer the test switches.
 type identityStub struct {
-	srv     *httptest.Server
-	hits    atomic.Int32
-	status  atomic.Int32
-	delay   time.Duration
+	srv    *httptest.Server
+	hits   atomic.Int32
+	status atomic.Int32
+	// gate, when set, holds every answer until the test closes it: a slow
+	// GitHub the test releases once the fleet has gathered behind it.
+	gate    chan struct{}
 	headers map[string]string
 }
 
-func newIdentityStub(t *testing.T, login string, delay time.Duration) *identityStub {
+func newIdentityStub(t *testing.T, login string, gated bool) *identityStub {
 	t.Helper()
-	st := &identityStub{delay: delay}
+	st := &identityStub{}
+	if gated {
+		st.gate = make(chan struct{})
+		t.Cleanup(st.release)
+	}
 	st.status.Store(http.StatusOK)
 	st.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		st.hits.Add(1)
-		time.Sleep(st.delay)
+		if st.gate != nil {
+			<-st.gate
+		}
 		for k, v := range st.headers {
 			w.Header().Set(k, v)
 		}
@@ -101,6 +121,31 @@ func newIdentityStub(t *testing.T, login string, delay time.Duration) *identityS
 	}))
 	t.Cleanup(st.srv.Close)
 	return st
+}
+
+// release lets the gated answers through; safe to call more than once.
+func (st *identityStub) release() {
+	if st.gate == nil {
+		return
+	}
+	select {
+	case <-st.gate:
+	default:
+		close(st.gate)
+	}
+}
+
+// fleetGatherTimeout bounds the wait for a fleet to gather behind one run.
+const fleetGatherTimeout = 10 * time.Second
+
+// releaseWhenFleetWaitsOnIdentity lets the gated identity answer through once
+// every other worker is waiting on the one check in flight for token.
+func releaseWhenFleetWaitsOnIdentity(t *testing.T, stub *identityStub, token string) {
+	t.Helper()
+	testutil.Eventually(t, fleetGatherTimeout, func() bool {
+		return ghTokenChecks.waiting(ghTokenCacheKey(token)) == workerFleetSize-1
+	}, "the fleet never gathered behind one identity check")
+	stub.release()
 }
 
 // workerFleetServer is the reviewer-lane admission server with its identity
@@ -141,9 +186,9 @@ func decodeWorkerBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]a
 	return out
 }
 
-// fleet runs fn once per worker, all released together, and returns each
-// worker's answer.
-func fleet(n int, fn func(i int) *httptest.ResponseRecorder) []*httptest.ResponseRecorder {
+// fleet starts fn once per worker, all released together. The returned func
+// waits for every worker and returns each one's answer.
+func fleet(n int, fn func(i int) *httptest.ResponseRecorder) func() []*httptest.ResponseRecorder {
 	out := make([]*httptest.ResponseRecorder, n)
 	start := make(chan struct{})
 	var ready, done sync.WaitGroup
@@ -159,8 +204,10 @@ func fleet(n int, fn func(i int) *httptest.ResponseRecorder) []*httptest.Respons
 	}
 	ready.Wait()
 	close(start)
-	done.Wait()
-	return out
+	return func() []*httptest.ResponseRecorder {
+		done.Wait()
+		return out
+	}
 }
 
 // workerRouteCases names every guarded route with a request that reaches its
@@ -189,24 +236,29 @@ func workerRouteCases() []struct {
 // the identity backend is slow: nobody gets a 5xx, GitHub is asked once, the
 // queue is not rebuilt per worker, and each item ends with exactly one holder.
 func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
-	const token = "ghp_25981_fleet_slow_identity"
-	stub := newIdentityStub(t, admissionReviewer, 150*time.Millisecond)
+	token := uniqueWorkerToken("fleet_slow_identity")
+	stub := newIdentityStub(t, admissionReviewer, true)
 	s := workerFleetServer(t, stub)
 	logs := captureWorkerRouteLog(s)
 
+	// The queue rebuild is held until the test lets it go, like the identity
+	// check: a slow rebuild the whole fleet arrives behind.
 	var builds atomic.Int32
+	buildGate := make(chan struct{})
 	reviewQueueSnapshotBuilder = func(s *Server, now time.Time) (reviewQueueSnapshotResult, error) {
 		builds.Add(1)
-		time.Sleep(100 * time.Millisecond)
+		<-buildGate
 		return s.reviewQueueSnapshot(now)
 	}
 	t.Cleanup(func() { reviewQueueSnapshotBuilder = nil })
 
 	instance := func(i int) string { return "w-" + strconv.Itoa(i) }
-	presence := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
+	waitPresence := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
 		return workerCall(s, http.MethodPost, "/api/contribute/worker-presence", token,
 			map[string]any{"role": "reviewer", "instance": instance(i)})
 	})
+	releaseWhenFleetWaitsOnIdentity(t, stub, token)
+	presence := waitPresence()
 	for i, rec := range presence {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("presence from %s = %d, want 200: %s", instance(i), rec.Code, rec.Body.String())
@@ -226,10 +278,15 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 		}
 		return admissionPRPendingNoStage
 	}
-	claims := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
+	waitClaims := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
 		return workerCall(s, http.MethodPost, "/api/contribute/role-work/claim", token,
 			map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": target(i), "instance": instance(i)})
 	})
+	testutil.Eventually(t, fleetGatherTimeout, func() bool {
+		return reviewQueueBuilds.waiting(fmt.Sprintf("%p", s)) == workerFleetSize-1
+	}, "the fleet never gathered behind one review queue rebuild")
+	close(buildGate)
+	claims := waitClaims()
 	winners := map[int][]string{}
 	for i, rec := range claims {
 		switch rec.Code {
@@ -258,8 +315,8 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 	if got := stub.hits.Load(); got != 1 {
 		t.Fatalf("GitHub /user called %d times after the claims, want still 1", got)
 	}
-	if got := builds.Load(); got < 1 || got >= workerFleetSize/2 {
-		t.Fatalf("review queue rebuilt %d times for %d same-second claims, want it shared (fewer than %d)", got, workerFleetSize, workerFleetSize/2)
+	if got := builds.Load(); got != 1 {
+		t.Fatalf("review queue rebuilt %d times for %d same-second claims, want 1", got, workerFleetSize)
 	}
 	if got := logs.failures(t); len(got) != 0 {
 		t.Fatalf("a healthy burst logged %d 5xx lines: %v", len(got), got)
@@ -270,14 +327,14 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 // retry (503, Retry-After, a reason) from ONE upstream call, nobody is let
 // in, and the same token works again once the failure has aged out.
 func TestWorkerFleetIdentityOutageAnswersRetryNotFiveHundred(t *testing.T) {
-	const token = "ghp_25981_fleet_identity_outage"
-	stub := newIdentityStub(t, admissionReviewer, 100*time.Millisecond)
+	token := uniqueWorkerToken("fleet_identity_outage")
+	stub := newIdentityStub(t, admissionReviewer, true)
 	stub.status.Store(http.StatusBadGateway)
 	s := workerFleetServer(t, stub)
 	logs := captureWorkerRouteLog(s)
 	wantRetry := strconv.Itoa(int(ghTokenRetryTTL / time.Second))
 
-	out := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
+	waitOut := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
 		if i%2 == 0 {
 			return workerCall(s, http.MethodPost, "/api/contribute/worker-presence", token,
 				map[string]any{"role": "reviewer", "instance": "w-" + strconv.Itoa(i)})
@@ -285,6 +342,8 @@ func TestWorkerFleetIdentityOutageAnswersRetryNotFiveHundred(t *testing.T) {
 		return workerCall(s, http.MethodPost, "/api/contribute/role-work/claim", token,
 			map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": admissionPRGreen050, "instance": "w-" + strconv.Itoa(i)})
 	})
+	releaseWhenFleetWaitsOnIdentity(t, stub, token)
+	out := waitOut()
 	for i, rec := range out {
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("worker %d = %d, want 503: %s", i, rec.Code, rec.Body.String())
@@ -359,14 +418,14 @@ func TestWorkerRoutesNameWhyIdentityCouldNotBeChecked(t *testing.T) {
 	wantRetry := strconv.Itoa(int(ghTokenRetryTTL / time.Second))
 	for i, tc := range workerRouteCases() {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
-			stub := newIdentityStub(t, admissionReviewer, 0)
+			stub := newIdentityStub(t, admissionReviewer, false)
 			s := workerFleetServer(t, stub)
 			logs := captureWorkerRouteLog(s)
 			suffix := strconv.Itoa(i)
 
 			stub.status.Store(http.StatusForbidden)
 			stub.headers = map[string]string{"X-RateLimit-Remaining": "0"}
-			rec := workerCall(s, tc.method, tc.path, "ghp_25981_route_limited_"+suffix, tc.body)
+			rec := workerCall(s, tc.method, tc.path, uniqueWorkerToken("route_limited_"+suffix), tc.body)
 			if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != wantRetry {
 				t.Fatalf("rate-limited identity = %d Retry-After %q, want 429 %s: %s", rec.Code, rec.Header().Get("Retry-After"), wantRetry, rec.Body.String())
 			}
@@ -379,7 +438,7 @@ func TestWorkerRoutesNameWhyIdentityCouldNotBeChecked(t *testing.T) {
 
 			stub.status.Store(http.StatusInternalServerError)
 			stub.headers = nil
-			rec = workerCall(s, tc.method, tc.path, "ghp_25981_route_down_"+suffix, tc.body)
+			rec = workerCall(s, tc.method, tc.path, uniqueWorkerToken("route_down_"+suffix), tc.body)
 			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != wantRetry {
 				t.Fatalf("unreachable identity = %d Retry-After %q, want 503 %s: %s", rec.Code, rec.Header().Get("Retry-After"), wantRetry, rec.Body.String())
 			}
@@ -396,7 +455,7 @@ func TestWorkerRoutesNameWhyIdentityCouldNotBeChecked(t *testing.T) {
 			}
 
 			stub.status.Store(http.StatusUnauthorized)
-			rec = workerCall(s, tc.method, tc.path, "ghp_25981_route_revoked_"+suffix, tc.body)
+			rec = workerCall(s, tc.method, tc.path, uniqueWorkerToken("route_revoked_"+suffix), tc.body)
 			if rec.Code != http.StatusUnauthorized || rec.Header().Get("Retry-After") != "" {
 				t.Fatalf("rejected credential = %d Retry-After %q, want a plain 401: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
 			}
@@ -609,7 +668,7 @@ func TestWorkerRouteFailureWriterWithoutTheGuard(t *testing.T) {
 
 func TestInflightGroupSharesOneRunPerKey(t *testing.T) {
 	var g inflightGroup[int]
-	var runs, entered atomic.Int32
+	var runs atomic.Int32
 	release := make(chan struct{})
 	results := make([]int, workerFleetSize)
 	shared := make([]bool, workerFleetSize)
@@ -618,7 +677,6 @@ func TestInflightGroupSharesOneRunPerKey(t *testing.T) {
 		done.Add(1)
 		go func(i int) {
 			defer done.Done()
-			entered.Add(1)
 			results[i], shared[i] = g.do("k", func() int {
 				runs.Add(1)
 				<-release
@@ -626,17 +684,17 @@ func TestInflightGroupSharesOneRunPerKey(t *testing.T) {
 			})
 		}(i)
 	}
-	// Hold the run until every caller has started, then give them a moment
-	// to reach the wait.
-	for entered.Load() < workerFleetSize {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
+	// Hold the run until every other caller is waiting on it.
+	testutil.Eventually(t, fleetGatherTimeout, func() bool { return g.waiting("k") == workerFleetSize-1 },
+		"the callers never gathered behind one run")
 	close(release)
 	done.Wait()
 
-	if got := runs.Load(); got < 1 || got >= workerFleetSize/2 {
-		t.Fatalf("fn ran %d times for %d simultaneous callers, want it shared", got, workerFleetSize)
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("fn ran %d times for %d simultaneous callers, want 1", got, workerFleetSize)
+	}
+	if got := g.waiting("k"); got != 0 {
+		t.Fatalf("%d callers still counted as waiting after the run ended", got)
 	}
 	sharedCount := 0
 	for i := range results {
@@ -681,22 +739,17 @@ func TestInflightGroupWaitersFailWhenTheRunPanics(t *testing.T) {
 	}()
 	<-started
 	waiter := make(chan any, 1)
-	entered := make(chan struct{})
 	go func() {
 		defer func() { waiter <- recover() }()
-		close(entered)
 		g.do("k", func() int { return 1 })
 	}()
-	<-entered
-	time.Sleep(50 * time.Millisecond)
+	testutil.Eventually(t, fleetGatherTimeout, func() bool { return g.waiting("k") == 1 },
+		"the waiter never joined the run")
 	close(release)
 	if got := <-leader; got != "boom" {
 		t.Fatalf("leader recovered %v, want its own panic", got)
 	}
-	// The waiter either joined the failed run (and must fail with it) or
-	// arrived after it ended (and ran its own fn); it never returns the zero
-	// value of a run that panicked.
-	if got := <-waiter; got != nil && got != inflightSharedPanic {
+	if got := <-waiter; got != inflightSharedPanic {
 		t.Fatalf("waiter recovered %v, want %q", got, inflightSharedPanic)
 	}
 	// The key is free again.
@@ -715,11 +768,12 @@ func TestValidateGitHubTokenSharesOneCheckAmongSimultaneousCallers(t *testing.T)
 		wantLogin   string
 		wantFailure string
 	}{
-		{"success", "ghp_25981_shared_success", http.StatusOK, "octo-fleet", ""},
-		{"failure", "ghp_25981_shared_failure", http.StatusBadGateway, "", ghTokenFailureUnavailable},
+		{"success", "shared_success", http.StatusOK, "octo-fleet", ""},
+		{"failure", "shared_failure", http.StatusBadGateway, "", ghTokenFailureUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stub := newIdentityStub(t, "octo-fleet", 150*time.Millisecond)
+			stub := newIdentityStub(t, "octo-fleet", true)
+			tc.token = uniqueWorkerToken(tc.token)
 			stub.status.Store(int32(tc.status))
 			type answer struct{ login, failure string }
 			answers := make([]answer, workerFleetSize)
@@ -735,6 +789,7 @@ func TestValidateGitHubTokenSharesOneCheckAmongSimultaneousCallers(t *testing.T)
 				}(i)
 			}
 			close(start)
+			releaseWhenFleetWaitsOnIdentity(t, stub, tc.token)
 			done.Wait()
 			for i, got := range answers {
 				if got.login != tc.wantLogin || got.failure != tc.wantFailure {
