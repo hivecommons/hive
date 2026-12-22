@@ -346,6 +346,12 @@ type Client struct {
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
 	// enrichCoveringPR) instead of falling to 010/020 until the next sweep.
 	prClaimLookup func(repo string, number int) (IssueClaim, bool)
+	// issueChurnLookup resolves the duplicate-PR claim ledger's per-PR churn
+	// history for an issue (SetIssueChurnLookup). The issue stage sweep reads
+	// it to recompute stage/040-covered-by-pr from the pull requests that are
+	// open NOW, so a cover every PR of which merged is released instead of
+	// parking the issue at 040 forever (hivecommons/hive#25910).
+	issueChurnLookup func(repo string, number int) (IssueChurn, bool)
 	// actorTrail records pipeline stages (filed, consolidated, carried) on
 	// the claim ledger's per-issue actor trail (actor_trail.go). Nil records
 	// nothing; visibility never changes a create or merge decision.
