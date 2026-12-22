@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/intent"
@@ -107,10 +108,7 @@ func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayR
 		// Already approved (or tried to) on this head.
 		return nil, reason
 	}
-	missing := ""
-	if strings.HasPrefix(reason, requiredCheckMissingPrefix) {
-		missing = strings.TrimPrefix(reason, requiredCheckMissingPrefix)
-	}
+	missing, _ := cistatus.CutRequiredCheckMissing(reason)
 	runs, _, err := c.gh.Actions.ListRepositoryWorkflowRuns(hgithub.WithRESTCaller(ctx, "hive:contributor_lane_automerge_sweep"), owner, repo, &gh.ListWorkflowRunsOptions{
 		HeadSHA:     headSHA,
 		Event:       "pull_request",
@@ -176,7 +174,7 @@ func (c *Engine) approveHeldRunsForRegistryTrusted(ctx context.Context, displayR
 // contributorHeldRunsReason reports whether a lane CI reason is one the
 // held-run approver acts on.
 func contributorHeldRunsReason(reason string) bool {
-	return strings.HasPrefix(reason, requiredCheckMissingPrefix) || reason == contributorHeldRunsCIUnverified
+	return cistatus.IsRequiredCheckMissing(reason) || reason == contributorHeldRunsCIUnverified
 }
 
 // approveWorkflowRun is POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve.
