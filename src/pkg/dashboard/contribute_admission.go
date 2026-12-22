@@ -577,11 +577,11 @@ func (h *ContributeWSHub) issueClaimedByOpenPRWithDisproof(repoFull, repoName st
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil {
 		return ghpkg.IssueClaim{}, false
 	}
-	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !claimWithholdsIssue(claim) && !claimDisproved(discard, claim) {
+	if claim, ok := h.server.deps.IssueClaimed(repoFull, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 		return claim, true
 	}
 	if repoName != "" && repoName != repoFull {
-		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !claimWithholdsIssue(claim) && !claimDisproved(discard, claim) {
+		if claim, ok := h.server.deps.IssueClaimed(repoName, number); ok && !claimReleasesIssue(claim) && !claimDisproved(discard, claim) {
 			return claim, true
 		}
 	}
@@ -610,12 +610,13 @@ func (h *ContributeWSHub) recordedVerdictDisproved(repoFull string, number int, 
 	return h.server.deps.GHClient.VerdictClaimVerifiedOpen(ctx, repoFull, number, claim)
 }
 
-// claimWithholdsIssue reports whether a ledger claim keeps an issue out of
-// the contribute queue: a merged reference released its remainder (#7061),
-// and a never-merge claim can never deliver the work at all
-// (hivecommons/hive#25907).
-func claimWithholdsIssue(c ghpkg.IssueClaim) bool {
-	return mergedReferenceClaim(c) || c.NeverMerges
+// claimReleasesIssue reports whether a ledger claim does NOT keep an issue
+// out of the contribute queue: a merged reference released its remainder
+// (#7061), and an open never-merge claim can never deliver the work at all
+// (hivecommons/hive#25907). A PR that merged while still labelled
+// do-not-merge did deliver, so it keeps the merged-claim hold.
+func claimReleasesIssue(c ghpkg.IssueClaim) bool {
+	return mergedReferenceClaim(c) || (c.NeverMerges && !c.MergedPR)
 }
 
 // mergedReferenceClaim reports whether a claim comes from a merged PR that

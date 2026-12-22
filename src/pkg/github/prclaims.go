@@ -389,11 +389,14 @@ func (c IssueClaim) Settled() bool {
 	return c.MergedPR && !c.Reference && !c.ExternalAuthor
 }
 
-// CoversOpenIssue reports whether the claim is one FilterClaimedIssues
-// suppresses the issue for: an OPEN pull request that either closes the
+// CoversOpenIssue reports whether the claim is structurally one that covers an
+// issue: an OPEN pull request that either closes the
 // issue or was opened by someone other than this hive. A merged claim is a
 // verification matter, a hive-authored non-closing reference only annotates.
-// The red+stale release valve is not part of this predicate.
+// The red+stale release valve is not part of this predicate, and neither is
+// the never-merge exception: a NeverMerges claim still reports true here, and
+// every caller that decides "an open PR holds this issue" must also check
+// NeverMerges (hivecommons/hive#25907).
 func (c IssueClaim) CoversOpenIssue() bool {
 	if c.PRNumber <= 0 || c.MergedPR {
 		return false
