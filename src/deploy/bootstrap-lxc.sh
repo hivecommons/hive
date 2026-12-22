@@ -19,7 +19,12 @@ set -euo pipefail
 #
 # Usage:
 #   apt-get update -qq && apt-get install -y -qq curl
-#   curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/deploy/bootstrap-lxc.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/<tag-or-sha>/src/deploy/bootstrap-lxc.sh | bash
+#
+# Fetch this script at an immutable ref — a release tag or full commit SHA,
+# never a moving branch/HEAD ref: it runs as root, so the revision that
+# executes must be fixed and auditable (#26007). create-lxc.sh prints the
+# command with the tag already pinned.
 #
 # After bootstrap, edit /opt/hive/.env and run:
 #   cd /opt/hive/src/deploy && docker compose -f docker-compose.yaml --env-file /opt/hive/.env up -d
