@@ -193,6 +193,46 @@ that head is now CI/review's until it moves or the settle window lapses, so the
 item is not offered straight back to the relay that pushed it. A `no_head`
 release is recorded and the item returns to the queue.
 
+Two release outcomes say that no push is coming for a pull request, and the
+hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
+`rework_author_owned`) ([#25979](https://github.com/hivecommons/hive/issues/25979)):
+
+- `outcome: "superseded"` with `superseded_by` naming the merged pull request
+  that carries the change (`owner/repo#123`, `#123` or its URL). Agents never
+  close a pull request, and the hive does not close on this report alone. It
+  checks, on the forge, that the named pull request is merged in the same
+  repository into the same base branch, and that the reported branch's change
+  is contained in the base: the compare `base...head` lists no files, or every
+  file it lists is byte-identical on the base tip (the already-landed closer's
+  test, at most 25 files). When both hold and the hive opened the pull request,
+  it is closed as `hive/superseded` with a comment naming the superseding pull
+  request, through the same closer, write-back gate and autonomy level
+  (`governor.auto_close_superseded`, ACMM L6) as every other supersession
+  close. Otherwise the hive asks the owner once (one
+  `<!-- hive:fixer-superseded-claim -->` comment that says why it did not
+  close and gives the one-comment close, then `needs-human` and the stage/085
+  park), including when a person authored the pull request. A pull request that
+  carries a hold, `hive/keep-open` or a person's `needs-human`, or is a draft,
+  is left as it is.
+- `outcome: "no_work_needed"` with a one-line `reason`: the pull request needs
+  no change at its current head.
+
+Either one is recorded against the head it was reported on, in the claim
+ledger, for every role. Until that head moves the pull request is withheld from
+the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
+`no_work_verdict` key) instead of being offered to the next worker, the claim
+endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
+websocket fix dispatcher skips it too (a person's reroute still goes out). The
+release answer reports what happened under `no_work`: `outcome`, `withheld`,
+`withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
+`resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
+`not-open`, or `unverified` on a hive with no forge client), `resolution_reason`
+and `verified`. If the forge could not be read the answer carries `error` and
+`withheld: false`: nothing is recorded and the pull request stays on offer, so
+the next report is checked again. Every checked report is on the audit log as
+`fixer-superseded-<resolution>`. A head the lanes do not know as a pull request
+is never recorded, because a record with no head could not lift.
+
 The lane table decides what work exists. It does not decide who may take it;
 the grant check above still applies.
 
@@ -341,7 +381,10 @@ status is one of:
   under `withheld` (`review_settled`, `in_flight`, `review_stage`,
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
-  own when its head or stage changes.
+  own when its head or stage changes. On an issue lane, a pull request a fixer
+  already released as `superseded` or `no_work_needed` answers the same way,
+  with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
+  head moves.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone

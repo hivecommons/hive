@@ -138,6 +138,9 @@ AGENT_PID_FILE="$STATE/agent.pid"
 LOG_DIR="$STATE/logs"
 LOG_FILE="$LOG_DIR/worker.log"
 HELD_SEEN_FILE="$STATE/held-seen"
+# The agent's structured outcome for the turn (see read_turn_outcome). The
+# worker clears it before each turn and reads it after a turn that exited 0.
+OUTCOME_FILE="$STATE/turn-outcome"
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
@@ -464,6 +467,7 @@ URL: ${url:-unknown}
 Lane: ${lane:-scanner}
 Source: ${source:-issue_lane}
 Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
 
 Hard rules:
 - Work ONLY this item. Do not list, filter or redirect the lane; the hive owns
@@ -481,6 +485,15 @@ Hard rules:
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
   out of scope), say so in your exit message instead of forcing a change.
+- If the item is a pull request with nothing left to push, do not exit as a
+  silent no-op and do not close it: write ONE line to the Outcome file named
+  above and stop.
+    superseded <owner/repo>#<n>    its change already landed through that
+                                   MERGED pull request (same base branch)
+    no_work_needed <one-line why>  it needs no change at its current head
+  The hive verifies a superseded report itself, then closes the pull request
+  or asks the owner once; either line stops the hive offering this head to
+  another worker until the head moves.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the pull request is open (or its head is pushed for rework), or you have
@@ -532,11 +545,41 @@ stop_agent() {
   rm -f "$AGENT_PID_FILE" 2>/dev/null || true
 }
 
-release_claim() {
-  local repo="$1" number="$2" outcome="$3"
+# read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
+# and sets TURN_OUTCOME (completed, superseded or no_work_needed) and
+# TURN_OUTCOME_ARG (the superseding pull request, or the reason). Anything
+# else in the file, including `superseded` with nothing named, is an ordinary
+# completed turn: the hub acts only on an outcome it can check.
+read_turn_outcome() {
+  local line="" word rest
+  TURN_OUTCOME="completed"
+  TURN_OUTCOME_ARG=""
+  [[ -r "$OUTCOME_FILE" ]] || return 0
+  IFS= read -r line <"$OUTCOME_FILE" || true
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  case "$word" in
+    superseded)
+      [[ -n "$rest" ]] || return 0
+      TURN_OUTCOME="superseded"
+      TURN_OUTCOME_ARG="${rest%% *}"
+      ;;
+    no_work_needed)
+      TURN_OUTCOME="no_work_needed"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+  esac
+}
+
+release_claim() { # <repo> <number> <outcome> [outcome-arg]
+  local repo="$1" number="$2" outcome="$3" arg="${4:-}"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  lane_claims_release "$repo" "$number" "$outcome"
+  case "$outcome" in
+    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
+    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    *) lane_claims_release "$repo" "$number" "$outcome" ;;
+  esac
   case "$LANE_CLAIM_STATUS" in
     released) log "released $repo#$number (outcome=$outcome)" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
@@ -758,6 +801,7 @@ one_cycle() {
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
   local turn_rc=0
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
   run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
 
   stop_renewer
@@ -766,8 +810,9 @@ one_cycle() {
   presence_beat "scanner-${WORKER_ID}"
 
   if [[ "$turn_rc" == "0" ]]; then
-    log "finished $chosen_repo#$chosen_number"
-    release_claim "$chosen_repo" "$chosen_number" completed
+    read_turn_outcome
+    log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"
+    release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG"
     return 0
   fi
   log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"

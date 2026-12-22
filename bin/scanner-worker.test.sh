@@ -166,6 +166,10 @@ stub_agent="$tmp/stub/agent.sh"
 cat >"$stub_agent" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
+if [[ -n "${STUB_OUTCOME:-}" ]]; then
+  # Leave the structured outcome where the prompt says to.
+  printf '%s\n' "$STUB_OUTCOME" >"$(printf '%s\n' "$1" | sed -n 's/^Outcome file: \(.*\)$/\1/p')"
+fi
 if [[ -n "${STUB_SLEEP:-}" ]]; then
   # Sleep as a child the stub can take down when the worker aborts the turn.
   sleep "$STUB_SLEEP" &
@@ -682,6 +686,77 @@ if jq -e 'select(.method == "POST" and (.path|contains("worker-presence")))
   ok "the worker's final heartbeat clears its active item"
 else
   bad "the worker never sent an idle heartbeat after the turn"
+fi
+
+# ── 16. a superseded pull request is reported, not released as a no-op ──────
+# hivecommons/hive#25979: the agent found the change already merged through
+# another pull request. It may not close anything, so it names that pull
+# request and the worker hands the hive a structured outcome to verify.
+state="$(instance case16)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":70,"claim_key":"k70","source":"rework_author_owned"}
+]}
+JSON
+STUB_OUTCOME="superseded acme/widget#71 merged yesterday" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case16/ledger" \
+  "$WORKER" run --once >"$tmp/case16/out.log" 2>&1
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.number == 70 and .outcome == "superseded" and .superseded_by == "acme/widget#71" and (has("reason")|not))' \
+    "$requests" >/dev/null 2>&1; then
+  ok "a superseded turn releases with outcome=superseded and the pull request it named"
+else
+  bad "the superseded turn did not release with the structured outcome"
+fi
+if grep -q 'finished acme/widget#70 (outcome=superseded: acme/widget#71)' "$tmp/case16/state/logs/worker.log"; then
+  ok "the worker log names the superseding pull request"
+else
+  bad "the worker log does not name the superseding pull request"
+fi
+if [[ ! -e "$tmp/case16/state/turn-outcome" ]]; then
+  ok "the outcome file is consumed"
+else
+  bad "the outcome file was left behind for the next turn"
+fi
+
+# ── 17. no_work_needed carries its reason; junk is an ordinary completion ───
+state="$(instance case17)"
+reset_requests
+STUB_OUTCOME="no_work_needed checks are green on this head" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+  "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.outcome == "no_work_needed" and .reason == "checks are green on this head" and (has("superseded_by")|not))' \
+    "$requests" >/dev/null 2>&1; then
+  ok "a no_work_needed turn releases with its reason"
+else
+  bad "the no_work_needed turn did not release with its reason"
+fi
+for junk in "superseded" "closed it myself #71"; do
+  reset_requests
+  STUB_OUTCOME="$junk" \
+    HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+    "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+  if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+            | .body | select(.outcome == "completed" and (has("superseded_by")|not) and (has("reason")|not))' \
+      "$requests" >/dev/null 2>&1; then
+    ok "an outcome the hive cannot check ('$junk') is an ordinary completed release"
+  else
+    bad "the outcome line '$junk' was not released as completed"
+  fi
+done
+# A stale outcome from an earlier turn must not be replayed on the next one.
+reset_requests
+mkdir -p "$state"
+printf 'superseded acme/widget#71\n' >"$state/turn-outcome"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+  "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*70.*completed')" == "1" ]]; then
+  ok "a stale outcome file is cleared before the turn"
+else
+  bad "a stale outcome file was replayed as this turn's outcome"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

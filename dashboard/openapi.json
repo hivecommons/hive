@@ -27898,7 +27898,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read."
           },
           "400": {
             "description": "Invalid claim request."
@@ -64999,7 +64999,11 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Advisory release outcome, e.g. completed, failed or abandoned. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. Ignored for claim and renew."
+                },
+                "superseded_by": {
+                  "type": "string",
+                  "description": "With outcome superseded on a release: the merged pull request that carries this pull request's change, as owner/repo#123, #123 or its URL. The hive verifies it and never closes on it alone."
                 }
               }
             }

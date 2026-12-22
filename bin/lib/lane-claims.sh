@@ -85,11 +85,13 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome>
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg outcome "$3" \
-    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}'
+    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" \
+    '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
+     + (if $by != "" then {superseded_by:$by} else {} end)
+     + (if $reason != "" then {reason:$reason} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -169,14 +171,18 @@ lane_claims_claim() {
   LANE_CLAIM_RESULT="ok"
 }
 
-# lane_claims_release <repo> <number> <outcome> — give the lease back
-# (contract property 4). Outcomes are advisory words the hub records:
-# completed, failed, abandoned. Best-effort: never fails a turn.
+# lane_claims_release <repo> <number> <outcome> [superseded-by] [reason] — give
+# the lease back (contract property 4). Outcomes are advisory words the hub
+# records: completed, failed, abandoned. Two more are acted on for a pull
+# request on a fix lane: `superseded` (with the merged pull request that
+# carries the change as superseded-by, which the hub verifies itself) and
+# `no_work_needed` (with a one-line reason); the hub then withholds that head
+# from the fix lanes until it moves. Best-effort: never fails a turn.
 lane_claims_release() {
   local repo="$1" number="$2" outcome="$3" url body
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "${4:-}" "${5:-}")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }
