@@ -344,6 +344,9 @@ type Options struct {
 	// MergeTrain returns the live auto_merge.merge_train.* policy
 	// (hivecommons/hive#15117); nil means DefaultMergeTrainPolicy.
 	MergeTrain func() MergeTrainPolicy
+	// BranchUpdates returns the live auto_merge.branch_updates.* policy
+	// (hivecommons/hive#26219); nil means DefaultBranchUpdatePolicy.
+	BranchUpdates func() BranchUpdatePolicy
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -393,9 +396,17 @@ type Options struct {
 // Engine owns the automerge sweep policy state.
 type Engine struct {
 	basePreparation *BasePreparationStore
-	transport       Transport
-	gh              *gh.Client
-	logger          *slog.Logger
+	// preparationOwnerTurns throttles the turns other lanes give a
+	// self-authored preparation owner; nil uses the process-shared memo.
+	preparationOwnerTurns *preparationOwnerTurns
+	// preparationOwnerLeaseWait and preparationOwnerLeasePoll bound how long a
+	// preparation owner waits for a busy destination guard; zero uses the
+	// defaults (automerge_preparation_owner_turn.go).
+	preparationOwnerLeaseWait time.Duration
+	preparationOwnerLeasePoll time.Duration
+	transport                 Transport
+	gh                        *gh.Client
+	logger                    *slog.Logger
 
 	inactiveQueueMu   sync.Mutex
 	inactiveQueueLast map[string]time.Time
@@ -642,6 +653,7 @@ type Engine struct {
 	sweepClock *SweepClock
 
 	mergeTrainPolicy         func() MergeTrainPolicy
+	branchUpdatePolicy       func() BranchUpdatePolicy
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -700,6 +712,7 @@ func New(transport Transport, opts Options) *Engine {
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
+		branchUpdatePolicy:                opts.BranchUpdates,
 		reviewRequestChanges:              opts.ReviewRequestChanges,
 		requireCurrentBaseStrict:          opts.RequireCurrentBaseStrict,
 		mergeForwardTrustedHuman:          opts.MergeForwardTrustedHuman,
@@ -907,7 +920,6 @@ const selfMergeMinACMMLevel = 6
 const SelfMergeMinACMMLevel = selfMergeMinACMMLevel
 
 const DefaultAutoMergeSweepMaxMerges = 3
-const selfAuthoredSweepMaxBranchUpdates = 5
 
 const releaseInProgressStatusContext = "release-in-progress"
 const releaseInProgressMaxAge = 10 * time.Minute

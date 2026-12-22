@@ -188,7 +188,14 @@ the follow-up work goes to an online contributor clanker's fix queue as a
 alternative, which clears the adoption request, a queued Adopt now and a
 pending reroute, then enqueues the PR as a holder-less fix-queue item any
 relay, hive lane or person may pick up — the author keeps the PR and their
-commits, and, unlike Reroute, it needs nobody online. A rerouted task the
+commits, and, unlike Reroute, it needs nobody online. The release and what
+became of it are kept on the PR's stage record (hivecommons/hive#26254): a
+hive restart puts a released PR no relay had taken back in the queue at the
+next relay's `ready`, and the row says whether the item is still queued, a
+relay is working it, or a relay's run ended without a commit (then it says
+so at once and points at Adopt now or a second release; see
+[What became of a release](../dashboard-sections/activity-monitor.md#hive-activity-monitor)).
+A rerouted task the
 target relay has not
 taken within `governor.reroute.pickup_timeout` (default `30m`) falls back to
 Adopt now by itself, with a system alert and a `repo_item_reroute_fallback`

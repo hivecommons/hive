@@ -17,7 +17,9 @@ import (
 // compaction fail in order to reach it.
 func TestReleasePassesJournalIndexBound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ledger.jsonl")
-	if err := os.MkdirAll(filepath.Join(path+".compact", "blocker"), 0700); err != nil {
+	// A directory where the first lock generation's live link has to go
+	// fails every compaction.
+	if err := os.MkdirAll(filepath.Join(path+liveLinkInfix+"1", "blocker"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	now := epoch.Add(time.Hour)
