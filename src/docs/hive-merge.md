@@ -722,6 +722,34 @@ for changes; the perspective list only names who asked. The mode is
 to `enforce` by `review.require_approval` and to at least `shadow` by
 `review.shadow`; all three are re-read on every evaluation, so a config reload
 takes effect without a restart.
+
+**The gate judges the verdict that was recorded, not the one last aggregated.**
+A verdict is written in two steps: the relay or the off-pod verdict route
+stores one `review-report-*.json` per perspective at once, and the governor's
+eval cycle later folds those reports into the aggregate in
+`review-verdicts.json`. A gate that read only the aggregate held a fully
+reviewed head as `no-review-bundle` (or `awaiting-review-approval`, when an
+older incomplete aggregate existed) on every pass until that cycle ran: on
+2026-12-22 a head with five approvals on file since 12:35:18 UTC was held at
+12:42:00, 12:49:37 and 12:50:43 and merged at 13:01:43
+([#26132](https://github.com/hivecommons/hive/issues/26132)). Before the gate
+reads a head as one of those two outcomes it now checks the report directory
+for a report on that head newer than the head's aggregate, runs the eval
+cycle's own verdict refresh for that one PR when there is one, and reads the
+artifact again. The refresh runs once per new report, so a head whose reports
+do not change is not collected on every sweep. Two PRs are left to the eval
+cycle: one the clanker-requested close policy is still deciding on, and one
+the hive adopted in place (its fix cycle cap is scoped by the PR's author,
+which the cycle knows). Settled outcomes (`approved`,
+`changes-requested:<perspectives>`, `requires-human`) are never re-collected
+by the gate.
+
+The gate finds a head's aggregate with the lookup the review queue and the
+reviewer lane use (`review.Artifact.AggregateFor`: newest aggregate for the
+head, abbreviated and differently cased SHAs compared as the same head, then
+the repository's short name). The lane withholds a head as `review_settled`
+when that lookup finds a settled aggregate, so the gate can no longer call
+the same head `no-review-bundle` while no reviewer is allowed to claim it.
 Every engine that runs these lanes carries the gate, so `enforce` holds on all
 of them. Before [#19421](https://github.com/hivecommons/hive/pull/19421) the
 1-minute automerge job (the queued, trusted-author and contributor-lane sweeps
