@@ -151,8 +151,13 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
 	// last required-check drift sweep whose Findings() the /api/health/deep
 	// and health summary rows render so the board reads the same
-	// required/published pair the sweep recorded (hivecommons/pluk).
-	const maxDashboardInternalImports = 98
+	// required/published pair the sweep recorded (hivecommons/pluk), plus
+	// pkg/deliveryhealth, the process-wide chat and notification delivery
+	// outcome registry whose Snapshot the notification_delivery health check
+	// and the hive_notification_* /metrics series read so a channel that
+	// silently stopped delivering is red on /api/health and /metrics
+	// (hivecommons/hive#26056).
+	const maxDashboardInternalImports = 99
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
