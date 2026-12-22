@@ -390,9 +390,11 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 	// of starting another: the item is read once. The wait note fires once
 	// the request is waiting on the gather, so the gate opens under a
 	// request that has already joined it — releasing before the join would
-	// let the request find the finished plan instead of the flight. (The
-	// budget cannot be raised for this request instead: the gather still
-	// reading would race the config write.)
+	// let the request find the finished plan instead of the flight. Its
+	// budget is raised so the reads the gather still makes after the
+	// release cannot outlast it on a loaded runner; the config cannot be
+	// written for that, since the gather still reading would race the
+	// write, so the override is set before the request starts.
 	joinedNote, prevNote := make(chan struct{}), delegatedPlanWaitNote
 	var once sync.Once
 	delegatedPlanWaitNote = func(joinedFlight bool) {
@@ -400,12 +402,15 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 			once.Do(func() { close(joinedNote) })
 		}
 	}
+	delegatedPlanBudgetOverride = 10 * time.Second
+	t.Cleanup(func() { delegatedPlanBudgetOverride = 0 })
 	joined := make(chan *httptest.ResponseRecorder, 1)
 	go func() { joined <- postDelegatedPlan(t, srv, 8, "", planLatencyBody, planLatencyOwner) }()
 	<-joinedNote
 	release()
 	w := <-joined
 	delegatedPlanWaitNote = prevNote
+	delegatedPlanBudgetOverride = 0
 	if w.Code != http.StatusOK || planTiming(t, w) != delegatedPlanCacheJoin {
 		t.Fatalf("joined preview code=%d timing=%q body=%s", w.Code, w.Header().Get("Server-Timing"), w.Body.String())
 	}

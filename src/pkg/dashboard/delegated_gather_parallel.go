@@ -45,6 +45,10 @@ var (
 	// needs them, the author's repository permission). Past it the preview
 	// answers without the signal and says which one it did not read.
 	delegatedPlanOptionalReadTimeout = 2 * time.Second
+	// delegatedPlanBudgetOverride, when non-zero, replaces the preview
+	// budget. A test sets it between requests: writing the config instead
+	// would race a gather still reading it.
+	delegatedPlanBudgetOverride time.Duration
 )
 
 // delegatedPlanSlowRetryAfterS is the Retry-After of the "still reading"
@@ -83,6 +87,9 @@ type delegatedGatherReport struct {
 
 // delegatedPlanBudget is decisions.delegate.preview_budget (default 3s).
 func (s *Server) delegatedPlanBudget() time.Duration {
+	if delegatedPlanBudgetOverride > 0 {
+		return delegatedPlanBudgetOverride
+	}
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return config.DefaultDelegateDecisionPreviewBudget
 	}
