@@ -1741,6 +1741,43 @@ pull request until the shared priority classifier
 ([#26237](https://github.com/hivecommons/hive/issues/26237)) is on this
 branch.
 
+**Not every pull request is in a merge train.** A merge train is a set of
+pull requests whose changed files overlap. A pull request that overlaps no
+other is a train of one and is never queued behind another train's front:
+
+- when it is current with its base it merges on its own evaluation, whatever
+  any train is doing;
+- when it is behind it needs a refresh like any other pull request, and
+  takes a free refresh slot without waiting for a train it is not in;
+- when no slot is free its row does not name a pull request it has nothing
+  to do with. It carries `base-refresh:refresh-slots-in-use` ("merge train
+  of one: waiting for a refresh slot, every slot on this base is in use by
+  other merge trains") and, where GitHub itself
+  requires up-to-date branches, `base-refresh:github-requires-current-branch`
+  ("GitHub requires an up-to-date branch on this base, so one pull request
+  refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
+  pull request that shares a file with #N, or whose files cannot be read.
+
+One exception is kept, and it is bounded: a front that is already green and
+reviewed on its refresh merges before any other pull request on the base for
+up to 30 minutes after that refresh (`base-refresh:queued-behind#N`), because
+any merge would send it back for another CI run and a steady stream of them
+could keep it behind for good. It merges on its next evaluation.
+
+**What to expect on a base under the hive's own rule.** With
+`skip_disjoint_refresh` off (the default), every merge makes every other open
+pull request behind, whatever files it touched, and a behind pull request is
+not merged without a CI run on the new base. So the base merges **one pull
+request per CI cycle**, in train order, plus the pull requests that happen to
+be current already. Raising `max_concurrent_refreshes` does not change that:
+two fronts refreshed side by side finish CI together, the first merges, and
+the second is behind again and pays a second refresh and a second CI run. It
+buys no merges and costs heads, so leave it at `1` while
+`skip_disjoint_refresh` is off. More than one merge per CI cycle without
+merging anything untested on its final base needs the merged results to be
+tested as a stack, which is what GitHub's merge queue does
+([native-merge-queue.md](native-merge-queue.md)).
+
 **Several merge trains per base.** Where only the hive's own current-base
 rule applies, the fronts of trains whose files are disjoint may refresh side
 by side, at most `auto_merge.merge_train.max_concurrent_refreshes` per base
@@ -1756,7 +1793,9 @@ a base that is not strict: a front refreshed beside another is behind again
 once the other merges, unless `skip_disjoint_refresh` below lets it merge as
 tested.
 
-**A disjoint base move can be skipped, off by default.** With
+**A disjoint base move can be skipped: an opt-in, off by default.** It is
+the owner's switch and nothing else in the hive turns it on or behaves as if
+it were on. With
 `auto_merge.merge_train.skip_disjoint_refresh: true` a behind head counts as
 current when every commit the base gained since the pull request's merge
 base touches no file the pull request changes, and the INFO line `automerge
@@ -1766,9 +1805,14 @@ up-to-date branches or the repository is listed in
 `auto_merge.require_current_base`, never past 10 base commits behind, and
 never when the base delta touches a build or dependency file (`go.mod`,
 `package.json`, a workflow, a Dockerfile, a Makefile and the like). It fails
-closed exactly like the changelog-only rule below. It is off by default
-because a base change in one file can still break a pull request that edits
-another; the base-red detection is the backstop.
+closed exactly like the changelog-only rule below. What turning it on
+risks: two pull requests that touch different files can still break each
+other (a renamed function, a changed interface, a package or dependency one
+of them relies on), and comparing file names does not see that coupling. The
+pull request then merges on a base it was never tested against, and the
+break shows only in CI on the base after the merge, for every open pull
+request. It is the risk GitHub accepts on any base that does not require
+up-to-date branches.
 
 What is not merged yet: the ready members of overlapping pull requests (the
 train seats of "Merge train: ready PRs lead" below) and the refresh slot are

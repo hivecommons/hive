@@ -60,7 +60,7 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	restarted.requiredChecksForRepo = c.requiredChecksForRepo
 	restarted.reviewGate = c.reviewGate
 	for i := 0; i < 3; i++ {
-		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != preparationQueued(2) {
+		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != fixtureWaits(2) {
 			t.Fatalf("unresolved second refresh: %q %v", reason, err)
 		}
 		restarted.observeBasePreparation(stageLaneSelf, "acme", "widget", api.prs[1], "required-check-pending:build", false, nil)
@@ -75,7 +75,7 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	api.prs[2].Head.SHA = gh.Ptr("refreshed2")
 	api.pending["refreshed2"] = true
 	api.pending["refreshed1"] = false
-	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != preparationQueued(1) {
+	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != fixtureWaits(1) {
 		t.Fatalf("ready former owner was overtaken: %q %v", reason, err)
 	}
 	if ev, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || !ev.BranchUpdated {

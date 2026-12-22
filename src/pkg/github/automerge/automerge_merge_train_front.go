@@ -458,3 +458,66 @@ func (c *Engine) preparationParallelTurn(ctx context.Context, owner, repo, base 
 	}
 	return 0, nil
 }
+
+// Wait reasons of a pull request that is in no train with the pull request
+// ahead of it (hivecommons/hive#26258). They keep the base-refresh: prefix
+// the stage engine and the lanes read, and name the limit rather than a pull
+// request the waiting one has nothing to do with.
+const (
+	// basePreparationSlotsInUse: every refresh slot of the base
+	// (auto_merge.merge_train.max_concurrent_refreshes) is taken by other
+	// merge trains.
+	basePreparationSlotsInUse = basePreparationPrefix + "refresh-slots-in-use"
+	// basePreparationGitHubCurrent: GitHub requires up-to-date branches on
+	// this base, so one pull request refreshes per base tip whatever its
+	// files.
+	basePreparationGitHubCurrent = basePreparationPrefix + "github-requires-current-branch"
+)
+
+// preparationUnrelated reports whether candidate shares no path that can
+// affect a build or test with any of others: it is in none of their merge
+// trains. The file lists are the train planner's, read once per head. An
+// unreadable or empty list answers false: without the files the pull
+// requests are treated as one train.
+func (c *Engine) preparationUnrelated(ctx context.Context, owner, repo string, candidate *gh.PullRequest, others []preparationCandidate) bool {
+	if candidate == nil || len(others) == 0 {
+		return false
+	}
+	mine, err := c.mergeTrainFiles(ctx, owner, repo, candidate.GetNumber(), candidate.GetHead().GetSHA())
+	if err != nil || len(mine) == 0 {
+		return false
+	}
+	for _, other := range others {
+		theirs, err := c.mergeTrainFiles(ctx, owner, repo, other.Number, other.Head)
+		if err != nil || len(theirs) == 0 {
+			return false
+		}
+		for _, f := range mine {
+			if !isDocsOnlyPath(f) && slices.Contains(theirs, f) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// preparationWaitingBehind is the reason candidate waits for a refresh slot
+// while ahead holds or precedes it: queued behind ahead when the two are in
+// one train (or that cannot be told), else the limit that makes it wait.
+func (c *Engine) preparationWaitingBehind(ctx context.Context, owner, repo string, st *basePreparation, candidate *gh.PullRequest, ahead int) string {
+	others := st.fronts()
+	if len(others) == 0 {
+		for _, w := range st.Waiting {
+			if w.Number == ahead {
+				others = []preparationCandidate{w}
+			}
+		}
+	}
+	if !c.preparationUnrelated(ctx, owner, repo, candidate, others) {
+		return preparationQueued(ahead)
+	}
+	if c.strictBaseObserved(owner + "/" + repo) {
+		return basePreparationGitHubCurrent
+	}
+	return basePreparationSlotsInUse
+}

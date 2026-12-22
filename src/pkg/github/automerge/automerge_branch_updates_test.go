@@ -314,8 +314,10 @@ func TestStrictBaseUpdatesOneMergeReadyPullRequestAtATime(t *testing.T) {
 	}
 	for _, n := range []int{12, 13} {
 		// The row keeps saying why it waits and behind which pull request.
-		if reasons[n] != preparationQueued(11) {
-			t.Fatalf("approved PR %d reason = %q, want %q", n, reasons[n], preparationQueued(11))
+		// The fixture pull requests change different files: what makes them
+		// wait is GitHub's up-to-date rule, and the reason says so.
+		if reasons[n] != basePreparationGitHubCurrent {
+			t.Fatalf("approved PR %d reason = %q, want %q", n, reasons[n], basePreparationGitHubCurrent)
 		}
 	}
 	for _, n := range unreviewed {

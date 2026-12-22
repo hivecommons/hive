@@ -153,7 +153,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 						"beside", st.Owner.Number, "refreshing", len(st.fronts()), "max_concurrent_refreshes", c.mergeTrainMaxConcurrentRefreshes(owner+"/"+repo))
 					return nil
 				}
-				reason = preparationQueued(ahead)
+				reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, ahead)
 				return nil
 			}
 			front, _, err := c.gh.PullRequests.Get(ctx, owner, repo, st.Owner.Number)
@@ -162,7 +162,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			}
 			if st.Owner.Repair || repair || len(st.Parallel) > 0 || !c.preparationCompleted(ctx, owner, repo, front, st.Attempts[st.Owner.Number]) ||
 				!c.preparationMayPass(ctx, owner, repo, base, candidate, front, lane, st.Owner.Lane) {
-				reason = preparationQueued(st.Owner.Number)
+				reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, st.Owner.Number)
 				return nil
 			}
 			yielded = st.Owner
@@ -209,7 +209,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 						continue
 					}
 					if passed >= preparationMaxPredecessors {
-						reason = preparationQueued(next.Number)
+						reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, next.Number)
 						break
 					}
 					if !repair && !next.Repair && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
@@ -217,7 +217,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 						index++
 						continue
 					}
-					reason = preparationQueued(next.Number)
+					reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, next.Number)
 					break
 				}
 				st.Waiting = slices.Delete(st.Waiting, index, index+1)
@@ -239,7 +239,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		}
 		if st.Owner.Number != number {
 			if reason == "" {
-				reason = preparationQueued(st.Owner.Number)
+				reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, st.Owner.Number)
 			}
 			front := st.Owner.Number
 			if front == 0 && len(st.Waiting) > 0 {
@@ -410,6 +410,16 @@ func (c *Engine) preparationOwnerHoldsSuccessor(ctx context.Context, owner, repo
 	}
 	if ready, known := c.preparationReadiness(ctx, owner, repo, front, snapshot.Owner.Lane); !ready || !known {
 		return ""
+	}
+	if c.mergeTrainPolicyNow().SkipDisjointRefresh && !c.strictBaseObserved(owner+"/"+repo) {
+		// With auto_merge.merge_train.skip_disjoint_refresh on, a merge that
+		// touches none of the front's files leaves the front current, so a
+		// pull request outside its train is not held for it
+		// (hivecommons/hive#26258).
+		if successor, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, number); err == nil &&
+			c.preparationUnrelated(ctx, owner, repo, successor, []preparationCandidate{snapshot.Owner}) {
+			return ""
+		}
 	}
 	reason := preparationQueued(snapshot.Owner.Number)
 	c.info("automerge base preparation successor held", "repo", owner+"/"+repo, "base", base, "pr", number, "front", snapshot.Owner.Number,

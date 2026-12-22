@@ -161,8 +161,8 @@ func TestMergeTrainFrontParkedAtNeedsDecisionYieldsAtOnce(t *testing.T) {
 		t.Fatal("#1 did not take the refresh slot")
 	}
 	for _, n := range []int{2, 3, 4} {
-		if _, reason, _ := h.gate(n); reason != preparationQueued(1) {
-			t.Fatalf("#%d waits with %q, want it queued behind #1", n, reason)
+		if _, reason, _ := h.gate(n); reason != basePreparationSlotsInUse {
+			t.Fatalf("#%d waits with %q, want the reason that names the cap: it is in no train with #1", n, reason)
 		}
 	}
 	// Its refresh lands, and the front goes to a person: it adds a workflow
@@ -196,7 +196,7 @@ func TestMergeTrainFrontParkedAtNeedsDecisionYieldsAtOnce(t *testing.T) {
 		t.Fatal("refreshed #2 is current and must reach its merge")
 	}
 	h.merged(2)
-	if _, reason, _ := h.gate(1); reason != preparationQueued(3) {
+	if _, reason, _ := h.gate(1); reason != basePreparationSlotsInUse {
 		t.Fatalf("parked #1 passed the ready #3: %q", reason)
 	}
 	if ev, _, _ := h.gate(3); !ev.BranchUpdated {
@@ -374,7 +374,7 @@ func TestMergeTrainDisjointFrontsRefreshUnderTheCap(t *testing.T) {
 	t.Run("cap 1", func(t *testing.T) {
 		h := newDrainHarness(t, 2)
 		h.gate(1)
-		if ev, reason, _ := h.gate(2); ev.BranchUpdated || reason != preparationQueued(1) {
+		if ev, reason, _ := h.gate(2); ev.BranchUpdated || reason != basePreparationSlotsInUse {
 			t.Fatalf("default cap let a second front refresh: updated=%v reason=%q", ev.BranchUpdated, reason)
 		}
 	})
@@ -388,7 +388,7 @@ func TestMergeTrainDisjointFrontsRefreshUnderTheCap(t *testing.T) {
 		if got := h.fronts(); !slices.Equal(got, []int{1, 2}) {
 			t.Fatalf("fronts = %v, want [1 2]", got)
 		}
-		if ev, reason, _ := h.gate(3); ev.BranchUpdated || reason != preparationQueued(1) {
+		if ev, reason, _ := h.gate(3); ev.BranchUpdated || reason != basePreparationSlotsInUse {
 			t.Fatalf("a third front passed the cap: updated=%v reason=%q", ev.BranchUpdated, reason)
 		}
 		// The first front merges: the second becomes the first, and the
@@ -418,7 +418,7 @@ func TestMergeTrainDisjointFrontsRefreshUnderTheCap(t *testing.T) {
 		h.c.branchUpdatePolicy = func() BranchUpdatePolicy { return BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: true} }
 		h.c.memory().noteStrictBase("acme/widget", h.now)
 		h.gate(1)
-		if ev, reason, _ := h.gate(2); ev.BranchUpdated || reason != preparationQueued(1) {
+		if ev, reason, _ := h.gate(2); ev.BranchUpdated || reason != basePreparationGitHubCurrent {
 			t.Fatalf("a second refresh on a strict base: updated=%v reason=%q", ev.BranchUpdated, reason)
 		}
 	})
@@ -486,7 +486,7 @@ func TestMergeTrainOrderAmongReadyMembersAndBetweenTrains(t *testing.T) {
 		h.refreshLands(4)
 		h.gate(4)
 		h.merged(4)
-		if ev, reason, _ := h.gate(3); ev.BranchUpdated || reason != preparationQueued(2) {
+		if ev, reason, _ := h.gate(3); ev.BranchUpdated || reason != basePreparationSlotsInUse {
 			t.Fatalf("train #3 took the freed slot ahead of older train #2: updated=%v reason=%q", ev.BranchUpdated, reason)
 		}
 		if ev, _, _ := h.gate(2); !ev.BranchUpdated {
@@ -760,7 +760,114 @@ func TestMergeTrainFrontWithRefreshInFlightKeepsTheSlot(t *testing.T) {
 	h2.gate(1)
 	h2.gate(2)
 	h2.policy.MaxConcurrentRefreshes = 1
-	if _, reason, _ := h2.gate(2); reason != preparationQueued(1) || !slices.Equal(h2.fronts(), []int{1}) {
+	if _, reason, _ := h2.gate(2); reason != basePreparationSlotsInUse || !slices.Equal(h2.fronts(), []int{1}) {
 		t.Fatalf("lowered cap: reason=%q fronts=%v", reason, h2.fronts())
 	}
+}
+
+// gateWithPR is gate with the pull request payload the lane evaluated, which
+// the disjoint-refresh skip needs.
+func (h *drainHarness) gateWithPR(n int) (AutoMergeSweepEvent, string, bool) {
+	h.t.Helper()
+	h.api.mu.Lock()
+	pr := *h.api.prs[n]
+	h.api.mu.Unlock()
+	ev, reason, stop, err := h.c.currentBaseGate(context.Background(), "acme/widget", "acme", "widget", n, "main", pr.GetHead().GetSHA(), true, "behind", &pr)
+	if err != nil {
+		h.t.Fatalf("gate #%d: %v", n, err)
+	}
+	return ev, reason, stop
+}
+
+// Not every pull request is in a merge train. One that overlaps no other is
+// never queued behind an unrelated train's front: it merges on its own when
+// it is current, takes a free refresh slot when it is not, and when no slot
+// is free its row names the limit, not a pull request it has nothing to do
+// with (hivecommons/hive#26258).
+func TestMergeTrainUnrelatedPullRequestIsNotQueuedBehindATrain(t *testing.T) {
+	// A train of three (#1 in front, mid-refresh) and the unrelated #4.
+	train := func(t *testing.T) *drainHarness {
+		h := newDrainHarness(t, 4)
+		h.sameTrain(1, 2, 3)
+		h.gate(1)
+		refreshed := h.refreshLands(1)
+		h.api.mu.Lock()
+		h.api.pending[refreshed] = true
+		h.api.mu.Unlock()
+		for _, n := range []int{2, 3} {
+			if _, reason, _ := h.gate(n); reason != preparationQueued(1) {
+				t.Fatalf("train member #%d: %q, want it queued behind its own front", n, reason)
+			}
+		}
+		return h
+	}
+	t.Run("current: merges while the train is mid-refresh", func(t *testing.T) {
+		h := train(t)
+		h.api.mu.Lock()
+		h.api.behind["head4"] = 0
+		h.api.mu.Unlock()
+		if _, reason, stop := h.gateWithPR(4); stop {
+			t.Fatalf("unrelated, current #4 was held behind the train: %q", reason)
+		}
+		if h.api.updates[4] != 0 {
+			t.Fatal("a current pull request was refreshed")
+		}
+	})
+	t.Run("base moved in its files, cap 2: refreshes beside the train's front", func(t *testing.T) {
+		h := train(t)
+		h.policy.MaxConcurrentRefreshes = 2
+		if ev, reason, _ := h.gateWithPR(4); !ev.BranchUpdated {
+			t.Fatalf("unrelated #4 waited for the train: %q", reason)
+		}
+		if got := h.fronts(); !slices.Equal(got, []int{1, 4}) {
+			t.Fatalf("fronts = %v, want [1 4]", got)
+		}
+	})
+	t.Run("base moved in its files, cap 1: waits, and the reason names the cap", func(t *testing.T) {
+		h := train(t)
+		ev, reason, stop := h.gateWithPR(4)
+		if !stop || ev.BranchUpdated || reason != basePreparationSlotsInUse {
+			t.Fatalf("stop=%v updated=%v reason=%q, want %q", stop, ev.BranchUpdated, reason, basePreparationSlotsInUse)
+		}
+		if strings.Contains(reason, "#") || strings.Contains(reason, "preparation") {
+			t.Fatalf("reason %q names a pull request or uses the retired term", reason)
+		}
+		// When the train's front merges, #4 is passed by nobody it is
+		// unrelated to: the members of that train are older, so they lead.
+		if !strings.HasPrefix(reason, basePreparationPrefix) || !branchUpdateLineReason(reason) {
+			t.Fatalf("reason %q is not read as a wait for a branch update", reason)
+		}
+	})
+	t.Run("skip_disjoint_refresh off: a base move outside its files still refreshes", func(t *testing.T) {
+		h := train(t)
+		h.c.requireCurrentBaseStrict = func(string) bool { return false }
+		h.api.headSide = map[string]map[string]any{"main...head4": {
+			"merge_base_commit": map[string]string{"sha": "mb4"}, "files": []map[string]string{{"filename": "file4.go"}}}}
+		h.api.baseDelta["mb4...main"] = []*gh.CommitFile{{Filename: gh.Ptr("file9.go")}}
+		if _, reason, stop := h.gateWithPR(4); !stop || reason != basePreparationSlotsInUse {
+			t.Fatalf("with the switch off #4 must wait for a refresh: stop=%v reason=%q", stop, reason)
+		}
+		// Only the owner's explicit switch lets it merge as tested.
+		h.policy.SkipDisjointRefresh = true
+		if _, reason, stop := h.gateWithPR(4); stop {
+			t.Fatalf("with the switch on a disjoint base move still held #4: %q", reason)
+		}
+		if h.api.updates[4] != 0 {
+			t.Fatal("#4 was refreshed")
+		}
+	})
+	t.Run("GitHub requires up-to-date branches: one per base tip, and the row says so", func(t *testing.T) {
+		h := train(t)
+		h.policy.MaxConcurrentRefreshes = 2
+		h.policy.SkipDisjointRefresh = true
+		h.c.branchUpdatePolicy = func() BranchUpdatePolicy { return BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: true} }
+		h.c.memory().noteStrictBase("acme/widget", h.now)
+		ev, reason, stop := h.gateWithPR(4)
+		if !stop || ev.BranchUpdated || reason != basePreparationGitHubCurrent {
+			t.Fatalf("stop=%v updated=%v reason=%q, want %q", stop, ev.BranchUpdated, reason, basePreparationGitHubCurrent)
+		}
+		if got := h.fronts(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("fronts = %v, want [1]", got)
+		}
+	})
 }
