@@ -426,6 +426,12 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// contributor relay section can offer the full set as ticks.
 			"clanker_agent_roles":  normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
 			"clanker_agent_grants": normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			// Whether a ClankeR adjudicator's REPAIR or DE-ESCALATE lifts the
+			// hive's own needs-human at once (true) or is handed to a
+			// maintainer for confirmation (false, the default). Separate
+			// from the role tick and the grant on purpose
+			// (clanker_adjudication_lane.go, hivecommons/hive#26216).
+			"clanker_adjudicator_lifts_needs_human": cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman,
 			// Live runners per login and role, read-only: the settings view
 			// shows what a grant's max_runners is currently admitting, next to
 			// the cap itself.
@@ -2110,6 +2116,9 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ContributeDelegatableRoles     []string                               `json:"contribute_delegatable_roles"`
 		ClankerAgentRoles              []string                               `json:"clanker_agent_roles"`
 		ClankerAgentGrants             []config.ClankerAgentGrant             `json:"clanker_agent_grants"`
+		// ClankerAdjudicatorLiftsNeedsHuman is a pointer so a save that does
+		// not carry it leaves the stored value alone.
+		ClankerAdjudicatorLiftsNeedsHuman *bool `json:"clanker_adjudicator_lifts_needs_human"`
 		ContributeAnnouncement         *config.ContributeAnnouncement         `json:"contribute_announcement"`
 		ContributeHelpLinks            []config.ContributeHelpLink            `json:"contribute_help_links"`
 		DisabledRepos                  []string                               `json:"disabled_repos"`
@@ -2339,6 +2348,12 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
 		}
 	}
+	// The adjudicator's needs-human lift is its own switch: it is never
+	// implied by the role tick or a grant above, and it is audited by name.
+	prevAdjudicatorLifts := cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman
+	if body.ClankerAdjudicatorLiftsNeedsHuman != nil {
+		cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman = *body.ClankerAdjudicatorLiftsNeedsHuman
+	}
 	oldAnnouncement := s.activeContributeAnnouncement()
 	announcementTouched := body.ContributeAnnouncement != nil
 	if body.ContributeAnnouncement != nil {
@@ -2388,10 +2403,15 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 			cfg.Hub.ClankerAgentRoles = prevClankerRoles
 			cfg.Hub.ClankerAgentGrants = prevClankerGrants
 		}
+		cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman = prevAdjudicatorLifts
 		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	s.auditFromRequest(r, "config_governor_hub", auditDetail("section", "hub"), "")
+	if cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman != prevAdjudicatorLifts {
+		s.auditFromRequest(r, "config_clanker_adjudicator_lift", auditDetail("section", "hub",
+			"clanker_adjudicator_lifts_needs_human", strconv.FormatBool(cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman)), "")
+	}
 	s.refreshAndPersist()
 	// Removing a Clanker role or grant takes effect NOW: every live Clanker
 	// whose grant the saved config no longer allows is closed. The heartbeat

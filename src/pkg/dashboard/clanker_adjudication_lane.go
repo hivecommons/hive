@@ -38,6 +38,13 @@ import (
 //   - Closing: a farm outcome never closes a pull request, at any level.
 //     RECOMMEND-CLOSE records the recommendation and its label; closing stays
 //     with the in-pod adjudicator at level 6 or a person.
+//   - Lifting needs-human: off unless the operator turns it on
+//     (hub.clanker_adjudicator_lifts_needs_human). Permitting and granting the
+//     role lets a ClankeR work the lane and record verdicts; it does not, by
+//     itself, let that ClankeR release a hold a person is waiting behind. With
+//     the setting off a REPAIR or DE-ESCALATE is recorded and handed to a
+//     maintainer, whose `/hive approve` lifts the hold. With it on the hive
+//     lifts only a needs-human it applied itself, never a person's.
 
 // clankerLaneAdjudication is the lane of escalated hive pull requests awaiting
 // an adjudicator's verdict.
@@ -65,6 +72,23 @@ const (
 
 // adjudicationDeliveryTimeout bounds the forge writes of one verdict.
 const adjudicationDeliveryTimeout = 30 * time.Second
+
+// Why a REPAIR or DE-ESCALATE verdict left needs-human in place. The release
+// answer carries the code as needs_human_kept, and the comment says the same
+// in words.
+const (
+	// adjudicationKeptSettingOff: hub.clanker_adjudicator_lifts_needs_human
+	// is off, the default.
+	adjudicationKeptSettingOff = "setting_off"
+	// adjudicationKeptPersonApplied: a person applied the label.
+	adjudicationKeptPersonApplied = "person_applied"
+	// adjudicationKeptApplierUnknown: who applied the label could not be
+	// read, so it is not treated as the hive's own.
+	adjudicationKeptApplierUnknown = "applier_unknown"
+)
+
+// adjudicationConfirmSetting names the setting in the comment and the answer.
+const adjudicationConfirmSetting = "hub.clanker_adjudicator_lifts_needs_human"
 
 // agentAdjudicates reports whether the configured agent name works the
 // adjudication lane: the shipped adjudicator by name, or any agent whose role
@@ -250,6 +274,55 @@ type adjudicationVerdict struct {
 	Comment      string
 	AddLabels    []string
 	RemoveLabels []string
+	// NeedsHumanKept is why a REPAIR or DE-ESCALATE left needs-human in
+	// place (an adjudicationKept* code); empty when the verdict lifted it or
+	// never would have (recommend-close, hand-off).
+	NeedsHumanKept string
+}
+
+// adjudicationNeedsHumanByHiveFunc replaces the forge read of who applied
+// needs-human in tests; nil in production.
+var adjudicationNeedsHumanByHiveFunc func(ctx context.Context, repo string, number int) (byHive bool, actor string, err error)
+
+// adjudicationNeedsHumanKept decides whether a REPAIR or DE-ESCALATE from a
+// ClankeR adjudicator may lift needs-human on repo#number. It returns "" when
+// it may, else the adjudicationKept* code. The setting is read from the live
+// config; the forge is asked who applied the label only when the setting is
+// on, so the default costs no forge call.
+func (s *Server) adjudicationNeedsHumanKept(ctx context.Context, repo string, number int) string {
+	cfg := s.laneConfig()
+	if cfg == nil || !cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman {
+		return adjudicationKeptSettingOff
+	}
+	read := adjudicationNeedsHumanByHiveFunc
+	if read == nil {
+		if s.deps == nil || s.deps.GHClient == nil {
+			return adjudicationKeptApplierUnknown
+		}
+		read = s.deps.GHClient.NeedsHumanAppliedByHive
+	}
+	byHive, actor, err := read(ctx, repo, number)
+	switch {
+	case err != nil:
+		return adjudicationKeptApplierUnknown
+	case byHive:
+		return ""
+	case actor != "":
+		return adjudicationKeptPersonApplied
+	}
+	return adjudicationKeptApplierUnknown
+}
+
+// adjudicationKeptSentence is the comment's plain statement of why the hold
+// stays, for each adjudicationKept* code.
+func adjudicationKeptSentence(kept string) string {
+	switch kept {
+	case adjudicationKeptPersonApplied:
+		return "A person applied needs-human on this pull request, and a ClankeR adjudicator never lifts a person's hold."
+	case adjudicationKeptApplierUnknown:
+		return "Hive could not read who applied needs-human on this pull request, so it is not treated as Hive's own."
+	}
+	return "This hive does not let a ClankeR adjudicator lift needs-human (" + adjudicationConfirmSetting + " is off)."
 }
 
 // isAdjudicationOutcome reports whether outcome is one of the four verdicts.
@@ -265,13 +338,19 @@ func isAdjudicationOutcome(outcome string) bool {
 // label changes the contract prescribes for its outcome. Evidence is always
 // required; HAND-OFF also needs the one concrete step for the maintainer.
 //
-//   - repair, de-escalate: needs-human comes off and reviewer-passed goes on,
-//     which returns the pull request to the automated lane. This is the
-//     outcome that releases a human gate.
+//   - repair, de-escalate with needsHumanKept empty: needs-human comes off
+//     and reviewer-passed goes on, which returns the pull request to the
+//     automated lane. This is the outcome that releases a human gate, and it
+//     is reached only with hub.clanker_adjudicator_lifts_needs_human on and a
+//     needs-human the hive itself applied (adjudicationNeedsHumanKept).
+//   - repair, de-escalate otherwise: the verdict and its evidence are
+//     recorded, needs-human stays, and the hand-off label goes on with the
+//     maintainer's one step: confirm with `/hive approve`, the existing
+//     release for a hand-off (github.releaseHiveNeedsHumanOnPR).
 //   - recommend-close: the recommendation label goes on; needs-human stays;
 //     nothing is closed.
 //   - hand-off: the hand-off label goes on; needs-human stays.
-func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest) (adjudicationVerdict, error) {
+func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest, needsHumanKept string) (adjudicationVerdict, error) {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	evidence := strings.TrimSpace(req.Reason)
 	if evidence == "" {
@@ -280,6 +359,22 @@ func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest) (adjud
 	by := "\n\nDelivered for ClankeR adjudicator `" + holder + "`."
 	switch outcome {
 	case adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate:
+		if needsHumanKept != "" {
+			// The first line is the maintainer's step, as for a hand-off, so
+			// the dashboard and the `/hive approve` release read it the same
+			// way. It never starts with a command, so it is not one.
+			return adjudicationVerdict{
+				Outcome: outcome,
+				Comment: scheduler.ReviewerHandoffNextStepPrefix + " confirm the adjudicator's " + strings.ToUpper(outcome) +
+					" below, then reply /hive approve to return this pull request to the automated lane." +
+					"\n\nReviewer adjudication: " + strings.ToUpper(outcome) + " (awaiting a maintainer's confirmation) — evidence: " + evidence +
+					"\n\n" + adjudicationKeptSentence(needsHumanKept) +
+					" When a trusted merger replies /hive approve, Hive lifts its own needs-human, removes " +
+					scheduler.ReviewerHandoffLabel + " and adds " + scheduler.ReviewerPassedLabel + "; a needs-human a person added is removed by hand." + by,
+				AddLabels:      []string{scheduler.ReviewerHandoffLabel},
+				NeedsHumanKept: needsHumanKept,
+			}, nil
+		}
 		return adjudicationVerdict{
 			Outcome:      outcome,
 			Comment:      "Reviewer adjudication: " + strings.ToUpper(outcome) + " — evidence: " + evidence + by,
@@ -370,7 +465,14 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, "an adjudication outcome is accepted only from the worker holding the live adjudication claim on this pull request; claim it first", http.StatusConflict)
 		return nil, true
 	}
-	verdict, err := buildAdjudicationVerdict(holder, req)
+	// Whether this verdict may lift needs-human is decided here, at delivery,
+	// from the live setting: only REPAIR and DE-ESCALATE ever would.
+	kept := ""
+	switch strings.ToLower(strings.TrimSpace(req.Outcome)) {
+	case adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate:
+		kept = s.adjudicationNeedsHumanKept(r.Context(), repo, req.Number)
+	}
+	verdict, err := buildAdjudicationVerdict(holder, req, kept)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return nil, true
@@ -381,14 +483,28 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, "the verdict was not recorded, so the claim is kept and the pull request is unchanged as far as this hive knows: "+err.Error(), http.StatusBadGateway)
 		return nil, true
 	}
+	lifted := false
+	for _, label := range verdict.RemoveLabels {
+		if label == escalation.NeedsHumanLabel {
+			lifted = true
+		}
+	}
 	s.logger.Info("[clanker-lane] adjudication verdict delivered",
-		"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome)
-	return map[string]any{
-		"adjudication": map[string]any{
-			"outcome":        verdict.Outcome,
-			"labels_added":   verdict.AddLabels,
-			"labels_removed": verdict.RemoveLabels,
-			"closed":         false,
-		},
-	}, false
+		"repo", repo, "number", req.Number, "holder", holder, "outcome", verdict.Outcome,
+		"needs_human_lifted", lifted, "needs_human_kept", verdict.NeedsHumanKept)
+	answer := map[string]any{
+		"outcome":            verdict.Outcome,
+		"labels_added":       verdict.AddLabels,
+		"labels_removed":     verdict.RemoveLabels,
+		"closed":             false,
+		"needs_human_lifted": lifted,
+	}
+	if verdict.NeedsHumanKept != "" {
+		// Why the hold stayed, and what lifts it: a maintainer's
+		// `/hive approve`, or the setting for the next verdict.
+		answer["needs_human_kept"] = verdict.NeedsHumanKept
+		answer["awaiting"] = "maintainer_confirmation"
+		answer["setting"] = adjudicationConfirmSetting
+	}
+	return map[string]any{"adjudication": answer}, false
 }

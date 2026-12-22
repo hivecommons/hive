@@ -249,35 +249,99 @@ func TestAdjudicationClaimExclusivity(t *testing.T) {
 	}
 }
 
-// Each of the four contract results is delivered through the release: the
-// comment and the label changes the contract prescribes, by the hive, before
-// the claim is freed. Only repair and de-escalate lift needs-human; nothing
-// is ever closed.
+// adjApplier is who the fake forge says applied needs-human.
+type adjApplier struct {
+	byHive bool
+	actor  string
+	err    error
+}
+
+// adjSetApplier installs the needs-human applier read and returns the number
+// of times it was asked.
+func adjSetApplier(t *testing.T, a adjApplier) *int {
+	t.Helper()
+	calls := 0
+	orig := adjudicationNeedsHumanByHiveFunc
+	t.Cleanup(func() { adjudicationNeedsHumanByHiveFunc = orig })
+	adjudicationNeedsHumanByHiveFunc = func(context.Context, string, int) (bool, string, error) {
+		calls++
+		return a.byHive, a.actor, a.err
+	}
+	return &calls
+}
+
+// Each verdict is delivered as its comment and label changes, nothing is ever
+// closed, and the claim is freed. Whether REPAIR and DE-ESCALATE lift
+// needs-human is the hive's own switch, off by default: with it off, or with
+// a needs-human the hive did not apply, the verdict is handed to a maintainer
+// and the label stays.
 func TestAdjudicationOutcomeDelivery(t *testing.T) {
+	hive := adjApplier{byHive: true, actor: "hive-bot"}
+	handoffLead := scheduler.ReviewerHandoffNextStepPrefix + " confirm the adjudicator's "
 	cases := []struct {
 		name        string
+		lifts       bool
+		applier     adjApplier
 		body        map[string]any
 		wantAdd     string
 		wantRemove  []string
 		wantComment []string
+		wantLifted  bool
+		wantKept    string
+		wantAsked   int
 	}{
-		{"repair", map[string]any{"outcome": "repair", "reason": "fixed the nil check; go test passes"},
-			scheduler.ReviewerPassedLabel, []string{escalation.NeedsHumanLabel},
-			[]string{"Reviewer adjudication: REPAIR", "fixed the nil check", "alice"}},
-		{"de-escalate", map[string]any{"outcome": "De-Escalate", "reason": "flake in the cache job"},
-			scheduler.ReviewerPassedLabel, []string{escalation.NeedsHumanLabel},
-			[]string{"Reviewer adjudication: DE-ESCALATE", "flake in the cache job"}},
-		{"recommend-close", map[string]any{"outcome": "recommend-close", "reason": "superseded by #9"},
-			scheduler.ReviewerRecommendCloseLabel, nil,
-			[]string{"[reviewer] recommend close: superseded by #9"}},
-		{"hand-off", map[string]any{"outcome": "hand-off", "reason": "needs a maintainer dispatch", "next_step": "Run the release workflow"},
+		{"repair, switch off (default)", false, hive,
+			map[string]any{"outcome": "repair", "reason": "fixed the nil check; go test passes"},
 			scheduler.ReviewerHandoffLabel, nil,
-			[]string{scheduler.ReviewerHandoffNextStepPrefix + " Run the release workflow", "Reviewer adjudication: HAND-OFF", "needs a maintainer dispatch"}},
+			[]string{handoffLead + "REPAIR", "/hive approve", "fixed the nil check", adjudicationConfirmSetting + " is off", "alice"},
+			false, adjudicationKeptSettingOff, 0},
+		{"de-escalate, switch off (default)", false, hive,
+			map[string]any{"outcome": "De-Escalate", "reason": "flake in the cache job"},
+			scheduler.ReviewerHandoffLabel, nil,
+			[]string{handoffLead + "DE-ESCALATE", "flake in the cache job"},
+			false, adjudicationKeptSettingOff, 0},
+		{"repair, switch on, hive's own label", true, hive,
+			map[string]any{"outcome": "repair", "reason": "fixed the nil check; go test passes"},
+			scheduler.ReviewerPassedLabel, []string{escalation.NeedsHumanLabel},
+			[]string{"Reviewer adjudication: REPAIR", "fixed the nil check", "alice"},
+			true, "", 1},
+		{"de-escalate, switch on, hive's own label", true, hive,
+			map[string]any{"outcome": "de-escalate", "reason": "flake in the cache job"},
+			scheduler.ReviewerPassedLabel, []string{escalation.NeedsHumanLabel},
+			[]string{"Reviewer adjudication: DE-ESCALATE", "flake in the cache job"},
+			true, "", 1},
+		{"repair, switch on, a person's label", true, adjApplier{actor: "maintainer"},
+			map[string]any{"outcome": "repair", "reason": "fixed the nil check"},
+			scheduler.ReviewerHandoffLabel, nil,
+			[]string{handoffLead + "REPAIR", "A person applied needs-human"},
+			false, adjudicationKeptPersonApplied, 1},
+		{"repair, switch on, applier unreadable", true, adjApplier{err: errors.New("timeline unavailable")},
+			map[string]any{"outcome": "repair", "reason": "fixed the nil check"},
+			scheduler.ReviewerHandoffLabel, nil,
+			[]string{handoffLead + "REPAIR", "could not read who applied needs-human"},
+			false, adjudicationKeptApplierUnknown, 1},
+		{"repair, switch on, no label event found", true, adjApplier{},
+			map[string]any{"outcome": "repair", "reason": "fixed the nil check"},
+			scheduler.ReviewerHandoffLabel, nil,
+			[]string{handoffLead + "REPAIR"},
+			false, adjudicationKeptApplierUnknown, 1},
+		{"recommend-close", true, hive,
+			map[string]any{"outcome": "recommend-close", "reason": "superseded by #9"},
+			scheduler.ReviewerRecommendCloseLabel, nil,
+			[]string{"[reviewer] recommend close: superseded by #9"},
+			false, "", 0},
+		{"hand-off", true, hive,
+			map[string]any{"outcome": "hand-off", "reason": "needs a maintainer dispatch", "next_step": "Run the release workflow"},
+			scheduler.ReviewerHandoffLabel, nil,
+			[]string{scheduler.ReviewerHandoffNextStepPrefix + " Run the release workflow", "Reviewer adjudication: HAND-OFF", "needs a maintainer dispatch"},
+			false, "", 0},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			number := 20 + i
 			s, delivered := adjudicationTestServer(t, adjRow(number))
+			s.deps.Config.Hub.ClankerAdjudicatorLiftsNeedsHuman = tc.lifts
+			asked := adjSetApplier(t, tc.applier)
 			if rec := adjPost(t, s, "claim", "alice", number, nil); rec.Code != http.StatusOK {
 				t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
 			}
@@ -303,16 +367,117 @@ func TestAdjudicationOutcomeDelivery(t *testing.T) {
 					t.Fatalf("comment %q does not contain %q", got.verdict.Comment, want)
 				}
 			}
+			// The comment's first line is never a command: a hive account
+			// that is also a trusted merger must not approve by posting it.
+			if first := strings.TrimSpace(strings.SplitN(got.verdict.Comment, "\n", 2)[0]); strings.HasPrefix(strings.ToLower(first), "/hive") {
+				t.Fatalf("the verdict comment opens with a command: %q", first)
+			}
+			if *asked != tc.wantAsked {
+				t.Fatalf("needs-human applier read %d time(s), want %d", *asked, tc.wantAsked)
+			}
 			var out map[string]any
 			_ = json.Unmarshal(rec.Body.Bytes(), &out)
 			adj, _ := out["adjudication"].(map[string]any)
 			if out["status"] != "released" || adj == nil || adj["closed"] != false {
 				t.Fatalf("release answer = %s, want released with an adjudication block that closed nothing", rec.Body.String())
 			}
+			if adj["needs_human_lifted"] != tc.wantLifted {
+				t.Fatalf("needs_human_lifted = %v, want %v", adj["needs_human_lifted"], tc.wantLifted)
+			}
+			kept, _ := adj["needs_human_kept"].(string)
+			if kept != tc.wantKept {
+				t.Fatalf("needs_human_kept = %q, want %q", kept, tc.wantKept)
+			}
+			if tc.wantKept != "" && (adj["awaiting"] != "maintainer_confirmation" || adj["setting"] != adjudicationConfirmSetting) {
+				t.Fatalf("a kept hold must say what it waits for and name the setting: %v", adj)
+			}
 			if _, live := s.clankerLaneClaims().liveClaim("adjudicator", adjTestRepo, number); live {
 				t.Fatal("the claim was not freed after the verdict was delivered")
 			}
 		})
+	}
+}
+
+// Permitting the role and granting it never turns the needs-human lift on:
+// the owner's one-click authorize adds the role and the grant and leaves the
+// switch off, so the first REPAIR from that grant keeps the hold. The switch
+// is its own owner-only write, and a save that does not carry it leaves it
+// alone.
+func TestAdjudicatorGrantDoesNotLiftNeedsHuman(t *testing.T) {
+	s, delivered := adjudicationTestServer(t, adjRow(40))
+	cfg := s.deps.Config
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	cfg.Hub.ClankerAgentGrants = nil
+	asked := adjSetApplier(t, adjApplier{byHive: true, actor: "hive-bot"})
+
+	ownerWrite := func(handler http.HandlerFunc, method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		markOwnerRequest(req)
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		return rec
+	}
+	if rec := ownerWrite(s.handleContributeClankerGrant, http.MethodPost, "/api/contribute/clanker-grant",
+		`{"login":"alice","role":"adjudicator","action":"authorize"}`); rec.Code != http.StatusOK {
+		t.Fatalf("authorize = %d %s", rec.Code, rec.Body.String())
+	}
+	if !cfg.Hub.ClankerAgentRoleSet()["adjudicator"] || !cfg.Hub.HasClankerAgentGrant("alice", "adjudicator") {
+		t.Fatal("authorize did not permit and grant the adjudicator role")
+	}
+	if cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman {
+		t.Fatal("authorizing the role turned the needs-human lift on")
+	}
+	if rec := adjPost(t, s, "claim", "alice", 40, nil); rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := adjPost(t, s, "release", "alice", 40, map[string]any{"outcome": "repair", "reason": "fixed"}); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(*delivered) != 1 || len((*delivered)[0].verdict.RemoveLabels) != 0 {
+		t.Fatalf("a freshly granted adjudicator's REPAIR removed labels: %+v", *delivered)
+	}
+	if *asked != 0 {
+		t.Fatalf("the applier was read %d time(s) with the switch off, want 0", *asked)
+	}
+
+	// The governor read reports the switch; a save without it changes nothing.
+	hubValue := func() any {
+		t.Helper()
+		rec := doGet(s, "/api/config/governor")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/config/governor = %d", rec.Code)
+		}
+		var out struct {
+			Hub map[string]any `json:"hub"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode governor: %v", err)
+		}
+		return out.Hub["clanker_adjudicator_lifts_needs_human"]
+	}
+	if got := hubValue(); got != false {
+		t.Fatalf("governor reports clanker_adjudicator_lifts_needs_human = %v, want false", got)
+	}
+	if rec := ownerWrite(s.handleGovernorHub, http.MethodPut, "/api/config/governor/hub", `{"clanker_adjudicator_lifts_needs_human":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("turning the switch on = %d %s", rec.Code, rec.Body.String())
+	}
+	if !cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman || hubValue() != true {
+		t.Fatal("the owner's write did not turn the switch on")
+	}
+	if rec := ownerWrite(s.handleGovernorHub, http.MethodPut, "/api/config/governor/hub", `{"contribute_skip_assigned_to_others":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("unrelated save = %d %s", rec.Code, rec.Body.String())
+	}
+	if !cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman {
+		t.Fatal("a save that did not carry the switch turned it off")
+	}
+	// Not the owner: refused, unchanged.
+	req := httptest.NewRequest(http.MethodPut, "/api/config/governor/hub", strings.NewReader(`{"clanker_adjudicator_lifts_needs_human":false}`))
+	req.Header.Set("X-Hive-Role", "merger")
+	rec := httptest.NewRecorder()
+	s.handleGovernorHub(rec, req)
+	if rec.Code != http.StatusForbidden || !cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman {
+		t.Fatalf("a non-owner write = %d and the switch is %v; want 403 and unchanged", rec.Code, cfg.Hub.ClankerAdjudicatorLiftsNeedsHuman)
 	}
 }
 
@@ -377,8 +542,17 @@ func TestAdjudicationOutcomeRefusals(t *testing.T) {
 	if err := s.deliverAdjudicationVerdict(context.Background(), adjTestRepo, 31, adjudicationVerdict{}); err == nil {
 		t.Fatal("delivery with no forge client reported success")
 	}
-	if _, err := buildAdjudicationVerdict("alice", clankerRoleClaimRequest{Outcome: "hold", Reason: "x"}); err == nil {
+	if _, err := buildAdjudicationVerdict("alice", clankerRoleClaimRequest{Outcome: "hold", Reason: "x"}, ""); err == nil {
 		t.Fatal("an outcome outside the contract built a verdict")
+	}
+	// With no config at all the lift is off, and with the switch on but no
+	// forge client the applier is unknown: neither lifts.
+	if got := (&Server{}).adjudicationNeedsHumanKept(context.Background(), adjTestRepo, 31); got != adjudicationKeptSettingOff {
+		t.Fatalf("a hive with no config kept the hold for %q, want %q", got, adjudicationKeptSettingOff)
+	}
+	s.deps.Config.Hub.ClankerAdjudicatorLiftsNeedsHuman = true
+	if got := s.adjudicationNeedsHumanKept(context.Background(), adjTestRepo, 31); got != adjudicationKeptApplierUnknown {
+		t.Fatalf("with no forge client the hold was kept for %q, want %q", got, adjudicationKeptApplierUnknown)
 	}
 	if isAdjudicationOutcome("hold") || isAdjudicationOutcome("completed") || !isAdjudicationOutcome(" Hand-Off ") {
 		t.Fatal("isAdjudicationOutcome must accept exactly the four contract results")
