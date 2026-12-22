@@ -24,18 +24,18 @@ ensure_pr() {
   if [ "$remote_branch" = false ] || [ "$(printf '%s' "$pr" | jq length)" -ne 0 ]; then
     return
   fi
-  if git diff --quiet origin/v5...HEAD -- "$dest/outcomes-$MONTH.*" "$dest/assets/outcomes-$MONTH-*" ; then
-    echo "No monthly report diff against v5; no PR to create."
+  if git diff --quiet origin/v6...HEAD -- "$dest/outcomes-$MONTH.*" "$dest/assets/outcomes-$MONTH-*" ; then
+    echo "No monthly report diff against v6; no PR to create."
     return
   fi
   # A successful push can outlive a failed PR creation. Retry without changing
   # the approved report or its original provenance.
-  gh pr create --repo "$GITHUB_REPOSITORY" --base v5 --head "$branch" \
+  gh pr create --repo "$GITHUB_REPOSITORY" --base v6 --head "$branch" \
     --title "📖 docs: monthly outcomes $MONTH" \
     --body "Owner-supplied, sanitized monthly aggregates. Review the cohort, observation time, cost denominator and provenance before merging. No raw evidence, stories or deployment identities are published. Collection completeness and publication approval are owner attestations, not independently verified by this workflow. CI and normal review gates must pass; this workflow does not merge."
 }
 # Keep the original renderer revision when the approved input is unchanged,
-# even if unrelated v5 commits landed while this month's PR was open.
+# even if unrelated v6 commits landed while this month's PR was open.
 provenance="outcomes-$MONTH.provenance.json"
 if [ -f "$dest/$provenance" ] &&
    [ "$(jq -er .input_sha256 "$dest/$provenance")" = "$(jq -er .input_sha256 ".monthly-outcomes/$provenance")" ]; then
