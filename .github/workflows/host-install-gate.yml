@@ -1,0 +1,176 @@
+name: Host Install Gate
+
+# The host-side install path (#26016): install.sh / uninstall.sh at the
+# repository root and the systemd units — the root systemd/ tree the installer
+# copies, plus src/deploy/systemd/, which the podman suites exercise as
+# scripts but never hand to systemd.
+#
+# Every other deploy surface already has a gate: quadlet-gate.yml and
+# podman-contract.yml for the container path, kustomize-render.yml for k8s,
+# prometheusrule-check.yml for monitoring rules. The plain host installer had
+# nothing, so a typo'd directive or broken path in a unit, or a shell defect
+# in an installer, shipped green and failed on an operator's machine at
+# install time or first start.
+#
+# WHAT RUNS: shellcheck over both installers (stream-image.yml already
+# shellchecks the stream supervisor scripts, so the precedent exists), and
+# `systemd-analyze verify` over every unit. Both tools ship in the ubuntu
+# hosted image, and the job asserts their presence before using them: a gate
+# that runs a tool only when it happens to be there reports green while
+# testing nothing (the #4211 trap quadlet-gate.yml names). Unlike
+# quadlet-gate's digest-pinned generator, the systemd version here is
+# whatever the runner image ships; that is accepted because the check is
+# directive syntax, not a version-sensitive behaviour.
+#
+# WHY THE STAGING STEP EXISTS. The units hardcode User=dev / Group=dev (the
+# __AGENT_USER__ templating install.sh's sed targets is gone from the unit
+# files), and their Exec* binaries live in /usr/local/bin and /tmp/hive on
+# the operator's host — none of which exists on a runner. systemd-analyze
+# verify checks the executable behind every absolute Exec* path, so without
+# staging, the gate would only ever test the runner's filesystem. The
+# staging step creates the user and stubs each referenced binary with
+# /bin/true, deriving the list from the units themselves so a NEW ExecStart
+# path is covered without touching this workflow. What is left for verify to
+# judge is exactly what this gate exists for: directive syntax, specifiers,
+# cross-unit references, timer and calendar syntax.
+#
+# Units are installed to /etc/systemd/system — the destination install.sh
+# copies to — so cross-unit references (hive-upgrade.path's Unit=) resolve,
+# then verified by name in the manager context that runs them. The
+# hive@.service template is verified through an instance (hive@check.service),
+# the form install.sh enables via `systemctl enable hive@<name>`, because the
+# bare template has no %i to substitute. Nothing is enabled, started, or
+# daemon-reloaded: verify only loads and checks, and the cleanup step
+# removes what was staged.
+#
+# No secrets, contents: read, no skip path.
+
+on:
+  push:
+    branches: [v6, v7]
+    paths:
+      - 'install.sh'
+      - 'uninstall.sh'
+      - 'systemd/**'
+      - 'src/deploy/systemd/**'
+      - '.github/workflows/host-install-gate.yml'
+  pull_request:
+    branches: [v6, v7]
+    paths:
+      - 'install.sh'
+      - 'uninstall.sh'
+      - 'systemd/**'
+      - 'src/deploy/systemd/**'
+      - '.github/workflows/host-install-gate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: host-install-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  host-install-gate:
+    name: shellcheck installers + systemd-analyze verify units
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Presence is a fact this job asserts, not one it assumes (#4211).
+      - name: Verify shellcheck and systemd-analyze are present
+        run: |
+          set -euo pipefail
+          command -v shellcheck
+          command -v systemd-analyze
+          shellcheck --version
+          systemd-analyze --version
+
+      - name: Shellcheck the host installers
+        run: |
+          set -euo pipefail
+          shellcheck -x install.sh uninstall.sh
+
+      # Stage a host-like sandbox so verify judges the units, not the
+      # runner's filesystem. The stubs and the dev user outlive the job only
+      # until the ephemeral runner is recycled; the unit files are removed by
+      # the cleanup step because /etc/systemd/system is the live manager's
+      # search path.
+      - name: Stage host prerequisites (user, stub binaries, env files)
+        run: |
+          set -euo pipefail
+
+          # The units hardcode User=dev / Group=dev; the runner has no such
+          # user, and verify resolves User= at load time.
+          if ! id dev >/dev/null 2>&1; then
+            sudo useradd dev
+          fi
+
+          # Stub every absolute Exec* path the units reference that does not
+          # exist on the runner (systemd's -, +, !, @ command modifiers
+          # stripped first). Derived from the units, not hardcoded, so new
+          # paths are picked up with no change here.
+          mapfile -t exec_paths < <(
+            grep -hE '^Exec[A-Za-z]*=' systemd/* src/deploy/systemd/* \
+              | cut -d= -f2- | awk '{print $1}' | sed 's/^[-+!@]*//' | sort -u
+          )
+          for path in "${exec_paths[@]}"; do
+            case "$path" in
+              /*) ;;
+              *) continue ;; # not absolute: a defect verify itself must name
+            esac
+            if [ -e "$path" ]; then
+              continue
+            fi
+            echo "stubbing missing executable: $path"
+            sudo mkdir -p "$(dirname "$path")"
+            sudo install -m 0755 /bin/true "$path"
+          done
+
+          # hive.service reads /etc/hive/supervisor.env and the verified
+          # hive@check instance reads /etc/hive/check.env. install.sh's own
+          # preflight makes the operator create the env file before install,
+          # so the gate stages empty ones rather than fail on config a fresh
+          # host never had.
+          sudo mkdir -p /etc/hive
+          sudo touch /etc/hive/supervisor.env /etc/hive/check.env
+
+      - name: Verify every unit with systemd-analyze
+        run: |
+          set -euo pipefail
+
+          # Install to /etc/systemd/system — where install.sh copies units —
+          # so cross-unit references resolve. Record each staged name so the
+          # cleanup step removes exactly what this step put there.
+          mapfile -t unit_files < <(find systemd src/deploy/systemd -maxdepth 1 -type f | sort)
+          for unit in "${unit_files[@]}"; do
+            sudo install -m 0644 "$unit" /etc/systemd/system/
+            basename "$unit"
+          done > "$RUNNER_TEMP/staged-units"
+
+          # hive@.service is verified through an instance — the form
+          # install.sh enables — because the bare template's %i is empty.
+          names=()
+          for unit in "${unit_files[@]}"; do
+            name="$(basename "$unit")"
+            case "$name" in
+              *@.*) names+=("${name/@./@check.}") ;;
+              *)    names+=("$name") ;;
+            esac
+          done
+
+          systemd-analyze verify "${names[@]}"
+
+      - name: Remove the staged units
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/staged-units" ]; then
+            exit 0
+          fi
+          while IFS= read -r name; do
+            sudo rm -f "/etc/systemd/system/$name"
+          done < "$RUNNER_TEMP/staged-units"

@@ -29,8 +29,10 @@ fi
 load_env_if_present() {
   local env="$1"
   if [ -f "$env" ]; then
+    set -a
     # shellcheck disable=SC1090
-    set -a; . "$env"; set +a
+    . "$env"
+    set +a
   fi
 }
 

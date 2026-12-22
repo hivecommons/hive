@@ -17,6 +17,7 @@
 set -euo pipefail
 
 # Per-agent timers superseded by kick-governor. Disabled on install.
+# shellcheck disable=SC2034  # documents the legacy timers; nothing reads this array yet (#26016)
 LEGACY_KICK_TIMERS=(
   kick-scanner.timer
   kick-ci-maintainer.timer
@@ -71,8 +72,10 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+set -a
 # shellcheck disable=SC1090
-set -a; . "$ENV_FILE"; set +a
+. "$ENV_FILE"
+set +a
 
 for var in AGENT_USER AGENT_WORKDIR AGENT_LAUNCH_CMD AGENT_LOOP_PROMPT AGENT_LOG_FILE; do
   if [ -z "${!var:-}" ]; then

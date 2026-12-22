@@ -1,0 +1,1 @@
+- Added a `Host Install Gate` CI lane: `shellcheck` over `install.sh`/`uninstall.sh` and `systemd-analyze verify` over the root `systemd/` and `src/deploy/systemd/` units, so a broken installer or a typo'd unit directive fails CI instead of an operator's host at install time ([#26016](https://github.com/hivecommons/hive/issues/26016)).
