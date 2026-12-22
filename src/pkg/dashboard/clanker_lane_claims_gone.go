@@ -26,7 +26,8 @@ import (
 //     disk, is not a last-good copy for the item's repository, and lists at
 //     least one open item) and it does not list the item as open; and
 //  2. the lane-membership check the claim endpoint applies (claimInLane) no
-//     longer finds the item either.
+//     longer finds the item either - positively: a lane that could not be
+//     read keeps the claim (see laneClaimItemGone).
 //
 // An item the enumeration still lists - a head whose review is settled, a PR
 // whose pushed head is still running checks, an issue the admission ladder
@@ -169,7 +170,13 @@ func (v clankerLaneOpenItems) positivelyLacks(claim clankerLaneClaim) bool {
 // enumeration positively lacks the item AND the claim endpoint's own
 // lane-membership check no longer finds it. The second half keeps the claim
 // of an item the lane serves from somewhere the enumeration lists do not
-// reach (a work source without forge numbers, a tracker row).
+// reach (a work source without forge numbers, a tracker row), and it FAILS
+// CLOSED: a lane that could not be read (a disconnected poll, a tracker
+// build failure, an unreadable review queue) reads as still carrying the
+// item, because releasing a live holder's claim on a failed read is the
+// duplicate work this file exists to end. The lane is asked with a context
+// the caller's own disconnect cannot cancel, so a worker that drops its
+// connection mid-renew still gets its closed item's claim released.
 func (s *Server) laneClaimItemGone(ctx context.Context, view clankerLaneOpenItems, claim clankerLaneClaim) bool {
 	if s == nil || !view.positivelyLacks(claim) {
 		return false
@@ -177,17 +184,17 @@ func (s *Server) laneClaimItemGone(ctx context.Context, view clankerLaneOpenItem
 	// The lane is asked as the claim's own holder: the reviewer lane's
 	// admission depends on the caller, and the question is whether THIS
 	// holder's item is still there.
-	_, _, inLane := s.claimInLane(ctx, laneClaimHolderLogin(claim.Holder), claim.Role, claim.Repo, claim.Number)
-	return !inLane
+	_, _, inLane, known := s.claimInLane(context.WithoutCancel(ctx), laneClaimHolderLogin(claim.Holder), claim.Role, claim.Repo, claim.Number)
+	return known && !inLane
 }
 
 // laneClaimHolderLogin is the verified login behind a claim holder: the
 // holder itself, or the part before the worker instance ("login#instance").
+// It is splitLaneClaimHolder's login half, shared with the presentation
+// layer, so the holder format has one parser.
 func laneClaimHolderLogin(holder string) string {
-	if i := strings.Index(holder, "#"); i >= 0 {
-		return holder[:i]
-	}
-	return holder
+	login, _ := splitLaneClaimHolder(holder)
+	return login
 }
 
 // releaseGoneClaimOnRenew releases holder's claim when its item is gone, and

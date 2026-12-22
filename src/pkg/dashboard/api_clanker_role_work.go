@@ -1418,11 +1418,10 @@ func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 	if s == nil || holder == "" {
 		return false
 	}
-	login, instance := holder, ""
-	if i := strings.Index(holder, "#"); i >= 0 {
-		login, instance = holder[:i], strings.TrimSpace(holder[i+1:])
-	}
-	login = strings.TrimSpace(login)
+	// The same holder parser the presentation layer uses
+	// (stage_tracker_live_holder.go), so the login#instance split has one
+	// definition.
+	login, instance := splitLaneClaimHolder(holder)
 	if login == "" {
 		return false
 	}
@@ -2128,23 +2127,29 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // the queue but withheld from this caller; it is empty for an item that is
 // simply not there, and for every other lane.
 //
-// err is set only when the lane could not be read at all (the reviewer lane's
-// verdict or dispatch state is unreadable). That is not "the item is not in
-// the lane": answering it as one told a worker to drop an item it could have
-// claimed, and hid the fault.
-func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane bool, err error) {
+// known is false when the lane could not be READ rather than read as empty:
+// there is no status snapshot yet, the rework tracker build failed, or the
+// review queue's verdict artifact was unreadable. inLane then carries no
+// information. The claim endpoint treats an unreadable lane as not in it
+// (the worker picks another item; a retry re-asks), while the gone decision
+// treats it as still in it: a claim is released only on a positive answer,
+// never on a failed read.
+func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane, known bool) {
 	if s == nil {
-		return "", "", false, nil
+		return "", "", false, false
 	}
 	switch resolveClankerLane(s.laneConfig(), role).Kind {
 	case clankerLaneReviewQueue:
 		return s.claimInReviewQueueLane(login, repo, number)
 	case clankerLaneCIQueue:
+		// The CI queue is read from the stored enumeration (the same
+		// snapshot the gone decision's first half already judged), so an
+		// empty answer here is a positive one.
 		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
-		return canonicalRepo, "", inLane, nil
+		return canonicalRepo, "", inLane, true
 	}
-	canonicalRepo, inLane = s.claimInIssueLane(ctx, role, repo, number)
-	return canonicalRepo, "", inLane, nil
+	canonicalRepo, inLane, known = s.claimInIssueLane(ctx, role, repo, number)
+	return canonicalRepo, "", inLane, known
 }
 
 // laneRepoMatches reports whether a lane item's repo spelling names the
@@ -2268,25 +2273,31 @@ func reviewerLaneWithheldRow(entry ghpkg.ReviewQueueEntry, reason string) clanke
 	}
 }
 
-func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonicalRepo, withheld string, inLane bool, err error) {
+func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonicalRepo, withheld string, inLane, known bool) {
 	// One entry, built now from the state a full rebuild reads: the claim no
 	// longer waits for (or shares) a rebuild of the whole queue
 	// (hivecommons/hive#26188).
 	entry, found, err := s.reviewQueueEntryFor(repo, number, time.Now())
-	if err != nil || !found {
-		return "", "", false, err
+	if err != nil {
+		// An unreadable lane (known=false) is refused like an empty one: the
+		// worker picks another item, and a retry re-asks. Only the gone
+		// decision needs the distinction, and it fails closed there.
+		return "", "", false, false
+	}
+	if !found {
+		return "", "", false, true
 	}
 	// A withheld head is listed as withheld, so it must not be claimable:
 	// the same predicate the listing applied decides the claim.
 	if reason, out := reviewerLaneAdmission(entry, s.reviewerLaneVerdictRefusal(login)); out {
-		return "", reason, false, nil
+		return "", reason, false, true
 	}
 	// Withheld from the listing while a swarm review is in flight, so
 	// refused here too: listing and claiming must not disagree.
 	if reviewerLaneDispatchPending(entry) {
-		return "", withheldReasonInFlight, false, nil
+		return "", withheldReasonInFlight, false, true
 	}
-	return entry.Repo, "", true, nil
+	return entry.Repo, "", true, true
 }
 
 // reviewQueueSnapshotResultOrErr is one shared reviewer-lane snapshot build.
@@ -2348,12 +2359,15 @@ func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
 	return "", false
 }
 
-func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number int) (string, bool) {
+// claimInIssueLane is the issue lane's half of claimInLane. known is false
+// when the lane could not be read: there is no status snapshot yet, or the
+// rework tracker the author-owned half reads could not be built.
+func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number int) (string, bool, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
 	if status == nil {
-		return "", false
+		return "", false, false
 	}
 	hub := &ContributeWSHub{server: s}
 	want := normalizeClankerLaneRepo(repo)
@@ -2371,7 +2385,7 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 			}
 		})
 		if found {
-			return r.Full, true
+			return r.Full, true, true
 		}
 	}
 	// An author-owned rework PR is in the lane without being an actionable
@@ -2424,12 +2438,10 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
-	canonicalRepo, withheldReason, inLane, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
-	if laneErr != nil {
-		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
-			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
-		return
-	}
+	// An unreadable lane (known=false) is refused like an empty one: the
+	// worker picks another item, and a retry re-asks. Only the gone decision
+	// needs the distinction, and it fails closed there.
+	canonicalRepo, withheldReason, inLane, _ := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
 	if !inLane {
 		reason := "item is not in the " + role + " lane"
 		if lane.Kind == clankerLaneCIQueue {

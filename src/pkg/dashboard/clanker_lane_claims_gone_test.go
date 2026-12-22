@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A lane claim is a lease on OPEN work (hivecommons/hive#25952). Measured on
@@ -294,7 +295,7 @@ func TestGoneReleaseKeepsItemStillEnumerated(t *testing.T) {
 	if _, status, _ := claims.Claim("reviewer", goneTestRepo, goneTestSettledPR, string(clankerLaneReviewQueue), "alice#w1"); status != "claimed" {
 		t.Fatalf("store claim = %q", status)
 	}
-	if _, _, inLane := s.claimInLane(context.Background(), "alice", "reviewer", goneTestRepo, goneTestSettledPR); inLane {
+	if _, _, inLane, known := s.claimInLane(context.Background(), "alice", "reviewer", goneTestRepo, goneTestSettledPR); inLane || !known {
 		t.Fatal("fixture: the settled head should not be claimable")
 	}
 	goneTestEnumerate(s, goneTestPRs())
@@ -368,6 +369,81 @@ func TestGoneReleaseKeepsItemTheLaneStillServes(t *testing.T) {
 	}
 	if _, ok := claims.claimRecord("scanner", goneTestRepo, 1); ok {
 		t.Fatal("the claim on the closed issue is still in the store")
+	}
+}
+
+// TestGoneReleaseKeepsClaimWhenLaneUnreadable pins the second half's failure
+// mode: a lane that cannot be READ is not a lane that dropped the item. The
+// issue lane reads the status snapshot and the rework tracker; neither a
+// missing snapshot nor a tracker build that never answered may release a live
+// holder's claim, or a closed item's claim would be re-offered while its
+// holder still works it - the duplicate work this file exists to end.
+func TestGoneReleaseKeepsClaimWhenLaneUnreadable(t *testing.T) {
+	issue := map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+		"labels": []any{"stage/010-actionable"}}
+	s := roleWorkTestServer(t, issue)
+	claims := s.clankerLaneClaims()
+	rec := roleWorkPost(t, s, goneTestClaimURL, "alice", map[string]any{"role": "scanner", "repo": goneTestRepo, "number": 1})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	// A fresh enumeration that does not list issue #1, so only the lane read
+	// stands between the claim and a gone release.
+	goneTestEnumerate(s, []ghpkg.PullRequest{{Repo: "repo1", Number: 99, HeadSHA: "h99"}})
+
+	// No status snapshot: the issue lane cannot be read at all.
+	s.statusMu.Lock()
+	s.status = nil
+	s.statusMu.Unlock()
+	if n := s.sweepGoneLaneClaims(context.Background()); n != 0 {
+		t.Fatalf("sweep released %d claim(s) with no status snapshot to read the lane from", n)
+	}
+	renew := func() string {
+		rec := roleWorkPost(t, s, goneTestRenewURL, "alice", map[string]any{"role": "scanner", "repo": goneTestRepo, "number": 1})
+		status, _ := goneTestStatus(t, rec)["status"].(string)
+		return status
+	}
+	if status := renew(); status != "renewed" {
+		t.Fatalf("renew with no status snapshot = %q, want renewed", status)
+	}
+	if _, ok := claims.claimRecord("scanner", goneTestRepo, 1); !ok {
+		t.Fatal("the claim was released on a lane that could not be read")
+	}
+	if got := claims.Releases(); len(got) != 0 {
+		t.Fatalf("a release was recorded on an unreadable lane: %+v", got)
+	}
+
+	// The rework tracker half: a build that never answered (here: a caller
+	// whose context ended while an in-flight build was still running) reads
+	// as unknown, not as an empty lane. The item is not in the status
+	// snapshot, so the claim would have to be answered by the tracker.
+	s2 := roleWorkTestServer(t)
+	s2.stageTrackerCacheMu.Lock()
+	s2.stageTrackerBuild = &stageTrackerBuild{done: make(chan struct{})}
+	s2.stageTrackerCacheMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, inLane, known := s2.claimInLane(ctx, "alice", "scanner", goneTestRepo, 4242); known || inLane {
+		t.Fatalf("a cancelled tracker read = in lane %v known %v, want false/false", inLane, known)
+	}
+	// The same read with a live context is a positive answer: the tracker was
+	// built and read (it simply does not carry the item), so the lane is
+	// known and does not offer it.
+	s2.stageTrackerCacheMu.Lock()
+	s2.stageTrackerBuild = nil
+	s2.stageTrackerCacheMu.Unlock()
+	s2.stageTrackerBuildFn = func(_ *StatusPayload, _ *stagelabels.Store, at time.Time) StageTrackerResponse {
+		return StageTrackerResponse{GeneratedAt: at}
+	}
+	if _, _, inLane, known := s2.claimInLane(context.Background(), "alice", "scanner", goneTestRepo, 4242); !known || inLane {
+		t.Fatalf("a readable tracker = in lane %v known %v, want false/true", inLane, known)
+	}
+
+	// A status snapshot that readably drops the issue does release: the fail
+	// closed above is about reads that fail, not about answers that differ.
+	setStatusIssues(s)
+	if status := renew(); status != clankerLaneStatusItemGone {
+		t.Fatalf("renew after the lane readably dropped the issue = %q, want %s", status, clankerLaneStatusItemGone)
 	}
 }
 

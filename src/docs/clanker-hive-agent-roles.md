@@ -395,9 +395,12 @@ the TTL alone ends a dead holder's claim. Presence is per worker: a
 row, or a row of the same login and role naming the item as being worked - a
 sibling pod's heartbeat or the login's relay does not count - while a bare
 login is live through a relay heartbeat or any row of the login for the role.
-A hive that has just restarted judges no holder absent for
-`hub.clanker_lane_holder_boot_grace_s` seconds (default 300): presence is in
-memory and empty after a restart, while claims are read back from the ledger.
+A hive that has just restarted judges no holder absent until the process has
+been up for the longer of `hub.clanker_lane_holder_boot_grace_s` seconds
+(default 300) and a whole presence window (15 minutes at the defaults):
+presence is in memory and empty after a restart, while claims are read back
+from the ledger, and a holder that heartbeats at its normal cadence must have
+had time to be seen here.
 An item whose holders keep vanishing is backed off: the first
 `holder_not_live` release re-offers it at once, and from the second
 consecutive one a claim of it answers `backing_off` until `not_before` (1
@@ -791,7 +794,10 @@ status is one of:
   not list the item, and the role's lane no longer carries it either. An item
   that is still enumerated - a judged head, a pushed head whose checks are
   running, an issue the hive withholds - keeps renewing until the holder
-  releases it. `bin/lib/lane-claims.sh` keeps beating on a status it does not
+  releases it, and so does an item whose lane could not be read (no status
+  snapshot yet, a tracker build failure, a review-queue read error): a claim
+  is released only on a positive answer from both halves, never on a failed
+  read. `bin/lib/lane-claims.sh` keeps beating on a status it does not
   know, and its next heartbeat answers `not_held`, which stops it.
 - `backing_off`: on a claim, the item's previous holders vanished mid-work
   more than once. The answer is `409` with `not_before` and `attempts`; pick

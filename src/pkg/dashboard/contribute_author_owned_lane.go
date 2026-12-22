@@ -150,11 +150,14 @@ func authorOwnedLaneAgeMinutes(it StageTrackerItem, now time.Time) int {
 
 // claimInAuthorOwnedReworkLane re-reads the tracker at CLAIM time: the item
 // must still be an author-owned rework row the shared lane offers, at the same
-// stage set the listing read, and not one a live owner is working.
-func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo string, number int) (string, bool) {
+// stage set the listing read, and not one a live owner is working. known is
+// false when the tracker itself could not be read (a build failure, or a
+// caller whose context ended while the build was in flight): the lane then
+// carries no answer either way.
+func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo string, number int) (string, bool, bool) {
 	trackerItems, ok := s.contributeTrackerItems(ctx)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	want := normalizeClankerLaneRepo(repo)
 	presence := s.stageTrackerPresence()
@@ -164,10 +167,10 @@ func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo st
 			continue
 		}
 		if s.authorOwnedReworkLaneVerdict(it, role, presence, claims).admitted {
-			return it.Repo, true
+			return it.Repo, true, true
 		}
 	}
-	return "", false
+	return "", false, true
 }
 
 // authorOwnedLaneVerdict is the ONE admission decision the listing and the

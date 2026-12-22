@@ -1999,7 +1999,19 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now ti
 		return h.fixHolderLiveAt(now, holder)
 	}, func(id string) bool { return sending[id] }, h.fixDispatchOwned(h.heldFixTaskIDs()))
 	for _, d := range released {
-		h.logger.Warn("[contribute-ws] fix-pr dispatch had no live holder; released to the global queue",
+		// Info, not Warn (#25984, the same rule the pre-sweep release loop
+		// got in #25991): a dispatch with no live holder is its holder's
+		// socket or presence lapsing, not a failure of the work (#4260, the
+		// same rule as the disconnect release in contribute_ws.go), and the
+		// requeue is the designed recovery — the next `ready` takes the PR
+		// over. The release is already booked at Info by the scheduler's own
+		// event log ("fix queue release", booked by SweepStaleInFlight). At
+		// Warn the slog feed filed it fleet-wide as
+		// unclassified_error_repeated whenever one relay flapped (6 requeues
+		// in 10m on one hosted hive). The attempt-cap give-up in
+		// giveUpDeadHolderFixes below is a real delivery failure and stays at
+		// Warn.
+		h.logger.Info("[contribute-ws] fix-pr dispatch had no live holder; released to the global queue",
 			"task", d.ID, "holder", d.Holder, "dispatched_at", d.At.UTC().Format(time.RFC3339),
 			"prs", len(d.Items), "reason", fixqueue.ReasonHolderNotLive)
 		h.giveUpDeadHolderFixes(sched, d, now)
