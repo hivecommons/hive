@@ -487,9 +487,13 @@ next row.
 
 The hub claim fails closed. If it cannot be confirmed (the endpoint is
 unreachable, answers 5xx, or answers anything that is not a held claim), the
-worker releases its local lock, starts no turn, logs `could not claim
-owner/name#N: <why>; not starting the review without a confirmed hub claim`,
-and asks again after a backoff. The local ledger is per machine, so a turn
+worker releases its local lock, starts no turn on that row, logs `could not
+claim owner/name#N: <why>; not starting the review without a confirmed hub
+claim`, and tries the next candidate in the same pass. One pass spends at most
+`HIVE_LANE_CLAIM_PASS_TRIES` (default 3) unconfirmed claims; only a pass that
+confirmed no claim at all backs off, and the next pass reads the lane again.
+A `409 held` is an answer, not a failure, and never counts toward the
+backoff. The local ledger is per machine, so a turn
 started on it alone is a turn every other pod may be running too: when 20
 pods restarted while the hive answered 500 for a minute, 11 of 22 claims were
 local-only and 7 pods reviewed one head at once (hivecommons/hive#25963). The
@@ -499,6 +503,19 @@ backoff doubles from `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` to
 a random 0..`HIVE_REVIEWER_FARM_START_JITTER_SEC` seconds before its first
 poll, so workers that start or back off together do not all poll and claim in
 the same second.
+
+Workers do not walk the lane in the same order. Every worker reads the same
+listing, so walking it top-down made a whole fleet ask for the first row at
+once: 15 workers logged 82 refused claims and 42 unanswered ones in 30
+minutes, and 9 of them sat idle beside 9 unclaimed heads, waiting up to 130
+seconds on one held row (hivecommons/hive#26024). `bin/lib/lane-claims.sh`
+(`lane_claims_order`) now gives each worker its own walk: the hive's priority
+tiers (`end_user`, `priority_tier`) stay in the hive's order, and inside a
+tier the rows are ranked by a hash of the worker's instance id and the row, so
+the order is stable for one worker and different between workers. A row the
+worker's own instance still holds comes first and is renewed.
+`HIVE_LANE_CLAIM_SPREAD=0` walks the listing exactly as the hive returned it.
+`bin/scanner-worker.sh` uses the same order and the same per-pass rule.
 
 Two cases still run a turn on the local lock alone, each with a logged
 warning. A hive old enough to ignore the worker instance answered the claim
@@ -588,6 +605,8 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
 | `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
+| `HIVE_LANE_CLAIM_SPREAD` | `1` | `0` walks the lane exactly as the hive listed it instead of in the worker's own order inside each priority tier; shared with `bin/scanner-worker.sh` |
+| `HIVE_LANE_CLAIM_PASS_TRIES` | `3` | unconfirmed hub claims (unreachable, 5xx) one pass may spend on different rows before the worker backs off and reads the lane again; at least 1; shared with `bin/scanner-worker.sh` |
 | `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` runs a turn on the local claim alone when the hub claim cannot be confirmed; single-machine farms only |
 | `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
 | `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
@@ -679,7 +698,14 @@ claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
 `rework_author_owned`; issue and fix work stays on the websocket. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
-another live worker holds (`claimed_by`) is skipped and logged once. The
+another live worker holds (`claimed_by`) is skipped and logged once; a claim
+record whose `claim_expires_at` has passed, or one the worker's own instance
+left behind, is claimed (the hub prunes the first and renews the second).
+Priority tiers are taken in the hive's order, and inside a tier each worker
+walks in its own order (`HIVE_LANE_CLAIM_SPREAD`, see the reviewer farm
+above). A claim the hub did not confirm starts no turn; the worker tries the
+next candidate, and after `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims the
+cycle ends and is retried on the next poll. The
 source split is a courtesy, not the guard: the hub itself refuses a lane
 claim on a PR a relay is fixing from the fix queue and never dispatches a PR
 a lane worker holds

@@ -30,6 +30,11 @@ export HIVE_SCANNER_TOKEN=test-token
 # they opt into "every source". The channel-disjointness cases (11-13) clear
 # this to exercise the real default, which is lane-only (`rework_author_owned`).
 export HIVE_SCANNER_REST_SOURCES="*"
+# The cases below pin WHICH item a worker takes, so they walk the lane exactly
+# as it is listed. The DEFAULT (each worker walks a priority tier in its own
+# order, so a fleet does not all ask for the first item) is exercised by
+# section 10b, which turns this back on.
+export HIVE_LANE_CLAIM_SPREAD=0
 # `stop` tidies a tmux session by name; keep that away from any server the
 # caller is running.
 export TMUX_TMPDIR="$tmp/tmux"
@@ -56,6 +61,22 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port_file, requests_file, gate_file, lane_file = sys.argv[1:5]
 claims = {}
+# Per-item claim answers a case sets by writing "<repo>#<number> <answer>"
+# lines to this file: `fail` answers the claim HTTP 500, `drop` closes the
+# connection without answering (the worker's curl reports HTTP 000, an
+# unreachable endpoint).
+answers_file = os.path.join(os.path.dirname(lane_file), "claim-answers.txt")
+
+def claim_answer(key):
+    try:
+        with open(answers_file, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] == key:
+                    return parts[1]
+    except OSError:
+        pass
+    return ""
 
 def read_json(path, default):
     try:
@@ -106,6 +127,12 @@ class Handler(BaseHTTPRequestHandler):
         # The hive composes the claim holder as login#instance, so the many
         # workers sharing one login serialize; the stub answers the same way.
         holder = "tester#" + body.get("instance", "")
+        if action == "claim" and claim_answer(key) == "drop":
+            self.close_connection = True
+            return
+        if action == "claim" and claim_answer(key) == "fail":
+            self.send(500, {"error": "claim store unavailable"})
+            return
         if action == "claim":
             current = claims.get(key)
             if current and current != holder:
@@ -562,6 +589,211 @@ if [[ "$hb_slow" == "20" && "$hb_fast" == "5" && "$hb_local" == "600" ]]; then
 else
   bad "heartbeat clamp: slow=$hb_slow fast=$hb_fast local=$hb_local, want 20 5 600"
 fi
+
+# ── 10b. a fleet does not all ask for the same item (hivecommons/hive#26024) ─
+# Every worker read one listing and walked it top-down, so a fleet spent its
+# claim calls on one item, and a worker whose claim went unanswered ended its
+# cycle with the rest of the lane unclaimed. These cases read the claim calls
+# the stub hive actually received.
+claim_answers="$tmp/claim-answers.txt"
+# claim_calls: the item numbers of every claim POST, in order.
+claim_calls() {
+  jq -r 'select(.method == "POST" and (.path | endswith("/role-work/claim"))) | .body.number' \
+    "$requests" 2>/dev/null | tr '\n' ' '
+}
+
+# The first listed item is held live by another worker (an unexpired claim
+# record): no claim call for it, the second item is claimed. Default order.
+state="$(instance case10b)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":41,"claim_key":"k41",
+   "claimed_by":"tester#pod-busy-worker-x","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":42,"claim_key":"k42"}
+]}
+JSON
+HIVE_LANE_CLAIM_SPREAD=1 HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10b/ledger" \
+  "$WORKER" run --once >"$tmp/case10b/out.log" 2>&1
+if [[ "$(claim_calls)" == "42 " && "$(cat "$INVOCATIONS")" == "acme/widget#42" ]]; then
+  ok "an item the listing shows held by another worker gets no claim call, and the next item is claimed"
+else
+  bad "held first item: claim calls '$(claim_calls)' (want '42 '), took '$(cat "$INVOCATIONS")'"
+fi
+
+# A LAPSED record (expiry passed) names a holder that is gone: the hive prunes
+# it on the next claim, so the item is claimed, not skipped. Fractional
+# seconds are the shape the hive really sends.
+state="$(instance case10c)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":43,"claim_key":"k43",
+   "claimed_by":"tester#pod-gone-worker-x","claim_expires_at":"2020-01-01T00:00:00.123456789Z"}
+]}
+JSON
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10c/ledger" \
+  "$WORKER" run --once >"$tmp/case10c/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#43" ]]; then
+  ok "an item whose claim record has lapsed is claimed, not skipped"
+else
+  bad "a lapsed claim record hid its item: $(cat "$tmp/case10c/state/logs/worker.log" 2>/dev/null)"
+fi
+
+# The worker's OWN unexpired claim (claimed_by ends in #<its instance>) is
+# asked for first and renewed, not skipped and not left behind free items.
+# Worker id sw-own on host pod-own composes the instance pod-own-worker-sw-own.
+state="$(instance case10d)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":4,"items":[
+  {"repo":"acme/widget","number":44,"claim_key":"k44"},
+  {"repo":"acme/widget","number":45,"claim_key":"k45"},
+  {"repo":"acme/widget","number":46,"claim_key":"k46"},
+  {"repo":"acme/widget","number":47,"claim_key":"k47",
+   "claimed_by":"tester#pod-own-worker-sw-own","claim_expires_at":"2099-01-01T00:00:00Z"}
+]}
+JSON
+HIVE_LANE_CLAIM_SPREAD=1 HIVE_LANE_CLAIM_INSTANCE_HOST=pod-own HIVE_SCANNER_WORKER_ID=sw-own \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10d/ledger" \
+  "$WORKER" run --once >"$tmp/case10d/out.log" 2>&1
+if [[ "$(claim_calls)" == "47 " && "$(cat "$INVOCATIONS")" == "acme/widget#47" ]]; then
+  ok "a worker's own unexpired claim is asked for first and renewed, not skipped"
+else
+  bad "own live claim: claim calls '$(claim_calls)' (want '47 '), took '$(cat "$INVOCATIONS")'"
+fi
+# The instance must match whole, after the # separator: another worker's
+# record with the same suffix letters stays held.
+state="$(instance case10e)"
+: >"$INVOCATIONS"
+reset_requests
+HIVE_SCANNER_REST_SOURCES="*" HIVE_LANE_CLAIM_INSTANCE_HOST=pod-other HIVE_SCANNER_WORKER_ID=sw-own \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10e/ledger" \
+  "$WORKER" run --once >"$tmp/case10e/out.log" 2>&1
+if [[ "$(claim_calls)" == "44 " ]]; then
+  ok "another worker's live claim is not mistaken for the worker's own"
+else
+  bad "a different instance's claim was treated as its own: claim calls '$(claim_calls)'"
+fi
+
+# Two workers with different instance ids start on different items, and one
+# worker starts on the same item every time. Each runs alone, so its first
+# claim call is its own first candidate.
+first_item() { # $1=instance host, $2=case dir name
+  local st
+  st="$(instance "$2")"
+  reset_requests
+  HIVE_LANE_CLAIM_SPREAD=1 HIVE_LANE_CLAIM_INSTANCE_HOST="$1" HIVE_SCANNER_WORKER_ID=sw-1 \
+    HIVE_SCANNER_WORKER_STATE="$st" HIVE_SCANNER_LEDGER="$tmp/$2/ledger" \
+    "$WORKER" run --once >"$tmp/$2/out.log" 2>&1
+  claim_calls | cut -d' ' -f1
+}
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":8,"items":[
+  {"repo":"acme/widget","number":81,"claim_key":"k81"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83"},
+  {"repo":"acme/widget","number":84,"claim_key":"k84"},
+  {"repo":"acme/widget","number":85,"claim_key":"k85"},
+  {"repo":"acme/widget","number":86,"claim_key":"k86"},
+  {"repo":"acme/widget","number":87,"claim_key":"k87"},
+  {"repo":"acme/widget","number":88,"claim_key":"k88"}
+]}
+JSON
+first_a="$(first_item pod-a case10f-a)"
+first_b="$(first_item pod-b case10f-b)"
+first_a_again="$(first_item pod-a case10f-a2)"
+if [[ -n "$first_a" && -n "$first_b" && "$first_a" != "$first_b" ]]; then
+  ok "two scanner workers with different instance ids start on different items"
+else
+  bad "workers pod-a and pod-b started on '${first_a:-none}' / '${first_b:-none}'"
+fi
+if [[ -n "$first_a" && "$first_a" == "$first_a_again" ]]; then
+  ok "one scanner worker walks the same lane in the same order every cycle"
+else
+  bad "worker pod-a started on '${first_a:-none}' then '${first_a_again:-none}'"
+fi
+
+# A higher priority tier is never passed for a lower one: whatever the
+# worker's own order, its first claim is inside the first tier.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":6,"items":[
+  {"repo":"acme/widget","number":91,"claim_key":"k91","priority_tier":1},
+  {"repo":"acme/widget","number":92,"claim_key":"k92","priority_tier":1},
+  {"repo":"acme/widget","number":93,"claim_key":"k93","priority_tier":2},
+  {"repo":"acme/widget","number":94,"claim_key":"k94","priority_tier":2},
+  {"repo":"acme/widget","number":95,"claim_key":"k95","priority_tier":2},
+  {"repo":"acme/widget","number":96,"claim_key":"k96","priority_tier":2}
+]}
+JSON
+tier_bad=""
+for host in pod-a pod-b pod-c pod-d; do
+  got="$(first_item "$host" "case10g-$host")"
+  [[ "$got" == "91" || "$got" == "92" ]] || tier_bad+=" $host:$got"
+done
+if [[ -z "$tier_bad" ]]; then
+  ok "the per-worker order never takes a lower priority tier first"
+else
+  bad "a worker started below the first priority tier:$tier_bad"
+fi
+
+# The claim for item A is unreachable (the hive closes the connection: HTTP
+# 000) and item B's claim succeeds IN THE SAME CYCLE: B is worked, A is not,
+# and A keeps no local claim.
+state="$(instance case10h)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":51,"claim_key":"k51"},
+  {"repo":"acme/widget","number":52,"claim_key":"k52"}
+]}
+JSON
+printf 'acme/widget#51 drop\n' >"$claim_answers"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10h/ledger" \
+  "$WORKER" run --once >"$tmp/case10h/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 52 " && "$(cat "$INVOCATIONS")" == "acme/widget#52" ]] &&
+  grep -q 'could not claim acme/widget#51: the claim endpoint was unreachable (HTTP 000); trying the next candidate' "$tmp/case10h/state/logs/worker.log"; then
+  ok "an unreachable claim on one item is followed by a confirmed claim on the next item in the same cycle"
+else
+  bad "unreachable-then-next: claim calls '$(claim_calls)', took '$(cat "$INVOCATIONS")': $(cat "$tmp/case10h/state/logs/worker.log" 2>/dev/null)"
+fi
+if HIVE_SCANNER_LEDGER="$tmp/case10h/ledger" "$CLAIM" list | grep -q 'acme_widget_51'; then
+  bad "the item whose claim went unanswered kept its local claim"
+else
+  ok "the item whose claim went unanswered keeps no local claim"
+fi
+
+# A whole cycle with no confirmed claim (A unreachable, B answers 500) starts
+# no turn, says so, and keeps no local claim; with the per-cycle limit at 1
+# the cycle stops after the first item.
+state="$(instance case10i)"
+: >"$INVOCATIONS"
+reset_requests
+printf 'acme/widget#51 drop\nacme/widget#52 fail\n' >"$claim_answers"
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10i/ledger" \
+  "$WORKER" run --once >"$tmp/case10i/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 52 " && ! -s "$INVOCATIONS" ]] &&
+  grep -q 'confirmed no hub claim this cycle (2 unconfirmed); retrying the lane next cycle' "$tmp/case10i/state/logs/worker.log" &&
+  ! HIVE_SCANNER_LEDGER="$tmp/case10i/ledger" "$CLAIM" list | grep -q 'acme_widget_5'; then
+  ok "a whole cycle with no confirmed claim starts no turn and is retried"
+else
+  bad "whole-cycle failure: claim calls '$(claim_calls)', took '$(cat "$INVOCATIONS")': $(cat "$tmp/case10i/state/logs/worker.log" 2>/dev/null)"
+fi
+state="$(instance case10j)"
+reset_requests
+HIVE_LANE_CLAIM_PASS_TRIES=1 HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10j/ledger" \
+  "$WORKER" run --once >"$tmp/case10j/out.log" 2>&1
+if [[ "$(claim_calls)" == "51 " && ! -s "$INVOCATIONS" ]] &&
+  grep -q 'not asking for another item this cycle' "$tmp/case10j/state/logs/worker.log"; then
+  ok "a cycle spends no more unconfirmed claims than HIVE_LANE_CLAIM_PASS_TRIES"
+else
+  bad "the per-cycle claim limit was not kept: claim calls '$(claim_calls)' (want '51 ')"
+fi
+rm -f "$claim_answers"
 
 # ── 11. channel disjointness: lane-only rework is taken, issues are not ─────
 state="$(instance case11)"
