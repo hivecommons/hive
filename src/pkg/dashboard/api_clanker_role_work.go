@@ -299,6 +299,11 @@ type clankerRoleWorkResponse struct {
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
+	// LaneSnapshotAt is when the shared snapshot an issue lane page was cut
+	// from started building (clanker_lane_snapshot.go). The items and
+	// withheld rows are as old as this; claimed_by and claim_expires_at are
+	// read per request and are not. Absent on the review and CI lanes.
+	LaneSnapshotAt time.Time `json:"lane_snapshot_at,omitzero"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -388,6 +393,9 @@ type clankerLaneClaimStore struct {
 	// lockHeld is true while this process holds the ledger's file lock;
 	// persistLocked writes only then. Guarded by mu.
 	lockHeld bool
+	// laneSnapshots are the shared issue lane snapshots the listing is served
+	// from (clanker_lane_snapshot.go). They have their own lock, never mu.
+	laneSnapshots clankerLaneSnapshotCache
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -661,6 +669,9 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 			window = clankerLaneSettleWindow
 		}
 		st.settled[key] = clankerLaneSettlement{HeadSHA: headSHA, Holder: holder, Until: now.Add(window)}
+		// The item just left the lane: the releasing worker's next poll must
+		// not read it back from a snapshot built before the push.
+		st.laneSnapshots.invalidate()
 	}
 	st.recordReleaseLocked(clankerLaneReleaseRecord{
 		Role: normalizeAgentRole(role), Repo: normalizeClankerLaneRepo(repo), Number: number,
@@ -1047,7 +1058,8 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// requires_human, so a fully covered, fully reviewed head can
 		// legitimately score 3. ReviewIncomplete, not the score, says whether
 		// the aggregate is still owed perspectives.
-		claims := s.clankerLaneClaims()
+		// One ledger read for the whole page, not one per queue entry.
+		claimRecords := s.clankerLaneClaims().claimRecords(role)
 		withheldRows := []clankerRoleWorkWithheld{}
 		offerableTotal := 0
 		refusal := s.reviewerLaneVerdictRefusal(username)
@@ -1078,11 +1090,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				Author:   entry.Author,
 				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
 			}
-			if claims != nil {
-				if claim, ok := claims.claimRecord(role, entry.Repo, entry.Number); ok {
-					item.ClaimedBy = claim.Holder
-					item.ClaimExpiresAt = claim.ExpiresAt
-				}
+			if claim, ok := claimRecords[item.ClaimKey]; ok {
+				item.ClaimedBy = claim.Holder
+				item.ClaimExpiresAt = claim.ExpiresAt
 			}
 			resp.Items = append(resp.Items, item)
 		}
@@ -1104,11 +1114,19 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = resp.Total
 		resp.OfferableTotal = resp.Total
 	case clankerLaneIssues:
-		items, withheldRows, offerable, withheldTotal := s.clankerUnclaimedItems(r.Context(), role, limit)
-		resp.Items = items
-		resp.Withheld = withheldRows
-		resp.OfferableTotal = offerable
-		resp.LaneTotal = offerable + withheldTotal
+		// Served from the role's shared snapshot (clanker_lane_snapshot.go):
+		// the lane is built at most once per clankerLaneSnapshotTTL, not once
+		// per caller. The page, the claim fields and the caller's capacity
+		// are per request.
+		snap, ok := s.issueLaneSnapshot(r.Context(), role)
+		if !ok {
+			writeLaneSnapshotUnavailable(w, role)
+			return
+		}
+		resp.Items, resp.Withheld = s.issueLanePage(snap, role, limit)
+		resp.LaneSnapshotAt = snap.builtAt.UTC()
+		resp.OfferableTotal = len(snap.items)
+		resp.LaneTotal = len(snap.items) + len(snap.withheld)
 		resp.Total = resp.LaneTotal
 	}
 	jsonResponse(w, resp)
@@ -1126,14 +1144,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 // are left out until their head moves or the settlement lapses (CI/review own
 // them meanwhile).
 func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal int) {
-	items, withheld = s.clankerIssueLaneItems(role, 0)
-	fixItems, fixWithheld := s.clankerFixLaneItems(ctx, role)
-	items = append(items, fixItems...)
-	withheld = append(withheld, fixWithheld...)
-	// The operator's explicit queue pin is the top key on both surfaces
-	// (#queue-reorder), then the shared end-user/priority/age order.
-	s.sortUnclaimedByOperatorPin(items)
-	sortUnclaimedItems(items)
+	items, withheld = s.clankerUnclaimedLane(ctx, role)
 	offerableTotal = len(items)
 	withheldTotal = len(withheld)
 	if limit > 0 && len(items) > limit {
@@ -1142,13 +1153,28 @@ func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit i
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]
 	}
+	return items, withheld, offerableTotal, withheldTotal
+}
+
+// clankerUnclaimedLane builds the issue lane's whole unclaimed set, unpaged
+// and in offer order: what clankerUnclaimedItems pages and what the shared
+// lane snapshot holds. Neither slice is nil.
+func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
+	items, withheld = s.clankerIssueLaneItems(role, 0)
+	fixItems, fixWithheld := s.clankerFixLaneItems(ctx, role)
+	items = append(items, fixItems...)
+	withheld = append(withheld, fixWithheld...)
+	// The operator's explicit queue pin is the top key on both surfaces
+	// (#queue-reorder), then the shared end-user/priority/age order.
+	s.sortUnclaimedByOperatorPin(items)
+	sortUnclaimedItems(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}
 	}
 	if withheld == nil {
 		withheld = []clankerRoleWorkWithheld{}
 	}
-	return items, withheld, offerableTotal, withheldTotal
+	return items, withheld
 }
 
 // sortUnclaimedByOperatorPin applies the operator's persisted queue override
