@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -205,8 +204,10 @@ type clankerRoleWorkItem struct {
 	// github.ActionableIssueRank. A PR carries prPriorityTier and no label.
 	PriorityTier int `json:"priority_tier,omitempty"`
 	PriorityRank int `json:"priority_rank,omitempty"`
-	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
-	// live claim; the item is then not offered to this caller.
+	// ClaimedBy / ClaimExpiresAt name the ledger's claim record for the item.
+	// A future ClaimExpiresAt is a live holder (the item is not offered to
+	// this caller); a past one is a lapsed record not yet pruned — the item
+	// is takeable. The next claim, renew or release of ANY item prunes it.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
 	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
 }
@@ -361,6 +362,9 @@ type clankerLaneClaimStore struct {
 	// means the stat is unknown: always re-read.
 	loadedModTime time.Time
 	loadedSize    int64
+	// lockHeld is true while this process holds the ledger's file lock;
+	// persistLocked writes only then. Guarded by mu.
+	lockHeld bool
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -402,203 +406,6 @@ func newClankerLaneClaimStoreWithTTL(ttl time.Duration) *clankerLaneClaimStore {
 		st.ttl = ttl
 	}
 	return st
-}
-
-// ── durable claim ledger (hivecommons/hive#25906) ──────────────────────────
-//
-// The claim registry used to be a heap map under sync.Once, so nothing shared
-// it across processes or restarts: a GET served after a restart (or by a
-// sibling process) reported claimed_by "-" while the claim POST answered
-// held, and idle workers re-skipped a phantom holder every poll. The store is
-// now backed by one small JSON ledger in the contributors data directory —
-// the same durability contract the hub's other clanker ledgers
-// (clanker_mode_entries.go, contribute_ledgers.go) already apply — loaded at
-// build, re-read under a file lock before every claim, renew and release, and
-// rewritten atomically after each one, so the record and the refusal can no
-// longer disagree.
-
-// clankerLaneClaimsFileName is the durable claim ledger's name under the
-// contributors data directory.
-const clankerLaneClaimsFileName = "clanker-lane-claims.json"
-
-// clankerLaneClaimsPath overrides the ledger file in tests; "" means the
-// contributors data directory.
-var clankerLaneClaimsPath = ""
-
-// clankerLaneClaimLedgerVersion is the persisted schema version.
-const clankerLaneClaimLedgerVersion = 1
-
-// clankerLaneClaimLedgerFile is the durable ledger's on-disk shape: the live
-// claims, the post-push settlements and the release audit.
-type clankerLaneClaimLedgerFile struct {
-	Version  int                              `json:"version"`
-	Claims   []clankerLaneClaim               `json:"claims,omitempty"`
-	Settled  map[string]clankerLaneSettlement `json:"settled,omitempty"`
-	Releases []clankerLaneReleaseRecord       `json:"releases,omitempty"`
-}
-
-// setLedgerPath points the store at its durable ledger file and loads
-// whatever it holds. An empty path keeps the store in memory only. Callers
-// hold st.mu (or have exclusive access while building).
-func (st *clankerLaneClaimStore) setLedgerPath(path string) {
-	if st == nil || st.path == path {
-		return
-	}
-	st.path = path
-	st.refreshLocked()
-}
-
-// refreshLocked re-reads the durable ledger, replacing the in-memory claims,
-// settlements and release log with the file's. A missing file is an empty
-// ledger; an unreadable or unparseable one leaves the in-memory state exactly
-// as it was — the next successful persist rewrites it — so a torn write can
-// never silently drop live holders. Callers hold st.mu.
-func (st *clankerLaneClaimStore) refreshLocked() {
-	if st == nil || st.path == "" {
-		return
-	}
-	fi, err := os.Stat(st.path)
-	if err != nil {
-		st.rememberStatLocked(nil)
-		return
-	}
-	st.readLedgerLocked(fi)
-}
-
-// refreshIfChangedLocked re-reads the ledger only when its file changed since
-// the last read, so the per-item record reads of one lane page do not re-read
-// the file per item. The claim, renew and release paths always refresh under
-// the ledger lock instead, so the takeover decision never depends on this
-// cache. Callers hold st.mu.
-func (st *clankerLaneClaimStore) refreshIfChangedLocked() {
-	if st == nil || st.path == "" {
-		return
-	}
-	fi, err := os.Stat(st.path)
-	if err != nil {
-		return
-	}
-	if st.loadedSize >= 0 && fi.Size() == st.loadedSize && fi.ModTime().Equal(st.loadedModTime) {
-		return
-	}
-	st.readLedgerLocked(fi)
-}
-
-// readLedgerLocked reads the ledger file and replaces the in-memory state
-// with it; an unreadable or unparseable file leaves the state untouched.
-// Callers hold st.mu.
-func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
-	st.rememberStatLocked(fi)
-	data, err := os.ReadFile(st.path)
-	if err != nil {
-		return
-	}
-	var file clankerLaneClaimLedgerFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		return
-	}
-	claims := make(map[string]clankerLaneClaim, len(file.Claims))
-	for _, c := range file.Claims {
-		key := c.ClaimKey
-		if key == "" {
-			key = clankerLaneClaimKey(c.Role, c.Repo, c.Number)
-		}
-		claims[key] = c
-	}
-	settled := file.Settled
-	if settled == nil {
-		settled = map[string]clankerLaneSettlement{}
-	}
-	st.claims = claims
-	st.settled = settled
-	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
-}
-
-// rememberStatLocked records the ledger file's stat after a read. fi nil
-// means unknown: the next refreshIfChangedLocked re-reads unconditionally.
-// Callers hold st.mu.
-func (st *clankerLaneClaimStore) rememberStatLocked(fi os.FileInfo) {
-	if fi == nil {
-		st.loadedModTime = time.Time{}
-		st.loadedSize = -1
-		return
-	}
-	st.loadedModTime = fi.ModTime()
-	st.loadedSize = fi.Size()
-}
-
-// lockLedgerLocked takes the ledger's cross-process file lock and re-reads
-// the file under it, so a mutation sees every claim another process took and
-// the read-modify-persist step is serialized against every other writer. The
-// returned func releases the lock; nil means the store has no ledger file or
-// the lock could not be taken, in which case the mutation proceeds on the
-// state already held — the claim TTL still bounds every holder, so a lost
-// lock degrades to the pre-ledger behaviour rather than blocking the lane.
-// Callers hold st.mu.
-func (st *clankerLaneClaimStore) lockLedgerLocked() func() {
-	if st == nil || st.path == "" {
-		return nil
-	}
-	lockPath := st.path + ".lock"
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return nil
-	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil
-	}
-	st.refreshLocked()
-	return func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-	}
-}
-
-// persistLocked writes the ledger atomically: temp file in the same
-// directory, rename over the old one. Best-effort, like the server's other
-// durable state: a failed write leaves the in-memory state authoritative for
-// this process, and the claim TTL still bounds every holder. Lapsed
-// settlements are dropped here so the file cannot grow without a writer to
-// clean it. Callers hold st.mu (and, on a mutation, the ledger lock).
-func (st *clankerLaneClaimStore) persistLocked() {
-	if st == nil || st.path == "" {
-		return
-	}
-	claims := make([]clankerLaneClaim, 0, len(st.claims))
-	for _, c := range st.claims {
-		claims = append(claims, c)
-	}
-	sort.Slice(claims, func(i, j int) bool { return claims[i].ClaimKey < claims[j].ClaimKey })
-	settled := st.settled
-	if len(settled) > 0 {
-		now := st.now()
-		settled = make(map[string]clankerLaneSettlement, len(st.settled))
-		for k, s := range st.settled {
-			if now.Before(s.Until) {
-				settled[k] = s
-			}
-		}
-	}
-	data, err := json.MarshalIndent(clankerLaneClaimLedgerFile{
-		Version:  clankerLaneClaimLedgerVersion,
-		Claims:   claims,
-		Settled:  settled,
-		Releases: st.releaseLog,
-	}, "", "  ")
-	if err != nil {
-		return
-	}
-	dir := filepath.Dir(st.path)
-	_ = os.MkdirAll(dir, 0o755)
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, st.path)
 }
 
 // clankerLaneClaimTTLFromConfig resolves the claim lifetime from a hive

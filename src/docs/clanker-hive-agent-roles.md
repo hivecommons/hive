@@ -286,9 +286,11 @@ The claim has a full lifecycle, not just an acquisition:
   moment the TTL lapses: the next claim of that item succeeds immediately —
   expiry-based takeover, no operator action and no manual cleanup. The TTL
   is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default. The lapsed record stays on the row, with
-  its past `claim_expires_at`, until that takeover prunes it — a stale
-  record, visibly takeable, never a silent gap.
+  is why it is short by default. Until something prunes it, the lapsed
+  record stays on the row with its past `claim_expires_at` — a stale record,
+  visibly takeable. The next claim, renew or release of ANY item prunes every
+  lapsed record, so the row may read `claimed_by` `-` for an item that is
+  takeable; either way a claim of it succeeds.
 - A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
   carries its `instance` and `role`, and the hive checks them against the
   lane claim: a STALE holder — a worker whose claim expired after it died
@@ -332,8 +334,10 @@ status is one of:
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
 else is refused by name. The claim registry is a durable ledger
-(`clanker-lane-claims.json` in the hive's contributors data directory, loaded
-at boot and re-read under a file lock on every claim, renew and release), so a
+(`clanker-lane-claims.json` in the hive's contributors data directory, which
+must exist when the role-work surface is first used — otherwise the registry
+stays in memory for that process; it is loaded then and re-read under a file
+lock on every claim, renew and release), so a
 claim survives a hive restart and every process sharing that directory refuses
 the same holders — a lane GET can no longer report `claimed_by` `-` while the
 claim POST answers `held` (hivecommons/hive#25906).

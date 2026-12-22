@@ -3,7 +3,11 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -186,5 +190,130 @@ func TestRoleWorkGETReportsHolderAcrossServers(t *testing.T) {
 		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "worker-2"})
 	if refused.Code != http.StatusConflict {
 		t.Fatalf("second worker's claim = %d %s, want 409", refused.Code, refused.Body.String())
+	}
+}
+
+// TestLaneClaimLedgerLockFailureDoesNotClobberPeers pins that a mutation that
+// could not take the file lock stays process-local: it must NOT rewrite the
+// shared ledger from a stale view and erase the peer's live claim.
+func TestLaneClaimLedgerLockFailureDoesNotClobberPeers(t *testing.T) {
+	old := clankerLaneClaimLockWait
+	clankerLaneClaimLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { clankerLaneClaimLockWait = old })
+
+	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
+	a := newClankerLaneClaimStore()
+	a.setLedgerPath(path)
+	b := newClankerLaneClaimStore()
+	b.setLedgerPath(path)
+	if _, status, _ := a.Claim("scanner", "myorg/repo1", 7, "issue_lane", "alice"); status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A stuck peer holds the lock.
+	lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	if _, status, _ := b.Claim("scanner", "myorg/repo1", 8, "issue_lane", "bob"); status != "claimed" {
+		t.Fatalf("lock-less claim = %q, want a process-local claimed", status)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("lock wait was not bounded")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("a lock-less mutation rewrote the shared ledger:\n%s\n--\n%s", before, after)
+	}
+	_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	// alice's claim is still in the file for a fresh reader.
+	c := newClankerLaneClaimStore()
+	c.setLedgerPath(path)
+	if rec, ok := c.claimRecord("scanner", "myorg/repo1", 7); !ok || rec.Holder != "alice" {
+		t.Fatalf("alice's claim lost: %+v ok=%v", rec, ok)
+	}
+}
+
+// TestLaneClaimLedgerUnparseableFileKeepsStateAndHeals pins that a torn or
+// corrupt ledger neither drops live holders nor blocks the next persist.
+func TestLaneClaimLedgerUnparseableFileKeepsStateAndHeals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
+	a := newClankerLaneClaimStore()
+	a.setLedgerPath(path)
+	if _, status, _ := a.Claim("scanner", "myorg/repo1", 7, "issue_lane", "alice"); status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok := a.claimRecord("scanner", "myorg/repo1", 7); !ok || rec.Holder != "alice" {
+		t.Fatalf("in-memory claim dropped by a corrupt file: %+v ok=%v", rec, ok)
+	}
+	if _, status, _ := a.Claim("scanner", "myorg/repo1", 9, "issue_lane", "alice"); status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	b := newClankerLaneClaimStore()
+	b.setLedgerPath(path)
+	for _, n := range []int{7, 9} {
+		if _, ok := b.claimRecord("scanner", "myorg/repo1", n); !ok {
+			t.Fatalf("claim #%d missing after the ledger healed", n)
+		}
+	}
+}
+
+// TestLaneClaimLedgerEmptyClaimKeyBackCompat pins that a record written
+// without a claim_key is re-keyed from its role, repo and number.
+func TestLaneClaimLedgerEmptyClaimKeyBackCompat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
+	body := `{"version":1,"claims":[{"role":"scanner","repo":"myorg/repo1","number":7,"holder":"alice","expires_at":"` +
+		time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newClankerLaneClaimStore()
+	st.setLedgerPath(path)
+	if rec, ok := st.claimRecord("scanner", "myorg/repo1", 7); !ok || rec.Holder != "alice" {
+		t.Fatalf("record = %+v ok=%v, want alice", rec, ok)
+	}
+}
+
+// TestLaneClaimLedgerConcurrentStoresSerialize pins the flock: many stores
+// racing for one item on one ledger produce exactly one winner.
+func TestLaneClaimLedgerConcurrentStoresSerialize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
+	const n = 8
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won := 0
+	for i := 0; i < n; i++ {
+		st := newClankerLaneClaimStore()
+		st.setLedgerPath(path)
+		holder := "w" + strings.Repeat("x", i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, status, _ := st.Claim("scanner", "myorg/repo1", 7, "issue_lane", holder); status == "claimed" {
+				mu.Lock()
+				won++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if won != 1 {
+		t.Fatalf("%d stores won the same item, want exactly 1", won)
 	}
 }
