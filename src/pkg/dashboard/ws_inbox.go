@@ -80,7 +80,7 @@ func (s *wsSession) enqueueInbound(msg WSMessage) bool {
 		in.queue = nil
 		in.mu.Unlock()
 		s.h.logger.Warn("[contribute-ws] too many unprocessed frames; closing",
-			"id", s.connID, "username", contributorUsername(s.contributor), "limit", wsInboundMaxPending)
+			"id", s.connID, "username", s.username(), "limit", wsInboundMaxPending)
 		closeWithReason(s.conn, websocket.ClosePolicyViolation, "too many unprocessed frames")
 		return false
 	}

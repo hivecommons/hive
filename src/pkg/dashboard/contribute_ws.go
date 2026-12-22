@@ -3825,7 +3825,7 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 				if code == websocket.CloseAbnormalClosure {
 					h.logger.Info("[contribute-ws] contributor connection dropped without close frame",
 						"id", connID,
-						"username", contributorUsername(s.contributor),
+						"username", s.username(),
 						"close_source", source,
 						"close_code", code,
 						"close_reason", reason,
@@ -3834,7 +3834,7 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 				}
 				h.logger.Warn("[contribute-ws] read error",
 					"id", connID,
-					"username", contributorUsername(s.contributor),
+					"username", s.username(),
 					"close_source", source,
 					"close_code", code,
 					"close_reason", reason,
@@ -3870,6 +3870,19 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// username is the connection's login for the read loop's own log lines. It
+// takes the connection lock: a handler on the worker may be replacing the
+// profile (handleKnowledgeState) while the read loop reports a closed socket.
+func (s *wsSession) username() string {
+	c := s.contributor
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return contributorUsername(c)
 }
 
 // dispatch handles one inbound frame and reports whether the connection must

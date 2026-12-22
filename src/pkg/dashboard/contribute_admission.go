@@ -645,9 +645,15 @@ const (
 	verdictDisproofMemoMax = 4096
 )
 
-// verdictDisproofKey names one (issue, claiming pull request) pair.
+// verdictDisproofKey names one issue and one recorded claim on it. Every
+// field VerdictClaimVerifiedOpen decides on is part of the key (the claiming
+// pull request, when the claim was first observed, and whether it is a
+// merged, non-closing verdict claim), so a claim that changes is read again
+// rather than answered from the claim it replaced.
 func verdictDisproofKey(repoFull string, number int, claim ghpkg.IssueClaim) string {
-	return fmt.Sprintf("%s#%d|%s#%d", strings.ToLower(repoFull), number, strings.ToLower(claim.PRRepo), claim.PRNumber)
+	return fmt.Sprintf("%s#%d|%s#%d|%d|%t|%t|%s", strings.ToLower(repoFull), number,
+		strings.ToLower(claim.PRRepo), claim.PRNumber, claim.FirstObservedAt.UnixNano(),
+		claim.MergedPR, claim.Closing, claim.Source)
 }
 
 // verdictDisproofMemo is the short-lived memo of disproof reads.

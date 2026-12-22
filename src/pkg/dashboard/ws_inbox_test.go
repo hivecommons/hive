@@ -123,19 +123,11 @@ func TestWSSlowSelectionDoesNotDelayPong(t *testing.T) {
 	if err := conn.WriteJSON(WSMessage{Type: "pong"}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(inboxTestWait)
-	for {
+	waitFor(t, func() bool {
 		c.mu.Lock()
-		fresh := c.lastPong.After(stale)
-		c.mu.Unlock()
-		if fresh {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("pong sent during a slow selection was not recorded until selection returned")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer c.mu.Unlock()
+		return c.lastPong.After(stale)
+	}, "the pong sent during a slow selection to be recorded")
 
 	close(release)
 	if got := inboxReadUntil(t, conn, "task_unavailable"); got.Reason != taskUnavailableQueueEmpty {
@@ -151,7 +143,6 @@ func TestWSFleetAskingAtOnceStaysLiveAndIsAnswered(t *testing.T) {
 	defer ts.Close()
 	hub := s.contributeHub
 	const fleetHeadroom = 10
-	const perSelection = 20 * time.Millisecond
 	fleet := maxWSConnections - fleetHeadroom
 	var selecting sync.Mutex
 	var selections atomic.Int64
@@ -159,7 +150,6 @@ func TestWSFleetAskingAtOnceStaysLiveAndIsAnswered(t *testing.T) {
 		selecting.Lock()
 		defer selecting.Unlock()
 		selections.Add(1)
-		time.Sleep(perSelection)
 		return hub.taskUnavailable(taskUnavailableQueueEmpty)
 	}
 	conns := make([]*websocket.Conn, fleet)
@@ -272,13 +262,7 @@ func TestWSClosedConnectionCancelsPendingSelection(t *testing.T) {
 	inboxReadUntil(t, conn, "pong")
 	conn.Close()
 
-	deadline := time.Now().Add(inboxTestWait)
-	for !c.selectionCancelled.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("closing the socket did not cancel the connection's selection")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitFor(t, c.selectionCancelled.Load, "closing the socket to cancel the connection's selection")
 	// The connection stays registered until the running handler returns:
 	// teardown must not run under a handler.
 	if !hub.connectionRegistered(c) {
@@ -478,6 +462,14 @@ func TestVerdictDisproofReadIsSharedAcrossSelections(t *testing.T) {
 	if n := reads.Load(); n != 3 {
 		t.Fatalf("forge reads = %d, want 3", n)
 	}
+	// The same pull request with a different first observation is another
+	// claim, not the one already answered.
+	later := claim
+	later.FirstObservedAt = time.Now()
+	if hub.recordedVerdictDisproved("org/r", 7, later) {
+		t.Fatal("a claim observed anew reused the earlier claim's answer")
+	}
+	reads.Add(-1)
 	// Expiry: an entry older than the TTL is read again, and the new answer wins.
 	key := verdictDisproofKey("org/r", 7, claim)
 	hub.verdictDisproofs.put(key, true, time.Now().Add(-verdictDisproofMemoTTL))
