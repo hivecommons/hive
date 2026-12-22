@@ -1696,6 +1696,18 @@ API error, a compare that is not `ahead`, an empty or possibly truncated file
 list (`compareFilesResponseCap`, GitHub's 300-file limit), or any other path
 leaves the head stale and refreshed exactly as before.
 
+**Behind only by commits that touch no file the PR changes** (#26258 rule 5)
+generalizes that allowlist behind `auto_merge.merge_train.skip_disjoint_refresh`
+(default off): when every file the base changed since the PR's merge base is
+a file the PR does not touch, the head counts as current and merges as
+tested. The skip never applies where GitHub itself requires up-to-date
+branches or on a repo explicitly listed in `auto_merge.require_current_base`,
+is bounded to ten base commits behind, and is refused when the delta touches
+a build or dependency file (module files, lockfiles, workflows, Dockerfiles);
+it fails closed exactly like the changelog-only rule. It accepts the risk
+that a base change in one file can still break a PR that edits another, which
+is why it soaks per repository behind the opt-in.
+
 **Ownership serializes refreshes, not ready merges.** A successor that is
 already current-base, CI-green and reviewed passes every normal merge gate
 without waiting for a preparing owner. A behind successor cannot skip testing.
@@ -1707,6 +1719,21 @@ A refresh the App makes this way is cheap for CI on this repository: the
 heavy Docker multi-arch, FOSSA and Mutation jobs skip a head whose only
 change is that verified base merge, while every required context still
 reports. See [Refresh-only heads](ci-refresh-only-heads.md).
+
+**The front yields, and a member that is not ready blocks nobody** (#26258
+rules 1, 2 and 7). The owner is the front of the destination's refresh
+queue, and it yields at once when its head changed to one the hive's
+recorded refresh does not explain (an author's push, not the landed result
+of update-branch), and when it is not green on its current head within
+`auto_merge.merge_train.front_green_within` (default 45m, measured from
+measured CI time; the window is per head, so a refresh that lands restarts
+it). A yielding member keeps its place in the order — its FIFO ticket and
+its position — and returns when its lane re-admits it ready on the new
+head; while it is not ready it holds no slot and blocks nobody, so the next
+ready member fronts in the same evaluation and a stuck front never holds a
+ready member behind it. Work in flight is never yanked: a refresh the hive
+claimed and landed explains its own head movement, and a repair owner's
+head moves with its fixer.
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
 with per-destination file locking and atomic durable snapshots. An update
@@ -1721,9 +1748,9 @@ repair keeps exclusive ownership. A completed refresh whose new head has known
 pending CI/review can yield to an independently ready successor under the
 [readiness-first preparation gates](../../docs/readiness-preparation.md); the
 former owner retains its ticket, original priority and attempt deduplication.
-Pending ownership remains bounded by the existing review-pending dwell (its
-default when stall detection is disabled), so a genuinely hung owner yields to
-successors.
+Pending ownership remains bounded by the front-green window above and, as a
+backstop, by the existing review-pending dwell (its default when stall
+detection is disabled), so a genuinely hung owner yields to successors.
 Ordinary waiting tickets are removed when their head changes or stops qualifying;
 yielded owners retain their tickets through pending CI/review observations.
 Admission provenance prevents a different lane's non-admission from revoking
@@ -1915,9 +1942,12 @@ activation are not prerequisites for detection and are not made by this change.
 Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
 and merges one front at a time; the siblings park at stage/080 with lane
-reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
-the front merges, are update-branched (`behind`) or handed to the rebase
-resolver (`dirty`) so the next front is evaluated on a current base. Hive's
+reason `merge-train:queued-behind#<front>:<pos>/<size>:…`. Only the front
+gets a new head (#26258 rule 3): the moment the front merges, the incoming
+front (the next seat) is update-branched (`behind`) — a sibling further back
+refreshes when it fronts, not once per merge ahead of it — while a `dirty`
+sibling is still handed to the rebase resolver, because conflict repair is
+the only way that member ever merges. Hive's
 own repo also runs the current-base gate (`require_current_base`), which
 holds a behind head until the update lands. On current-base-gated repositories
 the separate preparation owner above refreshes the next admitted head, rather

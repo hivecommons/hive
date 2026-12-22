@@ -45,11 +45,33 @@ import (
 type MergeTrainPolicy struct {
 	Enabled           bool
 	MaxRebaseAttempts int
+	// FrontGreenWithin bounds how long a front may hold the refresh slot
+	// while not green on its current head before it yields to the next
+	// ready member (hivecommons/hive#26258 rule 2).
+	FrontGreenWithin time.Duration
+	// RerankInterval bounds a train seat's tenure before the order is
+	// re-read (hivecommons/hive#26258 rule 4).
+	RerankInterval time.Duration
+	// MaxConcurrentRefreshes caps parallel front refreshes per base
+	// (hivecommons/hive#26258 rule 6).
+	MaxConcurrentRefreshes int
+	// SkipDisjointRefresh treats a behind head as current when the base
+	// delta touches no file the PR changes (hivecommons/hive#26258 rule 5).
+	// Default off.
+	SkipDisjointRefresh bool
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
-// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts).
-var DefaultMergeTrainPolicy = MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2}
+// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts),
+// a front-green window, rerank interval and concurrency cap from the measured
+// defaults, and the disjoint-refresh skip off.
+var DefaultMergeTrainPolicy = MergeTrainPolicy{
+	Enabled:                true,
+	MaxRebaseAttempts:      2,
+	FrontGreenWithin:       45 * time.Minute,
+	RerankInterval:         time.Hour,
+	MaxConcurrentRefreshes: 1,
+}
 
 // RebaseRequest names the PR the merge train wants rebased onto its base.
 type RebaseRequest struct {
@@ -529,6 +551,15 @@ func (c *Engine) mergeTrainPolicyNow() MergeTrainPolicy {
 	if p.MaxRebaseAttempts <= 0 {
 		p.MaxRebaseAttempts = DefaultMergeTrainPolicy.MaxRebaseAttempts
 	}
+	if p.FrontGreenWithin <= 0 {
+		p.FrontGreenWithin = DefaultMergeTrainPolicy.FrontGreenWithin
+	}
+	if p.RerankInterval <= 0 {
+		p.RerankInterval = DefaultMergeTrainPolicy.RerankInterval
+	}
+	if p.MaxConcurrentRefreshes <= 0 {
+		p.MaxConcurrentRefreshes = DefaultMergeTrainPolicy.MaxConcurrentRefreshes
+	}
 	return p
 }
 
@@ -816,6 +847,55 @@ func (c *Engine) noteMergeTrainFrontMerged(owner, repo, base string, front int) 
 		c.mergeTrainMerged = map[string]int{}
 	}
 	c.mergeTrainMerged[owner+"/"+repo+":"+base] = front
+	// The merged front's refresh turn is over: its ledger entry no longer
+	// counts against the per-base concurrency cap.
+	if c.mergeTrainRefreshing != nil {
+		fronts := c.mergeTrainRefreshing[owner+"/"+repo+":"+base]
+		delete(fronts, front)
+		if len(fronts) == 0 {
+			delete(c.mergeTrainRefreshing, owner+"/"+repo+":"+base)
+		}
+	}
+}
+
+// mergeTrainMayRefreshFront reports whether the incoming front of a train on
+// owner/repo:base may take a refresh turn now (hivecommons/hive#26258 rule 6):
+// at most auto_merge.merge_train.max_concurrent_refreshes fronts per base
+// refresh at once. Entries older than the front-green window expire, past
+// which the refreshing front has yielded and no longer holds the turn.
+func (c *Engine) mergeTrainMayRefreshFront(owner, repo, base string, now time.Time) bool {
+	policy := c.mergeTrainPolicyNow()
+	capLimit, window := policy.MaxConcurrentRefreshes, policy.FrontGreenWithin
+	c.mergeTrainMu.Lock()
+	defer c.mergeTrainMu.Unlock()
+	key := owner + "/" + repo + ":" + base
+	fronts := c.mergeTrainRefreshing[key]
+	inFlight := 0
+	for n, at := range fronts {
+		if now.Sub(at) < window {
+			inFlight++
+			continue
+		}
+		delete(fronts, n)
+	}
+	if len(fronts) == 0 {
+		delete(c.mergeTrainRefreshing, key)
+	}
+	return inFlight < capLimit
+}
+
+// noteMergeTrainFrontRefreshing records a front's refresh turn.
+func (c *Engine) noteMergeTrainFrontRefreshing(owner, repo, base string, number int, now time.Time) {
+	c.mergeTrainMu.Lock()
+	defer c.mergeTrainMu.Unlock()
+	if c.mergeTrainRefreshing == nil {
+		c.mergeTrainRefreshing = map[string]map[int]time.Time{}
+	}
+	key := owner + "/" + repo + ":" + base
+	if c.mergeTrainRefreshing[key] == nil {
+		c.mergeTrainRefreshing[key] = map[int]time.Time{}
+	}
+	c.mergeTrainRefreshing[key][number] = now
 }
 
 // mergeTrainSiblingReason is the park reason for a PR behind the front.
@@ -888,11 +968,17 @@ func (c *Engine) mergeTrainFront(ctx context.Context, plan *mergeTrainPlan, pr *
 	return mergeTrainFrontReason(g, prstage.MergeTrainStateRebasing, attempt, policy.MaxRebaseAttempts), true
 }
 
-// mergeTrainAfterFrontMerge runs right after a train's front merged: every
-// sibling is read back and, as GitHub now reports it, updated (behind) or
-// sent for a rebase (dirty, within the loop guard). A sibling GitHub has
-// not re-evaluated yet (unknown) is left to the next pass, which replans,
-// and a dependency bot's branch is left to the bot.
+// mergeTrainAfterFrontMerge runs right after a train's front merged. Rule 3
+// of hivecommons/hive#26258: only the front gets a new head, so of the
+// siblings only the incoming front (the next seat in the train's order) is
+// updated (behind); a sibling further back waits for its own turn as front,
+// which is what keeps heads per merged PR at one per member instead of one
+// per member per merge ahead of it. Conflict repair is not a refresh: a
+// dirty sibling still gets its bounded rebase request, because without one
+// it can never merge and the train's conflict-outsider rule would drop it
+// before it fronted. A sibling GitHub has not re-evaluated yet (unknown) is
+// left to the next pass, which replans, and a dependency bot's branch is
+// left to the bot.
 func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrainPlan, front int) {
 	if plan == nil {
 		return
@@ -903,7 +989,7 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 	}
 	c.noteMergeTrainFrontMerged(plan.owner, plan.repo, g.Base, front)
 	policy := c.mergeTrainPolicyNow()
-	for _, n := range g.Siblings() {
+	for i, n := range g.Siblings() {
 		live, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), plan.owner, plan.repo, n)
 		if err != nil {
 			if !isGitHubStatus(err, http.StatusNotFound) {
@@ -924,11 +1010,25 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 			if c.requireCurrentBaseFor(plan.owner + "/" + plan.repo) {
 				continue // the next admitted preparation front owns its refresh
 			}
+			if i > 0 {
+				// Rule 3 (hivecommons/hive#26258): the refresh is the front's
+				// step. This sibling is not the incoming front; it refreshes
+				// when it fronts, not once per merge ahead of it.
+				continue
+			}
 			// Queue-aware base sync (#22646): on a queue-gated base the
 			// merge queue re-tests on the current base, so the sibling's
 			// base sync would only restart its CI.
 			if d, skip := c.skipBaseSyncForPR(ctx, plan.owner, plan.repo, n, g.Base, state); skip {
 				c.info("merge train: sibling base sync skipped; "+d.Reason, "repo", plan.displayRepo, "pr", n, "front", front)
+				continue
+			}
+			if !c.mergeTrainMayRefreshFront(plan.owner, plan.repo, g.Base, c.mergeTrainClock()) {
+				// Rule 6 (hivecommons/hive#26258): another front on this
+				// base holds the refresh turn; this one refreshes when a
+				// turn frees (its holder merges or yields within the
+				// front-green window).
+				c.debug("merge train: incoming front waits for a refresh turn", "repo", plan.displayRepo, "pr", n, "front", front)
 				continue
 			}
 			if err := c.executeUpdateBranchEffect(ctx, plan.owner, plan.repo, n, head, "merge-train:front-merged#"+strconv.Itoa(front)); err != nil {
@@ -941,6 +1041,7 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 				}
 				continue
 			}
+			c.noteMergeTrainFrontRefreshing(plan.owner, plan.repo, g.Base, n, c.mergeTrainClock())
 			c.info("merge train: sibling branch updated after the front merged", "repo", plan.displayRepo, "pr", n, "front", front)
 		case mergeTrainDirty(state):
 			c.mergeTrainRequestSiblingRebase(ctx, plan, g, live, front, policy)
@@ -1028,6 +1129,13 @@ type mergeTrainState struct {
 	// and recorder (automerge_pr_overlap.go).
 	prOverlapPolicy func() PROverlapPolicy
 	prOverlap       PROverlapRecorder
+	// mergeTrainRefreshing records, per owner/repo:base, the train fronts
+	// whose refresh is in flight and when it was issued
+	// (hivecommons/hive#26258 rule 6): at most
+	// auto_merge.merge_train.max_concurrent_refreshes of them may run at
+	// once per base. An entry clears when its front merges and expires with
+	// the front-green window, past which the front has yielded anyway.
+	mergeTrainRefreshing map[string]map[int]time.Time
 }
 
 // mergeTrainSeat is one PR's train seat: the head seated and since when.
@@ -1140,6 +1248,14 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 				next.since, next.refreshedFrom, next.refreshedAt = seat.since, seat.refreshedFrom, seat.refreshedAt
 			}
 			c.mergeTrainSeats[key] = next
+		} else if now.Sub(seat.since) >= c.mergeTrainPolicyNow().RerankInterval {
+			// Rule 4 (hivecommons/hive#26258): tenure older than the rerank
+			// interval expires, so the seat re-ranks with members that came
+			// ready after it instead of leading on tenure alone. Work in
+			// flight is not yanked: this only re-reads the order between
+			// turns, and a front whose refresh or rebase is running finishes
+			// that turn.
+			c.mergeTrainSeats[key] = mergeTrainSeat{sha: sha, since: now}
 		}
 		seatedNow = append(seatedNow, n)
 	}

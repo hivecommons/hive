@@ -70,6 +70,77 @@ func (c *Engine) preparationWindow() time.Duration {
 	return d
 }
 
+// preparationFrontGreenWithin is the bound on a train front that is not
+// green on its current head (auto_merge.merge_train.front_green_within,
+// hivecommons/hive#26258 rule 2): past it the front yields to the next ready
+// member, keeps its place in the order and returns when ready.
+func (c *Engine) preparationFrontGreenWithin() time.Duration {
+	if d := c.mergeTrainPolicyNow().FrontGreenWithin; d > 0 {
+		return d
+	}
+	return DefaultMergeTrainPolicy.FrontGreenWithin
+}
+
+// preparationOwnerFrontYield is the front-of-queue check for the incumbent
+// owner (hivecommons/hive#26258 rule 2): the terminal gates
+// preparationInvalidPR already name, plus two yields — the front yields at
+// once when its head changed to one the hive's recorded refresh does not
+// explain, and when it is not green on its current head within the
+// front-green window. The window is measured per head: a refresh of ours
+// that lands moves the tracked head and restarts it. ticket is the owner's
+// updated record; on a yield it carries the live head, so the member
+// re-queues on the head it owes CI for. why is "" while the owner holds.
+// Work in flight is never yanked (rule 4): a refresh the hive claimed and
+// landed explains its own head movement, and a repair owner's head moves
+// with its fixer.
+func (c *Engine) preparationOwnerFrontYield(ctx context.Context, owner, repo, base string, cand preparationCandidate, attempt preparationAttempt, now time.Time) (ticket preparationCandidate, why string, err error) {
+	ticket = cand
+	pr, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, cand.Number)
+	if isGitHubStatus(err, http.StatusNotFound) {
+		return ticket, "gone", nil
+	}
+	if err != nil {
+		return ticket, "", err
+	}
+	relaxConflict := cand.Repair && now.Sub(cand.Since) < effects.DefaultUnresolvedTTL
+	if why := c.preparationInvalidPR(pr, base, relaxConflict); why != "" {
+		return ticket, why, nil
+	}
+	live := pr.GetHead().GetSHA()
+	if live != "" && live != cand.Head {
+		// The hive's own refresh explains a moved head: one claimed from
+		// the tracked head within the mutation-reconciliation TTL whose
+		// landed result GitHub reports ahead of both the claimed head and
+		// the base it was claimed against (preparationCompleted). Anything
+		// else — an author's push — is a head the tested evidence does not
+		// cover.
+		claimed := attempt.Head == cand.Head && attempt.Base != "" && now.Sub(attempt.At) < effects.DefaultUnresolvedTTL &&
+			c.preparationCompleted(ctx, owner, repo, pr, attempt)
+		if !claimed && !cand.Repair {
+			// A head the hive did not put there: the front yields at once
+			// and returns when ready on the new head. It keeps its place
+			// and blocks nobody.
+			ticket.Head = live
+			return ticket, "head-changed", nil
+		}
+		// Our own refresh (or the fixer's repair) moved the head: the
+		// front-green window restarts for the new head.
+		ticket.Head = live
+		ticket.HeadSince = now
+	}
+	headSince := ticket.HeadSince
+	if headSince.IsZero() {
+		headSince = ticket.Since
+	}
+	if !headSince.IsZero() && now.Sub(headSince) >= c.preparationFrontGreenWithin() {
+		return ticket, "front-not-green-within", nil
+	}
+	if now.Sub(ticket.Since) >= c.preparationWindow() {
+		return ticket, "preparation-expired", nil
+	}
+	return ticket, "", nil
+}
+
 // preparationInvalid checks live terminal gates without requiring green CI or
 // a new verdict: those are expected to become pending after our refresh.
 func (c *Engine) preparationInvalid(ctx context.Context, owner, repo, base string, number int, expectedHead string, repair bool) (string, error) {
@@ -124,15 +195,23 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 	key := preparationKey(owner, repo, base)
 	err := c.preparationStore().change(key, func(st *basePreparation) error {
 		if st.Owner.Number != 0 {
-			repairing := st.Owner.Repair && now.Sub(st.Owner.Since) < effects.DefaultUnresolvedTTL
-			why, err := c.preparationInvalid(ctx, owner, repo, base, st.Owner.Number, "", repairing)
+			ticket, why, err := c.preparationOwnerFrontYield(ctx, owner, repo, base, st.Owner, st.Attempts[st.Owner.Number], now)
 			if err != nil {
 				return err
 			}
-			if why == "" && now.Sub(st.Owner.Since) >= c.preparationWindow() {
-				why = "preparation-expired"
-			}
-			if why != "" {
+			if why == "" {
+				st.Owner = ticket
+			} else if why == "head-changed" || why == "front-not-green-within" {
+				c.info("automerge base preparation front yielded", "repo", owner+"/"+repo, "base", base, "pr", st.Owner.Number, "reason", why)
+				st.Owner = preparationCandidate{}
+				// The yielding member keeps its place in the order and
+				// returns when ready (hivecommons/hive#26258 rule 2); while
+				// it is not ready it blocks nobody.
+				returned := ticket
+				returned.NotReady = true
+				returned.HeadSince = time.Time{}
+				st.Waiting = append([]preparationCandidate{returned}, st.Waiting...)
+			} else {
 				c.info("automerge base preparation released", "repo", owner+"/"+repo, "base", base, "pr", st.Owner.Number, "reason", why)
 				st.Owner = preparationCandidate{}
 			}
@@ -153,6 +232,11 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		if candidate.GetHead().GetSHA() != head || c.preparationInvalidPR(candidate, base, repair) != "" {
 			reason = basePreparationPrefix + "snapshot-changed"
 			return nil
+		}
+		if i >= 0 {
+			// The member's lane re-admitted it ready on this exact head: it
+			// returns to the queue as a selectable candidate again.
+			st.Waiting[i].NotReady = false
 		}
 		var yielded preparationCandidate
 		if st.Owner.Number != 0 {
@@ -176,6 +260,13 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			passed := 0
 			for index := 0; index < len(st.Waiting); {
 				next := st.Waiting[index]
+				if next.NotReady {
+					// Rule 1 (hivecommons/hive#26258): a member that is not
+					// ready blocks nobody. It keeps its ticket and its place
+					// and returns when its lane re-admits it ready.
+					index++
+					continue
+				}
 				why, err := c.preparationInvalid(ctx, owner, repo, base, next.Number, next.Head, next.Repair)
 				if err != nil {
 					return err
@@ -207,8 +298,10 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 				}
 				st.Waiting = slices.Delete(st.Waiting, index, index+1)
 				next.Since = now
+				next.HeadSince = now
 				next.Lane = lane
 				next.Repair = repair
+				next.NotReady = false
 				st.Owner = next
 				c.info("automerge base preparation selected", "repo", owner+"/"+repo, "base", base, "pr", next.Number, "head", next.Head, "lane", next.Lane)
 				break
@@ -482,9 +575,12 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 			return w.Lane == lane && w.Number == pr.GetNumber() && slices.Contains(snapshot.Waiters, w)
 		}
 		// Waiting is not preparation yet: a changed or now-pending waiting
-		// head loses its admission ticket and must qualify again.
+		// head loses its admission ticket and must qualify again. A member
+		// that yielded the front (completed: Yielded; not ready: NotReady,
+		// hivecommons/hive#26258 rule 2) keeps its ticket and its place
+		// through pending CI/review observations.
 		for i := range st.Waiting {
-			if matchesWaiter(st.Waiting[i]) && st.Waiting[i].Yielded && keep {
+			if matchesWaiter(st.Waiting[i]) && (st.Waiting[i].Yielded || st.Waiting[i].NotReady) && keep {
 				st.Waiting[i].Head = pr.GetHead().GetSHA()
 			}
 		}
@@ -492,7 +588,7 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 			if !matchesWaiter(w) {
 				return false
 			}
-			if w.Yielded && keep && !merged {
+			if (w.Yielded || w.NotReady) && keep && !merged {
 				return false
 			}
 			return w.Head != pr.GetHead().GetSHA() || !strings.HasPrefix(reason, basePreparationPrefix)

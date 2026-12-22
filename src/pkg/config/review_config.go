@@ -1027,9 +1027,54 @@ type MergeTrainAutoMergeConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxRebaseAttempts bounds rebase-resolve tasks before human escalation.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
+	// FrontGreenWithin bounds how long a train front may hold the refresh
+	// slot while not green on its current head before it yields to the next
+	// ready member (hivecommons/hive#26258 rule 2). The front keeps its
+	// place in the order and returns when ready. A duration string
+	// ("45m"); default DefaultMergeTrainFrontGreenWithin, set from measured
+	// CI time (a full CI run on the reported hives is 30-44 minutes).
+	FrontGreenWithin string `yaml:"front_green_within,omitempty" json:"front_green_within,omitempty"`
+	// RerankInterval bounds how long a train seat's tenure keeps its
+	// priority before the order is re-read (hivecommons/hive#26258 rule 4):
+	// a seat held at the same head longer than this re-ranks with the
+	// members that came ready after it. Work in flight is never yanked; the
+	// re-rank applies between turns. A duration string ("1h"); default
+	// DefaultMergeTrainRerankInterval.
+	RerankInterval string `yaml:"rerank_interval,omitempty" json:"rerank_interval,omitempty"`
+	// MaxConcurrentRefreshes caps how many train fronts may refresh in
+	// parallel on one base (hivecommons/hive#26258 rule 6). Where GitHub
+	// requires up-to-date branches only one PR can merge per base tip, so
+	// one refresh at a time is inherent; the cap bounds parallel refreshes
+	// of disjoint trains everywhere else. Default 1.
+	MaxConcurrentRefreshes int `yaml:"max_concurrent_refreshes,omitempty" json:"max_concurrent_refreshes,omitempty"`
+	// SkipDisjointRefresh treats a behind head as current when every commit
+	// the base gained since the PR's merge base touches no file the PR
+	// changes (and none of the bounds in the code refuse the skip), so the
+	// head merges as tested instead of paying a full CI run for a refresh
+	// that cannot change what CI tested (hivecommons/hive#26258 rule 5).
+	// It never applies where GitHub itself requires up-to-date branches.
+	// Default OFF: the skip accepts the semantic-conflict risk a base change
+	// in a file the PR does not touch can still carry, so it soaks per
+	// repository behind this opt-in.
+	SkipDisjointRefresh *bool `yaml:"skip_disjoint_refresh,omitempty" json:"skip_disjoint_refresh,omitempty"`
 }
 
-const DefaultMergeTrainMaxRebaseAttempts = 2
+const (
+	DefaultMergeTrainMaxRebaseAttempts = 2
+	// DefaultMergeTrainFrontGreenWithin is the default bound for a train
+	// front that is not green on its current head: measured CI time on the
+	// hives that reported hivecommons/hive#26258 ran 30-44 minutes per full
+	// CI run, so a front whose checks have not gone green within 45 minutes
+	// has stalled past one CI run and yields.
+	DefaultMergeTrainFrontGreenWithin = 45 * time.Minute
+	// DefaultMergeTrainRerankInterval is the default bound on a train seat's
+	// tenure: a seat held at the same head for an hour re-ranks with the
+	// members that came ready after it.
+	DefaultMergeTrainRerankInterval = time.Hour
+	// DefaultMergeTrainMaxConcurrentRefreshes is the default cap on parallel
+	// front refreshes per base: one at a time.
+	DefaultMergeTrainMaxConcurrentRefreshes = 1
+)
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
 	return m.Enabled == nil || *m.Enabled
@@ -1041,6 +1086,47 @@ func (m MergeTrainAutoMergeConfig) EffectiveMaxRebaseAttempts() int {
 		return DefaultMergeTrainMaxRebaseAttempts
 	}
 	return m.MaxRebaseAttempts
+}
+
+// EffectiveFrontGreenWithin parses FrontGreenWithin with its default.
+func (m MergeTrainAutoMergeConfig) EffectiveFrontGreenWithin() time.Duration {
+	return parseDurationOr(m.FrontGreenWithin, DefaultMergeTrainFrontGreenWithin)
+}
+
+// EffectiveRerankInterval parses RerankInterval with its default.
+func (m MergeTrainAutoMergeConfig) EffectiveRerankInterval() time.Duration {
+	return parseDurationOr(m.RerankInterval, DefaultMergeTrainRerankInterval)
+}
+
+// EffectiveMaxConcurrentRefreshes applies the default concurrency cap.
+func (m MergeTrainAutoMergeConfig) EffectiveMaxConcurrentRefreshes() int {
+	if m.MaxConcurrentRefreshes <= 0 {
+		return DefaultMergeTrainMaxConcurrentRefreshes
+	}
+	return m.MaxConcurrentRefreshes
+}
+
+// SkipDisjointRefreshEnabled reports the auto_merge.merge_train.skip_disjoint_refresh
+// switch; unset (and unset-false) is off.
+func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
+	return m.SkipDisjointRefresh != nil && *m.SkipDisjointRefresh
+}
+
+// Validate rejects an unparsable merge-train duration.
+func (m MergeTrainAutoMergeConfig) Validate() error {
+	for name, raw := range map[string]string{
+		"auto_merge.merge_train.front_green_within": m.FrontGreenWithin,
+		"auto_merge.merge_train.rerank_interval":    m.RerankInterval,
+	} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("%s must be a positive duration, got %q", name, raw)
+		}
+	}
+	return nil
 }
 
 // DefaultNudgeRepeatAfter is auto_merge.nudge_repeat_after's default: a

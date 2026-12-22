@@ -27,12 +27,21 @@ type BasePreparationStore struct {
 }
 
 type preparationCandidate struct {
-	Number  int       `json:"number"`
-	Head    string    `json:"head"`
-	Lane    string    `json:"lane"`
-	Repair  bool      `json:"repair,omitempty"`
-	Yielded bool      `json:"yielded,omitempty"`
-	Since   time.Time `json:"since"`
+	Number  int    `json:"number"`
+	Head    string `json:"head"`
+	Lane    string `json:"lane"`
+	Repair  bool   `json:"repair,omitempty"`
+	Yielded bool   `json:"yielded,omitempty"`
+	// NotReady marks a member that yielded the front because it was not
+	// ready on its current head (hivecommons/hive#26258 rule 2): it keeps
+	// its place in the queue but blocks nobody and is not selected again
+	// until its lane re-admits it ready.
+	NotReady bool `json:"not_ready,omitempty"`
+	// HeadSince is when the current head took its slot: the front-green
+	// window is measured per head, so a refresh that lands restarts it.
+	// Zero (older persisted tickets) falls back to Since.
+	HeadSince time.Time `json:"head_since,omitempty"`
+	Since     time.Time `json:"since"`
 }
 
 type preparationAttempt struct {

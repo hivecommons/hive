@@ -42,7 +42,53 @@ const (
 	// compare response. A list this long may be truncated, so it can never
 	// prove a base move changelog-only.
 	compareFilesResponseCap = 300
+	// currentBaseDisjointOnlyReason is the reason logged when a behind head
+	// is treated as current because every commit the base gained since the
+	// PR's merge base touches no file the PR changes (see
+	// behindOnlyByDisjointBaseDelta; auto_merge.merge_train.skip_disjoint_refresh).
+	currentBaseDisjointOnlyReason = "behind only by commits touching no file the pull request changes"
+	// skipDisjointMaxBaseCommits bounds the disjoint-refresh skip: a base
+	// more than this many commits ahead is not proven harmless by file
+	// disjointness alone, so the head refreshes as before.
+	skipDisjointMaxBaseCommits = 10
 )
+
+// buildOrDependencyPaths are the build and dependency files a base delta may
+// never touch for the disjoint-refresh skip (hivecommons/hive#26258 rule 5):
+// a dependency or build-definition change can break a head that edits no
+// file the delta lists, so those deltas always refresh. Anything not named
+// here stays refreshable-around only by disjointness; unknown paths fail
+// closed through the caller's checks.
+var buildOrDependencyPaths = []string{
+	"go.mod", "go.sum", "go.work", "go.work.sum",
+	"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+	"Cargo.toml", "Cargo.lock",
+	"requirements.txt", "pyproject.toml", "poetry.lock", "Pipfile", "Pipfile.lock", "setup.py", "setup.cfg",
+	"Gemfile", "Gemfile.lock", "composer.json", "composer.lock",
+	"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+	"Makefile", "justfile", "Justfile",
+}
+
+// isBuildOrDependencyPath reports whether path is a build or dependency
+// definition: one of buildOrDependencyPaths at the repository root, any
+// workflow under .github/workflows/, or a Dockerfile / compose file at any
+// depth.
+func isBuildOrDependencyPath(path string) bool {
+	if path == "" || strings.Contains(path, "..") {
+		return false
+	}
+	if slices.Contains(buildOrDependencyPaths, path) {
+		return true
+	}
+	if strings.HasPrefix(path, ".github/workflows/") {
+		return true
+	}
+	base := path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		base = path[i+1:]
+	}
+	return strings.HasPrefix(base, "Dockerfile") || strings.HasPrefix(base, "docker-compose")
+}
 
 // docsOnlyRoots are the documentation directory roots this repo uses
 // (trailing slash included). A path under one of them is documentation only:
@@ -131,6 +177,60 @@ func (c *Engine) behindOnlyByChangelog(ctx context.Context, owner, repo, baseBra
 			return false
 		}
 		if prev := f.GetPreviousFilename(); prev != "" && (!isChangelogOnlyPath(prev) || ours[prev]) {
+			return false
+		}
+	}
+	return true
+}
+
+// behindOnlyByDisjointBaseDelta reports whether a behind head is behind only
+// by commits that touch no file the PR changes (hivecommons/hive#26258
+// rule 5), so a refresh would re-run CI for nothing and the head may merge
+// as tested. It applies only behind auto_merge.merge_train.skip_disjoint_refresh
+// (default off), only where GitHub itself does not require up-to-date
+// branches (mergeable_state "behind" is GitHub's signal for that rule; an
+// unknown state or a nil PR fails closed), and never on a strictly listed
+// repository. Bounded by skipDisjointMaxBaseCommits base commits and refused
+// when the delta touches any build or dependency file. Fails closed exactly
+// like behindOnlyByChangelog: a missing merge base, a possibly truncated
+// file list on either side, an API error or any other path reads as stale.
+func (c *Engine) behindOnlyByDisjointBaseDelta(ctx context.Context, owner, repo, baseBranch string, headSide *gh.CommitsComparison, pr *gh.PullRequest) bool {
+	if c == nil || c.gh == nil || headSide == nil || pr == nil {
+		return false
+	}
+	if !c.mergeTrainPolicyNow().SkipDisjointRefresh {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(pr.GetMergeableState()), "behind") {
+		return false
+	}
+	if c.requireCurrentBaseStrictFor(owner + "/" + repo) {
+		return false
+	}
+	mergeBase := strings.TrimSpace(headSide.GetMergeBaseCommit().GetSHA())
+	if mergeBase == "" || headSide.GetBehindBy() <= 0 || headSide.GetBehindBy() > skipDisjointMaxBaseCommits {
+		return false
+	}
+	baseSide, _, err := c.gh.Repositories.CompareCommits(hgithub.WithRESTCaller(ctx, "hive:automerge_current_base"), owner, repo, mergeBase, baseBranch, nil)
+	if err != nil || baseSide == nil || !strings.EqualFold(baseSide.GetStatus(), "ahead") || baseSide.GetTotalCommits() <= 0 {
+		return false
+	}
+	if len(baseSide.Files) == 0 || len(baseSide.Files) >= compareFilesResponseCap {
+		return false
+	}
+	ours := make(map[string]bool, len(headSide.Files))
+	for _, f := range headSide.Files {
+		ours[f.GetFilename()] = true
+		if prev := f.GetPreviousFilename(); prev != "" {
+			ours[prev] = true
+		}
+	}
+	for _, f := range baseSide.Files {
+		name := f.GetFilename()
+		if ours[name] || isBuildOrDependencyPath(name) {
+			return false
+		}
+		if prev := f.GetPreviousFilename(); prev != "" && (ours[prev] || isBuildOrDependencyPath(prev)) {
 			return false
 		}
 	}
@@ -267,6 +367,15 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		// workflow on the head and starves the preparation front, so the
 		// head counts as current. Anything else still refreshes.
 		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", currentBaseChangelogOnlyReason)
+		return AutoMergeSweepEvent{}, "", false, nil
+	}
+	if c.behindOnlyByDisjointBaseDelta(ctx, owner, repo, baseBranch, cmp, pr) {
+		// Rule 5 (hivecommons/hive#26258), behind the default-off
+		// auto_merge.merge_train.skip_disjoint_refresh: a base delta that
+		// touches no file the PR changes cannot change what the head's CI
+		// tested, so the head merges as it was tested instead of paying a
+		// full CI run for the refresh.
+		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", currentBaseDisjointOnlyReason)
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
 	if !branchUpdateAllowed {
