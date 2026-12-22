@@ -255,12 +255,6 @@ const (
 	cadenceValueOff    = "off"
 )
 
-// idleModeKey is the mode whose cadence entries serve as the per-agent
-// fallback when the current mode defines none. This mirrors the dashboard's
-// display chain (current mode → idle), so the interval the governor actually
-// kicks on is always the interval the agent card shows.
-const idleModeKey = config.IdleModeKey
-
 type Governor struct {
 	cfg    config.GovernorConfig
 	agents map[string]config.AgentConfig
