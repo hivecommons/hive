@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -51,6 +52,33 @@ type PROverlapAutoMergeConfig struct {
 	// the others or withheld for its turn. Unset or 0 uses
 	// DefaultPROverlapTrainMemberMaxWaitMinutes.
 	TrainMemberMaxWaitMinutes int `yaml:"train_member_max_wait_minutes,omitempty" json:"train_member_max_wait_minutes,omitempty"`
+	// TrialMerge is auto_merge.pr_overlap.trial_merge: exact overlap from
+	// trial merges on a local read-only mirror of each repository
+	// (hivecommons/hive#26264). Unset is on wherever the comparison is.
+	TrialMerge PROverlapTrialMergeConfig `yaml:"trial_merge,omitempty" json:"trial_merge,omitempty"`
+}
+
+// PROverlapTrialMergeConfig is auto_merge.pr_overlap.trial_merge. The mirror
+// is read-only — the hive fetches it and runs `git merge-tree` on it, and
+// never pushes from it.
+type PROverlapTrialMergeConfig struct {
+	// Enabled turns the trial merges on. Unset is on. Off, the levels stay
+	// the file lists' predictions and Consolidation.TrialMerge stays
+	// not-run; the comparison itself is unchanged.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MirrorDir is where the mirrors live, one bare repository per watched
+	// repository at MirrorDir/<owner>/<name>.git. Unset uses
+	// DefaultPROverlapMirrorDir. It must be absolute.
+	MirrorDir string `yaml:"mirror_dir,omitempty" json:"mirror_dir,omitempty"`
+	// MaxMirrorSizeMB bounds the mirrors' size on disk, in megabytes. A pass
+	// that finds the mirror past the bound stops before fetching; nothing is
+	// deleted. Unset or 0 uses DefaultPROverlapMaxMirrorSizeMB.
+	MaxMirrorSizeMB int `yaml:"max_mirror_size_mb,omitempty" json:"max_mirror_size_mb,omitempty"`
+	// MaxPerPass is how many `git merge-tree` runs one pass may spend in one
+	// repository: the heads merged onto the base tip, the pair trials and
+	// the train folds all count. Unset or 0 uses
+	// DefaultPROverlapTrialMergesPerPass.
+	MaxPerPass int `yaml:"max_per_pass,omitempty" json:"max_per_pass,omitempty"`
 }
 
 // Defaults and values of auto_merge.pr_overlap.
@@ -69,6 +97,21 @@ const (
 	PROverlapGroupByFiles = "files"
 	// maxPROverlapSharePct is the top of a percentage.
 	maxPROverlapSharePct = 100
+
+	// DefaultPROverlapMirrorDir is where the trial-merge mirrors live: the
+	// hive's durable storage.
+	DefaultPROverlapMirrorDir = "/data/pr-overlap-mirror"
+	// DefaultPROverlapMaxMirrorSizeMB bounds one mirror; two gibibytes
+	// covers a repository the size of this one with its open pull requests'
+	// heads.
+	DefaultPROverlapMaxMirrorSizeMB = 2048
+	// DefaultPROverlapTrialMergesPerPass is the merge-tree budget of one
+	// pass: a repository with 100 open pull requests and 150 related pairs
+	// is measured whole (100 head merges, 150 pair trials) and a train fold
+	// costs one run per member after the first.
+	DefaultPROverlapTrialMergesPerPass = 250
+	// mbBytes is one megabyte in bytes.
+	mbBytes = 1024 * 1024
 )
 
 // IsEnabled reports the auto_merge.pr_overlap.enabled switch; unset is on.
@@ -131,6 +174,40 @@ func (p PROverlapAutoMergeConfig) EffectiveTrainMemberMaxWait() time.Duration {
 	return time.Duration(minutes) * time.Minute
 }
 
+// IsEnabled reports the auto_merge.pr_overlap.trial_merge.enabled switch;
+// unset is on wherever the comparison itself is.
+func (t PROverlapTrialMergeConfig) IsEnabled() bool {
+	return t.Enabled == nil || *t.Enabled
+}
+
+// EffectiveMirrorDir applies the default mirror location.
+func (t PROverlapTrialMergeConfig) EffectiveMirrorDir() string {
+	if dir := strings.TrimSpace(t.MirrorDir); dir != "" {
+		return dir
+	}
+	return DefaultPROverlapMirrorDir
+}
+
+// EffectiveMaxMirrorSizeBytes applies the default size bound; 0 means
+// unbounded.
+func (t PROverlapTrialMergeConfig) EffectiveMaxMirrorSizeBytes() int64 {
+	if t.MaxMirrorSizeMB < 0 {
+		return 0
+	}
+	if t.MaxMirrorSizeMB == 0 {
+		return int64(DefaultPROverlapMaxMirrorSizeMB) * mbBytes
+	}
+	return int64(t.MaxMirrorSizeMB) * mbBytes
+}
+
+// EffectiveMaxPerPass applies the default merge-tree budget.
+func (t PROverlapTrialMergeConfig) EffectiveMaxPerPass() int {
+	if t.MaxPerPass <= 0 {
+		return DefaultPROverlapTrialMergesPerPass
+	}
+	return t.MaxPerPass
+}
+
 // Validate rejects values no reading of the setting could mean.
 func (p PROverlapAutoMergeConfig) Validate() error {
 	switch strings.ToLower(strings.TrimSpace(p.GroupBy)) {
@@ -152,6 +229,16 @@ func (p PROverlapAutoMergeConfig) Validate() error {
 	}
 	if p.TrainMemberMaxWaitMinutes < 0 {
 		return fmt.Errorf("auto_merge.pr_overlap.train_member_max_wait_minutes must be at least 0")
+	}
+	t := p.TrialMerge
+	if dir := strings.TrimSpace(t.MirrorDir); dir != "" && !filepath.IsAbs(dir) {
+		return fmt.Errorf("auto_merge.pr_overlap.trial_merge.mirror_dir must be an absolute path, got %q", t.MirrorDir)
+	}
+	if t.MaxMirrorSizeMB < 0 {
+		return fmt.Errorf("auto_merge.pr_overlap.trial_merge.max_mirror_size_mb must be at least 0")
+	}
+	if t.MaxPerPass < 0 {
+		return fmt.Errorf("auto_merge.pr_overlap.trial_merge.max_per_pass must be at least 0")
 	}
 	return nil
 }
