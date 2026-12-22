@@ -327,3 +327,58 @@ func TestCommitsSignedOff(t *testing.T) {
 		t.Error("an unsigned commit beside a merge: want refused")
 	}
 }
+
+// TestQueueApprovedObserveAppliedReplaysAfterLabelRemoval pins the claim's
+// ObserveApplied closure, the only path that re-queues a change request after
+// a person removed the labels (#12512): it reports Applied only while every
+// label the claim wrote is still on the change request.
+func TestQueueApprovedObserveAppliedReplaysAfterLabelRemoval(t *testing.T) {
+	api := queueReadyAPI()
+	s := queueSweeper(api)
+	b := &recordingBoundary{}
+	s.Mutation = b
+	if got := s.QueueApproved(context.Background()); len(got) != 1 || !got[0].Queued {
+		t.Fatalf("QueueApproved = %+v, want one queued outcome", got)
+	}
+	observe := b.claims[0].ObserveApplied
+	if observe == nil {
+		t.Fatal("claim has no ObserveApplied")
+	}
+	st, err := observe(context.Background())
+	if err != nil || !st.Applied {
+		t.Fatalf("labels present: state=%+v err=%v, want Applied", st, err)
+	}
+	pf := api.pulls[66]
+	pf.Labels = []string{"kind/bug", "dco"} // a person removed automerge
+	api.pulls[66] = pf
+	st, err = observe(context.Background())
+	if err != nil || st.Applied {
+		t.Fatalf("label removed: state=%+v err=%v, want not Applied so the write replays", st, err)
+	}
+}
+
+// TestQueueApprovedRefusesAHeadThatMovedBeforeTheWrite pins the re-read inside
+// the label write: a push between the verdict read and the write must not be
+// labelled, or the label would postdate the push and approve unreviewed code.
+func TestQueueApprovedRefusesAHeadThatMovedBeforeTheWrite(t *testing.T) {
+	api := queueReadyAPI()
+	s := queueSweeper(api)
+	s.Mutation = &movingHeadBoundary{api: api}
+	got := s.QueueApproved(context.Background())
+	if len(got) != 1 || got[0].Queued || got[0].Reason != "head-moved" {
+		t.Fatalf("QueueApproved = %+v, want one head-moved skip", got)
+	}
+	if len(api.added[66]) != 0 {
+		t.Errorf("labels written for a moved head: %v", api.added[66])
+	}
+}
+
+// movingHeadBoundary pushes a new head just before the write effect runs.
+type movingHeadBoundary struct{ api *fakeAPI }
+
+func (b *movingHeadBoundary) Execute(ctx context.Context, _ effects.Claim, effect func(context.Context) (effects.Result, error)) (effects.Result, error) {
+	pf := b.api.pulls[66]
+	pf.HeadSHA = "def"
+	b.api.pulls[66] = pf
+	return effect(ctx)
+}

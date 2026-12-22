@@ -2,6 +2,7 @@ package forgesweep
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -80,9 +81,19 @@ type QueueOutcome struct {
 // again.
 var queueWarned sync.Map
 
+// The warn-once kinds of the queue pass. clearQueueWarned forgets exactly
+// this list, so a new kind is added here and nowhere else.
+const (
+	queueWarnCommits    = "commits"
+	queueWarnLogin      = "login"
+	queueWarnPermission = "permission"
+)
+
+var queueWarnKinds = []string{queueWarnCommits, queueWarnLogin, queueWarnPermission}
+
 // warnQueueOnce logs a stable-state warning once per distinct state for the
-// repo and kind. clear forgets the repo/kind once the state is healthy, so a
-// later regression warns again.
+// repo and kind; clearQueueWarned forgets the repo's kinds once the state is
+// healthy, so a later regression warns again.
 func (s *Sweeper) warnQueueOnce(repo, kind, state, msg string, args ...any) {
 	key := repo + "\x00" + kind
 	if prev, _ := queueWarned.Swap(key, state); prev != state {
@@ -90,8 +101,10 @@ func (s *Sweeper) warnQueueOnce(repo, kind, state, msg string, args ...any) {
 	}
 }
 
+// clearQueueWarned forgets every warn-once kind for the repo, so a state that
+// regresses after recovering warns again.
 func clearQueueWarned(repo string) {
-	for _, k := range []string{"commits", "login", "permission"} {
+	for _, k := range queueWarnKinds {
 		queueWarned.Delete(repo + "\x00" + k)
 	}
 }
@@ -121,7 +134,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 		}
 		commits, ok := api.(forge.PullCommitReader)
 		if !ok {
-			s.warnQueueOnce(repo, "commits", "unsupported", "forgejo queue: the adapter cannot read change request commits, so no DCO verdict can be derived; queueing is off for this repo", "repo", repo)
+			s.warnQueueOnce(repo, queueWarnCommits, "unsupported", "forgejo queue: the adapter cannot read change request commits, so no DCO verdict can be derived; queueing is off for this repo", "repo", repo)
 			continue
 		}
 		// The hive's own forge user applies the labels, so its identity must
@@ -135,7 +148,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 			continue
 		}
 		if s.isContributorLogin(self) {
-			s.warnQueueOnce(repo, "login", self, "forgejo queue: the hive's own login is a shared contributor identity, so its automerge label is never a release", "repo", repo, "login", self)
+			s.warnQueueOnce(repo, queueWarnLogin, self, "forgejo queue: the hive's own login is a shared contributor identity, so its automerge label is never a release", "repo", repo, "login", self)
 			continue
 		}
 		perm, err := api.Permission(ctx, repo, self)
@@ -144,7 +157,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 			continue
 		}
 		if !releaseAccess[perm] {
-			s.warnQueueOnce(repo, "permission", self+"\x00"+perm, "forgejo queue: the hive's own user lacks write on the repo, so its automerge label is never a release; check forgejo.login", "repo", repo, "login", self, "permission", perm)
+			s.warnQueueOnce(repo, queueWarnPermission, self+"\x00"+perm, "forgejo queue: the hive's own user lacks write on the repo, so its automerge label is never a release; check forgejo.login", "repo", repo, "login", self, "permission", perm)
 			continue
 		}
 		clearQueueWarned(repo)
@@ -276,6 +289,11 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 	if d := s.allowed(repo, item, writeback.KindSelfSatisfyApproval, preview); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
+	// headMoved records that the head changed between the verdict read and
+	// the label write: an author push in that window would otherwise be
+	// labelled (and, once its CI reports green, merged) without the verdict
+	// ever having judged it, because the label would postdate the push.
+	headMoved := false
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
 		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindLabelMutation,
@@ -299,8 +317,19 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 			return effects.ExternalState{Applied: true, Provenance: pr.HeadSHA}, nil
 		},
 	}, func(ctx context.Context) (effects.Result, error) {
+		cur, err := api.PullFacts(ctx, repo, number)
+		if err != nil {
+			return effects.Result{}, err
+		}
+		if !strings.EqualFold(strings.TrimSpace(cur.HeadSHA), strings.TrimSpace(pr.HeadSHA)) {
+			headMoved = true
+			return effects.Result{}, errQueueHeadMoved
+		}
 		return effects.Result{Provenance: pr.HeadSHA}, api.AddLabels(ctx, repo, number, want) // writeback:gated
 	})
+	if headMoved {
+		return skip("head-moved")
+	}
 	if err != nil {
 		return skip("label-failed")
 	}
@@ -308,6 +337,10 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 	o.Labels = want
 	return o
 }
+
+// errQueueHeadMoved aborts a queue label write whose change request head
+// moved after the verdict was read.
+var errQueueHeadMoved = errors.New("forgesweep: change request head moved before the queue labels were written")
 
 // commitsSignedOff reports whether every non-merge commit carries a
 // Signed-off-by trailer. An empty list is refused: a change request always

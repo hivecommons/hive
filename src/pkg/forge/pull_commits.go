@@ -26,3 +26,5 @@ type PullCommitReader interface {
 	// `number` in `repo`, oldest first.
 	PullCommits(ctx context.Context, repo string, number int) ([]PullCommit, error)
 }
+
+var _ PullCommitReader = (*forgejoForge)(nil)

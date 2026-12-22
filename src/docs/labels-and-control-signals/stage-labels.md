@@ -596,6 +596,9 @@ not configurable.
 
 One per PR, written by the stage pass from the PR's **commits** — not copied
 from any CI context or bot label ([#12542](https://github.com/hivecommons/hive/issues/12542)).
+On Forgejo the stage pass does not read commits; there the Forgejo queue pass
+is the only writer of `dco`, applying it with the automerge label after an
+approving verdict (see [forge-app-setup](../forge-app-setup.md)).
 On each new head the pass reads the PR's commits once (cached per head in
 the stage store) and counts the non-merge commits without a `Signed-off-by:`
 trailer:
