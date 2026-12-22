@@ -1767,7 +1767,7 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | `cooldown` | The issue completed recently and is inside its post-completion cooldown. | Expiry timestamp; when that completion ended with no pull request and no verdict, the reason the last relay gave (`Completion cooldown until 15:04 UTC — last relay: <reason>`, see [A relay that drops an issue says why](#a-relay-that-drops-an-issue-says-why)) |
 | `failure_cooldown` | The issue failed recently and is inside its failure cooldown or quarantine window. | Expiry timestamp |
 | `no_work_needed` | A live `no_work_needed` verdict is suppressing the issue until it changes again. A verdict recorded before a standing owner direction does not withhold the issue; one recorded after it does. | — |
-| `in_flight` | A contributor is working the issue right now. | — |
+| `in_flight` | A contributor is working the issue right now: a relay's task or lease, a claim in the ledger, or a farm worker's live claim on the role-work lane ([One issue, one worker](clanker-hive-agent-roles.md#one-issue-one-worker)). | The hold, for example `lane claim held by alice#farm-w1 (scanner lane)` |
 | `contributor_filter` | A title, author, or label filter above rejected the candidate. | Which filter matched |
 | `assigned_to_other` | The issue is assigned to someone else and **Skip Assigned to Others** is on. | Assignee logins |
 | `owner_grace` | An owner, maintainer or this hive filed the issue inside `governor.claims.contributor_grace_s` and no person has added `help wanted` ([#18898](https://github.com/hivecommons/hive/issues/18898)). | The forge's sentence: who filed it and how long ago |

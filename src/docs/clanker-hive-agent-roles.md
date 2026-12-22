@@ -717,7 +717,8 @@ decides, not against the Activity Monitor's cached payload:
 - **Fixing lanes exclude each other on a pull request.** Claims are keyed per
   role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
   queue and a `scanner` on the issue lane). The second role's claim is now
-  `held`, naming the first. Two roles claiming one *issue* behave as before.
+  `held`, naming the first. Two roles' lanes claiming one *issue* behave as before; a relay working the
+  issue does refuse the claim ([One issue, one worker](#one-issue-one-worker)).
 - **A review is not a fix.** A claim taken from the review queue never blocks
   a fix and is never blocked by one: a reviewer reads the head, it does not
   push to it.
@@ -737,6 +738,106 @@ under one lock inside the hub. That lock is per hub process. The claim ledger
 is shared by every process that mounts the contributors data directory, so a
 second process's lane claim is still seen by the fix queue on its next
 dispatch pass, but the fix queue itself lives in one process's memory.
+
+## One issue, one worker
+
+An issue reaches a worker in two ways that also kept separate books: a farm
+worker claims it on this REST lane, and a websocket relay is handed it by task
+selection. Before
+[#26157](https://github.com/hivecommons/hive/issues/26157) neither read the
+other: the lane claim checked only that the issue was in the role's lane, and
+selection never read the lane's claim ledger. Measured on 2026-12-22, four
+issues were each worked twice within 10 to 20 minutes, by a relay and by a
+second session of the same login, and three of them ended with two open pull
+requests. The hub now checks each way against the other's live state at the
+moment it decides. The login is never consulted: a farm worker and a relay
+under one login are two workers.
+
+- **A lane claim makes task selection skip the issue.** While a lane claim on
+  an issue is live, no relay is handed that issue, including a relay of the
+  claim holder's own login. Selection moves on to the next issue in order and
+  counts the skipped one as `in_flight` in `task_unavailable.filtered`; the
+  hub logs `skip: issue is held` with `lane claim held by <login#instance>
+  (<role> lane)`. The Ready-work queue withholds the issue as in flight with
+  the same holder. A standby dispatch is refused the same way.
+- **A relay's task makes a lane claim `held`.** A claim on an issue a relay is
+  working answers `409` `held`: `held_by` names the relay (`login#session`, or
+  `login#connection` for a relay with no session label), `expires_at` is when
+  the task's lease lapses unless the relay renews it, and `reason` says the
+  relay is working it from task selection.
+- **A claim is decided by the listing's own admission.** A claim on an issue
+  runs the admission ladder the lane listing uses, at claim time and on the
+  hive's current state rather than the listing's snapshot. An issue the listing
+  would show as withheld (an open pull request covers it, a tracker, an
+  umbrella or owner-only issue, a cooldown, an operator hold, a relay's
+  resumable lease, a repository-level refusal) is refused `409` `not_in_lane`
+  with `withheld_reason` and the listing's own `withheld` row, so a worker
+  cannot claim what its listing would not offer. The worker that already holds
+  the item is renewing and is never judged: the open pull request that covers
+  the issue by then is its own.
+- **Cover is read from the forge at the claim.** After the ladder admits the
+  issue the hub asks GitHub whether an open pull request already closes it
+  (the dispatch gate a relay's assignment already runs). A refusal answers
+  `not_in_lane` with `withheld_reason: open_pr_linked` (or `live_gate` for a
+  hold or a lost triage label) and is remembered for two minutes, during which
+  the listing withholds the issue as `live_gate` and the read is not repeated.
+  A failed read does not refuse the claim: the ladder has already judged the
+  issue, and the worker checks cover once more before it opens a pull request
+  (below).
+- **The listing names the holder either way.** A row for an issue a relay is
+  working carries that relay in `claimed_by`: on the `withheld` row the ladder
+  lists it under (`in_flight`), and, with `claim_expires_at`, on an `items` row
+  the shared snapshot still offers because the relay took the issue after the
+  snapshot was built.
+
+Live means what each side already means by it. A lane claim is live while it
+is unexpired; a worker that died stops renewing and stops blocking selection
+when `claim_ttl_s` runs out. A relay holds an issue while one of its
+connections carries it as its current task. A relay that disconnected is no
+longer a holder, but the issue stays `in_flight` in the listing (and so is not
+claimable) for as long as its resumable lease lives; once the lease is gone
+the issue is claimable again.
+
+A lane claim and a selection of the same issue at the same instant cannot both
+be granted: the lane's check-and-claim and selection's commit of the relay's
+task run under the lock the one-fixer rule uses. If a lane worker claims the
+issue between selection's scan and its commit, the lane worker keeps it,
+nothing is committed for the relay, and the same `ready` scans again and hands
+out the next issue.
+
+Two different roles' lanes claiming one issue behave as before: claims are
+keyed per role, and this rule is about the lane against the relay.
+
+**Before the pull request is opened.** A second pull request can still appear
+while a worker's turn is running. Both worker paths check again immediately
+before `gh pr create`: they ask GitHub for the open pull requests that close
+the issue (`closedByPullRequestsReferences`, so a pull request in another
+repository that says `Fixes owner/repo#N` counts), and refuse the create when
+there is one.
+
+- A scanner worker (`bin/scanner-worker.sh`) runs its agent with a `gh` that
+  makes the check (`bin/hive-pr-cover-gh.sh`). A refused create ends the turn
+  with the outcome `covered`: the claim is released with `outcome: covered`
+  and a `reason` naming the covering pull request, whatever the agent exited
+  with, and the worker log says `stopped <repo>#<n> before opening a duplicate
+  pull request`. `HIVE_SCANNER_PR_COVER_CHECK=0` switches it off.
+- A relay's agent gets the same refusal from the `gh` wrapper
+  (`reason=issue_covered_by_open_pr`), for the issue in its task file. The
+  refusal tells the agent to stop and print `HIVE_VERDICT: no_work_needed`
+  naming the covering pull request, which is the outcome the relay reports.
+  `HIVE_PR_COVER_CHECK=off` in the agent's environment switches it off.
+
+The check applies to a pull request into the issue's own repository. A pull
+request into another repository is not judged (it cannot be told from one
+change that spans two repositories), an open pull request from the turn's own
+head branch is left to `gh`, and a forge that cannot be read does not block
+the create.
+
+Should two pull requests for one issue be opened anyway, the duplicate-fix
+sweep still resolves them: it keeps the earliest, and closes a later
+hive-authored one or comments on a later one a person or relay contributor
+opened. It works per repository, so a pair split across two repositories is
+not resolved by it.
 
 ## Run a scanner worker
 
@@ -775,7 +876,11 @@ cycle ends and is retried on the next poll. The
 source split is a courtesy, not the guard: the hub itself refuses a lane
 claim on a PR a relay is fixing from the fix queue and never dispatches a PR
 a lane worker holds
-([One pull request, one fixer](#one-pull-request-one-fixer)).
+([One pull request, one fixer](#one-pull-request-one-fixer)), and it refuses a
+lane claim on an issue a relay is working and never hands a relay an issue a
+lane worker holds ([One issue, one worker](#one-issue-one-worker)). On an
+issue the worker also re-checks cover right before the agent's `gh pr create`
+and releases with `covered` instead of opening a duplicate.
 
 The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life
