@@ -116,3 +116,78 @@ func TestCheck_WorstWinsAndNamesProblems(t *testing.T) {
 		t.Fatalf("status=%s detail=%q", st, detail)
 	}
 }
+
+func TestRecordSend_EmptyReasonKeepsLastError(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+	RecordSend(PathNotify, "ntfy", OutcomeDropped, "")
+	if got := find(t, PathNotify, "ntfy").LastError; got != "" {
+		t.Fatalf("LastError = %q after a reasonless drop, want empty", got)
+	}
+	RecordSend(PathNotify, "ntfy", OutcomeDropped, "send failed")
+	RecordSend(PathNotify, "ntfy", OutcomeQueueFull, "")
+	if got := find(t, PathNotify, "ntfy").LastError; got != "send failed" {
+		t.Fatalf("LastError = %q, want the last non-empty reason kept", got)
+	}
+}
+
+func TestRecordPoll_TransientFailureClearsAuthRejection(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+	RecordPoll(PathChat, "discord", errors.New("401"), true)
+	RecordPoll(PathChat, "discord", errors.New("connection reset"), false)
+	b := find(t, PathChat, "discord")
+	if b.Counts[OutcomePollFailed] != 1 || b.Counts[OutcomePollAuthRejected] != 1 {
+		t.Fatalf("counts = %v, want one of each", b.Counts)
+	}
+	if !b.AuthRejectedSince.IsZero() {
+		t.Fatalf("AuthRejectedSince = %v, want cleared by a transient failure", b.AuthRejectedSince)
+	}
+	if b.PollFailureStreak != 2 || b.LastError != "connection reset" {
+		t.Fatalf("streak=%d lastError=%q", b.PollFailureStreak, b.LastError)
+	}
+}
+
+func TestSnapshot_SortedByPathThenBackend(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+	RecordSend(PathNotify, "slack", OutcomeSent, "")
+	RecordSend(PathChat, "slack", OutcomeSent, "")
+	RecordSend(PathNotify, "discord", OutcomeSent, "")
+	RecordSend(PathChat, "discord", OutcomeSent, "")
+	var got []string
+	for _, b := range Snapshot() {
+		got = append(got, b.Path+"/"+b.Backend)
+	}
+	want := "chat/discord,chat/slack,notify/discord,notify/slack"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("order = %v, want %s", got, want)
+	}
+}
+
+func TestGrade_BoundariesAndDetail(t *testing.T) {
+	if st, _ := Grade(Backend{Path: PathChat, Backend: "discord", PollFailureStreak: PollFailureStreakWarn - 1}); st != "pass" {
+		t.Fatalf("short poll streak grade = %s, want pass", st)
+	}
+	st, d := Grade(Backend{Path: PathNotify, Backend: "ntfy", SendFailureStreak: SendFailureStreakWarn})
+	if st != "warn" || !strings.Contains(d, "notify/ntfy") || !strings.Contains(d, "unknown error") {
+		t.Fatalf("send streak with no reason: %s %q", st, d)
+	}
+	st, d = Grade(Backend{Path: PathChat, Backend: "discord", PollFailureStreak: PollFailureStreakWarn, LastError: "timeout"})
+	if st != "warn" || !strings.Contains(d, "inbound polls failed (timeout)") || strings.Contains(d, "unknown error") {
+		t.Fatalf("poll streak with reason: %s %q", st, d)
+	}
+}
+
+func TestCheck_WarnAfterFailStaysFail(t *testing.T) {
+	st, detail, ok := Check([]Backend{
+		{Path: PathChat, Backend: "discord", AuthRejectedSince: time.Unix(1, 0)},
+		{Path: PathNotify, Backend: "ntfy", SendFailureStreak: SendFailureStreakWarn},
+	})
+	if !ok || st != "fail" {
+		t.Fatalf("status = %s ok=%v, want fail (a later warn must not downgrade it)", st, ok)
+	}
+	if !strings.Contains(detail, "chat/discord") || !strings.Contains(detail, "notify/ntfy") {
+		t.Fatalf("detail = %q", detail)
+	}
+}
