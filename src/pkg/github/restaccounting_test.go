@@ -152,3 +152,73 @@ func TestRESTAccountingPassThroughAgentCredentialDoesNotMoveSnapshot(t *testing.
 		t.Fatalf("snapshot after daemon response = %d, want 0", rem)
 	}
 }
+
+// Free-form path suffixes collapse to one templated endpoint per resource,
+// so the endpoint label (and the accounting rows keyed by it) stay bounded
+// as the fleet touches new files, branches and orgs (#26021).
+func TestRESTEndpointTemplateBoundedCardinality(t *testing.T) {
+	cases := []struct{ path, want string }{
+		// Existing templating is unchanged.
+		{"/repos/hivecommons/hive/issues", "/repos/{owner}/{repo}/issues"},
+		{"/repos/hivecommons/hive/pulls/123", "/repos/{owner}/{repo}/pulls/{number}"},
+		{"/repos/hivecommons/hive/commits/0123456789abcdef0123456789abcdef01234567", "/repos/{owner}/{repo}/commits/{sha}"},
+		{"/rate_limit", "/rate_limit"},
+		{"/search/issues", "/search/issues"},
+		// File paths, branch and tag names, compare ranges and logins are
+		// one endpoint each, not one per distinct value.
+		{"/repos/o/r/contents/src/pkg/github/client.go", "/repos/{owner}/{repo}/contents/{path}"},
+		{"/repos/o/r/contents/docs/README.md", "/repos/{owner}/{repo}/contents/{path}"},
+		{"/repos/o/r/contents", "/repos/{owner}/{repo}/contents"},
+		{"/repos/o/r/git/ref/heads/main", "/repos/{owner}/{repo}/git/ref/{ref}"},
+		{"/repos/o/r/git/ref/heads/feature/scanner-fix", "/repos/{owner}/{repo}/git/ref/{ref}"},
+		{"/repos/o/r/git/refs/tags/v1.2.3", "/repos/{owner}/{repo}/git/refs/{ref}"},
+		{"/repos/o/r/branches/main", "/repos/{owner}/{repo}/branches/{branch}"},
+		{"/repos/o/r/branches/feature/scanner-fix", "/repos/{owner}/{repo}/branches/{branch}"},
+		{"/repos/o/r/rules/branches/main", "/repos/{owner}/{repo}/rules/branches/{branch}"},
+		{"/repos/o/r/compare/abc123def456...fed654cba321", "/repos/{owner}/{repo}/compare/{basehead}"},
+		{"/repos/o/r/commits/main", "/repos/{owner}/{repo}/commits/{ref}"},
+		{"/repos/o/r/commits/main/check-runs", "/repos/{owner}/{repo}/commits/{ref}/check-runs"},
+		{"/repos/o/r/collaborators/octocat/permission", "/repos/{owner}/{repo}/collaborators/{login}"},
+		{"/repos/o/r/actions/workflows/ci-fix.yml/runs", "/repos/{owner}/{repo}/actions/workflows/{filename}"},
+		{"/orgs/hivecommons/hooks", "/orgs/{org}/hooks"},
+		{"/orgs/hivecommons/repos", "/orgs/{org}/repos"},
+		{"/orgs/hivecommons/members/octocat", "/orgs/{org}/members/{login}"},
+		{"/users/octocat", "/users/{login}"},
+		// Backstop: a path deeper than any known route degrades to a
+		// bounded {truncated} tail instead of one label per distinct path.
+		{"/repos/o/r/a/b/c/d/e/f/g", "/repos/{owner}/{repo}/a/b/c/d/{truncated}"},
+	}
+	for _, tc := range cases {
+		if got := restEndpointTemplate(tc.path); got != tc.want {
+			t.Errorf("restEndpointTemplate(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+// The event log is capped even inside one accounting window, so a request
+// burst cannot grow the store (and the rows folded from it) without bound
+// (#26021).
+func TestRESTAccountingEventLogBounded(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	resetRESTAccountingForTest(t, now)
+	h := http.Header{}
+	for i := 0; i < maxAccountingEvents+100; i++ {
+		caller := "hive"
+		if i < 100 {
+			caller = "oldest"
+		}
+		RecordRESTRequest(caller, http.MethodGet, "/repos/o/r/contents/file-"+strconv.Itoa(i)+".md", http.StatusOK, h)
+	}
+	store := sharedRESTAccounting()
+	store.mu.Lock()
+	if len(store.events) != maxAccountingEvents {
+		store.mu.Unlock()
+		t.Fatalf("event log holds %d events, want the %d cap", len(store.events), maxAccountingEvents)
+	}
+	store.mu.Unlock()
+	for _, c := range RESTTopConsumers(1000) {
+		if c.Caller == "oldest" {
+			t.Fatalf("oldest 100 events survived the cap: %+v", c)
+		}
+	}
+}
