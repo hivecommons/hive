@@ -116,7 +116,8 @@ func forgeSweepBlockingLabels(cfg *config.Config) []string {
 	blocking := []string{forgejoHoldLabel, github.CanonicalHiveHoldLabel(cfg.HiveID), cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault()}
 	// The hive gate labels block as on GitHub (github.IsHiveGateLabel): the
 	// PR relay holds every PR it opens with ready-for-review, and a person
-	// releases it by removing the label (#19912). The defaults stay in the
+	// releases it by removing the label (#19912) — or an approving verdict
+	// does (forge_verdict_gate_release.go, #25938). The defaults stay in the
 	// list after a rename, so a label applied under the old name still holds.
 	// The configured names are read from cfg too: on a forge-only hive no
 	// GitHub client installs them into pkg/github.
