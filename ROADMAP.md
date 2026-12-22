@@ -17,7 +17,7 @@ near-term work plan (Now / Next / Later, item by item), see the
 | v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
 | v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
 | v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
-| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
+| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml`; edge-only by design (see [v7 section](#v7--crux-integration-line-edge-only)) | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
@@ -124,7 +124,8 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   is already current), and `v5` still writes `latest` (it may still retag
   `candidate` until #23194 merges) until a v5-side change lands; `v4` is
   retired. Remaining work is digest-verifiable deployment, so
-  what a spoke runs is provable rather than inferred from a tag. See
+  what a spoke runs is provable rather than inferred from a tag
+  ([#26127](https://github.com/hivecommons/hive/issues/26127)). See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
@@ -410,6 +411,100 @@ rollup tracker [#9227](https://github.com/hivecommons/hive/issues/9227) was
 closed 2026-10-03 as consolidated; the go/no-go on flipping the gate now
 lives on the v6 epic's GA-cut checklist
 ([#7563](https://github.com/hivecommons/hive/issues/7563)).
+
+## v7 — Crux Integration Line (edge only)
+
+The `v7` branch became a release line in the
+[#23260](https://github.com/hivecommons/hive/pull/23260) re-cut that retired
+v4: `release_lines` is `[v5, v6, v7]`, every green merge to `v7` publishes
+the `edge` channel (plus `v7-latest` and the immutable short-SHA tag), and
+the same continuous-delivery machinery as the other lines cuts `v7.x.y` tags
+from it. Unlike v6, it entered `release_lines` at cut time with no readiness
+bar of its own; this section states its purpose, promotion bar and naming
+boundary up front rather than retrofitting them later
+([#26043](https://github.com/hivecommons/hive/issues/26043)).
+
+**Theme.** v7 is **v6 plus crux** — the line where the agent runtime is
+consumed as an external module. Its only intentional divergence from v6 is
+the Crux module cut
+([#22792](https://github.com/hivecommons/hive/pull/22792),
+[#23243](https://github.com/hivecommons/hive/pull/23243),
+[#23341](https://github.com/hivecommons/hive/pull/23341)):
+`src/crux` is deleted on `v7` and consumed as the external
+`github.com/hivecommons/crux` module, whose main branch has been the source
+of truth since the in-repo mirror retired
+([#23890](https://github.com/hivecommons/hive/pull/23890)). Everything else
+on `v7` arrives from `v6`: [`v7-sync.yml`](.github/workflows/v7-sync.yml)
+forward-merges every v6 push with `--no-ff` (a real merge commit keeps v6's
+history reachable; a squash would make every later sync replay the whole
+range, the
+[#18931](https://github.com/hivecommons/hive/issues/18931) lesson), a daily
+schedule is the safety net, and when the merge conflicts on the Crux cut the
+resolver ([`v7-sync-resolve.sh`](.github/scripts/v7-sync-resolve.sh)) applies
+it mechanically — keep v7's deletions, take v6's side everywhere else,
+rewrite the imports, and prove the result differs from v6 only by that
+rewrite; anything it cannot resolve fails loudly for a maintainer rather
+than guessing. Crux work itself keeps flowing on the v6 side (for example
+the session-backend seam port
+[#25974](https://github.com/hivecommons/hive/pull/25974)) and reaches `v7`
+through the pin: the stale-pin cycle ports a v6 `src/crux` delta to
+`hivecommons/crux` and bumps the v7 pin
+([#24038](https://github.com/hivecommons/hive/issues/24038)), or re-bumps to
+main's tip when the delta was already ported by hand
+([#25247](https://github.com/hivecommons/hive/pull/25247)).
+
+**What `edge` promises here.** `edge` is the newest good build of the line
+with no soak period (see
+[release channels](src/docs/release-channels.md)), so an operator tracking
+`edge` runs v7 builds as active-development images — including every
+dashboard-optional surface the v6 section describes, ahead of
+`candidate`/`stable`. `v7` is never the default branch, and nothing on it is
+a stability claim.
+
+**Readiness bar (graduation beyond `edge`).** v6 was held out of
+`release_lines` until its GA gate was deliberately flipped (the
+[#9227](https://github.com/hivecommons/hive/issues/9227) go/no-go on the
+[#7563](https://github.com/hivecommons/hive/issues/7563) GA-cut checklist).
+v7 adopts the same shape from here on:
+
+- v7 is **edge-only by default**. It owns no soak-gated channel
+  (`candidate`, `stable`), is never the default branch, and moves beyond
+  `edge` only by an explicit maintainer gate-flip go/no-go recorded on a
+  tracker, in the #9227 pattern — never by drift.
+- The bar such a flip would measure, in order:
+  1. **v6's own graduation holds.** v7's content is v6's content plus the
+     Crux substitution, so v7 cannot graduate past a bar v6 has not itself
+     passed ([v6 readiness bar](src/docs/v6-readiness.md), live tracker
+     [#7563](https://github.com/hivecommons/hive/issues/7563)).
+  2. **The substitution is proven, not assumed.** The sync's per-run
+     invariants — the tree builds and vets clean, differs from v6 only by
+     the Crux rewrite, and carries a regenerated NOTICE — have held
+     continuously, with no unresolved human-signal conflict parked on the
+     line.
+  3. **v7-first content beyond the substitution carries its own readiness
+     rows.** Work that lands only on `v7` (rather than arriving from v6)
+     gets conformance and evidence rows in the pattern of
+     [`src/docs/v6-readiness.md`](src/docs/v6-readiness.md) before it
+     counts toward promotion; today there is none beyond the module cut
+     itself.
+- Until that flip, a `v7.x.y` tag is still an edge image: the tag is
+  immutable, but it marks a continuous-delivery build of an integration
+  line, not a release with a support posture.
+
+**Held RFCs that carry the v7 name.** Two held design RFCs —
+[#17091](https://github.com/hivecommons/hive/issues/17091) (Hive for teams)
+and [#18464](https://github.com/hivecommons/hive/issues/18464) (non-CLI
+backends / hive-lite) — predate the re-cut and use "v7" to name a *future
+major version's theme*, not this branch. Both are labelled `hold`
+(stage 005-excluded); nothing in either is accepted for implementation, and
+#18464's self-contained library slices deliberately merge on `v6` ahead of
+any decision. In this roadmap, "v7" means the branch and release line
+described in this section, and the two RFCs are candidate themes for a
+future line, whenever one is cut for them. If either RFC is unheld, its
+target must be re-anchored before implementation — restated against the
+line that will actually carry it, and renamed or renumbered if that is not
+this one — so that "v7" keeps a single meaning. Until then the collision is
+documentation-only, and this note is the reconciliation.
 
 ## Hosted Hive Hub
 
