@@ -503,6 +503,11 @@ func TestReviewerLaneUnreadableStateIsNamedNotHidden(t *testing.T) {
 	if body[workerRouteReasonField] != workerRouteReasonReviewStateUnreadable || body["status"] != nil {
 		t.Fatalf("claim body = %v", body)
 	}
+	// The claim answer names the fault, not the hive's file path: the
+	// underlying error is for the log only.
+	if strings.Contains(rec.Body.String(), "review verdicts unreadable") || strings.Contains(rec.Body.String(), review.ReviewVerdictsPath) {
+		t.Fatalf("claim answer carried the underlying error: %s", rec.Body.String())
+	}
 	if _, held := s.clankerLaneClaims().liveClaim("reviewer", "myorg/repo1", admissionPRGreen050); held {
 		t.Fatal("a claim was taken from a lane that could not be read")
 	}

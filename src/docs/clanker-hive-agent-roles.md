@@ -149,8 +149,10 @@ while nothing in it is offerable. The one item that appears in neither list
 is one released after a push and still settling: CI/review own it until its
 head moves or the settle window lapses.
 
-`limit` defaults to 50 and is capped at 200. A caller with no verified identity
-gets `401`; a role the caller may not run gets `403`.
+`limit` defaults to 50 and is capped at 200. A caller with no credential, or
+one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
+token GitHub cannot confirm right now is not a `401`: see
+[When a worker route fails](#when-a-worker-route-fails).
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
 issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
@@ -368,7 +370,7 @@ What the hive itself answers:
 |---|---|---|---|
 | `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
 | `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
-| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
 | `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
 

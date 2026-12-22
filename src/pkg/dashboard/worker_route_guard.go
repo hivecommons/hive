@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -210,9 +209,7 @@ func (s *Server) workerRoute(next http.HandlerFunc) http.HandlerFunc {
 				}
 				noteWorkerRouteReason(r, workerRouteReasonInternalError, "panic: "+panicText(rec))
 				if rw.status == 0 {
-					rw.Header().Set("Content-Type", "application/json")
-					rw.WriteHeader(http.StatusInternalServerError)
-					_ = json.NewEncoder(rw).Encode(map[string]any{
+					writeJSONStatus(rw, http.StatusInternalServerError, map[string]any{
 						"ok":                   false,
 						"error":                "the hive hit an internal error serving this worker route; it is logged on the hive",
 						workerRouteReasonField: workerRouteReasonInternalError,
