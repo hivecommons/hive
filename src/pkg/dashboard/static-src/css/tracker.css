@@ -158,10 +158,6 @@
     .ham-head-cols .ham-seg.ham-head-tools { align-items: flex-start; }
     .ham-head-cols .ham-seg.ham-head-tools:has(> .ham-badges:empty) { display: none; }
     .ham-head-cols .ham-badges > :is(button, a) { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-    /* The short needs-human popover pill stays one line: breaking "needs
-       human decision" mid-pill grows a nested-PR row by a text line and a
-       landscape phone loses its second row (hivecommons/hive#17453). */
-    .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-needs-decision { white-space: nowrap; }
     .ham-badge-mod.ham-mod-ask { position: relative; }
     .ham-badge-mod .ham-mod-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
     .ham-head-cols .ham-badge { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -296,6 +292,13 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
+    /* The merge train's plain state beside its rail: the border wears the
+       train's own accent (--ham-train-accent from .ham-row.ham-train) so the
+       chip and the rail read as one train, while the words keep the row's
+       text colour; a state a person must resolve (a rebase the train gave up
+       on) reads in the error colour. Tokens only. */
+    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
+    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
@@ -360,7 +363,6 @@
     /* A regression the hive is already working through: muted, never red. */
     .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge.ham-finisher-person { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     /* hive:unauthorized — the App lacks a permission for the next step; muted, never red: a person must take the step. */
     .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
@@ -399,10 +401,10 @@
     .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
     .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
     .ham-row-result-failed { color: var(--red); }
-    /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
-       regressed, and the human-decision chevron itself when its word
-       reads "Sentinel alert · needs human". Danger-tinted from the
-       status token the sentinel pill on the repo card already uses. */
+    /* The one Sentinel pill (#13535 follow-up): the row's badge position,
+       beside needs rebase / regressed. Danger-tinted from the status token
+       the sentinel pill on the repo card already uses; the info tint marks
+       a trusted-author notice. No other item surface draws a second pill. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     /* 072 adoption chip (maintainer-policy, hive PR 14524): "waiting on @author (maintainer, offline 26h) — adopt?" */
@@ -490,9 +492,6 @@
 /* A done decision column that still names the blocker a person must
    clear while a covering PR drives the strip (hivecommons/docs#612). */
 .ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }
-/* The "needs human" pill is a button: click scrolls to the Needs human line. */
-.ham-needs-human-pill { cursor: pointer; font: inherit; }
-.ham-needs-human-pill:hover, .ham-needs-human-pill:focus-visible { text-decoration: underline; }
     .ham-seg.todo { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.5; }
     .ham-seg.blank { visibility: hidden; }
     .ham-sub { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); position: relative; }
@@ -709,8 +708,7 @@
        eyebrow, one bold sentence, one muted why, a short "then" list; the
        rest lives under a collapsed Details. */
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
-    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); }
-    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); overflow-wrap: anywhere; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
     .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
@@ -1068,7 +1066,9 @@
     .ham-sel[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface-0); }
     .ham-sel[aria-checked="true"]::before { content: '✓'; font-weight: var(--fw-bold); }
     .ham-menu { position: fixed; z-index: 9000; min-width: 14em; max-width: min(22em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-1); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
-    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The menu names the item it acts on; wrap the whole title rather than
+       cutting it mid-word (the operator must read what is being decided). */
+    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     .ham-menu-sep { height: var(--line-width); margin: var(--sp-1) 0; background: var(--line-subtle); }
     .ham-menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
     .ham-menu-item:hover, .ham-menu-item:focus-visible { background: var(--panel-strong); outline: none; }
@@ -1107,10 +1107,13 @@
     button.ham-decision-trigger { cursor: pointer; display: inline; margin: 0; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; line-height: inherit; text-align: inherit; }
     button.ham-decision-trigger.ham-badge { display: inline-block; padding: 0 var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-faint); }
     .ham-decision-trigger:focus-visible, .ham-decision-trigger[aria-expanded="true"] { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
-    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); max-height: calc(100vh - 2 * var(--sp-4)); overflow-y: auto; padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
     .ham-decision-pop:focus { outline: none; }
     .ham-decision-pop p { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
-    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The dialog header names the item and its full title; it wraps instead of
+       clipping, so the operator can read what they are deciding. The popover
+       scrolls if a long title would otherwise leave the viewport. */
+    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
     /* One fixed layout for every needs-human row (hivecommons/hive#24141):
        the two named headings, the main action first, Details folded. */
     .ham-decision-h { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-faint); text-transform: uppercase; }
@@ -1156,9 +1159,11 @@
        compound rule sits after the disabled one and wins: the working colour, not faint/dashed. */
     .ham-lead-act[aria-busy="true"][aria-disabled="true"] { cursor: progress; opacity: 1; border-style: solid; border-color: var(--cue-work); background: color-mix(in srgb, var(--cue-work) 10%, transparent); color: var(--cue-work); }
     /* One human-gate control per gated row: a segmented pill whose left
-       segment names the reasons (👤 Needs human · review, sentinel) and whose
+       segment names the reasons (👤 Needs human · review, hold) and whose
        right segments are the verbs those reasons determine. Replaces the
-       scattered sentinel chip + Approve + Let hive decide + needs-human pill. */
+       scattered Approve + Let hive decide + needs-human pill. A sentinel
+       reason keeps its verbs and hover but its word rides the row's own
+       Sentinel badge, never this segment. */
     .ham-human-gate { display: inline-flex; align-items: stretch; max-width: 100%; overflow: hidden; border: var(--line-width) solid color-mix(in srgb, var(--amber) 60%, var(--line-subtle)); border-radius: var(--r-pill); background: color-mix(in srgb, var(--amber) 8%, var(--panel)); font-size: var(--fs-xs); line-height: 1.5; vertical-align: middle; }
     .ham-human-gate > .ham-gate-status { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: 0 var(--sp-2) 0 var(--sp-3); border: 0; background: transparent; color: var(--amber); font: inherit; font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-human-gate > .ham-gate-status > .ham-mod-word { overflow: hidden; text-overflow: ellipsis; }

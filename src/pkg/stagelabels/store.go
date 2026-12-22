@@ -63,14 +63,23 @@ type Record struct {
 	// StallReason, StallHead, StallCycles, StallAction and StallAt are the
 	// stall-budget ledger (pkg/stallfallback): the reason class whose cycle
 	// budget was spent, the head it counted on, the cycle count at the time,
-	// the fallback that ran and when. One record holds the last fallback; a
-	// new reason or head replaces it. StallAction "needs-human" is terminal:
-	// no stage pass falls back on that reason and head again.
+	// the fallback that ran and when. The scalar fields describe the LATEST
+	// fallback; a new reason or head replaces them. StallAction
+	// "needs-human" is terminal: no stage pass falls back on that reason and
+	// head again.
 	StallReason string    `json:"stall_reason,omitempty"`
 	StallHead   string    `json:"stall_head,omitempty"`
 	StallCycles int       `json:"stall_cycles,omitempty"`
 	StallAction string    `json:"stall_action,omitempty"`
 	StallAt     time.Time `json:"stall_at,omitempty"`
+	// StallActionsByReason maps every reason class that has already spent
+	// its fallback on StallHead to the action it ran, so alternating reasons
+	// on one commit cannot re-run a finished handoff. It lives for the
+	// current StallHead only: a head change drops every entry, because a new
+	// revision restarts every stall budget. The scalar fields above still
+	// describe the latest entry and let upgraded stores read a legacy record
+	// written before this map existed.
+	StallActionsByReason map[string]string `json:"stall_actions_by_reason,omitempty"`
 	// UnblockedAt is when the blocked sweep last lifted the item's block
 	// (hivecommons/hive#15779). A blocked issue has no stage, so the lift
 	// leaves a stage-less record carrying only this time until the next
@@ -2869,13 +2878,18 @@ const StallActionNeedsHumanLifted = "needs-human-lifted"
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new
 // revision restarts the stall budget. A record with no head (an issue) is
-// matched by reason alone.
+// matched by reason alone. The per-reason map answers first; a record
+// persisted before it existed falls back to the single scalar entry.
 func (r Record) StallFallbackFor(reason, head string) (string, bool) {
-	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
-		return "", false
-	}
 	head, recorded := strings.TrimSpace(head), strings.TrimSpace(r.StallHead)
 	if head != "" && recorded != "" && recorded != head {
+		return "", false
+	}
+	class := ReasonClass(reason)
+	if action, ok := r.StallActionsByReason[class]; ok && strings.TrimSpace(action) != "" {
+		return action, true
+	}
+	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != class {
 		return "", false
 	}
 	return r.StallAction, true
@@ -2883,7 +2897,9 @@ func (r Record) StallFallbackFor(reason, head string) (string, bool) {
 
 // NoteStallFallback records that action ended a spent stall budget for
 // reason's class on head at cycles. It is the ledger pkg/stallfallback reads
-// to perform a fallback once per reason and head.
+// to perform a fallback once per reason and head: the per-reason map keeps
+// every reason class that has spent its fallback on the recorded head, while
+// the scalar fields describe the latest entry.
 func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2891,11 +2907,31 @@ func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, 
 	if !ok || strings.TrimSpace(action) == "" {
 		return
 	}
+	head = strings.TrimSpace(head)
+	// Copy on write: Store.Get returns Record values whose maps can still
+	// share backing storage with the store, so the prior map is never
+	// mutated in place. On a head change the map starts empty: a new
+	// revision restarts every reason's budget.
+	actions := make(map[string]string, len(r.StallActionsByReason)+1)
+	if head == strings.TrimSpace(r.StallHead) {
+		for class, spent := range r.StallActionsByReason {
+			actions[class] = spent
+		}
+		if prior := strings.TrimSpace(r.StallAction); prior != "" {
+			if class := ReasonClass(r.StallReason); class != "" {
+				if _, ok := actions[class]; !ok {
+					actions[class] = prior
+				}
+			}
+		}
+	}
+	actions[ReasonClass(reason)] = strings.TrimSpace(action)
 	r.StallReason = ReasonClass(reason)
-	r.StallHead = strings.TrimSpace(head)
+	r.StallHead = head
 	r.StallCycles = cycles
 	r.StallAction = strings.TrimSpace(action)
 	r.StallAt = now
+	r.StallActionsByReason = actions
 	s.items[key] = r
 	s.dirty = true
 }

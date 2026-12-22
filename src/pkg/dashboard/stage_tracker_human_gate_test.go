@@ -11,6 +11,7 @@ import (
 func stageTrackerHumanGateJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
+		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_WORD"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
@@ -27,6 +28,13 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerHumanGateVerbs"),
 		jsFunc(t, html, "stageTrackerHumanGateStatusText"),
 		jsFunc(t, html, "stageTrackerHumanGateTip"),
+		jsFunc(t, html, "stageTrackerFinisherWhy"),
+		jsFunc(t, html, "stageTrackerNeedsHumanInnerHtml"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOf"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOnlyTip"),
+		jsFunc(t, html, "stageTrackerGateStatusSpan"),
+		jsFunc(t, html, "stageTrackerGateWrapHtml"),
+		jsFunc(t, html, "stageTrackerNeedsHumanOnlyHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbState"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVisible"),
@@ -43,6 +51,10 @@ func TestStageTrackerHumanGateWiring(t *testing.T) {
 	for _, want := range []string{
 		`function stageTrackerHumanGateReasons(item)`,
 		`function stageTrackerHumanGateHtml(item, shown, nowMs, subRows, opts)`,
+		`function stageTrackerNeedsHumanOf(item)`,
+		`function stageTrackerNeedsHumanOnlyTip(item)`,
+		`function stageTrackerNeedsHumanOnlyHtml(item)`,
+		`function stageTrackerNeedsHumanInnerHtml()`,
 		`function stageTrackerHumanGateSettling(button)`,
 		`function stageTrackerWireHumanGate(el)`,
 		`const STAGE_TRACKER_GATE_WORD = 'Needs human';`,
@@ -71,6 +83,12 @@ func TestStageTrackerHumanGateWiring(t *testing.T) {
 		`.ham-seg.active.ham-sentinel {`,
 		`function stageTrackerHeldWord(`,
 		`function stageTrackerSentinelAsSuffix(`,
+		// The other needs-human renderings the one pill replaced
+		// (operator, 2026-12-21).
+		`ham-finisher-person`,
+		`ham-needs-human-pill`,
+		`function stageTrackerNeedsHumanReveal(`,
+		`' · ' + reasons.map(r => r.key).join(', ')`,
 	} {
 		if strings.Contains(html, gone) {
 			t.Errorf("index.html still carries the chevron-word human gate %q", gone)
@@ -129,16 +147,19 @@ assert.ok(/<li class="ham-seg ham-activity-track active ham-human-gated ham-curr
 assert.ok(!/Needs human|Held ·|Sentinel alert/.test(visible(row)), 'no gate word on any chevron: ' + visible(row));
 assert.strictEqual(gates(row), 1, 'exactly one human-gate control: ' + row);
 assert.strictEqual(reasons(row), 'review sentinel', 'review verdict + sentinel alert stack (the 085 park is the review\'s own question, not a second reason): ' + reasons(row));
-assert.strictEqual(gateWord(row), 'Needs human · review, sentinel');
+assert.strictEqual(gateWord(row), 'Needs human', 'one word, reasons in the data attribute/hover');
+assert.strictEqual(reasons(row), 'review sentinel', 'the why stays discoverable once on the pill');
 assert.ok(gateTip(row).includes(question.replace(/\?/g, '?')) && gateTip(row).includes('touches .github/workflows'), 'the status hover is the question and the rule: ' + gateTip(row));
 assert.deepStrictEqual(verbs(row), ['Approve', 'Request changes…', 'Let hive decide', 'Confirm safe'], 'union of the review and sentinel verb sets, de-duplicated');
 assert.ok(row.includes('data-ham-gate-more') && /<template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu"[^>]*>[\s\S]*?Confirm safe/.test(row), 'the fourth verb waits in the … menu template: ' + row);
 assert.ok(!/ham-gate-menu-tpl[\s\S]*Let hive decide/.test(row), 'the menu holds only the folded verbs, not copies of the inline ones');
 assert.ok(!row.includes('ham-mod-needs-decision') && !row.includes('ham-lead-pill'), 'no needs-decision pill or loose lead buttons beside the gate: ' + row);
-// The operator's #20376 row: the amber pill read "Needs human · review,
-// sentinel" while only the Let hive decide dialog showed the red chip.
-// The row draws the same chip, through the same helper.
-assert.ok(row.includes('<span class="ham-plan-chip" title="') && row.includes('>' + STAGE_TRACKER_SENTINEL_ALERT_CHIP + '</span>') && row.includes(stageTrackerSentinelAlertChipHtml(stageTrackerSentinelTip(row17481))), 'the red sentinel chip sits beside the gate: ' + row);
+// The operator's #20376 row: the amber pill no longer repeats "sentinel";
+// the item draws one Sentinel pill in the badge position and the gate keeps
+// the reason for its verbs and hover.
+assert.strictEqual((row.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'exactly one Sentinel pill: ' + row);
+assert.ok(row.includes('aria-label="Sentinel">Sentinel</span>'), 'the pill is the one word, named for screen readers: ' + row);
+assert.ok(!row.includes('ham-plan-chip') && !row.includes('>sentinel<'), 'no second sentinel pill or word: ' + row);
 assert.ok(row.includes('<p class="ham-current-stage">') && row.includes('Needs human decision'), 'the expander line still names the decision');
 
 // (b) crux#139 / PR #140: a green, reviewed PR at 090 with a sentinel
@@ -156,10 +177,10 @@ assert.ok(/<li class="ham-seg ham-activity-track active ham-human-gated[^"]*" da
 assert.ok(!/Held|Sentinel alert|Needs human/.test(visible(row)), 'no held word on the Merge queue chevron: ' + visible(row));
 assert.strictEqual(gates(row), 1, row);
 assert.strictEqual(reasons(row), 'sentinel');
-assert.strictEqual(gateWord(row), 'Needs human · sentinel');
+assert.strictEqual(gateWord(row), 'Needs human');
 assert.ok(gateTip(row).includes('touches release signing'), 'the hover is the sentinel rule: ' + gateTip(row));
 assert.deepStrictEqual(verbs(row), ['Confirm safe', 'Let hive decide']);
-assert.ok(row.includes(stageTrackerSentinelAlertChipHtml(stageTrackerSentinelTip(row140))), 'the red sentinel chip stays beside the gate: ' + row);
+assert.strictEqual((row.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'one Sentinel pill stays beside the gate: ' + row);
 // The same PR with CI green: the Merge queue chevron is lit, amber, and still reads its own column word.
 const settled = stageTrackerRowHtml(Object.assign({}, row140, { ci_activity: { head: head140, state: 'passing', caption: 'CI green', checks_passed: 19, checks_total: 19, source: 'checks', observed_at: seen } }), stages, ctx);
 assert.ok(/<li class="ham-seg active[^"]*ham-human-gated"/.test(settled), 'the stage chevron wears the outline: ' + strip(settled));
@@ -186,7 +207,7 @@ const held = Object.assign({}, row17480, { number: 17490, modifiers: ['needs-dec
 row = stageTrackerRowHtml(held, stages, ctx);
 assert.strictEqual(gates(row), 1, row);
 assert.strictEqual(reasons(row), 'decision hold');
-assert.strictEqual(gateWord(row), 'Needs human · decision, hold');
+assert.strictEqual(gateWord(row), 'Needs human');
 assert.deepStrictEqual(verbs(row), ['Decide…', 'Approve', 'Let hive decide', 'Release hold'], '"Approve as-is" only when the decision stands alone');
 assert.ok(gateTip(row).includes('Held by @clubanderson'), 'the hover names the holder: ' + gateTip(row));
 assert.ok(!row.includes('ham-mod-hold">hold</span>'), 'the hold chip is folded into the gate');

@@ -235,6 +235,7 @@
         "DCO": {
           "Required": null
         },
+        "CoveredKeepOpen": null,
         "Engine": {
           "Mode": ""
         }
@@ -333,6 +334,8 @@
       "IntervalS": 600,
       "Model": "judge-small",
       "TranscriptLines": 400,
+      "ReasoningEffort": "none",
+      "MaxTokens": 300,
       "OnDivergence": "nudge",
       "ExemptAgents": [
         "scribe"

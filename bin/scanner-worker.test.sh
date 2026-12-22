@@ -26,6 +26,10 @@ export HIVE_SCANNER_CONFIG=/dev/null
 export HIVE_SCANNER_POLL_SEC=1
 export HIVE_SCANNER_CLAIM_TTL=1800
 export HIVE_SCANNER_TOKEN=test-token
+# The claim-mechanics cases below use generic lane rows without a `source`, so
+# they opt into "every source". The channel-disjointness cases (11-13) clear
+# this to exercise the real default, which is lane-only (`rework_author_owned`).
+export HIVE_SCANNER_REST_SOURCES="*"
 # `stop` tidies a tmux session by name; keep that away from any server the
 # caller is running.
 export TMUX_TMPDIR="$tmp/tmux"
@@ -93,6 +97,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             body = {}
         self.record(body)
+        if self.path.startswith("/api/contribute/worker-presence"):
+            self.send(200, {"ok": True})
+            return
         action = self.path.rsplit("/", 1)[-1].split("?")[0]
         repo, number = body.get("repo", ""), int(body.get("number") or 0)
         key = "%s#%s" % (repo, number)
@@ -158,7 +165,7 @@ printf '{"allowed":true,"role":"scanner","github_username":"tester"}\n' >"$gate_
 stub_agent="$tmp/stub/agent.sh"
 cat >"$stub_agent" <<'STUB'
 #!/bin/bash
-printf '%s\n' "$1" | sed -n 's/^Issue: \(.*\)$/\1/p' >>"$INVOCATIONS"
+printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
 if [[ -n "${STUB_SLEEP:-}" ]]; then
   # Sleep as a child the stub can take down when the worker aborts the turn.
   sleep "$STUB_SLEEP" &
@@ -498,7 +505,7 @@ for _ in $(seq 1 100); do
   [ "${n:-0}" -ge 2 ] && break
   sleep 0.1
 done
-printf '%s\n' "$1" | sed -n 's/^Issue: \(.*\)$/\1/p' >>"$INVOCATIONS"
+printf '%s\n' "$1" | sed -n 's/^Item: \(.*\)$/\1/p' >>"$INVOCATIONS"
 STUB
 chmod +x "$race_agent"
 export REQUESTS_FILE="$requests"
@@ -550,6 +557,131 @@ if [[ "$hb_slow" == "20" && "$hb_fast" == "5" && "$hb_local" == "600" ]]; then
   ok "an explicit renew interval never beats the hub lease slower than a third of claim_ttl_s"
 else
   bad "heartbeat clamp: slow=$hb_slow fast=$hb_fast local=$hb_local, want 20 5 600"
+fi
+
+# ── 11. channel disjointness: lane-only rework is taken, issues are not ─────
+state="$(instance case11)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/widget","number":61,"claim_key":"k61","source":"issue_lane"},
+  {"repo":"acme/widget","number":62,"claim_key":"k62","source":"rework_author_owned","stage":"stage/072-returned-to-contributor"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case11/ledger" \
+  "$WORKER" run --once >"$tmp/case11/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#62" ]]; then
+  ok "the REST poll claims lane-only rework and leaves issue_lane to the websocket"
+else
+  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#62 (rework only)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*61' )" == "0" ]]; then
+  ok "an issue_lane row is never claimed by the REST poll (websocket path unchanged)"
+else
+  bad "the REST poll claimed an issue_lane row the websocket owns"
+fi
+if grep -q 'source' "$tmp/case11/state/logs/worker.log"; then
+  ok "the claim log names the lane source it took"
+else
+  bad "the claim log does not name the lane source"
+fi
+
+# ── 12. a withheld row is never claimed ─────────────────────────────────────
+state="$(instance case12)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":63,"claim_key":"k63","source":"rework_author_owned"}
+],"withheld":[
+  {"repo":"acme/widget","number":64,"reason":"operator_hold","short":"operator hold"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case12/ledger" \
+  "$WORKER" run --once >"$tmp/case12/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#63" && "$(count_requests POST 'acme/widget.*64')" == "0" ]]; then
+  ok "a withheld row is not claimed while the offerable rework row is"
+else
+  bad "the worker touched a withheld row or missed the offerable one"
+fi
+
+# ── 13. an all-issue lane is the websocket's: this poll claims nothing ──────
+state="$(instance case13)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":65,"claim_key":"k65","source":"issue_lane"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case13/ledger" \
+  "$WORKER" run --once >"$tmp/case13/out.log" 2>&1
+if [[ ! -s "$INVOCATIONS" && "$(count_requests POST 'acme/widget')" == "0" ]]; then
+  ok "a lane of only websocket-served sources is left untouched by the REST poll"
+else
+  bad "the REST poll claimed websocket-served issue work"
+fi
+if grep -q 'none in the REST-only sources' "$tmp/case13/state/logs/worker.log"; then
+  ok "the log names the two channels' split instead of calling the lane empty"
+else
+  bad "the REST-only split was not reported"
+fi
+
+# ── 14. presence registers an IDLE scanner (zero rows was the bug) ──────────
+state="$(instance case14)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":0,"items":[]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case14/ledger" \
+  "$WORKER" run --once >"$tmp/case14/out.log" 2>&1
+presence_posts="$(count_requests POST 'worker-presence')"
+if (( presence_posts >= 1 )); then
+  ok "an idle scanner registers presence ($presence_posts heartbeat(s))"
+else
+  bad "an idle scanner sent no presence heartbeat"
+fi
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence")))
+          | .body | select(.role == "scanner" and (.instance|startswith("scanner-")))' \
+    "$requests" >/dev/null 2>&1; then
+  ok "the heartbeat names role=scanner and this worker's instance"
+else
+  bad "the presence heartbeat has the wrong role or instance"
+fi
+
+# ── 15. a turn that ends without pushing releases the claim ─────────────────
+state="$(instance case15)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":66,"claim_key":"k66","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case15/ledger" \
+  "$WORKER" run --once >"$tmp/case15/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*66.*completed')" == "1" ]]; then
+  ok "a turn that ends without pushing releases the hub claim immediately"
+else
+  bad "the no-push turn did not release the hub claim"
+fi
+if HIVE_SCANNER_LEDGER="$tmp/case15/ledger" "$CLAIM" list | grep -q 'acme_widget_66'; then
+  bad "the no-push turn left the local claim behind"
+else
+  ok "the no-push turn releases the local claim too"
+fi
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence")))
+          | .body | select((.items|length) == 0)' "$requests" >/dev/null 2>&1; then
+  ok "the worker's final heartbeat clears its active item"
+else
+  bad "the worker never sent an idle heartbeat after the turn"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

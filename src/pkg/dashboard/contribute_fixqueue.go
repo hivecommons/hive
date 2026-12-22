@@ -407,18 +407,22 @@ func (h *ContributeWSHub) maxParallelFixes() int {
 	return 2
 }
 
-// fixCapacity derives the contributor's fix capacity from what their relay
+// fixCapacity derives the relay connection's fix capacity from what it
 // advertised, bounded by contribute.max_parallel_fixes. The relay's
 // `max_parallel_fixes` counts fix sub-sessions BESIDE its primary session
 // (the relay's HIVE_MAX_PARALLEL_FIXES), so total sessions = declared+1; the
-// config leaf is the ceiling on that same count. An unadvertised relay reads
-// as capacity 1 without parallel sessions (preempt mode).
+// config leaf is the ceiling on that same count. The ceiling is per relay
+// connection (hivecommons/hive#25905): a contributor running several relays
+// can hold that many fixes on each, so their fleet-wide total is relays ×
+// capacity. An unadvertised relay reads as capacity 1 without parallel
+// sessions (preempt mode).
 func (h *ContributeWSHub) fixCapacity(c *ContributorConnection) fixqueue.Capacity {
 	cap := fixqueue.Capacity{Max: 1}
 	if c == nil {
 		return cap
 	}
-	// The queue is global; the slots are this contributor's own (#24841).
+	// The queue is global; the slots are this connection's own, not its
+	// contributor's (#24841, hivecommons/hive#25905).
 	if c.profile != nil {
 		cap.Holder = strings.ToLower(c.profile.GitHubUsername)
 	}
@@ -662,6 +666,15 @@ func (h *ContributeWSHub) dispatchFixes(conns []*ContributorConnection, boundary
 // the target is push-held from, or a PR whose branch the target's contributor
 // cannot push to — hivecommons/hive#25016).
 func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boundary bool) (*WSMessage, bool) {
+	// One dispatch pass at a time, hub-wide. The held count this pass books
+	// against is derived from the target's fixTasks, which the send records
+	// only at the end of the pass, so two racing passes (a nudge, a refill,
+	// the relay's own `ready`) could both read an empty slot set and book two
+	// fix tasks for one connection's capacity (hivecommons/hive#25905). The
+	// send stays inside the lock so the next pass sees the task this one
+	// booked.
+	h.fixDispatchMu.Lock()
+	defer h.fixDispatchMu.Unlock()
 	var target *ContributorConnection
 	var targetPong time.Time
 	for _, c := range conns {
@@ -689,6 +702,13 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 	var first *WSMessage
 	held := false
 	for {
+		// Slots are this connection's own, not the whole queue's and not its
+		// contributor's: several relays of one contributor share the global
+		// queue, and one relay holding a fix must not fill every other
+		// relay's slots (hivecommons/hive#25905). Recomputed each turn
+		// because sendFixTask adds the dispatch to the connection.
+		heldNow := h.connectionHeldFixes(target)
+		cap.Held = &heldNow
 		// hivecommons/hive#22732: a push to a relay that runs nothing has
 		// nothing to park or run beside, so it is a boundary dispatch too:
 		// no preempt/spawn sentence in the prompt, no preemption booked.
@@ -784,6 +804,55 @@ func fixTargetIdle(c *ContributorConnection) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.currentTask == nil && len(c.fixTasks) == 0 && c.unseenPrimaryFix == "" && !c.busyElsewhere
+}
+
+// connectionHeldFixes is how many fix tasks occupy the connection's slots: the
+// ones it holds, plus any of its contributor's dispatches that no live
+// connection holds (an orphan released at the next `ready`). It fills
+// fixqueue.Capacity.Held so the scheduler tests this connection's slots rather
+// than a queue-wide or contributor-wide in-flight count
+// (hivecommons/hive#25905). Counting orphans keeps a dispatch booked on a
+// dropped socket filling its contributor's slot instead of silently letting
+// two fixes run for one capacity (hivecommons/hive#21890). Read under
+// fixDispatchMu (dispatchFixesHeld), so no concurrent send can record a task
+// between this count and the booking that tests it.
+func (h *ContributeWSHub) connectionHeldFixes(c *ContributorConnection) int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	held := len(c.fixTasks)
+	login := ""
+	if c.profile != nil {
+		login = c.profile.GitHubUsername
+	}
+	c.mu.Unlock()
+	return held + h.orphanFixDispatches(login)
+}
+
+// orphanFixDispatches counts login's in-flight dispatches no live connection
+// holds and that are not still being sent. It is the same reading
+// releaseOrphanedFixes acts on, taken under fixSendMu so a dispatch mid-send
+// is never mistaken for an orphan (hivecommons/hive#24085).
+func (h *ContributeWSHub) orphanFixDispatches(login string) int {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return 0
+	}
+	h.fixSendMu.Lock()
+	inFlight := slices.DeleteFunc(h.fixQueue().InFlight(""), func(d fixqueue.Dispatch) bool { return h.fixSending[d.ID] })
+	h.fixSendMu.Unlock()
+	if len(inFlight) == 0 {
+		return 0
+	}
+	held := h.heldFixTaskIDs()
+	n := 0
+	for _, d := range inFlight {
+		if !held[d.ID] && strings.EqualFold(strings.TrimSpace(d.Holder), login) {
+			n++
+		}
+	}
+	return n
 }
 
 // dropClosedFixes removes PRs whose queued work no longer applies (closed,
@@ -1144,14 +1213,58 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 		// late.
 		return nil
 	}
-	// Dispatches other relays hold do not fill this relay's slots
-	// (hivecommons/hive#24841): with a free slot it takes ordinary work.
-	if sched.HeldBy(strings.ToLower(user)) == 0 {
+	// Fixes are queued and none could be handed to this relay. Refuse new
+	// work only when THIS connection is actually working a fixing claim: a
+	// live dispatch it holds (a live lease, or inside the acceptance window).
+	// A raw in-flight record outlives its relay — and an item queued from a
+	// stage-072 PR records itself, not a worker — so reading one as "in
+	// flight" refused the whole fixing lane for exactly the items that needed
+	// it (measured live, 2026-12-21). A fix another connection holds, even
+	// one of this contributor's, does not fill this connection's slots
+	// (hivecommons/hive#25905).
+	if h.connectionFixClaims(c, time.Now()) == 0 {
 		return nil
 	}
-	// Fixes are queued but every slot is busy: no new work until one
-	// finishes.
+	// This connection holds a live fixing claim: no new work until it finishes.
 	return h.taskUnavailable(taskUnavailableFixInFlight)
+}
+
+// connectionFixClaims counts the fix dispatches c is actually working now:
+// the dispatch is live by the scheduler's own reading (LiveInFlight - a live
+// lease or inside the acceptance window, so a dispatch nobody took cannot
+// count), c holds it, and its holder still has live presence. Counting is per
+// connection, so one relay's in-flight fix never refuses every other relay of
+// the same contributor (hivecommons/hive#25905).
+func (h *ContributeWSHub) connectionFixClaims(c *ContributorConnection, now time.Time) int {
+	if h == nil || c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	held := make(map[string]bool, len(c.fixTasks))
+	login := ""
+	if c.profile != nil {
+		login = c.profile.GitHubUsername
+	}
+	for id := range c.fixTasks {
+		held[id] = true
+	}
+	c.mu.Unlock()
+	if len(held) == 0 || login == "" {
+		return 0
+	}
+	// A dispatch whose holder's presence expired is not a claim: the relay
+	// stopped ponging, so new work is assignable again (hivecommons/hive#25724).
+	if p := h.Presence(context.Background(), login); !p.Registered || !p.Online {
+		return 0
+	}
+	claims := 0
+	for _, d := range h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow()) {
+		if !held[d.ID] {
+			continue
+		}
+		claims++
+	}
+	return claims
 }
 
 // selectFixOnlyTask answers a `ready` that set fix_only
@@ -2040,6 +2153,10 @@ func (h *ContributeWSHub) awaitFixTaskRefusal(taskID string, failed <-chan struc
 }
 
 // FixQueueStatus is the contributor's fix-queue view for the profile API.
+// The view is fleet-wide, not per connection: it reports the queue and the
+// in-flight set as the scheduler sees them, while dispatch tests each
+// connection's own slots against the same capacity
+// (hivecommons/hive#25905).
 func (h *ContributeWSHub) FixQueueStatus(username string) fixqueue.Status {
 	conns, _ := h.liveConnectionsFor(username, time.Now())
 	cap := fixqueue.Capacity{Max: 1}

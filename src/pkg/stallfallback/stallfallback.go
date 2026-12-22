@@ -169,6 +169,27 @@ var defaultRule = Rule{
 	NeverAuto: true,
 }
 
+// waitReasons are reason classes that end on their own: a workflow run on
+// the head is queued or running, and the reason changes when it finishes.
+// A stage that flaps while one is in flight is not a loop nobody acts on,
+// so the fallback never fires on them (Danathar/dns-failover#305, where a
+// 50-minute advisory job parked an approved, required-green PR for a person).
+var waitReasons = []string{
+	prstage.CIAwarenessReasonInFlight,
+}
+
+// isWaitReason reports whether class is one of waitReasons, alone or with
+// detail after a colon (`ci-in-flight:Agent tooling`).
+func isWaitReason(class string) bool {
+	class = strings.TrimSpace(class)
+	for _, r := range waitReasons {
+		if class == r || strings.HasPrefix(class, r+":") {
+			return true
+		}
+	}
+	return false
+}
+
 // Rules returns the fallback table, default row included, for docs and
 // tests that pin every entry to an actor and an outcome.
 func Rules() []Rule {
@@ -270,7 +291,7 @@ func Assess(history []stagelabels.Hop, reason, head string) Stall {
 	if rule.NeverAuto && s.Action != NeedsHuman {
 		s.Action = NeedsHuman
 	}
-	s.Spent = s.Cycles >= s.Budget
+	s.Spent = s.Cycles >= s.Budget && !isWaitReason(s.Class)
 	return s
 }
 

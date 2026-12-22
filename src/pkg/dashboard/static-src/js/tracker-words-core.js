@@ -124,12 +124,12 @@
       if (!clause) return '';
       return clause.length > STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX ? clause.slice(0, STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX - 1).replace(/\s+\S*$/, '') + '…' : clause;
     }
-    // The lit 045 / 085 chevron's caption: "Needs human · edits CI
-    // workflows" rather than a bare "Needs human decision". '' when no
-    // short reason is known (the plain stage word stands).
+    // The one needs-human label: exactly "Needs human", never a second
+    // variant with the reason glued on. '' when no short reason is known
+    // (the plain stage word stands). The reason rides the pill's hover and
+    // the row's detail line instead.
     function stageTrackerNeedsHumanWord(item) {
-      const short = stageTrackerNeedsHumanShort(item);
-      return short ? STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + short : '';
+      return stageTrackerNeedsHumanShort(item) ? STAGE_TRACKER_NEEDS_HUMAN_WORD : '';
     }
     // A decomposed parent at 010 (server `open_children` > 0, hive#16481)
     // reads "Tracking · 3/4" (children known) or "Tracking · 1 open child",
@@ -142,6 +142,40 @@
       const c = item.children;
       if (c && Number(c.total) > 0) return STAGE_TRACKER_TRACKING_WORD + ' · ' + (Number(c.completed) || 0) + '/' + Number(c.total);
       return STAGE_TRACKER_TRACKING_WORD + ' · ' + open + ' open child' + (open === 1 ? '' : 'ren');
+    }
+    // ONE word for an open row, shared by the strip and the headline:
+    // "Open" or "Open · <qualifier>". A stage/005-excluded item is ordinary
+    // open work that happens not to be on the ladder, so it reads through
+    // the same helper as every other open row and never as "Out of the
+    // pipeline" (operator directive, 2026-12-21). The qualifier is the
+    // item's own exclusion reason in the board's existing vocabulary
+    // (hold / blocked / umbrella / tracker / filtered / held for a person /
+    // open for discussion), so the reason stays visible in the row word.
+    function stageTrackerOpenQualifier(item) {
+      if (!item) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const reason = String(item.reason || '').trim();
+      const lower = reason.toLowerCase();
+      if (mods.indexOf('hold') >= 0 || lower.indexOf('held:') === 0) return 'hold';
+      if (mods.indexOf('blocked') >= 0 || lower.indexOf('blocked') === 0) return 'blocked';
+      if (item.umbrella) return 'umbrella';
+      if (item.is_tracker) return 'tracker';
+      if (lower.indexOf('standing meta issue') === 0) return 'tracker';
+      if (lower.indexOf('decided; remaining work held for a person') === 0) return 'held for a person';
+      if (lower.indexOf('open for discussion') === 0) return 'open for discussion';
+      // An RFC / proposal the filter sidelined keeps the board's own word
+      // for a discussion issue (stage 018's word) rather than "filtered".
+      const labels = (Array.isArray(item.labels) ? item.labels : []).map(l => String(l).toLowerCase());
+      if (labels.indexOf('proposal') >= 0 || labels.indexOf('kind/design') >= 0 || labels.indexOf('architecture discussion') >= 0 || /^\s*(?:\[rfc\]|rfc:)/i.test(String(item.title || ''))) return 'open for discussion';
+      if (lower.indexOf('outside the pipeline:') === 0) {
+        const bucket = reason.slice(reason.indexOf(':') + 1).trim().replace(/[_-]+/g, ' ');
+        return bucket || 'filtered';
+      }
+      return '';
+    }
+    function stageTrackerOpenWord(item) {
+      const q = typeof stageTrackerOpenQualifier === 'function' ? stageTrackerOpenQualifier(item) : '';
+      return q ? 'Open · ' + q : 'Open';
     }
     // Issue-slot placeholders for a closing reference whose title the server
     // could not resolve (the issue is closed and unreadable, or of unknown state).
@@ -267,6 +301,26 @@
     // 3", "· 2nd of 3") is what tells them apart — the owner could not
     // parse "queued-behind".
     const STAGE_TRACKER_TRAIN_STATE_WORD = { front: 'Queued for merge', 'queued-behind': 'Queued for merge', rebasing: 'Rebasing', 'rebase-exhausted': 'Needs human decision', 'duplicate-of': 'Duplicate of' };
+    // The plain-language merge-train state the row's stage area shows beside
+    // its rail (#15117's states, carried as merge_train.state from the
+    // prstage.MergeTrainState* constants). One phrase per state, so the words
+    // cannot drift. Only the states of a row that RIDES a train are keyed:
+    // duplicate-of, claim-conflict and admitted hold a PR OUT of the train
+    // (the server nils merge_train and carries the state on merge_gate or the
+    // overlap hint instead — stageTrackerApplyMergeTrain), so those rows wear
+    // no rail and no state chip; the gate pill, the claim-conflict caption
+    // and the overlap badge already say those states in words. The Go test
+    // TestMergeTrainStatePhraseTableIsComplete walks the prstage constants
+    // against both halves of that rule.
+    const STAGE_TRACKER_TRAIN_STATE_PHRASE = {
+      'front': 'merge train · front',
+      'queued-behind': 'merge train · rebase possible',
+      'rebasing': 'merge train · rebasing',
+      'rebase-exhausted': 'merge train · rebase failed · needs a person',
+    };
+    // States a person must resolve: the chip draws in the error colour so it
+    // reads as an ask, not a status.
+    const STAGE_TRACKER_TRAIN_STATE_PERSON = { 'rebase-exhausted': true };
     // merge_gate.state of a PR the queue holds because another open PR
     // fixes the same issue: "duplicate-of:15402" (merge_gate.duplicate_of
     // / duplicate_issue carry the numbers).
@@ -495,6 +549,26 @@
       }
       const word = STAGE_TRACKER_TRAIN_STATE_WORD[mt.state] || stageTrackerMergeGateStateWord(mt.state) || STAGE_TRACKER_TRAIN_STATE_WORD[STAGE_TRACKER_TRAIN_STATE_QUEUED];
       return p.pos > 0 ? word + ' · ' + stageTrackerOrdinal(p.pos) : word;
+    }
+    // Pure: the state's plain phrase ("merge train · rebase possible"), ''
+    // for a row that rides no train. Reads STAGE_TRACKER_TRAIN_STATE_PHRASE
+    // and nothing else, so every surface that shows the state shows one set
+    // of words.
+    function stageTrackerTrainStatePhrase(mt) {
+      if (!mt || !mt.state) return '';
+      return STAGE_TRACKER_TRAIN_STATE_PHRASE[String(mt.state)] || '';
+    }
+    // The row's stage-area chip: the plain state as visible text, so
+    // assistive tech reads it without a tooltip (the row's queue pill and
+    // strip hover already carry the train's lines — a chip adds no second
+    // hover), tinted by the rail accent and, for a state a person must
+    // resolve, by the error colour. '' for a row not in a train.
+    function stageTrackerTrainStateChipHtml(item) {
+      const mt = stageTrackerTrain(item);
+      const phrase = stageTrackerTrainStatePhrase(mt);
+      if (!phrase) return '';
+      const person = !!STAGE_TRACKER_TRAIN_STATE_PERSON[String(mt.state)];
+      return `<span class="ham-badge ham-train-state${person ? ' ham-train-state-person' : ''}" data-ham-train-state="${esc(String(mt.state))}">${esc(phrase)}</span>`;
     }
     // Pure: the member's countdown target in ms (eta_at, else now+eta_s);
     // 0 with no estimate.

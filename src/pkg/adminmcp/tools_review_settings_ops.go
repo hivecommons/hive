@@ -143,6 +143,8 @@ var reviewSettingsFields = []reviewSettingsField{
 		{key: "grants", kind: rsObjectList},
 		{key: "reviewer_limit_per_hour", kind: rsInt},
 		{key: "pr_limit_per_hour", kind: rsInt},
+		{key: "reviews_per_runner_per_hour", kind: rsInt},
+		{key: "pr_reviews_per_hour", kind: rsInt},
 	}},
 	// The governor settings read reports the effective review-bot threshold
 	// (classification.review_bots), which GET /api/config/review does not.
