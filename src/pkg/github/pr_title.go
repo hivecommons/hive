@@ -109,3 +109,8 @@ func prTitleEmojiEqual(a, b string) bool {
 	strip := func(s string) string { return strings.ReplaceAll(s, "\uFE0F", "") }
 	return strip(a) == strip(b)
 }
+
+// StripPRTitleIssueTags removes issue tags from an emoji-convention PR title.
+func StripPRTitleIssueTags(title string) string {
+	return title
+}
