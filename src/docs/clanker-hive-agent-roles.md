@@ -162,6 +162,9 @@ relay here (a known absence, never a missing presence source) or is a clanker
 identity, withheld as `owner_working` while the owner's own live clanker has
 it, and withheld as `in_flight` while a head the owner just pushed is still in
 CI or re-review, while its lane already holds the rework, or under a hold.
+A pushed head the hive has already evaluated and returned to the owner on that
+same head (`rework.reasked` on the tracker row) no longer counts as in flight:
+the rework is owed again and the item is offered.
 External contributors' PRs are never carried here: they stay on the nudge
 path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
@@ -192,7 +195,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The claim endpoint applies the same predicate, so a withheld head is refused `not_in_lane` rather than handed out behind the listing's back. |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -329,7 +332,13 @@ status is one of:
 - `held`: another worker holds it. The answer is `409` and names `held_by` and
   `expires_at`.
 - `not_held`: there was no claim to renew or release.
-- `not_in_lane`: the item is not in the role's lane now.
+- `not_in_lane`: the item is not in the role's lane now. On the reviewer lane,
+  an item that is in the review queue but withheld from the caller also
+  answers `not_in_lane`, with `withheld_reason` set to the code its row carries
+  under `withheld` (`review_settled`, `in_flight`, `review_stage`,
+  `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
+  says why. Skip the item rather than retry the claim: it comes back on its
+  own when its head or stage changes.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
@@ -372,9 +381,22 @@ bin/reviewer-farm.sh stop
 Each worker re-checks `GET /api/contribute/role-trust` on every cycle and
 refuses to start, or to continue, when the answer is not `allowed:true`. A
 grant removed in the dashboard therefore stops new work on the next cycle with
-no hive restart and no farm restart. After the gate, a worker reads the gated
-review queue from `GET /api/contribute/review-queue`, atomically claims one PR,
-runs one reviewer turn, and releases the claim if the turn fails.
+no hive restart and no farm restart. After the gate, a reviewer worker reads
+its lane from `GET /api/contribute/role-work?role=reviewer`, atomically claims
+one PR, runs one reviewer turn, and releases the claim if the turn fails.
+
+The lane, not the ranked review queue, is where a worker looks for work. The
+queue (`GET /api/contribute/review-queue`) lists every open PR and ranks
+reviewed heads above unreviewed ones within a class, so a worker that read one
+page of it and filtered locally could be handed a page of settled heads while
+claimable ones sat past the cutoff, never seen
+([#25953](https://github.com/hivecommons/hive/issues/25953)). The lane lists
+only the heads a reviewer can still claim, in the queue's order, and it is the
+same list `offerable_total` counts, so what the autoscaler scales the pool on
+is what a worker will take. A worker reads up to
+`HIVE_REVIEWER_FARM_QUEUE_LIMIT` rows of it (default and maximum 200, the
+hive's page cap). A farm started with another `HIVE_REVIEWER_FARM_ROLE` still
+reads the review queue.
 
 The farm's claim is TWO locks. The local `mkdir` ledger under its state
 directory serializes the workers on that machine; the hive's `role-work`
@@ -388,21 +410,40 @@ behaviour with one logged warning rather than failing the turn — which is
 also why the fallback is loud: while it lasts, workers on other machines may
 still pick the same PR.
 
-A worker offers a queue row when its current head is unreviewed (`reviewed`
+The hive decides which heads are reviewer work, once, for the listing, the
+count and the claim. A head is on the lane when it is unreviewed (`reviewed`
 false), or when the hive marks it `review_incomplete`: every perspective that
 reported approved and the head still owes the rest. `reviewed` alone is not
 enough, because the hive sets it as soon as one perspective is recorded. A head
 every perspective reported on is settled and is not offered again, whatever its
 `confidence_score`; that score is lowered by findings and capped by a
-changes_requested verdict, so it is not a coverage count. The hive applies the
-same rule on the lane itself: `GET /api/contribute/role-work?role=reviewer`
-offers only the claimable heads, reports the settled ones under `withheld` with
-reason `review_settled`, and its `offerable_total` counts the survivors, so a
-replica autoscaler reads real demand rather than queue size. Rows with
-`pending_since` set (a swarm dispatch in flight), rows outside
-`HIVE_REVIEWER_FARM_REPOS`, and, for a non-owner, rows the worker's own login
-authored are skipped. `review_incomplete` is computed by the hive, so a farm
-pointed at a hive that predates the field skips every reviewed row, as before.
+changes_requested verdict, so it is not a coverage count. `GET
+/api/contribute/role-work?role=reviewer` offers only the claimable heads,
+reports the settled ones under `withheld` with reason `review_settled` and the
+ones with a swarm dispatch in flight (`pending_since` on the queue) under
+`withheld` with reason `in_flight`, and its `offerable_total` counts the
+survivors, so a replica autoscaler reads real demand rather than queue size.
+The lane also withholds, with a named reason, the heads no verdict could be
+recorded for: PRs out of a review stage (`review_stage`), heads with a failed
+gating check (`review_red_ci`), the caller's own PRs (`review_own_pr`) and
+repositories outside the caller's verdict grant (`review_not_granted`); see
+the lane table above.
+
+On top of the lane a worker applies only what is its own to know. It skips
+rows outside `HIVE_REVIEWER_FARM_REPOS` and, for a non-owner, rows its own
+login authored (the lane row carries `author`). It passes over a row another
+worker holds, which is a row whose `claimed_by` is set and whose
+`claim_expires_at` is still ahead, without spending a claim call on it. A row
+whose `claim_expires_at` has passed carries a lapsed record, not a holder: the
+hive prunes it on the next claim, so the worker takes the row instead of
+skipping it. A record with no readable expiry is tried and the hub claim
+decides, and a record the worker's own instance left behind is retaken at
+once, because the hive answers a holder's own claim as a renewal. The worker
+still applies the `reviewed` / `review_incomplete` and `pending_since` checks
+to a row that carries those fields, which is the review-queue shape another
+role reads. A lane row carries neither, so a farm pointed at a hive that
+predates the lane's `in_flight` rule or its `author` field cannot skip those
+heads itself: upgrade the hive with the farm.
 
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
@@ -415,6 +456,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | role checked at the gate |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval |
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
@@ -564,13 +606,23 @@ or the record failed). The stale-holder check runs after the verdict grant and
 never names another contributor's holder; a claim held by a different login
 does not refuse a verdict.
 
-`bin/hive-review-verdict.sh` wraps the route and exits non-zero unless the
-hive answers `ok:true`:
+`bin/hive-review-verdict.sh` wraps the route; the HTTP answer IS the delivery
+result, and the script's exit status is the completion signal a caller checks:
 
 ```bash
 bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
+
+Exit 0 means the verdict is recorded — including a `409 duplicate` at the same
+head, which means it was already recorded and counts as success, never as a
+retry. Exit 3 is `red_ci`, a deliberate refusal on a head whose gating check
+is red: surface it and do not retry that head. Exit 4 is a `422 malformed`
+that survived the script's one repair (a summary over the schema's
+2000-character cap is truncated and resubmitted once). Exit 1 is any other
+refusal — a `stale_head` refusal means the PR moved past the judged head and
+the remedy is re-reviewing the current head — an answer that is not the
+hive's JSON, or an unreachable hive.
 
 It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
 A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,

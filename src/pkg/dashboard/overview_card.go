@@ -937,6 +937,10 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
 	case withheldReasonReviewSettled:
 		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
+	case withheldReasonReviewStage, withheldReasonReviewRedCI:
+		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
+	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)

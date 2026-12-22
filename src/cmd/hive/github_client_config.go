@@ -343,6 +343,14 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// a claim release on an issue whose covering PR the ledger already holds
 	// re-derives 040, not 010 (stage_facts_sink.go, ledgerCoveringPR).
 	client.SetPRClaimLookup(b.prClaimCoverLookup())
+	// The same ledger's churn history, so the issue stage sweep recomputes
+	// stage/040-covered-by-pr from the pull requests that are open now: an
+	// issue whose covering PRs all merged is restaged per its remaining ask
+	// instead of parking at 040 forever (hivecommons/hive#25910). The
+	// ledger loads lazily, so it is resolved per call.
+	client.SetIssueChurnLookup(func(repo string, number int) (github.IssueChurn, bool) {
+		return getClaimLedger(b.logger).Churn(repo, number)
+	})
 	// A marker this hive wrote is live only while its ledger still holds the
 	// claim (hivecommons/hive#13579, issue_claims.go). The ledger itself is
 	// built after this client (main.go), so the hive is resolved per call
