@@ -91,7 +91,7 @@ func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, rt crux.Runtime, lo
 // hive falls back to reconnect-only, exactly as external supervision.
 func (s *cruxRuntimeSupervision) start(ctx context.Context) {
 	if s.supervisor != nil {
-		go func() {
+		go runNamedLoop(s.logger, "crux-supervisor", func() {
 			err := s.supervisor.Run(ctx)
 			if errors.Is(err, cruxruntime.ErrBinaryNotFound) {
 				s.logger.Error("crux serve child supervision disabled: binary not found; set "+cruxconfig.BinaryEnvVar+" or "+cruxconfig.SuperviseEnvVar+"=external",
@@ -99,9 +99,9 @@ func (s *cruxRuntimeSupervision) start(ctx context.Context) {
 			} else if err != nil {
 				s.logger.Error("crux serve supervisor stopped", "error", err)
 			}
-		}()
+		})
 	}
-	go s.watch(ctx)
+	go runNamedLoop(s.logger, "crux-probe", func() { s.watch(ctx) })
 }
 
 // watch probes the runtime and keeps the fleet-report condition in step

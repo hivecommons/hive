@@ -396,7 +396,7 @@ func (b *boot) startSweepWorkers() func() {
 	for i, job := range jobs {
 		wg.Add(1)
 		job.interval = apiBudgetPacedSweepInterval(job.interval)
-		go func() {
+		go runNamedLoop(b.logger, "sweep-worker:"+job.name, func() {
 			defer wg.Done()
 			var skipLog sweepBudgetSkipLog
 			runSweepWorker(ctx, job, firstDelays[i], b.sweepConfig.Load, func(d time.Duration) loopTicker { return realTicker{time.NewTicker(d)} }, time.Now, func(cfg *config.Config, attempt uint64) {
@@ -423,7 +423,7 @@ func (b *boot) startSweepWorkers() func() {
 				}
 				b.logger.Info("governor sweep complete", "sweep", job.name, "wall_s", time.Since(started).Seconds())
 			})
-		}()
+		})
 	}
 	return func() { cancel(); wg.Wait() }
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"regexp"
 	"strings"
@@ -43,7 +44,7 @@ func TestShutdownHooksRunsBothArchiveAndDrain(t *testing.T) {
 			"rather than appended", got)
 	}
 
-	hooks.run()
+	hooks.run(discardLogger())
 
 	mu.Lock()
 	if !archived {
@@ -72,7 +73,7 @@ func TestShutdownHooksRunsBothArchiveAndDrain(t *testing.T) {
 	if got := plain.count(); got != 2 {
 		t.Fatalf("add() is destructive: count = %d after two registrations, want 2", got)
 	}
-	plain.run()
+	plain.run(discardLogger())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -105,7 +106,7 @@ func TestShutdownHooksAddUrgentRunsFirst(t *testing.T) {
 	hooks.add("other", record("other"))
 	hooks.addUrgent("drain", record("drain"))
 
-	hooks.run()
+	hooks.run(discardLogger())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -117,7 +118,9 @@ func TestShutdownHooksAddUrgentRunsFirst(t *testing.T) {
 
 // TestShutdownHooksPanicDoesNotSkipRemaining pins that one failing hook cannot
 // cost the others theirs. A panic inside the drain must not prevent the
-// kick-log archive from running, and vice versa.
+// kick-log archive from running, and vice versa. The contained panic must also
+// be LOGGED with the hook's name and panic value (hivecommons/hive#26055):
+// containment used to swallow the panic with no trace at all.
 func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 	var (
 		mu     sync.Mutex
@@ -132,13 +135,25 @@ func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 		ranAll = append(ranAll, "archive")
 	})
 
+	var sb strings.Builder
 	// Must not propagate the panic out of run().
-	hooks.run()
+	hooks.run(slog.New(slog.NewTextHandler(&sb, nil)))
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(ranAll) != 1 || ranAll[0] != "archive" {
 		t.Errorf("hooks after a panicking hook did not run: %v", ranAll)
+	}
+	out := sb.String()
+	for _, want := range []string{
+		"shutdown hook panicked",
+		"hook=boom",
+		"panic=hook exploded",
+		"stack=",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("contained panic log missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -146,13 +161,13 @@ func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 // before anything registered — a SIGTERM during early startup.
 func TestShutdownHooksZeroValueAndNilAreSafe(t *testing.T) {
 	var hooks shutdownHooks
-	hooks.run() // must not panic
+	hooks.run(nil) // must not panic
 	hooks.add("nil-fn", nil)
 	hooks.addUrgent("nil-urgent", nil)
 	if got := hooks.count(); got != 0 {
 		t.Errorf("nil hooks were registered: count = %d, want 0", got)
 	}
-	hooks.run()
+	hooks.run(discardLogger())
 }
 
 // TestMainRegistersBothPreShutdownHooks is a STRUCTURAL guard on the wiring in
@@ -192,7 +207,7 @@ func TestMainRegistersBothPreShutdownHooks(t *testing.T) {
 	}
 
 	// Ordering: hooks must run before cancel() in the signal goroutine.
-	runIdx := strings.Index(body, "preShutdownHooks.run()")
+	runIdx := strings.Index(body, "preShutdownHooks.run(b.logger)")
 	if runIdx < 0 {
 		t.Fatal("signal handler no longer runs the pre-shutdown hooks")
 	}

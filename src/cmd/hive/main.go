@@ -977,7 +977,7 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 		// termination grace, and a cycle still evaluating PRs when the
 		// process is killed leaves no close record (hivecommons/hive#24638).
 		evalCancel()
-		b.preShutdownHooks.run()
+		b.preShutdownHooks.run(b.logger)
 		cancel()
 	}()
 	return true
@@ -5386,7 +5386,7 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 // bootLaunch starts the dashboard listener and Discord bot, writes the
 // hive_restart audit marker, marks the pod Ready, and launches the
 // persistent agents in the background.
-func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps()) }
+func (b *boot) bootLaunch() { b.bootLaunchWith(defaultBootLaunchDeps(b.logger)) }
 
 func dashboardChatAllowedUsers(cfg *config.Config) []string {
 	if cfg == nil {

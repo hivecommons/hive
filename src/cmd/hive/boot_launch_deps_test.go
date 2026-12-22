@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -350,7 +351,7 @@ func TestBootLaunchWithAbortsLaunchOnShutdown(t *testing.T) {
 }
 
 func TestDefaultBootLaunchDepsWaitStaggerHonorsContext(t *testing.T) {
-	deps := defaultBootLaunchDeps()
+	deps := defaultBootLaunchDeps(discardLogger())
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if deps.waitStagger(ctx) {
@@ -359,4 +360,66 @@ func TestDefaultBootLaunchDepsWaitStaggerHonorsContext(t *testing.T) {
 	if deps.onDemandFromPack() == nil {
 		t.Fatal("onDemandFromPack should return a (possibly empty) map")
 	}
+}
+
+// TestSpawnNamedLoopRunsLoopAndLogsItsName covers the spawn-time half of
+// hivecommons/hive#26055: the production spawn no longer discards the loop
+// name it is handed, so each background loop is attributable in hive.log the
+// moment it starts.
+func TestSpawnNamedLoopRunsLoopAndLogsItsName(t *testing.T) {
+	var sb strings.Builder
+	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	done := make(chan struct{})
+	spawnNamedLoop(logger)("spawn-test-loop", func() { close(done) })
+	<-done
+	// The Info log precedes fn on the same goroutine, so once done is closed
+	// the log record is already written.
+	out := sb.String()
+	for _, want := range []string{"background loop started", "loop=spawn-test-loop"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("spawn log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestRunNamedLoopLogsStructuredTraceAndRepanics covers the recovery half of
+// hivecommons/hive#26055: a panicking loop leaves a structured error (loop
+// name, panic value, stack) in the daemon's slog pipeline, and the re-panic
+// that preserves the fail-fast process-death policy carries the original
+// panic value through. runNamedLoop is invoked on the test's own goroutine so
+// the re-panic can be observed directly; in production it runs on the
+// goroutine spawnNamedLoop starts, where the same re-panic kills the process.
+func TestRunNamedLoopLogsStructuredTraceAndRepanics(t *testing.T) {
+	var sb strings.Builder
+	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	var repanicked any
+	func() {
+		defer func() { repanicked = recover() }()
+		runNamedLoop(logger, "panic-test-loop", func() { panic("kaboom") })
+	}()
+	if fmt.Sprint(repanicked) != "kaboom" {
+		t.Fatalf("runNamedLoop must re-panic the loop's original panic value; got %v", repanicked)
+	}
+	out := sb.String()
+	for _, want := range []string{
+		"background loop started",
+		"background loop panicked",
+		"loop=panic-test-loop",
+		"panic=kaboom",
+		"stack=",
+		"goroutine", // the stack attribute carries a real runtime dump
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("panic trace log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestRunNamedLoopNilLoggerDoesNotPanic pins the defensive default: a nil
+// logger (no boot logger wired) falls back to slog.Default instead of
+// turning a loop start into its own panic inside the panic handler.
+func TestRunNamedLoopNilLoggerDoesNotPanic(t *testing.T) {
+	ran := make(chan struct{})
+	runNamedLoop(nil, "nil-logger-loop", func() { close(ran) })
+	<-ran
 }

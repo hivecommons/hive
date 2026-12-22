@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 )
 
@@ -69,22 +72,34 @@ func (s *shutdownHooks) addUrgent(name string, fn func()) {
 }
 
 // run executes every registered hook in registration order. It is safe to call
-// on a zero value and with no hooks registered.
-func (s *shutdownHooks) run() {
+// on a zero value and with no hooks registered. A nil logger falls back to
+// slog.Default(), which the daemon sets to its own logger at boot.
+func (s *shutdownHooks) run(logger *slog.Logger) {
 	s.mu.Lock()
 	hooks := make([]namedShutdownHook, len(s.hooks))
 	copy(hooks, s.hooks)
 	s.mu.Unlock()
 
 	for _, h := range hooks {
-		runShutdownHook(h)
+		runShutdownHook(logger, h)
 	}
 }
 
-// runShutdownHook isolates one hook's panic so a later hook still runs.
-func runShutdownHook(h namedShutdownHook) {
+// runShutdownHook isolates one hook's panic so a later hook still runs. The
+// panic is contained, not silenced (hivecommons/hive#26055): it is logged with
+// the hook's name, the panic value and the stack, so a hook that blows up
+// during shutdown leaves a trace instead of vanishing.
+func runShutdownHook(logger *slog.Logger, h namedShutdownHook) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	defer func() {
-		_ = recover()
+		if r := recover(); r != nil {
+			logger.Error("shutdown hook panicked; contained so later hooks still run",
+				"hook", h.name,
+				"panic", fmt.Sprint(r),
+				"stack", string(debug.Stack()))
+		}
 	}()
 	h.fn()
 }

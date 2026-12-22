@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/hivecommons/hive/crux"
@@ -40,9 +42,56 @@ type bootLaunchDeps struct {
 	serve       func(srv *dashboard.Server) error
 }
 
-func defaultBootLaunchDeps() bootLaunchDeps {
+// spawnNamedLoop is the production bootLaunchDeps.spawn (hivecommons/hive#26055):
+// every background loop the daemon starts at boot goes through here, so the
+// loop's name reaches the logs and a panic inside it leaves a structured
+// trace before the process dies. The name the caller hands spawn was
+// previously discarded (`go fn()`), which made a panicking loop
+// indistinguishable from any other crash in the raw runtime dump.
+func spawnNamedLoop(logger *slog.Logger) func(name string, fn func()) {
+	return func(name string, fn func()) {
+		go runNamedLoop(logger, name, fn)
+	}
+}
+
+// runNamedLoop is the shared body of the daemon's named background loops:
+// spawnNamedLoop starts it for the boot-time loops, and the long-lived loops
+// started elsewhere (sweep workers, sentinel/clanker event queues, agent
+// status relay, matrix ingest, crux supervision) start it directly with
+// `go runNamedLoop(...)`. It announces the loop by name, then runs fn; if fn
+// panics, it recovers just long enough to log the loop name, the panic value
+// and the stack through the daemon's slog pipeline, then re-panics.
+//
+// The process-death policy is deliberately UNCHANGED (#26055): a panic in a
+// background loop still kills the daemon, because the daemon runs supervised
+// (systemd / kubelet) and a restart is the only sound recovery from a panic —
+// it may have interrupted a mutation mid-flight. What changes is that the
+// death is now attributed: hive.log carries the structured error naming the
+// loop instead of only the unstructured runtime dump on stderr. The recover
+// must stay in this function's deferred closure for recover() to see the
+// panic; tests call runNamedLoop synchronously to observe the re-panic.
+func runNamedLoop(logger *slog.Logger, name string, fn func()) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Info("background loop started", "loop", name)
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		logger.Error("background loop panicked; re-panicking to keep fail-fast process death",
+			"loop", name,
+			"panic", fmt.Sprint(r),
+			"stack", string(debug.Stack()))
+		panic(r)
+	}()
+	fn()
+}
+
+func defaultBootLaunchDeps(logger *slog.Logger) bootLaunchDeps {
 	return bootLaunchDeps{
-		spawn: func(_ string, fn func()) { go fn() },
+		spawn: spawnNamedLoop(logger),
 		startDashChat: func(ctx context.Context, cfg dashchat.Config, agentNames []string, logger *slog.Logger) (*dashchat.Bot, error) {
 			bot := dashchat.NewBot(cfg, logger)
 			bot.SetAgentNames(agentNames)

@@ -122,7 +122,7 @@ func startAgentStatusRelay(ctx context.Context, logger *slog.Logger, dir string,
 		close(done)
 		return done
 	}
-	go func() {
+	go runNamedLoop(logger, "agent-status-relay", func() {
 		defer close(done)
 		t := time.NewTicker(agentStatusPollInterval)
 		defer t.Stop()
@@ -134,7 +134,7 @@ func startAgentStatusRelay(ctx context.Context, logger *slog.Logger, dir string,
 				processAgentStatusRequestsOnce(logger, dir, statuses, time.Now)
 			}
 		}
-	}()
+	})
 	if logger != nil {
 		logger.Info("agent status relay started", "dir", dir)
 	}
