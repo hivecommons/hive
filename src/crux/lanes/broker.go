@@ -61,16 +61,36 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 	// health endpoint still green. Log lines never carry payloads or
 	// credentials: the async error text is scrubbed, the state changes
 	// carry no error at all.
+	// The caller's own connection callbacks must keep firing: nats.go keeps
+	// only the last handler of each kind, so read what the caller set and
+	// chain it after the broker's logging instead of replacing it.
+	var caller nats.Options
+	for _, option := range options {
+		if option != nil {
+			_ = option(&caller)
+		}
+	}
 	options = append(options, nats.Name("crux-lanes"), nats.Timeout(cfg.Timeout),
 		nats.MaxReconnects(-1), nats.ReconnectWait(time.Second), nats.ReconnectBufSize(0),
-		nats.DisconnectHandler(func(*nats.Conn) {
+		nats.DisconnectErrHandler(func(nc *nats.Conn, err error) {
 			b.logger().Warn("crux lanes: broker connection lost")
+			if caller.DisconnectedErrCB != nil {
+				caller.DisconnectedErrCB(nc, err)
+			} else if caller.DisconnectedCB != nil {
+				caller.DisconnectedCB(nc)
+			}
 		}),
-		nats.ReconnectHandler(func(*nats.Conn) {
+		nats.ReconnectHandler(func(nc *nats.Conn) {
 			b.logger().Warn("crux lanes: broker connection reestablished")
+			if caller.ReconnectedCB != nil {
+				caller.ReconnectedCB(nc)
+			}
 		}),
-		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+		nats.ErrorHandler(func(nc *nats.Conn, sub *nats.Subscription, err error) {
 			b.logger().Warn("crux lanes: broker error", "err", logscrub.ScrubString(err.Error()))
+			if caller.AsyncErrorCB != nil {
+				caller.AsyncErrorCB(nc, sub, err)
+			}
 		}))
 	nc, err := nats.Connect(cfg.URL, options...)
 	if err != nil {
