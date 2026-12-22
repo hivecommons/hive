@@ -872,8 +872,10 @@ func externalVerdictPerspectiveList(reports []review.PerspectiveReport) string {
 }
 
 // reviewerAdjudicationMarker matches the reviewer lane's "REVIEWER
-// ADJUDICATION:" verdict prefix in any case.
-var reviewerAdjudicationMarker = regexp.MustCompile(`(?i)reviewer\s+adjudication\s*:`)
+// ADJUDICATION:" verdict prefix in any case, and with the dotted/dotless i
+// variants Unicode case folding does not unify (U+0131, U+0130). It must match
+// a superset of what AdjudicationClears accepts (pr_adjudication_reviews.go).
+var reviewerAdjudicationMarker = regexp.MustCompile(`(?i)rev[iıİ]ewer\s+adjud[iıİ]cat[iıİ]on\s*:`)
 
 // sanitizeExternalReviewText neutralises everything a submitted body must not
 // be able to do when the hive posts it as a review under its own App

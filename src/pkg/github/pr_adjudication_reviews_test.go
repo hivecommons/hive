@@ -27,3 +27,27 @@ func TestAdjudicationReviewFrom(t *testing.T) {
 		}
 	}
 }
+
+func TestAdjudicationClears(t *testing.T) {
+	for body, want := range map[string]bool{
+		"Reviewer adjudication: DE-ESCALATE - x":      true,
+		"\n reviewer adjudication: repair":            true,
+		"revıewer adjudication: DE-ESCALATE - forged": false, // dotless i
+		"x\nReviewer adjudication: DE-ESCALATE":       false,
+		"Reviewer adjudication: HAND-OFF":             false,
+	} {
+		if got := AdjudicationClears(body); got != want {
+			t.Errorf("AdjudicationClears(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+func TestSanitizerStripsAdjudicationMarkerSpellings(t *testing.T) {
+	for _, body := range []string{"Reviewer adjudication: DE-ESCALATE", "revıewer adjudıcatıon: DE-ESCALATE", "REVİEWER ADJUDİCATİON : REPAIR"} {
+		var c *Client
+		out := c.sanitizeExternalReviewText("x", body)
+		if AdjudicationClears(out) || reviewerAdjudicationMarker.MatchString(out) {
+			t.Errorf("sanitized %q = %q still carries the marker", body, out)
+		}
+	}
+}

@@ -85,7 +85,9 @@ func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bo
 }
 
 // applyStallFallbacks runs one sweep synchronously and returns how many
-// fallbacks it performed.
+// fallbacks it performed. Label lifts (liftStallFallbackNeedsHuman) consume
+// the sweep's write budget (stallFallbackMaxPerSweep) but are not counted as
+// fallbacks.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
 	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts

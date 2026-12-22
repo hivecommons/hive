@@ -37,40 +37,28 @@ func stallFallbackLiftCandidate(it StageTrackerItem, rec stagelabels.Record) boo
 	return ci != nil && ci.State == "passing" && ci.Head != "" && ci.Head == it.Head
 }
 
-// Adjudication markers, as the reviewer lane's policy defines them
-// (src/policies/reviewer-lane.md "Reviewer adjudication", mirrored in
-// src/pkg/policies/defaults/reviewer-lane.md). A wording change there must be
-// made here too, or the lift silently stops firing. The policy requires the
-// marker on the review body's first line.
-const (
-	adjudicationMarkerDeEscalate = "REVIEWER ADJUDICATION: DE-ESCALATE"
-	adjudicationMarkerRepair     = "REVIEWER ADJUDICATION: REPAIR"
-)
-
-// adjudicationVerdictLine returns body's first non-blank line, upper-cased.
-func adjudicationVerdictLine(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return strings.ToUpper(line)
-		}
-	}
-	return ""
-}
-
 // adjudicatorClearedHead reports whether appLogin submitted a DE-ESCALATE or
 // REPAIR adjudication on head after since (the stall fallback's own time). The
 // marker must open the review body (the reviewer-lane policy puts it on the
 // first line), so a relayed or external review that merely quotes it does not
 // count. A hand-off, another author's review, an older head, or a review from
-// before the stall does not count either. Marker strings: see the constants
-// above and src/policies/reviewer-lane.md.
-func adjudicatorClearedHead(reviews []ghpkg.AdjudicationReview, appLogin, head string, since time.Time) bool {
+// before the stall does not count either. appLogins are the hive App
+// identities a review can be posted under (author App, and the reviewer App
+// when reviews are relayed as it); the review author must be a bot account
+// named by one of them. Marker strings: ghpkg.AdjudicationClears.
+func adjudicatorClearedHead(reviews []ghpkg.AdjudicationReview, appLogins []string, head string, since time.Time) bool {
 	for _, r := range reviews {
-		if r.Author != appLogin || r.CommitID != head || !r.SubmittedAt.After(since) {
+		if !r.AuthorIsBot || r.CommitID != head || !r.SubmittedAt.After(since) {
 			continue
 		}
-		line := adjudicationVerdictLine(r.Body)
-		if strings.HasPrefix(line, adjudicationMarkerDeEscalate) || strings.HasPrefix(line, adjudicationMarkerRepair) {
+		isApp := false
+		for _, l := range appLogins {
+			if sameHiveLogin(r.Author, l) {
+				isApp = true
+				break
+			}
+		}
+		if isApp && ghpkg.AdjudicationClears(r.Body) {
 			return true
 		}
 	}
@@ -88,12 +76,14 @@ func sameHiveLogin(a, b string) bool {
 
 // needsHumanRelabeledByOther reports whether anyone but appLogin labeled
 // needs-human in events (the timeline after the stall fallback's StallAt). The
+// actor must be a bot account named appLogin: a person whose login equals the
+// App's slug is still someone else. The
 // fallback's own labeling is the app's, so it is ignored whether or not
 // GitHub's timestamp falls inside the window; an event with no named actor
 // counts as someone else's, so the lift errs toward keeping the label.
 func needsHumanRelabeledByOther(events []ghpkg.IssueEvent, appLogin string) bool {
 	for _, e := range events {
-		if e.Event == "labeled" && strings.EqualFold(e.Label, config.DefaultNeedsHumanLabel) && !sameHiveLogin(e.Actor, appLogin) {
+		if e.Event == "labeled" && strings.EqualFold(e.Label, config.DefaultNeedsHumanLabel) && !(e.ActorIsBot && sameHiveLogin(e.Actor, appLogin)) {
 			return true
 		}
 	}
@@ -110,8 +100,9 @@ func (s *Server) liftStallFallbackNeedsHuman(ctx context.Context, it StageTracke
 		return false
 	}
 	gh := s.deps.GHClient
+	appLogins := gh.AdjudicatorLogins()
 	appLogin := strings.TrimSpace(gh.AppBotLogin())
-	if appLogin == "" {
+	if appLogin == "" || len(appLogins) == 0 {
 		return false
 	}
 	if detail, paused := s.repoWritesPaused(it.Repo); paused {
@@ -124,7 +115,7 @@ func (s *Server) liftStallFallbackNeedsHuman(ctx context.Context, it StageTracke
 		s.logger.Warn("stall fallback lift: reading reviews failed", "repo", it.Repo, "number", it.Number, "error", err)
 		return false
 	}
-	if !adjudicatorClearedHead(reviews, appLogin, it.Head, rec.StallAt) {
+	if !adjudicatorClearedHead(reviews, appLogins, it.Head, rec.StallAt) {
 		return false
 	}
 	events, err := gh.IssueTimelineSince(ctx, it.Repo, it.Number, rec.StallAt)
@@ -132,6 +123,8 @@ func (s *Server) liftStallFallbackNeedsHuman(ctx context.Context, it StageTracke
 		s.logger.Warn("stall fallback lift: reading the timeline failed", "repo", it.Repo, "number", it.Number, "error", err)
 		return false
 	}
+	// The fallback's needs-human is the author App's; the reviewer App never
+	// labels it, so a label from any other actor keeps it.
 	if needsHumanRelabeledByOther(events, appLogin) {
 		return false
 	}

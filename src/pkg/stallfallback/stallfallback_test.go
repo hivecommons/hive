@@ -302,3 +302,24 @@ func TestFailedRunFlapStillFiresFallback(t *testing.T) {
 		t.Fatalf("Next = (%q, ok=%v), want needs-human for a failed run that keeps flapping", action, ok)
 	}
 }
+
+func TestNextLiftedNeedsHumanIsTerminal(t *testing.T) {
+	reason, head := ReasonAuthorPermissionMissing, "abc123"
+	rec := stagelabels.Record{
+		History:     crux210History(),
+		StallReason: reason,
+		StallHead:   head,
+		StallAction: stagelabels.StallActionNeedsHumanLifted,
+	}
+	stall := Evaluate(rec, reason, head)
+	if !stall.Spent || !stall.Applied || string(stall.AppliedAction) != stagelabels.StallActionNeedsHumanLifted {
+		t.Fatalf("Evaluate = %+v, want spent with the lifted action applied", stall)
+	}
+	if action, _, ok := Next(rec, reason, head); ok {
+		t.Fatalf("Next after a lifted needs-human = %q, want no action (no re-park of the same head)", action)
+	}
+	// A new head is a new loop: the lift does not carry over.
+	if _, ok := rec.StallFallbackFor(reason, "other-head"); ok {
+		t.Fatal("lifted record answered for a different head")
+	}
+}
