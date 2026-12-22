@@ -758,7 +758,12 @@ between. Two mechanisms close that gap
   (no update for 24h) **and** the later PR is green does the hive ask the
   owner: the later PR is parked `needs-human` → `stage/085-needs-decision`
   with a comment naming both PRs and the check states
-  (`duplicate-fix-escalated`). A closed issue is left to the supersession
+  (`duplicate-fix-escalated`). That park clears with its cause: once the
+  keeper PR the notice named closes or merges, the pick it asked for is
+  answered on the forge and the supersession release lifts the hive's own
+  `needs-human` (with `hive/supersession-pending`) on a later pass, exactly
+  as it does for its own escalation
+  ([#25966](https://github.com/hivecommons/hive/issues/25966)). A closed issue is left to the supersession
   sweep, held / `do-not-merge` PRs are skipped, a PR already carrying the
   sweep's `<!-- hive:duplicate-fix -->` marker is never written to again,
   and at most 10 writes are made per pass. A stage-074 **adoption pair** is
