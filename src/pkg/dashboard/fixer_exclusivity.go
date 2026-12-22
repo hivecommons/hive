@@ -49,7 +49,8 @@ import (
 // the lane store's methods take no hub lock. Nothing is taken in the reverse
 // direction, so the order cannot cycle. The mutex is held across in-memory
 // reads plus the lane ledger's own lock/refresh/persist step (which the lane
-// store's mutex already spans); it is never held across a GitHub read. The
+// store's mutex already spans) and the handler's small buffered JSON answer;
+// it is never held across a GitHub read. The
 // dispatch pass does its GitHub work (takeableFixes, dropClosedFixes) BEFORE
 // bookFixDispatch takes it.
 //
@@ -309,9 +310,8 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
 	claims := s.clankerLaneClaims()
 	claims.fixerExclusionMu.Lock()
-	// Once-guarded: the handler releases as soon as its claim is written
-	// (never across the HTTP answer) and also defers the call for every
-	// other exit.
+	// Once-guarded: the handler defers the call and also makes it early on
+	// a refusal, before it writes the answer.
 	var once sync.Once
 	unlock = func() { once.Do(claims.fixerExclusionMu.Unlock) }
 	if own, ok := claims.liveClaim(role, repo, number); ok && strings.EqualFold(own.Holder, holder) {

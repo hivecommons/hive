@@ -175,8 +175,7 @@ item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
 own creation age. The relay's websocket selector applies the same order to the
 issues and the fix queue, so a lane worker and a relay never disagree about
-what is next there, and they never both hold one pull request (see
-[One pull request, one fixer](#one-pull-request-one-fixer)). Author-owned rework is the exception: the websocket
+what is next there. Author-owned rework is the exception: the websocket
 selector never serves a row the fix queue does not carry, so those items are
 reachable only through this REST lane and its claim endpoint.
 
