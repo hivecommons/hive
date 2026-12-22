@@ -1,11 +1,11 @@
-# How builds move from candidate to stable (v5)
+# How builds move from candidate to stable (v6)
 
-<a id="stable-chases-candidate-and-is-always-24-hours-behind-it-v5-line"></a>
+<a id="stable-chases-candidate-and-is-always-24-hours-behind-it-v6-line"></a>
 
 **For release maintainers promoting images, not owners waiting for one hive
 to update.** For the latter, use the [individual-hive update timeline](release-channels.md#what-happens-to-your-hive-after-stable-moves).
 
-Normally a v5 build must be at least **24 hours old** before it can move from
+Normally a v6 build must be at least **24 hours old** before it can move from
 `candidate` to `stable`. The workflow chooses the newest eligible build that
 passes the promotion checks. Blocked checks, a pause, or delayed workflow
 execution can make promotion take longer. A documented emergency exception
@@ -15,7 +15,7 @@ can shorten the wait; “always 24 hours behind” is not a guarantee.
 
 - **Channel:** a moving label for a published image; **digest:** its exact registry identifier.
 - **Soak:** the waiting/observation period, normally `SOAK_HOURS=24`, measured from that build's successful `docker.yml` completion.
-- **Build / generation:** one successful v5 `docker.yml` run / that run's number.
+- **Build / generation:** one successful v6 `docker.yml` run / that run's number.
 - **Smoke signal:** a maintained hive's healthy heartbeat and restart evidence.
 - **Chases candidate:** stable follows the newest build old enough to qualify, not necessarily today's candidate tip.
 - **Compare-and-set guard:** re-read the published generation before moving tags and stop if it changed; the registry update itself is not atomic.
@@ -26,8 +26,8 @@ Read [Promotion rule](#promotion-rule) for the policy and hard gates,
 
 ## Goals
 
-- Keep `candidate` fast: it should move on every green `v5` release build.
-- Keep `stable` predictable: when `v5` is busy and the promotion workflow runs
+- Keep `candidate` fast: it should move on every green `v6` release build.
+- Keep `stable` predictable: when `v6` is busy and the promotion workflow runs
   hourly, `stable` lags `candidate` by 24 to 25 hours, not by a quiet period.
 - Make longer lag explicit: failed gates, pauses, and workflow delays can keep
   stable behind. A completed evaluation names the gate and build it is holding.
@@ -35,14 +35,14 @@ Read [Promotion rule](#promotion-rule) for the policy and hard gates,
 
 ## Promotion rule
 
-`candidate` follows successful v5 builds. Promotion moves `stable` to
+`candidate` follows successful v6 builds. Promotion moves `stable` to
 already-built manifest-list digests for `hive`, `hive-contributor`, and
 `hive-hub`; it does not rebuild them.
 
 At each hourly evaluation, the workflow finds the newest build newer than the
 current `stable` generation whose own `docker.yml` completion time is at least
 `SOAK_HOURS` old. That is the build `candidate` pointed at 24 hours ago. No quiet
-period is ever required: if `v5` keeps merging, newer builds may keep moving
+period is ever required: if `v6` keeps merging, newer builds may keep moving
 `candidate`, but the build that just crossed the 24-hour line remains the one
 considered for `stable`.
 
@@ -60,13 +60,13 @@ The workflow moves `stable` to that build only when these hard gates pass:
    build's commit.
 3. **No open blocker:** no open issue label explicitly marks the candidate
    digest, release tag, or included fix set as a `release-blocker` for the stable
-   (v5) line.
+   (v6) line.
 4. **Maintained-hive smoke signal:** at least one maintained hive has reported a
    healthy heartbeat with zero crash restarts in the soak window. The preferred
-   evidence is a maintained hive on the exact build being promoted. When `v5` is
+   evidence is a maintained hive on the exact build being promoted. When `v6` is
    busy and the exact build has already been superseded, the workflow may use a
    healthy maintained hive on any later `candidate` build in the same monotonic
-   `v5` docker.yml lineage — not only the current one, since on a busy day
+   `v6` docker.yml lineage — not only the current one, since on a busy day
    `candidate` moves faster than spokes auto-update (#10042). The hub reports
    each candidate-channel hive's build generation; surviving a later build is
    conservative smoke evidence for an older build in the same line, and it is
@@ -88,14 +88,14 @@ later hourly run, `stable` moves again whenever another newer build crosses the
 24-hour line.
 
 Two promotion runs never execute at the same time: `promote-stable.yml` declares
-a GitHub Actions `concurrency` group (`stable-promotion-v5`,
+a GitHub Actions `concurrency` group (`stable-promotion-v6`,
 `cancel-in-progress: false`), so a scheduled or manually dispatched run waits
 for any in-progress run to finish before it starts. Because repository-wide
 `schedule:` delivery is starved, the workflow also triggers on completion of
-`Tagged Release` (`workflow_run`, v5 only); a `gate` job skips the run when
+`Tagged Release` (`workflow_run`, v6 only); a `gate` job skips the run when
 another run's `promote` job ran (or is running) within the last 30 minutes. Runs
 whose own gate skipped `promote` do not count, so skip-only runs cannot chain
-and starve promotion on a busy `v5` (#11196). GitHub serialises the
+and starve promotion on a busy `v6` (#11196). GitHub serialises the
 runs; the workflow itself does not need an atomic primitive. As a second,
 independent guard, immediately before publishing the run re-reads each image's
 current `stable` generation and requires it to be unchanged from the decision
@@ -116,11 +116,11 @@ for when an individual hive follows that tag.
 ## CI enforcement
 
 The existing release build continues to publish immutable short-SHA tags and move
-`candidate`; it no longer moves `stable` on every `v5` merge. The
+`candidate`; it no longer moves `stable` on every `v6` merge. The
 `Promote Stable Channel` workflow runs hourly and can also be manually dispatched.
 It:
 
-1. Reads current stable generations, then scans successful v5 `docker.yml`
+1. Reads current stable generations, then scans successful v6 `docker.yml`
    runs newest-to-oldest. It remembers the next unsoaked build's `eligible_at`
    while selecting the newest build that crosses the age threshold.
 2. Applies the four hard gates in [Promotion rule](#promotion-rule), using
@@ -134,7 +134,7 @@ workflow selects, checks, and records it.
 
 The hub dashboard's release-channel block has a play/pause control on the
 `stable` row for hub admins. Play is the default: scheduled runs advance `stable`
-to the newest build that crossed the 24-hour line, so when `v5` is busy and the
+to the newest build that crossed the 24-hour line, so when `v6` is busy and the
 cron is hourly, `stable` stays 24 to 25 hours behind `candidate`. No quiet period
 is required. Pause records the admin and timestamp, shows "paused" next to any
 behind count, and stops scheduled and manual stable-promotion runs until an admin
@@ -245,14 +245,15 @@ all four:
 
 2. **The smoke signal the exception skipped.** At least one maintained hive
    tracking `stable` reports a healthy heartbeat on the promoted digest. On the
-   hub's **My Hives** page the version pill reads `stable (v5)`; if it reads
+   hub's **My Hives** page the version pill reads `stable (v6)` — the branch
+   the promoted digest was built from; if it reads
    `stable (<short digest>)` the hub could not attribute the digest to a tracked
    branch, and if it reads `stable (?)` the channel tag did not resolve at all
    (see [release-channels.md](release-channels.md#the-version-pill-stable-v5)).
    Record which hive reported it.
 
 3. **The gate works unassisted.** The next scheduled `promote-stable.yml` run
-   promotes a v5 build on the normal path — step-summary decision `promote`
+   promotes a v6 build on the normal path — step-summary decision `promote`
    with reason `all stable chases-candidate promotion gates passed`, no
    exception note:
 

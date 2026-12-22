@@ -133,10 +133,12 @@ the new line's branch unless noted:
    [roadmap.md](roadmap.md) ("Release status and operator action") and
    `ROADMAP.md` ("Release lines at a glance") are enforced on the default
    branch: `src/scripts/check-roadmap-lines.sh` (a job in
-   docs-link-check.yml) fails until they carry a row for every
-   `release_lines` entry, mark non-release lines as retired, and put each
-   channel word (`edge`, `candidate`, `stable`) only in the owning line's
-   row ([#26017](https://github.com/hivecommons/hive/issues/26017)).
+   docs-link-check.yml) fails until both tables carry a row for every
+   `release_lines` entry and mark non-release lines as retired, and, in the
+   roadmap.md operator table only, each channel word (`edge`, `candidate`,
+   `stable`) appears only in the owning line's row — `ROADMAP.md`'s
+   at-a-glance rows carry transitional channel detail, so the channel-word
+   rule exempts them ([#26017](https://github.com/hivecommons/hive/issues/26017)).
 
 ## What it checks
 
