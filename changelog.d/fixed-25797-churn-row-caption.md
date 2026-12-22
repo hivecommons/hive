@@ -1,1 +1,0 @@
-- The Activity monitor no longer says the scanner will pick up an issue that the contributor queue holds back because several pull requests already merged or closed on it. The row now names the maintainer and the two ways forward: close it, or add `hive: churn-triaged` ([#25797](https://github.com/hivecommons/hive/issues/25797)).
