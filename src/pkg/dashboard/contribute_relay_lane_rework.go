@@ -91,6 +91,10 @@ const (
 	// `ready` (laneReworkMaxAccessReads), or the `ready` had already queued
 	// laneReworkMaxHandouts rows; the next one looks again.
 	filterReworkNotChecked = "rework_not_checked_yet"
+	// filterReworkResidentFixer: the hive's resident fixer is working the PR
+	// (a delivered fix kick on its current head, inside
+	// review.pending_fix_ttl).
+	filterReworkResidentFixer = "rework_resident_fixer"
 	// filterReworkQueuedCannotPush: fixes waiting in the fix queue that this
 	// relay may not take.
 	filterReworkQueuedCannotPush = "rework_queued_cannot_push"
@@ -249,7 +253,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			continue
 		}
 		if row.ClaimedBy != "" && row.ClaimExpiresAt.After(now) {
-			filtered[filterReworkClaimed]++
+			if row.residentFixer {
+				// The hive's own fixer is on this head: one worker per PR,
+				// the fixer included (hivecommons/hive#26253).
+				filtered[filterReworkResidentFixer]++
+			} else {
+				filtered[filterReworkClaimed]++
+			}
 			continue
 		}
 		if config.RepoMatchesAny(repo, row.Repo, cfg.Hub.DisabledRepos) {
@@ -271,11 +281,15 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		author := nonEmpty(strings.TrimSpace(row.Author), rec.Author)
 		own := author != "" && strings.EqualFold(author, login)
-		if !own && !takeover {
+		// A hive-authored row has no author relay to keep it for: the hive
+		// opened it, and any contributor's relay that holds the role and can
+		// deliver the fix may take it (hivecommons/hive#26253). Neither
+		// contribute.rework_takeover nor the author's first refusal applies.
+		if !own && !row.HiveAuthored && !takeover {
 			filtered[filterReworkOtherAuthor]++
 			continue
 		}
-		if !own && h.laneReworkAuthorFirst(author, rec, now) {
+		if !own && !row.HiveAuthored && h.laneReworkAuthorFirst(author, rec, now) {
 			filtered[filterReworkAuthorFirst]++
 			continue
 		}

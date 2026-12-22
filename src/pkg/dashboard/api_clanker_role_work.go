@@ -227,6 +227,20 @@ type clankerRoleWorkItem struct {
 	// is takeable. The next claim, renew or release of ANY item prunes it.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
 	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
+	// HiveAuthored marks a rework row whose pull request the hive opened
+	// itself (contribute.hive_authored_rework, hivecommons/hive#26253): any
+	// worker that holds the role and can push the branch may take it,
+	// whoever opened it.
+	HiveAuthored bool `json:"hive_authored,omitempty"`
+	// BaseOnly marks rework whose only problem is its base (a conflict or
+	// needs-rebase, no failing check, no changes requested). The shared
+	// order offers it after rework with a defect of its own
+	// (contribute.rework_base_only_last).
+	BaseOnly bool `json:"base_only,omitempty"`
+	// residentFixer marks a row whose claimed_by is the hive's resident
+	// fixer (markResidentFixerHolders), so a relay's idle answer can name
+	// that reason apart from another worker's claim. Never serialised.
+	residentFixer bool
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and
@@ -1155,6 +1169,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.Items, resp.Withheld = s.issueLanePage(snap, role, limit)
+		// A hive-authored rework row this caller is known not to be able to
+		// push is withheld from its page with the reason: a lane worker is
+		// lent no credential (hivecommons/hive#26253).
+		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.LaneTotal = len(snap.items) + len(snap.withheld)
@@ -1917,6 +1935,17 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	if lane.Kind == clankerLaneIssues {
 		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
 			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
+			return
+		}
+		// A hive-authored rework row goes only to a worker that can push the
+		// PR's branch with its own login: the claim lends no credential, so a
+		// claim that could only fail is refused here, with the reason
+		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
+		if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+			writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+				"role": role, "repo": canonicalRepo, "number": req.Number,
+				"withheld_reason": filterReworkCannotPush, "reason": reason,
+			})
 			return
 		}
 	}

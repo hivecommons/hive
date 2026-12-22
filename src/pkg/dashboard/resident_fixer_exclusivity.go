@@ -6,6 +6,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The resident fixer joins the one-fixer rule
@@ -38,29 +39,59 @@ import (
 // file (the CI lane accepts the same bound), and the planner's own exclusion
 // keeps the resident fixer from re-kicking while the other channel holds the
 // PR.
+//
+// Restart. Every side of the rule is read from a store that outlives the
+// process: the lane's claims (the claim ledger), the fixer's pending fixes
+// (the dispatch state file) and the hand-out a relay was given (the stage
+// record's ReworkRequeue). Only a relay's dispatch is in memory, and the
+// booked hand-out stands in for it until the relay reconnects.
+//
+// contribute.hive_authored_rework (default on) switches the resident fixer's
+// half off with the rest of the feature: the planner is told nothing is held
+// and no pending fix withholds a PR.
 
 // fixerHolderSourceResidentFixer marks a holder record synthesized from the
 // resident fixer's pending fix row (residentFixHolderClaim). Like
 // fixerHolderSourceFixQueue it is never stored in the lane ledger.
 const fixerHolderSourceResidentFixer = "resident_fixer"
 
-// residentFixOn returns the resident fixer's pending fix row on repo#number,
-// any head, the newest one first. It reads the same dispatch state the stage
-// engine and the CI lane do (review.FixDispatchStatusFor's own books), with
-// the same latitude on the repository spelling; a missing or unreadable file
-// reads as "no fix pending", which only means the lane cannot see the
-// resident fixer and the claim store alone keeps workers apart. The row's TTL
-// is not applied here: a pending row past review.pending_fix_ttl is replaced
-// or re-kicked by the next eval cycle, and until then the conservative
-// reading (the fixer may still be on it) withholds the PR.
-func residentFixOn(state review.DispatchState, repo string, number int) (review.PendingFix, bool) {
+// residentFixOn returns the pending fix row that says the resident fixer is
+// working repo#number now, the newest one first. It reads the same dispatch
+// state the stage engine and the CI lane do (review.FixDispatchStatusFor's
+// own books), with the same latitude on the repository spelling; a missing or
+// unreadable file reads as "no fix pending", which only means the lane cannot
+// see the resident fixer and the claim store alone keeps workers apart.
+//
+// A row holds the PR only while the fixer can still be on it, the same test
+// the tracker's own evidence applies (remediationFromFixDispatch):
+//
+//   - it is for the PR's current head. The dispatch state keeps a PR's rows
+//     for as long as the PR is open (the attempt count is read from them), so
+//     a row for an older head is history, not work in progress. head is the
+//     head the caller holds; "" (unknown) matches any head, the conservative
+//     reading;
+//   - it is inside review.pending_fix_ttl (ttl; negative disables expiry). A
+//     fix that outlived its window with the head unchanged has lapsed, and
+//     the PR goes back to the workers and to the next kick alike.
+//
+// Without these two tests every PR the fixer was ever kicked for would stay
+// withheld from workers until it closed, which is most of the hive-authored
+// rework this rule exists to share out (hivecommons/hive#26253).
+func residentFixOn(state review.DispatchState, repo string, number int, head string, ttl time.Duration, now time.Time) (review.PendingFix, bool) {
 	if number <= 0 || strings.TrimSpace(repo) == "" {
 		return review.PendingFix{}, false
 	}
+	head = strings.TrimSpace(head)
 	var best review.PendingFix
 	found := false
 	for _, f := range state.Fixes {
 		if f.Number != number || !sameLaneRepo(f.Repo, repo) {
+			continue
+		}
+		if head != "" && strings.TrimSpace(f.HeadSHA) != "" && !review.SameHeadSHA(f.HeadSHA, head) {
+			continue
+		}
+		if ttl >= 0 && !f.Dispatched.IsZero() && now.Sub(f.Dispatched) >= ttl {
 			continue
 		}
 		if !found || f.Dispatched.After(best.Dispatched) {
@@ -70,18 +101,40 @@ func residentFixOn(state review.DispatchState, repo string, number int) (review.
 	return best, found
 }
 
+// residentFixTTL is review.pending_fix_ttl: how long a delivered fix kick
+// holds its PR with no new head.
+func (s *Server) residentFixTTL() time.Duration {
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		return s.deps.Config.Review.PendingReviewFixTTL()
+	}
+	return review.DefaultPendingFixTTL
+}
+
+// residentFixerExclusive reports whether the resident fixer takes part in the
+// one-fixer rule: contribute.hive_authored_rework. Off, the fixer and the
+// workers read nothing of each other, as before the rule.
+func (s *Server) residentFixerExclusive() bool {
+	return s != nil && s.hiveAuthoredReworkEnabled()
+}
+
+// residentFixState reads the dispatch state for the resident-fixer half of
+// the rule, or an empty state when the rule is off.
+func (s *Server) residentFixState() review.DispatchState {
+	if !s.residentFixerExclusive() {
+		return review.DispatchState{}
+	}
+	return clankerCIDispatchState()
+}
+
 // residentFixHolderClaim renders the resident fixer's pending fix in the
 // lane's claim record shape, so a refused lane claim answers with the
 // existing `held` fields (held_by, expires_at). The holder is the fix kick's
 // agent lane; the expiry is the pending fix's own window (Dispatched plus
-// review.pending_fix_ttl), which bounds how long the row can hold a PR
-// before the eval cycle re-plans it.
+// review.pending_fix_ttl), after which residentFixOn stops reporting it.
 func (s *Server) residentFixHolderClaim(f review.PendingFix, repo string, number int) clankerLaneClaim {
-	ttl := review.DefaultPendingFixTTL
-	if s != nil && s.deps != nil && s.deps.Config != nil {
-		if configured := s.deps.Config.Review.PendingReviewFixTTL(); configured > 0 {
-			ttl = configured
-		}
+	ttl := s.residentFixTTL()
+	if ttl <= 0 {
+		ttl = review.DefaultPendingFixTTL
 	}
 	return clankerLaneClaim{
 		Repo:      normalizeClankerLaneRepo(repo),
@@ -93,6 +146,10 @@ func (s *Server) residentFixHolderClaim(f review.PendingFix, repo string, number
 	}
 }
 
+// reviewFixerHeldHandout is the holder ReviewFixerHeld names when the only
+// evidence is the stage record's booked hand-out.
+const reviewFixerHeldHandout = "a scanner worker (rework handed out moments ago)"
+
 // ReviewFixerHeld reports whether a lane worker or a relay is fixing
 // repo#number right now, and who holds it: the one-fixer rule's own live
 // reads, taken together under the rule's exclusion mutex so the answer cannot
@@ -101,7 +158,7 @@ func (s *Server) residentFixHolderClaim(f review.PendingFix, repo string, number
 // yields to whoever it names. Empty holder with held false when nothing
 // holds the PR or the server has no lane (a bare hub).
 func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
-	if s == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+	if s == nil || number <= 0 || strings.TrimSpace(repo) == "" || !s.residentFixerExclusive() {
 		return "", false
 	}
 	claims := s.clankerLaneClaims()
@@ -117,9 +174,27 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
 		return claim.Holder, true
 	}
-	if hub := s.contributeHub; hub != nil {
-		if d, ok := hub.liveFixDispatchFor(repo, number, time.Now()); ok {
-			return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
+	hub := s.contributeHub
+	if hub == nil {
+		return "", false
+	}
+	now := time.Now()
+	if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
+		return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
+	}
+	// A hand-out the stage record booked less than
+	// contribute.rework_requeue_interval ago. The lane's claims are durable
+	// (the claim ledger), but a relay's dispatch lives in memory: after a
+	// hive restart the relay still works its task and the fix queue has
+	// forgotten it until the relay reconnects and re-adopts. The booked
+	// hand-out is on the stage record, which survives the restart, so the
+	// fixer does not kick a PR a relay was handed moments ago. It is the same
+	// interval that keeps the head from being handed to a second relay.
+	if store := hub.stageStoreOrShared(); store != nil {
+		if rec, ok := store.Get(stagelabels.Key(hub.canonicalRepoKey(repo), number)); ok {
+			if age, booked := reworkHandoutAge(rec, now); booked && age < hub.reworkRequeueInterval() {
+				return reviewFixerHeldHandout, true
+			}
 		}
 	}
 	return "", false
@@ -137,22 +212,24 @@ func (s *Server) markResidentFixerHolders(items []clankerRoleWorkItem) {
 	if s == nil || len(items) == 0 {
 		return
 	}
-	state := clankerCIDispatchState()
+	state := s.residentFixState()
 	if len(state.Fixes) == 0 {
 		return
 	}
 	now := time.Now()
+	ttl := s.residentFixTTL()
 	for i := range items {
 		if items[i].ClaimedBy != "" && items[i].ClaimExpiresAt.After(now) {
 			continue
 		}
-		f, ok := residentFixOn(state, items[i].Repo, items[i].Number)
+		f, ok := residentFixOn(state, items[i].Repo, items[i].Number, items[i].HeadSHA, ttl, now)
 		if !ok {
 			continue
 		}
 		rec := s.residentFixHolderClaim(f, items[i].Repo, items[i].Number)
 		items[i].ClaimedBy = rec.Holder
 		items[i].ClaimExpiresAt = laneClaimWireTime(rec.ExpiresAt)
+		items[i].residentFixer = true
 	}
 }
 
@@ -167,18 +244,21 @@ func (h *ContributeWSHub) withoutResidentHeldFixes(takeable map[string]fixTake, 
 	if h == nil || h.server == nil || len(takeable) == 0 || len(queued) == 0 {
 		return takeable
 	}
-	state, err := review.LoadDispatchState("")
-	if err != nil {
-		// No resident fixer on the books this pass: the claim store alone
-		// keeps workers apart, exactly as before this rule existed.
+	// No resident fixer on the books (the rule is off, or the file is
+	// unreadable): the claim store alone keeps workers apart, exactly as
+	// before this rule existed.
+	state := h.server.residentFixState()
+	if len(state.Fixes) == 0 {
 		return takeable
 	}
+	now := time.Now()
+	ttl := h.server.residentFixTTL()
 	held := 0
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
 		}
-		if _, pending := residentFixOn(state, it.Repo, it.Number); pending {
+		if _, pending := residentFixOn(state, it.Repo, it.Number, it.HeadSHA, ttl, now); pending {
 			delete(takeable, it.Key())
 			held++
 		}

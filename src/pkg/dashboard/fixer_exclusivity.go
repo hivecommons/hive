@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -178,7 +180,8 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 	if h == nil || h.server == nil {
 		return func() {}, true
 	}
-	residentState := clankerCIDispatchState()
+	residentState := h.server.residentFixState()
+	residentTTL, now := h.server.residentFixTTL(), time.Now()
 	h.server.clankerLaneClaims().fixerExclusionMu.Lock()
 	unlock = h.server.clankerLaneClaims().fixerExclusionMu.Unlock
 	claims := h.liveLaneFixClaims()
@@ -186,7 +189,7 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
 			return unlock, false
 		}
-		if _, pending := residentFixOn(residentState, it.Repo, it.Number); pending {
+		if _, pending := residentFixOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
 			return unlock, false
 		}
 	}
@@ -324,7 +327,18 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	// The resident fixer's pending fix on this PR, read from the dispatch
 	// state file BEFORE the exclusion lock so no file read runs under it
 	// (hivecommons/hive#26253).
-	resident, residentHeld := residentFixOn(clankerCIDispatchState(), repo, number)
+	// The head is the one the lanes list for the PR: a pending fix for an
+	// older head is history, not the fixer working it.
+	var resident review.PendingFix
+	residentHeld := false
+	if state := s.residentFixState(); len(state.Fixes) > 0 {
+		ttl, now := s.residentFixTTL(), time.Now()
+		// Any head first: only a PR that has a live row at all pays the
+		// tracker read for its current head.
+		if _, any := residentFixOn(state, repo, number, "", ttl, now); any {
+			resident, residentHeld = residentFixOn(state, repo, number, s.lanePRHead(context.Background(), repo, number), ttl, now)
+		}
+	}
 	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
 	claims := s.clankerLaneClaims()
 	claims.fixerExclusionMu.Lock()
