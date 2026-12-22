@@ -3,8 +3,12 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -488,12 +492,12 @@ func TestStarStoreKeysOfUnionsCountedUsersOnly(t *testing.T) {
 			t.Fatalf("Set: %v", err)
 		}
 	}
-	got := st.KeysOf(func(login string) bool { return login != "viewer" })
+	got := st.KeysOf(time.Now(), func(login, _ string) bool { return login != "viewer" })
 	sort.Strings(got)
 	if want := []string{"a/b#1", "a/b#2", "a/b#3"}; !slices.Equal(got, want) {
 		t.Fatalf("KeysOf = %v, want the union without duplicates %v", got, want)
 	}
-	if got := st.KeysOf(func(string) bool { return false }); len(got) != 0 {
+	if got := st.KeysOf(time.Now(), func(string, string) bool { return false }); len(got) != 0 {
 		t.Fatalf("KeysOf with nobody counted = %v, want none", got)
 	}
 }
@@ -543,5 +547,206 @@ func TestArrangeLanePriorityReadsLabelsAndBothRepoSpellings(t *testing.T) {
 	}
 	if out := s.arrangeLanePriority(nil); len(out) != 0 {
 		t.Fatalf("an empty lane stays empty: %+v", out)
+	}
+}
+
+// starOverHTTP stars key through PUT /api/stars as the request path would
+// present a signed-in user: X-Hive-User and X-Hive-Role, the headers the
+// authenticate middleware sets from a session or from the hub's proved
+// identity (it strips whatever the client sent first).
+func starOverHTTP(t *testing.T, s *Server, user, role, key string) {
+	t.Helper()
+	if s.starStoreInst == nil || s.starStoreInst.path != "" {
+		s.starStoreInst = newStarStore("")
+	}
+	req := httptest.NewRequest(http.MethodPut, "/api/stars", strings.NewReader(`{"key":"`+key+`","starred":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-User", user)
+	if role != "" {
+		req.Header.Set("X-Hive-Role", role)
+	}
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/stars as %s (%s) = %d: %s", user, role, rec.Code, rec.Body.String())
+	}
+}
+
+// On a hub-hosted hive the hub's nginx is the gate: a signed-in user's role
+// arrives as the proved X-Hive-Role header, and the hive's own access list is
+// a copy the hub delivers on the heartbeat. Whose stars count must follow the
+// same rule the dashboard authorizes that user's requests by
+// (liveAllowlistRole): the list when it names the user, otherwise the role
+// the request path established.
+func TestPriorityStarsOnAHubProxiedHiveFollowTheDashboardsOwnRole(t *testing.T) {
+	const starredPR = "myorg/repo1#21"
+	starredFirst := []int{21, 2, 1, 20}
+	proxied := func(t *testing.T, accessList ...string) *Server {
+		s := priorityLaneServer(t)
+		s.deps.Config.Dashboard.HubProxied = true
+		s.deps.Config.Dashboard.AuthorizedUsers = accessList
+		return s
+	}
+	t.Run("owner by the hub's header, no access list yet", func(t *testing.T) {
+		s := proxied(t)
+		starOverHTTP(t, s, "Olive", config.RoleOwner, starredPR)
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, starredFirst) {
+			t.Fatalf("an owner known only through the hub's role header must count: %v, want %v", got, starredFirst)
+		}
+	})
+	t.Run("owner by the hub's header, access list names other people", func(t *testing.T) {
+		s := proxied(t, "someone-else:owner", "another:read")
+		starOverHTTP(t, s, "olive", config.RoleOwner, starredPR)
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, starredFirst) {
+			t.Fatalf("order = %v, want %v", got, starredFirst)
+		}
+	})
+	t.Run("the delivered access list names the owner in the github: form", func(t *testing.T) {
+		s := proxied(t, "github:olive:owner")
+		// No role on the request at all: the list alone decides.
+		starOverHTTP(t, s, "olive", "", starredPR)
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, starredFirst) {
+			t.Fatalf("order = %v, want %v", got, starredFirst)
+		}
+	})
+	for _, role := range []string{config.RoleMerger, config.RoleReadWrite, config.RoleRead, ""} {
+		t.Run("header role "+role+" does not count", func(t *testing.T) {
+			s := proxied(t)
+			starOverHTTP(t, s, "viewer", role, starredPR)
+			if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, priorityLaneBaseOrder) {
+				t.Fatalf("a %q user's star moved the lane: %v", role, got)
+			}
+		})
+	}
+	t.Run("the access list wins over an older header role", func(t *testing.T) {
+		// Olive starred as an owner; the hub has since made her read-only and
+		// delivered the new list. The list is live; the noted role is not.
+		s := proxied(t, "boss:owner", "olive:read")
+		starOverHTTP(t, s, "olive", config.RoleOwner, starredPR)
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, priorityLaneBaseOrder) {
+			t.Fatalf("a demoted user's star still counts: %v", got)
+		}
+	})
+	t.Run("a noted role ages out", func(t *testing.T) {
+		s := proxied(t)
+		starOverHTTP(t, s, "olive", config.RoleOwner, starredPR)
+		s.stars().roles["olive"] = starRoleSeen{Role: config.RoleOwner, SeenAt: time.Now().Add(-starRoleMaxAge - time.Minute)}
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, priorityLaneBaseOrder) {
+			t.Fatalf("a role last seen longer ago than a session lasts still counts: %v", got)
+		}
+	})
+	t.Run("a standalone hive's enforced access list is not bypassed by a noted role", func(t *testing.T) {
+		s := priorityLaneServer(t)
+		s.deps.Config.Dashboard.AuthorizedUsers = []string{"boss:owner"}
+		starOverHTTP(t, s, "olive", config.RoleOwner, starredPR)
+		if got := laneNumbers(readLane(t, s, "alice").Items); !slices.Equal(got, priorityLaneBaseOrder) {
+			t.Fatalf("a user the enforced access list does not name moved the lane: %v", got)
+		}
+	})
+}
+
+// Reading the list notes the role too, so an owner who starred before the
+// role was recorded counts from the next time the board loads.
+func TestStarsListNotesTheCallersRole(t *testing.T) {
+	s := priorityLaneServer(t)
+	s.deps.Config.Dashboard.HubProxied = true
+	s.starStoreInst = newStarStore("")
+	if _, err := s.stars().Set("olive", "myorg/repo1#21", true); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if got := s.stars().KeysOf(time.Now(), func(_, role string) bool { return role == config.RoleOwner }); len(got) != 0 {
+		t.Fatalf("no role was noted yet, got %v", got)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/stars", nil)
+	req.Header.Set("X-Hive-User", "olive")
+	req.Header.Set("X-Hive-Role", config.RoleOwner)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/stars = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := s.stars().KeysOf(time.Now(), func(_, role string) bool { return role == config.RoleOwner }); !slices.Equal(got, []string{"myorg/repo1#21"}) {
+		t.Fatalf("after the board loaded, the owner's star must count: %v", got)
+	}
+}
+
+func TestStarStoreNoteRolePersistsBesideTheStarsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dashboard-stars.json")
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	st := newStarStore(path)
+	if _, err := st.Set("Olive", "a/b#1", true); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	st.NoteRole(" Olive ", " Owner ", now)
+	st.NoteRole("", "owner", now)  // no login: nothing
+	st.NoteRole("nobody", "", now) // no role: nothing
+	st.NoteRole("olive", "", now)  // an empty role keeps the earlier one
+	role := func(s *starStore, login string, at time.Time) string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.seenRoleLocked(login, at)
+	}
+	if got := role(st, "OLIVE", now); got != "owner" {
+		t.Fatalf("noted role = %q, want owner", got)
+	}
+	if got := role(st, "nobody", now); got != "" {
+		t.Fatalf("a login with no noted role = %q", got)
+	}
+	// Fresh just under the bound, gone at it.
+	if got := role(st, "olive", now.Add(starRoleMaxAge-time.Second)); got != "owner" {
+		t.Fatalf("role just inside the bound = %q", got)
+	}
+	if got := role(st, "olive", now.Add(starRoleMaxAge)); got != "" {
+		t.Fatalf("role at the bound = %q, want none", got)
+	}
+
+	// The stars file keeps its shape; the roles live in a sidecar.
+	var stars map[string][]string
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &stars) != nil || !slices.Equal(stars["olive"], []string{"a/b#1"}) || len(stars) != 1 {
+		t.Fatalf("stars file = %s (%v)", data, err)
+	}
+	sidecar := filepath.Join(dir, "dashboard-stars-roles.json")
+	var roles map[string]starRoleSeen
+	data, err = os.ReadFile(sidecar)
+	if err != nil || json.Unmarshal(data, &roles) != nil || roles["olive"].Role != "owner" || !roles["olive"].SeenAt.Equal(now) || len(roles) != 1 {
+		t.Fatalf("roles sidecar = %s (%v)", data, err)
+	}
+
+	// An unchanged role is not rewritten inside the refresh window, is after
+	// it, and a changed role is written at once.
+	st.NoteRole("olive", "owner", now.Add(starRoleRefresh-time.Second))
+	if got := st.roles["olive"].SeenAt; !got.Equal(now) {
+		t.Fatalf("an unchanged role inside the refresh window moved seen_at to %v", got)
+	}
+	st.NoteRole("olive", "owner", now.Add(starRoleRefresh))
+	if got := st.roles["olive"].SeenAt; !got.Equal(now.Add(starRoleRefresh)) {
+		t.Fatalf("an unchanged role past the refresh window kept seen_at %v", got)
+	}
+	st.NoteRole("olive", "read", now.Add(starRoleRefresh+time.Second))
+	if got := st.roles["olive"]; got.Role != "read" {
+		t.Fatalf("a changed role was not recorded at once: %+v", got)
+	}
+
+	// A new process reads the sidecar back.
+	reopened := newStarStore(path)
+	if got := role(reopened, "olive", now.Add(2*time.Hour)); got != "read" {
+		t.Fatalf("reloaded role = %q, want read", got)
+	}
+	// An unreadable sidecar notes nothing and breaks nothing.
+	if err := os.WriteFile(sidecar, []byte("not json"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	broken := newStarStore(path)
+	if got := role(broken, "olive", now); got != "" {
+		t.Fatalf("role from an unreadable sidecar = %q", got)
+	}
+	if got := broken.KeysOf(now, func(string, string) bool { return true }); !slices.Equal(got, []string{"a/b#1"}) {
+		t.Fatalf("stars after an unreadable sidecar = %v", got)
+	}
+	// A memory-only store has no sidecar.
+	if got := newStarStore("").rolesPath(); got != "" {
+		t.Fatalf("memory-only roles path = %q", got)
 	}
 }

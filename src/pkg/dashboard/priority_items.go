@@ -1,7 +1,11 @@
 package dashboard
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -48,13 +52,21 @@ func (s *Server) priorityClassifier() *ghpkg.PriorityItemClassifier {
 	}
 	var starred []string
 	if policy.Enabled && policy.Stars {
-		starred = s.stars().KeysOf(func(login string) bool {
+		starred = s.stars().KeysOf(time.Now(), func(login, seenRole string) bool {
 			// A star counts only while its user holds a counted role on THIS
-			// hive right now: the live allowlist, the same source a session's
-			// role is read from, so a revoked or demoted user's stars stop
-			// counting at once. A login the allowlist does not name counts
-			// for nothing.
-			role, ok := cfg.Dashboard.AuthorizedRole(login)
+			// hive, resolved the way the dashboard authorizes that user's own
+			// requests (liveAllowlistRole, session_live_role.go):
+			//   - the access list names the user: that role, read live, so a
+			//     grant, a demotion or a removal binds at once. A hub-hosted
+			//     hive's list is the hub's own (owner first), delivered on
+			//     every heartbeat;
+			//   - no access list governs (a hub-proxied hive whose list does
+			//     not name the user, or an open hive): the role the request
+			//     path last established for that user - the hub's proved
+			//     X-Hive-Role header, noted on the user's /api/stars calls;
+			//   - the access list is enforced and the user is not on it:
+			//     nobody.
+			role, ok := s.liveAllowlistRole(login, seenRole)
 			return ok && hub.PriorityItemsStarRoleCounts(role)
 		})
 	}
@@ -132,18 +144,113 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 	}
 }
 
+// starRoleMaxAge bounds how long a role noted from a request stands in for a
+// user the access list does not name: the lifetime of a dashboard session, so
+// it is trusted exactly as long as the session role liveAllowlistRole would
+// otherwise fall back to. A user who has not opened the board for longer no
+// longer reorders the hive's work through an old role.
+const starRoleMaxAge = sessionTTL
+
+// starRoleRefresh is how often an unchanged role is written again, so a
+// board that polls /api/stars does not rewrite the file on every poll.
+const starRoleRefresh = time.Hour
+
+// starRoleSeen is the role the dashboard's request path last established for
+// a starring user, and when.
+type starRoleSeen struct {
+	Role   string    `json:"role"`
+	SeenAt time.Time `json:"seen_at"`
+}
+
+// rolesPath is the sidecar file the noted roles persist in. The stars file
+// keeps its shape (login to keys), so an older hive reads it unchanged.
+func (st *starStore) rolesPath() string {
+	if st.path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(st.path, filepath.Ext(st.path)) + "-roles.json"
+}
+
+func (st *starStore) loadRoles() {
+	if st.rolesLoaded {
+		return
+	}
+	st.rolesLoaded = true
+	st.roles = map[string]starRoleSeen{}
+	path := st.rolesPath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var roles map[string]starRoleSeen
+	if json.Unmarshal(data, &roles) == nil && roles != nil {
+		st.roles = roles
+	}
+}
+
+// NoteRole records the role the request path established for login (the
+// live session role, or the hub's proved X-Hive-Role header). An empty role
+// records nothing and leaves an earlier one to age out. The write is best
+// effort: a role that could not be saved is still held in memory, and a
+// star is never refused for it.
+func (st *starStore) NoteRole(login, role string, now time.Time) {
+	login = strings.ToLower(strings.TrimSpace(login))
+	role = strings.ToLower(strings.TrimSpace(role))
+	if login == "" || role == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.loadRoles()
+	if have, ok := st.roles[login]; ok && have.Role == role && now.Sub(have.SeenAt) < starRoleRefresh {
+		return
+	}
+	st.roles[login] = starRoleSeen{Role: role, SeenAt: now.UTC()}
+	path := st.rolesPath()
+	if path == "" {
+		return
+	}
+	data, err := json.MarshalIndent(st.roles, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+// seenRoleLocked is the noted role for login, or "" when none was noted or
+// it is older than starRoleMaxAge.
+func (st *starStore) seenRoleLocked(login string, now time.Time) string {
+	st.loadRoles()
+	seen, ok := st.roles[strings.ToLower(login)]
+	if !ok || now.Sub(seen.SeenAt) >= starRoleMaxAge {
+		return ""
+	}
+	return seen.Role
+}
+
 // KeysOf returns the star keys of every user counts accepts, without
 // duplicates. It is the hive-wide reading of the per-user store: the store
 // stays per user (a star is still each person's own pin on the board), and
-// the caller says whose stars reorder the hive's work.
-func (st *starStore) KeysOf(counts func(login string) bool) []string {
+// the caller says whose stars reorder the hive's work. counts is given the
+// login and the role last noted for it ("" when none is fresh).
+func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) bool) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.load()
 	seen := map[string]struct{}{}
 	var out []string
 	for login, keys := range st.items {
-		if !counts(login) {
+		if !counts(login, st.seenRoleLocked(login, now)) {
 			continue
 		}
 		for _, key := range keys {
