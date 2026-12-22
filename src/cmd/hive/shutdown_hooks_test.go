@@ -135,7 +135,7 @@ func TestShutdownHooksPanicDoesNotSkipRemaining(t *testing.T) {
 		ranAll = append(ranAll, "archive")
 	})
 
-	var sb strings.Builder
+	var sb syncBuffer
 	// Must not propagate the panic out of run().
 	hooks.run(slog.New(slog.NewTextHandler(&sb, nil)))
 

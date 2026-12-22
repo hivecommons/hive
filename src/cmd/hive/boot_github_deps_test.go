@@ -15,9 +15,9 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-func newDepsTestBoot(t *testing.T, cfg *config.Config) (*boot, *bytes.Buffer) {
+func newDepsTestBoot(t *testing.T, cfg *config.Config) (*boot, *syncBuffer) {
 	t.Helper()
-	var log bytes.Buffer
+	var log syncBuffer
 	logger := slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

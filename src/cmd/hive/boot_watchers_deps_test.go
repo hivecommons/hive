@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"path/filepath"
@@ -22,7 +21,7 @@ import (
 // hive.yaml reload callback so a test can run one reload by hand.
 type bootWatchersFake struct {
 	deps bootWatchersDeps
-	log  bytes.Buffer
+	log  syncBuffer
 
 	watchedPath    string
 	onReload       func(*config.Config)

@@ -32,7 +32,7 @@ type bootConfigFake struct {
 	env  map[string]string
 
 	stdout bytes.Buffer
-	log    bytes.Buffer
+	log    syncBuffer
 
 	lockPath      string
 	lockReleased  bool

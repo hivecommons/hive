@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
 	"os"
@@ -24,7 +23,7 @@ import (
 // and the hub→spoke callbacks are captured, not run.
 type bootHeartbeatFake struct {
 	deps bootHeartbeatDeps
-	log  bytes.Buffer
+	log  syncBuffer
 
 	identity        []any
 	heartbeatURL    string

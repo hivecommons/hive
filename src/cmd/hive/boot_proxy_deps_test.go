@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -22,7 +21,7 @@ import (
 // write lands in routes / cleared instead of on the proxy.
 type bootProxyFake struct {
 	deps bootProxyDeps
-	log  bytes.Buffer
+	log  syncBuffer
 
 	proxy      *proxy.GitHubProxy
 	newErr     error

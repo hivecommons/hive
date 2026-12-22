@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ import (
 
 type bootAgentsFake struct {
 	deps bootAgentsDeps
-	log  bytes.Buffer
+	log  syncBuffer
 	// supervised is the sidecar supervision bootAgentsWith handed to the
 	// superviseRuntime seam; nil in-process.
 	supervised *cruxRuntimeSupervision

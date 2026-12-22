@@ -106,7 +106,7 @@ func newBootKnowledgeBoot(t *testing.T, cfg *config.Config) *boot {
 func TestBootKnowledgeWithMinimalConfigAutoEnablesFileAPI(t *testing.T) {
 	cfg := bootKnowledgeConfig(t)
 	b := newBootKnowledgeBoot(t, cfg)
-	var log strings.Builder
+	var log syncBuffer
 	b.logger = slog.New(slog.NewTextHandler(&log, nil))
 	f := newBootKnowledgeFake(t)
 
@@ -183,7 +183,7 @@ func TestBootKnowledgeWithVaultInitFailureSkipsVault(t *testing.T) {
 	cfg.Knowledge.Enabled = true
 	cfg.Knowledge.Vaults = []config.VaultConfig{{Name: "broken", Path: filepath.Join(t.TempDir(), "v")}}
 	b := newBootKnowledgeBoot(t, cfg)
-	var log strings.Builder
+	var log syncBuffer
 	b.logger = slog.New(slog.NewTextHandler(&log, nil))
 	f := newBootKnowledgeFake(t)
 	f.initErr = errors.New("read-only fs")
@@ -202,7 +202,7 @@ func TestBootKnowledgeWithDocumentImportFailureIsWarning(t *testing.T) {
 	cfg := bootKnowledgeConfig(t)
 	cfg.Knowledge.Documents = []config.DocSourceConfigYAML{{Name: "missing", FilePath: filepath.Join(t.TempDir(), "nope.md"), Layer: "personal"}}
 	b := newBootKnowledgeBoot(t, cfg)
-	var log strings.Builder
+	var log syncBuffer
 	b.logger = slog.New(slog.NewTextHandler(&log, nil))
 
 	b.bootKnowledgeWith(newBootKnowledgeFake(t).deps)
@@ -263,7 +263,7 @@ func TestBootKnowledgeWithCuratorSchedule(t *testing.T) {
 		cfg := bootKnowledgeConfig(t)
 		cfg.Knowledge.Curator.Schedule = "0 3 * * *"
 		b := newBootKnowledgeBoot(t, cfg)
-		var log strings.Builder
+		var log syncBuffer
 		b.logger = slog.New(slog.NewTextHandler(&log, nil))
 		f := newBootKnowledgeFake(t)
 		b.bootKnowledgeWith(f.deps)
@@ -276,7 +276,7 @@ func TestBootKnowledgeWithCuratorSchedule(t *testing.T) {
 func TestBootKnowledgeWithGraphStoreWiring(t *testing.T) {
 	t.Run("open failure is a warning", func(t *testing.T) {
 		b := newBootKnowledgeBoot(t, bootKnowledgeConfig(t))
-		var log strings.Builder
+		var log syncBuffer
 		b.logger = slog.New(slog.NewTextHandler(&log, nil))
 		f := newBootKnowledgeFake(t)
 		f.graphErr = errors.New("locked")
@@ -293,7 +293,7 @@ func TestBootKnowledgeWithGraphStoreWiring(t *testing.T) {
 		b := newBootKnowledgeBoot(t, cfg)
 		b.beadStores["scanner"] = newTestBeadStore(t)
 		b.sched.SetPrimer(knowledge.NewPrimer(nil, knowledge.PrimerConfig{}, b.logger))
-		var log strings.Builder
+		var log syncBuffer
 		b.logger = slog.New(slog.NewTextHandler(&log, nil))
 		f := newBootKnowledgeFake(t)
 		gs, err := knowledge.NewGraphStore(filepath.Join(t.TempDir(), "g.db"), b.logger)
