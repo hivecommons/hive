@@ -66,11 +66,21 @@ type Record struct {
 	// the fallback that ran and when. One record holds the last fallback; a
 	// new reason or head replaces it. StallAction "needs-human" is terminal:
 	// no stage pass falls back on that reason and head again.
-	StallReason string    `json:"stall_reason,omitempty"`
-	StallHead   string    `json:"stall_head,omitempty"`
-	StallCycles int       `json:"stall_cycles,omitempty"`
-	StallAction string    `json:"stall_action,omitempty"`
-	StallAt     time.Time `json:"stall_at,omitempty"`
+	//
+	// StallActionsByReason is the per-reason view of the same ledger: every
+	// reason class whose fallback already ran on StallHead, keyed by class.
+	// The scalar fields above still describe only the latest entry, so a
+	// store written before this map existed reads back through them. The
+	// map's entries live for the current head alone: NoteStallFallback drops
+	// them all when the head changes, so a new revision restarts every
+	// reason's budget, and two reasons alternating on one head can no longer
+	// erase each other's terminal handoff (hivecommons/hive#25930).
+	StallReason          string            `json:"stall_reason,omitempty"`
+	StallHead            string            `json:"stall_head,omitempty"`
+	StallCycles          int               `json:"stall_cycles,omitempty"`
+	StallAction          string            `json:"stall_action,omitempty"`
+	StallAt              time.Time         `json:"stall_at,omitempty"`
+	StallActionsByReason map[string]string `json:"stall_actions_by_reason,omitempty"`
 	// UnblockedAt is when the blocked sweep last lifted the item's block
 	// (hivecommons/hive#15779). A blocked issue has no stage, so the lift
 	// leaves a stage-less record carrying only this time until the next
@@ -2863,13 +2873,18 @@ const StallActionNeedsHuman = "needs-human"
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new
 // revision restarts the stall budget. A record with no head (an issue) is
-// matched by reason alone.
+// matched by reason alone. The per-reason map is consulted first so two
+// reasons that reached their fallback on the same head are both remembered;
+// the scalar slot keeps working for a record written before the map existed.
 func (r Record) StallFallbackFor(reason, head string) (string, bool) {
-	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
-		return "", false
-	}
 	head, recorded := strings.TrimSpace(head), strings.TrimSpace(r.StallHead)
 	if head != "" && recorded != "" && recorded != head {
+		return "", false
+	}
+	if action, ok := r.StallActionsByReason[ReasonClass(reason)]; ok && action != "" {
+		return action, true
+	}
+	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
 		return "", false
 	}
 	return r.StallAction, true
@@ -2877,7 +2892,10 @@ func (r Record) StallFallbackFor(reason, head string) (string, bool) {
 
 // NoteStallFallback records that action ended a spent stall budget for
 // reason's class on head at cycles. It is the ledger pkg/stallfallback reads
-// to perform a fallback once per reason and head.
+// to perform a fallback once per reason and head: every reason class that
+// spent its budget on the current head stays recorded, so an unrelated
+// reason's fallback cannot clear another reason's terminal handoff
+// (hivecommons/hive#25930). A head change drops the per-reason map.
 func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2885,8 +2903,29 @@ func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, 
 	if !ok || strings.TrimSpace(action) == "" {
 		return
 	}
+	head = strings.TrimSpace(head)
+	var actions map[string]string
+	if head == strings.TrimSpace(r.StallHead) {
+		// Copy on write: Store.Get returns a Record value whose map still
+		// shares backing storage with the stored one, so the stored record's
+		// map is never mutated in place. Seed the legacy scalar entry so a
+		// pre-map record keeps every reason it already spent.
+		actions = make(map[string]string, len(r.StallActionsByReason)+1)
+		for class, spent := range r.StallActionsByReason {
+			actions[class] = spent
+		}
+		if prev := ReasonClass(r.StallReason); prev != "" {
+			if _, ok := actions[prev]; !ok && strings.TrimSpace(r.StallAction) != "" {
+				actions[prev] = r.StallAction
+			}
+		}
+	} else {
+		actions = make(map[string]string, 1)
+	}
+	actions[ReasonClass(reason)] = strings.TrimSpace(action)
+	r.StallActionsByReason = actions
 	r.StallReason = ReasonClass(reason)
-	r.StallHead = strings.TrimSpace(head)
+	r.StallHead = head
 	r.StallCycles = cycles
 	r.StallAction = strings.TrimSpace(action)
 	r.StallAt = now
