@@ -19,8 +19,8 @@ fails loudly.
 
 `latest` follows the `v6` `stable` digest: promotion moves both in the same
 call and re-points `latest` even when `stable` already carries the soaked
-digest, but a `v5` merge can still write `latest` between runs until a v5-side
-change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)). A
+digest; no line's `docker.yml` writes `latest` since
+[#25615](https://github.com/hivecommons/hive/pull/25615). A
 rollback that re-points only `stable` therefore leaves `latest` on the
 reverted-from digest; re-point both, and verify each by digest.
 
