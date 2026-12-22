@@ -476,8 +476,8 @@ stages `070 Fixing`, `071 Needs author`, `072 Returned to contributor` and
 ## Stuck-rule fixes this RFC references, not duplicates
 
 These are separate PRs
-([#25727](https://github.com/hivecommons/hive/pull/25727), merged, and
-[#25731](https://github.com/hivecommons/hive/pull/25731), in flight); they change
+([#25727](https://github.com/hivecommons/hive/pull/25727) and
+[#25731](https://github.com/hivecommons/hive/pull/25731), both merged); they change
 behaviour, this RFC does not. They are listed because they are the actionable half of the operator's
 "make it harder for items to get stuck" directive, and each is an instance of
 an invariant above:
@@ -511,7 +511,7 @@ Ordered, each step one PR, docs first:
    (a derived label animating needs-human, a `040` row drawn as an ask).
    UI-only. Risk: low; verify against the tracker payload.
 4. **The stuck-rule PRs** - behaviour changes tracked on their own threads,
-   each verified against its invariant (#25727 merged, #25731 in flight).
+   each verified against its invariant (#25727 and #25731, both merged).
 
 The three smallest follow-up PRs after this one:
 
