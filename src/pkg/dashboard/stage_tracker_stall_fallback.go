@@ -99,6 +99,11 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 			// escalation would add only a label a person must remove.
 			continue
 		}
+		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
+			// CI on the current head is still running: wait for it
+			// (stallFallbackWaitsOnActiveCI).
+			continue
+		}
 		if (action == stallfallback.Adopt || action == stallfallback.Reroute) && !s.stageAdoptionEnabled() {
 			continue
 		}

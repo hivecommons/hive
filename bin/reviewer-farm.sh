@@ -4,8 +4,9 @@
 # Each worker runs in its own detached tmux session, which is the same survival
 # mechanism the repo's agent supervisor uses: closing the terminal does not
 # stop it. A worker loop re-checks the hive authorization gate on every cycle,
-# pulls the ranked review queue from the hive, atomically claims one PR, and
-# runs one reviewer turn for it.
+# reads the reviewer role-work lane from the hive (the claimable heads only,
+# not the ranked review queue), atomically claims one PR, and runs one
+# reviewer turn for it.
 #
 # The claim is TWO locks, and the hive's is the authority across machines:
 # the local mkdir ledger serializes the workers on this machine, then the
@@ -139,7 +140,16 @@ if [[ -n "${HIVE_REVIEWER_FARM_RENEW_SEC:-}" ]]; then
 else
   RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
-QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
+# How many lane rows one cycle reads. The reviewer lane lists only claimable
+# heads, so this is a bound on candidates, not on the whole review queue; the
+# default is the largest page the hive serves (LANE_PAGE_MAX), and a larger
+# setting is clamped to it because the hive refuses a limit above its page cap
+# with a 400, which would read as "could not read the review queue" forever.
+LANE_PAGE_MAX=200
+QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-$LANE_PAGE_MAX}"
+if ! [[ "$QUEUE_LIMIT" =~ ^[0-9]+$ ]] || (( QUEUE_LIMIT < 1 || QUEUE_LIMIT > LANE_PAGE_MAX )); then
+  QUEUE_LIMIT="$LANE_PAGE_MAX"
+fi
 # Presence heartbeat: announce each worker to the hive for its WHOLE life, not
 # only while it holds a claim, so "All agents" lists a farm worker that has no
 # relay socket — idle workers show as runners with no active items, and a
@@ -158,6 +168,10 @@ POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
 FANOUT="${HIVE_REVIEWER_FARM_FANOUT:-0}"
 LOG_DIR="$STATE/logs"
 export HIVE_REVIEWER_FARM_STATE="$STATE"
+# The turn's own exit status when the reviewer delivered nothing: the agent
+# may have exited 0, but its verdict went to a spool file instead of the hive.
+# Distinct from 1 (the agent itself failed) so a log reader can tell them apart.
+TURN_NOT_DELIVERED=75
 
 log() { printf '%s [reviewer-farm] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*"; }
 
@@ -331,7 +345,21 @@ gate_check() {
   [[ "$allowed" == "true" ]]
 }
 
+# queue_json prints the rows this cycle may pick from. A reviewer reads its
+# role-work lane (GET /api/contribute/role-work?role=reviewer), NOT the ranked
+# review queue: the lane is the hive's own list of claimable heads, already
+# minus the judged ones and the ones with a swarm review in flight, and it is
+# the count the autoscaler scales this pool on. The review queue ranks reviewed
+# heads above unreviewed ones within a class, so one page of it could be all
+# settled heads while claimable ones sat past the cutoff, never seen
+# (hivecommons/hive#25953: 16 of 33 workers idle beside 12 unreviewed PRs).
+# Each lane row carries repo, number, head_sha, title, url, author and the
+# claim record (claimed_by / claim_expires_at) reviewable_rows reads.
 queue_json() {
+  if [[ -z "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" && "$ROLE" == "reviewer" ]]; then
+    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT"
+    return
+  fi
   if [[ -n "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" ]]; then
     cat "$HIVE_REVIEWER_FARM_QUEUE_FILE"
     return
@@ -353,11 +381,30 @@ queue_json() {
 # with a pending swarm dispatch (pending_since set) is skipped: the policy
 # marks it dispatched@<sha> and says to skip it, and reviewing it again would
 # duplicate the in-flight review.
+#
+# The reviewer lane applies the reviewed / review_incomplete and pending_since
+# rules itself and sends neither field, so on a lane row those two selects pass
+# by construction: the hive decides them once, for the listing, the offerable
+# count and the claim alike. They stay for a row in the review-queue shape
+# (HIVE_REVIEWER_FARM_QUEUE_FILE, a role with no lane of its own).
+#
+# A lane row also carries its claim record. A row another worker holds
+# (claimed_by set, claim_expires_at still ahead) is skipped without spending a
+# claim call on it. A record whose claim_expires_at has passed is a LAPSED
+# holder, not a live one: the hive prunes it on the next claim, so the row is
+# takeable and must not be skipped. The same goes for a record with no
+# readable expiry (the hub claim decides), and for a record this very worker
+# left behind (claimed_by ends in #<its own instance>): the hive answers the
+# holder's own claim as a renewal, so a restarted worker picks its PR back up
+# instead of waiting out its own lease.
 reviewable_rows() {
   jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true or .review_incomplete == true)
+    | select(((.claimed_by // "") == "")
+        or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
+        or (((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch 0)) <= now))
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
@@ -424,10 +471,17 @@ How to read the pull request (do this first):
 Hard rules:
 - Deliver the review with ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo}
   --number ${number} --head ${sha} --verdict-file <verdict.json> --body-file
-  <comment.md>, never with gh directly. hive-review.sh writes to the hive pod's
-  /var/run/hive-metrics and does not exist on this machine; the verdict command
-  is the off-pod path. The hive posts the comment with its App identity and
-  appends the footer naming the contributor whose grant authorized it.
+  <comment.md>, never with gh directly. That command POSTs to the hive's
+  review-verdict API and its exit status IS the delivery result: 0 means the
+  hive has the verdict, 3 means the head is red and the hive refused it on
+  purpose, 1 or 4 mean it was not delivered. A 409 duplicate means the verdict
+  is already recorded: that is success, never a retry.
+- NEVER use ${ROOT_DIR}/bin/hive-review.sh. It writes a request file to the
+  hive pod's /var/run/hive-metrics/review-requests, which nothing drains on
+  this machine, so the review is silently lost (hivecommons/hive#25925); it is
+  refused here and a turn that leaves a request file behind fails.
+- The hive posts the comment with its App identity and appends the footer
+  naming the contributor whose grant authorized it.
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never merge,
   never close, never push to the PR branch, and never edit labels or titles.
 - Write a structured verdict with --verdict-file and deliver your main
@@ -462,7 +516,10 @@ build_fanout_prompt() {
 You are the hive reviewer agent running as a local Clanker worker, in fan-out
 mode.
 
-Read the reviewer policy at ${POLICY} and follow it exactly.
+Read the reviewer policy at ${POLICY} and follow it exactly, with one
+substitution: everywhere the policy says hive-review, use
+${ROOT_DIR}/bin/hive-review-verdict.sh (see below). The pod-only command
+submits through a directory that only exists inside the hive pod.
 
 Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
 other work. Another worker cannot claim this PR while you hold the claim.
@@ -485,25 +542,34 @@ Fan-out:
   its JSON verdict, handed back to you. It has no delivery path and must not
   look for one.
 
-You are the only process that publishes:
+You are the only process that publishes. There is exactly ONE delivery path,
+and it is the hive's HTTP verdict API:
 - Collect the reports. Drop or re-ask any report that is not valid JSON, names
   another PR or head, or repeats a perspective. A missing perspective is worse
   than a slow one.
-- If you deliver through the hive's local review relay, write the collected
-  objects to one file as a JSON array and submit it once:
-    ${ROOT_DIR}/bin/hive-review.sh ${number} --repo ${repo} --comment --body-file <review.md> --verdict-file <array.json>
-- If you deliver to a hive over HTTP, deliver each perspective THE MOMENT its
-  sub-agent returns, so the hive's "Review n/5" chevrons advance 1/5, 2/5,
-  3/5, 4/5, 5/5 while you are still working instead of sitting at 0/5:
+- Deliver each perspective THE MOMENT its sub-agent returns, so the hive's
+  "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5 while you are still
+  working instead of sitting at 0/5:
     ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo} --number ${number} --verdict-file <one-perspective.json> --defer-comment
-  That call records the perspective and posts nothing. For the perspective
-  that finishes LAST, write the review body (one labelled paragraph per
-  perspective) and submit it WITHOUT --defer-comment:
+  That call POSTs the perspective to the hive and records it, and posts
+  nothing. For the perspective that finishes LAST, write the review body (one
+  labelled paragraph per perspective) and submit it WITHOUT --defer-comment:
     ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo} --number ${number} --verdict-file <last-perspective.json> --body-file <review.md>
   The hive posts its ONE aggregated comment at that point, covering every
   perspective recorded on the head, and the footer names the contributor
   whose grant authorized it. Never make one POSTING call per perspective:
   that posts one comment per perspective and spends the PR's verdict slots.
+- The script's exit status IS the delivery result. 0 means the hive has the
+  verdict (recorded now, or already recorded at this head: a 409 duplicate is
+  success, not a retry). 3 means the head's gating check is red: the hive
+  refused the verdict on purpose, so report that and do NOT retry the same
+  head. 1 or 4 means it was not delivered. Never report success on anything
+  but exit 0.
+- NEVER write a review request to a spool directory. ${ROOT_DIR}/bin/hive-review.sh
+  writes /var/run/hive-metrics/review-requests, which only a hive process
+  drains, and this host has none: the file sits there forever and the verdict
+  is lost (hivecommons/hive#25925). Writing it is refused here, and a turn
+  that leaves a request file behind is a FAILED turn.
 - If the hive predates --defer-comment (the script says so and refuses), do
   not retry it: collect every verdict and submit the whole set once with
   --verdicts-file, which is today's single combined call.
@@ -524,9 +590,29 @@ When the review is posted and the array is recorded, exit.
 PROMPT
 }
 
+# review_spool_dir <worker id> — this worker's private spool path. One helper so
+# the writer (run_review exports it to the agent) and the watcher
+# (spooled_requests) can never name two different directories, which would
+# hide exactly the file this check exists to find.
+review_spool_dir() {
+  printf '%s/review-spool/%s' "$STATE" "${1:-worker}"
+}
+
 run_review() {
   local repo="$1" number="$2" sha="$3" prompt
   prompt="$(build_prompt "$repo" "$number" "$sha")"
+  # There is no spool on this path (hivecommons/hive#25925). The off-pod
+  # reviewer delivers over HTTP and the verdict API's answer is the completion
+  # signal, so the farm hard-disables the spool shim for the agent
+  # (bin/hive-review.sh refuses when HIVE_REVIEW_SPOOL_DISABLED=1) and points
+  # the spool dir at a per-worker state path instead of the shared
+  # /var/run/hive-metrics one. A file appearing there is therefore impossible
+  # to miss: worker_once counts it after the turn and FAILS the turn, so a
+  # turn can never report "finished" while its verdict sat in a file.
+  export HIVE_REVIEW_SPOOL_DISABLED=1
+  export HIVE_REVIEW_REQUEST_DIR="$(review_spool_dir "${WORKER_ID:-}")"
+  rm -rf "$HIVE_REVIEW_REQUEST_DIR"
+  mkdir -p "$HIVE_REVIEW_REQUEST_DIR"
   # The token is for the farm's own gate and queue reads only. Never hand it to
   # the reviewer agent.
   if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
@@ -535,6 +621,21 @@ run_review() {
     env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" -p "$prompt"
   fi
+}
+
+# spooled_requests prints the request files a reviewer turn left in this
+# worker's private spool. Any file at all is a verdict that was written and
+# never posted: the reviewer believed it had submitted, nothing drained the
+# file, and the PR stays unreviewed. The farm must not call that a finished
+# turn (the measured defect in hivecommons/hive#25925: 31 requests, 0 results).
+spooled_requests() {
+  local dir f
+  dir="$(review_spool_dir "${1:-}")"
+  [[ -d "$dir" ]] || return 0
+  for f in "$dir"/*.json; do
+    [[ -e "$f" ]] || continue
+    printf '%s\n' "$f"
+  done
 }
 
 # Release claims left by this worker ID before its new process starts work.
@@ -675,6 +776,19 @@ worker_once() {
 
   local review_rc=0
   run_review "$chosen_repo" "$chosen_number" "$chosen_sha" || review_rc=$?
+
+  # A turn that left review requests in the spool did NOT deliver its verdict,
+  # whatever the agent exited with. Fail the turn so the claim is released and
+  # the PR is offered again, and say exactly why: silence here is the defect
+  # this check exists to end (hivecommons/hive#25925).
+  local spooled
+  spooled="$(spooled_requests "$id")"
+  if [[ -n "$spooled" ]]; then
+    local spooled_n
+    spooled_n="$(printf '%s\n' "$spooled" | wc -l | tr -d ' ')"
+    log "$wid DELIVERY FAILED for $chosen_repo#$chosen_number: the turn left $spooled_n review request file(s) in the spool ($HIVE_REVIEW_REQUEST_DIR) instead of POSTing the verdict; nothing drains that directory, so the review was not recorded. The verdict must be delivered with hive-review-verdict.sh."
+    [[ "$review_rc" == "0" ]] && review_rc="$TURN_NOT_DELIVERED"
+  fi
 
   # The turn is over (finished or failed): clear the reported item at once so
   # the row shows idle. The row itself lapses with its TTL if the worker stops.

@@ -92888,7 +92888,7 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field">
-          <label for="hub-max-parallel-fixes">Fix budget: parallel fix sessions ${yamlHint('contribute.max_parallel_fixes')} ${settingHelpMark('contributor-relay', 'fix-pr-tasks', 'Fix budget', `Ceiling on how many red-PR fix-pr sub-sessions one contributor's relay may run beside its primary session (the relay advertises its own count; the hub clamps to this). Default 2; 1 forces preempt mode. Queued fixes beyond capacity are served before new work ("contributors should clean up their mess before taking on new stuff").`)}</label>
+          <label for="hub-max-parallel-fixes">Fix budget: parallel fix sessions ${yamlHint('contribute.max_parallel_fixes')} ${settingHelpMark('contributor-relay', 'fix-pr-tasks', 'Fix budget', `Ceiling on how many red-PR fix-pr sub-sessions one relay connection may run beside its primary session (the relay advertises its own count; the hub clamps to this). Default 2; 1 forces preempt mode. The cap is per relay connection, so a contributor running several relays can hold that many on each. Queued fixes beyond capacity are served before new work ("contributors should clean up their mess before taking on new stuff").`)}</label>
           <input type="number" id="hub-max-parallel-fixes" min="1" max="16" value="${hub.contribute_max_parallel_fixes || 2}" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_max_parallel_fixes" data-arg-types="s,s,N">
         </div>
         <div class="config-field">
