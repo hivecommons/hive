@@ -310,6 +310,17 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// state must read as "cannot tell", not "no claim": the label reconciler and
 	// the orphan-assignee filter act only on a real ledger's silence.
 	client.SetIssueClaimLedgerReady(func() bool { return b.issueClaims != nil })
+	// A hive/claimed-by-human a person applied by hand is that person's claim:
+	// the stage sweep records it in the ledger instead of removing it as a
+	// stale mirror, and releases the claim when the person takes the label
+	// off (hivecommons/hive#25982). The release reads the timeline of an
+	// issue whose human claim wears no label, so it is wired only while the
+	// hive labels its claims.
+	recordLabelClaim, releaseLabelClaim := humanClaimLabelHooks(func() *claims.Ledger { return b.issueClaims }, b.cfg)
+	if !b.cfg.Governor.Claims.LabelEnabled() {
+		releaseLabelClaim = nil
+	}
+	client.SetHumanClaimLabelHooks(recordLabelClaim, releaseLabelClaim)
 	// The ledger is the atomic guard for a `claim` request: two autoscaled
 	// replicas of one lane can both see an issue as unclaimed, so the winner
 	// must be chosen before either writes its label (hivecommons/hive#21860).

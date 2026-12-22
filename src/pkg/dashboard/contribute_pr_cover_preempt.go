@@ -21,6 +21,23 @@ import (
 // a session whose GitHub username is the PR author is left alone.
 // Returns the number of sessions released.
 func (h *ContributeWSHub) PreemptIssueCoveredByPR(repo string, number, pr int, prAuthor string) int {
+	return h.preemptIssueCoveredByPR(repo, number, pr, prAuthor, false)
+}
+
+// PreemptIssueCoveredByHandPR is PreemptIssueCoveredByPR for a pull request a
+// PERSON opened by hand: it carries none of the hive's agent markers, so no
+// relay session opened it, whatever login it was opened under
+// (hivecommons/hive#25982). The author exemption is therefore not applied:
+// on a hive whose Clanker agents run under the owner's login, the owner's
+// hand-opened PR and the agent session share one login, and the exemption
+// read the owner's PR as the session's own and let the session go on to
+// open a second PR for the same issue. The caller decides that the PR is a
+// person's (cmd/hive preemptCoveredIssueTasks).
+func (h *ContributeWSHub) PreemptIssueCoveredByHandPR(repo string, number, pr int, prAuthor string) int {
+	return h.preemptIssueCoveredByPR(repo, number, pr, prAuthor, true)
+}
+
+func (h *ContributeWSHub) preemptIssueCoveredByPR(repo string, number, pr int, prAuthor string, byHand bool) int {
 	if h == nil || number <= 0 || pr <= 0 {
 		return 0
 	}
@@ -30,7 +47,7 @@ func (h *ContributeWSHub) PreemptIssueCoveredByPR(repo string, number, pr int, p
 	for _, c := range h.connections {
 		c.mu.Lock()
 		match := c.currentTask != nil && c.currentTask.Number == number &&
-			sameRepoSpelling(c.currentTask.Repo, repo) && !connectionOwnsPRAuthor(c, prAuthor)
+			sameRepoSpelling(c.currentTask.Repo, repo) && (byHand || !connectionOwnsPRAuthor(c, prAuthor))
 		if match {
 			released := *c.currentTask
 			c.currentTask = nil

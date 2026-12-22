@@ -103,6 +103,28 @@ func (c *Client) reconcileStaleHumanClaimLabel(ctx context.Context, in IssueStag
 		}
 		return false
 	}
+	// A label a person applied by hand is that person's claim, not debris
+	// (hivecommons/hive#25982): the ledger is silent only because no agent
+	// has asked the claim gate yet. Record it instead of removing it. The
+	// recorder answers false for a label whose claim has lapsed, and that one
+	// comes off like any other stale label. A read failure keeps the label.
+	if c.humanClaimLabelRecord != nil {
+		human, byHand, err := c.HandAppliedHumanClaimLabel(ctx, in.Repo, in.Number)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("claimed-by label: reading who applied the label failed; keeping it this cycle",
+					"repo", in.Repo, "issue", in.Number, "error", err)
+			}
+			return false
+		}
+		if byHand && c.humanClaimLabelRecord(in.Repo, in.Number, human) {
+			if logger != nil {
+				logger.Info("claimed-by label: a person applied the label by hand; recorded as their claim",
+					"repo", in.Repo, "issue", in.Number, "reason", human.Reason, "at", human.At)
+			}
+			return false
+		}
+	}
 	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated - uses the stage labeler
 		if logger != nil {
 			logger.Warn("claimed-by label: removing the stale claim label failed", "repo", in.Repo, "issue", in.Number, "error", err)
@@ -110,5 +132,73 @@ func (c *Client) reconcileStaleHumanClaimLabel(ctx context.Context, in IssueStag
 		return false
 	}
 	reportStaleClaimLabel(logger, in.Repo, in.Number)
+	return true
+}
+
+// SetHumanClaimLabelHooks installs the claim ledger's side of a hand-applied
+// `hive/claimed-by-human` (hivecommons/hive#25982).
+//
+// record is called for a label a person with write access applied by hand on
+// an issue the ledger holds no live claim on. It records the person's claim
+// and reports whether the label now stands for a claim; false means the
+// label's claim has lapsed and the label is removed as stale.
+//
+// release is called when a person took the label off by hand while the ledger
+// still holds a person's claim on the issue: by is who removed it and at
+// when. It releases the claim when by may (the holder, or a hive owner) and
+// reports whether it did.
+//
+// Either may be nil: the reconciler then treats the label as it did before,
+// as a mirror of the ledger only.
+func (c *Client) SetHumanClaimLabelHooks(record func(repo string, number int, claim HumanClaim) bool, release func(repo string, number int, by string, at time.Time) bool) {
+	if c == nil {
+		return
+	}
+	c.humanClaimLabelRecord = record
+	c.humanClaimLabelRelease = release
+}
+
+// reconcileRemovedHumanClaimLabel releases a person's ledger claim whose
+// `hive/claimed-by-human` label a person took off by hand
+// (hivecommons/hive#25982). Removing the label is the explicit release that
+// mirrors applying it: without this the ledger kept the claim, and kept every
+// agent off the issue, until the human claim TTL ran out. It reports whether
+// a claim was released.
+//
+// It acts only on an issue that does not wear the label while the ledger
+// holds a live human claim on it, so the timeline is read for nothing else.
+// The hive's own removal (a release hook, the stale-label reconciler) is not
+// a person's and releases nothing. A read failure keeps the claim.
+func (c *Client) reconcileRemovedHumanClaimLabel(ctx context.Context, in IssueStageInput, now time.Time, logger *slog.Logger) bool {
+	if c == nil || c.humanClaimLabelRelease == nil || in.Number <= 0 || issueHasLabel(in.Labels, claims.ClaimedByHumanLabel) {
+		return false
+	}
+	owner, repo := c.splitRepo(in.Repo)
+	// The ledger is keyed by the spelling its writer used, so try both, as
+	// HasLiveIssueClaim does.
+	claim, held := c.ledgerClaimFor(owner, repo, in.Number, now)
+	if !held && c.issueClaimLedger != nil {
+		if bare, ok := c.issueClaimLedger(repo, in.Number); ok && bare.Live(now) {
+			claim, held = bare, true
+		}
+	}
+	if !held || !strings.EqualFold(claim.Kind, string(claims.KindHuman)) {
+		return false
+	}
+	by, at, err := c.HumanClaimLabelRemovedBy(ctx, in.Repo, in.Number, claim.StartedAt)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("claimed-by label: reading who removed the label failed; keeping the claim this cycle",
+				"repo", in.Repo, "issue", in.Number, "error", err)
+		}
+		return false
+	}
+	if by == "" || !c.humanClaimLabelRelease(in.Repo, in.Number, by, at) {
+		return false
+	}
+	if logger != nil {
+		logger.Info("claimed-by label: a person removed the label by hand; their claim is released",
+			"repo", in.Repo, "issue", in.Number, "holder", claim.Identity, "by", by, "at", at)
+	}
 	return true
 }

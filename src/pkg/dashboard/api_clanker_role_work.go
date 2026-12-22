@@ -1794,6 +1794,53 @@ func (s *Server) claimInIssueLane(ctx context.Context, role, repo string, number
 	return s.claimInAuthorOwnedReworkLane(ctx, role, repo, number)
 }
 
+// laneClaimHoldReasons are the ladder refusals that also refuse a CLAIM on the
+// issue lane: somebody else already has the issue, by a person's claim or by
+// an open pull request that covers it. The login of whoever holds it is not
+// consulted: a person and an agent session can share one login, and an open
+// pull request from the caller's own login is still somebody's fix in
+// progress (hivecommons/hive#25982). The other refusals (cooldowns, filters)
+// only shape what the lane offers.
+var laneClaimHoldReasons = map[string]bool{
+	withheldReasonHumanClaim:                    true,
+	contributorAdmissionReasonOpenPRClaim:       true,
+	contributorAdmissionReasonOpenPRLinked:      true,
+	contributorAdmissionReasonCoveringPRStalled: true,
+}
+
+// issueLaneClaimHold runs the ONE admission ladder for repo#number, the same
+// read the lane's listing makes, and returns the refusal code and its detail
+// when the ladder withholds the issue for one of laneClaimHoldReasons. "" when
+// the issue is offerable, is withheld for another reason, or is not an
+// actionable issue at all (an author-owned rework PR).
+func (s *Server) issueLaneClaimHold(repo string, number int) (reason, detail string) {
+	if s == nil {
+		return "", ""
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return "", ""
+	}
+	ladder := s.laneAdmissionHub().newAdmissionLadder(time.Now(), status.Repos)
+	want := normalizeClankerLaneRepo(repo)
+	for _, r := range status.Repos {
+		if normalizeClankerLaneRepo(r.Full) != want && normalizeClankerLaneRepo(r.Name) != want {
+			continue
+		}
+		forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			if ref.Number != number || reason != "" {
+				return
+			}
+			if w := ladder.classifyCandidate(r, issue, ref, nil).withheld; w != nil && laneClaimHoldReasons[w.Reason] {
+				reason, detail = w.Reason, w.Detail
+			}
+		})
+	}
+	return reason, detail
+}
+
 // canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's
 // canonical owner/name when it names a known repository, and otherwise returns
 // the normalized input. Renew and release have no item to match against, so
@@ -1887,6 +1934,24 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	if claims == nil {
 		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
 		return
+	}
+	// An issue the listing withholds for a person's claim or for an open pull
+	// request that already covers it must not be claimable either: the lane
+	// listed it as withheld, and a worker that claimed it anyway opened the
+	// second PR (hivecommons/hive#25982). The worker that already holds the
+	// item is renewing; its own pull request is the one that covers it.
+	if lane.Kind == clankerLaneIssues {
+		holder := laneClaimHolder(username, req.Instance)
+		if live, held := claims.liveClaim(role, canonicalRepo, req.Number); !held || live.Holder != holder {
+			if reason, detail := s.issueLaneClaimHold(canonicalRepo, req.Number); reason != "" {
+				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+					"role": role, "repo": canonicalRepo, "number": req.Number,
+					"withheld_reason": reason,
+					"reason":          "item is withheld from the " + role + " lane: " + detail,
+				})
+				return
+			}
+		}
 	}
 	// The role-work surface honors the same per-login cap the relay admits
 	// against. The count and the take are one locked step inside the store,

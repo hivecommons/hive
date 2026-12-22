@@ -950,6 +950,14 @@ func HumanClaimReason(via, login string) string {
 	return ReasonHumanClaim + ": " + strings.TrimSpace(via) + humanClaimBy + strings.TrimSpace(login)
 }
 
+// HumanClaimLabelRemovedReason renders the release reason for a person's claim
+// that ended because its `hive/claimed-by-human` label was taken off by hand
+// (hivecommons/hive#25982). It is not a HumanClaimReason: nobody claimed
+// anything, so it must never trigger the contributor yank.
+func HumanClaimLabelRemovedReason(by string) string {
+	return ClaimedByHumanLabel + " label removed by " + strings.TrimSpace(by)
+}
+
 // HumanClaimAssignedReason renders the reason for an assignment claim: the
 // assignee holds the issue, the assigner (an owner or maintainer) made the
 // claim. A self-assignment reads "human claim: assigned by andy"; an

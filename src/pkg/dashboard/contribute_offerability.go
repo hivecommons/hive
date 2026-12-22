@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -238,6 +239,16 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		return admissionOutcome{withheld: &w}
 	}
 	if hold, isActive := lc.active[itemKey]; isActive {
+		// A person's claim is its own reason (hivecommons/hive#25982): the
+		// hold is theirs to release, and no agent is working the issue.
+		if strings.HasPrefix(hold, humanClaimHoldPrefix) {
+			w := newWithheldItem(cand, withheldReasonHumanClaim)
+			w.Detail = withheldReasonLabel(withheldReasonHumanClaim) + ": " + hold
+			// The holder, when the hold names one (the label of a hub with
+			// no ledger does not).
+			w.ClaimedBy, _ = claims.ParseHumanClaimReason(hold)
+			return admissionOutcome{withheld: &w}
+		}
 		w := newWithheldItem(cand, withheldReasonInFlight)
 		w.Detail = withheldReasonLabel(withheldReasonInFlight) + ": " + hold
 		return admissionOutcome{withheld: &w}
@@ -332,7 +343,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight, withheldReasonOwnerWorking:
+	case withheldReasonInFlight, withheldReasonOwnerWorking, withheldReasonHumanClaim:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -397,6 +408,11 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonHumanClaim:
+		if w.ClaimedBy != "" {
+			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@") + " (a person)"
+		}
+		return "claimed by a person"
 	case withheldReasonOwnerWorking:
 		return "owner is working it"
 	case filterOperatorHold:

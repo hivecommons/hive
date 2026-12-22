@@ -173,13 +173,34 @@ func (b *boot) preemptCoveredIssueTasks(d github.PRClaimDelivery) {
 	if hub == nil {
 		return
 	}
+	isOwner := hiveOwnerCheck(b.cfg)
 	for _, c := range d.CoveringClaims() {
-		released := hub.PreemptIssueCoveredByPR(c.Repo, c.Issue, d.Number, c.PRAuthor)
+		// A hive owner's PR with no agent marker was opened by hand. An agent
+		// session under the owner's login is not its author, so it is
+		// released like any other session (hivecommons/hive#25982).
+		byHand := ownerHandOpenedPR(isOwner, c.PRAuthor, d.HiveMarked)
+		released := 0
+		if byHand {
+			released = hub.PreemptIssueCoveredByHandPR(c.Repo, c.Issue, d.Number, c.PRAuthor)
+		} else {
+			released = hub.PreemptIssueCoveredByPR(c.Repo, c.Issue, d.Number, c.PRAuthor)
+		}
 		if released > 0 && b.logger != nil {
 			b.logger.Info("webhook PR claims: contributor task preempted, an open PR now covers its issue",
-				"repo", d.Repo, "issue", c.Issue, "pr", d.Number, "pr_author", c.PRAuthor, "released", released, "source", "webhook")
+				"repo", d.Repo, "issue", c.Issue, "pr", d.Number, "pr_author", c.PRAuthor, "by_hand", byHand, "released", released, "source", "webhook")
 		}
 	}
+}
+
+// ownerHandOpenedPR reports whether a covering PR is a hive owner's own
+// hand-opened work: its author is a hive owner (isOwner, nil when the hive
+// names none) and its body carries no agent marker. Only an owner's login is
+// judged this way: the hive's own relays under that login open their PRs
+// through the gh wrapper, which stamps the marker, while another
+// contributor's relay may not, and its unmarked PR must keep the author
+// exemption that protects the task it completes.
+func ownerHandOpenedPR(isOwner func(string) bool, prAuthor string, hiveMarked bool) bool {
+	return isOwner != nil && !hiveMarked && isOwner(prAuthor)
 }
 
 // clearReopenedIssueCooldown is the github.SetIssueReopenCooldownHook

@@ -27,6 +27,12 @@ const (
 	issueHoldRefusedAtCommit = "claim refused at commit: "
 )
 
+// humanClaimHoldPrefix starts the hold name of every person's claim: a human
+// claim in the ledger (ledgerHoldName) and the ledger-less label hold
+// (issueHoldHumanLabel). The ladder reports such a hold as human_claim rather
+// than in_flight (hivecommons/hive#25982).
+const humanClaimHoldPrefix = claims.ReasonHumanClaim + ": "
+
 // issueHoldHumanLabel is the reason for an issue that wears the
 // hive/claimed-by-human label with no ledger claim of the requester behind it.
 var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHumanLabel + " label"

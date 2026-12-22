@@ -323,14 +323,14 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 				}
 				return "", nil
 			}
-			human, herr := gh.IssueHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
+			human, herr := gh.IssueAgentSessionHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
 			if herr != nil {
 				return "", nil
 			}
 			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
-			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
 				return "", nil
 			}
 			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
@@ -344,11 +344,18 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// refuses a fresh claim and a renewal, and the release tick then
 		// drops the live lease and yanks the task (hivecommons/hive#18899).
 		// A lookup failure keeps the claim held: unknown is not a verdict.
-		human, herr := gh.IssueHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
+		//
+		// A contributor claim is an agent SESSION's claim, and on a hive whose
+		// Clanker agents run under the owner's login that login is also a
+		// person's. The explicit human-claim marker (hive/claimed-by-human
+		// applied by hand, or a person's claim in the ledger) therefore
+		// refuses the session even when the person is the session's own
+		// login (hivecommons/hive#25982).
+		human, herr := gh.IssueAgentSessionHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
 		if herr != nil {
 			return "", nil
 		}
-		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) || handLabelClaimLapsed(cfg, human, time.Now()) {
 			return "", nil
 		}
 		if !held {
@@ -405,6 +412,79 @@ func ownerUnclaimedForgeClaim(ctx context.Context, gh *github.Client, cfg *confi
 	}
 	slog.Debug("[claims] owner /unclaim comment ended a forge claim", "repo", repo, "issue", issue, "reason", human.Reason, "by", owner)
 	return true
+}
+
+// handLabelClaimLapsed reports whether a hand-applied hive/claimed-by-human
+// has outlived the human claim TTL (governor.claims.human_ttl_s) counted from
+// when it was applied (hivecommons/hive#25982). The label holds every agent
+// lane, the labeler's own sessions included, so it must not hold forever: one
+// application is one claim of one TTL, like the dashboard's. A lapsed label
+// is no claim; the stage sweep removes it. Every other signal, and an undated
+// label, is not judged here.
+func handLabelClaimLapsed(cfg *config.Config, human github.HumanClaim, now time.Time) bool {
+	if !human.Label || human.At.IsZero() || cfg == nil {
+		return false
+	}
+	ttl, _, _, _ := cfg.Governor.Claims.EffectiveTTLs()
+	return ttl > 0 && !now.Before(human.At.Add(ttl))
+}
+
+// humanClaimLabelHooks returns the claim ledger's side of a hand-applied
+// hive/claimed-by-human for github.Client.SetHumanClaimLabelHooks
+// (hivecommons/hive#25982). The ledger is resolved per call because it is
+// built after the client is first configured.
+//
+// record registers the labeler as the issue's claim holder, dated by the
+// label, so the board names who holds the issue and every lane reads the
+// hold from the ledger. It answers false, so the sweep removes the label,
+// when the label's claim has lapsed (handLabelClaimLapsed) or could not be
+// recorded; an issue someone already holds keeps its label.
+//
+// release ends the person's claim when the label was taken off by hand by the
+// holder or by a hive owner (an owner override, audited through the ledger's
+// OnOwnerOverride hook). Anyone else's removal releases nothing, as with
+// `/unclaim`.
+func humanClaimLabelHooks(ledger func() *claims.Ledger, cfg *config.Config) (record func(string, int, github.HumanClaim) bool, release func(string, int, string, time.Time) bool) {
+	record = func(repo string, issue int, human github.HumanClaim) bool {
+		l := ledger()
+		login, ok := claims.ParseHumanClaimReason(human.Reason)
+		if l == nil || !ok || !human.Forge || handLabelClaimLapsed(cfg, human, time.Now()) {
+			return false
+		}
+		if _, held := l.Lookup(repo, issue); held {
+			return true
+		}
+		res, err := l.Claim(claims.Request{Repo: repo, Issue: issue, Holder: login, Kind: claims.KindHuman, ClaimedAt: human.At})
+		if err != nil {
+			slog.Warn("[claims] hand-applied human claim label not recorded in the ledger", "repo", repo, "issue", issue, "holder", login, "error", err)
+			return false
+		}
+		return res.Outcome.Changed()
+	}
+	release = func(repo string, issue int, by string, at time.Time) bool {
+		l := ledger()
+		by = strings.TrimSpace(by)
+		if l == nil || by == "" {
+			return false
+		}
+		prev, held := l.Lookup(repo, issue)
+		if !held || prev.Kind != claims.KindHuman || !at.After(prev.ClaimedAt) {
+			return false
+		}
+		reason := claims.HumanClaimLabelRemovedReason(by)
+		if strings.EqualFold(by, prev.Holder) {
+			_, released, err := l.Release(repo, issue, prev.Holder, claims.KindHuman, reason)
+			if err != nil {
+				slog.Warn("[claims] human claim not released after its label was removed", "repo", repo, "issue", issue, "by", by, "error", err)
+			}
+			return released
+		}
+		if owner := hiveOwnerCheck(cfg); owner != nil && owner(by) {
+			return l.ForceReleaseClaim(prev, by, reason)
+		}
+		return false
+	}
+	return record, release
 }
 
 // recordForgeHumanClaim registers a person's forge claim signal the claim gate
