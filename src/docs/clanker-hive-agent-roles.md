@@ -10,6 +10,10 @@ This path is separate from, and stricter than, the delegated roles described in
 A role in `hub.contribute_delegatable_roles` is not thereby runnable as a
 Clanker agent role, and neither list inherits from the other.
 
+For the short path to a working reviewer and scanner, and how to scale and
+operate a fleet of them, see
+[Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md).
+
 This page covers the three things a role-running ClankeR does:
 
 - check that the hive permits the role for this identity;
