@@ -5,7 +5,10 @@
 # plus generates a project-specific hive.yaml and .env file.
 #
 # Usage:
-#   curl -fsSL <raw-url>/hive-setup.sh | bash -s -- --repo org/repo
+#   curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/<tag-or-sha>/bin/hive-setup.sh | bash -s -- --repo org/repo
+#   # Fetch at an immutable ref — a release tag or full commit SHA, never a
+#   # moving branch/HEAD ref: the script runs as root, so the revision that
+#   # executes must be fixed and auditable (#26007).
 #   # or
 #   ./hive-setup.sh [--level 2] [--repo org/repo] [--gh-token ghp_xxx]
 #
