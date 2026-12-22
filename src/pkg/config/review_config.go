@@ -896,6 +896,11 @@ type AutoMergeConfig struct {
 	// repository scope: nothing is posted unless a mode is set AND the
 	// repository is listed.
 	PRGate PRGateConfig `yaml:"pr_gate,omitempty" json:"pr_gate,omitempty"`
+	// PROverlap compares every open pull-request head with every other as
+	// soon as it is listed and reports the relations, early trains and
+	// consolidation candidates on the stage tracker
+	// (hivecommons/hive#26250). Default ON; it changes no merge decision.
+	PROverlap PROverlapAutoMergeConfig `yaml:"pr_overlap,omitempty" json:"pr_overlap,omitempty"`
 }
 
 // Queue-aware base sync modes (auto_merge.queue_aware_base_sync).

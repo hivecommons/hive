@@ -889,7 +889,8 @@
     "merge_train": {},
     "native_merge_queue": {},
     "hive_superseding": {},
-    "pr_gate": {}
+    "pr_gate": {},
+    "pr_overlap": {}
   },
   "decisions": {
     "delegate": {},
