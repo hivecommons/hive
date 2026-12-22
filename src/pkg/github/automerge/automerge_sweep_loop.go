@@ -273,7 +273,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				repoSkipped++
 				repoSkipReasons[autoMergeReasonMergeTrainQueued]++
@@ -558,7 +558,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				stage(c.mergeTrainSkip(train, number), false, nil)
 				continue
