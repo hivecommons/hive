@@ -23,7 +23,7 @@ on:
       - 'systemd/hive@.service'
       - '.github/workflows/install-scripts.yml'
   push:
-    branches: [main, v6]
+    branches: [v6, v7]
     paths:
       - 'install.sh'
       - 'uninstall.sh'
