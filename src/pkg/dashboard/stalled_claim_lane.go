@@ -126,10 +126,16 @@ func staleClaimTakeover(it StageTrackerItem, presence func(login string) (autome
 // (queueHoldSet over hub.ContributeQueueHold) — the same park the fixing lane
 // refuses to lift — and projects it onto a withheld row under
 // filterOperatorHold, the code the issue lane uses for the ladder's Held
-// items. The per-connection gates (relay repo scope, declared capabilities,
-// quotas) and the contributor-neutral admission decision stay where they are:
-// the dispatcher applies them when it hands an item to a relay, and this lane
-// is a connection-independent view — the same split clankerIssueLaneItems
+// items. Gate 5 (the contributor-neutral admission decision) and the
+// contributor-filter half of gate 6 run here too, over a candidate built from
+// the board row: this lane's REST claim endpoint is the hand-out for its
+// items, and nothing behind it re-runs the ladder (issueLaneClaimAdmission
+// classifies only the actionable band a claimed-stage row sits outside), so a
+// lapsed claim must not be the one surface that opens a merged-PR claim, a
+// churn hold, a dependency block, a workflow label or an operator's
+// contribute filter. Only the per-connection gates (relay repo scope,
+// declared capabilities, quotas) stay with the dispatcher — this lane is a
+// connection-independent view, the same split clankerIssueLaneItems
 // documents.
 //
 // offered is false and w names the reason when the row must not be offered.
@@ -240,6 +246,49 @@ func staleClaimAdmission(ladder *admissionLadder, hub *ContributeWSHub, it Stage
 			return w, true
 		}
 	}
+	// Gate 5, the contributor-neutral admission decision (classifyIssue step
+	// 5, #25807 review): a lapsed claim must not open a merged-PR claim
+	// (#8003), an open-PR link (#14799), issue churn (#7995), a dependency
+	// block (#3845), a workflow label or an owner-grace window (#18898) the
+	// ladder refuses on every other surface. The candidate is built from the
+	// board row — the tracker payload is the only envelope a claimed-stage
+	// row carries, and it holds the labels, author and creation age every
+	// observer below reads. The envelope fields it cannot carry (the
+	// self-closing workflow markers, the author association, the author-trust
+	// flag, the GitHub-native blocked-by edges, which the tracker stamps only
+	// below the claimed band) read as absent, exactly as an older enumeration
+	// envelope would; the claim path's live forge read (claimInStaleClaimLane)
+	// covers the open-PR window the snapshot cannot see.
+	ref := worksource.Ref{Repo: it.Repo, Number: it.Number}
+	cand := withheldCandidate{repoFull: it.Repo, ref: ref, title: it.Title, url: it.URL}
+	candidate := contributorAdmissionCandidate{
+		repoFull:    it.Repo,
+		repoName:    repoNameOf(it.Repo),
+		number:      it.Number,
+		ref:         ref,
+		labels:      it.Labels,
+		directionAt: hub.standingDirectionAt(it.Repo, it.Number),
+	}
+	if it.CreatedAt != nil {
+		candidate.createdAt = *it.CreatedAt
+	}
+	var sweep *contributorAdmissionSweep
+	if ladder != nil {
+		sweep = ladder.sweep
+	}
+	if decision := hub.evaluateContributorNeutralAdmission(sweep, candidate); !decision.admitted {
+		return withheldFromAdmissionDecision(cand, decision), true
+	}
+	// Gate 6, the hub's title/author/label contribute filters, the half of
+	// the ladder's step 6 a connection-independent view can read. The
+	// skip-assigned half is not re-run here: an issue with an assignee
+	// carries a claimant, and staleClaimTakeover already refuses every row
+	// whose claimant is live — the assignee is one.
+	if ladder != nil && ladder.cfg != nil {
+		if decision := rejectingContributorFilter(ladder.cfg.Hub, it.Repo, it.Title, it.Author, it.Labels, false); !decision.Admitted() {
+			return withheldFilterItem(cand, decision), true
+		}
+	}
 	return w, false
 }
 
@@ -345,6 +394,19 @@ func (s *Server) clankerStaleClaimItems(ctx context.Context, role string) ([]cla
 // FRESH on the claim path (claims.Ledger.Lookup is in-process and drops an
 // expired claim), closing that window: a live ledger claim refuses the claim
 // whatever the cached row says.
+//
+// The claim then runs the SAME live forge cover read an issue-lane claim
+// makes (issueLaneCoverRefusal, the dispatch gate a relay's fresh ledger
+// claim runs): the tracker payload links only OPEN pull requests, so a cover
+// that merged since the payload was built is invisible to both
+// staleClaimTakeover and the gate-5 ledger read above. A refused read is
+// remembered (markAssignBlocked), so the next listing withholds the row as
+// live_gate exactly as the issue lane's would (#25807 review). A row this
+// role already holds skips the read: the holder's re-claim is its renewal
+// (the open pull request covering the issue by then may be the holder's own,
+// the same carve-out issueLaneClaimAdmission gives), and a foreign holder is
+// refused by name by the claim store, which is the better answer for a
+// second worker.
 func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, number int) (string, bool) {
 	want := normalizeClankerLaneRepo(repo)
 	items, _ := s.clankerStaleClaimItems(ctx, role)
@@ -356,6 +418,17 @@ func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, n
 			// Someone renewed after the tracker payload was built: the
 			// registry, not the cache, says the claim is live.
 			return "", false
+		}
+		if _, held := s.clankerLaneClaims().liveClaim(role, it.Repo, number); !held {
+			if hub := s.laneAdmissionHub(); hub != nil {
+				if reason := s.issueLaneCoverRefusal(ctx, hub, it.Repo, number,
+					worksource.Ref{Repo: it.Repo, Number: number}.Key()); reason != "" {
+					// The forge says an open pull request already carries
+					// this issue, or it is held or untriaged: not the lane's
+					// to hand out, whatever the cached board row says.
+					return "", false
+				}
+			}
 		}
 		return it.Repo, true
 	}

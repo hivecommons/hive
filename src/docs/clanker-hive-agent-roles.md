@@ -244,7 +244,10 @@ offers, in ONE order:
   (`source: stale_claim`), taken back through the claim registry's own TTL and
   the same admission ladder the issue lane uses, so an umbrella, an owner-only
   issue, a tracker, an operator's `#queue-hold` park, a remembered live-gate
-  refusal or an in-flight hold is reported withheld rather than offered.
+  refusal, an in-flight hold, a merged or open covering pull request, issue
+  churn, a dependency block, a workflow label, an owner-grace window or a
+  contribute filter is reported withheld rather than offered; the claim also
+  runs the live forge cover read an issue-lane claim makes.
 
 The same fix-queue sources (`fix_ci`, `fix_review`) still reach the lane
 through the nudge/reroute path; a PR that is both a board row and a queued fix
@@ -338,15 +341,15 @@ the grant check above still applies.
 | --- | --- | --- |
 | `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords`; PLUS the board's stage-070 fixing PRs (review changes-requested, conflicts/needs-rebase, red checks) and, scanner only, claimed-stage issues whose claim lapsed (`source: stale_claim`), both read from the board's own rows and classified by the one admission ladder |
-| `quality` | issue lane | actionable issues in the quality lane |
+| `quality` | issue lane | actionable issues in the quality lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
-| `architect` | issue lane | actionable issues in the architect lane |
-| `outreach` | issue lane | actionable issues in the outreach lane |
-| `guide` | issue lane | actionable issues in the documentation lane |
-| `operations` | issue lane | actionable issues in the operations lane |
-| `telemetry` | issue lane | actionable issues in the telemetry lane |
-| `sec-check` | issue lane | actionable issues in the sec-check lane |
-| `experimenter` | issue lane | actionable issues in the experimenter lane |
+| `architect` | issue lane | actionable issues in the architect lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `outreach` | issue lane | actionable issues in the outreach lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `guide` | issue lane | actionable issues in the documentation lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `operations` | issue lane | actionable issues in the operations lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `telemetry` | issue lane | actionable issues in the telemetry lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `sec-check` | issue lane | actionable issues in the sec-check lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
+| `experimenter` | issue lane | actionable issues in the experimenter lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `supervisor` | none | the supervisor manages the fleet and is never runnable by a Clanker |
 | `strategist` | none | advisory, cadence-kicked work with no separable work stream |
 | `dedupe` | none | a scheduled repository-wide duplicate consolidation, not a per-item stream |

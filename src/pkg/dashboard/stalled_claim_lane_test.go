@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -429,5 +430,128 @@ func TestStaleClaimAdmissionMirrorsTheLaddersPerIssueGates(t *testing.T) {
 	it := claimedBoardRow(384, trackerNumberClaimed, "dana", authorKindClanker)
 	if _, refused := staleClaimAdmission(ladder, hub, it, now); refused {
 		t.Error("a row no ladder gate names must stay offerable")
+	}
+}
+
+// TestStaleClaimLaneAppliesStepFiveAdmission pins the claim-path gap the
+// review found on #25807: the ladder's step 5 (the contributor-neutral
+// admission decision) and the contribute filters never met a claimed-stage
+// row — it sits outside the actionable band, issueLaneClaimAdmission
+// classifies only that band, and the takeover used to offer it on staleness
+// alone. A merged covering pull request, issue churn, an owner-grace window
+// and an operator's contribute filter each withhold the row with the
+// ladder's own reason, on the listing and at claim time alike, while a row
+// no gate names stays offered.
+func TestStaleClaimLaneAppliesStepFiveAdmission(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	merged := claimedBoardRow(385, trackerNumberClaimed, "dana", authorKindClanker)
+	churned := claimedBoardRow(386, trackerNumberClaimed, "dana", authorKindClanker)
+	grace := claimedBoardRow(387, trackerNumberClaimed, "dana", authorKindClanker)
+	filtered := claimedBoardRow(388, trackerNumberClaimed, "dana", authorKindClanker)
+	filtered.Title = "Rework the secret budget"
+	plain := claimedBoardRow(389, trackerNumberClaimed, "dana", authorKindClanker)
+	installFixingBoard(t, s, merged, churned, grace, filtered, plain)
+
+	s.deps.IssueClaimed = func(repo string, number int) (github.IssueClaim, bool) {
+		if number == 385 {
+			return github.IssueClaim{
+				Repo: "myorg/repo1", Issue: 385, PRRepo: "myorg/repo1", PRNumber: 95,
+				PRURL: "https://example.test/pr/95", PRAuthor: "zoe", PRState: "merged",
+				MergedPR: true, ObservedAt: time.Now(),
+			}, true
+		}
+		return github.IssueClaim{}, false
+	}
+	s.deps.IssueChurn = func(repo string, number int) (github.IssueChurn, bool) {
+		if number == 386 {
+			return github.IssueChurn{Repo: repo, Issue: number,
+				Merged: []github.IssuePRRecord{{}, {}}}, true
+		}
+		return github.IssueChurn{}, false
+	}
+	s.deps.ContributorHold = func(repo string, number int, createdAt time.Time) string {
+		if number == 387 {
+			return "owner grace: filed by an owner 2m ago"
+		}
+		return ""
+	}
+	s.deps.Config.Hub.ContributeDenyTitles = []string{"secret budget"}
+
+	resp := laneGet(t, s, "alice")
+	items := laneItemsByNumber(resp)
+	withheld := laneWithheldByNumber(resp)
+	want := map[int]string{
+		385: contributorAdmissionReasonMergedPRClaim,
+		386: contributorAdmissionReasonIssueChurn,
+		387: contributorAdmissionReasonOwnerGrace,
+		388: withheldReasonContributorFilter,
+	}
+	for n, reason := range want {
+		if _, offered := items[n]; offered {
+			t.Errorf("#%d must not be offered: the ladder's step 5 refuses it whatever its claim", n)
+		}
+		if w, ok := withheld[n]; !ok || w.Reason != reason {
+			t.Errorf("#%d withheld = %+v, want reason %q", n, w, reason)
+		}
+		rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+			map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": n})
+		if rec.Code != http.StatusConflict {
+			t.Errorf("claim of withheld #%d = %d %s, want 409", n, rec.Code, rec.Body.String())
+		}
+	}
+	if _, offered := items[389]; !offered {
+		t.Fatalf("an ordinary lapsed claim the ladder admits must stay offered; withheld = %+v", resp.Withheld)
+	}
+}
+
+// TestStaleClaimClaimRunsLiveCoverRead pins the live forge read on the claim
+// path (#25807 review): the tracker payload links only OPEN pull requests,
+// so a cover the payload has not seen yet must not be claimable, exactly as
+// an issue-lane claim is refused by issueLaneCoverRefusal. The refusal is
+// remembered, so the ladder's gate 2 withholds the row on the next listing.
+// A claim taken while the gate was clean keeps renewing after a cover
+// appears: the holder's re-claim is its renewal, the same carve-out the
+// issue lane gives.
+func TestStaleClaimClaimRunsLiveCoverRead(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	refused := claimedBoardRow(395, trackerNumberClaimed, "dana", authorKindClanker)
+	renewed := claimedBoardRow(396, trackerNumberClaimed, "dana", authorKindClanker)
+	installFixingBoard(t, s, refused, renewed)
+
+	gateCovers := map[int]bool{395: true}
+	s.clankerLaneClaims().issueDispatchGate = func(_ context.Context, repo string, number int) (string, error) {
+		if gateCovers[number] {
+			return "open pull request already links this issue", nil
+		}
+		return "", nil
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 395})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") {
+		t.Fatalf("claim the live cover read refuses = %d %s, want 409 not_in_lane", rec.Code, rec.Body.String())
+	}
+	// The refusal is remembered the way the issue lane's is, so the next
+	// listing withholds the row as a remembered live-gate refusal.
+	if _, until, blocked := s.laneAdmissionHub().assignBlockedRefusal("myorg/repo1#395", time.Now()); !blocked || until.IsZero() {
+		t.Fatalf("the live refusal must be remembered and expire: blocked=%v until=%v", blocked, until)
+	}
+	w, withheldRow := staleClaimAdmission(nil, s.laneAdmissionHub(), refused, time.Now())
+	if !withheldRow || w.Reason != withheldReasonLiveGate {
+		t.Fatalf("staleClaimAdmission after the live refusal = %+v withheld=%v, want live_gate", w, withheldRow)
+	}
+
+	// The clean gate admits a claim on the second row...
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 396})
+	if !strings.Contains(rec.Body.String(), `"claimed"`) {
+		t.Fatalf("claim with a clean gate = %d %s, want claimed", rec.Code, rec.Body.String())
+	}
+	// ...and once a cover appears, the holder's re-claim still renews: the
+	// cover read never judges the row this role already holds.
+	gateCovers[396] = true
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 396})
+	if !strings.Contains(rec.Body.String(), `"renewed"`) {
+		t.Fatalf("the holder's renewal after a cover appeared = %d %s, want renewed", rec.Code, rec.Body.String())
 	}
 }

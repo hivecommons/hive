@@ -32,21 +32,26 @@ import (
 // skipping exceptRole's own (pass "" to consider every role). A review-lane
 // claim is not a fix. When several roles hold the number the most recently
 // active claim wins, so the answer does not depend on map order. repo may be
-// short or qualified, in either direction, by laneRepoMatches - the one
-// spelling rule the claim endpoint uses. Callers hold st.mu and have already
-// refreshed and pruned.
+// short or qualified, in either direction, by sameLaneRepo - the one spelling
+// rule the claim endpoint uses. Both the "is a fix" test and the repo match
+// are the shared helpers of the one-fixer rule (clankerLaneClaimIsFix,
+// sameLaneRepo, fixer_exclusivity.go), not local re-spellings of them: the
+// fix queue's exclusivity check and this cross-role take sit in the same
+// claim path, and a future edit to one encoding must not leave the other
+// behind (#25807 review). Callers hold st.mu and have already refreshed and
+// pruned.
 func (st *clankerLaneClaimStore) fixClaimLocked(repo string, number int, exceptRole string) (clankerLaneClaim, bool) {
 	want := normalizeClankerLaneRepo(repo)
 	var best clankerLaneClaim
 	found := false
 	for _, claim := range st.claims {
-		if claim.Number != number || claim.Source == string(clankerLaneReviewQueue) {
+		if claim.Number != number || !clankerLaneClaimIsFix(claim) {
 			continue
 		}
 		if exceptRole != "" && claim.Role == exceptRole {
 			continue
 		}
-		if !laneRepoMatches(claim.Repo, want) && !laneRepoMatches(want, claim.Repo) {
+		if !sameLaneRepo(claim.Repo, want) {
 			continue
 		}
 		if !found || lastActivity(claim).After(lastActivity(best)) {
