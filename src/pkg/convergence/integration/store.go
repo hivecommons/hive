@@ -51,6 +51,18 @@ type Store struct {
 	// heldLock is the journal's lock file while this store holds its writer
 	// lock, so a write can confirm the lock file was not replaced under it.
 	heldLock *os.File
+	// lockGen is the generation of the lock file when this store last held
+	// it; headGen is the generation recorded in the checkpoint the journal
+	// starts with; base is that checkpoint's identity ("" without one).
+	lockGen uint64
+	headGen uint64
+	base    string
+	// supersededHead is set when the file at the journal path was put there
+	// by a writer whose lock had been replaced and the journal was folded
+	// from its live link instead. supersededRecords counts the records such
+	// a writer left that replay did not fold.
+	supersededHead    bool
+	supersededRecords int
 }
 
 // maybeCompactLocked compacts a journal near its bounds; after a failure it
@@ -70,6 +82,7 @@ func (s *Store) reset() {
 	s.coverage, s.reservations, s.memberChanges, s.groupChanges = map[string]Coverage{}, map[string]Reservation{}, map[string]Event{}, map[string]Event{}
 	s.integrated, s.drifts, s.policies, s.execution = map[string]IntegrationReceipt{}, map[string]Drift{}, nil, nil
 	s.offset, s.records, s.checkpointBytes, s.journal, s.compaction = 0, 0, 0, nil, nil
+	s.headGen, s.base, s.supersededHead, s.supersededRecords = 0, "", false, 0
 }
 
 func (s *Store) HasEvent(id string) bool {
@@ -233,6 +246,7 @@ func openStore(path string, executionOnly bool) (*Store, error) {
 }
 
 func eventDigest(e Event) string {
+	e.Pos = nil
 	b, _ := json.Marshal(e)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -548,6 +562,11 @@ func (s *Store) apply(e Event) {
 	}
 }
 
+// journalWriteHook, when set by a test, runs after a writer has confirmed its
+// lock file is still current and before it touches the journal: the one
+// point where a writer that is then stopped can be overtaken.
+var journalWriteHook func(s *Store, op string)
+
 func (s *Store) appendLocked(e Event) error {
 	if s.poison != nil {
 		return s.poison
@@ -579,7 +598,12 @@ func (s *Store) appendLocked(e Event) error {
 			return nil
 		}
 	}
-	b, err := json.Marshal(e)
+	if s.supersededHead {
+		return fmt.Errorf("integration journal path holds a replaced writer's file and has not been rewritten yet")
+	}
+	positioned := e
+	positioned.Pos = &RecordPosition{Base: s.base, Offset: s.offset}
+	b, err := json.Marshal(positioned)
 	if err != nil {
 		return err
 	}
@@ -592,12 +616,27 @@ func (s *Store) appendLocked(e Event) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
-	if err := s.writerLockStillOurs(); err != nil {
-		return err
-	}
+	// The journal is opened BEFORE the lock is confirmed, and the write goes
+	// to that open file. If this writer is stopped after the confirmation and
+	// its lock is replaced meanwhile, the new holder rewrites the journal as
+	// a new file before appending (see writerLock), so the write made on
+	// resuming lands in the file that was the journal, never in the new one.
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
+	}
+	if s.journal != nil {
+		if opened, statErr := f.Stat(); statErr != nil || !os.SameFile(opened, s.journal) {
+			_ = f.Close()
+			return errJournalReplaced
+		}
+	}
+	if err := s.writerLockStillOurs(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if journalWriteHook != nil {
+		journalWriteHook(s, "append")
 	}
 	_, writeErr := f.Write(append(b, '\n'))
 	if writeErr == nil {
@@ -614,6 +653,12 @@ func (s *Store) appendLocked(e Event) error {
 	if closeErr != nil {
 		s.poison = closeErr
 		return closeErr
+	}
+	// A writer whose lock was replaced while it was writing has written into
+	// a file that is no longer the journal. Say so instead of acknowledging:
+	// the next call replays the journal from its start.
+	if err := s.writerLockStillOurs(); err != nil {
+		return err
 	}
 	s.apply(e)
 	s.offset += int64(len(b) + 1)

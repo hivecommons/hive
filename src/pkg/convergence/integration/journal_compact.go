@@ -56,6 +56,10 @@ type JournalCheckpoint struct {
 	Drifts          map[string]Drift              `json:"drifts"`
 	Integrated      map[string]IntegrationReceipt `json:"integrated"`
 	Execution       *executionCheckpoint          `json:"execution,omitempty"`
+	// Generation is the lock generation the checkpoint was written under.
+	// Replay uses it to tell the journal from a file a replaced writer
+	// renamed over the journal path.
+	Generation uint64 `json:"generation,omitempty"`
 }
 
 type executionCheckpoint struct {
@@ -85,6 +89,14 @@ type JournalStatus struct {
 	LastCompaction   *JournalCompaction `json:"last_compaction,omitempty"`
 	CompactionError  string             `json:"compaction_error,omitempty"`
 	Warning          string             `json:"warning,omitempty"`
+	// SupersededRecords counts the records replay did not fold because a
+	// writer whose lock had been replaced wrote them, since this process last
+	// replayed the journal from its start. SupersededHead is true while the
+	// journal path holds such a writer's file and the journal is being read
+	// from its live link.
+	SupersededRecords int    `json:"superseded_records,omitempty"`
+	SupersededHead    bool   `json:"superseded_head,omitempty"`
+	LockGeneration    uint64 `json:"lock_generation,omitempty"`
 }
 
 func (s *Store) JournalStatus() JournalStatus {
@@ -92,6 +104,7 @@ func (s *Store) JournalStatus() JournalStatus {
 	defer s.mu.Unlock()
 	out := JournalStatus{Records: len(s.seen), RecordLimit: maxJournalRecords, CompactAtRecords: compactJournalRecords,
 		Bytes: s.offset, ByteLimit: maxJournalBytes, LastCompaction: s.compaction}
+	out.SupersededRecords, out.SupersededHead, out.LockGeneration = s.supersededRecords, s.supersededHead, s.lockGen
 	if s.compactErr != nil {
 		out.CompactionError = s.compactErr.Error()
 	}
@@ -102,6 +115,10 @@ func (s *Store) JournalStatus() JournalStatus {
 		out.Warning = "integration journal compaction is failing; observations will be refused once the journal is full"
 	case len(s.seen) >= compactJournalRecords || s.offset >= maxJournalBytes*9/10:
 		out.Warning = "integration journal is near its limit and has not been compacted yet"
+	case s.supersededHead:
+		out.Warning = "integration journal path was overwritten by a writer whose lock had been replaced; reading the journal from its live link until it is rewritten"
+	case s.supersededRecords > 0:
+		out.Warning = "integration journal holds records from a writer whose lock had been replaced; they were not folded"
 	}
 	return out
 }
@@ -128,7 +145,7 @@ func (s *Store) compactLocked() error {
 	}
 	archive := fmt.Sprintf("%s.%s-%d.archive", s.path, ref.UTC().Format("20060102T150405.000000000Z"), s.offset)
 	c := s.checkpoint(ref)
-	c.Archive, c.ArchivedRecords = filepath.Base(archive), s.records
+	c.Archive, c.ArchivedRecords, c.Generation = filepath.Base(archive), s.records, s.lockGen
 	e := Event{Version: SchemaVersion, ID: "checkpoint/" + c.Archive, At: ref, Checkpoint: &c}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -139,6 +156,9 @@ func (s *Store) compactLocked() error {
 	}
 	if err := s.writerLockStillOurs(); err != nil {
 		return err
+	}
+	if journalWriteHook != nil {
+		journalWriteHook(s, "compact")
 	}
 	tmp := s.path + ".compact"
 	if err := writeSynced(tmp, append(b, '\n')); err != nil {
@@ -151,19 +171,63 @@ func (s *Store) compactLocked() error {
 			return fmt.Errorf("archiving integration journal: %w", err)
 		}
 	}
+	// The file at the journal path must still be the one this writer folded.
+	// If it is not, the journal was rewritten by a writer that took the lock
+	// over, and this checkpoint describes a journal that no longer exists.
+	if current, statErr := os.Stat(s.path); statErr != nil || s.journal == nil || !os.SameFile(current, s.journal) {
+		_ = os.Remove(tmp)
+		return errJournalReplaced
+	}
+	// Give the new journal file a second name that carries the generation
+	// before it takes the journal path. The rename below cannot be made
+	// conditional on the lock, so a writer stopped between the check above
+	// and the rename can still overwrite the path later; the file it would
+	// displace then stays reachable under its own generation's name, and
+	// replay prefers the newer generation (foldLiveLinkIfPathSuperseded).
+	if err := s.linkLive(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("linking integration journal checkpoint: %w", err)
+	}
+	if journalWriteHook != nil {
+		journalWriteHook(s, "compact-rename")
+	}
 	if err := os.Rename(tmp, s.path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	syncErr := syncDir(filepath.Dir(s.path))
+	generation, skipped := s.lockGen, s.supersededRecords
 	s.reset()
 	s.apply(e)
+	s.base, s.headGen, s.supersededRecords = e.ID, generation, skipped
 	s.offset, s.records = int64(len(b)+1), 1
 	s.checkpointBytes = s.offset
 	if stat, err := os.Stat(s.path); err == nil {
 		s.journal = stat
 	}
+	// A writer whose lock was replaced before the rename has put a stale
+	// checkpoint on the journal path. It reports that; the journal the new
+	// holder wrote is still there under its live link.
+	if err := s.writerLockStillOurs(); err != nil {
+		return err
+	}
 	return syncErr
+}
+
+// linkLive points this generation's live link at the checkpoint file about
+// to become the journal.
+func (s *Store) linkLive(checkpoint string) error {
+	live := s.liveLinkPath(s.lockGen)
+	staging := live + ".tmp"
+	_ = os.Remove(staging)
+	if err := os.Link(checkpoint, staging); err != nil {
+		return err
+	}
+	if err := os.Rename(staging, live); err != nil {
+		_ = os.Remove(staging)
+		return err
+	}
+	return nil
 }
 
 func writeSynced(path string, b []byte) error {
@@ -255,6 +319,7 @@ func (s *Store) applyCheckpoint(e Event) {
 	// identity can never be appended again, so any reuse is refused.
 	s.seen[e.ID] = seenEvent{At: e.At}
 	s.compaction = &JournalCompaction{At: e.At, Archive: c.Archive, ArchivedRecords: c.ArchivedRecords}
+	s.headGen = c.Generation
 }
 
 func nonNil[K comparable, V any](m map[K]V) map[K]V {

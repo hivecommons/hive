@@ -197,6 +197,14 @@ func integrationOpenSettled(err error) bool {
 	return !errors.Is(err, integration.ErrWriterLockBusy)
 }
 
+// applyIntegrationLockTiming hands the configured journal lock settings
+// (integration_orchestration.lock_wait and lock_stale_after) to the journal
+// before it is opened.
+func (s *Server) applyIntegrationLockTiming() {
+	cfg := s.integrationConfig()
+	integration.SetLockTiming(cfg.LockWait, cfg.LockStaleAfter)
+}
+
 func (s *Server) integrationStore() (*integration.Store, error) {
 	rt := &s.integration
 	rt.openMu.Lock()
@@ -209,6 +217,7 @@ func (s *Server) integrationStore() (*integration.Store, error) {
 	if path == "" {
 		path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-orchestration.jsonl")
 	}
+	s.applyIntegrationLockTiming()
 	rt.err = nil
 	if rt.store == nil {
 		rt.store, rt.err = integration.Open(path)
@@ -786,6 +795,21 @@ func (s *Server) handleIntegrationConfigPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	next := request.IntegrationOrchestrationConfig
+	// The two lock settings are not in the configuration dialog. A save that
+	// leaves them out keeps what is configured instead of resetting them.
+	// The stored values are used as they are, unset staying unset, so a save
+	// that changes nothing else is not seen as a change.
+	if s.deps != nil && s.deps.Config != nil {
+		s.integration.mu.Lock()
+		stored := s.deps.Config.IntegrationOrchestration
+		s.integration.mu.Unlock()
+		if next.LockWait == 0 {
+			next.LockWait = stored.LockWait
+		}
+		if next.LockStaleAfter == 0 {
+			next.LockStaleAfter = stored.LockStaleAfter
+		}
+	}
 	if err := next.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -855,6 +879,7 @@ func (s *Server) handleIntegrationConfigPut(w http.ResponseWriter, r *http.Reque
 			s.webhookLogger().Error("execution configuration saved; own reservation cleanup unavailable; evidence retained", "error", err)
 		}
 	}
+	integration.SetLockTiming(next.Effective().LockWait, next.Effective().LockStaleAfter)
 	s.auditFromRequest(r, "config_integration_orchestration", auditDetail("mode", next.Effective().Mode), "")
 	if ledgerErr != nil {
 		s.webhookLogger().Error("integration disabled; reservation cleanup unavailable, re-enablement fenced", "error", ledgerErr)

@@ -1,0 +1,699 @@
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/filelock"
+)
+
+// These tests produce the case a lock takeover cannot rule out: writer A
+// confirms its lock file is still the current one, is stopped, is judged gone
+// and replaced, writer B takes the new lock and writes, and then A resumes
+// and performs the write it had already decided on. The stop is a hook at
+// exactly that point, so the interleaving is the same on every run. Each test
+// then replays the journal from disk the way a starting hive does and
+// compares it with what the surviving writer B holds in memory.
+
+// frozenWriter builds a journal with one intent and the writer A that will be
+// stopped.
+func frozenWriter(t *testing.T) (a *Store, path string) {
+	t.Helper()
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path = filepath.Join(t.TempDir(), "ledger.jsonl")
+	a, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIntent(t, a, testIntent(1))
+	return a, path
+}
+
+// stopAt runs during once, the first time writer a reaches the named point.
+func stopAt(t *testing.T, a *Store, point string, during func()) {
+	t.Helper()
+	done := false
+	journalWriteHook = func(s *Store, op string) {
+		if s == a && op == point && !done {
+			done = true
+			during()
+		}
+	}
+	t.Cleanup(func() { journalWriteHook = nil })
+}
+
+// takeOver is writer B arriving while A holds the lock and is stopped: it
+// waits out the lock, judges it stale through the production path
+// (filelock.TakeOverStale), replaces it, and opens the journal.
+func takeOver(t *testing.T, path string) *Store {
+	t.Helper()
+	lockStaleNanos.Store(int64(time.Nanosecond))
+	b, err := Open(path)
+	lockStaleNanos.Store(int64(time.Hour))
+	if err != nil {
+		t.Fatalf("writer B could not take the journal over: %v", err)
+	}
+	if status := b.JournalStatus(); status.LockGeneration != 2 {
+		t.Fatalf("writer B must hold the next lock generation, got %+v", status)
+	}
+	return b
+}
+
+// canonical is a store's folded state in a form two stores can be compared
+// by: the snapshot with every list sorted.
+func canonical(t *testing.T, s *Store) string {
+	t.Helper()
+	snapshot := s.Snapshot(epoch)
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lists map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &lists); err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, 0, len(lists))
+	for key := range lists {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var out strings.Builder
+	for _, key := range keys {
+		var items []json.RawMessage
+		if json.Unmarshal(lists[key], &items) != nil {
+			out.WriteString(key + "=" + string(lists[key]) + "\n")
+			continue
+		}
+		rows := make([]string, 0, len(items))
+		for _, item := range items {
+			rows = append(rows, string(item))
+		}
+		sort.Strings(rows)
+		out.WriteString(key + "=" + strings.Join(rows, ",") + "\n")
+	}
+	return out.String()
+}
+
+func intentKeys(s *Store) []string {
+	keys := []string{}
+	for _, intent := range s.Intents() {
+		keys = append(keys, intent.Key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// replayFromDisk opens the journal as a starting hive does.
+func replayFromDisk(t *testing.T, path string) *Store {
+	t.Helper()
+	fresh, err := Open(path)
+	if err != nil {
+		t.Fatalf("replay from disk failed: %v", err)
+	}
+	return fresh
+}
+
+func wantIntents(t *testing.T, what string, s *Store, want ...int) {
+	t.Helper()
+	keys := []string{}
+	for _, n := range want {
+		keys = append(keys, testIntent(n).Key)
+	}
+	sort.Strings(keys)
+	if got := intentKeys(s); strings.Join(got, " ") != strings.Join(keys, " ") {
+		t.Fatalf("%s folded %v, want %v", what, got, keys)
+	}
+}
+
+// archiveOf returns the file the journal was before writer B rewrote it: the
+// one writer A still has open.
+func archiveOf(t *testing.T, path string) string {
+	t.Helper()
+	matches, _ := filepath.Glob(path + ".*.archive")
+	if len(matches) != 1 {
+		t.Fatalf("want exactly one archived journal, got %v", matches)
+	}
+	return matches[0]
+}
+
+// A appends a complete record after B's records. The record lands in the file
+// that was the journal, not in the journal; A is told its write was not
+// recorded; replay folds B's records and not A's; B's memory equals the
+// replay; and A, on its next call, drops what it had folded and converges.
+func TestSupersededWriterAppendCannotReachTheNewJournal(t *testing.T) {
+	a, path := frozenWriter(t)
+	var b *Store
+	stopAt(t, a, "append", func() {
+		b = takeOver(t, path)
+		for _, n := range []int{2, 3} {
+			if err := b.EnsureIntent(testIntent(n)); err != nil {
+				t.Fatalf("writer B append: %v", err)
+			}
+		}
+	})
+	err := a.EnsureIntent(testIntent(4))
+	if !errors.Is(err, errWriterLockReplaced) {
+		t.Fatalf("writer A's overtaken append = %v, want it reported as not recorded", err)
+	}
+	if _, folded := a.Intent(testIntent(4).Key); folded {
+		t.Fatal("writer A must not fold a record it was told is not recorded")
+	}
+
+	journal, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if bytes.Contains(journal, []byte(testIntent(4).Key)) {
+		t.Fatal("writer A's record reached the journal writer B is using")
+	}
+	archived, readErr := os.ReadFile(archiveOf(t, path))
+	if readErr != nil || !bytes.Contains(archived, []byte(testIntent(4).Key)) {
+		t.Fatalf("writer A's record must sit in the archived journal for audit: %v", readErr)
+	}
+
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 2, 3)
+	if status := fresh.JournalStatus(); status.SupersededRecords != 0 || status.SupersededHead || status.Warning != "" {
+		t.Fatalf("the journal itself is clean, replay must report nothing: %+v", status)
+	}
+	if canonical(t, b) != canonical(t, fresh) {
+		t.Fatalf("writer B's memory differs from the replay:\n%s\n--\n%s", canonical(t, b), canonical(t, fresh))
+	}
+
+	// A's next call: the lock generation changed, so it replays from the
+	// start, and its write is now an ordinary one.
+	if err := a.EnsureIntent(testIntent(4)); err != nil {
+		t.Fatalf("writer A's write after it converged: %v", err)
+	}
+	if err := b.EnsureIntent(testIntent(5)); err != nil {
+		t.Fatalf("writer B's write after A's: %v", err)
+	}
+	fresh = replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 2, 3, 4, 5)
+	wantIntents(t, "writer B", b, 1, 2, 3, 4, 5)
+	if err := a.EnsureIntent(testIntent(5)); err != nil {
+		t.Fatal(err)
+	}
+	if canonical(t, a) != canonical(t, fresh) || canonical(t, b) != canonical(t, fresh) {
+		t.Fatal("both writers must converge on what the replay produces")
+	}
+}
+
+// A's write is not a clean append: on a volume whose append is not atomic
+// across clients it can land in the middle of a record, or on top of one, at
+// the offset A believed was the end. Whatever A's open file receives, it is
+// the file that was the journal: the new journal is untouched and replays.
+func TestSupersededWriterTornWritesStayInTheOldFile(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, old string, believedEnd int64)
+	}{
+		{"mid-record", func(t *testing.T, old string, believedEnd int64) {
+			writeAt(t, old, believedEnd/2, []byte(`{"version":1,"id":"torn`))
+		}},
+		{"same offset as the end it believed", func(t *testing.T, old string, believedEnd int64) {
+			writeAt(t, old, believedEnd, []byte("{\"torn\":\n\x00\x00garbage"))
+		}},
+		{"over the first record", func(t *testing.T, old string, _ int64) {
+			writeAt(t, old, 0, []byte("not a record at all\n"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, path := frozenWriter(t)
+			var b *Store
+			believedEnd := a.offset
+			stopAt(t, a, "append", func() {
+				b = takeOver(t, path)
+				for _, n := range []int{2, 3} {
+					if err := b.EnsureIntent(testIntent(n)); err != nil {
+						t.Fatalf("writer B append: %v", err)
+					}
+				}
+				// What A's client writes into the file A has open.
+				tc.damage(t, archiveOf(t, path), believedEnd)
+			})
+			if err := a.EnsureIntent(testIntent(4)); !errors.Is(err, errWriterLockReplaced) {
+				t.Fatalf("writer A's overtaken append = %v, want it reported as not recorded", err)
+			}
+			fresh := replayFromDisk(t, path)
+			wantIntents(t, "replay from disk", fresh, 1, 2, 3)
+			if canonical(t, b) != canonical(t, fresh) {
+				t.Fatal("writer B's memory differs from the replay")
+			}
+			if err := b.EnsureIntent(testIntent(5)); err != nil {
+				t.Fatalf("writer B must keep writing: %v", err)
+			}
+			if err := a.EnsureIntent(testIntent(6)); err != nil {
+				t.Fatalf("writer A must converge and write: %v", err)
+			}
+			wantIntents(t, "replay from disk", replayFromDisk(t, path), 1, 2, 3, 5, 6)
+		})
+	}
+}
+
+func writeAt(t *testing.T, path string, offset int64, b []byte) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteAt(b, offset); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A is stopped at the start of a compaction. When it resumes, the journal
+// path no longer holds the file it folded, and it gives up without touching
+// anything: no stale checkpoint, B's records intact.
+func TestSupersededWriterCompactionIsRefusedWhenTheJournalChanged(t *testing.T) {
+	a, path := frozenWriter(t)
+	var b *Store
+	stopAt(t, a, "compact", func() {
+		b = takeOver(t, path)
+		for _, n := range []int{2, 3} {
+			if err := b.EnsureIntent(testIntent(n)); err != nil {
+				t.Fatalf("writer B append: %v", err)
+			}
+		}
+	})
+	before := func() []byte {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	a.mu.Lock()
+	unlock, err := a.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactErr := a.compactLocked()
+	unlock()
+	a.mu.Unlock()
+	if !errors.Is(compactErr, errJournalReplaced) {
+		t.Fatalf("writer A's overtaken compaction = %v, want errJournalReplaced", compactErr)
+	}
+	journal := before()
+	if !bytes.Contains(journal, []byte(testIntent(3).Key)) {
+		t.Fatal("writer B's records must still be in the journal")
+	}
+	if _, statErr := os.Stat(path + ".compact"); !os.IsNotExist(statErr) {
+		t.Fatal("a refused compaction must not leave its temp file")
+	}
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 2, 3)
+	if canonical(t, b) != canonical(t, fresh) {
+		t.Fatal("writer B's memory differs from the replay")
+	}
+}
+
+// A is stopped at the last possible point of a compaction: every check has
+// passed and only the rename over the journal path is left. That rename
+// cannot be made conditional, so it lands, and the journal path then holds
+// A's stale checkpoint without B's records. The journal B wrote is still on
+// disk under its generation's live link: replay folds that, reports the
+// path as superseded, and the next writer of the current generation rewrites
+// the path. Nothing B recorded is lost.
+func TestSupersededWriterCompactionRenameIsOutlivedByTheLiveLink(t *testing.T) {
+	a, path := frozenWriter(t)
+	var b *Store
+	stopAt(t, a, "compact-rename", func() {
+		// B's own rewrite reuses the temp name; keep A's checkpoint so its
+		// rename has something to land, which is the worst case.
+		stale, err := os.ReadFile(path + ".compact")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = takeOver(t, path)
+		for _, n := range []int{2, 3} {
+			if err := b.EnsureIntent(testIntent(n)); err != nil {
+				t.Fatalf("writer B append: %v", err)
+			}
+		}
+		if err := os.WriteFile(path+".compact", stale, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	a.mu.Lock()
+	unlock, err := a.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactErr := a.compactLocked()
+	unlock()
+	a.mu.Unlock()
+	if !errors.Is(compactErr, errWriterLockReplaced) {
+		t.Fatalf("writer A's overtaken compaction = %v, want errWriterLockReplaced after its rename", compactErr)
+	}
+	journal, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if bytes.Contains(journal, []byte(testIntent(2).Key)) {
+		t.Fatal("test premise: the stale checkpoint must have replaced the journal path")
+	}
+
+	// Replay from disk: B's journal is found under its live link.
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 2, 3)
+	status := fresh.JournalStatus()
+	// replayFromDisk opened under the current generation, so it has already
+	// rewritten the path; what it saw is in its counters.
+	if status.SupersededRecords == 0 {
+		t.Fatalf("replay must report the stale checkpoint it skipped: %+v", status)
+	}
+	if status.SupersededHead {
+		t.Fatalf("a writer of the current generation must rewrite the journal path: %+v", status)
+	}
+	if canonical(t, b) != canonical(t, fresh) {
+		t.Fatalf("writer B's memory differs from the replay:\n%s\n--\n%s", canonical(t, b), canonical(t, fresh))
+	}
+	repaired, readErr := os.ReadFile(path)
+	if readErr != nil || !bytes.Contains(repaired, []byte(testIntent(3).Key)) {
+		t.Fatalf("the rewritten journal path must hold writer B's records again: %v", readErr)
+	}
+
+	// B, which was running all along, sees the path changed, replays, and
+	// writes; a second replay is clean and equal.
+	if err := b.EnsureIntent(testIntent(5)); err != nil {
+		t.Fatalf("writer B after the stale rename: %v", err)
+	}
+	again := replayFromDisk(t, path)
+	wantIntents(t, "second replay", again, 1, 2, 3, 5)
+	if status := again.JournalStatus(); status.SupersededRecords != 0 || status.SupersededHead || status.Warning != "" {
+		t.Fatalf("after the rewrite the journal is clean: %+v", status)
+	}
+	if canonical(t, b) != canonical(t, again) {
+		t.Fatal("writer B's memory differs from the second replay")
+	}
+	// A converges too.
+	if err := a.EnsureIntent(testIntent(6)); err != nil {
+		t.Fatalf("writer A after it converged: %v", err)
+	}
+	wantIntents(t, "writer A", a, 1, 2, 3, 5, 6)
+}
+
+// The replay that finds the journal path superseded, read without the lock
+// being held by a current writer first: the state comes from the live link,
+// the path's content is counted and skipped, and an append is refused until
+// the path is rewritten.
+func TestReplayPrefersTheLiveLinkOverASupersededJournalPath(t *testing.T) {
+	a, path := frozenWriter(t)
+	var b *Store
+	stopAt(t, a, "compact-rename", func() {
+		stale, err := os.ReadFile(path + ".compact")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = takeOver(t, path)
+		if err := b.EnsureIntent(testIntent(2)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".compact", stale, 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	a.mu.Lock()
+	unlock, err := a.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = a.compactLocked()
+	unlock()
+	a.mu.Unlock()
+
+	// A bare replay, as catchUp does it, before any rewrite.
+	probe := &Store{path: path}
+	probe.reset()
+	if err := probe.catchUp(); err != nil {
+		t.Fatalf("replay of a superseded path: %v", err)
+	}
+	wantIntents(t, "replay", probe, 1, 2)
+	status := probe.JournalStatus()
+	if !status.SupersededHead || status.SupersededRecords != 1 || !strings.Contains(status.Warning, "live link") {
+		t.Fatalf("replay must report the superseded path: %+v", status)
+	}
+	second := testIntent(9)
+	if err := probe.appendLocked(Event{Version: SchemaVersion, ID: "intent/9", At: second.ObservedAt, Intent: &second}); err == nil ||
+		!strings.Contains(err.Error(), "has not been rewritten") {
+		t.Fatalf("append onto a superseded path = %v, want a refusal", err)
+	}
+	// Records a replaced writer goes on to append to that path are skipped.
+	stray, _ := json.Marshal(Event{Version: SchemaVersion, ID: "intent/stray", At: second.ObservedAt, Intent: &second})
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(append(stray, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if err := probe.catchUp(); err != nil {
+		t.Fatal(err)
+	}
+	wantIntents(t, "replay after a stray append", probe, 1, 2)
+	if got := probe.JournalStatus().SupersededRecords; got != 2 {
+		t.Fatalf("superseded records = %d, want 2", got)
+	}
+	// A live link whose head generation is not above the path's is not
+	// preferred, and a name that carries no generation is ignored.
+	if err := os.Remove(probe.liveLinkPath(2)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probe.liveLinkPath(1), current[:bytes.IndexByte(current, '\n')+1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+liveLinkInfix+"x", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	plain := &Store{path: path}
+	plain.reset()
+	if err := plain.catchUp(); err != nil {
+		t.Fatal(err)
+	}
+	if plain.supersededHead {
+		t.Fatal("a live link with a head generation not above the path's must not replace it")
+	}
+	_ = b
+}
+
+// If, against the reasoning above, a replaced writer's complete record does
+// reach the journal the new writer uses, its position gives it away: it was
+// written for a different journal file or a different offset. Replay counts
+// and skips it, in the running writer and from disk alike, and a record with
+// no position (written before positions existed) is still folded.
+func TestReplaySkipsARecordWrittenForAnotherPosition(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIntent(t, b, testIntent(1))
+	appendRaw := func(e Event) {
+		t.Helper()
+		raw, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.Write(append(raw, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	event := func(n int, pos *RecordPosition) Event {
+		intent := testIntent(n)
+		return Event{Version: SchemaVersion, ID: "intent/" + intent.Key, At: intent.ObservedAt, Intent: &intent, Pos: pos}
+	}
+	size := func() int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	appendRaw(event(2, &RecordPosition{Base: "", Offset: 0}))                  // stale offset
+	appendRaw(event(3, &RecordPosition{Base: "checkpoint/x", Offset: size()})) // another journal file
+	appendRaw(event(4, nil))                                                   // no position: legacy
+	appendRaw(event(5, &RecordPosition{Base: "", Offset: size()}))             // where it sits
+
+	if err := b.EnsureIntent(testIntent(6)); err != nil {
+		t.Fatalf("the running writer must replay past the misplaced records: %v", err)
+	}
+	wantIntents(t, "running writer", b, 1, 4, 5, 6)
+	if status := b.JournalStatus(); status.SupersededRecords != 2 || !strings.Contains(status.Warning, "not folded") {
+		t.Fatalf("running writer status = %+v, want 2 superseded records reported", status)
+	}
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 4, 5, 6)
+	if fresh.JournalStatus().SupersededRecords != 2 {
+		t.Fatalf("replay status = %+v", fresh.JournalStatus())
+	}
+	if canonical(t, b) != canonical(t, fresh) {
+		t.Fatal("the running writer's memory differs from the replay")
+	}
+	// A misplaced record that contradicts a folded one must not fail the
+	// replay either: it is skipped before it is validated.
+	conflict := testIntent(1)
+	conflict.Plan = "another-plan"
+	appendRaw(Event{Version: SchemaVersion, ID: "intent/" + conflict.Key + "/1", At: conflict.ObservedAt, Intent: &conflict,
+		Pos: &RecordPosition{Base: "", Offset: 0}})
+	wantIntents(t, "replay with a contradicting misplaced record", replayFromDisk(t, path), 1, 4, 5, 6)
+}
+
+// The position is not part of an event's identity: the same event appended
+// again after a replay is recognized, not refused as a reused identity, and
+// what replay hands to the state carries no position.
+func TestRecordPositionIsNotPartOfTheEvent(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := Event{Version: SchemaVersion, ID: "member/d1", At: epoch, Reason: "push", MemberChange: &MemberChange{Repo: "o/r", PR: 1, Head: strings.Repeat("a", 40)}}
+	if err := s.Append(change); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !bytes.Contains(raw, []byte(`"pos":{"base":"","offset":0}`)) {
+		t.Fatalf("an appended record must carry its position: %s", raw)
+	}
+	fresh := replayFromDisk(t, path)
+	if err := fresh.Append(change); err != nil {
+		t.Fatalf("re-appending a recorded event after replay = %v, want it recognized", err)
+	}
+	for _, stored := range fresh.memberChanges {
+		if stored.Pos != nil {
+			t.Fatal("a replayed event must be applied without its position")
+		}
+	}
+	if eventDigest(change) != eventDigest(Event{Version: change.Version, ID: change.ID, At: change.At, Reason: change.Reason, MemberChange: change.MemberChange, Pos: &RecordPosition{Offset: 7}}) {
+		t.Fatal("the digest must not depend on the position")
+	}
+}
+
+// A torn write that does reach the journal itself is not guessed at: replay
+// refuses the journal, as it refuses any damaged journal. This is the stated
+// limit, and it takes a replaced writer whose open file is the new journal,
+// which the write order above rules out.
+func TestReplayStillRefusesADamagedJournal(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIntent(t, s, testIntent(1))
+	putIntent(t, s, testIntent(2))
+	writeAt(t, path, 40, []byte("\x00torn\x00"))
+	if _, err := Open(path); err == nil {
+		t.Fatal("a journal with a torn record must be refused, not folded")
+	}
+	if err := s.EnsureIntent(testIntent(1)); err != nil {
+		t.Fatalf("a recorded intent is still answered from memory: %v", err)
+	}
+}
+
+// The first holder after a takeover may die before it rewrites the journal.
+// The mark stays in the lock file, and the next holder does the rewrite.
+func TestTakeoverRewriteIsDoneByWhoeverHoldsTheLockNext(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIntent(t, s, testIntent(1))
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := filelock.WriteOwner(lock, filelock.Owner{Generation: 5, TakenOver: true}); err != nil {
+		t.Fatal(err)
+	}
+	next := replayFromDisk(t, path)
+	if owner := filelock.ReadOwner(lock); owner.Generation != 5 || owner.TakenOver {
+		t.Fatalf("lock record after the rewrite = %+v, want generation 5 with the mark cleared", owner)
+	}
+	if headGeneration(path) != 5 || next.JournalStatus().LastCompaction == nil {
+		t.Fatalf("the journal must have been rewritten under generation 5: head=%d", headGeneration(path))
+	}
+	wantIntents(t, "next holder", next, 1)
+	// The store that held generation 1 notices the change and replays.
+	if err := s.EnsureIntent(testIntent(2)); err != nil {
+		t.Fatal(err)
+	}
+	if s.lockGen != 5 {
+		t.Fatalf("the earlier holder must adopt the new generation, has %d", s.lockGen)
+	}
+	// A lock file put back from an older copy starts above the journal's
+	// generation and is treated as a change of hands.
+	if err := filelock.WriteOwner(lock, filelock.Owner{Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureIntent(testIntent(3)); err != nil {
+		t.Fatal(err)
+	}
+	if owner := filelock.ReadOwner(lock); owner.Generation != 6 || headGeneration(path) != 6 {
+		t.Fatalf("an older lock generation must be raised above the journal's: lock=%+v head=%d", owner, headGeneration(path))
+	}
+	// A removed lock file gets the generation after the journal's, with no
+	// rewrite: there is no previous holder to guard against.
+	if err := os.Remove(path + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureIntent(testIntent(4)); err != nil {
+		t.Fatal(err)
+	}
+	if s.lockGen != 7 || headGeneration(path) != 6 {
+		t.Fatalf("a new lock file must take generation 7 without a rewrite: lock=%d head=%d", s.lockGen, headGeneration(path))
+	}
+	wantIntents(t, "after all of it", replayFromDisk(t, path), 1, 2, 3, 4)
+}
+
+func TestSetLockTimingKeepsDefaultsAndEnforcesTheMinimum(t *testing.T) {
+	shortWriterLock(t, config.DefaultIntegrationLockWait, config.DefaultIntegrationLockStaleAfter)
+	SetLockTiming(0, -time.Second)
+	if writerLockWait() != config.DefaultIntegrationLockWait || writerLockStaleAfter() != config.DefaultIntegrationLockStaleAfter {
+		t.Fatalf("values that are not positive must keep the settings: %s %s", writerLockWait(), writerLockStaleAfter())
+	}
+	SetLockTiming(5*time.Second, 10*time.Minute)
+	if writerLockWait() != 5*time.Second || writerLockStaleAfter() != 10*time.Minute {
+		t.Fatalf("configured values not applied: %s %s", writerLockWait(), writerLockStaleAfter())
+	}
+	SetLockTiming(time.Second, time.Second)
+	if writerLockWait() != time.Second || writerLockStaleAfter() != config.MinIntegrationLockStaleAfter {
+		t.Fatalf("a stale threshold below the minimum must be raised to it: %s", writerLockStaleAfter())
+	}
+	SetLockTiming(time.Second, config.MinIntegrationLockStaleAfter)
+	if writerLockStaleAfter() != config.MinIntegrationLockStaleAfter {
+		t.Fatalf("the minimum itself must be accepted: %s", writerLockStaleAfter())
+	}
+}
+
+// The defaults a process starts with are the configuration's defaults.
+func TestLockTimingStartsAtTheConfiguredDefaults(t *testing.T) {
+	if writerLockWait() != config.DefaultIntegrationLockWait || writerLockStaleAfter() != config.DefaultIntegrationLockStaleAfter {
+		t.Fatalf("lock timing = %s %s, want the configuration defaults", writerLockWait(), writerLockStaleAfter())
+	}
+}

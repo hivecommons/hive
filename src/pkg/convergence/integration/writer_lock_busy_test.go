@@ -24,11 +24,13 @@ const (
 
 func shortWriterLock(t *testing.T, wait, staleAfter time.Duration) {
 	t.Helper()
-	oldWait, oldStale := writerLockWait, writerLockStaleAfter
-	writerLockWait, writerLockStaleAfter = wait, staleAfter
+	oldWait, oldStale := lockWaitNanos.Load(), lockStaleNanos.Load()
+	lockWaitNanos.Store(int64(wait))
+	lockStaleNanos.Store(int64(staleAfter))
 	filelock.ResetForTest()
 	t.Cleanup(func() {
-		writerLockWait, writerLockStaleAfter = oldWait, oldStale
+		lockWaitNanos.Store(oldWait)
+		lockStaleNanos.Store(oldStale)
 		filelock.ResetForTest()
 	})
 }
@@ -97,7 +99,7 @@ func TestWriterLockHeldElsewhereIsBoundedAndRecovers(t *testing.T) {
 	shortWriterLock(t, testWriterLockWait, time.Hour)
 	s, path := journalWithIntent(t)
 	holder, release := holdWriterLock(t, path)
-	if err := filelock.WriteOwner(holder); err != nil {
+	if err := filelock.WriteOwner(holder, filelock.Owner{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +157,7 @@ func TestWriterLockWaitsForAShortHold(t *testing.T) {
 	s, path := journalWithIntent(t)
 	_, release := holdWriterLock(t, path)
 	released := make(chan struct{})
-	go func() { defer close(released); time.Sleep(holdFor); release() }()
+	go func() { defer close(released); <-time.After(holdFor); release() }()
 	if err := s.EnsureIntent(testIntent(2)); err != nil {
 		t.Fatalf("EnsureIntent behind a short hold = %v, want it to wait and succeed", err)
 	}
@@ -186,16 +188,33 @@ func TestStaleWriterLockIsReplacedWithoutAnOperator(t *testing.T) {
 	if _, found := s.Intent(testIntent(2).Key); !found {
 		t.Fatal("the write behind a replaced lock must be applied")
 	}
-	if filelock.StillCurrent(holder, path+".lock") || !filelock.StillCurrent(holder, path+".lock.stale") {
-		t.Fatal("the stale lock file must be moved to .stale and a new one put in its place")
+	if filelock.StillCurrent(holder, path+".lock") {
+		t.Fatal("the stale lock file must be replaced by a new one")
 	}
 	health := filelock.Health()
 	if len(health) != 1 || health[0].Takeovers != 1 || health[0].Busy || health[0].File != "ledger.jsonl.lock" {
 		t.Fatalf("health after a replaced lock = %+v", health)
 	}
-	raw, readErr := os.ReadFile(path + ".lock")
-	if readErr != nil || len(raw) == 0 {
-		t.Fatalf("the new lock file must carry its holder's record, got %q %v", raw, readErr)
+	lockFile, openErr := os.Open(path + ".lock")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer lockFile.Close()
+	// The replacement carried the next generation and the taken-over mark;
+	// the writer rewrote the journal under it and cleared the mark.
+	if owner := filelock.ReadOwner(lockFile); owner.Generation != 2 || owner.TakenOver || owner.PID != os.Getpid() {
+		t.Fatalf("lock record after the takeover = %+v, want generation 2 held by this process with the mark cleared", owner)
+	}
+	if status := s.JournalStatus(); status.LockGeneration != 2 || status.LastCompaction == nil {
+		t.Fatalf("the first holder after a takeover must rewrite the journal as a checkpoint: %+v", status)
+	}
+	if generation := headGeneration(path); generation != 2 {
+		t.Fatalf("journal head generation = %d, want 2", generation)
+	}
+	if live, err := os.Stat(s.liveLinkPath(2)); err != nil {
+		t.Fatalf("the rewritten journal must have its live link: %v", err)
+	} else if current, _ := os.Stat(path); !os.SameFile(live, current) {
+		t.Fatal("the live link must name the journal file")
 	}
 	// The next write takes the new lock normally.
 	if err := s.EnsureIntent(testIntent(3)); err != nil {
@@ -308,7 +327,7 @@ func TestEnsureIntentTakesTheFileLockOnlyToWrite(t *testing.T) {
 	}
 
 	holder, release := holdWriterLock(t, path)
-	if err := filelock.WriteOwner(holder); err != nil {
+	if err := filelock.WriteOwner(holder, filelock.Owner{}); err != nil {
 		t.Fatal(err)
 	}
 	const repeats = 500
@@ -360,7 +379,7 @@ func TestDecideTakesTheFileLockOnlyToReserve(t *testing.T) {
 	key := testIntent(1).Key
 	in := Input{Key: key, Repo: "o/r", Base: "v5", Now: epoch.Add(time.Minute)}
 	holder, release := holdWriterLock(t, path)
-	if err := filelock.WriteOwner(holder); err != nil {
+	if err := filelock.WriteOwner(holder, filelock.Owner{}); err != nil {
 		t.Fatal(err)
 	}
 	locks := countWriterLocks(t)

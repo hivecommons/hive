@@ -30,6 +30,7 @@ func (s *Server) integrationExecutionStore() (*integration.Store, error) {
 	if rt.executionOpened || now.Before(rt.executionOpenRetryAt) {
 		return rt.executionStore, rt.executionErr
 	}
+	s.applyIntegrationLockTiming()
 	rt.executionStore, rt.executionErr = s.openIntegrationExecution()
 	if integrationOpenSettled(rt.executionErr) {
 		rt.executionOpened = true

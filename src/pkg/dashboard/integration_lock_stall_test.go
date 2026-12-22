@@ -49,7 +49,7 @@ func holdIntegrationJournalLock(t *testing.T, path string) func() {
 	}
 	// A holder that is alive: its record is fresh, so the lock is not
 	// replaced as stale.
-	if err := filelock.WriteOwner(f); err != nil {
+	if err := filelock.WriteOwner(f, filelock.Owner{}); err != nil {
 		t.Fatal(err)
 	}
 	filelock.ResetForTest()
@@ -273,7 +273,7 @@ func slowJournalLock(t *testing.T, journal string, perAcquisition time.Duration)
 	t.Cleanup(filelock.SetAcquireHookForTest(func(path string) {
 		if path == journal+".lock" {
 			n.Add(1)
-			time.Sleep(perAcquisition)
+			<-time.After(perAcquisition)
 		}
 	}))
 	return &n
@@ -530,5 +530,119 @@ func TestFileLockHealthWarnsForARecentReplacementOnly(t *testing.T) {
 	status, detail, ok := fileLockStatus([]filelock.Status{recent, busy}, time.Now())
 	if !ok || status != "fail" || !strings.Contains(detail, "c.lock held by another holder for 1m30s") || !strings.Contains(detail, "a.lock was stale") {
 		t.Fatalf("busy beside a replacement = %q %q %v", status, detail, ok)
+	}
+}
+
+// A journal that replay refuses (the limit the frozen-writer tests name: a
+// torn record inside the journal itself) does not stop the hive. The
+// integration ledger alone is degraded: advisory keeps dispatching with the
+// reason recorded, enforce refuses the enrolled scope, the health endpoint
+// answers, and the mode can still be switched off.
+func TestRefusedIntegrationJournalDegradesOnlyTheLedger(t *testing.T) {
+	for _, mode := range []string{config.IntegrationAdvisory, config.IntegrationEnforce} {
+		t.Run(mode, func(t *testing.T) {
+			s := orchestrationServer(t, mode)
+			seed, err := integration.Open(s.integration.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n := 1; n <= 2; n++ {
+				intent := integration.Intent{Version: integration.SchemaVersion, Key: fmt.Sprintf("o/r#%d", n), Repo: "o/r", Base: "v5",
+					Generation: 1, Plan: "unresolved", PlanNode: fmt.Sprintf("o/r#%d", n), Confidence: "unknown",
+					Provenance: "dispatch-enumerator", ObservedAt: time.Now()}
+				if err := seed.EnsureIntent(intent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := os.OpenFile(s.integration.path, os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteAt([]byte("\x00torn\x00"), 40); err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
+
+			if _, err := s.integrationStore(); err == nil {
+				t.Fatal("a journal with a torn record must be refused")
+			}
+			decision := s.integrationDispatchDecision(worksource.Ref{Repo: "o/r", Number: 1})
+			if !decision.WouldBlock || !strings.Contains(decision.Reason, "integration ledger unavailable") ||
+				decision.Allowed != (mode == config.IntegrationAdvisory) {
+				t.Fatalf("%s decision with a refused journal = %+v", mode, decision)
+			}
+			if other := s.integrationDispatchDecision(worksource.Ref{Repo: "elsewhere/r", Number: 1}); !other.Allowed || other.WouldBlock {
+				t.Fatalf("work outside the enrolled scope must be untouched: %+v", other)
+			}
+			s.statusMu.Lock()
+			s.ready, s.status = true, minimalPayload()
+			s.statusMu.Unlock()
+			rec := httptest.NewRecorder()
+			s.handleHealth(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("/api/health with a refused journal = %d", rec.Code)
+			}
+			request := httptest.NewRequest(http.MethodPut, "/api/config/integration-orchestration", strings.NewReader(`{"mode":"off"}`))
+			request.Header.Set("X-Hive-Role", "owner")
+			request.Header.Set(ownerRoleVerifiedHeader, "true")
+			response := httptest.NewRecorder()
+			s.handleIntegrationConfigPut(response, request)
+			if response.Code != http.StatusOK || s.integrationConfig().Mode != config.IntegrationOff {
+				t.Fatalf("switching off with a refused journal = %d %s", response.Code, response.Body)
+			}
+		})
+	}
+}
+
+// The journal lock settings come from the configuration: they are handed to
+// the journal when it is opened and when the configuration is saved, a save
+// that leaves them out keeps the stored values, and values out of range are
+// refused.
+func TestIntegrationLockTimingIsConfigurable(t *testing.T) {
+	t.Cleanup(func() {
+		integration.SetLockTiming(config.DefaultIntegrationLockWait, config.DefaultIntegrationLockStaleAfter)
+	})
+	s := orchestrationServer(t, config.IntegrationAdvisory)
+	s.deps.Config.IntegrationOrchestration.LockWait = 3 * time.Second
+	s.deps.Config.IntegrationOrchestration.LockStaleAfter = 5 * time.Minute
+	if _, err := s.integrationStore(); err != nil {
+		t.Fatal(err)
+	}
+	if wait, stale := integration.LockTiming(); wait != 3*time.Second || stale != 5*time.Minute {
+		t.Fatalf("lock timing after open = %s %s, want the configured values", wait, stale)
+	}
+	put := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPut, "/api/config/integration-orchestration", strings.NewReader(body))
+		request.Header.Set("X-Hive-Role", "owner")
+		request.Header.Set(ownerRoleVerifiedHeader, "true")
+		response := httptest.NewRecorder()
+		s.handleIntegrationConfigPut(response, request)
+		return response
+	}
+	// A save from the dialog carries no lock settings: the stored ones stay.
+	if response := put(`{"mode":"advisory","scopes":[{"repo":"o/r","base":"v5"}]}`); response.Code != http.StatusOK {
+		t.Fatalf("save without lock settings = %d %s", response.Code, response.Body)
+	}
+	stored := s.deps.Config.IntegrationOrchestration
+	if stored.LockWait != 3*time.Second || stored.LockStaleAfter != 5*time.Minute {
+		t.Fatalf("a save without lock settings reset them: %s %s", stored.LockWait, stored.LockStaleAfter)
+	}
+	// A save that names them changes them and applies them at once.
+	body := fmt.Sprintf(`{"mode":"advisory","scopes":[{"repo":"o/r","base":"v5"}],"lock_wait":%d,"lock_stale_after":%d}`,
+		int64(4*time.Second), int64(6*time.Minute))
+	if response := put(body); response.Code != http.StatusOK {
+		t.Fatalf("save with lock settings = %d %s", response.Code, response.Body)
+	}
+	if wait, stale := integration.LockTiming(); wait != 4*time.Second || stale != 6*time.Minute {
+		t.Fatalf("lock timing after save = %s %s", wait, stale)
+	}
+	// Out of range is refused and changes nothing.
+	body = fmt.Sprintf(`{"mode":"advisory","scopes":[{"repo":"o/r","base":"v5"}],"lock_stale_after":%d}`, int64(time.Second))
+	if response := put(body); response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "lock bounds invalid") {
+		t.Fatalf("save with a stale threshold below the minimum = %d %s", response.Code, response.Body)
+	}
+	if _, stale := integration.LockTiming(); stale != 6*time.Minute {
+		t.Fatalf("a refused save changed the lock timing: %s", stale)
 	}
 }

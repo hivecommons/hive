@@ -7,6 +7,7 @@
 package filelock
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,10 +39,9 @@ const (
 	DefaultStaleAfter = 2 * time.Minute
 	// pollInterval is the pause between non-blocking attempts.
 	pollInterval = 10 * time.Millisecond
-	// takeoverMarkerSuffix names the file that makes one process at a time
-	// replace a lock file; staleSuffix names where the replaced one is kept.
+	// takeoverMarkerSuffix names the file a replacement lock file is built
+	// under before it is renamed over the stale one.
 	takeoverMarkerSuffix = ".takeover"
-	staleSuffix          = ".stale"
 	lockFileMode         = 0o600
 )
 
@@ -63,6 +63,9 @@ var (
 	acquireHook func(path string)
 	// now is the clock; a variable so tests can move it.
 	now = time.Now
+	// installHook, when set by a test, runs before a replacement lock file is
+	// renamed into place and can fail the replacement.
+	installHook func() error
 )
 
 func stateFor(path string) *lockState {
@@ -187,21 +190,51 @@ func BusyFor(path string) time.Duration {
 	return now().Sub(st.busySince)
 }
 
-// Owner is the record a holder writes into its lock file with WriteOwner. It
-// is what lets another process tell a lock that is being used from one the
-// volume kept for a holder that is gone.
+// Owner is the record a holder keeps in its lock file. It is what lets
+// another process tell a lock that is being used from one the volume kept for
+// a holder that is gone, and what tells a holder that the lock changed hands
+// behind its back.
 type Owner struct {
 	Host       string    `json:"host"`
 	PID        int       `json:"pid"`
 	AcquiredAt time.Time `json:"acquired_at"`
+	// Generation counts the times the lock file was replaced as stale. Every
+	// holder of one lock file carries the same generation; TakeOverStale
+	// writes the next one into the file it installs. Zero means the file has
+	// no generation yet.
+	Generation uint64 `json:"generation,omitempty"`
+	// TakenOver is set by TakeOverStale in the file it installs and stays set
+	// until a holder clears it: the first holder after a replacement has to
+	// assume the previous holder may still be alive.
+	TakenOver bool `json:"taken_over,omitempty"`
 }
 
-// WriteOwner records the calling process as the holder in the lock file it
-// has just locked. A failure is returned for the caller to log; the lock is
-// still held.
-func WriteOwner(f *os.File) error {
-	host, _ := os.Hostname()
-	b, err := json.Marshal(Owner{Host: host, PID: os.Getpid(), AcquiredAt: now().UTC()})
+// maxOwnerBytes bounds the read of an owner record.
+const maxOwnerBytes = 4096
+
+// ReadOwner returns the record in the lock file f, or the zero Owner when it
+// has none.
+func ReadOwner(f *os.File) Owner {
+	buf := make([]byte, maxOwnerBytes)
+	n, _ := f.ReadAt(buf, 0)
+	return parseOwner(buf[:n])
+}
+
+func parseOwner(raw []byte) Owner {
+	var owner Owner
+	if json.Unmarshal(bytes.TrimSpace(raw), &owner) != nil {
+		return Owner{}
+	}
+	return owner
+}
+
+// WriteOwner records the calling process as the holder of the lock file it
+// has just locked, keeping the generation and taken-over mark given. A
+// failure is returned for the caller to act on; the lock is still held.
+func WriteOwner(f *os.File, owner Owner) error {
+	owner.Host, _ = os.Hostname()
+	owner.PID, owner.AcquiredAt = os.Getpid(), now().UTC()
+	b, err := json.Marshal(owner)
 	if err != nil {
 		return err
 	}
@@ -228,22 +261,24 @@ func StillCurrent(f *os.File, path string) bool {
 	return os.SameFile(held, current)
 }
 
-// holderAge is how long ago the lock file's holder last took it: from the
-// owner record when there is one, else from the file's modification time (a
-// lock file written before owner records existed).
-func holderAge(path string) (time.Duration, error) {
+// holderAge is how long ago the lock file's holder last took it, and the
+// holder's record: the age is from the record when it has a time, else from
+// the file's modification time (a lock file written before owner records
+// existed).
+func holderAge(path string) (time.Duration, Owner, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return 0, err
+		return 0, Owner{}, err
 	}
 	at := info.ModTime()
+	var owner Owner
 	if b, err := os.ReadFile(path); err == nil {
-		var owner Owner
-		if json.Unmarshal(b, &owner) == nil && !owner.AcquiredAt.IsZero() {
+		owner = parseOwner(b)
+		if !owner.AcquiredAt.IsZero() {
 			at = owner.AcquiredAt
 		}
 	}
-	return now().Sub(at), nil
+	return now().Sub(at), owner, nil
 }
 
 // TakeOverStale replaces the lock file at path when its holder is gone. It
@@ -255,23 +290,30 @@ func holderAge(path string) (time.Duration, error) {
 // without a break for staleAfter, and the holder's record (or, without one,
 // the file's modification time) is older than staleAfter. A holder that is
 // alive takes the lock for milliseconds and rewrites its record each time, so
-// neither can be true for it. The old file is renamed to path+".stale", not
-// deleted. A marker file created exclusively makes one process at a time do
-// this.
+// neither can be true for it.
 //
-// What it cannot rule out: a holder that is alive but has been stopped inside
-// its critical section for longer than staleAfter. Such a holder must check
-// StillCurrent before it writes.
+// The replacement is one rename: a new lock file, already carrying the next
+// generation and the taken-over mark, is renamed over the old one. There is
+// no moment at which the path names no file, and the old file is unlinked, so
+// a holder that still has it open can tell (StillCurrent). The new file is
+// built under a name created exclusively, which makes one process at a time
+// do this.
+//
+// What it cannot rule out is a holder that is alive but has been stopped
+// inside its critical section for longer than staleAfter. Such a holder must
+// check StillCurrent before it writes, and whatever the lock protects must
+// tolerate one write from it after that check; see the integration journal
+// for how.
 func TakeOverStale(path string, staleAfter time.Duration) (bool, error) {
 	if BusyFor(path) < staleAfter {
 		return false, nil
 	}
-	age, err := holderAge(path)
+	age, _, err := holderAge(path)
 	if err != nil || age < staleAfter {
 		return false, err
 	}
 	marker := path + takeoverMarkerSuffix
-	m, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, lockFileMode)
+	m, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_RDWR, lockFileMode)
 	if err != nil {
 		// Another process is replacing the file, or died doing so. A marker
 		// that is itself old is cleared so the next attempt can proceed.
@@ -280,11 +322,17 @@ func TakeOverStale(path string, staleAfter time.Duration) (bool, error) {
 		}
 		return false, nil
 	}
-	_ = m.Close()
-	defer func() { _ = os.Remove(marker) }()
+	installed := false
+	defer func() {
+		_ = m.Close()
+		if !installed {
+			_ = os.Remove(marker)
+		}
+	}()
 	// Re-read under the marker: another process may have replaced the file,
 	// or the holder may have let go, since the check above.
-	if age, err := holderAge(path); err != nil || age < staleAfter {
+	age, previous, err := holderAge(path)
+	if err != nil || age < staleAfter {
 		return false, err
 	}
 	probe, err := os.OpenFile(path, os.O_RDWR, lockFileMode)
@@ -304,10 +352,21 @@ func TakeOverStale(path string, staleAfter time.Duration) (bool, error) {
 		mu.Unlock()
 		return true, nil
 	}
-	if err := os.Rename(path, path+staleSuffix); err != nil {
+	err = WriteOwner(m, Owner{Generation: previous.Generation + 1, TakenOver: true})
+	if err == nil {
+		err = m.Sync()
+	}
+	if err == nil && installHook != nil {
+		err = installHook()
+	}
+	if err == nil {
+		err = os.Rename(marker, path)
+	}
+	if err != nil {
 		recordTakeover(path, err)
 		return false, err
 	}
+	installed = true
 	recordTakeover(path, nil)
 	return true, nil
 }

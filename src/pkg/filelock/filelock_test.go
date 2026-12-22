@@ -119,7 +119,7 @@ func TestLockExclusiveWaitsForAShortHoldAndReturnsOtherErrors(t *testing.T) {
 	released := make(chan struct{})
 	go func() {
 		defer close(released)
-		time.Sleep(2 * testWait)
+		<-time.After(2 * testWait)
 		Unlock(holder)
 	}()
 	f := openLock(t, path)
@@ -142,30 +142,35 @@ func TestOwnerRecordAndStillCurrent(t *testing.T) {
 	fakeClock(t)
 	path := filepath.Join(t.TempDir(), "state.lock")
 	f := openLock(t, path)
-	if err := f.Truncate(0); err != nil {
-		t.Fatal(err)
+	if owner := ReadOwner(f); owner != (Owner{}) {
+		t.Fatalf("an empty lock file has no owner, got %+v", owner)
 	}
 	if _, err := f.WriteAt([]byte(strings.Repeat("x", 512)), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteOwner(f); err != nil {
+	if owner := ReadOwner(f); owner != (Owner{}) {
+		t.Fatalf("a lock file that holds no record has no owner, got %+v", owner)
+	}
+	if err := WriteOwner(f, Owner{Generation: 7, TakenOver: true, PID: 1, Host: "elsewhere"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var owner Owner
-	if err := json.Unmarshal(raw, &owner); err != nil {
+	var decoded Owner
+	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("owner record %q is not one JSON value: %v", raw, err)
 	}
-	if owner.PID != os.Getpid() || owner.AcquiredAt.IsZero() {
-		t.Fatalf("owner record = %+v", owner)
+	owner := ReadOwner(f)
+	if owner != decoded || owner.PID != os.Getpid() || owner.Host == "elsewhere" || owner.AcquiredAt.IsZero() || owner.Generation != 7 || !owner.TakenOver {
+		t.Fatalf("owner record = %+v, want this process with generation 7 and the taken-over mark kept", owner)
 	}
 	if !StillCurrent(f, path) {
 		t.Fatal("the lock file is still the one at its path")
 	}
-	if err := os.Rename(path, path+staleSuffix); err != nil {
+	moved := path + ".moved"
+	if err := os.Rename(path, moved); err != nil {
 		t.Fatal(err)
 	}
 	if StillCurrent(f, path) {
@@ -214,18 +219,19 @@ func TestTakeOverStaleNeedsBothAnOldHolderAndAContinuousBusyPeriod(t *testing.T)
 	}
 	advance(testStaleAfter)
 	// Busy for long enough, but the holder's record is fresh: a live holder.
-	if err := WriteOwner(holder); err != nil {
+	if err := WriteOwner(holder, Owner{Generation: 4}); err != nil {
 		t.Fatal(err)
 	}
 	if took, _ := TakeOverStale(path, testStaleAfter); took {
 		t.Fatal("takeover from a holder whose record is fresh")
 	}
-	if _, err := os.Stat(path + staleSuffix); !os.IsNotExist(err) {
-		t.Fatal("a refused takeover must not move the lock file")
+	if !StillCurrent(holder, path) {
+		t.Fatal("a refused takeover must not replace the lock file")
 	}
 
-	// Both true: the file is replaced, kept under .stale, and the path is
-	// free for a new lock.
+	// Both true: the file is replaced in one step by a new one that carries
+	// the next generation and the taken-over mark, and the path is free for
+	// a new lock.
 	advance(testStaleAfter)
 	took, err := TakeOverStale(path, testStaleAfter)
 	if !took || err != nil {
@@ -234,15 +240,15 @@ func TestTakeOverStaleNeedsBothAnOldHolderAndAContinuousBusyPeriod(t *testing.T)
 	if StillCurrent(holder, path) {
 		t.Fatal("the old holder must be able to see it was replaced")
 	}
-	if !StillCurrent(holder, path+staleSuffix) {
-		t.Fatal("the replaced lock file must be kept under .stale")
-	}
 	if _, err := os.Stat(path + takeoverMarkerSuffix); !os.IsNotExist(err) {
-		t.Fatal("the takeover marker must be removed")
+		t.Fatal("the takeover marker must have become the lock file")
 	}
 	fresh := openLock(t, path)
 	if err := LockExclusive(fresh, testWait); err != nil {
 		t.Fatalf("lock after takeover: %v", err)
+	}
+	if owner := ReadOwner(fresh); owner.Generation != 5 || !owner.TakenOver || owner.AcquiredAt.IsZero() {
+		t.Fatalf("replacement lock record = %+v, want generation 5 with the taken-over mark", owner)
 	}
 	health := Health()
 	if len(health) != 1 || health[0].Busy || health[0].Takeovers != 1 || health[0].LastTakeover == "" || health[0].LastTakeoverAt.IsZero() {
@@ -271,8 +277,11 @@ func TestTakeOverStaleUsesModTimeWithoutARecordAndLeavesAFreedLock(t *testing.T)
 	if !took || err != nil {
 		t.Fatalf("takeover of a freed lock = %v %v, want a retry signal", took, err)
 	}
-	if _, err := os.Stat(path + staleSuffix); !os.IsNotExist(err) {
+	if !StillCurrent(holder, path) {
 		t.Fatal("a freed lock must not be replaced")
+	}
+	if _, err := os.Stat(path + takeoverMarkerSuffix); !os.IsNotExist(err) {
+		t.Fatal("an unused takeover marker must be removed")
 	}
 	if health := Health(); len(health) != 1 || health[0].Takeovers != 0 {
 		t.Fatalf("a freed lock must not count as a takeover: %+v", health)
@@ -313,16 +322,18 @@ func TestTakeOverStaleIsSerializedByItsMarkerAndReportsFailure(t *testing.T) {
 		t.Fatal("an old marker must be cleared")
 	}
 
-	// A rename that fails is reported and shown in health.
-	if err := os.Mkdir(path+staleSuffix, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path+staleSuffix, "blocker"), nil, lockFileMode); err != nil {
-		t.Fatal(err)
-	}
+	// A replacement that cannot be installed is reported and shown in health,
+	// and leaves no marker behind. Here the lock path stops being a file
+	// between the checks and the rename.
+	renameErr := errors.New("rename refused")
+	installHook = func() error { return renameErr }
 	took, err := TakeOverStale(path, testStaleAfter)
-	if took || err == nil {
-		t.Fatalf("takeover with a blocked rename = %v %v, want the error", took, err)
+	installHook = nil
+	if took || !errors.Is(err, renameErr) {
+		t.Fatalf("takeover with a failed install = %v %v, want the error", took, err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatal("a failed takeover must remove its marker")
 	}
 	health := Health()
 	if len(health) != 1 || health[0].TakeoverError == "" || !health[0].Busy {
