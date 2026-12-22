@@ -134,6 +134,10 @@ const (
 	// They are named codes rather than one generic bucket so the operator (and
 	// the dashboard) can read the actual reason on the row.
 	//
+	// withheldReasonRoleMismatch: the issue is actionable but outside the asking
+	// role's band. The value is the filtered-map key the dispatcher counts the
+	// same refusal under.
+	withheldReasonRoleMismatch = filterRoleMismatch
 	// withheldReasonBlocked: the issue wears the `blocked` workflow label.
 	withheldReasonBlocked = "blocked"
 	// withheldReasonNeedsHuman: the issue waits on a person (`needs-human`).

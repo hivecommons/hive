@@ -207,7 +207,7 @@ func TestRoleWorkLaneIsExhaustiveOverEveryActionableRow(t *testing.T) {
 		6:  withheldReasonNeedsHuman,
 		7:  withheldReasonMetaTracker,
 		8:  withheldReasonPartiallyAddressed,
-		9:  filterRoleMismatch,
+		9:  withheldReasonRoleMismatch,
 		10: withheldReasonDuplicateRow,
 		11: withheldReasonClosedRow,
 	}
@@ -231,5 +231,70 @@ func TestRoleWorkLaneIsExhaustiveOverEveryActionableRow(t *testing.T) {
 	}
 	if unreadable != 1 {
 		t.Fatalf("unreadable rows = %d, want 1: %+v", unreadable, resp.Withheld)
+	}
+}
+
+// An in-band issue wearing a standing label the ladder does not itself refuse
+// (partially-addressed) is withheld by the listing, so the claim must refuse it
+// too: the listing and the claim share one answer.
+func TestRoleWorkClaimRefusesStandingLabelIssueTheListingWithholds(t *testing.T) {
+	s := roleWorkWithheldTestServer(t)
+	s.stageStore = stagelabels.NewStore("", nil)
+	band := []any{"stage/010-actionable"}
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{{
+		Name: "repo1", Full: "myorg/repo1", ActionableIssues: []any{
+			map[string]any{"number": float64(8), "title": "partial row", "author": "bob",
+				"labels": []any{"stage/010-actionable", "hive/partially-addressed"}},
+			map[string]any{"number": float64(10), "title": "claimable bug", "author": "bob", "labels": band},
+		},
+	}}}
+	s.statusMu.Unlock()
+
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 8})
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if rec.Code != http.StatusConflict || out["status"] != "not_in_lane" ||
+		out["withheld_reason"] != withheldReasonPartiallyAddressed {
+		t.Fatalf("claim of a partially-addressed issue = %d %+v, want 409 not_in_lane partially_addressed", rec.Code, out)
+	}
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 10})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim of the offerable issue = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Two distinct external-source rows in one repository share Number 0; the
+// second must be classified, not reported as a duplicate of the first.
+func TestRoleWorkLaneDoesNotCallDistinctExternalRowsDuplicates(t *testing.T) {
+	s := roleWorkWithheldTestServer(t)
+	s.stageStore = stagelabels.NewStore("", nil)
+	band := []any{"stage/010-actionable"}
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{{
+		Name: "repo1", Full: "myorg/repo1", ActionableIssues: []any{
+			map[string]any{"source_type": "linear", "external_id": "ACME-1", "title": "one", "author": "bob", "labels": band},
+			map[string]any{"source_type": "linear", "external_id": "ACME-2", "title": "two", "author": "bob", "labels": band},
+			map[string]any{"source_type": "linear", "external_id": "ACME-2", "title": "two", "author": "bob", "labels": band},
+		},
+	}}}
+	s.statusMu.Unlock()
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	dups := 0
+	for _, w := range resp.Withheld {
+		if w.Reason == withheldReasonDuplicateRow {
+			dups++
+		}
+	}
+	if dups != 1 || resp.ActionableTotal != 3 || len(resp.Items)+len(resp.Withheld) != 3 {
+		t.Fatalf("duplicates=%d actionable=%d items=%d withheld=%+v, want exactly the repeated ACME-2 as the one duplicate", dups, resp.ActionableTotal, len(resp.Items), resp.Withheld)
 	}
 }

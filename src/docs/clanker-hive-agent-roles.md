@@ -477,9 +477,9 @@ while nothing in it is offerable. On the issue lane `actionable_total` is the
 board's own count (every row of every `repo.ActionableIssues` list): every one
 of those rows appears in `items` or `withheld`, so the lane can say "10
 actionable, 0 offerable" honestly instead of omitting rows it refuses.
-Fix-queue pull requests, which the lane also offers in `items`, are not board
-rows: `offerable_total` and `lane_total` count them, `actionable_total` does
-not. The
+Fix-queue pull requests and author-owned rework pull requests, which the lane
+also offers in `items`, are not board rows: `offerable_total` and `lane_total`
+count them, `actionable_total` does not. The
 reserved reasons `blocked`, `needs_human`, `meta_tracker` and
 `partially_addressed` name the standing labels that make an actionable issue a
 person's work, `role_mismatch` names an issue outside the role's band, and

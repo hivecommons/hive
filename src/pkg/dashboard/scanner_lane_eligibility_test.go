@@ -123,7 +123,7 @@ func TestScannerLaneReturnsTheBoardsActionableBand(t *testing.T) {
 	}
 	// The lane offers the board's actionable band, but its totals describe the
 	// WHOLE actionable set: every row is offered or withheld with a reason
-	// (#25812). Here the covered #25677 and the unstaged #108 are withheld, so
+	// (#25817). Here the covered #25677 and the unstaged #108 are withheld, so
 	// six actionable rows split 4 offerable + 2 withheld.
 	if resp.OfferableTotal != len(want) {
 		t.Fatalf("offerable_total = %d, want %d (the actionable band)", resp.OfferableTotal, len(want))

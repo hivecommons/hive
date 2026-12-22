@@ -48,7 +48,7 @@ var laneWithheldReasons = map[string]laneWithheldReason{
 	},
 	// Outside the asking role's band: the dispatcher's own filtered key, used
 	// here as a row reason too.
-	filterRoleMismatch: {
+	withheldReasonRoleMismatch: {
 		label:    "Actionable, but not in this role's lane; another role or stage owns it",
 		tag:      "Another role's work",
 		short:    "role mismatch",

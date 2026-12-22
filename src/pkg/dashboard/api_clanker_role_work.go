@@ -286,7 +286,8 @@ type clankerRoleWorkWithheld struct {
 	// Short is the one-scan phrase: "covered by #152", "tracker",
 	// "claimed by @Karibhou".
 	Short string `json:"short,omitempty"`
-	// Detail is the ladder's full one-line English for the refusal.
+	// Detail is the one-line English for the refusal: the ladder's for its own
+	// codes, the lane vocabulary's (laneWithheldReasons) for the lane's.
 	Detail string `json:"detail,omitempty"`
 	// ClaimURL / ClaimAuthor name the pull request behind an open-PR refusal;
 	// ClaimedBy names the holder behind an issue-claim or in-flight refusal;
@@ -1985,6 +1986,14 @@ func (s *Server) clankerIssueLaneItems(role string) ([]clankerRoleWorkItem, []cl
 // hides a named refusal: an out-of-band issue the ladder would have refused
 // reports the ladder's reason, and only an otherwise-offerable issue outside
 // the role's band reports role_mismatch.
+//
+// The standing labels run before the ladder on purpose: the lane names them
+// by the label the operator sees (blocked, needs_human, meta_tracker,
+// partially_addressed) rather than the ladder's gate codes (workflow_blocked,
+// human_only, umbrella), so a standing-label row reads the same whichever
+// band it is in. The claim path applies the same check
+// (standingLabelReason in issueLaneClaimAdmission), so listing and claim
+// agree.
 func (s *Server) classifyIssueLaneCandidate(
 	role string,
 	repo FrontendRepo,
@@ -1998,18 +2007,23 @@ func (s *Server) classifyIssueLaneCandidate(
 ) (*clankerRoleWorkItem, *clankerRoleWorkWithheld) {
 	cand := withheldCandidateFrom(repo.Full, ref, issue)
 	key := clankerLaneClaimKey(role, repo.Full, ref.Number)
-	if seen[key] {
+	// The dedupe key is the row's own identity (worksource.Ref.Key), not the
+	// claim key: two distinct external-source rows in one repo both have
+	// Number 0 and share a claim key, but never a Ref key.
+	dedupeKey := normalizeAgentRole(role) + "\x00" + normalizeClankerLaneRepo(repo.Full) + "\x00" + ref.Key()
+	if seen[dedupeKey] {
 		w := clankerAccountingWithheldRow(repo.Full, issue, withheldReasonDuplicateRow)
 		return nil, &w
 	}
-	seen[key] = true
+	seen[dedupeKey] = true
 	if repoRefusal != nil {
 		// The whole repository is withheld (disabled, unsupported forge, mint
 		// cooldown, archived, CI pressure): every issue in it says so.
 		w := clankerWithheldRow(ladder.withholdRefusal(repo, issue, ref, repoRefusal))
 		return nil, &w
 	}
-	if w, ok := standingLabelWithheldRow(cand, issue); ok {
+	if reason, ok := standingLabelReason(issue); ok {
+		w := clankerWithheldRow(newWithheldItem(cand, reason))
 		return nil, &w
 	}
 	res := ladder.classifyIssue(repo, issue, ref)
@@ -2024,7 +2038,7 @@ func (s *Server) classifyIssueLaneCandidate(
 	if !hub.issueMatchesAgentRole(role, repo.Full, issue) {
 		// Actionable on the board but not this role's band (an unstaged row,
 		// a stage a different actor owns). Named, never silent.
-		w := clankerWithheldRow(newWithheldItem(cand, filterRoleMismatch))
+		w := clankerWithheldRow(newWithheldItem(cand, withheldReasonRoleMismatch))
 		return nil, &w
 	}
 	if claims != nil && claims.settledFor(role, repo.Full, ref.Number, "") {
@@ -2072,28 +2086,39 @@ func (s *Server) classifyIssueLaneCandidate(
 	return &item, nil
 }
 
-// standingLabelWithheldRow names the four standing labels that make an
+// standingLabelReason names the four standing labels that make an
 // actionable issue a person's work, before the role-band match can hide it.
-// These are the reasons the 2026-12-21 lane could not state.
-func standingLabelWithheldRow(cand withheldCandidate, issue map[string]any) (clankerRoleWorkWithheld, bool) {
+// These are the reasons the 2026-12-21 lane could not state. The listing and
+// the claim path both call it, so an issue withheld here is refused there.
+func standingLabelReason(issue map[string]any) (string, bool) {
 	labels := stringSliceFromAny(issue["labels"])
 	switch {
 	case hasLabelFold(labels, blockedWorkflowLabel):
-		return clankerWithheldRow(newWithheldItem(cand, withheldReasonBlocked)), true
+		return withheldReasonBlocked, true
 	case hasLabelFold(labels, config.DefaultNeedsHumanLabel):
-		return clankerWithheldRow(newWithheldItem(cand, withheldReasonNeedsHuman)), true
+		return withheldReasonNeedsHuman, true
 	case hasStandingTrackerLabel(labels):
-		return clankerWithheldRow(newWithheldItem(cand, withheldReasonMetaTracker)), true
-	case hasLabelSegmentFold(labels, "partially-addressed"):
-		return clankerWithheldRow(newWithheldItem(cand, withheldReasonPartiallyAddressed)), true
+		return withheldReasonMetaTracker, true
+	case hasLabelSegmentFold(labels, partiallyAddressedLabelSegment):
+		return withheldReasonPartiallyAddressed, true
 	}
-	return clankerRoleWorkWithheld{}, false
+	return "", false
 }
+
+const (
+	// partiallyAddressedLabelSegment is the final segment of the pinned
+	// ghpkg.PartiallyAddressedLabel (`hive/partially-addressed`), so the bare
+	// spelling matches too.
+	partiallyAddressedLabelSegment = "partially-addressed"
+	// metaTrackerLabelSegment is the `meta-tracker` member of
+	// gfi.DefaultUmbrellaLabels.
+	metaTrackerLabelSegment = "meta-tracker"
+)
 
 // hasStandingTrackerLabel recognizes `meta-tracker` and its prefixed
 // spellings (`kind/meta-tracker`), the label that marks a standing tracker.
 func hasStandingTrackerLabel(labels []string) bool {
-	return hasLabelSegmentFold(labels, "meta-tracker")
+	return hasLabelSegmentFold(labels, metaTrackerLabelSegment)
 }
 
 // hasLabelSegmentFold matches a label by its final `/`- or `:`-separated
