@@ -132,7 +132,8 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 		return reworkOwedByAuthor
 	}
 	conflict := strings.Contains(strings.ToLower(it.Reason), "conflict")
-	if conflict && it.Rebase == nil {
+	rebasing := stageTrackerRebaseInHand(it)
+	if conflict && !rebasing {
 		return reworkOwedByAuthor
 	}
 	// The engine already answered the pushed head and returned the PR on
@@ -140,7 +141,7 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 	// cannot say "failing" (required set unknown) and no reviewer verdict
 	// stands on the head (hivecommons/hive#25960). A conflict the hive is
 	// rebasing stays the hive's move.
-	if it.Rework != nil && it.Rework.Reasked && !conflict {
+	if it.Rework != nil && it.Rework.Reasked && !(conflict && rebasing) {
 		return reworkOwedByAuthor
 	}
 	// A DCO ask parks the head on the author's sign-off; no re-review is
@@ -149,6 +150,15 @@ func stageTrackerReworkOwedBy(it StageTrackerItem) string {
 		return reworkOwedByAuthor
 	}
 	return reworkOwedByHiveReviewer
+}
+
+// stageTrackerRebaseInHand reports that the hive's own rebase loop still has
+// the head: an attempt is dispatched or still to come. An exhausted loop
+// ("Rebase failed · 2/2 — needs a person") has handed the head back, so it
+// neither makes the next move the hive's nor keeps a second writer off the
+// branch (hivecommons/hive#25969).
+func stageTrackerRebaseInHand(it StageTrackerItem) bool {
+	return it.Rebase != nil && !it.Rebase.Exhausted
 }
 
 // stageTrackerAuthorDCOReason reports a lane reason that asks the author to
