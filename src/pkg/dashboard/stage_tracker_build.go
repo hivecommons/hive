@@ -863,6 +863,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyPriority(resp.Items)
 	// After the priority reasons: they rank the members of a merge train.
 	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
+	s.stageTrackerApplyTrainHandout(&resp, qualifyRepo, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp

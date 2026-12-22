@@ -251,6 +251,9 @@ auto_merge.pr_overlap.max_file_reads_per_pass # file-list reads per lane pass an
 auto_merge.pr_overlap.adjacent_lines # gap below which two hunks count as the same lines (#26250); yaml-only
 auto_merge.pr_overlap.group_by # early trains group on lines or on files (#26250); yaml-only
 auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that marks a consolidation candidate (#26250); yaml-only
+auto_merge.pr_overlap.outside_trains_first # PRs outside merge trains are handed out before train members (#26263); yaml-only
+auto_merge.pr_overlap.outside_trains_threshold # PRs outside trains that may wait before train members are put after them (#26263); yaml-only
+auto_merge.pr_overlap.train_member_max_wait_minutes # longest a train member is put after the others or withheld for its turn (#26263); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854

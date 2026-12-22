@@ -726,6 +726,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// Fixes outside merge trains first; a waiting train member is not
+		// taken for rework that is only its base (hivecommons/hive#26263).
+		takeable = h.withoutTrainWaitingFixes(takeable, queued)
 		// Own work first: the PRs the relay's contributor can push with
 		// their own login (hivecommons/hive#25022).
 		accept := func(it fixqueue.Item) bool { return takeable[it.Key()] == fixTakeOwn }
