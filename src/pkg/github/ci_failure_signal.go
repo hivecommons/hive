@@ -20,6 +20,7 @@ type CIFailurePR struct {
 	URL          string `json:"url,omitempty"`
 	BaseRef      string `json:"base_ref,omitempty"`
 	HiveAuthored bool   `json:"hive_authored"`
+	Draft        bool   `json:"draft,omitempty"`
 }
 
 // WebhookCIFailure is the failed-check content of one check_run /
