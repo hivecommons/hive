@@ -4001,6 +4001,9 @@ func (s *wsSession) releaseOnDisconnect() {
 		h.mu.Lock()
 		delete(h.connections, s.connID)
 		h.mu.Unlock()
+		// A closed socket is not an idle worker: it must not hold its
+		// contributor's turn in the round-robin (hivecommons/hive#26265).
+		h.rotationRelayForget(s.contributor)
 
 		// #5322: a socket that dies WITHOUT a close frame (an L7 proxy cutting
 		// the tunnel — the 1006 flap #5090/#5310 measured) leaves this read
@@ -7708,6 +7711,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 						staleConns = append(staleConns, c.ws)
 					}
 					delete(h.connections, id)
+					h.rotationRelayForget(c)
 				}
 			}
 			h.mu.Unlock()

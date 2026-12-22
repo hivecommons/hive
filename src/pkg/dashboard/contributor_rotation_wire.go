@@ -102,12 +102,17 @@ func rotationWithheldSentence(v rotationVerdict) string {
 	if v.Reason == rotationWithheldContinuity {
 		return "kept for contributor " + v.For + ", who opened this pull request or last worked it and has a worker waiting" + until
 	}
-	return "another contributor's turn: new work is shared in turn across contributors, and " + v.For + " has a worker waiting and is next" + until
+	return "another contributor's turn: new work is shared in turn across contributors, and this item is reserved for " + v.For + ", who has a worker waiting" + until
 }
 
-// rotationIssueItem is an actionable issue as the rotation reads it.
-func rotationIssueItem(repo, key string) rotationItem {
-	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue}
+// rotationIssueItem is an actionable issue as the rotation reads it. urgent is
+// the end-user key of the hive's ONE issue rank (github.ActionableIssueRank,
+// the first key both hand-out paths already sort by): such an issue is never
+// kept for a turn. PRIORITY: when the priority-items classifier of
+// hivecommons/hive#26224 lands, its "priority item" verdict is what belongs
+// here; this file never ranks anything itself.
+func rotationIssueItem(repo, key string, urgent bool) rotationItem {
+	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue, Urgent: urgent}
 }
 
 // rotationReworkItem is a pull request's rework as the rotation reads it:
@@ -135,7 +140,12 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item) rotatio
 			since = rec.EnteredAt
 		}
 	}
-	return h.server.rotationReworkItem(role, repo, it.Number, author, since)
+	item := h.server.rotationReworkItem(role, repo, it.Number, author, since)
+	// The contributor a fix is queued for is one of the PR's own.
+	if owner := strings.TrimSpace(it.Owner); owner != "" && !strings.EqualFold(owner, author) {
+		item.Preferred = append(item.Preferred, owner)
+	}
+	return item
 }
 
 // ── Relay path ──────────────────────────────────────────────────────────────
@@ -192,14 +202,29 @@ func (c *ContributorConnection) rotationPassRef() *relayRotationPass {
 	return c.rotationPass
 }
 
-// rotationRelayBegin opens the rotation's record of one `ready`.
-func (h *ContributeWSHub) rotationRelayBegin(c *ContributorConnection) {
+// rotationRelayBegin opens the rotation's record of one `ready` and returns
+// it for rotationRelaySettle.
+func (h *ContributeWSHub) rotationRelayBegin(c *ContributorConnection) *relayRotationPass {
 	if c == nil {
+		return nil
+	}
+	pass := &relayRotationPass{role: normalizeAgentRole(c.role)}
+	c.mu.Lock()
+	c.rotationPass = pass
+	c.mu.Unlock()
+	return pass
+}
+
+// rotationRelayForget drops a connection from the waiting workers: it closed,
+// or it was handed work outside a `ready`.
+func (h *ContributeWSHub) rotationRelayForget(c *ContributorConnection) {
+	if h == nil || h.server == nil || c == nil {
 		return
 	}
-	c.mu.Lock()
-	c.rotationPass = &relayRotationPass{role: normalizeAgentRole(c.role)}
-	c.mu.Unlock()
+	if _, on := h.server.rotationConfig(); !on {
+		return
+	}
+	h.server.contributorRotationStore().Forget(normalizeAgentRole(c.role), relayRotationWorker(c))
 }
 
 // rotationRelayAsk marks c as an idle, eligible worker asking for work. It
@@ -261,16 +286,19 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 // rotationRelaySettle closes the rotation's record of one `ready` once its
 // answer is known, and returns the answer (with a retry hint and the turn's
 // reason when the connection is waiting on other contributors).
-func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, result *WSMessage, now time.Time) *WSMessage {
-	if c == nil {
+func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *relayRotationPass, result *WSMessage, now time.Time) *WSMessage {
+	if c == nil || pass == nil {
 		return result
 	}
 	c.mu.Lock()
-	pass := c.rotationPass
-	c.rotationPass = nil
+	// A later selection on the same connection (a yank reassignment crossing
+	// a `ready`) keeps its own record.
+	if c.rotationPass == pass {
+		c.rotationPass = nil
+	}
 	c.mu.Unlock()
 	rot, cfg := h.rotationOn(c)
-	if rot == nil || pass == nil {
+	if rot == nil {
 		return result
 	}
 	worker := relayRotationWorker(c)
@@ -289,18 +317,20 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, result *
 		rot.Forget(pass.role, worker)
 		return result
 	}
-	if pass.withheld == 0 {
-		rot.Declined(pass.role, worker, now)
-	}
 	if result == nil || result.Type != "task_unavailable" ||
 		(result.Reason != taskUnavailableNoMatchingWork && result.Reason != taskUnavailableQueueEmpty) {
+		// A hand-out that failed on the way (a lease that did not persist, a
+		// token that did not mint) says nothing about what the worker would
+		// take: it keeps its call on what is reserved for its contributor.
 		return result
 	}
-	waiting := rot.OthersWaiting(pass.role, relayRotationLogin(c), cfg.TurnPassAfter, now)
-	if pass.withheld > 0 || waiting {
-		// Ask again inside the turn bound instead of backing off: a turn
-		// kept for this contributor is only worth something if one of its
-		// workers comes back for it in time.
+	// It looked at everything and took nothing: what was reserved for its
+	// contributor passes on.
+	rot.Declined(pass.role, worker)
+	if pass.withheld > 0 || rot.ShouldAskSoon(pass.role, relayRotationLogin(c), cfg.TurnPassAfter, now) {
+		// Ask again inside the turn bound instead of backing off: an item
+		// reserved for this contributor is only worth something if one of
+		// its workers comes back for it in time.
 		result.RetryAfterS = int(rotationRetryAfter(cfg.TurnPassAfter) / time.Second)
 	}
 	if pass.withheld > 0 && result.Message == "" {
@@ -311,8 +341,8 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, result *
 
 // rotationIssueVerdictFor is the selection pass's question for one issue
 // candidate.
-func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, now time.Time) rotationVerdict {
-	return h.rotationRelayVerdict(c, rotationIssueItem(repo, ref.Key()), now)
+func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, urgent bool, now time.Time) rotationVerdict {
+	return h.rotationRelayVerdict(c, rotationIssueItem(repo, ref.Key(), urgent), now)
 }
 
 // withoutTurnWithheldFixes drops, from what a relay could take at a `ready`,
@@ -331,6 +361,11 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
 		}
+		if it.Cause.Signature == authorDirectionReason {
+			// Only the author's relay is ever offered it (takeableFixes):
+			// nobody else could take the turn.
+			continue
+		}
 		if h.rotationRelayVerdict(target, h.rotationFixItem(role, it), now).Withheld {
 			delete(takeable, it.Key())
 		}
@@ -347,7 +382,10 @@ func (h *ContributeWSHub) rotationRelayGrantFixes(target *ContributorConnection,
 	}
 	now := time.Now()
 	item := h.rotationFixItem(pass.role, d.Items[0])
-	continuity := rot.Decide(pass.role, relayRotationLogin(target), item, cfg, now).Continuity
+	// An author's recorded direction is the author's own work, like rework
+	// inside its continuity window: it spends no turn.
+	continuity := d.Items[0].Cause.Signature == authorDirectionReason ||
+		rot.Decide(pass.role, relayRotationLogin(target), item, cfg, now).Continuity
 	h.rotationRelayGrant(target, item, continuity, now)
 }
 
@@ -463,7 +501,7 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 // issue, or else a pull request described by its stage record.
 func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
-	isIssue := false
+	isIssue, urgent := false, false
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -473,16 +511,17 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 			if normalizeClankerLaneRepo(r.Full) != want {
 				continue
 			}
-			forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(_ map[string]any, ref worksource.Ref) {
+			forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
 				if ref.Number == number {
 					isIssue = true
 					key = ref.Key()
+					urgent = actionableIssueRankFromMap(issue).EndUser
 				}
 			})
 		}
 	}
 	if isIssue {
-		return rotationIssueItem(repo, key)
+		return rotationIssueItem(repo, key, urgent)
 	}
 	author, since := "", time.Time{}
 	if s.contributeHub != nil {
@@ -543,7 +582,8 @@ type FrontendContributorRotationRow struct {
 	// Continued counts rework handed to it as the pull request's own
 	// contributor, which spends no turn.
 	Continued int `json:"continued"`
-	// Passed counts turns that lapsed untaken at the turn bound.
+	// Passed counts turns it did not take: an item reserved for it that its
+	// worker declined, or that lapsed at the turn bound.
 	Passed int `json:"passed"`
 	// InFlight counts the contributor's runners on this role that report an
 	// item now (the same rows clankerAgents lists).
@@ -551,6 +591,9 @@ type FrontendContributorRotationRow struct {
 	// IdleWorkers counts its workers that asked for work within the turn
 	// bound and were given nothing.
 	IdleWorkers int `json:"idleWorkers"`
+	// Reserved counts the items kept for it right now, each until one of
+	// its idle workers takes it or the turn bound passes.
+	Reserved int `json:"reserved"`
 	// Turn marks the contributor whose turn it is.
 	Turn bool `json:"turn"`
 	// LastGivenAt is when it was last handed a new item (RFC3339).
@@ -584,7 +627,7 @@ func (s *Server) contributorRotationStatus(now time.Time, agents []FrontendClank
 		for _, c := range lane.Contributors {
 			r := FrontendContributorRotationRow{
 				Login: c.Login, Given: c.Given, Continued: c.Continued, Passed: c.Passed,
-				InFlight: inFlight[lane.Role+"\x00"+c.Login], IdleWorkers: c.IdleWorkers,
+				InFlight: inFlight[lane.Role+"\x00"+c.Login], IdleWorkers: c.IdleWorkers, Reserved: c.Reserved,
 				Turn: lane.Turn != "" && lane.Turn == c.Login,
 			}
 			if !c.LastGivenAt.IsZero() {

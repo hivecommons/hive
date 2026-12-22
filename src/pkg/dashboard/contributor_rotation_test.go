@@ -20,7 +20,7 @@ const rotationTestRole = "scanner"
 var rotationTestSettings = rotationSettings{TurnPassAfter: 90 * time.Second, ContinuityWindow: 10 * time.Minute}
 
 func rotationTestIssue(n int) rotationItem {
-	return rotationIssueItem("myorg/repo1", fmt.Sprintf("myorg/repo1#%d", n))
+	return rotationIssueItem("myorg/repo1", fmt.Sprintf("myorg/repo1#%d", n), false)
 }
 
 // rotationTestFleet registers n idle workers of login at now and returns
@@ -37,10 +37,10 @@ func rotationTestFleet(r *contributorRotation, login string, n int, now time.Tim
 
 // rotationTestTake walks items in order for one worker, as both hand-out
 // paths do, and takes the first one it is not refused. It returns the index
-// taken, or -1 with every item withheld.
-func rotationTestTake(r *contributorRotation, login, worker string, items []rotationItem, taken map[string]bool, now time.Time) int {
+// taken, or -1 with every item withheld or gone.
+func rotationTestTake(r *contributorRotation, login, worker string, items []rotationItem, taken map[string]string, now time.Time) int {
 	for i, it := range items {
-		if taken[it.Key] {
+		if taken[it.Key] != "" {
 			continue
 		}
 		v := r.Decide(rotationTestRole, login, it, rotationTestSettings, now)
@@ -48,15 +48,32 @@ func rotationTestTake(r *contributorRotation, login, worker string, items []rota
 			continue
 		}
 		r.Grant(rotationTestRole, worker, login, it, v.Continuity, now)
-		taken[it.Key] = true
+		taken[it.Key] = login
 		return i
 	}
 	return -1
 }
 
-// Two contributors, one with 50 idle workers and one with 2, receive new
-// items alternately until the smaller one has no idle worker left; then the
-// larger one takes the rest without waiting.
+func rotationTestRow(t *testing.T, r *contributorRotation, login string, now time.Time) rotationContributorView {
+	t.Helper()
+	for _, lane := range r.Snapshot(rotationTestSettings.TurnPassAfter, now) {
+		if lane.Role != rotationTestRole {
+			continue
+		}
+		for _, c := range lane.Contributors {
+			if c.Login == login {
+				return c
+			}
+		}
+	}
+	t.Fatalf("no rotation row for %s", login)
+	return rotationContributorView{}
+}
+
+// Two contributors, one with 50 idle workers and one with 2, are dealt new
+// items alternately until the smaller one has no idle worker left, and then
+// the larger one takes the rest. The larger fleet asks first every time, the
+// race it used to win outright, and is never left without an item for it.
 func TestContributorRotationFiftyAndTwoWorkersAlternate(t *testing.T) {
 	r := newContributorRotation("")
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -66,40 +83,34 @@ func TestContributorRotationFiftyAndTwoWorkersAlternate(t *testing.T) {
 	for n := 1; n <= 8; n++ {
 		items = append(items, rotationTestIssue(n))
 	}
-	taken := map[string]bool{}
-	var order []string
-	nextBig, nextSmall := 0, 0
-	for len(order) < len(items) {
+	taken := map[string]string{}
+	// Six workers of the big fleet ask before either of bob's does.
+	for i := 0; i < 6; i++ {
 		now = now.Add(time.Second)
-		// The big fleet always asks first: that is the race it used to win.
-		if got := rotationTestTake(r, "alice", big[nextBig], items, taken, now); got >= 0 {
-			order = append(order, fmt.Sprintf("alice:%d", got+1))
-			nextBig++
-			continue
+		if got := rotationTestTake(r, "alice", big[i], items, taken, now); got < 0 {
+			t.Fatalf("alice's worker %d was handed nothing: the rotation must never keep a worker from the rest of the queue (taken %v)", i+1, taken)
 		}
-		if nextSmall >= len(small) {
-			t.Fatalf("alice was refused with no idle worker of bob left; order so far %v", order)
+	}
+	if row := rotationTestRow(t, r, "bob", now); row.Reserved != 2 || row.Given != 0 {
+		t.Fatalf("bob = %+v, want two items reserved for its two idle workers and nothing given yet", row)
+	}
+	for _, w := range small {
+		now = now.Add(time.Second)
+		if got := rotationTestTake(r, "bob", w, items, taken, now); got < 0 {
+			t.Fatalf("bob's idle worker %s found nothing on its own turn (taken %v)", w, taken)
 		}
-		got := rotationTestTake(r, "bob", small[nextSmall], items, taken, now)
-		if got < 0 {
-			t.Fatalf("bob's idle worker was refused on its own turn; order so far %v", order)
+	}
+	want := []string{"alice", "bob", "alice", "bob", "alice", "alice", "alice", "alice"}
+	for i, it := range items {
+		if taken[it.Key] != want[i] {
+			t.Fatalf("item %d went to %q, want %q (all: %v)", i+1, taken[it.Key], want[i], taken)
 		}
-		order = append(order, fmt.Sprintf("bob:%d", got+1))
-		nextSmall++
 	}
-	want := "alice:1 bob:2 alice:3 bob:4 alice:5 alice:6 alice:7 alice:8"
-	if got := strings.Join(order, " "); got != want {
-		t.Fatalf("hand-out order = %s\nwant            %s", got, want)
+	a, b := rotationTestRow(t, r, "alice", now), rotationTestRow(t, r, "bob", now)
+	if a.Given != 6 || a.IdleWorkers != 44 || b.Given != 2 || b.IdleWorkers != 0 || b.Reserved != 0 || b.Passed != 0 {
+		t.Fatalf("counts = %+v / %+v, want alice given 6 with 44 idle, bob given 2 with none idle, reserved or passed", a, b)
 	}
-	lanes := r.Snapshot(rotationTestSettings.TurnPassAfter, now)
-	if len(lanes) != 1 || len(lanes[0].Contributors) != 2 {
-		t.Fatalf("snapshot = %+v, want one lane with two contributors", lanes)
-	}
-	a, b := lanes[0].Contributors[0], lanes[0].Contributors[1]
-	if a.Login != "alice" || a.Given != 6 || a.IdleWorkers != 44 || b.Login != "bob" || b.Given != 2 || b.IdleWorkers != 0 {
-		t.Fatalf("counts = %+v / %+v, want alice given 6 with 44 idle, bob given 2 with 0 idle", a, b)
-	}
-	if lanes[0].Turn != "alice" {
+	if lanes := r.Snapshot(rotationTestSettings.TurnPassAfter, now); lanes[0].Turn != "alice" {
 		t.Fatalf("turn = %q, want alice (the only contributor with an idle worker)", lanes[0].Turn)
 	}
 }
@@ -142,42 +153,50 @@ func TestContributorRotationSkipsContributorWithNoIdleEligibleWorker(t *testing.
 		})
 	}
 
-	// A waiting worker that asks again and takes nothing has declined what it
-	// could see: the item is free at once, long before the turn bound.
+	// A waiting worker that asks again and takes nothing has declined what
+	// was reserved for its contributor: the item is free at once, long before
+	// the turn bound, and the turn it did not take is counted.
 	r := newContributorRotation("")
 	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, now)
-	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w1", Login: "alice"}, now)
 	r.Grant(rotationTestRole, "alice-w1", "alice", rotationTestIssue(1), false, now)
 	t1 := now.Add(time.Second)
 	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, t1); !v.Withheld || v.For != "bob" || v.Reason != rotationWithheldTurn {
-		t.Fatalf("verdict = %+v, want item 2 kept for bob, who is waiting and was served less recently", v)
+		t.Fatalf("verdict = %+v, want item 2 reserved for bob, who is waiting and was served less recently", v)
+	}
+	// One idle worker of bob reserves one item, not the queue.
+	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(3), rotationTestSettings, t1); v.Withheld {
+		t.Fatalf("item 3 withheld for %q although bob's only idle worker is already spoken for", v.For)
 	}
 	t2 := t1.Add(2 * time.Second)
 	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, t2)
-	r.Declined(rotationTestRole, "bob-w1", t2)
+	r.Declined(rotationTestRole, "bob-w1")
 	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, t2.Add(time.Second)); v.Withheld {
-		t.Fatalf("item 2 still kept for %q after bob asked and took nothing", v.For)
+		t.Fatalf("item 2 still reserved for %q after bob asked and took nothing", v.For)
 	}
-	// A new item first asked for after that decline is bob's to take again.
-	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(3), rotationTestSettings, t2.Add(2*time.Second)); !v.Withheld {
-		t.Fatal("a new item must be kept for bob, who is still waiting and still next")
+	if row := rotationTestRow(t, r, "bob", t2.Add(time.Second)); row.Passed != 1 || row.Reserved != 0 {
+		t.Fatalf("bob = %+v, want the declined turn counted and nothing reserved", row)
+	}
+	// Bob is still waiting, so it is dealt in again on its next turn.
+	r.Grant(rotationTestRole, "alice-w2", "alice", rotationTestIssue(2), false, t2.Add(time.Second))
+	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(4), rotationTestSettings, t2.Add(2*time.Second)); !v.Withheld || v.For != "bob" {
+		t.Fatalf("verdict = %+v, want the next item reserved for bob, who is still waiting", v)
 	}
 
 	// A lane worker cannot say it took nothing; its next listing says so for
-	// everything offered before its previous one.
+	// what was reserved before its previous one.
 	p := newContributorRotation("")
 	p.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-lane", Login: "bob", Polls: true}, now)
 	p.Grant(rotationTestRole, "alice-w1", "alice", rotationTestIssue(1), false, now)
 	if v := p.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, t1); !v.Withheld {
-		t.Fatal("item 2 must be kept for bob's listing worker")
+		t.Fatal("item 2 must be reserved for bob's listing worker")
 	}
 	p.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-lane", Login: "bob", Polls: true}, t1.Add(10*time.Second))
 	if v := p.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, t1.Add(11*time.Second)); !v.Withheld {
-		t.Fatal("bob's first listing since the item appeared is its chance to claim it, not a decline")
+		t.Fatal("bob's first listing since the reservation is its chance to claim the item, not a decline")
 	}
 	p.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-lane", Login: "bob", Polls: true}, t1.Add(20*time.Second))
 	if v := p.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, t1.Add(21*time.Second)); v.Withheld {
-		t.Fatal("bob listed twice since the item appeared and did not claim it: it has declined")
+		t.Fatal("bob listed twice since the reservation and did not claim the item: it has declined")
 	}
 }
 
@@ -192,30 +211,32 @@ func TestContributorRotationUntakenTurnPassesAfterBound(t *testing.T) {
 	bound := rotationTestSettings.TurnPassAfter
 	v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, first)
 	if !v.Withheld || v.For != "bob" || !v.Until.Equal(first.Add(bound)) {
-		t.Fatalf("verdict = %+v, want kept for bob until %s", v, first.Add(bound))
+		t.Fatalf("verdict = %+v, want reserved for bob until %s", v, first.Add(bound))
 	}
-	// Bob keeps asking but never takes the item and never finishes an ask
-	// empty-handed (a worker that stalled mid-claim): the bound is the limit.
+	// Bob's worker keeps asking but never takes the item and never finishes
+	// an ask empty-handed (it stalled mid-claim): the bound is the limit.
 	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, first.Add(bound-2*time.Second))
 	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, first.Add(bound-time.Second)); !v.Withheld {
 		t.Fatal("the turn passed on before the bound")
 	}
 	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, first.Add(bound)); v.Withheld {
-		t.Fatalf("still kept for %q at the bound: nothing may wait on an absent worker", v.For)
+		t.Fatalf("still reserved for %q at the bound: nothing may wait on an absent worker", v.For)
 	}
-	// Counted once, however often the item is asked about afterwards.
-	r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, first.Add(bound+time.Second))
-	for _, c := range r.Snapshot(bound, first.Add(bound+time.Second))[0].Contributors {
-		if c.Login == "bob" && c.Passed != 1 {
-			t.Fatalf("bob passed = %d, want 1", c.Passed)
-		}
+	// Counted once, however often the item is asked about afterwards, and
+	// not reserved for bob a second time: its turn passed on.
+	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, first.Add(bound+time.Second)); v.Withheld {
+		t.Fatal("the item was reserved again for the contributor whose turn had passed")
+	}
+	if row := rotationTestRow(t, r, "bob", first.Add(bound+time.Second)); row.Passed != 1 {
+		t.Fatalf("bob passed = %d, want 1", row.Passed)
 	}
 	// A shorter configured bound applies at once.
 	short := rotationSettings{TurnPassAfter: 20 * time.Second, ContinuityWindow: rotationTestSettings.ContinuityWindow}
+	r.Grant(rotationTestRole, "alice-w2", "alice", rotationTestIssue(2), false, first.Add(bound+time.Second))
 	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, first.Add(bound+2*time.Second))
 	at := first.Add(bound + 3*time.Second)
-	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(3), short, at); !v.Withheld {
-		t.Fatal("item 3 must be kept for bob")
+	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(3), short, at); !v.Withheld || !v.Until.Equal(at.Add(20*time.Second)) {
+		t.Fatalf("verdict = %+v, want item 3 reserved for bob for the configured 20s", v)
 	}
 	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, at.Add(15*time.Second))
 	if v := r.Decide(rotationTestRole, "alice", rotationTestIssue(3), short, at.Add(20*time.Second)); v.Withheld {
@@ -256,14 +277,25 @@ func TestContributorRotationContinuityPrefersOriginalContributorInsideWindow(t *
 		t.Fatalf("verdict for the author = %+v, want a continuity hand-out", v)
 	}
 	r.Grant(rotationTestRole, "alice-w1", "alice", pr2, true, now.Add(2*time.Second))
-	for _, c := range r.Snapshot(rotationTestSettings.TurnPassAfter, now.Add(3*time.Second))[0].Contributors {
-		if c.Login == "alice" && (c.Given != 1 || c.Continued != 1) {
-			t.Fatalf("alice given %d continued %d, want 1 and 1: continuity spends no turn", c.Given, c.Continued)
-		}
+	if row := rotationTestRow(t, r, "alice", now.Add(3*time.Second)); row.Given != 1 || row.Continued != 1 {
+		t.Fatalf("alice = %+v, want given 1 and continued 1: continuity spends no turn", row)
 	}
 	// Bob is still next for new work.
 	if v := r.Decide(rotationTestRole, "bob", rotationTestIssue(2), rotationTestSettings, now.Add(3*time.Second)); v.Withheld {
 		t.Fatalf("bob refused new work after alice's continuity hand-out: %+v", v)
+	}
+	// An author whose worker asks and does not take the rework has had its
+	// first refusal: the rework is not kept for it a second time.
+	pr3 := pr
+	pr3.Key = "myorg/repo1#44"
+	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w3", Login: "alice"}, now.Add(4*time.Second))
+	if v := r.Decide(rotationTestRole, "bob", pr3, rotationTestSettings, now.Add(5*time.Second)); !v.Withheld || v.Reason != rotationWithheldContinuity {
+		t.Fatalf("verdict = %+v, want the rework kept for alice", v)
+	}
+	r.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w3", Login: "alice"}, now.Add(6*time.Second))
+	r.Declined(rotationTestRole, "alice-w3")
+	if v := r.Decide(rotationTestRole, "bob", pr3, rotationTestSettings, now.Add(7*time.Second)); v.Withheld {
+		t.Fatalf("rework kept for %q again after it declined it: a preference, never a lock", v.For)
 	}
 
 	// After the window the preference is over: the rework goes by turn, and
@@ -314,37 +346,56 @@ func TestContributorRotationContinuityFollowsLastWorker(t *testing.T) {
 	}
 }
 
-// Priority decides WHICH item is next, the rotation only WHO gets it: the
-// higher-priority item is handed out before the lower one whoever's turn it
-// is, and a contributor whose turn it is not is not handed the lower item
-// instead.
+// Priority decides WHICH item is next, the rotation only WHO gets it. The
+// items are dealt in the callers' order: the contributor whose turn it is
+// gets the higher item, and an asker out of turn is never handed it. An
+// urgent item is not kept for anybody: the first eligible worker takes it,
+// before any lower item, whoever has the turn.
 func TestContributorRotationHigherPriorityItemGoesFirstWhoeverHasTheTurn(t *testing.T) {
-	high, low := rotationTestIssue(7), rotationTestIssue(3)
-	order := []rotationItem{high, low}
 	for _, turn := range []string{"alice", "bob"} {
-		t.Run(turn+" has the turn", func(t *testing.T) {
+		other := "alice"
+		if turn == "alice" {
+			other = "bob"
+		}
+		setup := func() (*contributorRotation, time.Time) {
 			r := newContributorRotation("")
 			now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-			other := "alice"
-			if turn == "alice" {
-				other = "bob"
-			}
 			// other was served last, so turn is next.
 			r.Grant(rotationTestRole, other+"-w0", other, rotationTestIssue(1), false, now)
 			r.Ask(rotationAsk{Role: rotationTestRole, Worker: turn + "-w1", Login: turn}, now)
 			r.Ask(rotationAsk{Role: rotationTestRole, Worker: other + "-w1", Login: other}, now)
-			taken := map[string]bool{}
-			now = now.Add(time.Second)
-			// The contributor whose turn it is NOT asks first and is handed
-			// nothing: not the high item, and not the low one in its place.
-			if got := rotationTestTake(r, other, other+"-w1", order, taken, now); got != -1 {
-				t.Fatalf("%s was handed item %d out of turn", other, got)
+			return r, now.Add(time.Second)
+		}
+		t.Run(turn+" has the turn, ordinary items", func(t *testing.T) {
+			r, now := setup()
+			order := []rotationItem{rotationTestIssue(7), rotationTestIssue(3)}
+			taken := map[string]string{}
+			// The contributor out of turn asks first. It is not handed the
+			// higher item; that one is dealt to the contributor whose turn
+			// it is, and the asker is dealt the next one.
+			if got := rotationTestTake(r, other, other+"-w1", order, taken, now); got != 1 {
+				t.Fatalf("%s, out of turn, was handed index %d, want the lower item (1)", other, got)
 			}
-			if got := rotationTestTake(r, turn, turn+"-w1", order, taken, now); got != 0 {
-				t.Fatalf("%s was handed index %d on its turn, want the high-priority item first", turn, got)
+			if got := rotationTestTake(r, turn, turn+"-w1", order, taken, now.Add(time.Second)); got != 0 {
+				t.Fatalf("%s was handed index %d on its turn, want the higher-priority item (0)", turn, got)
 			}
-			if got := rotationTestTake(r, other, other+"-w1", order, taken, now.Add(time.Second)); got != 1 {
-				t.Fatalf("%s was handed index %d next, want the low-priority item", other, got)
+			if taken[order[0].Key] != turn || taken[order[1].Key] != other {
+				t.Fatalf("dealt %v, want the higher item to %s and the lower to %s", taken, turn, other)
+			}
+		})
+		t.Run(turn+" has the turn, urgent item", func(t *testing.T) {
+			r, now := setup()
+			urgent := rotationTestIssue(7)
+			urgent.Urgent = true
+			order := []rotationItem{urgent, rotationTestIssue(3)}
+			taken := map[string]string{}
+			// Priority wins over the rotation: whoever asks first takes the
+			// urgent item at once, before the lower one.
+			if got := rotationTestTake(r, other, other+"-w1", order, taken, now); got != 0 {
+				t.Fatalf("%s asked first and was handed index %d, want the urgent item (0) although it is %s's turn", other, got, turn)
+			}
+			if got := rotationTestTake(r, turn, turn+"-w1", order, taken, now.Add(time.Second)); got != 1 {
+				t.Fatalf("%s was handed index %d next, want the lower item (1)", turn, got)
 			}
 		})
 	}
@@ -365,24 +416,24 @@ func TestContributorRotationSurvivesRestart(t *testing.T) {
 	later := now.Add(time.Minute)
 	// Nobody is waiting until a worker asks again.
 	if v := restarted.Decide(rotationTestRole, "bob", rotationTestIssue(3), rotationTestSettings, later); v.Withheld {
-		t.Fatalf("a restarted hive kept an item for %q before any worker asked", v.For)
+		t.Fatalf("a restarted hive reserved an item for %q before any worker asked", v.For)
 	}
 	restarted.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w1", Login: "alice"}, later)
 	restarted.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, later)
-	// Alice was served before bob, so alice is still next.
-	if v := restarted.Decide(rotationTestRole, "bob", rotationTestIssue(4), rotationTestSettings, later.Add(time.Second)); !v.Withheld || v.For != "alice" {
-		t.Fatalf("verdict after the restart = %+v, want alice's turn (the order before the restart)", v)
-	}
-	if v := restarted.Decide(rotationTestRole, "alice", rotationTestIssue(4), rotationTestSettings, later.Add(time.Second)); v.Withheld {
-		t.Fatal("alice refused on the turn the stored order gives it")
-	}
 	lanes := restarted.Snapshot(rotationTestSettings.TurnPassAfter, later.Add(time.Second))
 	if len(lanes) != 1 || lanes[0].Turn != "alice" {
-		t.Fatalf("snapshot after the restart = %+v, want one lane and alice's turn", lanes)
+		t.Fatalf("snapshot after the restart = %+v, want one lane and alice's turn (the order before the restart)", lanes)
 	}
 	a, b := lanes[0].Contributors[0], lanes[0].Contributors[1]
 	if a.Given != 1 || b.Given != 1 || b.Continued != 1 || !a.LastGivenAt.Equal(now) {
 		t.Fatalf("counts after the restart = %+v / %+v, want what was stored", a, b)
+	}
+	// Alice was served before bob, so the next item is alice's.
+	if v := restarted.Decide(rotationTestRole, "bob", rotationTestIssue(4), rotationTestSettings, later.Add(time.Second)); !v.Withheld || v.For != "alice" {
+		t.Fatalf("verdict after the restart = %+v, want alice's turn", v)
+	}
+	if v := restarted.Decide(rotationTestRole, "alice", rotationTestIssue(4), rotationTestSettings, later.Add(time.Second)); v.Withheld {
+		t.Fatal("alice refused on the turn the stored order gives it")
 	}
 	if last, ok := restarted.LastWorker(rotationTestRole, pr.Key); !ok || last != "bob" {
 		t.Fatalf("last worker of the PR after the restart = %q (%v), want bob", last, ok)
@@ -396,7 +447,8 @@ func TestContributorRotationSurvivesRestart(t *testing.T) {
 	}
 }
 
-// A hand-out that never reached the worker gives the turn back.
+// A hand-out that never reached the worker gives the turn back, without
+// rewinding past a later hand-out, and a reservation it used up stands again.
 func TestContributorRotationUndoGivesTheTurnBack(t *testing.T) {
 	r := newContributorRotation("")
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -409,10 +461,41 @@ func TestContributorRotationUndoGivesTheTurnBack(t *testing.T) {
 	if v := r.Decide(rotationTestRole, "bob", rotationTestIssue(2), rotationTestSettings, now.Add(2*time.Second)); !v.Withheld || v.For != "alice" {
 		t.Fatalf("verdict = %+v, want the undone hand-out to leave alice next", v)
 	}
-	for _, c := range r.Snapshot(rotationTestSettings.TurnPassAfter, now.Add(2*time.Second))[0].Contributors {
-		if c.Login == "alice" && (c.Given != 0 || c.IdleWorkers != 1) {
-			t.Fatalf("alice given %d idle %d after the undo, want 0 and 1", c.Given, c.IdleWorkers)
-		}
+	if row := rotationTestRow(t, r, "alice", now.Add(2*time.Second)); row.Given != 0 || row.IdleWorkers != 1 {
+		t.Fatalf("alice = %+v after the undo, want given 0 and one idle worker", row)
+	}
+
+	// Two workers of one contributor: undoing the first hand-out after the
+	// second shipped must not put the contributor back in front.
+	r2 := newContributorRotation("")
+	r2.Grant(rotationTestRole, "bob-w0", "bob", rotationTestIssue(1), false, now)
+	r2.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w1", Login: "alice"}, now)
+	r2.Ask(rotationAsk{Role: rotationTestRole, Worker: "alice-w2", Login: "alice"}, now)
+	r2.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, now)
+	g1 := r2.Grant(rotationTestRole, "alice-w1", "alice", rotationTestIssue(2), false, now.Add(time.Second))
+	r2.Grant(rotationTestRole, "alice-w2", "alice", rotationTestIssue(3), false, now.Add(2*time.Second))
+	r2.Undo(g1)
+	if v := r2.Decide(rotationTestRole, "bob", rotationTestIssue(4), rotationTestSettings, now.Add(3*time.Second)); v.Withheld {
+		t.Fatalf("item reserved for %q: the undo rewound alice past the hand-out that did ship", v.For)
+	}
+	if row := rotationTestRow(t, r2, "alice", now.Add(3*time.Second)); row.Given != 1 {
+		t.Fatalf("alice given = %d after one shipped and one undone hand-out, want 1", row.Given)
+	}
+
+	// A reserved item whose hand-out did not ship stays reserved.
+	r3 := newContributorRotation("")
+	r3.Ask(rotationAsk{Role: rotationTestRole, Worker: "bob-w1", Login: "bob"}, now)
+	r3.Grant(rotationTestRole, "alice-w1", "alice", rotationTestIssue(1), false, now)
+	if v := r3.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, now.Add(time.Second)); !v.Withheld {
+		t.Fatal("item 2 must be reserved for bob")
+	}
+	g3 := r3.Grant(rotationTestRole, "bob-w1", "bob", rotationTestIssue(2), false, now.Add(2*time.Second))
+	r3.Undo(g3)
+	if v := r3.Decide(rotationTestRole, "alice", rotationTestIssue(2), rotationTestSettings, now.Add(3*time.Second)); !v.Withheld || v.For != "bob" {
+		t.Fatalf("verdict = %+v, want the item still reserved for bob after its hand-out was undone", v)
+	}
+	if row := rotationTestRow(t, r3, "bob", now.Add(3*time.Second)); row.Given != 0 || row.Reserved != 1 || row.IdleWorkers != 1 {
+		t.Fatalf("bob = %+v, want nothing given, one item reserved and its worker waiting", row)
 	}
 }
 
@@ -475,9 +558,10 @@ func rotationSetIssues(s *Server, numbers ...int) {
 
 // The measured case: one contributor's farm claims on the REST lane, the
 // other's two relays ask on the websocket. Both paths ask one turn-keeper, so
-// the farm's claim is withheld while a relay of the other contributor is
-// waiting, the relay is handed the item on its next `ready`, and the status
-// payload shows the counts.
+// an item that is the other contributor's turn is withheld from the farm's
+// claim and reserved, the farm goes on to the next row, the relay is handed
+// the reserved item on its next `ready`, and the status payload shows the
+// counts.
 func TestRoundRobinSharesNewWorkAcrossBothHandOutPaths(t *testing.T) {
 	s, hub := rotationTwoContributors(t)
 	relay1 := rotationRelay(hub, "bob", "conn-bob-1")
@@ -493,11 +577,9 @@ func TestRoundRobinSharesNewWorkAcrossBothHandOutPaths(t *testing.T) {
 	if page.Rotation == nil || !page.Rotation.Enabled || !page.Rotation.Waiting || page.Rotation.TurnPassAfterS != int(config.DefaultRoundRobinTurnPassAfter/time.Second) {
 		t.Fatalf("lane page rotation = %+v, want enabled, waiting, with the default turn bound", page.Rotation)
 	}
-	// With another contributor waiting, an idle relay is asked to come back
-	// inside the turn bound instead of backing off.
-	msg := hub.selectTask(relay1)
-	if msg == nil || msg.RetryAfterS != int(rotationRetryAfter(config.DefaultRoundRobinTurnPassAfter)/time.Second) {
-		t.Fatalf("idle relay answer = %+v, want retry_after_s inside the turn bound", msg)
+	// A lane that has handed nothing out lets an idle relay back off.
+	if msg := hub.selectTask(relay1); msg == nil || msg.RetryAfterS != 0 {
+		t.Fatalf("idle relay answer on a quiet lane = %+v, want no retry hint", msg)
 	}
 
 	rotationSetIssues(s, 1, 2, 3, 4, 5, 6)
@@ -512,30 +594,26 @@ func TestRoundRobinSharesNewWorkAcrossBothHandOutPaths(t *testing.T) {
 	if reason, _ := body["reason"].(string); !strings.Contains(reason, "another contributor's turn") {
 		t.Fatalf("withheld reason = %q, want it to say it is another contributor's turn", reason)
 	}
-	// A lower item is not handed to alice in its place.
-	if code, body := rotationLaneClaim(t, s, "alice", "farm-w2", 3); code != http.StatusConflict || body["status"] != laneClaimStatusWithheld {
-		t.Fatalf("alice's claim on a lower item = %d %v, want withheld too", code, body)
-	}
-	// Bob's relay is handed the next item in the lane's order.
-	msg = hub.selectTask(relay1)
-	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
-		t.Fatalf("bob's relay was handed %+v, want #2", msg)
-	}
-	// Alice again, then bob's second relay, then alice with nobody waiting.
+	// The farm is not kept from the rest of the lane: its next row is its own.
 	if code, body := rotationLaneClaim(t, s, "alice", "farm-w2", 3); code != http.StatusOK || body["status"] != "claimed" {
-		t.Fatalf("alice's claim after bob's turn = %d %v, want claimed", code, body)
+		t.Fatalf("alice's claim on the next row = %d %v, want claimed", code, body)
 	}
+	// The row after that is bob's again, for its second idle relay.
 	if code, body := rotationLaneClaim(t, s, "alice", "farm-w3", 4); code != http.StatusConflict || body["turn"] != "bob" {
-		t.Fatalf("alice's next claim = %d %v, want withheld for bob's second relay", code, body)
+		t.Fatalf("alice's claim on #4 = %d %v, want withheld for bob's second relay", code, body)
 	}
-	msg = hub.selectTask(relay2)
-	if msg == nil || msg.Type != "task_assign" || msg.Number != 4 {
-		t.Fatalf("bob's second relay was handed %+v, want #4", msg)
-	}
+	// Bob has no idle worker left that is not spoken for: the rest is alice's.
 	for i, n := range []int{5, 6} {
 		if code, body := rotationLaneClaim(t, s, "alice", fmt.Sprintf("farm-w%d", 3+i), n); code != http.StatusOK || body["status"] != "claimed" {
-			t.Fatalf("alice's claim on #%d with no worker of bob idle = %d %v, want claimed", n, code, body)
+			t.Fatalf("alice's claim on #%d = %d %v, want claimed", n, code, body)
 		}
+	}
+	// Bob's relays are handed the items reserved for them, in the lane's order.
+	if msg := hub.selectTask(relay1); msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("bob's relay was handed %+v, want #2", msg)
+	}
+	if msg := hub.selectTask(relay2); msg == nil || msg.Type != "task_assign" || msg.Number != 4 {
+		t.Fatalf("bob's second relay was handed %+v, want #4", msg)
 	}
 	// A renewal of a claim alice holds is not a hand-out and is never asked.
 	if code, body := rotationLaneClaim(t, s, "alice", "farm-w1", 1); code != http.StatusOK || body["status"] != "renewed" {
@@ -553,14 +631,15 @@ func TestRoundRobinSharesNewWorkAcrossBothHandOutPaths(t *testing.T) {
 	for _, row := range rot.Lanes[0].Contributors {
 		rows[row.Login] = row
 	}
-	if rows["alice"].Given != 4 || rows["bob"].Given != 2 || rows["bob"].InFlight != 2 || rows["bob"].IdleWorkers != 0 || rows["bob"].LastGivenAt == "" {
-		t.Fatalf("rows = %+v, want alice given 4, bob given 2 with 2 in flight and none idle", rows)
+	if rows["alice"].Given != 4 || rows["bob"].Given != 2 || rows["bob"].InFlight != 2 || rows["bob"].IdleWorkers != 0 ||
+		rows["bob"].Reserved != 0 || rows["bob"].Passed != 0 || rows["bob"].LastGivenAt == "" {
+		t.Fatalf("rows = %+v, want alice given 4, bob given 2 with 2 in flight and nothing idle, reserved or passed", rows)
 	}
 	raw, err := json.Marshal(served)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"contributorRotation"`, `"turnPassAfterS"`, `"continuityWindowS"`, `"given"`, `"continued"`, `"passed"`, `"inFlight"`, `"idleWorkers"`, `"turn"`} {
+	for _, field := range []string{`"contributorRotation"`, `"turnPassAfterS"`, `"continuityWindowS"`, `"given"`, `"continued"`, `"passed"`, `"inFlight"`, `"idleWorkers"`, `"reserved"`, `"turn"`} {
 		if !strings.Contains(string(raw), field) {
 			t.Fatalf("status payload lacks %s", field)
 		}
@@ -568,8 +647,9 @@ func TestRoundRobinSharesNewWorkAcrossBothHandOutPaths(t *testing.T) {
 }
 
 // The relay path alone: a relay refused for another contributor's turn is
-// told so, the waiting contributor's relay takes the item, and a relay whose
-// worker-level gate refuses it does not hold a turn.
+// told so and asked to come back soon, the waiting contributor's relay takes
+// the reserved item, and an idle relay on an active lane is asked to come
+// back inside the turn bound.
 func TestRoundRobinRelayIsWithheldForAnotherContributorsTurn(t *testing.T) {
 	s, hub := rotationTwoContributors(t)
 	alice1 := rotationRelay(hub, "alice", "conn-alice-1")
@@ -578,23 +658,43 @@ func TestRoundRobinRelayIsWithheldForAnotherContributorsTurn(t *testing.T) {
 	for _, c := range []*ContributorConnection{alice1, alice2, bob} {
 		hub.selectTask(c)
 	}
-	rotationSetIssues(s, 1, 2, 3)
+	rotationSetIssues(s, 1, 2)
 	if msg := hub.selectTask(alice1); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
 		t.Fatalf("alice's first relay was handed %+v, want #1", msg)
 	}
+	hint := int(rotationRetryAfter(config.DefaultRoundRobinTurnPassAfter) / time.Second)
 	msg := hub.selectTask(alice2)
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork ||
-		msg.Filtered[rotationWithheldTurn] != 2 || msg.RetryAfterS <= 0 || !strings.Contains(msg.Message, "another contributor's turn") {
-		t.Fatalf("alice's second relay got %+v, want no_matching_work counting 2 contributor_turn, a retry hint and the reason", msg)
+		msg.Filtered[rotationWithheldTurn] != 1 || msg.RetryAfterS != hint || !strings.Contains(msg.Message, "another contributor's turn") {
+		t.Fatalf("alice's second relay got %+v, want no_matching_work counting 1 contributor_turn, retry_after_s %d and the reason", msg, hint)
 	}
 	if relayHoldsIssue(alice2, 2) {
-		t.Fatal("an item kept for another contributor was committed to the asker")
+		t.Fatal("an item reserved for another contributor was committed to the asker")
 	}
 	if msg := hub.selectTask(bob); msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
 		t.Fatalf("bob's relay was handed %+v, want #2", msg)
 	}
+	rotationSetIssues(s, 1, 2, 3)
 	if msg := hub.selectTask(alice2); msg == nil || msg.Type != "task_assign" || msg.Number != 3 {
 		t.Fatalf("alice's second relay was handed %+v after bob's turn, want #3", msg)
+	}
+	// The lane is active and alice has a relay waiting: an idle relay of bob
+	// is asked to come back inside the turn bound instead of backing off.
+	alice3 := rotationRelay(hub, "alice", "conn-alice-3")
+	if msg := hub.selectTask(alice3); msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("alice's third relay got %+v, want nothing left", msg)
+	}
+	bob2 := rotationRelay(hub, "bob", "conn-bob-2")
+	if msg := hub.selectTask(bob2); msg == nil || msg.Type != "task_unavailable" || msg.RetryAfterS != hint {
+		t.Fatalf("idle relay answer on an active lane = %+v, want retry_after_s %d", msg, hint)
+	}
+	// A relay that closed is not a waiting worker.
+	hub.rotationRelayForget(alice3)
+	now := time.Now()
+	for _, row := range s.contributorRotationStatus(now, nil).Lanes[0].Contributors {
+		if row.Login == "alice" && row.IdleWorkers != 0 {
+			t.Fatalf("alice idle workers = %d after its only idle relay closed, want 0", row.IdleWorkers)
+		}
 	}
 }
 
@@ -602,20 +702,20 @@ func TestRoundRobinRelayIsWithheldForAnotherContributorsTurn(t *testing.T) {
 // before, and nothing is counted.
 func TestRoundRobinOffLeavesFirstToAskWins(t *testing.T) {
 	off := false
-	s2, hub2 := rotationTwoContributors(t)
-	s2.deps.Config.Contribute.ContributorRoundRobin = &off
-	a1, a2, b := rotationRelay(hub2, "alice", "c-a1"), rotationRelay(hub2, "alice", "c-a2"), rotationRelay(hub2, "bob", "c-b1")
+	s, hub := rotationTwoContributors(t)
+	s.deps.Config.Contribute.ContributorRoundRobin = &off
+	a1, a2, b := rotationRelay(hub, "alice", "c-a1"), rotationRelay(hub, "alice", "c-a2"), rotationRelay(hub, "bob", "c-b1")
 	for _, c := range []*ContributorConnection{a1, a2, b} {
-		hub2.selectTask(c)
+		hub.selectTask(c)
 	}
-	rotationSetIssues(s2, 1, 2)
+	rotationSetIssues(s, 1, 2)
 	for i, c := range []*ContributorConnection{a1, a2} {
-		if msg := hub2.selectTask(c); msg == nil || msg.Type != "task_assign" || msg.Number != i+1 {
+		if msg := hub.selectTask(c); msg == nil || msg.Type != "task_assign" || msg.Number != i+1 {
 			t.Fatalf("with the round-robin off alice's relay %d was handed %+v, want #%d", i+1, msg, i+1)
 		}
 	}
 	now := time.Now()
-	if rot := s2.statusForDashboard(&StatusPayload{HiveID: "h"}, now, s2.clankerStatusRows(now)).ContributorRotation; rot == nil || rot.Enabled || len(rot.Lanes) != 0 {
+	if rot := s.statusForDashboard(&StatusPayload{HiveID: "h"}, now, s.clankerStatusRows(now)).ContributorRotation; rot == nil || rot.Enabled || len(rot.Lanes) != 0 {
 		t.Fatalf("contributorRotation with the setting off = %+v, want enabled false and no lanes", rot)
 	}
 }
@@ -643,7 +743,7 @@ func TestRoundRobinLaneWorkerAtCapIsNotWaiting(t *testing.T) {
 			t.Fatalf("%s at its cap was registered as waiting: %+v", instance, page.Rotation)
 		}
 	}
-	// So bob is not kept waiting for alice's turn.
+	// So nothing is reserved for alice, and bob takes the next item.
 	if code, body := rotationLaneClaim(t, s, "bob", "bob-w1", 2); code != http.StatusOK || body["status"] != "claimed" {
 		t.Fatalf("bob's claim = %d %v, want claimed: no worker of alice can take the item", code, body)
 	}

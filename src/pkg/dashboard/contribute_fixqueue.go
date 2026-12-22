@@ -780,6 +780,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// and the relay ran it both as its primary task and in a parallel
 		// fix session.
 		msg := h.sendFixTaskFor(target, d, !boundary, lent)
+		if !boundary {
+			// A relay handed a fix outside a `ready` is busy now: it no
+			// longer waits for a turn in the round-robin.
+			h.rotationRelayForget(target)
+		}
 		if first == nil {
 			first = &msg
 		}

@@ -594,8 +594,8 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	// The contributor round-robin (hivecommons/hive#26265) follows one
 	// `ready` from here to its answer: who is waiting, what was kept for
 	// another contributor, and the hand-out it booked.
-	h.rotationRelayBegin(c)
-	return h.rotationRelaySettle(c, h.selectTaskInTurn(c), time.Now())
+	turn := h.rotationRelayBegin(c)
+	return h.rotationRelaySettle(c, turn, h.selectTaskInTurn(c), time.Now())
 }
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
@@ -2089,7 +2089,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// WHO gets the next item (hivecommons/hive#26265). The order above
 		// decided which item is next; an item that is another contributor's
 		// turn is left for that contributor, before any forge read.
-		if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, time.Now()); turn.Withheld {
+		if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issueRank.EndUser, time.Now()); turn.Withheld {
 			filtered[turn.Reason]++
 			continue
 		}
@@ -2227,7 +2227,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// The hand-out is committed: the contributor moves to the back of the
 	// rotation. A claim that does not ship is undone when the ready is
 	// answered (rotationRelaySettle).
-	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key()), false, assignedAt)
+	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(), chosen.issueRank.EndUser), false, assignedAt)
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
 	// reconnect can be validated against what the hub actually issued — the exact
