@@ -66,6 +66,9 @@ const (
 	TimelineRenamed          = "renamed"
 	TimelineDigestPinned     = "digest_pinned"
 	TimelineDigestUnpinned   = "digest_unpinned"
+	// TimelineCharterChanged: a hub operator set or removed the fleet-side
+	// charter override for this spoke (hivecommons/hive#26148).
+	TimelineCharterChanged = "charter_changed"
 	// TimelineAuditChainRegressed: the spoke's hash-chained audit log
 	// (#19439) reported a head that cannot follow the one the hub already
 	// holds: its seq went backwards, or the same seq now has a different

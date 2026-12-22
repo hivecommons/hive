@@ -712,6 +712,12 @@ type HeartbeatPayload struct {
 	PrimaryRepo string   `json:"primary_repo"`
 	ProjectName string   `json:"project_name"`
 	Description *string  `json:"description,omitempty"`
+	// Charter is the spoke's project.charter scope statement
+	// (hivecommons/hive#26148). Pointer like Description: nil (older spokes,
+	// or a cached beat whose config could not be re-read) preserves the
+	// hub's stored value; an explicit string — empty included — is the
+	// spoke's current truth.
+	Charter *string `json:"charter,omitempty"`
 	// AIAuthor is the GitHub account this hive's agents open PRs as. Reported
 	// so the hub can echo it back in HeartbeatProjectConfig rather than
 	// blanking it, and so the registry knows each hive's author without any
@@ -1952,7 +1958,9 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	}
 	// A cached beat may predate a Settings edit. Omit its description so the
 	// hub preserves the last value it received unless we can read fresh config.
+	// The charter is config-read the same way, so it gets the same rule.
 	payload.Description = nil
+	payload.Charter = nil
 	if len(freshCollectors) == 0 || freshCollectors[0] == nil {
 		return
 	}
@@ -1970,6 +1978,7 @@ func overlayFreshStatsAfterCollectTimeout(ctx context.Context, payload *Heartbea
 	}
 	payload.ACMMLevel = fresh.ACMMLevel
 	payload.Description = fresh.Description
+	payload.Charter = fresh.Charter
 	if fresh.DashboardURL != "" {
 		payload.DashboardURL = fresh.DashboardURL
 	}

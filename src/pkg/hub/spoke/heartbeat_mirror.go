@@ -117,6 +117,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"PrimaryRepo":       mirrorFieldMirrored,
 	"ProjectName":       mirrorFieldMirrored,
 	"Description":       mirrorFieldMirrored,
+	"Charter":           mirrorFieldMirrored,
 	"AIAuthor":          mirrorFieldMirrored,
 	"AIAuthorEffective": mirrorFieldMirrored,
 	"GitHubAPIURL":      mirrorFieldMirrored,
