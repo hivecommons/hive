@@ -1774,6 +1774,34 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+// #26231: the issue-activity rollup losing its GitHub connection is a
+// transient fetch; HTTP failures and other hosts stay unclassified.
+func TestIssueActivityTransportDropFeedClass(t *testing.T) {
+	const msg = "issue activity fetch skipped"
+	const reset = `listing issues for flux since 2026-11-10T12:07:18-05:00: Get "https://api.github.com/repos/o/flux/issues?direction=desc&per_page=100&since=2026-11-10T17%3A07%3A18Z&sort=updated&state=all": read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer`
+	for _, tc := range []struct {
+		name, msg, err, class string
+	}{
+		{"connection reset", msg, reset, fleetreport.ClassGitHubFetchTransient},
+		{"unexpected eof", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "unexpected EOF", 1), fleetreport.ClassGitHubFetchTransient},
+		{"timeout", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "context deadline exceeded (Client.Timeout exceeded while awaiting headers)", 1), fleetreport.ClassGitHubFetchTransient},
+		{"other message", "other failure", reset, fleetreport.ClassUnclassifiedRepeated},
+		{"other host", msg, strings.ReplaceAll(reset, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated},
+		{"http status", msg, "listing issues: GET https://api.github.com/repos/o/flux/issues: 500 Internal Server Error []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "repo", "flux", "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+		})
+	}
+}
+
 func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
 	const msg = "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"
 	for _, tc := range []struct {
