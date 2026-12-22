@@ -22,11 +22,14 @@ func withStartID(logger *slog.Logger, id string) *slog.Logger {
 // beginStartRecord records this start and how the previous run ended
 // (#11945), starts its heartbeat and pushes its close on the cleanup stack.
 // A start record that cannot be written is logged and never stops the boot.
+// The recorder gets the boot logger, so a heartbeat whose persist starts
+// failing later is not silent either (#26098); the logger handed over here
+// is the early one, whose WARN+ lines also reach the self-report tracker.
 func (b *boot) beginStartRecord(deps bootConfigDeps) {
 	if deps.beginStart == nil {
 		return
 	}
-	rec, err := deps.beginStart(b.startID, deps.getenv)
+	rec, err := deps.beginStart(b.startID, b.logger, deps.getenv)
 	if err != nil {
 		b.logger.Warn("start record not written; the next start cannot say how this run ended", "error", err)
 	}
@@ -54,11 +57,12 @@ func (b *boot) beginStartRecord(deps bootConfigDeps) {
 
 // recordStart is the production beginStart: the start record lives in the
 // output log directory, with the container's memory reading.
-func recordStart(id string, getenv func(string) string) (*startrec.Recorder, error) {
+func recordStart(id string, logger *slog.Logger, getenv func(string) string) (*startrec.Recorder, error) {
 	return startrec.Begin(startrec.Options{
 		Dir:    logread.OutputDir(getenv),
 		ID:     id,
 		Memory: containerMemoryReading,
+		Logger: logger,
 	})
 }
 
