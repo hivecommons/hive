@@ -268,6 +268,24 @@ func (s *Server) driveRebaseMerge(ctx context.Context, store *rebasemerge.Store,
 		}
 		obs.HeadByHive = byHive
 	}
+	if head := strings.TrimSpace(st.HeadSHA); head != "" && head != f.ApprovedHead && head != f.RebasedHead && f.HiveAuthored && !st.Merged {
+		// A hive-authored PR's new head is taken as the hive's own lane at
+		// work. That stops being true while a scanner worker holds the PR
+		// (a lane claim, a relay's fix task, or a hand-out booked moments
+		// ago): the worker's head is new content the approval never saw
+		// (hivecommons/hive#26253). Ask who committed it then, as for any
+		// other PR; a read error leaves the decision to the next tick.
+		if holder, held := s.ReviewFixerHeld(f.Repo, f.Number); held {
+			byHive, err := gh.CommitByHive(ctx, f.Repo, head)
+			if err != nil {
+				if s.logger != nil {
+					s.logger.Warn("rebase-then-merge: cannot tell who pushed the new head of a PR a scanner worker holds; waiting", "repo", f.Repo, "number", f.Number, "head", head, "held_by", holder, "error", err)
+				}
+				return
+			}
+			obs.HeadByWorker = !byHive
+		}
+	}
 	if st.Conflicting() {
 		if files, err := gh.PRConflictCandidates(ctx, f.Repo, st.BaseRef, st.HeadSHA); err == nil {
 			obs.ConflictFiles = files

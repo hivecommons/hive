@@ -517,4 +517,14 @@ func TestAdvanceForeignHeadFailsClosed(t *testing.T) {
 	if a := Advance(&h, Observation{Now: now.Add(time.Minute), Head: "bbbb222", State: "open", MergeableState: "blocked"}, Deadlines{}); a != ActionNone || h.State != StateCIPending {
 		t.Fatalf("hive-authored: action=%q state=%q", a, h.State)
 	}
+	// Unless a scanner worker held the PR and pushed that head
+	// (hivecommons/hive#26253): the approval never saw it, so the
+	// follow-through fails closed instead of merging it once it is clean.
+	w := Arm("o/r", 7, "op", "v5", "aaaa111", true, now)
+	if a := Advance(&w, Observation{Now: now.Add(time.Minute), Head: "bbbb222", State: "open", MergeableState: "clean", HeadByWorker: true}, Deadlines{}); a != ActionFail {
+		t.Fatalf("worker head on a hive-authored PR: action=%q, want a failed follow-through", a)
+	}
+	if w.State != StateFailed || w.FailReason != FailForeignHead || w.ForeignHead != "bbbb222" || w.RebasedHead != "" {
+		t.Fatalf("worker head on a hive-authored PR: %+v", w)
+	}
 }
