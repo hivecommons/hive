@@ -433,7 +433,10 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # next claim, and a record this worker's own instance left behind is answered
 # as a renewal, so both print an empty holder and the row is claimed, not
 # skipped. A record with no readable expiry stays held: nothing here can call
-# it lapsed. The separator matters: bash's `read` treats a tab as
+# it lapsed. The expiry is read by lane_claim_expiry (bin/lib/lane-claims.sh),
+# which knows the "Z" form and the local-offset form ("...-05:00") the hive has
+# also sent: jq's fromdateiso8601 alone read every offset stamp as unreadable,
+# so a lapsed record in that shape stayed held. The separator matters: bash's `read` treats a tab as
 # IFS whitespace, so a run of tabs collapses and an item with an EMPTY
 # claimed_by shifted its title into claimed_by — every titled unclaimed item
 # then read as held and the worker skipped the whole lane. 0x1f is not IFS
@@ -444,8 +447,8 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # reach this printer or the claim loop.
 lane_rows() {
   jq -r --arg allow "$REST_SOURCES" --arg me "$LANE_CLAIMS_INSTANCE" \
-    "$REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
-    | ((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null)) as $expiry
+    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
+    | (.claim_expires_at | lane_claim_expiry) as $expiry
     | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
     | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
        ((.title // "") | gsub("[\\n\\r]"; " ")), (.source // ""), (.stage // "")]

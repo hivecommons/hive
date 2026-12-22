@@ -457,6 +457,22 @@ What the hive itself answers:
 | `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
 | `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
 
+A token GitHub has verified keeps its login for up to 15 minutes past its
+15-minute cache lifetime while the re-check cannot be answered (GitHub rate
+limiting the check, or unreachable), so `identity_rate_limited` and
+`identity_unavailable` are answered only for a token with no recent
+verification: a farm's renews and heartbeats are not all refused each time
+the check falls due. A re-check GitHub answers 401 for ends the login at once
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
+
+A reviewer claim does not rebuild the review queue: it builds the one entry
+it asks about, and an item another worker holds is answered `held` from the
+claim store alone. A heartbeat that names the item its own instance holds
+renews that claim (`claims_renewed` in the answer), and the shared claim
+client asks an unanswered renewal again after 2 seconds, three tries in all
+per heartbeat tick (`LANE_CLAIMS_RENEW_TRIES`, `LANE_CLAIMS_RENEW_RETRY_S`),
+so one lost renew call does not lapse a claim under a live worker.
+
 Every one of these is JSON with `ok: false`, a sentence in `error` and the
 code in `reason_code`. The claim answers keep `reason` for their sentence, so
 the code has its own field. A claim's own `429` is still `status: "at_cap"`:
@@ -641,9 +657,14 @@ worker holds, which is a row whose `claimed_by` is set and whose
 `claim_expires_at` is still ahead, without spending a claim call on it. A row
 whose `claim_expires_at` has passed carries a lapsed record, not a holder: the
 hive prunes it on the next claim, so the worker takes the row instead of
-skipping it. A record with no readable expiry is tried and the hub claim
-decides, and a record the worker's own instance left behind is retaken at
-once, because the hive answers a holder's own claim as a renewal. The worker
+skipping it. The worker reads the expiry in both shapes the hive has sent,
+UTC (`2026-12-22T13:30:00Z`) and a local offset (`2026-12-22T08:30:00-05:00`),
+with or without fractional seconds. Another holder's record whose expiry is
+absent or cannot be read is held, never lapsed: a parse that accepted only the
+`Z` form once read every live claim as lapsed and sent workers after rows
+other workers held. A record the worker's own instance left behind is retaken
+at once, whatever its expiry, because the hive answers a holder's own claim as
+a renewal. The worker
 still applies the `reviewed` / `review_incomplete` and `pending_since` checks
 to a row that carries those fields, which is the review-queue shape another
 role reads. A lane row carries neither, so a farm pointed at a hive that
@@ -663,7 +684,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
-| `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval |
+| `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
@@ -867,7 +888,9 @@ no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
 record whose `claim_expires_at` has passed, or one the worker's own instance
-left behind, is claimed (the hub prunes the first and renews the second).
+left behind, is claimed (the hub prunes the first and renews the second). The
+expiry is read in the UTC `Z` form and the local-offset form alike, and a
+record whose expiry cannot be read stays held.
 Priority tiers are taken in the hive's order, and inside a tier each worker
 walks in its own order (`HIVE_LANE_CLAIM_SPREAD`, see the reviewer farm
 above). A claim the hub did not confirm starts no turn; the worker tries the
@@ -997,6 +1020,19 @@ perspective set plus two re-reviews of newer heads), or
 `review.external_verdicts.pr_limit_per_hour` (default 10) when that is larger.
 Both review rates accept 1 to 60.
 
+Verdicts are serialised per pull request head. Submissions for different
+heads are posted and recorded at the same time; two for the same head stay
+ordered, and the second is refused `duplicate`. A submission that waits more
+than 5 seconds behind another one on its head answers `503`
+`status:"overloaded"` with `Retry-After` and `retry_after_s` and records
+nothing; the client holds the verdict and sends it again, as it does for any
+`5xx`. The forge calls on the route are bounded (8s reads, 10s post, 15s
+record), and once a submission is admitted a client that hangs up does not
+stop it between its post and its record. The rate-limit admission is handed
+back when a submission leaves nothing behind (a failed post, a refusal found
+after admission), so a retry is not charged for it
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
+
 A `429` answers `status:"rate_limited"` with a `reason` naming the limit and
 the settings that size it, a `Retry-After` header and the same whole seconds
 in `retry_after_s`: the wait until the window has room for the whole
@@ -1036,9 +1072,23 @@ that survived the script's one repair (a summary over the schema's
 2000-character cap is truncated and resubmitted once). Exit 1 is any other
 refusal — a `stale_head` refusal means the PR moved past the judged head and
 the remedy is re-reviewing the current head, and a `stale_holder` refusal
-means a coworker took the PR over — an answer that is not the hive's JSON, or
+means another worker of the same login owns the head's review (see below) — an answer that is not the hive's JSON, or
 a hive that stayed unreachable, kept answering 5xx or kept answering 429 until
 the retry bounds ran out.
+
+Which worker of a login may deliver a head: the first instance whose verdict
+the hive admits for a head is its delivering instance. While that instance is
+still on the item (it holds the live claim, or its heartbeat names the pull
+request) every other instance of the same login is refused `stale_holder`,
+the claim holder included. When no delivering instance is on the item, an
+instance is admitted if no other instance of its login holds the live claim,
+or if one does but its own heartbeat names the pull request: a worker whose
+claim lapsed while it was alive and reviewing delivers its finished review
+instead of having it discarded. A worker with neither claim nor heartbeat on
+the item is the dead worker of a takeover and is refused. Two instances mix
+in one head's verdicts only after the first has stopped, and then the
+duplicate guard still keeps one verdict per perspective
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
 
 A finished verdict is held, not discarded, while the hive is away. No answer
 at all (connection refused, timeout) and any 5xx are retried with a doubling
