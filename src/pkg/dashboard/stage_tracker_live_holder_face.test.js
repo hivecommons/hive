@@ -153,6 +153,28 @@ test('with no live holder the chevron is what it was: the author, as the next mo
   assert.match(cell, /Held by: @hanthor's clanker \(PR author\)/);
 });
 
+// An issue covered by a held PR (stage 040, actor "its PR") inherits that
+// PR's stage_actor from the server, so its lit PR-in-progress chevron shows
+// who is working the PR instead of no face at all.
+test('an issue covered by a held PR shows the holder on its own chevron', () => {
+  const issue = {
+    kind: 'issue', repo: 'hivecommons/pluk', number: 640, stage: 40, modifiers: [], actor: 'its PR', linked_pr: 642,
+    author: 'someone-else', author_kind: 'human',
+    stage_actor: { kind: 'clanker', login: HOLDER, since: held, why: "@clubanderson's scanner clanker is remediating it" },
+    linked_prs: [{ number: 642, drawn_under: 640, stage: 72, author: AUTHOR, author_kind: 'clanker', stage_actor: { kind: 'clanker', login: HOLDER }, claimant: { kind: 'clanker', login: HOLDER, source: 'role-work-claim' } }],
+  };
+  const cell = chevron(issue);
+  const drawn = faces(cell);
+  assert.equal(drawn.length, 1, 'one face on the covered issue: ' + cell);
+  assert.ok(drawn[0].includes(faceOf(HOLDER)), 'the covered issue shows the holder: ' + drawn[0]);
+  assert.match(cell, /Next move: clanker @clubanderson — @clubanderson's scanner clanker is remediating it/, 'the hover says who is remediating');
+  assert.ok(!cell.includes(AUTHOR), 'the covered issue names the PR author: ' + cell);
+  // Before the fix the inherited actor was the PR author as a person with
+  // nothing owed by a person, which drew no face at all.
+  const before = Object.assign({}, issue, { stage_actor: { kind: 'human', login: AUTHOR, why: '@hanthor must act', human_reason: '#642 @hanthor must act' } });
+  assert.equal(faces(chevron(before)).length, 0, 'the pre-fix shape drew no face');
+});
+
 test('the remediating name is used only for the holder\'s own face', () => {
   const live = { login: HOLDER, role: 'scanner', source: 'role-work-claim' };
   assert.equal(lifted.label({ live_holder: live }, 'clanker', HOLDER), "Remediating: @clubanderson's scanner clanker");

@@ -178,27 +178,46 @@ func TestStageTrackerApplyLiveHolderIdentity(t *testing.T) {
 }
 
 // The issue riding a held PR and its nested PR sub-row take the holder's
-// identity too: the pass runs before the actors are resolved onto them.
+// identity too: the pass runs before the actors are resolved onto them. Both
+// issue shapes are covered: 030 PR in progress, and 040 covered-by-PR whose
+// own actor is "its PR" (the row that showed no face while its PR was being
+// remediated).
 func TestStageTrackerLiveHolderIdentityReachesTheCoveringIssue(t *testing.T) {
 	now := time.Date(2026, 12, 22, 5, 40, 0, 0, time.UTC)
-	s := newTestServer()
-	s.workerPresence().Announce(liveHolderWorkerLogin, "scanner", "t7vmj",
-		[]externalWorkerPresenceItem{{Repo: "hivecommons/pluk", Number: 642, Kind: "fix-pr", State: "working"}}, true, time.Hour)
 	authorActor := func() *StageTrackerActor {
-		return &StageTrackerActor{Kind: StageActorClanker, Login: liveHolderOtherAuthor, Why: "contributor agent's PR"}
+		return &StageTrackerActor{Kind: StageActorHuman, Login: liveHolderOtherAuthor, Why: "@hanthor must act", HumanReason: "@hanthor must act"}
 	}
-	items := []StageTrackerItem{
-		{Kind: "issue", Repo: "hivecommons/pluk", Number: 640, Stage: trackerNumberPRInProgress, StageActor: authorActor(),
-			LinkedPRs: []StageTrackerLinkedPR{{Number: 642, StageActor: authorActor()}}},
-		{Kind: "pr", Repo: "hivecommons/pluk", Number: 642, Stage: trackerNumberReturned, Author: liveHolderOtherAuthor, StageActor: authorActor()},
+	cases := []struct {
+		name  string
+		stage int
+		actor string
+	}{
+		{"030 PR in progress", trackerNumberPRInProgress, ""},
+		{"040 covered by PR", trackerNumberCoveredByPR, "its PR"},
 	}
-	s.stageTrackerApplyLiveHolderPresentation(items, nil, now)
-	stageTrackerResolveActors(items)
-	if got := items[0].StageActor; got == nil || got.Login != liveHolderWorkerLogin || got.Kind != StageActorClanker {
-		t.Fatalf("covering issue's stage_actor = %+v, want the holder @%s", got, liveHolderWorkerLogin)
-	}
-	if got := items[0].LinkedPRs[0].StageActor; got == nil || got.Login != liveHolderWorkerLogin {
-		t.Fatalf("nested PR's stage_actor = %+v, want the holder @%s", got, liveHolderWorkerLogin)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer()
+			s.workerPresence().Announce(liveHolderWorkerLogin, "scanner", "t7vmj",
+				[]externalWorkerPresenceItem{{Repo: "hivecommons/pluk", Number: 642, Kind: "fix-pr", State: "working"}}, true, time.Hour)
+			items := []StageTrackerItem{
+				{Kind: "issue", Repo: "hivecommons/pluk", Number: 640, Stage: tc.stage, Actor: tc.actor, LinkedPR: 642, StageActor: authorActor(),
+					LinkedPRs: []StageTrackerLinkedPR{{Number: 642, StageActor: authorActor()}}},
+				{Kind: "pr", Repo: "hivecommons/pluk", Number: 642, Stage: trackerNumberReturned, Author: liveHolderOtherAuthor, StageActor: authorActor()},
+			}
+			s.stageTrackerApplyLiveHolderPresentation(items, nil, now)
+			stageTrackerResolveActors(items)
+			got := items[0].StageActor
+			if got == nil || got.Login != liveHolderWorkerLogin || got.Kind != StageActorClanker {
+				t.Fatalf("covering issue's stage_actor = %+v, want the holder @%s", got, liveHolderWorkerLogin)
+			}
+			if got.HumanReason != "" || strings.Contains(got.Why, liveHolderOtherAuthor) {
+				t.Fatalf("covering issue still asks for the author: %+v", got)
+			}
+			if lp := items[0].LinkedPRs[0].StageActor; lp == nil || lp.Login != liveHolderWorkerLogin {
+				t.Fatalf("nested PR's stage_actor = %+v, want the holder @%s", lp, liveHolderWorkerLogin)
+			}
+		})
 	}
 }
 
