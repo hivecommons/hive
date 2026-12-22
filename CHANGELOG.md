@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.15)
+
+### Fixed
+
+- A dependency bot's pull request is no longer handed to a person, with a comment blaming the update and a `needs-human` label, while every one of its failing checks is also red on the base branch; a hand-off posted before the base was known to be red is taken back ([#26104](https://github.com/hivecommons/hive/issues/26104)). The hive already showed such a pull request as waiting for the base branch to recover, so the comment's advice to fix, pin or close the update was wrong.
+
 ## 2026-12-22 (v6.365.14)
 
 ### Fixed
