@@ -97,11 +97,9 @@ func (a *strictBaseAPI) byHead(head string) *strictBasePR {
 }
 
 func (a *strictBaseAPI) payload(pr *strictBasePR) map[string]any {
-	state, mergeable := "clean", "clean"
+	state, mergeable := "open", "clean"
 	if pr.merged {
 		state = "closed"
-	} else {
-		state = "open"
 	}
 	if pr.base != a.tip {
 		mergeable = "behind"
