@@ -1,0 +1,1 @@
+- The duplicate-fix escalation's `needs-human` park now clears with its cause: when the keeper PR it asked the owner to pick against closes or merges, the supersession release recognises the duplicate-fix notice and lifts the hive-applied label (with `hive/supersession-pending`), so a green PR no longer waits on a person to strip the label by hand (#25966).

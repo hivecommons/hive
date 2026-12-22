@@ -1839,7 +1839,16 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler) {
 			continue
 		}
 		if items := sched.Release("", d.ID); len(items) > 0 {
-			h.logger.Warn("[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued", "task", d.ID, "prs", len(items))
+			// Info, not Warn (#25984): the holder's socket dropped, which is
+			// not a failure of the work (#4260, the same rule as the
+			// disconnect release in contribute_ws.go), and the requeue is the
+			// designed recovery — no attempt counted, no backoff, the next
+			// `ready` takes the PR over. The release is already booked at Info
+			// by the scheduler's own event log ("fix queue release"). At Warn
+			// the slog feed filed it fleet-wide as unclassified_error_repeated
+			// whenever one relay flapped (6 requeues in 10m on one hosted
+			// hive).
+			h.logger.Info("[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued", "task", d.ID, "prs", len(items))
 		}
 	}
 }

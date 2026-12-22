@@ -505,6 +505,16 @@ func TestStageTrackerGroupHeaderReconcile(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRowMotionOn"),
 		jsFunc(t, html, "stageTrackerRowExit"),
 		jsFunc(t, html, "stageTrackerRowEnter"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_FLASH_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_HOLD_MS"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_NEW"),
+		jsConstLine(t, html, "STAGE_TRACKER_ROW_SAY_GONE"),
+		jsFunc(t, html, "stageTrackerRowSetDiff"),
+		jsFunc(t, html, "stageTrackerRowReduced"),
+		jsFunc(t, html, "stageTrackerRowSay"),
+		jsFunc(t, html, "stageTrackerRowSayRemove"),
+		jsFunc(t, html, "stageTrackerRowFlashOff"),
+		jsFunc(t, html, "stageTrackerRowFlashNew"),
 		jsFunc(t, html, "stageTrackerReconcile"),
 	}, "\n") + `
 let now = 0; const timers = [];
