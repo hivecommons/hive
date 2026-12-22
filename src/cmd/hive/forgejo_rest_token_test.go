@@ -300,3 +300,44 @@ func TestForgejoRESTAudienceMakesTheAccessTokenOptional(t *testing.T) {
 		t.Error("writer without rest_audience and no access token: built, want none")
 	}
 }
+
+// TestForgejoQueueTokenMintsForTheQueueAudience: the queue-admission pass
+// sends a JWT for the queue_audience integration with sub hive:queue — the
+// second, non-author identity — and never the REST token or the access token
+// (hivecommons/hive#25939).
+func TestForgejoQueueTokenMintsForTheQueueAudience(t *testing.T) {
+	cfg := forgejoRESTTestConfig(t, "https://forgejo.example.com", "aud-rest")
+	cfg.Forgejo.Integration.QueueAudience = "aud-queue"
+	restTok, _, err := forgejoRESTToken(cfg)
+	if err != nil {
+		t.Fatalf("rest mint: %v", err)
+	}
+	queueTok, source, err := forgejoQueueToken(cfg)
+	if err != nil {
+		t.Fatalf("queue mint: %v", err)
+	}
+	if source != forgejoQueueSource || queueTok == "env-token" || queueTok == restTok {
+		t.Fatalf("token %q from %q, want a distinct JWT from %q", queueTok, source, forgejoQueueSource)
+	}
+	c := jwtClaims(t, queueTok)
+	if c["aud"] != "aud-queue" || c["sub"] != "hive:queue" || c["iss"] != "https://keys.example.com" {
+		t.Fatalf("claims %v, want aud aud-queue, sub hive:queue, iss https://keys.example.com", c)
+	}
+	// The REST token is untouched by the queue mint: separate cache entries.
+	if again, _, err := forgejoRESTToken(cfg); err != nil || again != restTok {
+		t.Fatalf("rest token after a queue mint: %q (%v), want the cached REST token", again, err)
+	}
+}
+
+// TestForgejoQueueTokenRequiresTheAudience: no queue_audience is an error,
+// never a fall back to the access token or the REST integration's token.
+func TestForgejoQueueTokenRequiresTheAudience(t *testing.T) {
+	cfg := forgejoRESTTestConfig(t, "https://forgejo.example.com", "aud-rest")
+	if tok, source, err := forgejoQueueToken(cfg); err == nil || tok != "" || source != forgejoQueueSource {
+		t.Fatalf("forgejoQueueToken = %q from %q (%v), want an error naming queue_audience", tok, source, err)
+	}
+	cfg.Forgejo.Integration = nil
+	if tok, _, err := forgejoQueueToken(cfg); err == nil || tok != "" {
+		t.Fatalf("forgejoQueueToken without an integration = %q (%v), want an error", tok, err)
+	}
+}

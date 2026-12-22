@@ -80,6 +80,18 @@ type ForgejoIntegrationConfig struct {
 	// block's access token; when empty they keep using the access token
 	// (hivecommons/hive#19920). It must differ from every tier audience.
 	RESTAudience string `yaml:"rest_audience,omitempty"`
+	// QueueAudience is the aud of the integration the forge queue-admission
+	// pass acts as (hivecommons/hive#25939). It must be created for a SECOND
+	// Forgejo user — a non-author write identity such as the repository or
+	// site admin — because the automerge sweep releases a merge only on a
+	// label added by someone other than the change request's author, and the
+	// hive's own REST identity authors the PRs its relays open. When set, the
+	// pass applies the automerge and DCO labels to a change request whose
+	// recorded review verdict approves its head once CI is green, through a
+	// JWT with sub hive:queue minted for this audience; when empty the pass
+	// is off and an approved PR waits for a person to add the labels, as
+	// before. It must differ from every tier, REST and contributor audience.
+	QueueAudience string `yaml:"queue_audience,omitempty"`
 	// ServeKeyList, when true, makes the spoke dashboard serve the discovery
 	// document and key list itself, anonymously, at
 	// /.well-known/openid-configuration and /jwks.json, rendered from
@@ -139,7 +151,16 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 	if c.RESTAudience != "" && strings.TrimSpace(c.RESTAudience) == "" {
 		return fmt.Errorf("%s.rest_audience: audience is blank", field)
 	}
+	if c.QueueAudience != "" && strings.TrimSpace(c.QueueAudience) == "" {
+		return fmt.Errorf("%s.queue_audience: audience is blank", field)
+	}
 	rest := strings.TrimSpace(c.RESTAudience)
+	queue := strings.TrimSpace(c.QueueAudience)
+	// The queue integration acts as a second Forgejo user, so it can never
+	// share the REST integration's audience either.
+	if queue != "" && queue == rest {
+		return fmt.Errorf("%s.queue_audience: same audience as rest_audience; the queue identity is a separate integration for a non-author user", field)
+	}
 	for _, tier := range c.tiers() {
 		if !slices.Contains(agentmode.KnownTokenTiers, agentmode.TokenTier(tier)) {
 			return fmt.Errorf("%s.audiences: unknown token tier %q (want one of %s)", field, tier, knownTokenTierList())
@@ -154,8 +175,14 @@ func (c *ForgejoIntegrationConfig) Validate() error {
 		if rest != "" && aud == rest {
 			return fmt.Errorf("%s.rest_audience: same audience as audiences.%s; the REST integration needs its own", field, tier)
 		}
+		if queue != "" && aud == queue {
+			return fmt.Errorf("%s.queue_audience: same audience as audiences.%s; the queue identity's integration needs its own", field, tier)
+		}
 	}
 	seen := make(map[string]string, len(c.ContributorAudiences))
+	if queue != "" {
+		seen[queue] = "queue_audience"
+	}
 	for repo, value := range c.ContributorAudiences {
 		if !validForgejoOwnerRepo(repo) {
 			return fmt.Errorf("%s.contributor_audiences: invalid owner/repo %q", field, repo)

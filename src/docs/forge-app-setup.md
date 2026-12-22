@@ -447,6 +447,69 @@ REST keeps using the access token, so existing configs are unchanged
 for example an unreadable key file, builds no REST client and names
 `rest_audience` in the error; it does not fall back to the access token.
 
+### The queue identity: merge queue admission after an approve
+
+The automerge sweep releases a merge only on a change request that carries
+the automerge label, added by someone other than its author with write
+access, and the hive's DCO reading comes from its own `dco` label. On GitHub
+the DCO bot applies the one and the verdict flow admits the pull request to
+the queue; on a forge nothing applied either label, so an approved, green,
+mergeable change request never entered the merge queue
+([#25939](https://github.com/hivecommons/hive/issues/25939)). The hive's own
+REST identity cannot apply them itself: it is the author of the pull requests
+its relays open, and a label the author added is never a release.
+
+The fix is a second identity. Create one more authorized integration, this
+time for a user that is NOT the hive's own — a non-author write identity such
+as the repository or site admin:
+
+```sh
+forgejo admin user create-authorized-integration --username <admin user> --name hive-queue \
+  --issuer https://keys.example.com \
+  --scope write:repository,write:issue,read:user \
+  --repo <owner/repo1> --repo <owner/repo2> --claim-eq sub=hive:queue
+```
+
+```yaml
+forgejo:
+  integration:
+    queue_audience: "<audience>"   # queue integration, sub=hive:queue
+```
+
+With `queue_audience` set, a queue-admission pass runs before the automerge
+sweep on every sweep tick. When a change request's recorded review verdict
+approves its head (the same review aggregate the merge-eligibility gate
+reads) and the combined commit status at that head is green, the pass applies
+the automerge label and the hive's own `dco` label through a one-hour JWT
+with `sub` `hive:queue` for that integration. The sweep's own admission
+checks stay exactly as they are and keep judging the release: the label
+adder (the queue identity) is not the author, a push after the label still
+refuses the merge, and the label write goes through the mutation boundary
+and the write-back gate. The verdict is head-pinned, so a push after
+admission leaves the new head unadmitted until it is reviewed again.
+
+- The queue integration must be created for a different Forgejo user than
+  the hive's own (`--username` above): a queue identity that authors a
+  change request leaves it unadmitted, exactly as a person self-labelling
+  their own pull request releases nothing.
+- Keep `read:user` in the scope: the pass reads the queue identity's login
+  through `GET /user` to tell its own change requests apart, and skips the
+  repository with a WARN when it cannot.
+- The sweep still reads the label adder's permission, so either the hive's
+  own user needs repository admin to read the queue identity's permission,
+  or the queue identity appears on the repo's assignee list (the
+  write-but-not-admin fallback, [#19914](https://github.com/hivecommons/hive/issues/19914)).
+- `queue_audience` must differ from every tier, `rest_audience` and
+  contributor audience; `hive validate` refuses a repeated one.
+- The hive's own `dco` label is applied with admission because nothing on a
+  forge applies it — no DCO bot runs there — so the hive's DCO reading
+  stops reporting `unknown` for an admitted change request. Deriving that
+  verdict from the commits' `Signed-off-by` trailers instead of the
+  admission is the tracked follow-up in
+  [#25939](https://github.com/hivecommons/hive/issues/25939).
+- Without `queue_audience` the pass is off and an approved pull request
+  waits for a person to add the labels, as before.
+
 - The REST integration needs the same scopes as the access token above, and
   it must cover every repository the hive works on, as each tier's
   integration does.

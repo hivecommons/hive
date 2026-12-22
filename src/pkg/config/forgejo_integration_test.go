@@ -26,6 +26,12 @@ func TestForgejoIntegrationValidate(t *testing.T) {
 	if err := withREST.Validate(); err != nil {
 		t.Fatalf("rest_audience: %v", err)
 	}
+	withQueue := validIntegration()
+	withQueue.RESTAudience = "aud-rest"
+	withQueue.QueueAudience = "aud-queue"
+	if err := withQueue.Validate(); err != nil {
+		t.Fatalf("queue_audience: %v", err)
+	}
 	withSlash := validIntegration()
 	withSlash.Issuer = "https://keys.example.com/"
 	if err := withSlash.Validate(); err != nil || withSlash.IssuerOrigin() != "https://keys.example.com" {
@@ -54,6 +60,12 @@ func TestForgejoIntegrationValidate(t *testing.T) {
 		"blank audience":   func(c *ForgejoIntegrationConfig) { c.Audiences["advisor"] = " " },
 		"blank rest aud":   func(c *ForgejoIntegrationConfig) { c.RESTAudience = " " },
 		"rest aud = tier":  func(c *ForgejoIntegrationConfig) { c.RESTAudience = " " + c.Audiences["advisor"] + " " },
+		"blank queue aud":  func(c *ForgejoIntegrationConfig) { c.QueueAudience = " " },
+		"queue aud = tier": func(c *ForgejoIntegrationConfig) { c.QueueAudience = " " + c.Audiences["advisor"] + " " },
+		"queue aud = rest": func(c *ForgejoIntegrationConfig) {
+			c.RESTAudience = "aud-rest"
+			c.QueueAudience = "aud-rest"
+		},
 	} {
 		c := validIntegration()
 		mutate(c)
@@ -91,6 +103,7 @@ func TestForgejoContributorAudiencesValidate(t *testing.T) {
 		"shared repositories": func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/other"] = " repo-aud " },
 		"shared tier":         func(c *ForgejoIntegrationConfig) { c.ContributorAudiences["org/repo"] = "aud-c" },
 		"shared REST":         func(c *ForgejoIntegrationConfig) { c.RESTAudience = "repo-aud" },
+		"shared queue":        func(c *ForgejoIntegrationConfig) { c.QueueAudience = "repo-aud" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := valid()
