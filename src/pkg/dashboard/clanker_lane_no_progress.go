@@ -245,26 +245,10 @@ func clankerLaneNoProgressDetail(rec clankerLaneNoProgress) string {
 	return fmt.Sprintf("%s ended on head %s without a push: the lane stopped offering this head, and it comes back when the head moves or a person decides", plural(rec.Turns, "clanker turn"), head)
 }
 
-// lanePRHead is the head the tracker holds for the pull request repo#number,
-// "" when the item is not a pull request the tracker knows (an issue, or a
-// tracker that cannot answer yet). It is what a claim records so that a turn
-// released without a head is counted against the head it worked.
-func (s *Server) lanePRHead(ctx context.Context, repo string, number int) string {
-	if s == nil {
-		return ""
-	}
-	trackerItems, ok := s.contributeTrackerItems(ctx)
-	if !ok {
-		return ""
-	}
-	want := normalizeClankerLaneRepo(repo)
-	for _, it := range trackerItems {
-		if it.Kind == "pr" && it.Number == number && laneRepoMatches(it.Repo, want) {
-			return strings.TrimSpace(it.Head)
-		}
-	}
-	return ""
-}
+// lanePRHead (clanker_lane_no_work.go, #25998) is the one head reader for the
+// lanes: the fix queue's head, else the stage tracker's. The no-progress bound
+// uses it for what a claim records, so a turn released without a head is
+// counted against the head it worked.
 
 // stageTrackerLaneNoProgressText is the row's sentence for a head the shared
 // lane gave up on.
