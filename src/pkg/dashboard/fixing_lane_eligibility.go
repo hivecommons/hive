@@ -660,6 +660,7 @@ func (s *Server) clankerFixingLaneItems(ctx context.Context, role string) ([]cla
 			PriorityTier:   rank.PriorityTier,
 			PriorityLabel:  rank.PriorityLabel,
 			PriorityRank:   rank.PriorityRank,
+			fixingRow:      true,
 		}
 		if claims != nil {
 			// A fixing claim is exclusive per PR across roles

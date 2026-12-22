@@ -233,6 +233,13 @@ type clankerRoleWorkItem struct {
 	// is takeable. The next claim, renew or release of ANY item prunes it.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
 	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
+	// fixingRow marks a row the board's stage-070 fixing set offered
+	// (clankerFixingLaneItems). Its claim is exclusive per pull request across
+	// roles (ClaimFixingExclusive), so the page names whoever holds the PR in
+	// ANY fixing role, not only the caller's own (issueLanePage). Never
+	// serialised: it is the hive's note to itself, carried through the shared
+	// lane snapshot.
+	fixingRow bool
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and

@@ -397,6 +397,40 @@ func TestFixingLaneClaimIsExclusiveAcrossRoles(t *testing.T) {
 	}
 }
 
+// TestFixingLanePageNamesOnlyAFixHolder pins what the lane page may name on a
+// fixing row it cut from the shared snapshot: a reviewer reading the head is
+// not fixing it, so a review-lane claim on the same PR must leave the row free
+// on a fixing role's lane, while a fix claim in another role is named.
+func TestFixingLanePageNamesOnlyAFixHolder(t *testing.T) {
+	s := fixingLaneQualityServer(t)
+	row := fixingRedRow(302, time.Now())
+	installFixingBoard(t, s, row)
+	quality := func() clankerRoleWorkItem {
+		rec := roleWorkGet(t, s, "/api/contribute/role-work?role=quality", "bob")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("quality lane status %d: %s", rec.Code, rec.Body.String())
+		}
+		it, ok := laneItemsByNumber(decodeLaneBody(t, rec.Body.Bytes()))[302]
+		if !ok {
+			t.Fatalf("the quality lane must list the fixing row: %s", rec.Body.String())
+		}
+		return it
+	}
+	claims := s.clankerLaneClaims()
+	if _, status, _ := claims.Claim("reviewer", "myorg/repo1", 302, string(clankerLaneReviewQueue), "carol"); status != "claimed" {
+		t.Fatalf("seed review claim = %q", status)
+	}
+	if it := quality(); it.ClaimedBy != "" {
+		t.Fatalf("a review-lane claim is not a fix and must not hold the fixing row: %+v", it)
+	}
+	if _, status, _ := claims.Claim("scanner", "myorg/repo1", 302, clankerLaneSourceIssue, "alice"); status != "claimed" {
+		t.Fatalf("seed fix claim = %q", status)
+	}
+	if it := quality(); it.ClaimedBy != "alice" || !it.ClaimExpiresAt.After(time.Now()) {
+		t.Fatalf("a fix claim in another role must be named on the fixing row: %+v", it)
+	}
+}
+
 // TestFixingLaneSettlesAcrossRoles pins the other half of one-fixer-per-PR: a
 // head one role pushed and released is settling with CI and the re-review,
 // so no other role's lane hands it out either.
