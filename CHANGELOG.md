@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.19)
+
+### Fixed
+
+- A spent GitHub API budget no longer turns required checks red on pull requests that have nothing to fix ([#26198](https://github.com/hivecommons/hive/issues/26198)). On 2026-12-22, 82 pull requests opened in 30 minutes spent the Actions workflow token's hourly budget for the repository; `native-queue-policy` and `changelog-fragment-guard` then failed with `API rate limit exceeded for installation`, the hive read that as a CI failure and returned approved PRs to remediation, and nothing re-ran the jobs after the reset. `native-queue-policy` now treats a rate-limit refusal as pending evidence: it sleeps to the reset GitHub names when that is inside its 20 minute wait, and otherwise ends at once as a named `Rate limited:` failure (never a pass, since no evidence was read) that the new `native-queue-policy-rate-limit-sweep.yml` re-runs after the reset, at most 20 runs per 15 minute pass and 3 attempts per run, and only while at least 200 requests of the budget are left. The changelog guard's helper comments can no longer fail the check, and `pr-overlap` ends green with a warning when its calls are refused. The hive recognises a job that failed on a rate-limit refusal as infrastructure, like a git-transport fault, and re-runs it on its existing bounded path instead of handing the PR to a fixer. The same workflows also spend far less: the policy wait binds each finished provider once instead of on every poll and backs its polls off from 15 s to 60 s (about 120 calls for a wait that runs out, down from about 800), the changelog guard reads a PR's comments once instead of twice and not at all on a label flip it does not read, and a push to a release line no longer sends one label `DELETE` per open PR. Operators: `HIVE_NATIVE_QUEUE_REEVALUATE=off` also stops the sweep from re-running anything.
+
+## 2026-12-22 (v6.365.18)
+
+### Fixed
+
+- The roles a ClankeR may be permitted to run now follow the agents the hive has configured, by agent name as well as by role. An agent named after its function, such as `adjudicator` (whose role is `reviewer`), was missing from Settings because the choice list held only effective roles, so a farm claiming role `adjudicator` was refused with nothing to tick ([#26197](https://github.com/hivecommons/hive/issues/26197)). Adding an agent makes it available without a restart; it is still not permitted or granted until an operator does both. Removing an agent no longer stops the hive loading: the permission and grants it leaves behind are kept, admit nobody, and are reported in `hub.clanker_agent_orphans` and shown in Settings for removal. The one exclusion, `supervisor`, is now a named rule (`hub.clanker_agent_roles_never_runnable`) instead of an absence from the list.
+
 ## 2026-12-22 (v6.365.17)
 
 ### Changed

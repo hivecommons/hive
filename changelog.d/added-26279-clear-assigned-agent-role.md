@@ -1,0 +1,1 @@
+- An owner can now remove a contributor's "Acting as" assignment with the new **relay decides** option (API value `unassigned`), so each relay goes back to its own `HIVE_AGENT_ROLE` at its next connect instead of being forced into general work by `none` ([#26279](https://github.com/hivecommons/hive/issues/26279)).

@@ -57,6 +57,44 @@ hub:
   account's ordinary relays. Each runner holds one task, so `max_runners` is
   the bound: set it on the grant when you want one.
 
+### Which roles can be ticked
+
+The roles an operator may permit are not a fixed list. They are read from the
+agents this hive has configured at the moment the settings are opened
+(`hub.clanker_agent_roles_available` on `GET /api/config/governor`):
+
+- Every configured, enabled agent is offered under its own **name**, which is
+  what a ClankeR puts in its role claim, and under its `role` when it sets one.
+  An agent named after its function, such as `adjudicator` (whose `role` is
+  `reviewer`), is therefore offered as `adjudicator`.
+- Adding an agent makes it available on the next read, with no restart. It is
+  **not** permitted and **not** granted: an operator still ticks the role and
+  grants it to each contributor, for every agent including new ones.
+- Removing an agent takes it off the list. Its entry in
+  `hub.clanker_agent_roles` and its grants are kept, not silently deleted, and
+  are reported as orphans in `hub.clanker_agent_orphans` (`roles` and
+  `grants`). An orphan admits nobody: the gate refuses with
+  `agent role "<role>" is not configured on this hive`. Settings shows an
+  orphaned role ticked with the note "agent no longer configured"; untick it to
+  remove it and its grants. A hive whose config still holds an orphan loads
+  normally, and a save that carries a stored orphan is accepted; only adding a
+  role, or a new grant, for an agent that does not exist is refused.
+- The one deliberate exclusion is a named rule,
+  `hub.clanker_agent_roles_never_runnable` (role to reason): `supervisor`,
+  because it manages the fleet. No setting makes a role on that rule runnable.
+- `hive-doctor` is an external diagnostic role with no resident agent. It can
+  be permitted and granted without an agent of that name and is never an orphan.
+
+`hub.clanker_agent_role_lanes` says, for every role on the list, what a ClankeR
+holding it can be handed: `review_queue`, `ci_queue`, `issue_lane`, or `none`
+with the reason (for example a cadence-kicked role with no separable work). A
+role with no lane is still listable and grantable. An agent the built-in lane
+table does not name (any agent you add) defaults to `issue_lane`: issues
+labelled with its lane name, or matching its `lane_keywords` and
+`detect_keywords` when it sets any. That default is used because a label is the
+one routing signal every user-added agent already has. An agent that sets
+`role` takes the lane of that role, so `adjudicator` reads the review queue.
+
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:
 
@@ -74,9 +112,10 @@ heartbeat window. Task requests re-check the grant too. No restart is needed.
 A dashboard write (`PUT`) refuses upper-case or space-padded values and names
 the offending value. Config load normalizes the same spelling instead, so a
 hand-edited existing hive keeps loading and admits exactly what the lower-case
-form admits. An operator write also refuses `supervisor` and any role that is
-not a configured agent role, except `hive-doctor`, which has no resident agent
-entry by design.
+form admits. An operator write also refuses `supervisor` and adding any role
+that is not a configured agent role, except `hive-doctor`, which has no
+resident agent entry by design. A role already stored whose agent was removed
+is an orphan and is carried, as described above.
 
 ## Check the gate before starting: `role-trust`
 
