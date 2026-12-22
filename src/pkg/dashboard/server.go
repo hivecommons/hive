@@ -326,12 +326,6 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
-	// fixerExclusionMu makes "one PR, one fixer" atomic across the two
-	// channels that hand out PR fix work: a role-work lane claim and a fix
-	// queue dispatch each decide under it, so neither can be granted while
-	// the other is being written (fixer_exclusivity.go carries the lock
-	// order, hivecommons/hive#25978).
-	fixerExclusionMu sync.Mutex
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.

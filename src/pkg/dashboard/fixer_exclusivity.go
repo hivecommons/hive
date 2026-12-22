@@ -35,9 +35,10 @@ import (
 // A dead holder on either side therefore blocks nothing: a lapsed claim is not
 // a claim, and a dispatch nobody is working is not a dispatch.
 //
-// Lock order. Server.fixerExclusionMu makes the two decisions atomic against
-// each other, and it sits BETWEEN the hub's dispatch-pass lock and every
-// store lock:
+// Lock order. clankerLaneClaimStore.fixerExclusionMu makes the two decisions
+// atomic against each other. It lives on the claim store because both sides
+// already reach that store, and it sits BETWEEN the hub's dispatch-pass lock
+// and every store lock (the claim store's own mu included):
 //
 //	fixDispatchMu -> fixerExclusionMu -> { fixSendMu -> scheduler lock }
 //	                 fixerExclusionMu -> { lane store mu -> ledger file lock }
@@ -171,8 +172,8 @@ func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock fu
 	if h == nil || h.server == nil {
 		return func() {}, true
 	}
-	h.server.fixerExclusionMu.Lock()
-	unlock = h.server.fixerExclusionMu.Unlock
+	h.server.clankerLaneClaims().fixerExclusionMu.Lock()
+	unlock = h.server.clankerLaneClaims().fixerExclusionMu.Unlock
 	claims := h.liveLaneFixClaims()
 	for _, it := range next {
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
@@ -305,16 +306,14 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	if s == nil || kind == clankerLaneReviewQueue {
 		return nil, false, unlock
 	}
-	s.fixerExclusionMu.Lock()
+	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
+	claims := s.clankerLaneClaims()
+	claims.fixerExclusionMu.Lock()
 	// Once-guarded: the handler releases as soon as its claim is written
 	// (never across the HTTP answer) and also defers the call for every
 	// other exit.
 	var once sync.Once
-	unlock = func() { once.Do(s.fixerExclusionMu.Unlock) }
-	claims := s.clankerLaneClaims()
-	if claims == nil {
-		return nil, false, unlock
-	}
+	unlock = func() { once.Do(claims.fixerExclusionMu.Unlock) }
 	if own, ok := claims.liveClaim(role, repo, number); ok && strings.EqualFold(own.Holder, holder) {
 		return nil, false, unlock
 	}

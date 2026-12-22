@@ -336,10 +336,10 @@ func TestOneFixerReviewClaimAndFixCoexist(t *testing.T) {
 	if blocked != nil || viaQueue {
 		t.Fatalf("a review-lane claim was refused because of a fix: %+v", blocked)
 	}
-	if !s.fixerExclusionMu.TryLock() {
+	if !s.clankerLaneClaims().fixerExclusionMu.TryLock() {
 		t.Fatal("the review-lane check left the fixer exclusion lock held")
 	}
-	s.fixerExclusionMu.Unlock()
+	s.clankerLaneClaims().fixerExclusionMu.Unlock()
 	// A fixing lane on the same PR IS refused, by the fix queue's holder -
 	// the review claim on the ledger is not what answers.
 	blocked, viaQueue, unlock = s.lockLaneFixClaim(clankerLaneIssues, "scanner", oneFixerRepo, oneFixerPR, oneFixerFarm+"#"+oneFixerWorker)
@@ -348,10 +348,10 @@ func TestOneFixerReviewClaimAndFixCoexist(t *testing.T) {
 	if blocked == nil || !viaQueue || blocked.Source != fixerHolderSourceFixQueue {
 		t.Fatalf("a fixing claim beside a live dispatch = %+v via queue %v, want the fix-queue holder", blocked, viaQueue)
 	}
-	if !s.fixerExclusionMu.TryLock() {
+	if !s.clankerLaneClaims().fixerExclusionMu.TryLock() {
 		t.Fatal("unlock did not release the fixer exclusion lock")
 	}
-	s.fixerExclusionMu.Unlock()
+	s.clankerLaneClaims().fixerExclusionMu.Unlock()
 }
 
 // The lane's fixing kinds exclude each other on a pull request across ROLES
@@ -502,7 +502,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	if free {
 		t.Fatal("a booking of a lane-held PR was allowed")
 	}
-	if s.fixerExclusionMu.TryLock() {
+	if s.clankerLaneClaims().fixerExclusionMu.TryLock() {
 		t.Fatal("the booking check did not hold the fixer exclusion lock")
 	}
 	unlock()

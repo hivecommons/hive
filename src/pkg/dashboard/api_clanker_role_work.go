@@ -337,6 +337,14 @@ type clankerRoleClaimRequest struct {
 // lane answer never advertises a number the store no longer applies. ttl is a
 // fixed lifetime for a store built directly (newClankerLaneClaimStoreWithTTL).
 type clankerLaneClaimStore struct {
+	// fixerExclusionMu makes "one PR, one fixer" atomic across the two
+	// channels that hand out PR fix work: a role-work lane claim and a fix
+	// queue dispatch each decide under it, so neither can be granted while
+	// the other is being written. It is taken BEFORE mu, never under it
+	// (fixer_exclusivity.go carries the whole lock order,
+	// hivecommons/hive#25978).
+	fixerExclusionMu sync.Mutex
+
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
 	now       func() time.Time
