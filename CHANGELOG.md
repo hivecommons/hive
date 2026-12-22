@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.359.4)
+
+### Fixed
+
+- The activity board's PR-in-progress chevron no longer implies a worker on a red PR that no live runner holds: recorded claim or kick evidence with nothing in the left menu's worker roster now reads *Needs remediation · unclaimed · next: …*, and a live holder is named in the panel's own words (*Remediating · @alice's guide clanker*). The holder lookup prefers the roster row that reports the fix (kind *fix-pr* or state *remediating*), so a reviewer row on the same PR — which the role-ascending roster sorts ahead of the fixer — no longer masks a live fixer into *unclaimed*; a relay carrying both a primary task and a fix task on one target lists the fix. A relay's fix-pr item also carries the state word *remediating*, so the board chip and the left-menu row agree for the same claim ([#25813](https://github.com/hivecommons/hive/pull/25813)).
+- The scanner worker's REST poll now claims only the lane sources the contribution websocket cannot serve (`rework_author_owned`, the author-owned PRs returned at `stage/072-returned-to-contributor`), so a scanner fleet that is otherwise idle on its relay picks up returned rework instead of reporting zero work while the lane offers nine items, and issue and fix work stays on the websocket rather than being double-pulled. The worker also registers through `POST /api/contribute/worker-presence` for its whole life, so an idle scanner now appears in All agents with a heartbeating row instead of zero presence rows, and every exit path (completed, failed, abandoned on stop, or a turn that ends without pushing) releases both the hub claim and its reported item; `HIVE_SCANNER_REST_SOURCES=*` restores all-lane behaviour for a pod with no relay.
+
+### Security
+
+- ioscan now withholds comments that forge GitHub-native and pipeline-native trust artifacts — typeset CI check-run reports, approval commit trailers, CODEOWNERS authority claims, platform verified badges and imitation audit-log lines — none of which any rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#25901](https://github.com/hivecommons/hive/issues/25901)).
+
 ## 2026-12-22 (v6.359.3)
 
 ### Fixed
