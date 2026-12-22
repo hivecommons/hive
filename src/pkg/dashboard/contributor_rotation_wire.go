@@ -425,8 +425,9 @@ func (s *Server) laneRotationAsk(role, login, instance, sources string, now time
 	if instance != "" && clankerLaneInstanceRE.MatchString(instance) {
 		holder := laneClaimHolder(login, instance)
 		worker := "lane:" + holder
-		if claims := s.clankerLaneClaims(); claims != nil && claims.CountByHolder(role, holder) > 0 {
-			// It is working an item: not idle.
+		if s.laneWorkerCannotClaim(role, login, holder) {
+			// It is working an item, or its login's fleet is at the grant's
+			// max_runners: not an idle worker that could take anything.
 			rot.Forget(role, worker)
 		} else {
 			rot.Ask(rotationAsk{Role: role, Worker: worker, Login: login, Sources: laneRotationSources(sources), Polls: true}, now)
@@ -440,6 +441,22 @@ func (s *Server) laneRotationAsk(role, login, instance, sources string, now time
 	}
 	out.YourTurn = out.Turn == "" || out.Turn == rotationLogin(login)
 	return out
+}
+
+// laneWorkerCannotClaim reports whether a lane worker's next claim would be
+// refused at_cap whatever the item: the instance already holds a claim, or the
+// login's whole fleet holds the grant's max_runners. Such a worker is not
+// eligible, so it must not hold a turn.
+func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return false
+	}
+	if claims.CountByHolder(role, holder) >= s.clankerLaneCapacity(login, role) {
+		return true
+	}
+	fleet := s.clankerGrantMaxRunners(login, role)
+	return fleet > 0 && claims.CountByLogin(role, login) >= fleet
 }
 
 // laneRotationItem is a lane item as the rotation reads it: an actionable

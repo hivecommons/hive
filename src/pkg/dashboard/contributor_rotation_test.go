@@ -619,3 +619,38 @@ func TestRoundRobinOffLeavesFirstToAskWins(t *testing.T) {
 		t.Fatalf("contributorRotation with the setting off = %+v, want enabled false and no lanes", rot)
 	}
 }
+
+// A lane worker whose next claim would be refused at_cap is not an eligible
+// idle worker: its listing does not make its contributor wait for a turn.
+func TestRoundRobinLaneWorkerAtCapIsNotWaiting(t *testing.T) {
+	s, _ := rotationTwoContributors(t)
+	grants := s.deps.Config.Hub.ClankerAgentGrants
+	for i := range grants {
+		if grants[i].Login == "alice" && grants[i].Role == rotationTestRole {
+			grants[i].MaxRunners = 1
+		}
+	}
+	rotationSetIssues(s, 1, 2)
+	if page := rotationLaneList(t, s, "alice", "farm-w1"); page.Rotation == nil || !page.Rotation.Waiting {
+		t.Fatalf("an idle worker under the cap must be waiting: %+v", page.Rotation)
+	}
+	if code, body := rotationLaneClaim(t, s, "alice", "farm-w1", 1); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("claim = %d %v, want claimed", code, body)
+	}
+	// The instance holds its one item, and the login's fleet is at max_runners.
+	for _, instance := range []string{"farm-w1", "farm-w2"} {
+		if page := rotationLaneList(t, s, "alice", instance); page.Rotation == nil || page.Rotation.Waiting {
+			t.Fatalf("%s at its cap was registered as waiting: %+v", instance, page.Rotation)
+		}
+	}
+	// So bob is not kept waiting for alice's turn.
+	if code, body := rotationLaneClaim(t, s, "bob", "bob-w1", 2); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("bob's claim = %d %v, want claimed: no worker of alice can take the item", code, body)
+	}
+	// A listing without an instance is never an ask.
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role="+rotationTestRole, "bob")
+	var page clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil || page.Rotation == nil || page.Rotation.Waiting {
+		t.Fatalf("a listing without an instance was registered as waiting: %+v (%v)", page.Rotation, err)
+	}
+}

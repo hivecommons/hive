@@ -811,6 +811,16 @@ func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
 	return st.countByHolderLocked(normalizeAgentRole(role), holder)
 }
 
+// CountByLogin counts the live claims of role held by every worker instance of
+// login together: the figure a grant's max_runners bounds.
+func (st *clankerLaneClaimStore) CountByLogin(role, login string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshIfChangedLocked()
+	st.pruneLocked(st.now())
+	return st.countByLoginLocked(normalizeAgentRole(role), login)
+}
+
 // countByHolderLocked is CountByHolder with st.mu held and role already
 // normalized, so ClaimCapped can count and take under the one lock.
 func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
