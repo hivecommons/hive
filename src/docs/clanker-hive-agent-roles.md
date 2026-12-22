@@ -147,7 +147,8 @@ as an unknown agent role.
 ## Work lanes: what a role may take
 
 While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on, the
-lane of a role whose queue effect is `produces` offers nothing: the listing
+lane of a role whose queue effect is `produces` (and which is not on the Drain
+exempt list) offers nothing: the listing
 answers `200` with no `items`, `offerable_total: 0`, `refusal:
 "producer_drain"`, a `reason` naming the deadline and a `drain` block, and a
 new claim is refused with status `drained` (`409`). Renew and release are
@@ -1571,6 +1572,11 @@ the hive lets it through during Drain mode only for a role it classifies
 `resolves`, so naming the kind cannot talk a producing role past the hold.
 Any other value is sent, and treated, as `produce`.
 
+A role on the hive's Drain exempt list (`governor.drain_exempt_roles`,
+`brainstorm` by default) is never refused. While Drain mode is on, its answer
+is `allowed: true` with `exemption: "drain_exempt"`, the `drain` block and a
+`reason` saying it is exempt, and the entry point runs the turn.
+
 The entry point reads its settings from the environment:
 
 | Variable | Meaning |
@@ -1592,7 +1598,13 @@ reads the new one.
 
 A relay holding a producer role is held by the hive directly and needs no
 change: its request for work is answered `task_unavailable` with reason
-`producer_drain`, which every relay prints with its message.
+`producer_drain`, which every relay prints with its message. The producer
+roles are `strategist`, `outreach`, `architect`, `quality`, `sec-check`,
+`redteam`, `telemetry`, `guide` and `operations` unless the hive overrides a
+role's `queue_effect`. This includes fix-PR rework: an `architect` relay, or
+any other producer relay, takes none while Drain mode is on, and the rework
+goes to the contributor's relays that resolve work instead. A `brainstorm`
+relay is exempt and keeps being served.
 
 ## Run a hive doctor
 

@@ -50,6 +50,11 @@ const (
 	// producerDrainUntilReleased is what the refusal says when the hold has
 	// no deadline.
 	producerDrainUntilReleased = "until it is turned off"
+
+	// producerDrainExempt is producerAllowedResponse.Exemption for a role on
+	// the exempt list asked about while Drain mode is on: the turn is
+	// allowed, and this says why Drain mode did not hold it.
+	producerDrainExempt = "drain_exempt"
 )
 
 // producerDrainInfo is the Drain mode block a held producer is shown: enough
@@ -68,7 +73,10 @@ type producerAllowedResponse struct {
 	// Refusal is the machine-readable code for allowed=false:
 	// "producer_drain", "agent_role_not_permitted" or "identity_unknown".
 	Refusal string `json:"refusal,omitempty"`
-	// Reason is the sentence for the same refusal.
+	// Exemption is "drain_exempt" when Drain mode is on and the turn is
+	// allowed because the role is on governor.drain_exempt_roles.
+	Exemption string `json:"exemption,omitempty"`
+	// Reason is the sentence for the refusal, or for the exemption.
 	Reason         string `json:"reason,omitempty"`
 	GitHubUsername string `json:"github_username,omitempty"`
 	// QueueEffect is the role's class on this hive (produces, resolves,
@@ -87,12 +95,30 @@ func activeProducerDrain(cfg *config.Config, now time.Time) (config.ProducerHold
 	return cfg.Governor.ProducerHold, true
 }
 
+// drainHoldsAgent is the ONE rule for "Drain mode holds this agent or role":
+// its queue effect is `produces` and it is not on the exempt list
+// (governor.drain_exempt_roles, brainstorm by default). The cadence hold, the
+// relay gate, the lane, the status marks and the issue relay all read it, so
+// the set Drain mode holds is the same on every path. An exemption is
+// explicit and wins over the class, including a queue_effect override.
+//
+// With the built-in table that is strategist, outreach, architect, quality,
+// sec-check, redteam, telemetry, guide and operations. architect is held like
+// any other producer: an architect relay takes no work during Drain mode,
+// fix-PR rework included, which the contributor's drainer relays still take.
+func drainHoldsAgent(cfg *config.Config, name string) bool {
+	if cfg.DrainExempt(name) {
+		return false
+	}
+	return agentQueueEffect(cfg, name) == autobalance.Produces
+}
+
 // producerDrainHoldsRole reports whether Drain mode is holding role at now:
-// the hold is active and the role's queue effect is `produces`. A `resolves`
-// or `gates` role is never held: draining is what they are for.
+// the hold is active and drainHoldsAgent. A `resolves` or `gates` role is
+// never held: draining is what they are for.
 func producerDrainHoldsRole(cfg *config.Config, role string, now time.Time) (config.ProducerHoldConfig, bool) {
 	hold, active := activeProducerDrain(cfg, now)
-	if !active || role == "" || agentQueueEffect(cfg, role) != autobalance.Produces {
+	if !active || role == "" || !drainHoldsAgent(cfg, role) {
 		return config.ProducerHoldConfig{}, false
 	}
 	return hold, true
@@ -173,7 +199,7 @@ func stampProducerDrain(a *FrontendAgent, cfg *config.Config, currentMode string
 	}
 	a.PauseSource, a.PauseUntil = "", ""
 	hold, active := activeProducerDrain(cfg, now)
-	if !active || a.Paused || a.OnDemand || !a.Enabled || a.Effect != string(autobalance.Produces) {
+	if !active || a.Paused || a.OnDemand || !a.Enabled || a.Effect != string(autobalance.Produces) || cfg.DrainExempt(a.Name) {
 		return
 	}
 	if !producerHoldSavedRunning(hold, currentMode, a.Name) {
@@ -249,13 +275,14 @@ func normalizeProducerTurnKind(raw string) string {
 }
 
 // producerTurnHeld reports whether Drain mode refuses a one-shot turn of kind
-// for role. A producing turn files new work whatever the role's class is, so
-// it is refused for every role. A draining turn is admitted only for a role
-// the hive itself classifies `resolves`: the caller names the kind, the hive
-// decides whether that role can be believed.
+// for role. An exempt role is never refused. Otherwise a producing turn files
+// new work whatever the role's class is, so it is refused for every role, and
+// a draining turn is admitted only for a role the hive itself classifies
+// `resolves`: the caller names the kind, the hive decides whether that role
+// can be believed.
 func producerTurnHeld(cfg *config.Config, role, kind string, now time.Time) (config.ProducerHoldConfig, bool) {
 	hold, active := activeProducerDrain(cfg, now)
-	if !active {
+	if !active || cfg.DrainExempt(role) {
 		return config.ProducerHoldConfig{}, false
 	}
 	if kind == producerTurnDrain && agentQueueEffect(cfg, role) == autobalance.Resolves {
@@ -315,5 +342,10 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 		return
 	}
 	resp.Allowed = true
+	if hold, active := activeProducerDrain(cfg, now); active && cfg.DrainExempt(role) {
+		resp.Exemption = producerDrainExempt
+		resp.Reason = "Drain mode is on " + producerDrainUntilText(hold) + ", but role " + role +
+			" is exempt from it (governor.drain_exempt_roles), so its turn may run."
+	}
 	jsonResponse(w, resp)
 }

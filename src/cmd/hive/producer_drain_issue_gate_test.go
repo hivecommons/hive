@@ -15,9 +15,13 @@ func TestProducerDrainIssueAuthz(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	until := now.Add(2 * time.Hour)
 	cfg := &config.Config{Agents: map[string]config.AgentConfig{
-		"quality":   {Role: "quality", Enabled: true},
-		"scanner":   {Role: "scanner", Enabled: true},
-		"librarian": {Role: "librarian", Enabled: true, QueueEffect: config.QueueEffectProduces},
+		"quality":    {Role: "quality", Enabled: true},
+		"scanner":    {Role: "scanner", Enabled: true},
+		"librarian":  {Role: "librarian", Enabled: true, QueueEffect: config.QueueEffectProduces},
+		"brainstorm": {Role: "brainstorm", Enabled: true, QueueEffect: config.QueueEffectProduces},
+		"guide":      {Role: "guide", Enabled: true},
+		"operations": {Role: "operations", Enabled: true},
+		"architect":  {Role: "architect", Enabled: true},
 	}}
 	innerCalls := 0
 	innerErr := error(nil)
@@ -55,6 +59,25 @@ func TestProducerDrainIssueAuthz(t *testing.T) {
 			t.Errorf("drain on: producer %s refused: %v", kind, err)
 		}
 	}
+	// guide, operations and architect are producers and are held.
+	for _, held := range []string{"guide", "operations", "architect"} {
+		if err := authz(held, 0, "issue"); err == nil {
+			t.Errorf("drain on: producer %s filed a new issue", held)
+		}
+	}
+	// brainstorm is exempt, even when it is configured as a producer.
+	if err := authz("brainstorm", 0, "issue"); err != nil {
+		t.Errorf("drain on: exempt brainstorm issue refused: %v", err)
+	}
+	// The exempt list is configuration: replace it and brainstorm is held.
+	cfg.Governor.DrainExemptRoles = &[]string{"librarian"}
+	if err := authz("brainstorm", 0, "issue"); err == nil {
+		t.Error("drain on: brainstorm off the configured exempt list filed a new issue")
+	}
+	if err := authz("librarian", 0, "issue"); err != nil {
+		t.Errorf("drain on: configured-exempt librarian refused: %v", err)
+	}
+	cfg.Governor.DrainExemptRoles = nil
 	// Drainers keep filing: follow-ups are part of emptying the backlog.
 	if err := authz("scanner", 0, "issue"); err != nil {
 		t.Errorf("drain on: drainer issue refused: %v", err)

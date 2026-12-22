@@ -1217,9 +1217,9 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 | Category | Built-in agents |
 | --- | --- |
-| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry |
-| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer, operations |
-| `gates` — reviews or checks work | reviewer, final-review, supervisor, guide |
+| `produces` — opens new work | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations |
+| `resolves` — drains existing work | scanner, adjudicator, dedupe, ci-maintainer |
+| `gates` — reviews or checks work | reviewer, final-review, supervisor |
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
 
@@ -1355,9 +1355,11 @@ Every agent belongs to one of three queue-effect classes ([#22459](https://githu
 
 | Class | Agents | What it does to the queue |
 | --- | --- | --- |
-| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry | Adds work: proposals, findings, reports |
-| `resolves` | scanner, adjudicator, dedupe, ci-maintainer, operations | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
-| `gates` | reviewer, final-review, supervisor, guide | Judges work without changing the queue: reviews, watchdogs |
+| `produces` | strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations | Adds work: proposals, findings, reports |
+| `resolves` | scanner, adjudicator, dedupe, ci-maintainer | Removes or advances work: decisions, dedupe, CI fixes, verification and closure |
+| `gates` | reviewer, final-review, supervisor | Judges work without changing the queue: reviews, watchdogs |
+
+`guide` and `operations` were `gates` and `resolves` before [#26131](https://github.com/hivecommons/hive/issues/26131). Their turns file issues, so they are producers now. Besides Drain mode, three things follow from the class on a hive that does not override it: a mode `policies.produces` line now sets their cadence (and `policies.gates` / `policies.resolves` no longer do), the auto-balancer may suggest pausing them in surge and restoring them in quiet, and they show the `P` badge and count under the Producers chip. To keep the old class on a hive, set `agents.guide.queue_effect: gates` or `agents.operations.queue_effect: resolves`. `brainstorm` has no built-in class.
 
 The left-menu agent list shows each agent's class as a one-letter badge (`P`/`R`/`G`), and `/api/status` carries the class as `agents[].effect`. The classes exist so the single "pause everything that produces" control has a definition to act on.
 
@@ -1373,7 +1375,19 @@ What it holds, and how:
 | A Clanker relay whose role is `produces` | The hive hands it no task. A request for work is answered `task_unavailable` with reason `producer_drain` and a message naming Drain mode, its deadline and its reason; a fix is not pushed to it either. `GET /api/contribute/role-work` for that role answers 200 with no items, `offerable_total: 0`, `refusal: "producer_drain"` and a `drain` block, and a new claim is refused with status `drained`. A task the relay already holds is not revoked, and renew and release keep working. |
 | A one-shot Clanker producer turn (`bin/producer-entrypoint.sh`, typically one scheduled job per role) | The hive cannot stop a scheduled job, and the turn files on GitHub with the contributor's own token, so no hive route sees the write. The entry point is therefore the control point: before it stages a credential it asks `GET /api/contribute/producer-allowed?role=<role>`, and when the answer is `refusal: "producer_drain"` it exits 0 without running a turn and logs `PRODUCER_RESULT role=<role> status=drained until=<deadline> reason=<reason>`. See [Producer turns and Drain mode](clanker-hive-agent-roles.md#producer-turns-and-drain-mode). |
 
-Which role is a producer is the queue-effect class above, including an `agents.<name>.queue_effect` override; there is no second list. A one-shot producing turn is the exception, because it files new work by definition: it is refused for every role while Drain mode is on, and only a turn that declares itself a draining turn (`kind=drain`) for a role the hive classifies `resolves` is let through.
+**What Drain mode holds.** Every agent and role whose queue effect is `produces`, including an `agents.<name>.queue_effect` override, minus the exempt list. With the built-in classes that is `strategist`, `outreach`, `architect`, `quality`, `sec-check`, `redteam`, `telemetry`, `guide` and `operations`. `architect` is held like every other producer: an architect relay is handed nothing during Drain mode, fix-PR rework included, whether it asks or the hive would have pushed it. That rework stays queued for the contributor's relays that resolve work (a scanner relay, for example) and is offered to the architect relay again when Drain mode ends.
+
+**What Drain mode never holds.** Roles that resolve or gate work, and the roles in `governor.drain_exempt_roles`. The list defaults to `brainstorm`, which is therefore never paused by Drain mode on any path (its in-pod cadence, a relay, a one-shot turn, the issue relay) and never shows the drain marker, even if it is configured `queue_effect: produces`. An exemption is matched on the agent's name, its base agent for a replica, and its role. A configured list replaces the default, so `drain_exempt_roles: []` exempts nothing:
+
+```yaml
+governor:
+  drain_exempt_roles:
+    - brainstorm
+```
+
+The list is edited in `hive.yaml`; `GET /api/producers/hold` reports the list in force as `exempt`.
+
+A one-shot producing turn is the exception, because it files new work by definition: it is refused for every role while Drain mode is on. Two kinds of turn are let through: one for an exempt role, which is answered `allowed: true` with `exemption: "drain_exempt"`, and one that declares itself a draining turn (`kind=drain`) for a role the hive classifies `resolves`.
 
 **In "All agents"**, every producer Drain mode is holding, hive agent or Clanker, is dimmed and carries a pause marker with "paused by drain until HH:MM" and, for the owner, the reason. The **Producers** chip shows how many are paused, and the **Paused** chip counts them apart from manual pauses, for example `Paused 6 + 9 by drain`. The marks come from the status payload, so they clear on the next status frame when Drain mode ends, without a reload. A producer the operator paused by hand, or whose cadence was already `pause` before the hold, is not marked: that pause is not Drain mode's, and it is still in place after Drain mode ends.
 
@@ -1386,7 +1400,7 @@ In `/api/status`, `governor.producer_hold` is `{engaged, until, saved_count}` fo
 - **Audited.** `producer_hold` / `producer_release` record the span paused/restored, `via` (`dashboard`, `admin-mcp`, or `expired`), and any conflict: a cadence a person or the balancer changed while the hold was engaged is still restored to its saved value, and the conflict is logged and counted.
 - **Never automatic.** The auto-balancer below never engages Drain mode; at most it suggests a pause.
 
-Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
+Owner-only API: `GET /api/producers/hold` reports `{engaged, until, reason, saved_count, set_by, set_at, producers, exempt}`; `POST /api/producers/hold` takes `{"action":"hold"|"release","for_s":7200,"until":"<RFC3339>","reason":"...","extend":false}` and returns the current state either way. The admin MCP reads the full Drain mode state through the owner-only `settings_read` section `producer_hold` (while `hive_status` and `fleet_status` carry only the reduced `{engaged, until, saved_count}` summary under `governor.producer_hold` when engaged), and engages, extends, or releases it through the `governor.producer_hold` write operation (`via=admin-mcp`).
 
 ### The deterministic auto-balancer
 

@@ -77,6 +77,11 @@ type GovernorConfig struct {
 	// the previous cadences are saved here so release restores them exactly.
 	// See producer_hold.go.
 	ProducerHold ProducerHoldConfig `yaml:"producer_hold,omitempty" json:"producer_hold,omitzero"`
+	// DrainExemptRoles names the roles Drain mode never holds, on any path
+	// (hivecommons/hive#26131). nil means DefaultDrainExemptRoles
+	// (brainstorm); a configured list replaces the default, and an empty
+	// list exempts nothing. See Config.DrainExempt.
+	DrainExemptRoles *[]string `yaml:"drain_exempt_roles,omitempty" json:"drain_exempt_roles,omitempty"`
 	// MergeGateSelfSatisfySoak is how long a PR (and its current head) must
 	// have existed before the pass may apply `lgtm`+`approved`. nil means
 	// DefaultMergeGateSelfSatisfySoak; 0 explicitly disables the pass.

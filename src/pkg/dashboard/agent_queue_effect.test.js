@@ -280,3 +280,17 @@ test('drain: a hive producer row renders the marker and loses it when the mark c
   assert.doesNotMatch(manual, /drain/);
   assert.match(manual, /oc-agent-dot paused/);
 });
+
+// guide and operations are producers (hivecommons/hive#26131); the client's
+// fallback table agrees with the server's, and brainstorm has no class.
+test('drain: guide and operations default to producers; brainstorm has no class', () => {
+  const { ctx } = load();
+  assert.equal(ctx.agentQueueEffect({ name: 'guide' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'operations' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'x', role: 'guide' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'architect' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'brainstorm' }), '');
+  // An exempt agent arrives without the mark, so it gets no marker even
+  // when the server classes it a producer.
+  assert.equal(ctx.drainPauseMarkerHTML({ name: 'brainstorm', effect: 'produces' }), '');
+});

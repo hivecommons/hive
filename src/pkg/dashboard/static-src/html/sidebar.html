@@ -60,7 +60,7 @@
            in every governor mode until released. Producers below render dimmed
            while engaged. State and toggle live in sidebar.js. -->
       <div class="oc-drain" id="oc-drain">
-        <label class="oc-drain-toggle" title="Drain mode pauses every producer: the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working. Producers resume by themselves when it ends.">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producer (strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations): the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working, and exempt roles (brainstorm unless configured otherwise) are never paused. Producers resume by themselves when it ends.">
           <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
           <span class="oc-drain-text">Drain mode</span>
           <span class="oc-drain-until" id="oc-drain-until" hidden></span>

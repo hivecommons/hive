@@ -620,3 +620,197 @@ func TestDrainStillPushesFixesToDrainerRelay(t *testing.T) {
 		t.Fatalf("a drainer relay must still be pushed fixes during drain, got %d", len(*got))
 	}
 }
+
+// The set Drain mode holds, stated once (hivecommons/hive#26131, owner's
+// decision): every role classed `produces`, which includes guide, operations
+// and architect, and nothing else. brainstorm is exempt.
+var (
+	drainHeldRoles   = []string{"strategist", "outreach", "architect", "quality", "sec-check", "redteam", "telemetry", "guide", "operations"}
+	drainUnheldRoles = []string{"brainstorm", "scanner", "adjudicator", "dedupe", "ci-maintainer", "reviewer", "final-review", "supervisor"}
+)
+
+func TestDrainHoldsEveryProducerRoleAndOnlyThose(t *testing.T) {
+	cfg := &config.Config{Agents: map[string]config.AgentConfig{}}
+	now := time.Now().UTC()
+	setDrain(cfg, drainDeadline(time.Hour))
+	for _, role := range drainHeldRoles {
+		if _, held := producerDrainHoldsRole(cfg, role, now); !held {
+			t.Errorf("%s is a producer and must be held by Drain mode", role)
+		}
+	}
+	for _, role := range drainUnheldRoles {
+		if _, held := producerDrainHoldsRole(cfg, role, now); held {
+			t.Errorf("%s must not be held by Drain mode", role)
+		}
+	}
+	rows := make([]FrontendClankerAgent, 0, len(drainHeldRoles)+len(drainUnheldRoles))
+	for _, role := range append(append([]string{}, drainHeldRoles...), drainUnheldRoles...) {
+		rows = append(rows, FrontendClankerAgent{Login: "alice", Role: role, Transport: "relay"})
+	}
+	stampClankerProducerDrain(rows, cfg, now)
+	for i, r := range rows {
+		if want := i < len(drainHeldRoles); (r.PauseSource == pauseSourceDrain) != want {
+			t.Errorf("Clanker row %s: pauseSource %q, want marked=%v", r.Role, r.PauseSource, want)
+		}
+	}
+}
+
+// brainstorm is exempt because it is on the exempt list, not because it
+// happens to be unclassified: classing it a producer does not make Drain mode
+// hold it, on any path.
+func TestDrainNeverHoldsExemptBrainstormOnAnyPath(t *testing.T) {
+	s, g := drainTestServer(t)
+	cfg := s.deps.Config
+	cfg.Agents["brainstorm"] = config.AgentConfig{Role: "brainstorm", Enabled: true, QueueEffect: config.QueueEffectProduces}
+	cfg.Agents["brainstorm-2"] = config.AgentConfig{Role: "brainstorm", Enabled: true, ReplicaOf: "brainstorm", QueueEffect: config.QueueEffectProduces}
+	cfg.Agents["ideas"] = config.AgentConfig{Role: "brainstorm", Enabled: true, QueueEffect: config.QueueEffectProduces}
+	for _, name := range []string{"strategist", "guide", "operations", "architect"} {
+		cfg.Agents[name] = config.AgentConfig{Role: name, Enabled: true}
+	}
+	for modeName, mode := range g.Modes {
+		for _, name := range []string{"brainstorm", "brainstorm-2", "ideas", "guide", "operations", "architect"} {
+			mode.Cadences[name] = "2h"
+		}
+		g.Modes[modeName] = mode
+	}
+
+	st := engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200})
+	if len(st.Exempt) != 1 || st.Exempt[0] != "brainstorm" {
+		t.Fatalf("exempt list reported = %v, want [brainstorm]", st.Exempt)
+	}
+	now := time.Now().UTC()
+
+	// In-pod agents: the cadence of every exempt agent is untouched, and the
+	// reclassified and unchanged producers are paused.
+	for modeName, mode := range g.Modes {
+		for _, exempt := range []string{"brainstorm", "brainstorm-2", "ideas"} {
+			if got := mode.Cadences[exempt]; got != "2h" {
+				t.Errorf("mode %s: exempt %s cadence = %q, want its 2h untouched", modeName, exempt, got)
+			}
+			if _, saved := g.ProducerHold.Saved[modeName][exempt]; saved {
+				t.Errorf("mode %s: exempt %s was saved by the hold", modeName, exempt)
+			}
+		}
+		for _, held := range []string{"strategist", "guide", "operations", "architect"} {
+			if got := mode.Cadences[held]; got != "pause" {
+				t.Errorf("mode %s: producer %s cadence = %q, want pause", modeName, held, got)
+			}
+		}
+	}
+	// Status rows: no drain marker on an exempt agent, marker on the others.
+	rows := map[string]FrontendAgent{}
+	for _, a := range buildAgents(nil, cfg, governor.State{Mode: "busy"}) {
+		rows[a.Name] = a
+	}
+	for _, exempt := range []string{"brainstorm", "brainstorm-2", "ideas"} {
+		if rows[exempt].PauseSource != "" {
+			t.Errorf("exempt %s carries the drain marker %q", exempt, rows[exempt].PauseSource)
+		}
+	}
+	// (operations has no card in this fixture's pack; its hold is asserted on
+	// the cadence above and its class below.)
+	if got := string(agentQueueEffect(cfg, "operations")); got != config.QueueEffectProduces {
+		t.Errorf("operations class = %q, want produces", got)
+	}
+	for _, held := range []string{"guide", "architect"} {
+		if rows[held].PauseSource != pauseSourceDrain || rows[held].Effect != config.QueueEffectProduces {
+			t.Errorf("%s = effect %q pauseSource %q, want a producer marked drain", held, rows[held].Effect, rows[held].PauseSource)
+		}
+	}
+	// Even a stale mark and a saved cadence do not mark an exempt agent.
+	forced := FrontendAgent{Name: "brainstorm", Effect: config.QueueEffectProduces, Enabled: true}
+	g.ProducerHold.Saved["busy"]["brainstorm"] = "2h"
+	stampProducerDrain(&forced, cfg, "busy", now)
+	if forced.PauseSource != "" {
+		t.Errorf("an exempt agent with a saved cadence was marked %q", forced.PauseSource)
+	}
+	delete(g.ProducerHold.Saved["busy"], "brainstorm")
+
+	// Relay and lane: never held.
+	for _, role := range []string{"brainstorm", "brainstorm-2", "ideas"} {
+		if _, held := producerDrainHoldsRole(cfg, role, now); held {
+			t.Errorf("relay role %s is held by Drain mode", role)
+		}
+	}
+	// One-shot turn: never refused.
+	if _, held := producerTurnHeld(cfg, "brainstorm", producerTurnProduce, now); held {
+		t.Error("a brainstorm producing turn is refused during Drain mode")
+	}
+	if _, held := producerTurnHeld(cfg, "guide", producerTurnProduce, now); !held {
+		t.Error("a guide producing turn is not refused during Drain mode")
+	}
+}
+
+func TestProducerAllowedAnswersDrainExemptForBrainstorm(t *testing.T) {
+	s := drainRoleWorkServer(t)
+	cfg := s.deps.Config
+	cfg.Agents["brainstorm"] = config.AgentConfig{Role: "brainstorm", Enabled: true}
+	cfg.Agents["guide"] = config.AgentConfig{Role: "guide", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = append(cfg.Hub.ClankerAgentRoles, "brainstorm", "guide")
+	cfg.Hub.ClankerAgentGrants = append(cfg.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "alice", Role: "brainstorm"},
+		config.ClankerAgentGrant{Login: "alice", Role: "guide"})
+
+	if got := producerAllowed(t, s, "role=brainstorm", "alice"); !got.Allowed || got.Exemption != "" || got.Reason != "" {
+		t.Fatalf("brainstorm without drain = %+v, want plainly allowed with no exemption", got)
+	}
+	until := drainDeadline(time.Hour)
+	setDrain(cfg, until)
+	got := producerAllowed(t, s, "role=brainstorm", "alice")
+	if !got.Allowed || got.Refusal != "" || got.Exemption != producerDrainExempt {
+		t.Fatalf("brainstorm during drain = %+v, want allowed with exemption %q", got, producerDrainExempt)
+	}
+	if got.Drain == nil || !strings.Contains(got.Reason, "exempt") || !strings.Contains(got.Reason, until.Format(time.RFC3339)) {
+		t.Fatalf("brainstorm during drain: drain=%+v reason=%q, want the drain block and a reason saying it is exempt", got.Drain, got.Reason)
+	}
+	// guide is a producer now: its turn is refused.
+	if got := producerAllowed(t, s, "role=guide", "alice"); got.Allowed || got.Refusal != taskUnavailableProducerDrain || got.QueueEffect != config.QueueEffectProduces {
+		t.Fatalf("guide during drain = %+v, want refused as a producer", got)
+	}
+
+	// The list is configuration: replacing it un-exempts brainstorm and
+	// exempts what it names; an empty list exempts nothing.
+	cfg.Governor.DrainExemptRoles = &[]string{" Guide "}
+	if got := producerAllowed(t, s, "role=guide", "alice"); !got.Allowed || got.Exemption != producerDrainExempt {
+		t.Fatalf("guide on the configured exempt list = %+v, want allowed as exempt", got)
+	}
+	if got := producerAllowed(t, s, "role=brainstorm", "alice"); got.Allowed {
+		t.Fatalf("brainstorm off the configured exempt list = %+v, want its producing turn refused", got)
+	}
+	cfg.Governor.DrainExemptRoles = &[]string{}
+	if got := producerAllowed(t, s, "role=guide", "alice"); got.Allowed {
+		t.Fatalf("an empty exempt list still exempted guide: %+v", got)
+	}
+}
+
+// architect is a producer and is not exempt (owner's decision). The
+// consequence is deliberate: an architect relay does no fix-PR rework during
+// Drain mode, asked for or pushed. The same contributor's drainer relay
+// still takes the fix.
+func TestDrainArchitectRelayDoesNoFixPRWork(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	architect := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	architect.role = "architect"
+	scanner := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now().Add(-time.Minute))
+	scanner.role = "scanner"
+	setDrain(s.deps.Config, drainDeadline(time.Hour))
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 30, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
+
+	if msg := hub.selectFixOnlyTask(architect); msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableProducerDrain {
+		t.Fatalf("architect relay asking for rework during drain = %+v, want %q", msg, taskUnavailableProducerDrain)
+	}
+	if msg := hub.selectTask(architect); msg == nil || msg.Reason != taskUnavailableProducerDrain {
+		t.Fatalf("architect relay asking for work during drain = %+v, want %q", msg, taskUnavailableProducerDrain)
+	}
+	hub.dispatchFixes([]*ContributorConnection{architect}, false)
+	if len(*got) != 0 {
+		t.Fatalf("an architect relay was pushed a fix during drain: %d dispatches", len(*got))
+	}
+	// The architect is the fresher connection, and is still passed over.
+	hub.dispatchFixes([]*ContributorConnection{architect, scanner}, false)
+	if len(*got) != 1 {
+		t.Fatalf("the contributor's drainer relay must take the fix during drain, got %d dispatches", len(*got))
+	}
+}
