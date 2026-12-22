@@ -29,6 +29,7 @@ const src = [
   'function fetchStageTracker() { fetched++; }',
   'function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }',
   line('STAGE_TRACKER_TERMINAL'),
+  line('STAGE_TRACKER_ASK_MODS'),
   line('STAGE_TRACKER_DECISION_STAGES'),
   line('STAGE_TRACKER_DELEGATE_ALL_MIN'),
   pick(/function stageTrackerRefOf\(item\) \{[^\n]*\n/, 'stageTrackerRefOf'),

@@ -822,6 +822,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// same config path the governor hub settings use, and refuses the live
 	// runner on a block. Owner-only (requireOwnerRole inside).
 	s.mux.HandleFunc("POST /api/contribute/clanker-grant", s.handleContributeClankerGrant)
+	// GET on the verdict path is the capability probe the off-pod reviewer
+	// client (bin/hive-review-verdict.sh) sends before it delivers
+	// perspectives one at a time: it names the protocol options the route
+	// honours (post_comment) and reads nothing, so a client facing an older
+	// hive falls back to its single combined submission instead of learning
+	// the gap by posting one comment per perspective. Registered last so the
+	// api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
 }
 
 var (

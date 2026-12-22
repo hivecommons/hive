@@ -382,6 +382,11 @@ type ContributorCapabilities struct {
 	// It is distinct from the protocol version and lets the hub see which release
 	// a connected client is on. Optional; an older relay omits it.
 	RelayVersion string `json:"relay_version,omitempty"`
+	// RelayStartedAt is when the relay process started (RFC 3339, the relay's
+	// relayStartedAt). It is the same on every reconnect of one process and new
+	// after a restart, so the audit log can tell a relay restart from a dropped
+	// socket. Display-only: admission and dispatch never read it.
+	RelayStartedAt string `json:"relay_started_at,omitempty"`
 	// RelayCapabilities is the relay's OUTBOUND capability set — the mirror of the
 	// hub's server_capabilities (serverCapabilities()), letting a relay name the
 	// negotiated features it actually implements rather than the hub inferring
@@ -501,6 +506,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		AgentCLIVersion:      sanitizeCapabilityField(c.AgentCLIVersion),
 		RelayProtocolVersion: sanitizeCapabilityField(c.RelayProtocolVersion),
 		RelayVersion:         sanitizeCapabilityField(c.RelayVersion),
+		RelayStartedAt:       sanitizeCapabilityField(c.RelayStartedAt),
 		RelayCapabilities:    sanitizeCapabilityTokens(c.RelayCapabilities),
 		CredentialType:       sanitizeCapabilityField(c.CredentialType),
 		IsolationClass:       sanitizeCapabilityField(c.IsolationClass),

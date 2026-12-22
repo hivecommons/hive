@@ -1212,7 +1212,7 @@ func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.Dispatc
 		// Bind an observed successful, worktree-verified edit to the exact
 		// actor/repo/head assignment; unsupported instrumentation is unknown.
 		if codeWork := trackerAssignedCodeWorker(status, it.Repo, it.Number, it.Head, fix.Agent, fix.Dispatched, now); codeWork != nil {
-			out.State, out.Caption, out.Active = "fixing", "Remediating · "+fix.Agent, true
+			out.State, out.Caption, out.Active = "fixing", stageTrackerRemediatingWord+" · "+fix.Agent, true
 			out.Source, out.ObservedAt = "fix-dispatch+"+codeWork.Source, timePtr(codeWork.At)
 			it.DisplayColumn = trackerNumberPRInProgress
 		}
@@ -1272,7 +1272,7 @@ func stageTrackerApplyCodeActivity(it *StageTrackerItem, dispatch review.Dispatc
 	// Replace generic or previously projected activity, not independent
 	// native facts such as a foreign bot conflict, hold or rebase episode.
 	if it.Stage == trackerNumberFixing && it.Superseded == nil &&
-		(it.Caption == "" || strings.HasPrefix(it.Caption, "Remediating") || strings.HasPrefix(it.Caption, "Remediation paused") || strings.HasPrefix(it.Caption, "Fixing") || activityCaption || out.Active) {
+		(it.Caption == "" || strings.HasPrefix(it.Caption, stageTrackerRemediatingWord) || strings.HasPrefix(it.Caption, "Remediation paused") || strings.HasPrefix(it.Caption, "Fixing") || activityCaption || out.Active) {
 		it.Caption = out.Caption
 		if out.Actor != "" && !out.Active {
 			it.Caption += " · " + out.Actor

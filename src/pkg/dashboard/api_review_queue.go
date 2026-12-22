@@ -12,7 +12,6 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
@@ -107,7 +106,7 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 		Verdicts:     artifact,
 		Dispatch:     dispatch,
 		ChangedPaths: ghpkg.CachedPRChangedPaths,
-		StageStore:   stagelabels.Shared(),
+		StageStore:   s.stageStoreOrShared(),
 		Now:          now,
 	}
 	if s != nil && s.deps != nil && s.deps.Config != nil {

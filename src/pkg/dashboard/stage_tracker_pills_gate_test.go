@@ -206,6 +206,7 @@ func TestStageTrackerDeferredPillsJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerTooltip"),
 		jsFunc(t, html, "stageTrackerChipsHtml"),
 		jsFunc(t, html, "stageTrackerNeedsAttention"),
+		stageTrackerHumanGateJS(t, html),
 	}, "\n") + `
 const HEAD = 'feedface0123456789abcdef0123456789abcdef';
 // In review, flagged: the server emptied modifiers and deferred both.
@@ -219,7 +220,12 @@ assert.ok(tip.includes(STAGE_TRACKER_DEFERRED_NOTE + 'sentinel, needs-human'), t
 assert.ok(!tip.includes('Flags:') && !tip.includes(STAGE_TRACKER_SENTINEL_TIP), tip);
 // At the gate the same row draws both and counts.
 const atGate = { kind: 'pr', stage: 85, modifiers: ['needs-human'], sentinel_alert: true, sentinel_reason: 'touches OWNERS', head: HEAD, repo: 'o/r', number: 140 };
-assert.ok(stageTrackerChipsHtml(atGate).includes('>needs human<'), stageTrackerChipsHtml(atGate));
+// needs-human is never a modifier chip now (one pill, one word): at the
+// gate the row draws the one human-gate pill instead, and before the gate
+// it draws neither.
+assert.ok(!stageTrackerChipsHtml(atGate).includes('>needs human<'), 'needs-human is never a chip: ' + stageTrackerChipsHtml(atGate));
+const gatePill = stageTrackerHumanGateHtml(atGate);
+assert.ok(gatePill.includes('class="ham-human-gate"') && gatePill.includes('>Needs human<') && gatePill.includes('data-ham-gate-reasons="decision sentinel"'), 'the gate draws the one pill: ' + gatePill);
 assert.ok(stageTrackerNeedsAttention(atGate));
 assert.ok(stageTrackerTooltip(atGate, Date.now()).includes(STAGE_TRACKER_SENTINEL_TIP));
 const gate80 = { kind: 'pr', stage: 80, modifiers: [], sentinel_alert: true, head: HEAD };
