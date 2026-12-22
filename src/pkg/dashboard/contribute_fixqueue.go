@@ -1441,11 +1441,17 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	} else {
 		// #25017: verify the push with GitHub off the session read loop.
 		h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, res, func(push string, checked bool) (string, bool) {
+			release := push
 			if !checked {
+				// The run log keeps the relay's own report when GitHub gave
+				// no answer (#25017), but the operator's row does not take
+				// a relay's word for a push: an end GitHub could not
+				// confirm reads as unknown (hivecommons/hive#26254).
 				push = relayPush
+				release = ""
 			}
 			// hivecommons/hive#26254: a released PR's row reads this answer.
-			h.noteReleaseEnded(prs, taskID, push)
+			h.noteReleaseEnded(prs, taskID, release)
 			return push, checked
 		})
 	}

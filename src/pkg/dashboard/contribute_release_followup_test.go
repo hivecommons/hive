@@ -310,3 +310,88 @@ func TestReleaseQueueDroppedItemIsNotRestored(t *testing.T) {
 		t.Fatalf("view = state %q progress %q", v.State, v.Progress)
 	}
 }
+
+// A release a relay already took is never handed out twice, whatever the
+// asking relay's push access: the ordinary rework requeue once re-offered a
+// taken release to a relay that could push the branch, which left the row
+// naming the earlier relay from the stale record while another relay worked
+// the item, and that run's end never reached the record. The row keeps
+// reading the taken run's outcome, and no requeue budget is spent.
+func TestReleaseQueueTakenReleaseIsNotRequeuedAsOrdinaryRework(t *testing.T) {
+	const head = "feedfacefeedfacefeedfacefeedfacefeedface"
+	hub, _, store := reworkHub(t)
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+	fixPRStates(hub, nil)
+	// This relay's contributor can push the branch, so the ordinary rework
+	// branch (not just the push-access check) would requeue the PR for it.
+	hub.fixPushAccessHook = fixAccessByLogin(nil, fixAccessAllowed)
+	key := stagelabels.Key("org/r", 333)
+	noteRework(store, "org/r", 333, stagelabels.ReturnedToContributor, "alice")
+	store.MarkNudged(key, head, 1, true, time.Now())
+	hub.ReleaseToQueue(RerouteRequest{Repo: "org/r", Number: 333, HeadSHA: head, Author: "alice", By: "writer", Reason: "conflicting"})
+	// A relay took it and its run ended without a push; the completion took
+	// the item out of the queue.
+	store.NoteQueueReleaseTaken(key, "bee1", "fix-1", time.Now().Add(-time.Minute))
+	store.NoteQueueReleaseEnded(key, "fix-1", stagelabels.QueueReleaseNotPushed, time.Now())
+	hub.fixQueue().RemoveFor("", "org/r", 333, fixRemoveReasonCleared)
+
+	c := fixConn(hub, "bee2", fixCaps(capFixPRInterrupt), time.Now())
+	got := captureFixDispatch(hub)
+	if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+		t.Fatalf("a taken release was handed out again: %+v", msg.FixPRs)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("a taken release was dispatched: %+v", *got)
+	}
+	if hub.fixQueue().Pending("") {
+		t.Fatalf("a taken release was requeued as ordinary rework: %+v", hub.fixQueue().Queued(""))
+	}
+	rec, _ := store.Get(key)
+	if rel, ok := rec.QueueReleased(head); !ok || rel.TakenBy != "bee1" || rel.Outcome != stagelabels.QueueReleaseNotPushed {
+		t.Fatalf("release record = %+v ok=%v, want the taken run kept as it ended", rel, ok)
+	}
+	if rec.ReworkRequeue.Count != 0 {
+		t.Fatalf("skipping a taken release spent the requeue budget: %+v", rec.ReworkRequeue)
+	}
+}
+
+// When GitHub's push check cannot confirm a run's end, the relay's own
+// report still reaches the run log (#25017) but never the release's record:
+// a relay that claims a push it may not have made must not mark the
+// operator's release as pushed. The outcome reads unknown.
+func TestReleaseQueueUnconfirmedPushIsNotTakenAsPushed(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true}
+	srv, store := takeoverServer(t, mock)
+	hub := srv.contributeHub
+	hub.stageStore = store
+	key := stagelabels.Key("testorg/testrepo", 8)
+	store.Observe(key, stagelabels.ReturnedToContributor, "check-failing:lint")
+	bee2 := fixConn(hub, "bee2", fixCaps(capFixPRInterrupt), time.Now())
+	got := captureFixDispatch(hub)
+	// GitHub gives no answer for the run.
+	hub.fixPushCheckHook = func(string, []WSFixPR, time.Time) (string, bool) { return "", false }
+
+	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"release-queue","type":"pr"}`); w.Code != http.StatusOK {
+		t.Fatalf("release: code=%d body=%s", w.Code, w.Body.String())
+	}
+	hub.dispatchFixes([]*ContributorConnection{bee2}, false)
+	if len(*got) != 1 || len((*got)[0].FixPRs) != 1 {
+		t.Fatalf("dispatched = %+v, want the released PR", *got)
+	}
+	task := (*got)[0].TaskID
+	item := StageTrackerItem{Repo: "testorg/testrepo", Number: 8, Kind: "pr", Stage: 72}
+	actions := []OperatorAction{{Action: operatorActionReleaseQueue, Actor: "writer", At: time.Now(), Outcome: operatorActionOutcomeApplied, Detail: rowActionReleasedToQueue, Stage: 72}}
+
+	// The relay's terminal frame names the PR, which reads as a push from
+	// the frame alone. The record must not take that word for it.
+	hub.completeFixTaskFrame(bee2, WSMessage{TaskID: task, PRURL: "https://github.com/testorg/testrepo/pull/8", VerdictReason: "done"})
+	hub.fixPushChecks.Wait()
+	rec, _ := store.Get(key)
+	if rel, _ := rec.QueueReleased(""); rel.Outcome != stagelabels.QueueReleaseUnknown || rel.EndedAt.IsZero() {
+		t.Fatalf("release after an unconfirmed run = %+v, want ended unknown (not the relay's claimed push)", rel)
+	}
+	facts, _ := srv.operatorActionReleaseFactsFor(item, actions)
+	if v := releaseView(facts, time.Minute); v.State != operatorActionStateStuck || !strings.Contains(v.Progress, "could not confirm a push") {
+		t.Fatalf("view of an unconfirmed run = state %q progress %q", v.State, v.Progress)
+	}
+}

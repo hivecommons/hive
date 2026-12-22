@@ -48,8 +48,9 @@ func (h *ContributeWSHub) noteReleaseEnded(prs []WSFixPR, task, push string) {
 }
 
 // releaseDroppedHeadMoved is the Why of a released item dropped because the
-// PR's head moved under it (fixReasonStale says the same word).
-const releaseDroppedHeadMoved = "head-moved"
+// PR's head moved under it: the same word fixReasonStale returns
+// (fixStaleHeadMoved), declared once so the two spellings cannot drift.
+const releaseDroppedHeadMoved = fixStaleHeadMoved
 
 // noteReleaseDropped records that the released item it left the queue for
 // why before any relay took it (dropClosedFixes): what it was released for

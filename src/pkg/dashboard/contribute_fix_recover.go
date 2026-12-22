@@ -201,6 +201,16 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			n++
 			continue
 		}
+		if rel, standing := ai.Record.QueueReleased(ai.Record.NudgeHead); standing && !rel.TakenAt.IsZero() {
+			// A release a relay already took is never handed out twice, to
+			// any relay: this branch once re-offered it as ordinary rework,
+			// which left the row naming the earlier relay from the stale
+			// record while another relay worked the item, and that run's
+			// end never reached the record. The row says how the taken run
+			// ended and what to press (Adopt now, or a second release)
+			// (hivecommons/hive#26254).
+			continue
+		}
 		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
 		}
