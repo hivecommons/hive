@@ -108,7 +108,7 @@ var outboundSites = map[string]outboundSite{
 	"meetings.(*Client).post":                      filtered(),
 	"worksource.(*jiraSource).doJSON":              filtered(),
 	"worksource.linearGraphQL":                     filtered(),
-	"notify.(*Notifier).sendNtfy":                  via("notify.(*Notifier).Send", "ntfy alert"),
+	"notify.(*Notifier).deliverNtfy":               via("notify.(*Notifier).Send", "ntfy alert"),
 	"main.hubSelfReportRelay":                      via("hub.postHubGitHubIssue", "spoke self-report; the hub files it"),
 	"dashboard.(*Server).forwardFeedbackToHub":     via("hub.postHubGitHubIssue", "operator feedback; the hub files it"),
 	"notify.(*Notifier).postWebhook":               via("notify.(*Notifier).Send", "Slack and Discord webhook alert"),
