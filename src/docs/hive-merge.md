@@ -1693,6 +1693,31 @@ keep the front from being refreshed over and over
   hold also ends `preparationRefreshCoalesceMaxWait` after the owner's
   refresh, and any failed read, a repair owner or an invalid owner holds
   nothing.
+- *An App-authored owner is evaluated at the cadence of the lanes that wait
+  on it* ([#26044](https://github.com/hivecommons/hive/issues/26044)). Only
+  the self-authored lane evaluates an App-authored PR, and on a busy hive its
+  full pass comes round less often than the 30-minute hold above lasts, so a
+  ready owner sat unevaluated until a successor merged and made it stale
+  again. Each trusted-author and contributor lane pass over a repository now
+  ends by running the self-authored lane on the App-authored owner of every
+  destination its listed PRs target (INFO `automerge base preparation owner
+  given its turn`, with `from_lane`). The owner passes every gate of its own
+  lane; only when it is looked at changes. A turn is given at most once per
+  `preparationOwnerTurnMinInterval` (2 minutes) per destination, its merges
+  count against the calling lane's merge budget and reach that lane's audit
+  hook, and nothing runs when the self-authored lane is off for the hive
+  (`auto_merge.self_authored` off or ACMM below L6), when the pass's merge
+  budget is spent, or when the owner belongs to another lane (that lane
+  already evaluates it).
+- *The owner waits for a busy destination guard.* The guard that serializes
+  final admission per destination is a try-lock: a PR evaluated while another
+  lane holds it is skipped with `base-refresh:merge-guard`. For the
+  preparation owner that skip cost a whole pass, so the owner alone retries
+  every 250 ms for up to 20 seconds; it reads nothing about the PR until it
+  holds the guard. Every other PR still fails at once. If the guard stays
+  busy the owner is skipped as before and INFO `automerge base preparation
+  owner lost its turn to the destination guard` is written every time (the
+  lane's own skip line is logged once per PR and then drops to DEBUG).
 
 The persisted owner head is the **admitted source head**, so a different live
 head is not by itself a stale reservation: an App-authored refresh preserves
