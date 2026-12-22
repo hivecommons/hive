@@ -6432,6 +6432,9 @@ function detectCapabilities() {
     arch: process.arch,
     relay_protocol_version: RELAY_PROTOCOL_VERSION,
     relay_version: RELAY_VERSION,
+    // When this relay process started (hivecommons/hive#25839). Unchanged by a
+    // reconnect, new after a restart, so the hub's audit log can tell the two apart.
+    relay_started_at: relayStartedAt,
     // Outbound negotiated capability set: names the features this relay
     // implements so the hub gates on the advertised token, not a version proxy
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
