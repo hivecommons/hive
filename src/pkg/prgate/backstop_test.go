@@ -247,11 +247,12 @@ func (e *expiringSweepAPI) ListOpenPRs(ctx context.Context, repo string, limit i
 }
 
 func (e *expiringSweepAPI) HeadStatuses(ctx context.Context, repo, sha string) (map[string]Status, error) {
+	have, err := e.sweepAPI.HeadStatuses(ctx, repo, sha)
 	if e.expireOn == "statuses" {
 		e.cancel()
 		return nil, ctx.Err()
 	}
-	return e.sweepAPI.HeadStatuses(ctx, repo, sha)
+	return have, err
 }
 
 // When the sweep's own deadline expires mid-repo, the remaining heads are
