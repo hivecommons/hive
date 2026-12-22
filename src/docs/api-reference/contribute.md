@@ -94,7 +94,10 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 GitHub cannot confirm the caller's token right now, `500
 review_state_unreadable` when the reviewer lane cannot be read, `500
 internal_error` for a bug. A missing or rejected credential is still a plain
-`401`. The hive logs each 5xx it answers on these routes once (`worker route
+`401`. The claim's own refusals keep their claim-result shape (`status` and
+`reason`, no `reason_code`): a 409 `held`/`not_in_lane` and the claim's own
+429 `at_cap` are read from `status`, not the status code alone. The hive logs
+each 5xx it answers on these routes once (`worker route
 answered 5xx`, with route, instance, reason and duration). A `500` that is an
 HTML page with no `reason_code` came from the hosted Ingress, not the hive:
 see [When a worker route fails](../clanker-hive-agent-roles.md#when-a-worker-route-fails).

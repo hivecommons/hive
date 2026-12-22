@@ -207,13 +207,16 @@ func (s *Server) workerRoute(next http.HandlerFunc) http.HandlerFunc {
 					// fault to answer or to log as one.
 					panic(rec)
 				}
-				noteWorkerRouteReason(r, workerRouteReasonInternalError, "panic: "+panicText(rec))
+				detail := "panic: " + panicText(rec)
+				noteWorkerRouteReason(r, workerRouteReasonInternalError, detail)
 				if rw.status == 0 {
-					writeJSONStatus(rw, http.StatusInternalServerError, map[string]any{
-						"ok":                   false,
-						"error":                "the hive hit an internal error serving this worker route; it is logged on the hive",
-						workerRouteReasonField: workerRouteReasonInternalError,
-					})
+					// The same failure envelope as every other worker-route
+					// refusal, so a field added to it cannot miss the panic
+					// path. writeWorkerRouteFailure re-notes the identical
+					// reason and detail; the note above keeps them on the
+					// request even when the answer already began.
+					writeWorkerRouteFailure(rw, r, http.StatusInternalServerError, workerRouteReasonInternalError,
+						"the hive hit an internal error serving this worker route; it is logged on the hive", detail, 0)
 				}
 			}
 			s.logWorkerRouteFailure(r, st, rw.status, time.Since(start))
