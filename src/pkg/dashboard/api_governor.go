@@ -244,6 +244,11 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 		"stageAdoptionPersonRepos":      nonNilStrings(cfg.Governor.Labels.Stage.Adoption.PersonRepos),
 		"stageAdoptionPersonHumanRepos": nonNilStrings(cfg.Governor.Labels.Stage.Adoption.PersonHumanRepos),
 		"stageStalledRequireQuiet":      cfg.Governor.Labels.Stage.Stalled.IsRequireQuiet(),
+		// governor.labels.stage.keep_open_issues (hivecommons/hive#25910):
+		// the issue-side keep-open restage exemption, off by default. The
+		// issue stage sweep reads it live through its policy resolver, so a
+		// save here applies on the next sweep without a restart.
+		"stageKeepOpenIssues": cfg.Governor.Labels.Stage.KeepOpenIssues,
 		// governor.labels.stage.engine.mode: the ADR-0025 central stage
 		// engine's rollout switch (off | shadow | enforce).
 		"stageEngineMode":   cfg.Governor.Labels.Stage.Engine.EffectiveMode().String(),
@@ -985,6 +990,11 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 		StageAdoptionPersonHumanRepos *[]string `json:"stage_adoption_person_human_repos"`
 		// governor.labels.stage.stalled.require_quiet (hivecommons/hive#12534).
 		StageStalledRequireQuiet *bool `json:"stage_stalled_require_quiet"`
+		// governor.labels.stage.keep_open_issues (hivecommons/hive#25910):
+		// with it on, an issue carrying hive/keep-open is exempt from the
+		// 040-covered-by-pr restage as well as from every close helper; off
+		// by default, so the label only stops closes.
+		StageKeepOpenIssues *bool `json:"stage_keep_open_issues"`
 		// governor.labels.stage.engine.mode (ADR-0025): off | shadow | enforce.
 		StageEngineMode *string `json:"stage_engine_mode"`
 		// ReporterTrust (#9665) is pointer-typed per field for the same
@@ -1374,6 +1384,11 @@ func (s *Server) handleGovernorLabels(w http.ResponseWriter, r *http.Request) {
 	if body.StageStalledRequireQuiet != nil {
 		v := *body.StageStalledRequireQuiet
 		s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet = &v
+	}
+	if body.StageKeepOpenIssues != nil {
+		// The issue stage sweep resolves its policy live (cmd/hive
+		// installReviewRelaySettings), so the flip applies without a restart.
+		s.deps.Config.Governor.Labels.Stage.KeepOpenIssues = *body.StageKeepOpenIssues
 	}
 	if body.StageEngineMode != nil {
 		// The sweeps re-read this before every pass (cmd/hive
