@@ -379,7 +379,7 @@ every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 Not covered yet: the websocket relay's task selection and the hive's own
 agents still order issues by the earlier ranking (end-user issue, priority
 tier and label, age) and do not read stars, and the merge and branch-update
-order does not read the mark.
+order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
