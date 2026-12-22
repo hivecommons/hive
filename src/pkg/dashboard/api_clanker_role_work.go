@@ -1740,10 +1740,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 // page: a queue-depth autoscaler and lane_total read the true numbers even
 // when either list is truncated for the payload. Items settled after a push
 // are left out until their head moves or the settlement lapses (CI/review own
-// them meanwhile). The lane's actionable total (the board's own row count,
-// see clankerIssueLaneItems) is served by the snapshot, not returned here.
-func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal int) {
-	items, withheld, _ = s.clankerUnclaimedLane(ctx, role)
+// them meanwhile). actionableTotal is the board's own row count (see
+// clankerIssueLaneItems).
+func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit int) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal, withheldTotal, actionableTotal int) {
+	items, withheld, actionableTotal = s.clankerUnclaimedLane(ctx, role)
 	offerableTotal = len(items)
 	withheldTotal = len(withheld)
 	if limit > 0 && len(items) > limit {
@@ -1752,7 +1752,7 @@ func (s *Server) clankerUnclaimedItems(ctx context.Context, role string, limit i
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]
 	}
-	return items, withheld, offerableTotal, withheldTotal
+	return items, withheld, offerableTotal, withheldTotal, actionableTotal
 }
 
 // clankerUnclaimedLane builds the issue lane's whole unclaimed set, unpaged
