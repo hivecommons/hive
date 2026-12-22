@@ -78,4 +78,27 @@ func TestStageTrackerRowMovementWiring(t *testing.T) {
 	if theme := gutterTestFile(t, "theme/theme.go"); !strings.Contains(theme, `"--ham-row-flash-ms": {}`) || !strings.Contains(theme, `"--ham-row-hold-ms": {}`) {
 		t.Error("theme.go token allow-list lacks the row movement durations")
 	}
+	// The operator docs describe the hold, the flash and the reduced-motion
+	// path by their token names, and the copy inventory lists the two hidden
+	// words; neither may fall behind the behaviour pinned above.
+	doc := gutterTestFile(t, "../../docs/dashboard-sections/activity-monitor.md")
+	for _, want := range []string{"`--ham-row-flash-ms`", "`--ham-row-hold-ms`", "*new* or *removed*", "then removed without a collapse or fade"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("docs/dashboard-sections/activity-monitor.md does not describe row movement: missing %q", want)
+		}
+	}
+	if strings.Contains(doc, "departing rows only fade") {
+		t.Error("docs/dashboard-sections/activity-monitor.md still says departing rows only fade under reduced motion")
+	}
+	inv := gutterTestFile(t, "../../docs/dashboard-copy-inventory.md")
+	for _, want := range []string{"`.ham-row-say`", "STAGE_TRACKER_ROW_SAY_NEW", "STAGE_TRACKER_ROW_SAY_GONE"} {
+		if !strings.Contains(inv, want) {
+			t.Errorf("docs/dashboard-copy-inventory.md does not list the row movement words: missing %q", want)
+		}
+	}
+	// The allow-list is one sorted run; the two durations sit in their sorted
+	// place between the repo tints and the skeleton cycle.
+	if !strings.Contains(gutterTestFile(t, "theme/theme.go"), `"--ham-repo-tint-5": {}, "--ham-row-flash-ms": {}, "--ham-row-hold-ms": {}, "--ham-skeleton-cycle": {}`) {
+		t.Error("theme.go allow-list: the row movement durations are not in sorted position")
+	}
 }
