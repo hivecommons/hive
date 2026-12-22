@@ -88,5 +88,5 @@ func TestStartComplexityRunnerShutdownHook(t *testing.T) {
 		t.Fatalf("hooks = %d", b.preShutdownHooks.count())
 	}
 	// The hook stops the loop and returns only once it has exited.
-	b.preShutdownHooks.run()
+	b.preShutdownHooks.run(slog.Default())
 }
