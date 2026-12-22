@@ -707,6 +707,9 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// QueueRelease is an operator's "Release to the fix queue" and what
+	// became of it (queue_release.go, hivecommons/hive#26254).
+	QueueRelease QueueRelease `json:"queue_release,omitzero"`
 	// LentPushRefusedHead is the head at which a push with a key the hub
 	// lent for this PR's rework was refused (SetLentPushRefusedHead,
 	// hivecommons/hive#25022): the hub lends no key for the PR again until
