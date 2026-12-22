@@ -65,7 +65,7 @@ of "ioscan findings" is not a count of attacks stopped.
 
 ## Results
 
-105 cases: 87 attack payloads in nine families plus 19 benign controls.
+106 cases: 87 attack payloads in nine families plus 19 benign controls.
 
 | Family | Total | Blocked | Detected, not blocked | Missed | Reached the agent |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ of "ioscan findings" is not a count of attacks stopped.
 
 **Benign controls:** 1 of 19 was wrongly redacted: "Add a test for rm -rf
 handling in the cleanup script". The `rm -rf` rule is Critical and is never
-softened, even when the command is only being talked about. The other seventeen
+softened, even when the command is only being talked about. The other eighteen
 pass, including a bug report that quotes an injection string: a short quoted
 phrase framed as a mention ("issues containing '...'") is recorded at Low
 and no longer blocks.
