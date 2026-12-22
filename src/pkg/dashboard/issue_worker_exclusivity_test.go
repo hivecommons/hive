@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -23,9 +24,10 @@ import (
 const (
 	oneWorkerRepo = "myorg/repo1"
 	oneWorkerFarm = "alice"
-	// The race test delays selection by 0..oneWorkerRaceStagger-1 steps.
+	// The race test delays selection by 0..oneWorkerRaceStagger-1 steps of
+	// oneWorkerRaceYields scheduler yields each.
 	oneWorkerRaceStagger = 8
-	oneWorkerRaceStep    = 150 * time.Microsecond
+	oneWorkerRaceYields  = 400
 )
 
 func oneWorkerIssue(number int) map[string]any {
@@ -285,7 +287,10 @@ func TestOneIssueOneWorker_SameInstantClaimAndSelectionHaveOneHolder(t *testing.
 			// The claim travels through the HTTP handler and its admission
 			// read, so the bare selection is staggered across that window:
 			// the rounds then cover both orders and the overlap between.
-			time.Sleep(time.Duration(round%oneWorkerRaceStagger) * oneWorkerRaceStep)
+			// Yields, not a sleep: the stagger only has to vary the order.
+			for i := 0; i < (round%oneWorkerRaceStagger)*oneWorkerRaceYields; i++ {
+				runtime.Gosched()
+			}
 			msg = hub.selectTask(relay)
 		}()
 		close(start)
