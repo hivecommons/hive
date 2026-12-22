@@ -121,9 +121,11 @@ type PRVerification struct {
 // same way — it cannot verify, so it must not grant trust.
 //
 // One failure is retried through another door. When the REST read is refused
-// because the hive's PRIMARY (hourly) REST budget is spent, the same pull
-// request is read once through GraphQL, which GitHub meters in a separate
-// bucket, and the same checks run on what it returns (see
+// because the hive's PRIMARY (hourly) REST budget is spent, or refused below
+// the hive's own critical reserve before it is even sent (apibudget_reserve.go,
+// hivecommons/hive#22866), the same pull request is read once through GraphQL,
+// which GitHub meters in a separate bucket and which the reserve does not
+// refuse, and the same checks run on what it returns (see
 // verifyReportedPRViaGraphQL). If that read fails too, or cannot be mapped to
 // the REST form with certainty, the result is the REST failure unchanged.
 func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expectedAuthor string) PRVerification {
@@ -140,7 +142,12 @@ func (c *Client) VerifyReportedPR(ctx context.Context, expectedRepo, prURL, expe
 
 	pr, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, "hive:pullrequest_verify"), ref.Owner, ref.Repo, ref.Number)
 	if err != nil {
-		if prVerifyPrimaryRateLimited(err) {
+		// A reserve refusal (ErrAPIBudgetReserve) is the transport refusing
+		// locally below github.api_critical, not GitHub answering: like a spent
+		// primary budget it means the PR itself was never looked at, and the
+		// reserve refuses only the core bucket — GraphQL spends another and is
+		// not refused — so the fallback answers it too (hivecommons/hive#26185).
+		if prVerifyPrimaryRateLimited(err) || errors.Is(err, ErrAPIBudgetReserve) {
 			// The REST budget for the hour is spent, so the PR itself was
 			// never looked at. GraphQL is a separate bucket: ask there once.
 			// Anything short of a settled lookup falls through to the REST
@@ -301,8 +308,9 @@ func prVerificationFromGraphQL(out prVerifyGraphQLResponse) (PRVerification, err
 }
 
 // verifyReportedPRViaGraphQL is VerifyReportedPR's fallback for a REST read
-// refused by the primary rate limit (restErr). It reads the same pull request
-// once through GraphQL and runs the same base-repo and author checks. ok is
+// refused by the primary rate limit or below the hive's own critical reserve
+// (restErr). It reads the same pull request once through GraphQL and runs the
+// same base-repo and author checks. ok is
 // false when the read failed, returned no pull request, or could not be mapped
 // to the REST form; the caller then returns the REST failure it already has,
 // so nothing downstream sees a new kind of result. The fallback's own error is
