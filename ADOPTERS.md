@@ -30,7 +30,7 @@ These tiers define the allowed values for the **Maturity Level** column in the
 table above — they are not a separate list.
 
 ### 🥇 Production
-Organizations running Hive in production environments.
+Organizations running Hive in production environments. Organizations running a fork that reuses Hive's contracts (for example hive-lite) are listed here with the fork named in the description.
 
 ### 🥈 Pre-production
 Organizations using Hive in development, staging, or pilot

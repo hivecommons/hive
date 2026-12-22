@@ -31,6 +31,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Multi-spoke operation | Accepted direction; foundations available | See overlapping repository claims, shared capacity, and provider limits. | [#5691](https://github.com/hivecommons/hive/issues/5691) |
 | Backend capacity and placement | Accepted direction | Make scheduling respect model availability, quota, and policy. | [#5698](https://github.com/hivecommons/hive/issues/5698) |
 | Hosted onboarding | Available service; improvements continue | Try Hive without operating a cluster, subject to approval and capacity. | [Hosted onboarding](hosted-hub.md) |
+| Fork relationship (hive-lite) | Positioning recorded 2026-12-22; on-ramp while contract parity holds | Know how the lightweight fork relates to Hive, when an operator should move between them, and where fork-proven improvements land upstream. | [#24964](https://github.com/hivecommons/hive/issues/24964), [ROADMAP.md](../../ROADMAP.md#forks-and-lightweight-derivatives) |
 | Retrospective learning | Deterministic foundation; further work | Learn from completed tasks through reviewable findings and knowledge. | [Retro lane](retro-lane.md) |
 | Large-spoke reliability | Fixes and reference available; measurement continues | Handle a growing backlog without hiding or stranding the work. | [Scale envelope](scale-envelope.md) |
 
@@ -41,7 +42,6 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Token-metering sourcing | Design decision recorded; not a claim of full cutover | Reuse backend parsers while retaining Hive attribution, budgets, and price labels. | [ccusage design](design/token-metering-ccusage.md) |
 | Non-GitHub forge integration | Adapters available; complete hive operation not supported | Separate tracker/forge policy from GitHub-specific enumeration before widening deployment support. | [ADR-0005](adr/0005-forge-abstraction.md) |
 | Contributor distribution | Homebrew route shipped; later phases separate | Make installing and connecting contributor compute easier. | [Distribution roadmap](https://github.com/hivecommons/hive/blob/v5/docs/contribute-distribution-roadmap.md) |
-| Fork relationship (hive-lite) | Positioning recorded 2026-12-22; on-ramp while contract parity holds | Know how the lightweight fork relates to Hive, when an operator should move between them, and where fork-proven improvements land upstream. | [#24964](https://github.com/hivecommons/hive/issues/24964), [ROADMAP.md](../../ROADMAP.md#forks-and-lightweight-derivatives) |
 
 ## Later
 

@@ -431,7 +431,8 @@ Direction:
 - **Hosted is the funnel, self-hosted is the destination.** The hosted hub
   exists to let adopters evaluate and run small hives without
   infrastructure; larger fleets are expected to graduate to a self-hosted
-  hub (as tunaos.org did). Feature work lands in the shared codebase so
+  hub (as tunaos.org did, before moving on to a fork; see
+  [Forks and lightweight derivatives](#forks-and-lightweight-derivatives)). Feature work lands in the shared codebase so
   both deployments stay equivalent.
 - **Fleet features land on the hosted hub first.** The v5 constellation
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
@@ -461,7 +462,7 @@ Direction:
 
 ## Forks and lightweight derivatives
 
-The project's flagship production adopter now runs a fork. tuna-os, whose
+The project's flagship production adopter now runs a fork. tunaos.org, whose
 self-hosted constellation (two ACMM L5/L6 spokes across 43 repositories)
 was the production evidence base for the accepted v5 constellation
 ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
@@ -478,16 +479,20 @@ upgrade, required checks moving hosts, a three-day sample).
 
 **Positioning (recorded 2026-12-22,
 [#26085](https://github.com/hivecommons/hive/issues/26085)).** hive-lite
-is an **on-ramp tier** for as long as contract parity holds — crux pinned
-and conformance-tested, stage labels with identical semantics, and the
-`human_merge_paths` names carried over — and is reclassified as a
-competitor if it forks labels and config instead of sharing contracts. The
+is an **on-ramp tier** if it carries over crux (version pinned), stage
+labels with identical semantics, and the `human_merge_paths` names, and
+only for as long as that contract parity holds. The RFC notes the fork has
+no `human_merge_paths` yet, so parity is a condition to verify, not an
+established fact. It is reclassified as a competitor if it forks labels
+and config instead of sharing contracts. This positioning is the
+strategist-recommended option A on #26085, recorded here without a
+separate maintainer ratification. The
 fork's stated upgrade triggers (a second writer, more than about five
 repositories, a need for self-generated work, a bad write the audit cannot
 explain, or a compliance ask) are the point at which an operator moves to
 the full hive; its sketched migration path (export SQLite items to stage
-labels, freeze lite writes, run hive report-only for a window, then
-switch) is recorded in the RFC reviews and is not an upstream-supported
+labels and a ledger comment, freeze lite writes, import holds, run hive
+report-only for a window, then switch) is recorded in the RFC reviews and is not an upstream-supported
 migration.
 
 **One home for proven upstream candidates.** Improvements proven in the
