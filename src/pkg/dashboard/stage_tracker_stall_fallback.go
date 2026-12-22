@@ -90,8 +90,13 @@ func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bo
 // fallbacks.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
+	return s.applyStallFallbackItems(ctx, s.buildStageTracker(status, store, now).Items, store, now)
+}
+
+// applyStallFallbackItems is applyStallFallbacks over a built item list.
+func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrackerItem, store *stagelabels.Store, now time.Time) int {
 	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts
-	for _, it := range s.buildStageTracker(status, store, now).Items {
+	for _, it := range items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
 		}

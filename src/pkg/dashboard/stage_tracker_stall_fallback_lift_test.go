@@ -114,23 +114,29 @@ func TestNeedsHumanRelabeledByOther(t *testing.T) {
 	// The fallback's own label may land at or before StallAt in GitHub's
 	// clock and be dropped from the events; a person's relabel is still seen.
 	person := []ghpkg.IssueEvent{{Event: "labeled", Label: "needs-human", At: since.Add(time.Second), Actor: "maintainer"}}
-	if !needsHumanRelabeledByOther(person, lift305App) {
+	if !needsHumanRelabeledByOther(person, lift305App, since) {
 		t.Fatalf("a person labeled needs-human: needsHumanRelabeledByOther = false, want true")
 	}
 	noActor := []ghpkg.IssueEvent{{Event: "labeled", Label: "needs-human", At: since.Add(time.Second)}}
-	if !needsHumanRelabeledByOther(noActor, lift305App) {
+	if !needsHumanRelabeledByOther(noActor, lift305App, since) {
 		t.Errorf("labeled by an unnamed actor: needsHumanRelabeledByOther = false, want true")
 	}
 	sameName := []ghpkg.IssueEvent{{Event: "labeled", Label: "needs-human", At: since.Add(time.Second), Actor: "danathar-atomic-hive"}}
-	if !needsHumanRelabeledByOther(sameName, lift305App) {
+	if !needsHumanRelabeledByOther(sameName, lift305App, since) {
 		t.Errorf("a person named like the app labeled needs-human: needsHumanRelabeledByOther = false, want true")
 	}
+	// An agent's needs-human arrives through the label relay as the App, after
+	// the fallback's own labeling: it keeps the label too.
+	relayed := []ghpkg.IssueEvent{{Event: "labeled", Label: "needs-human", At: since.Add(10 * time.Minute), Actor: "danathar-atomic-hive", ActorIsBot: true}}
+	if !needsHumanRelabeledByOther(relayed, lift305App, since) {
+		t.Errorf("the App labeled needs-human 10 minutes after the fallback: needsHumanRelabeledByOther = false, want true")
+	}
 	quiet := []ghpkg.IssueEvent{
-		{Event: "labeled", Label: "needs-human", At: since.Add(10 * time.Minute), Actor: "danathar-atomic-hive", ActorIsBot: true}, // the fallback's own label
+		{Event: "labeled", Label: "needs-human", At: since.Add(2 * time.Second), Actor: "danathar-atomic-hive", ActorIsBot: true}, // the fallback's own label
 		{Event: "labeled", Label: "reviewer-passed", At: since.Add(time.Hour), Actor: "maintainer"},
 		{Event: "unlabeled", Label: "needs-human", At: since.Add(2 * time.Hour), Actor: "maintainer"},
 	}
-	if needsHumanRelabeledByOther(quiet, lift305App) {
+	if needsHumanRelabeledByOther(quiet, lift305App, since) {
 		t.Errorf("only the app's own label and other events: needsHumanRelabeledByOther = true, want false")
 	}
 }
@@ -267,5 +273,37 @@ func TestLiftStallFallbackNeedsHumanKeepsLabel(t *testing.T) {
 		if after, _ := s.stageStore.Get(stagelabels.Key(it.Repo, it.Number)); after.StallAction != stagelabels.StallActionNeedsHuman {
 			t.Errorf("%s: ledger StallAction = %q, want unchanged", name, after.StallAction)
 		}
+	}
+}
+
+func TestLiftStallFallbackNeedsHumanKeepsRelayedAgentLabel(t *testing.T) {
+	relayed := map[string]any{
+		"event": "labeled", "created_at": lift305StallAt.Add(time.Hour).Format(time.RFC3339),
+		"label": map[string]any{"name": "needs-human"}, "actor": map[string]any{"login": lift305App, "type": "Bot"},
+	}
+	f := &liftForge{reviews: []map[string]any{liftReview("Reviewer adjudication: REPAIR - x")}, timeline: []map[string]any{relayed}}
+	s, it, rec := liftServer(t, f)
+	if s.liftStallFallbackNeedsHuman(context.Background(), it, rec) || f.removals() != 0 {
+		t.Errorf("an agent's relayed needs-human was lifted (removals = %d), want it kept", f.removals())
+	}
+}
+
+// A lift in the sweep spends the write budget, is not counted as a fallback,
+// and does not stop the sweep from reaching the items after it.
+func TestApplyStallFallbackItemsLiftAccounting(t *testing.T) {
+	f := &liftForge{reviews: []map[string]any{liftReview("Reviewer adjudication: DE-ESCALATE - evidence: x")}}
+	s, it, _ := liftServer(t, f)
+	store := s.stageStoreOrShared()
+	other := it
+	other.Number = 8 // no ledger record: the sweep skips it
+	got := s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it, other}, store, lift305StallAt.Add(time.Hour))
+	if got != 0 {
+		t.Errorf("applyStallFallbackItems = %d, want 0: a lift is not a fallback", got)
+	}
+	if f.removals() != 1 {
+		t.Errorf("needs-human removals = %d, want 1", f.removals())
+	}
+	if rec, _ := store.Get(stagelabels.Key(it.Repo, it.Number)); rec.StallAction != stagelabels.StallActionNeedsHumanLifted {
+		t.Errorf("ledger StallAction = %q, want %q", rec.StallAction, stagelabels.StallActionNeedsHumanLifted)
 	}
 }

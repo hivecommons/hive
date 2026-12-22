@@ -74,16 +74,26 @@ func sameHiveLogin(a, b string) bool {
 	return norm(a) != "" && norm(a) == norm(b)
 }
 
-// needsHumanRelabeledByOther reports whether anyone but appLogin labeled
-// needs-human in events (the timeline after the stall fallback's StallAt). The
-// actor must be a bot account named appLogin: a person whose login equals the
-// App's slug is still someone else. The
-// fallback's own labeling is the app's, so it is ignored whether or not
-// GitHub's timestamp falls inside the window; an event with no named actor
-// counts as someone else's, so the lift errs toward keeping the label.
-func needsHumanRelabeledByOther(events []ghpkg.IssueEvent, appLogin string) bool {
+// stallFallbackLabelSkew is how long after the ledger's StallAt the fallback's
+// own needs-human labeling may land in GitHub's clock.
+const stallFallbackLabelSkew = time.Minute
+
+// needsHumanRelabeledByOther reports whether needs-human was labeled again
+// after the stall fallback's own labeling (events are the timeline after
+// since, the ledger's StallAt). Only the author App's labeled event within
+// stallFallbackLabelSkew of since is the fallback's own. Any later labeled
+// event counts whoever the actor is: an agent's request for attention reaches
+// GitHub through the label relay as the hive App, so the actor cannot tell
+// it from the fallback, and the lift errs toward keeping the label. A person
+// whose login equals the App's slug, or an event with no named actor, is
+// someone else's.
+func needsHumanRelabeledByOther(events []ghpkg.IssueEvent, appLogin string, since time.Time) bool {
 	for _, e := range events {
-		if e.Event == "labeled" && strings.EqualFold(e.Label, config.DefaultNeedsHumanLabel) && !(e.ActorIsBot && sameHiveLogin(e.Actor, appLogin)) {
+		if e.Event != "labeled" || !strings.EqualFold(e.Label, config.DefaultNeedsHumanLabel) {
+			continue
+		}
+		own := e.ActorIsBot && sameHiveLogin(e.Actor, appLogin) && !e.At.After(since.Add(stallFallbackLabelSkew))
+		if !own {
 			return true
 		}
 	}
@@ -123,9 +133,9 @@ func (s *Server) liftStallFallbackNeedsHuman(ctx context.Context, it StageTracke
 		s.logger.Warn("stall fallback lift: reading the timeline failed", "repo", it.Repo, "number", it.Number, "error", err)
 		return false
 	}
-	// The fallback's needs-human is the author App's; the reviewer App never
-	// labels it, so a label from any other actor keeps it.
-	if needsHumanRelabeledByOther(events, appLogin) {
+	// Only the fallback's own labeling (the author App, at StallAt) may be
+	// on the timeline; any later needs-human label keeps it.
+	if needsHumanRelabeledByOther(events, appLogin, rec.StallAt) {
 		return false
 	}
 	if err := gh.RemoveLabel(ctx, it.Repo, it.Number, config.DefaultNeedsHumanLabel); err != nil { // writeback:solicited lifts the stall fallback's own needs-human after the adjudicator cleared the head (#25831)
