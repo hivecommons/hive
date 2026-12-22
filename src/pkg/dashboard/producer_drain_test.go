@@ -68,10 +68,15 @@ func TestDrainHandsProducerRelayNoTaskAndNamesDrain(t *testing.T) {
 	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableProducerDrain {
 		t.Fatalf("producer relay during drain = %+v, want task_unavailable %q", msg, taskUnavailableProducerDrain)
 	}
-	for _, want := range []string{"Drain mode", "quality", until.Format(time.RFC3339), drainTestReason} {
+	for _, want := range []string{"Drain mode", "quality", until.Format(time.RFC3339)} {
 		if !strings.Contains(msg.Message, want) {
 			t.Errorf("refusal %q does not name %q", msg.Message, want)
 		}
+	}
+	// The operator's free-text reason is owner-only (#23234): the refusal a
+	// relay sees names the deadline, never the reason.
+	if strings.Contains(msg.Message, drainTestReason) {
+		t.Errorf("refusal %q leaks the owner-only reason %q", msg.Message, drainTestReason)
 	}
 	// A fix-only ask and a review ask are new work too.
 	if got := hub.selectFixOnlyTask(drainRelay("quality")); got == nil || got.Reason != taskUnavailableProducerDrain {
@@ -210,8 +215,11 @@ func TestDrainRoleWorkOffersProducerNothingAndStillServesDrainer(t *testing.T) {
 	if held.Refusal != taskUnavailableProducerDrain || !strings.Contains(held.Reason, "Drain mode") {
 		t.Fatalf("held listing does not name drain: refusal=%q reason=%q", held.Refusal, held.Reason)
 	}
-	if held.Drain == nil || !held.Drain.Engaged || held.Drain.Until != until.Format(time.RFC3339) || held.Drain.Reason != drainTestReason {
-		t.Fatalf("drain block = %+v, want engaged until %s with the reason", held.Drain, until.Format(time.RFC3339))
+	if held.Drain == nil || !held.Drain.Engaged || held.Drain.Until != until.Format(time.RFC3339) {
+		t.Fatalf("drain block = %+v, want engaged until %s", held.Drain, until.Format(time.RFC3339))
+	}
+	if held.Reason != "" && strings.Contains(held.Reason, drainTestReason) {
+		t.Fatalf("held listing reason %q leaks the owner-only reason", held.Reason)
 	}
 
 	// A new claim is refused with the same named reason.
@@ -255,7 +263,7 @@ func producerAllowed(t *testing.T, s *Server, query, user string) producerAllowe
 	return out
 }
 
-func TestProducerAllowedAnswersNotAllowedWithUntilAndReasonDuringDrain(t *testing.T) {
+func TestProducerAllowedAnswersNotAllowedWithUntilDuringDrain(t *testing.T) {
 	s := drainRoleWorkServer(t)
 	until := drainDeadline(2 * time.Hour)
 
@@ -268,8 +276,13 @@ func TestProducerAllowedAnswersNotAllowedWithUntilAndReasonDuringDrain(t *testin
 	if got.Allowed || got.Refusal != taskUnavailableProducerDrain {
 		t.Fatalf("during drain = %+v, want not allowed with refusal %q", got, taskUnavailableProducerDrain)
 	}
-	if got.Drain == nil || got.Drain.Until != until.Format(time.RFC3339) || got.Drain.Reason != drainTestReason {
-		t.Fatalf("drain block = %+v, want until %s and the reason", got.Drain, until.Format(time.RFC3339))
+	if got.Drain == nil || got.Drain.Until != until.Format(time.RFC3339) {
+		t.Fatalf("drain block = %+v, want until %s", got.Drain, until.Format(time.RFC3339))
+	}
+	// #23234: the operator's free-text reason is owner-only, so neither the
+	// drain block nor the refusal sentence carries it.
+	if strings.Contains(got.Reason, drainTestReason) {
+		t.Fatalf("answer leaks the owner-only reason: reason=%q", got.Reason)
 	}
 	if !strings.Contains(got.Reason, "Drain mode") || !strings.Contains(got.Reason, until.Format(time.RFC3339)) {
 		t.Fatalf("reason %q does not name Drain mode and its deadline", got.Reason)
@@ -569,16 +582,21 @@ func TestStatusProducerHoldCarriesReasonAndSetterForOwnerOnly(t *testing.T) {
 
 func TestProducerDrainMessageShape(t *testing.T) {
 	until := time.Date(2026, 12, 22, 16, 30, 0, 0, time.UTC)
+	// The operator's free-text reason never reaches these sentences: it is
+	// owner-only (#23234), so a hold set with one produces the same refusal.
 	got := producerDrainMessage("producer role quality", config.ProducerHoldConfig{Engaged: true, Until: &until, Reason: "  " + drainTestReason + " "})
-	want := "Drain mode is on until 2026-12-22T16:30:00Z (" + drainTestReason + "): producer role quality is paused so the backlog can empty. It resumes by itself when Drain mode ends."
+	want := "Drain mode is on until 2026-12-22T16:30:00Z: producer role quality is paused so the backlog can empty. It resumes by itself when Drain mode ends."
 	if got != want {
 		t.Fatalf("message = %q\nwant      %q", got, want)
+	}
+	if strings.Contains(got, drainTestReason) {
+		t.Fatalf("message %q leaks the owner-only reason", got)
 	}
 	bare := producerDrainMessage("x", config.ProducerHoldConfig{Engaged: true})
 	if !strings.HasPrefix(bare, "Drain mode is on "+producerDrainUntilReleased+": x is paused") {
 		t.Fatalf("unbounded, reasonless message = %q", bare)
 	}
-	if info := producerDrainInfoOf(config.ProducerHoldConfig{Engaged: true}); info.Until != "" || info.Reason != "" || !info.Engaged {
+	if info := producerDrainInfoOf(config.ProducerHoldConfig{Engaged: true, Reason: drainTestReason}); info.Until != "" || !info.Engaged {
 		t.Fatalf("info for an unbounded hold = %+v", info)
 	}
 }

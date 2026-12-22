@@ -276,17 +276,19 @@ run_producer() {
     bash "$ENTRY" 2>&1)" || prc=$?
 }
 
-# Drain mode on: the hive's own answer shape (producerAllowedResponse).
+# Drain mode on: the hive's own answer shape (producerAllowedResponse). The
+# drain block carries no reason: the operator's free-text reason is
+# owner-only (#23234), so the entry point can log only the deadline.
 rm -f "$panswer.code"
 cat >"$panswer" <<'JSON'
 {"role":"quality","allowed":false,"refusal":"producer_drain",
- "reason":"Drain mode is on until 2026-12-22T16:30:00Z (backlog at 400): the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
- "queue_effect":"produces","drain":{"engaged":true,"until":"2026-12-22T16:30:00Z","reason":"backlog at 400"}}
+ "reason":"Drain mode is on until 2026-12-22T16:30:00Z: the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
+ "queue_effect":"produces","drain":{"engaged":true,"until":"2026-12-22T16:30:00Z"}}
 JSON
 run_producer quality
 if [[ "$prc" == "0" ]]; then ok "drain: the entry point exits 0 so the scheduler does not retry a skipped run"; else bad "drain: exit $prc, want 0: $pout"; fi
 if grep -q '^PRODUCER_RESULT role=quality status=drained ' <<<"$pout"; then ok "drain: logs PRODUCER_RESULT role=quality status=drained"; else bad "drain: no status=drained result line: $pout"; fi
-if grep -q '^PRODUCER_RESULT .*until=2026-12-22T16:30:00Z reason=backlog at 400$' <<<"$pout"; then ok "drain: the result line carries the hive's until and reason"; else bad "drain: result line lacks until/reason: $pout"; fi
+if grep -q '^PRODUCER_RESULT .*until=2026-12-22T16:30:00Z$' <<<"$pout"; then ok "drain: the result line carries the hive's until"; else bad "drain: result line lacks until: $pout"; fi
 if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "drain: the agent turn is not started"; else bad "drain: the agent turn ran while the hive was draining"; fi
 if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "drain: no GitHub credential is staged for a skipped run"; else bad "drain: a GitHub token cache was staged before the drain answer"; fi
 if [[ ! -e "$phome/.config/hive/role-trust-header.txt" ]]; then ok "drain: the bearer header file is removed"; else bad "drain: the bearer header file was left behind"; fi
@@ -297,7 +299,7 @@ if grep -q '^/api/contribute/producer-allowed?role=quality auth=yes$' "$pseen"; 
 # and the entry point runs it, with nothing set on the job to say so.
 cat >"$panswer" <<'JSON'
 {"role":"dedupe","allowed":true,"queue_effect":"resolves",
- "drain":{"engaged":true,"until":"2026-12-22T16:30:00Z","reason":"backlog at 400"}}
+ "drain":{"engaged":true,"until":"2026-12-22T16:30:00Z"}}
 JSON
 run_producer dedupe
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=dedupe status=ok ' <<<"$pout"; then ok "drain: a dedupe turn the hive allows runs during Drain mode"; else bad "drain: dedupe exit $prc, turn marker $([[ -e "$tmp/producer-turn-ran" ]] && echo present || echo absent): $pout"; fi

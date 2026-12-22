@@ -60,7 +60,8 @@ export HIVE_AGENT_ID="contributor"
 export HIVE_AGENT_SESSION="clanker-producer-${ROLE}"
 export HIVE_CONTRIBUTOR_MODE="true"
 
-# ── Contributor config, same staging as scanner-entrypoint.sh ──
+# ── Contributor config: hub registration and identity (contributor.env +
+#    litellm.env from the secrets dir, the staging the relay image uses) ──
 cp "$SECRETS_DIR/contributor.env" "$CFG/contributor.env"
 cp "$SECRETS_DIR/litellm.env" "$CFG/litellm.env"
 chmod 600 "$CFG/contributor.env" "$CFG/litellm.env"
@@ -152,9 +153,8 @@ else
     DRAIN_REASON="$(drain_field reason)"
     if [ "$DRAIN_REFUSAL" = "producer_drain" ]; then
       DRAIN_UNTIL="$(drain_field drain.until)"
-      DRAIN_WHY="$(drain_field drain.reason)"
       echo "[producer] Drain mode is on: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
-      result drained 0 "until=${DRAIN_UNTIL:-none} reason=${DRAIN_WHY:-none}"
+      result drained 0 "until=${DRAIN_UNTIL:-none}"
     fi
     echo "[producer] hive refused a $ROLE producer turn: ${DRAIN_REASON:-unparseable producer-allowed answer}"
     result refused 2 "reason=${DRAIN_REASON:-unparseable-producer-allowed-answer}"
@@ -189,7 +189,9 @@ echo "username=${GIT_USER}"
 echo "password=\$(cat '${GH_CACHE}')"
 CREDEOF
 chmod 700 "$CRED"
-git config --global credential.helper "$CRED"
+# Scoped to github.com: the helper hands out the contributor's GitHub token,
+# so it must answer no other host the turn's git may contact.
+git config --global credential.https://github.com.helper "$CRED"
 
 # ── Seed the claude CLI config exactly as the container entrypoint does ──
 python3 - <<'SEEDCLAUDE' 2>/dev/null || true
