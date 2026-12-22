@@ -48,9 +48,9 @@ type Store struct {
 	compaction      *JournalCompaction
 	compactErr      error
 	compactFailedAt time.Time
-	// lockBusyUntil is set when a wait for the writer lock timed out; until
-	// then writerLock refuses without waiting again.
-	lockBusyUntil time.Time
+	// heldLock is the journal's lock file while this store holds its writer
+	// lock, so a write can confirm the lock file was not replaced under it.
+	heldLock *os.File
 }
 
 // maybeCompactLocked compacts a journal near its bounds; after a failure it
@@ -79,17 +79,24 @@ func (s *Store) HasEvent(id string) bool {
 	return ok
 }
 
+// EnsureIntent records the dispatch enumerator's intent for a piece of work
+// the first time it is seen, and a new generation when its plan binding
+// changed. An intent that is already recorded and needs no new generation is
+// answered from memory: no file lock, no journal read.
 func (s *Store) EnsureIntent(i Intent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if previous, ok := s.intents[i.Key]; ok && !enumeratorIntentChanged(previous, i) {
+		return nil
+	}
 	unlock, err := s.writerLock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	// The lock replayed whatever another writer appended, so decide again.
 	if previous, ok := s.intents[i.Key]; ok {
-		if previous.Provenance == "dispatch-enumerator" && i.Provenance == previous.Provenance && !previous.ScopeKnown &&
-			(previous.Plan != i.Plan || previous.PlanNode != i.PlanNode || previous.PlanRevision != i.PlanRevision) {
+		if enumeratorIntentChanged(previous, i) {
 			now := i.ObservedAt
 			i.Generation, i.ObservedAt = previous.Generation+1, previous.ObservedAt
 			return s.appendLocked(Event{Version: SchemaVersion, ID: fmt.Sprintf("dispatch-intent/%s/%d", i.Key, i.Generation), At: now, Intent: &i})
@@ -97,6 +104,13 @@ func (s *Store) EnsureIntent(i Intent) error {
 		return nil
 	}
 	return s.appendLocked(Event{Version: SchemaVersion, ID: "dispatch-intent/" + i.Key, At: i.ObservedAt, Intent: &i})
+}
+
+// enumeratorIntentChanged reports whether the enumerator's own unknown-scope
+// intent has to move to a new generation because its plan binding changed.
+func enumeratorIntentChanged(previous, next Intent) bool {
+	return previous.Provenance == "dispatch-enumerator" && next.Provenance == previous.Provenance && !previous.ScopeKnown &&
+		(previous.Plan != next.Plan || previous.PlanNode != next.PlanNode || previous.PlanRevision != next.PlanRevision)
 }
 
 func (s *Store) Intent(key string) (Intent, bool) {
@@ -576,6 +590,9 @@ func (s *Store) appendLocked(e Event) error {
 		return fmt.Errorf("integration journal byte bound reached; observations unavailable, retain audit and disable enforcement")
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return err
+	}
+	if err := s.writerLockStillOurs(); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)

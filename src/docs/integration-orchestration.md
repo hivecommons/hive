@@ -327,6 +327,21 @@ never deleted by hive.
 - `POST /api/integration-orchestration/reconcile`: bounded observation repair;
   shared with the governor's three-minute minimum reconciliation cadence.
 
+An issue carries no base. Work in an enrolled repository is attributed to that
+repository's one enrolled base, whatever branch its pull request is later
+opened against; work in a repository with no enrolled scope is not evaluated
+and does not touch the journal. A scope whose base is no longer the branch the
+hive works on therefore still covers every issue of its repository: remove or
+update it.
+
+Recording and checking are separate. A dispatch records the intent: the
+governor's kick enumeration, the claim admission callback and a new
+contributor lease, once per piece of work. The surfaces that only look (the
+contributor queue and status projections, the role-work lane listings and the
+selector's candidate scan) check without writing. Work that no dispatch has
+recorded yet is reported there as would-block with "qualified change intent
+unavailable".
+
 Dispatch creates unknown-scope intents for previously unseen canonical work and
 attaches an existing approved DAG when a canonical issue/external-ref binding is
 available. Ambiguous/missing bindings remain unknown, not invented dependencies.
@@ -497,15 +512,44 @@ admission fail explicitly; audit is retained and disabling remains possible.
 The wait for the journal's file lock (`<journal>.lock`) is bounded. A writer
 waits at most 2 seconds for it, then fails that one operation with "integration
 journal writer lock is held by another writer" and refuses further operations
-without waiting for the next 5 seconds. Reads of the state already replayed are
-not affected. If the lock is busy when the hive first opens the journal, the
-open is tried again 15 seconds later, and on each later use, until it succeeds;
-no restart is needed once the lock is free. While the journal is unavailable,
-`advisory` mode keeps dispatching and records the would-block reason
-"integration ledger unavailable", and `enforce` mode refuses the enrolled
-scopes with that reason. A lock that stays busy means another process holds
-it, or a lock was left behind on a shared volume by a process that is gone; the
-hive does not break such a lock itself.
+without waiting for the next 5 seconds. If the lock is busy when the hive first
+opens the journal, the open is tried again 15 seconds later, and on each later
+use, until it succeeds; no restart is needed once the lock is free. While the
+journal is unavailable, `advisory` mode keeps dispatching and records the
+would-block reason "integration ledger unavailable", and `enforce` mode refuses
+the enrolled scopes with that reason.
+
+Reads never take the file lock. An admission check, an already recorded
+intent, the inspector and every decision that does not append a reservation
+are answered from the state the process has replayed; only an append takes the
+lock, and the lock is what replays other writers' records. A process that only
+reads therefore sees another process's writes at its own next write or
+reconcile.
+
+A holder writes a record (host, process id, time taken) into the lock file each
+time it takes the lock. A lock that has been busy for 2 minutes without a
+break, and whose holder record is also 2 minutes old (or, for a lock file that
+has no record, whose modification time is), is treated as left behind by a
+process that is gone: a shared network volume can keep such a lock after its
+holder died, and a restart does not clear it. The hive then renames the lock
+file to `<journal>.lock.stale` and takes a new one, with no operator action. A
+`<journal>.lock.takeover` file created exclusively makes one process at a time
+do this. A live holder takes the lock for milliseconds and rewrites its record
+each time, so it is never replaced. The remaining case is a holder that is
+alive but was stopped inside its write for more than 2 minutes: it checks,
+immediately before each append and each compaction, that its lock file is
+still the one at the lock path, and refuses the write if it is not. Two
+processes whose clocks differ by more than 2 minutes can misjudge a record's
+age; the same check covers that case.
+
+A lock held past its wait, or replaced, is reported by `GET /api/health`
+(`file_locks`, with the file name and how long), by `GET /api/health/deep`
+(check `file_locks`) and in the health summary behind the header pill: `fail`
+while a lock is busy, `warn` for 24 hours after a replacement or while a
+replacement cannot be done. The same bounded wait and reporting apply to the
+other state lock files that go through `pkg/filelock`: the lane claim ledger,
+bead stores, merge lane records, review evidence, base preparation, the
+mutation claim ledger and retro lessons. Those are not replaced automatically.
 
 ## Existing preparation visibility
 

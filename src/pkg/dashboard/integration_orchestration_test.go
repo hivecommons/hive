@@ -58,8 +58,17 @@ func TestIntegrationBothDispatchLanesAndOffIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// The kick enumeration is a dispatch and recorded its issue.
+				// The contributor ladder only checked: its work is recorded
+				// when a lease hands it out.
+				if len(store.Snapshot(time.Now()).Intents) != 1 {
+					t.Fatal("the internal dispatch must persist its intent and the contributor check must persist none")
+				}
+				if err := s.integrationLease(ref.Key(), ref.Repo, "alice", 1, time.Now().Add(time.Hour), time.Now(), false); err != nil && mode != config.IntegrationEnforce {
+					t.Fatal(err)
+				}
 				if len(store.Snapshot(time.Now()).Intents) != 2 {
-					t.Fatal("actual dispatch did not persist canonical intents")
+					t.Fatal("a contributor lease did not persist its canonical intent")
 				}
 			}
 		})

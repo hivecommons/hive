@@ -1,18 +1,23 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/convergence/integration"
+	"github.com/hivecommons/hive/pkg/filelock"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -42,6 +47,13 @@ func holdIntegrationJournalLock(t *testing.T, path string) func() {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
+	// A holder that is alive: its record is fresh, so the lock is not
+	// replaced as stale.
+	if err := filelock.WriteOwner(f); err != nil {
+		t.Fatal(err)
+	}
+	filelock.ResetForTest()
+	t.Cleanup(filelock.ResetForTest)
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
@@ -53,9 +65,11 @@ func holdIntegrationJournalLock(t *testing.T, path string) func() {
 	return release
 }
 
-// expireIntegrationOpenRetry moves both journals' retry times into the past,
-// standing in for integrationOpenRetryInterval going by.
+// expireIntegrationOpenRetry moves both journals' retry times into the past
+// and clears the lock helper's backoff, standing in for
+// integrationOpenRetryInterval going by.
 func expireIntegrationOpenRetry(s *Server) {
+	filelock.ResetForTest()
 	s.integration.openMu.Lock()
 	s.integration.openRetryAt = time.Time{}
 	s.integration.executionOpenRetryAt = time.Time{}
@@ -246,5 +260,275 @@ func TestHeldIntegrationExecutionJournalLockIsRetried(t *testing.T) {
 	}
 	if !s.integration.executionOpened || s.integration.executionBoundary == nil {
 		t.Fatal("a successful execution open must be final and wire the boundary")
+	}
+}
+
+// slowJournalLock makes every acquisition of the journal's file lock that
+// reaches the kernel take perAcquisition, as on a network volume, and counts
+// them.
+func slowJournalLock(t *testing.T, journal string, perAcquisition time.Duration) *atomic.Int64 {
+	t.Helper()
+	var n atomic.Int64
+	filelock.ResetForTest()
+	t.Cleanup(filelock.SetAcquireHookForTest(func(path string) {
+		if path == journal+".lock" {
+			n.Add(1)
+			time.Sleep(perAcquisition)
+		}
+	}))
+	return &n
+}
+
+// The second half of the stall: with the lock file cleared, advisory mode
+// still took the store mutex and the file lock, and wrote an intent, for
+// every actionable issue on every status, queue, lane and selection read.
+// On the board it was measured on, with a lock that costs 50ms to take, a
+// full round of relays plus status readers must finish quickly, and the
+// journal lock must be taken about once per piece of work handed out, not
+// once per issue per caller.
+func TestAdvisoryAdmissionChecksCostNoJournalLockAtScale(t *testing.T) {
+	const (
+		lockCost      = 50 * time.Millisecond
+		statusReaders = 36
+		roundCeiling  = 30 * time.Second
+		// lockOverhead allows for the acquisitions that are not a dispatch:
+		// recording the policy set when the journal is opened.
+		lockOverhead = 2
+	)
+	hub, s := stallBoardHub(t, config.IntegrationAdvisory)
+	locks := slowJournalLock(t, s.integration.path, lockCost)
+
+	// One login per relay, so each selection is a separate dispatch and the
+	// leases of the others are holds it has to step over.
+	conns := make([]*ContributorConnection, stallBoardRelays)
+	for i := range conns {
+		login := fmt.Sprintf("relay-%d", i)
+		s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants, config.ClankerAgentGrant{Login: login, Role: "scanner"})
+		conns[i] = scannerClankerConn()
+		conns[i].profile = &ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: "trusted"}
+	}
+	results := make([]*WSMessage, stallBoardRelays)
+	var wg sync.WaitGroup
+	for i := range stallBoardRelays {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = hub.selectTask(conns[i])
+		}()
+	}
+	for range statusReaders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			hub.admissionQueueSnapshot(stallBoardIssues, withheldNone)
+		}()
+	}
+	done := make(chan struct{})
+	started := time.Now()
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(roundCeiling):
+		t.Fatalf("%d selections and %d status reads over %d issues did not finish within %s with a %s journal lock (lock taken %d times so far)",
+			stallBoardRelays, statusReaders, stallBoardIssues, roundCeiling, lockCost, locks.Load())
+	}
+	handedOut := map[string]bool{}
+	for _, msg := range results {
+		if msg != nil && msg.Type == "task_assign" {
+			handedOut[fmt.Sprintf("%s#%d", msg.Repo, msg.Number)] = true
+		}
+	}
+	assigned := len(handedOut)
+	if assigned < stallBoardRelays/2 {
+		t.Fatalf("advisory mode must hand out work: %d of %d relays got a distinct item", assigned, stallBoardRelays)
+	}
+	store, err := s.integrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intents := len(store.Snapshot(time.Now()).Intents)
+	t.Logf("round took %s: %d assigned, %d intents, journal lock taken %d times", time.Since(started).Round(time.Millisecond), assigned, intents, locks.Load())
+	if intents != assigned {
+		t.Fatalf("intents recorded = %d, want one per piece of work handed out (%d), not one per issue looked at (%d)", intents, assigned, stallBoardIssues)
+	}
+	if got := int(locks.Load()); got > assigned+lockOverhead {
+		t.Fatalf("journal lock taken %d times for %d dispatches; it must not grow with issues (%d) or callers (%d)",
+			got, assigned, stallBoardIssues, stallBoardRelays+statusReaders)
+	}
+}
+
+// A check writes nothing and takes no file lock; a dispatch records the
+// intent once and later dispatches of the same work are answered from memory.
+func TestIntegrationCheckIsAReadAndDispatchRecordsOnce(t *testing.T) {
+	s := orchestrationServer(t, config.IntegrationAdvisory)
+	locks := slowJournalLock(t, s.integration.path, 0)
+	ref := worksource.Ref{Repo: "o/r", Number: 7}
+
+	store, err := s.integrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterOpen := locks.Load()
+	check := s.integrationDispatchCheck(ref)
+	if !check.Allowed || !check.WouldBlock || check.Reason != "qualified change intent unavailable" {
+		t.Fatalf("check of unseen work = %+v, want an advisory would-block for the missing intent", check)
+	}
+	if _, recorded := store.Intent(ref.Key()); recorded || locks.Load() != afterOpen {
+		t.Fatalf("a check must not record an intent or take the journal lock (locks +%d)", locks.Load()-afterOpen)
+	}
+
+	const repeats = 50
+	for range repeats {
+		s.integrationDispatchDecision(ref)
+	}
+	if _, recorded := store.Intent(ref.Key()); !recorded {
+		t.Fatal("a dispatch must record the intent")
+	}
+	if got := locks.Load() - afterOpen; got != 1 {
+		t.Fatalf("%d dispatches of the same work took the journal lock %d times, want 1", repeats, got)
+	}
+	if after := s.integrationDispatchCheck(ref); after.Reason == "qualified change intent unavailable" {
+		t.Fatalf("a check after the dispatch must see the recorded intent: %+v", after)
+	}
+}
+
+// A new contributor lease is that lane's dispatch and records the intent, in
+// advisory too. A renewal, work in a repository with no enrolled scope, work
+// whose base is ambiguous, and OFF record nothing; work outside every scope
+// does not open the journal at all.
+func TestContributorLeaseRecordsItsIntentOnlyWhenInScope(t *testing.T) {
+	expires := time.Now().Add(time.Hour)
+	lease := func(s *Server, key, repo string, renewal bool) {
+		t.Helper()
+		if err := s.integrationLease(key, repo, "alice", 1, expires, time.Now(), renewal); err != nil {
+			t.Fatal(err)
+		}
+	}
+	intents := func(s *Server) int {
+		t.Helper()
+		store, err := s.integrationStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(store.Snapshot(time.Now()).Intents)
+	}
+
+	s := orchestrationServer(t, config.IntegrationAdvisory)
+	lease(s, "elsewhere/r#1", "elsewhere/r", false)
+	if s.integration.opened {
+		t.Fatal("work in a repository with no enrolled scope must not open the journal")
+	}
+	lease(s, "not a work key", "o/r", false)
+	lease(s, "o/r#1", "o/r", true)
+	if got := intents(s); got != 0 {
+		t.Fatalf("an unparseable key and a renewal recorded %d intents, want 0", got)
+	}
+	lease(s, "o/r#1", "o/r", false)
+	lease(s, "o/r#1", "o/r", false)
+	if got := intents(s); got != 1 {
+		t.Fatalf("a new lease recorded %d intents, want 1", got)
+	}
+	store, _ := s.integrationStore()
+	if intent, _ := store.Intent("o/r#1"); intent.Base != "v5" || intent.Provenance != "dispatch-enumerator" {
+		t.Fatalf("lease intent = %+v, want the enrolled base and the enumerator's provenance", intent)
+	}
+
+	ambiguous := orchestrationServer(t, config.IntegrationAdvisory)
+	ambiguous.deps.Config.IntegrationOrchestration.Scopes = append(ambiguous.deps.Config.IntegrationOrchestration.Scopes,
+		config.IntegrationScope{Repo: "o/r", Base: "v6"})
+	lease(ambiguous, "o/r#1", "o/r", false)
+	if got := intents(ambiguous); got != 0 {
+		t.Fatalf("work whose base is ambiguous across two enrolled bases recorded %d intents, want 0", got)
+	}
+
+	off := orchestrationServer(t, config.IntegrationOff)
+	lease(off, "o/r#1", "o/r", false)
+	if off.integration.opened {
+		t.Fatal("OFF must not open the journal for a lease")
+	}
+}
+
+// A lock file held elsewhere past its wait is named on every health surface
+// and fails the check; one this process replaced as stale warns; with
+// neither, the check is absent.
+func TestFileLockHealthIsReportedOnEveryHealthSurface(t *testing.T) {
+	filelock.ResetForTest()
+	t.Cleanup(filelock.ResetForTest)
+	s := newTestServer()
+	s.statusMu.Lock()
+	s.ready, s.status = true, minimalPayload()
+	s.statusMu.Unlock()
+	health := func() map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleHealth(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	deep := func() map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleHealthDeep(rec, httptest.NewRequest(http.MethodGet, "/api/health/deep", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+
+	if _, _, _, ok := fileLockHealth(time.Now()); ok {
+		t.Fatal("no lock trouble must mean no check")
+	}
+	if body := health(); body[healthCheckFileLocks] != nil || body["status"] != "ok" {
+		t.Fatalf("health with no lock trouble = %v", body)
+	}
+
+	lockPath := filepath.Join(t.TempDir(), "integration-orchestration.jsonl.lock")
+	filelock.MarkBusyForTest(lockPath)
+	status, detail, entries, ok := fileLockHealth(time.Now())
+	if !ok || status != "fail" || len(entries) != 1 || !strings.Contains(detail, "integration-orchestration.jsonl.lock held by another holder for") {
+		t.Fatalf("busy lock health = %q %q %+v %v", status, detail, entries, ok)
+	}
+	body := health()
+	check, _ := body[healthCheckFileLocks].(map[string]any)
+	if body["status"] != "degraded" || check["status"] != "fail" || !strings.Contains(fmt.Sprint(check["detail"]), "integration-orchestration.jsonl.lock") {
+		t.Fatalf("/api/health with a busy lock = %v", body)
+	}
+	if locks, _ := check["locks"].([]any); len(locks) != 1 {
+		t.Fatalf("/api/health must list the lock: %v", check)
+	}
+	deepBody := deep()
+	deepChecks, _ := deepBody["checks"].(map[string]any)
+	deepCheck, _ := deepChecks[healthCheckFileLocks].(map[string]any)
+	if deepCheck["status"] != "fail" || deepBody["status"] == "ok" {
+		t.Fatalf("/api/health/deep with a busy lock: status=%v check=%v", deepBody["status"], deepCheck)
+	}
+	summary := s.HealthSummary()
+	if !strings.Contains(fmt.Sprintf("%+v", summary), healthCheckFileLocks) || fmt.Sprint(summary["status"]) == "ok" {
+		t.Fatalf("health summary with a busy lock = %+v", summary)
+	}
+}
+
+func TestFileLockHealthWarnsForARecentReplacementOnly(t *testing.T) {
+	filelock.ResetForTest()
+	t.Cleanup(filelock.ResetForTest)
+	recent := filelock.Status{File: "a.lock", Takeovers: 1, LastTakeover: "then", LastTakeoverAt: time.Now()}
+	if status, detail, ok := fileLockStatus([]filelock.Status{recent}, time.Now()); !ok || status != "warn" || !strings.Contains(detail, "a.lock was stale and replaced at then") {
+		t.Fatalf("recent replacement = %q %q %v", status, detail, ok)
+	}
+	if _, _, ok := fileLockStatus([]filelock.Status{recent}, time.Now().Add(fileLockTakeoverNoticeWindow)); ok {
+		t.Fatal("a replacement older than the notice window must not be reported")
+	}
+	failed := filelock.Status{File: "b.lock", TakeoverError: "rename refused"}
+	if status, detail, ok := fileLockStatus([]filelock.Status{failed}, time.Now()); !ok || status != "warn" || !strings.Contains(detail, "b.lock could not be replaced: rename refused") {
+		t.Fatalf("failed replacement = %q %q %v", status, detail, ok)
+	}
+	busy := filelock.Status{File: "c.lock", Busy: true, BusySeconds: 90}
+	status, detail, ok := fileLockStatus([]filelock.Status{recent, busy}, time.Now())
+	if !ok || status != "fail" || !strings.Contains(detail, "c.lock held by another holder for 1m30s") || !strings.Contains(detail, "a.lock was stale") {
+		t.Fatalf("busy beside a replacement = %q %q %v", status, detail, ok)
 	}
 }

@@ -1,0 +1,348 @@
+package filelock
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const (
+	testWait       = 40 * time.Millisecond
+	testStaleAfter = time.Minute
+	testCeiling    = 10 * time.Second
+)
+
+// fakeClock replaces the package clock and returns the function that moves it.
+func fakeClock(t *testing.T) (advance func(time.Duration)) {
+	t.Helper()
+	var clockMu sync.Mutex
+	current := time.Now()
+	previous := now
+	now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return current
+	}
+	ResetForTest()
+	t.Cleanup(func() { now = previous; ResetForTest() })
+	return func(d time.Duration) {
+		clockMu.Lock()
+		current = current.Add(d)
+		clockMu.Unlock()
+	}
+}
+
+func openLock(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, lockFileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
+// hold takes the lock through its own open file, as another process would.
+func hold(t *testing.T, path string) *os.File {
+	t.Helper()
+	f := openLock(t, path)
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestLockExclusiveIsBoundedBacksOffAndRecovers(t *testing.T) {
+	advance := fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	holder := hold(t, path)
+	f := openLock(t, path)
+
+	done := make(chan error, 1)
+	go func() { done <- LockExclusive(f, testWait) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "state.lock") {
+			t.Fatalf("lock under a held lock = %v, want ErrBusy naming the file", err)
+		}
+	case <-time.After(testCeiling):
+		t.Fatal("LockExclusive blocked past its wait")
+	}
+	if BusyFor(path) < testWait {
+		t.Fatalf("BusyFor = %s, want at least the wait that timed out", BusyFor(path))
+	}
+
+	// Inside the backoff the lock is refused without an attempt: it is free
+	// now and the call still reports busy, and the hook does not run.
+	Unlock(holder)
+	attempts := 0
+	restore := SetAcquireHookForTest(func(string) { attempts++ })
+	defer restore()
+	if err := LockExclusive(f, testWait); !errors.Is(err, ErrBusy) {
+		t.Fatalf("lock inside the backoff = %v, want ErrBusy", err)
+	}
+	if attempts != 0 {
+		t.Fatalf("a refusal inside the backoff reached the kernel %d times", attempts)
+	}
+	health := Health()
+	if len(health) != 1 || !health[0].Busy || health[0].File != "state.lock" || health[0].Timeouts != 1 || health[0].BusySince == "" {
+		t.Fatalf("health while busy = %+v", health)
+	}
+
+	advance(BusyBackoff)
+	if err := LockExclusive(f, testWait); err != nil {
+		t.Fatalf("lock after the backoff with the holder gone: %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("hook ran %d times for one acquisition", attempts)
+	}
+	if BusyFor(path) != 0 || len(Health()) != 0 {
+		t.Fatalf("a taken lock must clear the busy state and leave health, got %s %+v", BusyFor(path), Health())
+	}
+	Unlock(f)
+	other := openLock(t, path)
+	if err := LockExclusive(other, testWait); err != nil {
+		t.Fatalf("Unlock did not release the lock: %v", err)
+	}
+}
+
+func TestLockExclusiveWaitsForAShortHoldAndReturnsOtherErrors(t *testing.T) {
+	fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	holder := hold(t, path)
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(2 * testWait)
+		Unlock(holder)
+	}()
+	f := openLock(t, path)
+	if err := LockExclusive(f, testCeiling); err != nil {
+		t.Fatalf("lock behind a short hold = %v, want it to wait and succeed", err)
+	}
+	<-released
+	if len(Health()) != 0 {
+		t.Fatalf("ordinary contention must not appear in health: %+v", Health())
+	}
+
+	closed := openLock(t, filepath.Join(t.TempDir(), "closed.lock"))
+	_ = closed.Close()
+	if err := LockExclusive(closed, testWait); err == nil || errors.Is(err, ErrBusy) {
+		t.Fatalf("lock on a closed file = %v, want the kernel's error", err)
+	}
+}
+
+func TestOwnerRecordAndStillCurrent(t *testing.T) {
+	fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	f := openLock(t, path)
+	if err := f.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte(strings.Repeat("x", 512)), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOwner(f); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owner Owner
+	if err := json.Unmarshal(raw, &owner); err != nil {
+		t.Fatalf("owner record %q is not one JSON value: %v", raw, err)
+	}
+	if owner.PID != os.Getpid() || owner.AcquiredAt.IsZero() {
+		t.Fatalf("owner record = %+v", owner)
+	}
+	if !StillCurrent(f, path) {
+		t.Fatal("the lock file is still the one at its path")
+	}
+	if err := os.Rename(path, path+staleSuffix); err != nil {
+		t.Fatal(err)
+	}
+	if StillCurrent(f, path) {
+		t.Fatal("a renamed-away lock file with nothing at its path is not current")
+	}
+	openLock(t, path)
+	if StillCurrent(f, path) {
+		t.Fatal("a replaced lock file is not current")
+	}
+	_ = f.Close()
+	if StillCurrent(f, path) {
+		t.Fatal("a closed lock file is not current")
+	}
+}
+
+// makeBusy drives path into the timed-out state through a real timeout.
+func makeBusy(t *testing.T, path string) {
+	t.Helper()
+	if err := LockExclusive(openLock(t, path), testWait); !errors.Is(err, ErrBusy) {
+		t.Fatalf("expected a timeout, got %v", err)
+	}
+}
+
+func setAge(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	at := now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTakeOverStaleNeedsBothAnOldHolderAndAContinuousBusyPeriod(t *testing.T) {
+	advance := fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	holder := hold(t, path)
+
+	// Never seen busy by this process: nothing happens, whatever the age.
+	setAge(t, path, 2*testStaleAfter)
+	if took, err := TakeOverStale(path, testStaleAfter); took || err != nil {
+		t.Fatalf("takeover without a busy period = %v %v", took, err)
+	}
+	makeBusy(t, path)
+	// Busy, but not for long enough yet.
+	if took, _ := TakeOverStale(path, testStaleAfter); took {
+		t.Fatal("takeover before the lock was busy for staleAfter")
+	}
+	advance(testStaleAfter)
+	// Busy for long enough, but the holder's record is fresh: a live holder.
+	if err := WriteOwner(holder); err != nil {
+		t.Fatal(err)
+	}
+	if took, _ := TakeOverStale(path, testStaleAfter); took {
+		t.Fatal("takeover from a holder whose record is fresh")
+	}
+	if _, err := os.Stat(path + staleSuffix); !os.IsNotExist(err) {
+		t.Fatal("a refused takeover must not move the lock file")
+	}
+
+	// Both true: the file is replaced, kept under .stale, and the path is
+	// free for a new lock.
+	advance(testStaleAfter)
+	took, err := TakeOverStale(path, testStaleAfter)
+	if !took || err != nil {
+		t.Fatalf("takeover of a stale lock = %v %v", took, err)
+	}
+	if StillCurrent(holder, path) {
+		t.Fatal("the old holder must be able to see it was replaced")
+	}
+	if !StillCurrent(holder, path+staleSuffix) {
+		t.Fatal("the replaced lock file must be kept under .stale")
+	}
+	if _, err := os.Stat(path + takeoverMarkerSuffix); !os.IsNotExist(err) {
+		t.Fatal("the takeover marker must be removed")
+	}
+	fresh := openLock(t, path)
+	if err := LockExclusive(fresh, testWait); err != nil {
+		t.Fatalf("lock after takeover: %v", err)
+	}
+	health := Health()
+	if len(health) != 1 || health[0].Busy || health[0].Takeovers != 1 || health[0].LastTakeover == "" || health[0].LastTakeoverAt.IsZero() {
+		t.Fatalf("health after takeover = %+v", health)
+	}
+}
+
+func TestTakeOverStaleUsesModTimeWithoutARecordAndLeavesAFreedLock(t *testing.T) {
+	advance := fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	holder := hold(t, path)
+	makeBusy(t, path)
+	advance(2 * testStaleAfter)
+
+	// A lock file with no owner record is aged by its modification time.
+	setAge(t, path, testStaleAfter/2)
+	if took, _ := TakeOverStale(path, testStaleAfter); took {
+		t.Fatal("takeover of a recordless lock file modified recently")
+	}
+	setAge(t, path, 2*testStaleAfter)
+
+	// The holder lets go before the takeover looks: nothing is replaced, the
+	// caller is told to try again, and no takeover is counted.
+	Unlock(holder)
+	took, err := TakeOverStale(path, testStaleAfter)
+	if !took || err != nil {
+		t.Fatalf("takeover of a freed lock = %v %v, want a retry signal", took, err)
+	}
+	if _, err := os.Stat(path + staleSuffix); !os.IsNotExist(err) {
+		t.Fatal("a freed lock must not be replaced")
+	}
+	if health := Health(); len(health) != 1 || health[0].Takeovers != 0 {
+		t.Fatalf("a freed lock must not count as a takeover: %+v", health)
+	}
+	if err := LockExclusive(openLock(t, path), testWait); err != nil {
+		t.Fatalf("retry after a freed lock must not be refused by the backoff: %v", err)
+	}
+}
+
+func TestTakeOverStaleIsSerializedByItsMarkerAndReportsFailure(t *testing.T) {
+	advance := fakeClock(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.lock")
+	hold(t, path)
+	makeBusy(t, path)
+	advance(2 * testStaleAfter)
+	setAge(t, path, 2*testStaleAfter)
+
+	// Another process is mid-takeover: stand back.
+	marker := path + takeoverMarkerSuffix
+	if err := os.WriteFile(marker, nil, lockFileMode); err != nil {
+		t.Fatal(err)
+	}
+	setAge(t, marker, 0)
+	if took, err := TakeOverStale(path, testStaleAfter); took || err != nil {
+		t.Fatalf("takeover beside a live marker = %v %v", took, err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("a recent marker belongs to someone else and must stay")
+	}
+	// A marker left by a process that died is cleared, and the next attempt
+	// goes through.
+	setAge(t, marker, 2*testStaleAfter)
+	if took, _ := TakeOverStale(path, testStaleAfter); took {
+		t.Fatal("the attempt that clears an old marker does not itself take over")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("an old marker must be cleared")
+	}
+
+	// A rename that fails is reported and shown in health.
+	if err := os.Mkdir(path+staleSuffix, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+staleSuffix, "blocker"), nil, lockFileMode); err != nil {
+		t.Fatal(err)
+	}
+	took, err := TakeOverStale(path, testStaleAfter)
+	if took || err == nil {
+		t.Fatalf("takeover with a blocked rename = %v %v, want the error", took, err)
+	}
+	health := Health()
+	if len(health) != 1 || health[0].TakeoverError == "" || !health[0].Busy {
+		t.Fatalf("health after a failed takeover = %+v", health)
+	}
+
+	// A missing lock file is an error from the age read, not a takeover.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if took, err := TakeOverStale(path, testStaleAfter); took || err == nil {
+		t.Fatalf("takeover of a missing lock file = %v %v", took, err)
+	}
+}
+
+func TestMarkBusyForTestRefusesAtOnce(t *testing.T) {
+	fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	MarkBusyForTest(path)
+	if err := LockExclusive(openLock(t, path), testCeiling); !errors.Is(err, ErrBusy) {
+		t.Fatalf("lock on a marked file = %v, want ErrBusy", err)
+	}
+}

@@ -395,10 +395,67 @@ func (s *Server) integrationInput(key, repo, base string, now time.Time) integra
 	return in
 }
 
-// integrationDispatchDecision is shared by the internal and contributor lanes.
-// The scope's base is explicit because issue enumerations do not carry a base.
-// An ambiguous multi-base issue is not silently assigned to either cohort.
-func (s *Server) integrationDispatchDecision(ref worksource.Ref) (out integration.Decision) {
+// integrationDispatchDecision is the decision at an actual dispatch: the
+// governor's kick enumeration and the claim admission callback. It records
+// the unknown-scope intent for work it has not seen (once per piece of work;
+// see Store.EnsureIntent) and then decides.
+func (s *Server) integrationDispatchDecision(ref worksource.Ref) integration.Decision {
+	return s.integrationDispatchEvaluate(ref, true)
+}
+
+// integrationDispatchCheck answers "would this be admitted" for the surfaces
+// that only look: the contributor admission ladder behind the queue and
+// status projections, the lane listings and the selector's candidate scan. It
+// writes nothing and takes no file lock; it reads the journal state already
+// folded in memory. Work whose intent has not been recorded yet is reported
+// as would-block with "qualified change intent unavailable" until a dispatch
+// records it (#26101).
+func (s *Server) integrationDispatchCheck(ref worksource.Ref) integration.Decision {
+	return s.integrationDispatchEvaluate(ref, false)
+}
+
+// integrationRecordDispatch records the intent for work that is being handed
+// out now, for the lanes whose dispatch does not pass through
+// integrationDispatchDecision (a contributor lease). Failure to record is not
+// a refusal: the decision was made by the check.
+func (s *Server) integrationRecordDispatch(key string) {
+	ref, valid := worksource.ParseKey(key)
+	if !valid {
+		return
+	}
+	cfg := s.integrationConfig()
+	if cfg.Mode == config.IntegrationOff {
+		return
+	}
+	base, enrolled := "", 0
+	for _, scope := range cfg.Scopes {
+		if strings.EqualFold(scope.Repo, ref.Repo) {
+			base = scope.Base
+			enrolled++
+		}
+	}
+	// One enrolled base attributes the work to it. With several the base is
+	// unknown and nothing is recorded, as in the decision itself.
+	if enrolled != 1 {
+		return
+	}
+	store, err := s.integrationStore()
+	if err != nil {
+		return
+	}
+	if err := store.EnsureIntent(s.integrationDispatchIntent(ref, base, time.Now())); err != nil && s.logger != nil {
+		s.logger.Warn("integration intent not recorded at dispatch", "work", ref.Key(), "error", err)
+	}
+}
+
+// integrationDispatchEvaluate is shared by the internal and contributor lanes.
+// The scope's base is explicit because issue enumerations do not carry a base:
+// work in an enrolled repository is attributed to that repository's one
+// enrolled base, whatever branch it will later be authored against, and work
+// in a repository with no enrolled scope returns before the journal is
+// touched. An ambiguous multi-base issue is not silently assigned to either
+// cohort.
+func (s *Server) integrationDispatchEvaluate(ref worksource.Ref, record bool) (out integration.Decision) {
 	cfg := s.integrationConfig()
 	out = integration.Decision{Allowed: true}
 	if cfg.Mode == config.IntegrationOff {
@@ -434,7 +491,7 @@ func (s *Server) integrationDispatchDecision(ref worksource.Ref) (out integratio
 		}
 		base = intent.Base
 	}
-	if ref.Key() != "" {
+	if record && ref.Key() != "" {
 		now := time.Now()
 		intent := s.integrationDispatchIntent(ref, base, now)
 		if err := store.EnsureIntent(intent); err != nil {
@@ -586,6 +643,12 @@ func (s *Server) integrationClaimCommit(c claims.Claim) (string, error) {
 
 func (s *Server) integrationLease(key, repo, identity string, gen uint64, expires, now time.Time, renewal bool) error {
 	cfg := s.integrationConfig()
+	// A new lease is the contributor lane's dispatch: record the intent here,
+	// in advisory as well as enforce, since the admission check that preceded
+	// it no longer writes.
+	if !renewal {
+		s.integrationRecordDispatch(key)
+	}
 	if cfg.Mode != config.IntegrationEnforce {
 		return nil
 	}

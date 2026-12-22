@@ -137,6 +137,9 @@ func (s *Store) compactLocked() error {
 	if len(b) >= maxCheckpointBytes {
 		return fmt.Errorf("integration journal checkpoint exceeds its byte bound")
 	}
+	if err := s.writerLockStillOurs(); err != nil {
+		return err
+	}
 	tmp := s.path + ".compact"
 	if err := writeSynced(tmp, append(b, '\n')); err != nil {
 		_ = os.Remove(tmp)

@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // ErrWriterLockBusy reports that another writer held the journal's file lock
@@ -16,74 +17,85 @@ import (
 // a later call may succeed.
 var ErrWriterLockBusy = errors.New("integration journal writer lock is held by another writer")
 
-const (
-	// defaultWriterLockWait bounds how long one call waits for the file lock.
-	// A holder only replays, appends or compacts the journal, so a longer
-	// hold means a stuck or dead writer, not a slow one.
-	defaultWriterLockWait = 2 * time.Second
-	// defaultWriterLockBusyBackoff is how long the store refuses without
-	// waiting after a timed-out wait, so callers queued on the store's mutex
-	// do not each pay the whole wait in turn.
-	defaultWriterLockBusyBackoff = 5 * time.Second
-	// writerLockPollInterval is the pause between non-blocking lock attempts.
-	writerLockPollInterval = 10 * time.Millisecond
-)
+// errWriterLockReplaced reports that the lock file this writer holds is no
+// longer the journal's lock file: another process judged the holder gone and
+// replaced it. The write is refused; the next call takes the new lock.
+var errWriterLockReplaced = errors.New("integration journal writer lock was replaced while held; write refused")
 
-// writerLockWait and writerLockBusyBackoff are variables so tests can shorten
+// defaultWriterLockWait bounds how long one call waits for the file lock. A
+// holder only replays, appends or compacts the journal, so a longer hold
+// means a stuck or dead writer, not a slow one.
+const defaultWriterLockWait = 2 * time.Second
+
+// writerLockWait and writerLockStaleAfter are variables so tests can shorten
 // them.
 var (
-	writerLockWait        = defaultWriterLockWait
-	writerLockBusyBackoff = defaultWriterLockBusyBackoff
+	writerLockWait       = defaultWriterLockWait
+	writerLockStaleAfter = filelock.DefaultStaleAfter
 )
 
-// acquireWriterFlock takes the exclusive lock without ever blocking in the
-// kernel: a blocking flock on a shared volume has no timeout, and one stuck
-// holder then parks every caller of the store for good.
-func acquireWriterFlock(lock *os.File, wait time.Duration) error {
-	deadline := time.Now().Add(wait)
+func (s *Store) lockPath() string { return s.path + ".lock" }
+
+// acquireWriterFlock opens and locks the journal's lock file through the
+// shared bounded helper and records this process as its holder. When the lock
+// has been busy past writerLockStaleAfter and its holder's record is as old,
+// the lock file is replaced once and taken again (see filelock.TakeOverStale).
+func (s *Store) acquireWriterFlock() (*os.File, error) {
+	replaced := false
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		lock, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return nil, err
+		}
+		err = filelock.LockExclusive(lock, writerLockWait)
 		if err == nil {
-			return nil
+			if !filelock.StillCurrent(lock, s.lockPath()) {
+				// Locked a file that was replaced between the open and the
+				// lock; it excludes no one. Take the current one.
+				filelock.Unlock(lock)
+				_ = lock.Close()
+				continue
+			}
+			_ = filelock.WriteOwner(lock)
+			return lock, nil
 		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
+		_ = lock.Close()
+		if !errors.Is(err, filelock.ErrBusy) {
+			return nil, err
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return err
+		if !replaced {
+			if again, _ := filelock.TakeOverStale(s.lockPath(), writerLockStaleAfter); again {
+				replaced = true
+				continue
+			}
 		}
-		if !time.Now().Before(deadline) {
-			return ErrWriterLockBusy
-		}
-		time.Sleep(writerLockPollInterval)
+		return nil, fmt.Errorf("%w (%s)", ErrWriterLockBusy, filepath.Base(s.lockPath()))
 	}
+}
+
+// writerLockStillOurs is checked before every write made under the lock.
+func (s *Store) writerLockStillOurs() error {
+	if s.heldLock != nil && !filelock.StillCurrent(s.heldLock, s.lockPath()) {
+		return errWriterLockReplaced
+	}
+	return nil
 }
 
 // writerLock fences multiple hub processes and catches up only the appended
 // suffix before making a decision. No forge I/O runs while this lock is held.
 // It waits at most writerLockWait for the file lock and returns
-// ErrWriterLockBusy after that; for writerLockBusyBackoff afterwards it
+// ErrWriterLockBusy after that; for filelock.BusyBackoff afterwards it
 // returns the same error at once.
 func (s *Store) writerLock() (func(), error) {
-	if !s.lockBusyUntil.IsZero() && time.Now().Before(s.lockBusyUntil) {
-		return nil, ErrWriterLockBusy
-	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := s.acquireWriterFlock()
 	if err != nil {
 		return nil, err
 	}
-	if err := acquireWriterFlock(lock, writerLockWait); err != nil {
-		_ = lock.Close()
-		if errors.Is(err, ErrWriterLockBusy) {
-			s.lockBusyUntil = time.Now().Add(writerLockBusyBackoff)
-		}
-		return nil, err
-	}
-	s.lockBusyUntil = time.Time{}
-	unlock := func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); _ = lock.Close() }
+	s.heldLock = lock
+	unlock := func() { s.heldLock = nil; filelock.Unlock(lock); _ = lock.Close() }
 	f, err := os.Open(s.path)
 	if os.IsNotExist(err) && s.offset == 0 {
 		return unlock, nil
