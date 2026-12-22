@@ -1545,12 +1545,18 @@ While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on:
   "role": "quality",
   "allowed": false,
   "refusal": "producer_drain",
-  "reason": "Drain mode is on until 2026-12-22T16:30:00Z (backlog at 400): the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
+  "reason": "Drain mode is on until 2026-12-22T16:30:00Z: the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
   "github_username": "octocat",
   "queue_effect": "produces",
-  "drain": { "engaged": true, "until": "2026-12-22T16:30:00Z", "reason": "backlog at 400" }
+  "drain": { "engaged": true, "until": "2026-12-22T16:30:00Z" }
 }
 ```
+
+The `drain` block carries the deadline but never the operator's free-text
+reason: that reason is owner-only (it stays behind `GET /api/producers/hold`
+and the owner's status payload, as for every other Drain answer), so a
+contributor holding a grant learns when Drain mode lifts, not why the
+operator engaged it.
 
 Like `role-trust`, the route answers `200` with `allowed:false` rather than a
 `403`. Anything other than `allowed:true` means do not start a turn.
@@ -1558,7 +1564,7 @@ Like `role-trust`, the route answers `200` with `allowed:false` rather than a
 | Answer | What the entry point does |
 | --- | --- |
 | `allowed: true` | Runs the turn. |
-| `allowed: false`, `refusal: "producer_drain"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=drained until=<deadline> reason=<reason>` and exits `0`, so the scheduler records a clean run and does not retry. The next scheduled run asks again, so producers resume by themselves when Drain mode ends. |
+| `allowed: false`, `refusal: "producer_drain"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=drained until=<deadline>` and exits `0`, so the scheduler records a clean run and does not retry. The next scheduled run asks again, so producers resume by themselves when Drain mode ends. |
 | `allowed: false`, any other refusal | Logs `status=refused` with the hive's reason and exits `2`. |
 | `404` | The hive predates the check and has no Drain answer to give: the turn runs, with a log line saying Drain mode cannot be honoured. |
 | Any other failure | Exits `2` without a turn. A hive that cannot answer may be the stalled hive Drain mode is for, so the turn is not started blind. |

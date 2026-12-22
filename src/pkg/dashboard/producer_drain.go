@@ -50,11 +50,13 @@ const (
 )
 
 // producerDrainInfo is the Drain mode block a held producer is shown: enough
-// to say when it lifts and why, without the identity that engaged it.
+// to say when it lifts, without the free-text reason or the identity that
+// engaged it. The operator's reason stays owner-only (#23234): it reaches a
+// verified owner through producerHoldStatusFor and GET /api/producers/hold,
+// never the contributor-facing refusal answers here.
 type producerDrainInfo struct {
 	Engaged bool   `json:"engaged"`
 	Until   string `json:"until,omitempty"`
-	Reason  string `json:"reason,omitempty"`
 }
 
 // producerAllowedResponse is GET /api/contribute/producer-allowed.
@@ -117,7 +119,7 @@ func producerDrainHoldsRole(cfg *config.Config, role string, now time.Time) (con
 
 // producerDrainInfoOf projects a hold for a held producer.
 func producerDrainInfoOf(hold config.ProducerHoldConfig) *producerDrainInfo {
-	info := &producerDrainInfo{Engaged: true, Reason: strings.TrimSpace(hold.Reason)}
+	info := &producerDrainInfo{Engaged: true}
 	if hold.Until != nil && !hold.Until.IsZero() {
 		info.Until = hold.Until.UTC().Format(time.RFC3339)
 	}
@@ -133,13 +135,12 @@ func producerDrainUntilText(hold config.ProducerHoldConfig) string {
 }
 
 // producerDrainMessage is the one sentence every refusal carries, so a relay
-// log, a producer log and a lane listing all say the same thing.
+// log, a producer log and a lane listing all say the same thing. It names the
+// deadline but never the operator's free-text reason: these answers reach
+// contributors, and the reason is owner-only (#23234).
 func producerDrainMessage(subject string, hold config.ProducerHoldConfig) string {
-	msg := "Drain mode is on " + producerDrainUntilText(hold)
-	if reason := strings.TrimSpace(hold.Reason); reason != "" {
-		msg += " (" + reason + ")"
-	}
-	return msg + ": " + subject + " is paused so the backlog can empty. It resumes by itself when Drain mode ends."
+	return "Drain mode is on " + producerDrainUntilText(hold) + ": " + subject +
+		" is paused so the backlog can empty. It resumes by itself when Drain mode ends."
 }
 
 // producerDrainConfig is the hub's live config, or nil.

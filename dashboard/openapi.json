@@ -26092,7 +26092,7 @@
                     },
                     "drain": {
                       "type": "object",
-                      "description": "Present for an admitted caller whenever Drain mode is engaged, whether or not this turn is allowed.",
+                      "description": "Present for an admitted caller whenever Drain mode is engaged, whether or not this turn is allowed. The operator's free-text reason is owner-only and never appears here.",
                       "required": [
                         "engaged"
                       ],
@@ -26104,10 +26104,6 @@
                           "type": "string",
                           "format": "date-time",
                           "description": "When Drain mode ends by itself. Absent when it has no deadline."
-                        },
-                        "reason": {
-                          "type": "string",
-                          "description": "The operator's reason, when one was given."
                         }
                       }
                     }
