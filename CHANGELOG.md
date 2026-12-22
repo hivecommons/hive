@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.363.0)
+
+### Added
+
+- The desktop companion's "Transcribe on this computer and send text, not audio" mode now works end to end: hive serves `POST /api/companion/meetings/{id}/segments` and relays each transcribed utterance to Quorum's text-segment route (behind `QUORUM_COMPANION_TEXT_SEGMENTS`, documented in env-vars.md and meetings.md; the bundled Quorum is bumped to v0.7.5, the first release with it), so a person on that privacy path no longer disappears from the meeting. ([#25916](https://github.com/hivecommons/hive/issues/25916))
+
 ## 2026-12-22 (v6.362.1)
 
 ### Fixed
