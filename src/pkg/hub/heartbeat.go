@@ -324,6 +324,7 @@ type HeartbeatPayload struct {
 	GitHash                      string                          `json:"git_hash"`
 	GitBranch                    string                          `json:"git_branch,omitempty"`
 	ImageRef                     string                          `json:"image_ref,omitempty"`
+	ImageDigest                  string                          `json:"image_digest,omitempty"`
 	GitHubHost                   string                          `json:"github_host,omitempty"`
 	ForgeKind                    string                          `json:"forge_kind,omitempty"`
 	ForgeBaseURL                 string                          `json:"forge_base_url,omitempty"`
