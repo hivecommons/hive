@@ -6,6 +6,85 @@ entrypoint in `src/deploy/` remain the source of truth.
 
 ---
 
+## v5 → v6
+
+> **Status**: v6 is released — the `v6` branch became the default branch and a
+> release line on 2026-11-07 (the
+> [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; see
+> `ROADMAP.md`), and `v6.0.0` shipped 2026-11-08 (see `CHANGELOG.md` for the
+> latest v6.x.y entry). Since the re-cut the release channels serve v6 builds:
+> every green merge to `v6` retags `candidate`, the soak-gated promotion
+> workflow advances `stable` (and `latest`) by digest from the v6 candidate,
+> and `edge` is published from `v7` (see `src/docs/release-channels.md`). The
+> `v5` line still writes `:latest` between promotions until a v5-side change
+> lands ([#25245](https://github.com/hivecommons/hive/issues/25245)); `v4` is
+> retired from CI. The v6.0.0 changelog entry records **no `/data` schema
+> migration**, and comparing `src/hive.yaml.example` on `v5` with this branch
+> finds no removed or renamed documented keys — v6 only adds opt-in or
+> defaulted keys. The one key rename (`dashboard.strategy_lab` →
+> `dashboard.experiment_lab`) keeps the old key working as a deprecated alias
+> for one release.
+
+### Who needs to act
+
+- **Tracking `stable`, `candidate` or `latest`: no operator action is
+  required.** The channel re-base moved these operators from v5 builds to v6
+  builds on their next roll. There is no `/data` schema migration and no
+  required config change; the v4 → v5 items above (hub domain, auth layout,
+  `/data` ownership) were already settled on v5, and an existing v5
+  `hive.yaml` loads on v6 without edits.
+- **Pinning v5**: operators who need to stay on v5 should pin `v5-latest` or
+  a v5 digest — the floating channels no longer serve v5 builds. The `v5`
+  branch still cuts `v5.x.y` tags and publishes `v5-latest`; no v5 end-of-life
+  date has been announced (`ROADMAP.md`).
+
+### New v6-era configuration
+
+All of these keys are opt-in or defaulted; unset means the v5 behaviour:
+
+- `runs.engine` — selects the planning engine for staged runs. Empty means
+  the default Spektacular engine; an unregistered name fails validation
+  (fail-closed). See `src/docs/spektacular.md`.
+- `governor.work_source.type: external` — reads work items from an external
+  HTTPS provider speaking the `hive.worksource/v1` contract (read-only). See
+  `src/docs/integrations/work-source-providers.md`.
+- `project.repo_policies[].merge_strategy` — `direct` (default) or
+  `hive-serialized`; the serialized lane merges App-authored PRs one at a
+  time per repo while every existing gate still applies. **Downgrade caveat**
+  (v6.0.0 changelog, #10886): after a downgrade to a Hive without this
+  feature the key is silently ignored and repos go back to `direct`.
+- `data.nous_dir` (env `HIVE_NOUS_DATA_DIR`) — durable root for Nous
+  (Experiment Lab) state, default `/data/nous`. Legacy
+  `/var/run/nous/governor` files are migrated forward at boot, and the spoke
+  backup/restore carries `nous/` (snapshots excluded). See
+  `src/docs/experiment-lab.md`.
+
+### `/data` compatibility
+
+The `/data` PVC layout is unchanged; v6 creates the new state directories it
+needs (for example `/data/nous`) on top of the existing volume. Keep the same
+`/data` volume/PVC across the image change, as on every boundary.
+
+### Rollback
+
+Roll back by digest, not by moving a channel — a channel is a moving tag, and
+`src/docs/release-rollback.md` is the runbook. Keep the same `/data` volume.
+Specific limits when going back to a v5 image:
+
+- Unset `governor.work_source.type` if it names a value a v5 image does not
+  know (`external`, `gitea`, `gitlab`): the v5 work-source factory rejects
+  unknown types and fails closed.
+- `project.repo_policies[].merge_strategy` is silently ignored by a v5 image
+  and repos go back to `direct` (#10886); the serialized lane no longer
+  exists, so a PR that was waiting in a lane on v6 merges through the normal
+  path once eligible.
+- `runs.engine` and `data.nous_dir` are ignored by a v5 image (unknown
+  keys): runs fall back to the Spektacular stage runner, and Nous state under
+  `/data/nous` stays on the PVC (no data loss) but is not read by v5, where
+  the lab's state is ephemeral again.
+
+---
+
 ## v4 → v5
 
 > **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
@@ -146,4 +225,4 @@ the `agents[].acmm` field replaced the former `agents[].tier` field.
 ---
 
 *This document is maintained by the strategist agent and project maintainers.
-Last updated: 2026-10-23. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*
+Last updated: 2026-12-22. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*
