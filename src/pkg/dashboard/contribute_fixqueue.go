@@ -690,6 +690,15 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if pending {
 			continue
 		}
+		// A contributor whose provider account is out of quota takes no fix
+		// either (contribute_quota_hold.go): every fix handed to an exhausted
+		// plan fails in seconds and used to burn the PR's relay-delivery
+		// attempts (#26175). The hold is identity-wide, so this one check
+		// covers every repository; the issue path refuses the same
+		// contributor in selectTaskPass with the hold's notice.
+		if _, quotaHeld := h.contributorQuotaHoldActive(identityOf(c), time.Now()); quotaHeld {
+			continue
+		}
 		if target == nil || pong.After(targetPong) {
 			target, targetPong = c, pong
 		}
@@ -1922,7 +1931,23 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	if assign != nil {
 		failedPRs = assign.FixPRs
 	}
+	// A failure that is the provider saying this contributor's account is
+	// out of quota, or a CLI that cannot run at all, says nothing about the
+	// PRs: the contributor is held out of all work until the quota is back
+	// (contribute_quota_hold.go, the same hold the issue path books), and the
+	// PRs return below without counting an attempt, exactly like a refused
+	// push (#25016): the refusal is the contributor's tooling, not the PR's.
+	// Without this, one exhausted plan burned a PR's three relay-delivery
+	// attempts in seconds and handed it to the adoption path (#26175).
+	quotaExhausted := isProviderQuotaExhaustion(msg.Reason) || isContributorEnvironmentFailure(msg.Reason)
+	if quotaExhausted {
+		h.holdContributorForQuota(c, fixQuotaHoldTask(msg, failedPRs), msg.Reason)
+	}
 	failureKind := recordedTaskFailureKind(msg)
+	if quotaExhausted {
+		// #21751: the account's refusal is not charged to the model.
+		failureKind = TaskFailureKindEnvironment
+	}
 	blocked := lentKey == nil && h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
 	res := fixRunResult{
 		Outcome:       outcomeFailed,
@@ -1965,7 +1990,11 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		held = h.recordFixPushHold(c, msg.TaskID, failedPRs, reason)
 	}
 	var requeued []fixqueue.Item
-	if blocked || len(held) > 0 {
+	if blocked || quotaExhausted || len(held) > 0 {
+		// A quota refusal returns the PRs the same way a refused push does:
+		// with the backoff, but nothing counted toward fixTaskMaxAttempts,
+		// so the PR waits for a relay whose provider still has quota
+		// instead of aging out to the adoption path.
 		requeued = sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
 	} else {
 		requeued = sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
@@ -1982,6 +2011,12 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		giveUpLevel = slog.LevelInfo
 	}
 	for _, it := range requeued {
+		if quotaExhausted {
+			// The contributor's provider was out of quota: returned above
+			// without counting an attempt, waiting out the quota hold.
+			h.logger.Info("[contribute-ws] fix-pr task failed on the contributor's provider quota; returned without counting an attempt", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)
+			continue
+		}
 		repo := h.canonicalRepoKey(it.Repo)
 		_, prHeld := h.contributorPushHeldLogin(user, repo, it.Number, time.Now())
 		if held[repo] || prHeld {
@@ -2009,6 +2044,17 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 // task_assign handler). Relays from before projectbluefin/utah-packages#972
 // send it for a fix-pr too.
 const relayRefusedNotActiveSlot = "Hub is not the active polling slot"
+
+// fixQuotaHoldTask is the assignment context holdContributorForQuota logs and
+// records its decision under, built from a fix-pr task_failed: the task's own
+// id and, when the dispatch carried PRs, the first one's repository and number.
+func fixQuotaHoldTask(msg WSMessage, prs []WSFixPR) *WSTaskAssign {
+	task := &WSTaskAssign{TaskID: msg.TaskID, Kind: taskKindFixPR}
+	if len(prs) > 0 {
+		task.Repo, task.Number = prs[0].Repo, prs[0].Number
+	}
+	return task
+}
 
 // relayDidNotTakeFix reports a fix-pr task_failed that says the relay never
 // started the task because it was polling another hive, not that the fix
