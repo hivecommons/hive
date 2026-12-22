@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -77,7 +78,8 @@ func freshHeadTestServer(t *testing.T, storeSeenAt time.Time) *Server {
 	} {
 		key := stagelabels.Key("myorg/repo1", number)
 		store.Observe(key, stagelabels.ReviewPending, "test")
-		store.NoteActivity(key, stagelabels.Activity{Head: head, Comments: -1, Reviews: -1})
+		store.NoteActivity(key, stagelabels.Activity{Head: fmt.Sprintf("old%d", map[int]int{freshHeadPRReviewedOld: 1, freshHeadPRRedOld: 2}[number]), Comments: -1, Reviews: -1})
+		store.NotePush(key, head, storeSeenAt)
 	}
 	s.stageStore = store
 

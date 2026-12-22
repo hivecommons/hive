@@ -756,9 +756,9 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 // built from can be tens of minutes old and does not refresh across a restart
 // until a full enumeration completes, while the stage engine learns a push
 // within seconds (the webhook wakes its pass) and records the head it saw in
-// the stage store (Record.ActivityHead, observed at Record.LastSeen). A PR
-// whose head moved after the snapshot was generated is therefore re-headed to
-// the store's head, so:
+// the stage store as a push (Record.LastPushSha, booked at Record.LastPushAt
+// by NotePush or by the enumerate's NoteActivity). A PR whose head moved
+// after the snapshot was generated is therefore re-headed to that push, so:
 //
 //   - a verdict recorded for the older head no longer settles the row (the
 //     verdict aggregate is head-bound), and the reviewer lane offers the new
@@ -767,15 +767,18 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 //     not at the stale one the verdict route would refuse as stale.
 //
 // The head only moves forward in knowledge: the store's head is used solely
-// when the store observed it AFTER the snapshot was generated, so a snapshot
-// newer than the last stage pass keeps its own head, and a store with no
-// record for the PR (the engine is off, or has not seen it) changes nothing.
+// when a push to it was booked AFTER the snapshot was generated. The head and
+// its time are the paired LastPushSha/LastPushAt, written together; neither
+// Record.LastSeen (bumped by any Observe, headless ones included) nor
+// Record.ActivityHead (written by the automerge pass on its own schedule) says
+// when a head was seen, so neither is used. A snapshot newer than the last
+// booked push keeps its own head, and a store with no record or no push for
+// the PR (the engine is off, or has not seen it move) changes nothing.
 // The CI facts were read at the head they describe, so a re-headed PR's
 // checks read as pending until the next enumeration reports the new head's
 // own checks.
 //
-// It returns the queue keys it refreshed, with the instant the store observed
-// the head, so the caller can report the fresher knowledge per row. prs is
+// It returns the queue keys it refreshed, with the instant the push was booked, so the caller can report the fresher knowledge per row. prs is
 // modified in place; the caller passes a slice it owns.
 func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org string, generatedAt time.Time) map[string]time.Time {
 	if store == nil || len(prs) == 0 || generatedAt.IsZero() {
@@ -797,15 +800,14 @@ func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org st
 		if !ok {
 			continue
 		}
-		seen := strings.TrimSpace(rec.ActivityHead)
-		head := strings.TrimSpace(prs[i].HeadSHA)
-		if seen == "" || strings.EqualFold(seen, head) {
+		seen := strings.TrimSpace(rec.LastPushSha)
+		if seen == "" || review.SameHeadSHA(seen, prs[i].HeadSHA) {
 			continue
 		}
-		// Only a head the store observed after the snapshot was generated is
-		// fresher than the snapshot's own; anything else is the same
-		// knowledge or older, and the snapshot keeps its head.
-		if !rec.LastSeen.After(generatedAt) {
+		// Only a push booked after the snapshot was generated is fresher than
+		// the snapshot's own head; anything else is the same knowledge or
+		// older, and the snapshot keeps its head.
+		if !rec.LastPushAt.After(generatedAt) {
 			continue
 		}
 		prs[i].HeadSHA = seen
@@ -818,7 +820,7 @@ func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org st
 		if refreshed == nil {
 			refreshed = map[string]time.Time{}
 		}
-		refreshed[ReviewQueueKey(full, prs[i].Number)] = rec.LastSeen
+		refreshed[ReviewQueueKey(full, prs[i].Number)] = rec.LastPushAt
 	}
 	return refreshed
 }

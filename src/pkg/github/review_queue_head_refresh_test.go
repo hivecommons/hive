@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,12 +13,18 @@ import (
 // snapshot alone, so a PR whose head moved after that snapshot was offered at
 // the stale head (a verdict for it refused as stale) or withheld as settled by
 // a verdict recorded for the older head. The stage engine learns a push within
-// seconds and records the head it saw (Record.ActivityHead, observed at
-// Record.LastSeen), so the queue now takes each PR's head from the freshest
+// seconds and records the head it saw (Record.LastPushSha, booked at
+// Record.LastPushAt), so the queue now takes each PR's head from the freshest
 // source the hive knows.
+//
+// The head and its time come from the store's paired LastPushSha/LastPushAt.
+// Record.LastSeen and Record.ActivityHead are not paired (any Observe bumps
+// LastSeen; the automerge pass writes ActivityHead on its own schedule), so
+// the refresh must not read either as "the head was seen at".
 
-// headRefreshRecord is one PR a headRefreshStore holds a 050 record for, with
-// its ActivityHead set to Head.
+// headRefreshRecord is one PR a headRefreshStore holds a 050 record for: its
+// ActivityHead is the snapshot's own "old<number>" head, and a push to head is
+// booked at the store's clock (a head equal to the base books nothing).
 type headRefreshRecord struct {
 	repo   string
 	number int
@@ -31,7 +38,8 @@ func headRefreshStore(at time.Time, records ...headRefreshRecord) *stagelabels.S
 	for _, r := range records {
 		key := stagelabels.Key(r.repo, r.number)
 		s.Observe(key, stagelabels.ReviewPending, "test")
-		s.NoteActivity(key, stagelabels.Activity{Head: r.head, Comments: -1, Reviews: -1})
+		s.NoteActivity(key, stagelabels.Activity{Head: fmt.Sprintf("old%d", r.number), Comments: -1, Reviews: -1})
+		s.NotePush(key, r.head, at)
 	}
 	return s
 }
@@ -167,5 +175,59 @@ func TestReviewQueueFromActionable_RefreshRequiresDifferentLaterHead(t *testing.
 	q := ReviewQueueFromActionable(actionable, ReviewQueueOptions{Org: "acme", StageStore: sameHead})
 	if entry := findEntry(t, q, "acme/a", 1); entry.HeadSHA != "old1" {
 		t.Fatalf("zero snapshot time: head = %q, want old1", entry.HeadSHA)
+	}
+}
+
+// Record.LastSeen and Record.ActivityHead are not a pair: a plain Observe (a
+// decision, a park, the operator's reroute) bumps LastSeen after the snapshot
+// while ActivityHead still holds an older head than the snapshot's. That must
+// not re-head the row backward to the older head: with no push booked after
+// the snapshot, the snapshot keeps its newer head and its verdict.
+func TestReviewQueueFromActionable_NoBackwardRefreshFromLaterObserve(t *testing.T) {
+	snapshotAt := reviewQueueTestNow.Add(-40 * time.Minute)
+	observedAt := reviewQueueTestNow.Add(-5 * time.Minute)
+	actionable := headRefreshActionable(snapshotAt)
+	// The snapshot already saw old1 (a head newer than the store's "older1").
+	key := stagelabels.Key("acme/a", 1)
+	clock := snapshotAt.Add(-time.Minute)
+	store := stagelabels.NewStore("", func() time.Time { return clock })
+	store.Observe(key, stagelabels.ReviewPending, "test")
+	store.NoteActivity(key, stagelabels.Activity{Head: "older1", Comments: -1, Reviews: -1})
+	clock = observedAt
+	store.Observe(key, stagelabels.ReviewPending, "headless observe after the snapshot")
+
+	verdicts := review.Artifact{Items: []review.Aggregate{queueVerdict("acme/a", 1, "old1", 5)}}
+	q := ReviewQueueFromActionable(actionable, ReviewQueueOptions{
+		Org:        "acme",
+		StageStore: store,
+		Verdicts:   verdicts,
+		Now:        reviewQueueTestNow,
+	})
+	entry := findEntry(t, q, "acme/a", 1)
+	if entry.HeadSHA != "old1" || !entry.Reviewed {
+		t.Fatalf("head = %q reviewed = %v, want the snapshot's old1 still settled by its verdict", entry.HeadSHA, entry.Reviewed)
+	}
+	if !entry.HeadKnownAt.Equal(snapshotAt) {
+		t.Fatalf("head_known_at = %v, want the snapshot time %v", entry.HeadKnownAt, snapshotAt)
+	}
+}
+
+// An abbreviated spelling of the snapshot's own head is the same head, not a
+// push: the row is left alone (review.SameHeadSHA).
+func TestReviewQueueFromActionable_AbbreviatedSameHeadIsNotRefreshed(t *testing.T) {
+	snapshotAt := reviewQueueTestNow.Add(-40 * time.Minute)
+	actionable := &ActionableResult{GeneratedAt: snapshotAt, PRs: PRResult{Items: []PullRequest{
+		{Repo: "acme/a", Number: 1, Title: "fix: x", Author: "alice", HeadSHA: "0123456789abcdef0123456789abcdef01234567", CIStatus: "success", CreatedAt: snapshotAt.Add(-time.Hour)},
+	}}}
+	key := stagelabels.Key("acme/a", 1)
+	store := stagelabels.NewStore("", func() time.Time { return reviewQueueTestNow.Add(-5 * time.Minute) })
+	store.Observe(key, stagelabels.ReviewPending, "test")
+	store.NoteActivity(key, stagelabels.Activity{Head: "fedcba9", Comments: -1, Reviews: -1})
+	store.NotePush(key, "0123456", reviewQueueTestNow.Add(-5*time.Minute))
+
+	q := ReviewQueueFromActionable(actionable, ReviewQueueOptions{Org: "acme", StageStore: store, Now: reviewQueueTestNow})
+	entry := findEntry(t, q, "acme/a", 1)
+	if entry.HeadSHA != "0123456789abcdef0123456789abcdef01234567" || entry.CIState != ReviewQueueCIGreen {
+		t.Fatalf("entry = %q/%q, want the untouched snapshot row", entry.HeadSHA, entry.CIState)
 	}
 }
