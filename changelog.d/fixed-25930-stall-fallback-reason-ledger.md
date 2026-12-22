@@ -1,1 +1,0 @@
-- Remember completed stall actions for each reason on a pull request's current commit so alternating reasons cannot repeat a finished handoff.
