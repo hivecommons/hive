@@ -124,7 +124,7 @@ func (c *CallCounters) Observe(logger *slog.Logger, tool string, failed bool, co
 		return
 	}
 	level := slog.LevelInfo
-	attrs := []any{
+	attrs := []slog.Attr{
 		slog.String("tool", label),
 		slog.String("outcome", outcome),
 		slog.Float64("duration_ms", float64(d.Microseconds())/1000),
