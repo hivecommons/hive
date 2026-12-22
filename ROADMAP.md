@@ -128,8 +128,10 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
-  across 43 repos) showed that large adopters need hub-level fleet
-  visibility without making the hub a hard control plane. The accepted
+  across 43 repos, before its move to the hive-lite fork
+  ([#26085](https://github.com/hivecommons/hive/issues/26085))) showed
+  that large adopters need hub-level fleet visibility without making
+  the hub a hard control plane. The accepted
   v5 constellation RFC anchors repo-claim overlap warnings (phase 1
   shipped in [#5705](https://github.com/hivecommons/hive/pull/5705)),
   spoke charters, fleet headroom, GitHub App budget display,
