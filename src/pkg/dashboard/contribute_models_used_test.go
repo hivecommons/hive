@@ -83,6 +83,15 @@ func TestModelsUsedRunRecordRoundTrip(t *testing.T) {
 
 // A terminal frame's breakdown is booked on the run record, sanitized, for a
 // completion and a failure alike.
+//
+// Each case is its own subtest on purpose: setupWSTest redirects the
+// contributor store through t.Setenv and registers its teardown (hub close,
+// wait for every HandleWS to unwind, then restore the globals), and a plain
+// loop switches the redirect to the next case's directory while the previous
+// case's deferred profile writes are still in flight. A late write then lands
+// in the new directory, the next register answers "Already registered" with
+// no registration_token, and the auth handshake fails as "no live
+// connection" — a flake, not a verdict about the booking.
 func TestTerminalFrameModelsUsedBooked(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -97,44 +106,46 @@ func TestTerminalFrameModelsUsedBooked(t *testing.T) {
 			{Model: "anthropic/claude-opus-5", Turns: 7},
 		}}},
 	} {
-		path := scratchRunLog(t)
-		s, ts := setupWSTest(t)
-		user := "terminalmodelsused"
-		conn, reg := authWithModelSource(t, s, ts, user, modelSourceObserved, "")
-		holder := mustConn(t, s.contributeHub, reg["contributor_id"])
-		holder.mu.Lock()
-		holder.currentTask = &WSTaskAssign{TaskID: "t-models-used", Kind: "issue", Repo: "acme/widgets", Number: 1}
-		holder.mu.Unlock()
-		frame := tc.frame
-		frame.TaskID = "t-models-used"
-		if err := conn.WriteJSON(frame); err != nil {
-			t.Fatalf("%s: send %s: %v", tc.name, frame.Type, err)
-		}
-		var rec *TaskRunRecord
-		waitFor(t, func() bool {
-			recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
-			if err != nil {
-				return false
+		t.Run(tc.name, func(t *testing.T) {
+			path := scratchRunLog(t)
+			s, ts := setupWSTest(t)
+			user := "terminalmodelsused"
+			conn, reg := authWithModelSource(t, s, ts, user, modelSourceObserved, "")
+			defer conn.Close()
+			defer ts.Close()
+			holder := mustConn(t, s.contributeHub, reg["contributor_id"])
+			holder.mu.Lock()
+			holder.currentTask = &WSTaskAssign{TaskID: "t-models-used", Kind: "issue", Repo: "acme/widgets", Number: 1}
+			holder.mu.Unlock()
+			frame := tc.frame
+			frame.TaskID = "t-models-used"
+			if err := conn.WriteJSON(frame); err != nil {
+				t.Fatalf("send %s: %v", frame.Type, err)
 			}
-			for i := range recs {
-				if recs[i].TaskID == "t-models-used" {
-					rec = &recs[i]
-					return true
+			var rec *TaskRunRecord
+			waitFor(t, func() bool {
+				recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
+				if err != nil {
+					return false
+				}
+				for i := range recs {
+					if recs[i].TaskID == "t-models-used" {
+						rec = &recs[i]
+						return true
+					}
+				}
+				return false
+			}, "run record with models_used")
+			wantRows := sanitizeModelsUsed(tc.frame.ModelsUsed)
+			if len(rec.ModelsUsed) != len(wantRows) {
+				t.Fatalf("booked %d rows, want %d: %+v", len(rec.ModelsUsed), len(wantRows), rec.ModelsUsed)
+			}
+			for i := range wantRows {
+				if rec.ModelsUsed[i] != wantRows[i] {
+					t.Errorf("row %d = %+v, want %+v", i, rec.ModelsUsed[i], wantRows[i])
 				}
 			}
-			return false
-		}, "run record with models_used")
-		wantRows := sanitizeModelsUsed(tc.frame.ModelsUsed)
-		if len(rec.ModelsUsed) != len(wantRows) {
-			t.Fatalf("%s: booked %d rows, want %d: %+v", tc.name, len(rec.ModelsUsed), len(wantRows), rec.ModelsUsed)
-		}
-		for i := range wantRows {
-			if rec.ModelsUsed[i] != wantRows[i] {
-				t.Errorf("%s: row %d = %+v, want %+v", tc.name, i, rec.ModelsUsed[i], wantRows[i])
-			}
-		}
-		conn.Close()
-		ts.Close()
+		})
 	}
 }
 

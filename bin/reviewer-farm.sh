@@ -227,8 +227,8 @@ LOCAL_CLAIM_FALLBACK=0
 case "${HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK:-0}" in
   1|true|yes) LOCAL_CLAIM_FALLBACK=1 ;;
 esac
-# worker_once's exit status when the hub claim could not be confirmed: no turn
-# ran, and run_worker backs off before asking again.
+# worker_once's exit status when a whole pass over the lane confirmed no hub
+# claim: no turn ran, and run_worker backs off before reading the lane again.
 CLAIM_UNCONFIRMED=76
 WORKDIR="${HIVE_REVIEWER_FARM_WORKDIR:-$ROOT_DIR}"
 POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
@@ -508,8 +508,13 @@ reviewable_rows() {
 # block is this farm's POLICY: a conflict takes the next row, at_cap waits
 # for the next cycle, and a hub claim that cannot be confirmed (unreachable,
 # 5xx, any answer that is not a held claim) FAILS CLOSED: the local claim is
-# released, no turn starts, and the worker asks again after a jittered
-# backoff. Two exceptions run on the local ledger alone, each logged: an older
+# released, no turn starts on that row, and the worker takes the next row of
+# its own walk (lane_claims_order: every worker walks the lane in its own
+# order, so a fleet does not all ask for the first row). A pass spends at most
+# lane_claims_pass_tries unconfirmed claims; only a pass that confirmed NO
+# claim backs off (jittered, growing), and the next pass reads the lane again
+# (hivecommons/hive#26024: workers waited up to 130s on one held row beside 9
+# unclaimed ones). Two exceptions run on the local ledger alone, each logged: an older
 # hive whose claims are not instance-aware (it answered, and cannot serialize
 # this login's workers whatever the farm does), and the explicit
 # single-machine opt-in HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1.
@@ -894,6 +899,10 @@ worker_once() {
   fi
   "$BIN_DIR/reviewer-claim.sh" prune "$CLAIM_TTL" || true
 
+  # Unconfirmed hub claims this pass, and how many the pass may spend before
+  # it stops asking a hub that is not answering.
+  local pass_unconfirmed=0 pass_tries
+  pass_tries="$(lane_claims_pass_tries)"
   local repo number sha chosen_repo="" chosen_number="" chosen_sha="" hub_claimed=0
   while IFS=$'\t' read -r repo number sha; do
     [[ -n "$repo" && -n "$number" ]] || continue
@@ -936,16 +945,30 @@ worker_once() {
           # Fail closed. The local ledger is per machine, so a turn started
           # on it alone is a turn every other pod may be running too.
           "$BIN_DIR/reviewer-claim.sh" release "$repo" "$number" "$wid" || true
-          log "$wid could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not starting the review without a confirmed hub claim, retrying the claim after a backoff"
-          return "$CLAIM_UNCONFIRMED"
+          pass_unconfirmed=$((pass_unconfirmed + 1))
+          if (( pass_unconfirmed >= pass_tries )); then
+            log "$wid could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not starting the review without a confirmed hub claim, and not asking for another row this pass"
+            break
+          fi
+          # One row the hub did not confirm is no reason to wait on it: the
+          # next row may be free, and waiting here is what left workers idle
+          # beside unclaimed heads.
+          log "$wid could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not starting the review without a confirmed hub claim, trying the next candidate"
+          continue
         fi
         ;;
     esac
     chosen_repo="$repo"; chosen_number="$number"; chosen_sha="$sha"
     break
-  done < <(printf '%s' "$queue" | reviewable_rows)
+  done < <(printf '%s' "$queue" | lane_claims_order | reviewable_rows)
 
   if [[ -z "$chosen_repo" ]]; then
+    if (( pass_unconfirmed > 0 )); then
+      # The whole pass confirmed no claim. A row another holder has (409) is
+      # an answer and never counts here; only unconfirmed claims do.
+      log "$wid confirmed no hub claim this pass ($pass_unconfirmed unconfirmed); backing off, then reading the lane again"
+      return "$CLAIM_UNCONFIRMED"
+    fi
     log "$wid found no reviewable PRs"
     return 0
   fi
@@ -1236,7 +1259,7 @@ run_worker() {
     if [[ "$cycle_rc" == "$CLAIM_UNCONFIRMED" ]]; then
       claim_failures=$((claim_failures + 1))
       retry_wait="$(claim_retry_wait "$claim_failures")"
-      log "worker $id retrying the claim in ${retry_wait}s (unconfirmed hub claim $claim_failures in a row)"
+      log "worker $id retrying the claim in ${retry_wait}s (no hub claim confirmed in $claim_failures pass(es) in a row)"
       nap "$retry_wait"
       continue
     fi

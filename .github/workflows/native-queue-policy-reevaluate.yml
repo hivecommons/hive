@@ -1,0 +1,82 @@
+name: Native queue policy re-evaluate
+
+# Re-run a dead `native-queue-policy` run when its evidence lands late (#26079).
+#
+# `verify PR contents` on a new head is a commit status the hive posts
+# (src/pkg/prgate), and a commit status does not fire `pull_request`. On
+# 2026-12-22 the hive posted it 40 to 90 minutes after the push on a dozen
+# heads; the policy job had stopped waiting by then, so 7 approved PRs sat on
+# a red required check with every provider green and nothing to fix.
+#
+# This workflow runs on the `status` event, which GitHub only delivers to the
+# default branch's copy of the file, and it checks out that branch only: no PR
+# code runs here. It supplies no evidence and no verdict. All it can do is
+# re-run the failed jobs of one policy run, which then reads every provider on
+# the exact head again.
+#
+# Guards, all in .github/scripts/native-queue-reevaluate.cjs and tested by
+# native-queue-reevaluate.test.cjs:
+#   - only the configured hive App bot's own newest `verify PR contents`
+#     status, read back from the API as `success`, counts (the event payload is
+#     not trusted);
+#   - only the newest PR-event run of native-queue-policy.yml on that exact
+#     head, and only when it was cancelled, timed out, or failed on an expired
+#     evidence wait: a verdict on the PR is never re-run;
+#   - at most MAX_POLICY_RUN_ATTEMPTS attempts per run.
+# Set the repository variable HIVE_NATIVE_QUEUE_REEVALUATE=off to keep it
+# reporting what it would do without re-running anything.
+
+on:
+  status
+
+permissions: {}
+
+concurrency:
+  # One decision per commit at a time; a second green status on the same
+  # commit waits and then finds the run already re-running. The context is
+  # part of the group so that the other statuses on the commit (tide, DCO),
+  # whose runs skip, can never displace a queued decision.
+  group: ${{ github.workflow }}-${{ github.event.sha }}-${{ github.event.context }}
+  cancel-in-progress: false
+
+jobs:
+  reevaluate:
+    name: native-queue-policy-reevaluate
+    # Every commit status on the repository fires this event (tide, DCO, the
+    # gate's other contexts). All but the one that can matter skip here,
+    # before a runner is taken.
+    if: github.event.context == 'verify PR contents' && github.event.state == 'success'
+    # GitHub-hosted on purpose: this is what recovers a PR when the pool, or
+    # the hive behind it, is the slow part.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      statuses: read
+    env:
+      # Same sources and order as native-queue-policy.yml: the variable, then
+      # the checked-in .github/hive-pr-gate.json.
+      HIVE_PR_GATE_CREATOR_LOGIN: ${{ vars.HIVE_PR_GATE_CREATOR_LOGIN }}
+      NATIVE_QUEUE_REEVALUATE: ${{ vars.HIVE_NATIVE_QUEUE_REEVALUATE || 'on' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The default branch (the `status` event's ref), never a PR head.
+          # .github holds the scripts and hive-pr-gate.json.
+          sparse-checkout: |
+            .github
+          persist-credentials: false
+      # Hermetic, about a second: a broken decision would re-run verdicts or
+      # miss a stranded PR, so it must not act untested.
+      - name: Self-test the decision
+        run: node --test .github/scripts/native-queue-reevaluate.test.cjs
+      - name: Re-run the policy run this status unblocks
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { reevaluate } = require('./.github/scripts/native-queue-reevaluate.cjs');
+            const message = await reevaluate({github, context});
+            core.info(message);
+            await core.summary.addRaw(message).write();

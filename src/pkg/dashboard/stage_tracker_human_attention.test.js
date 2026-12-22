@@ -210,6 +210,7 @@ test('operator approval plus current changes-requested shows the real blocker on
 test('adoption absence is not a refusal; ownership policy and actual capability blocks have distinct words', () => {
   const c = load();
   Object.assign(c, { stageTrackerAdoptOffered: () => false });
+  for (const name of ['stageTrackerTakeoverAdoptNowOffered', 'stageTrackerAdoptNowOffered']) vm.runInContext(fn('tracker-words', name), c);
   vm.runInContext(fn('tracker-words', 'stageTrackerAdoptionChipText'), c);
   assert.equal(c.stageTrackerAdoptionChipText(pr()), '');
   for (const [blocked_by, word] of [

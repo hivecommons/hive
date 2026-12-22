@@ -662,7 +662,14 @@
         }
         default: {
           const keyOf = it => stageTrackerSortKey(it, stages);
-          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
+          // A genuinely New (000-new) row leads in BOTH directions: it is
+          // the newest thing on the board, not the furthest behind, and the
+          // arrow must not sink it back below work that is already moving
+          // (hivecommons/hive#25848). Held, blocked, draft and filtered
+          // stage-0 rows carry no `unplaced` (see stageTrackerSortKey), so
+          // they keep sinking by tier instead of flooding page 1.
+          const unplacedFirst = (x, y) => { const a = keyOf(x), b = keyOf(y); return (a.unplaced ? 0 : 1) - (b.unplaced ? 0 : 1); };
+          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return unplacedFirst(x, y) || sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
         }
       }
       const ordered = cmp;

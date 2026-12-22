@@ -841,13 +841,15 @@ func stageTrackerReviewPendingState(out *StageTrackerActivity, stage int, stageS
 // stageTrackerCarriedReview fills the Review track for a head whose verdict
 // a delta re-stamp carried from an earlier head without a review session
 // (review.DeltaReviewInfo.Trivial: identical tree, no diff against the base,
-// a hive base-sync, or a small delta under an approve). No reviewer ran on
-// this head and nothing was published for it, so its evidence bundle holds
-// no verdicts. Without this the track fell through to "not started · hive
-// reviewer next" while the perspective count read 5/5 from the carried
-// aggregate. The state is the carried verdict's; the caption and detail say
-// it was carried and from which head. Dashboard and stage_tracker_read share
-// this payload.
+// a hive base-sync, a small delta under an approve, or a rebase/re-push that
+// left the PR's three-dot diff against its base identical — SamePatch). No
+// reviewer ran on this head, so its evidence bundle holds no verdicts; a
+// same-patch carry is the one re-stamp that publishes anything for the new
+// head (a note on the PR, recorded in DeltaReviewInfo.NotePosted). Without
+// this the track fell through to "not started · hive reviewer next" while
+// the perspective count read 5/5 from the carried aggregate. The state is
+// the carried verdict's; the caption and detail say it was carried and from
+// which head. Dashboard and stage_tracker_read share this payload.
 func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) {
 	if out == nil || agg.Delta == nil {
 		return
@@ -883,6 +885,22 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		out.Caption = "Review approved · carried across a clean base merge"
 		out.Detail = fmt.Sprintf("Approved on %s; carried across a clean base merge to %s.", from, to)
 		source = "clean-base-merge-carry"
+	} else if agg.Delta.SamePatch {
+		// The head moved (a rebase or re-push) but the PR's three-dot diff
+		// against its base did not change, so the earlier verdict answers this
+		// exact change. Say it was carried and that no reviewer read this
+		// head, so the row never reads as a fresh review. The note sentence
+		// follows the recorded fact (DeltaReviewInfo.NotePosted), never the
+		// intent: posting the carry note can fail, and a row claiming a note
+		// the PR does not carry would be a false statement.
+		out.Detail = fmt.Sprintf("The PR's diff against its base is identical at both heads, so the verdict from %s still answers this commit and no reviewer read it.", from)
+		if agg.Delta.NotePosted {
+			out.Detail += " A note recording the carry was posted on the PR."
+		}
+		if note := strings.TrimSpace(agg.Delta.Note); note != "" {
+			out.Detail += " (" + note + ")"
+		}
+		source = "same-patch-carry"
 	} else {
 		out.Detail = fmt.Sprintf("No reviewer ran on this commit: the verdict from %s was carried onto it without a review session", from)
 		if note := strings.TrimSpace(agg.Delta.Note); note != "" {

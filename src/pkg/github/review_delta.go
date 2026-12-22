@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -13,6 +14,12 @@ import (
 // server-side: update-branch, the merges API, createCommitOnBranch. A commit
 // pushed with git names whoever pushed it instead.
 const githubWebFlowLogin = "web-flow"
+
+// githubCompareStatusDiverged is GitHub's compare status when the base is not
+// an ancestor of the head: the reviewed head was rebased or force re-pushed,
+// so its commits are no longer on the new head's history. That is the shape a
+// same-patch carry has to prove, and the only one worth the extra compares.
+const githubCompareStatusDiverged = "diverged"
 
 // ReviewDeltaDiff fetches the compare between a PR's previously reviewed head
 // and its current head for the review planner's delta re-review
@@ -50,6 +57,23 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	baseRef = strings.TrimSpace(baseRef)
 	if len(out.Files) == 0 || baseRef == "" {
 		return out
+	}
+	// The head may have moved by a rebase or a force re-push that leaves the
+	// PR's own three-dot diff against the base identical, in which case the
+	// compare from the previous head is large (every rewritten commit) but
+	// the change the reviewers judged did not move. GitHub reports that shape
+	// as "diverged": the reviewed head is no longer an ancestor of the new one.
+	// Only then is the two-compare proof worth its API cost; an ordinary
+	// incremental push ("ahead") keeps the cheap delta path. Set SamePRPatch
+	// only when the proof is file-for-file and the base's own movement touched
+	// no dependency, Docker, deploy or CI path
+	// (reviewSamePRPatchAcrossBaseMove).
+	if strings.EqualFold(comparison.GetStatus(), githubCompareStatusDiverged) {
+		if same, baseFiles, definite := reviewSamePRPatchAcrossBaseMove(restCtx, c.client.Repositories, owner, name, baseRef, out.PreviousHead, head); definite && same {
+			out.SamePRPatch = true
+			out.BaseDeltaFiles = baseFiles
+			return out
+		}
 	}
 	baseParents, ok := reviewBaseSyncParents(comparison, out.PreviousHead, head, c.AppBotLogin())
 	if !ok {
@@ -193,4 +217,77 @@ func compareHasCommits(comparison *gh.CommitsComparison, shas []string) bool {
 		}
 	}
 	return true
+}
+
+// baseDeltaRestrictedRE is the refresh-only head contract's SENSITIVE path
+// policy (`.github/scripts/refresh-only-head.sh`, DELTA_POLICY=deny): a base
+// delta over any of these can change what a diff means - a dependency
+// manifest or lock file, a Dockerfile or .dockerignore, FOSSA config, the
+// deploy tree, CI workflows, actions and the refresh-only script itself - so
+// it is never carried across. It is the same list on purpose: a carry must
+// not have a second, weaker notion of which base changes are safe. The two
+// copies are pinned together by
+// TestBaseDeltaRestrictedMatchesRefreshOnlyScript, so an edit to the script's
+// SENSITIVE regex fails CI until this one carries it.
+var baseDeltaRestrictedRE = regexp.MustCompile(`(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package[^/]*\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*|pyproject\.toml|poetry\.lock|Cargo\.[^/]*|\.fossa\.ya?ml|\.dockerignore)$|(^|/)[^/]*[Dd]ockerfile[^/]*$|^src/deploy/|^\.github/workflows/|^\.github/actions/|^\.github/scripts/refresh-only-head\.sh$`)
+
+// baseDeltaRestrictedPath reports whether path is one the refresh-only head
+// contract refuses to carry a base delta over.
+func baseDeltaRestrictedPath(path string) bool {
+	return baseDeltaRestrictedRE.MatchString(strings.TrimSpace(path))
+}
+
+// reviewSamePRPatchAcrossBaseMove proves that previousHead and head carry the
+// same PR patch against baseRef: the three-dot diff baseRef...previousHead and
+// baseRef...head touch the same files the same way (sameChangedFiles, which
+// tolerates only hunk line numbers moving outside .github/). The base's own
+// movement between the two merge-bases is then read; same is true only when
+// its changed paths pass the refresh-only contract's restriction, so a base
+// change to a dependency, Docker, deploy or CI path makes the head new.
+//
+// baseFiles are the base's changed paths (empty when the base did not move),
+// for the carry record. definite is false when a compare failed or reached
+// GitHub's file cap: an unproven answer is never a carry.
+func reviewSamePRPatchAcrossBaseMove(ctx context.Context, api BaseRefreshRepos, owner, repo, baseRef, previousHead, head string) (same bool, baseFiles []string, definite bool) {
+	baseRef, previousHead, head = strings.TrimSpace(baseRef), strings.TrimSpace(previousHead), strings.TrimSpace(head)
+	if api == nil || baseRef == "" || previousHead == "" || head == "" || review.SameHeadSHA(previousHead, head) {
+		return false, nil, true
+	}
+	oldCmp, oldFiles, err := compareAllFiles(ctx, api, owner, repo, baseRef, previousHead)
+	if err != nil || oldCmp == nil {
+		return false, nil, false
+	}
+	newCmp, newFiles, err := compareAllFiles(ctx, api, owner, repo, baseRef, head)
+	if err != nil || newCmp == nil {
+		return false, nil, false
+	}
+	if !sameChangedFiles(oldFiles, newFiles) {
+		return false, nil, true
+	}
+	oldBase := strings.TrimSpace(oldCmp.GetMergeBaseCommit().GetSHA())
+	newBase := strings.TrimSpace(newCmp.GetMergeBaseCommit().GetSHA())
+	if oldBase == "" || newBase == "" {
+		return false, nil, false
+	}
+	if oldBase == newBase {
+		return true, nil, true
+	}
+	_, moved, err := compareAllFiles(ctx, api, owner, repo, oldBase, newBase)
+	if err != nil {
+		return false, nil, false
+	}
+	for _, f := range moved {
+		if f == nil {
+			continue
+		}
+		p := strings.TrimSpace(f.GetFilename())
+		if p == "" {
+			continue
+		}
+		if baseDeltaRestrictedPath(p) {
+			return false, baseFiles, true
+		}
+		baseFiles = append(baseFiles, p)
+	}
+	return true, baseFiles, true
 }

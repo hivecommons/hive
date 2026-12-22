@@ -1381,7 +1381,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// gated, no open PR left for the claim ledger to see). The verdict
 			// is voided the moment the issue shows activity newer than it, so a
 			// genuinely reopened issue comes straight back into the pool.
-			if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) {
+			// A verdict recorded before a standing owner direction does not
+			// withhold the issue (#25980); see contribute_owner_direction.go.
+			directionAt := h.standingDirectionAt(repo.Full, number)
+			if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) && !h.noWorkVerdictPredatesDirection(itemKey, directionAt) {
 				filtered[filterNoWorkVerdict]++
 				return
 			}
@@ -1502,6 +1505,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				closesOnNextRun:     closesOnNextRun,
 				authorCommentedAt:   authorCommentedAt,
 				waitForRunDecidedAt: waitForRunDecidedAt,
+				directionAt:         directionAt,
 			})
 			// Active stacking (#22903): a candidate withheld only for its
 			// open GitHub blocked-by edges stays in the pass for the stack
@@ -1667,7 +1671,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			// for now: if its children bundle into a work package below, the
 			// root is offered as that package (#22408); otherwise it is
 			// skipped there exactly as here.
-			trackerHold := contributeTrackerHoldFor(issue)
+			trackerHold := h.trackerHoldFor(repo.Full, number, issue)
 			if trackerHold.held && trackerHold.openSubIssues == 0 {
 				h.logger.Info("[contribute-ws] skipping tracker/umbrella issue",
 					"repo", repo.Full, "number", number, "title", title, "open_sub_issues", trackerHold.openSubIssues)
