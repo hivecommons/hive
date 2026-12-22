@@ -396,6 +396,10 @@ type clankerLaneClaimStore struct {
 	// laneSnapshots are the shared issue lane snapshots the listing is served
 	// from (clanker_lane_snapshot.go). They have their own lock, never mu.
 	laneSnapshots clankerLaneSnapshotCache
+	// issueDispatchGate replaces the live forge read an issue-lane claim makes
+	// (issueLaneCoverRefusal, hivecommons/hive#26157), in tests; nil means the
+	// server's GitHub client. Set before the server serves, never after.
+	issueDispatchGate func(ctx context.Context, repo string, number int) (string, error)
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -1854,6 +1858,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
 		return
 	}
+	// One issue, one worker (hivecommons/hive#26157). A claim on an issue is
+	// decided by the admission ladder the listing uses, run now: an issue the
+	// listing would withhold (an open pull request covers it, a cooldown, a
+	// hold, ...) is refused with that reason, and an issue a relay is working
+	// from task selection is refused as held, by name. The forge is read here,
+	// before the exclusion lock below is taken.
+	if lane.Kind == clankerLaneIssues {
+		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
+			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
+			return
+		}
+	}
 	claims := s.clankerLaneClaims()
 	if claims == nil {
 		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
@@ -1886,6 +1902,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
 		if viaFixQueue {
 			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		} else if fixer.Source == issueHolderSourceRelayTask {
+			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}
 		writeClaimResult(w, "held", clankerLaneClaim{}, fixer, heldExtra)
 		return

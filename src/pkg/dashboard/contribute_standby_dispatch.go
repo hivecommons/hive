@@ -284,6 +284,14 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		h.selectMu.Unlock()
 		return nil, fmt.Errorf("standby item %q is already assigned", item.identityKey())
 	}
+	// One issue, one worker (#26157): decided under the lock the lane's claim
+	// endpoint decides under, and held until the task is written below.
+	unlockIssue, laneHolder := h.lockIssueForRelay(item.Repo, item.Number)
+	defer unlockIssue()
+	if laneHolder != nil {
+		h.selectMu.Unlock()
+		return nil, fmt.Errorf("standby item %q is held: %s", item.identityKey(), laneIssueHoldName(*laneHolder))
+	}
 	c.mu.Lock()
 	if c.currentTask != nil {
 		c.mu.Unlock()
@@ -321,6 +329,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	c.pendingToken = ""
 	c.credentialDelivered = false
 	c.tokenMintedAt = time.Time{}
+	unlockIssue()
 	c.mu.Unlock()
 
 	h.recordLeaseForKey(identityOf(c), taskID, item.Repo, item.Number, item.identityKey(), c.profile.TrustTier, gen, assignedAt)
