@@ -29,6 +29,18 @@ import (
 // the "author-owned" 072 shape; holder installs the live evidence.
 func liveHolderFixture(t *testing.T, now time.Time, number, stage int, adoptBlocked bool, holder func(*Server)) (*Server, *stagelabels.Store, *StatusPayload) {
 	t.Helper()
+	return liveHolderFixtureBy(t, now, liveHolderFixtureAuthor, number, stage, adoptBlocked, holder)
+}
+
+// liveHolderFixtureAuthor is the fixture PR's default author: the same login
+// the holders below work under, as in the rows #25460 measured.
+const liveHolderFixtureAuthor = "clubanderson"
+
+// liveHolderFixtureBy is liveHolderFixture with the PR's author named, so a
+// row can be held by a worker under a different login than its author
+// (hivecommons/hive#25986).
+func liveHolderFixtureBy(t *testing.T, now time.Time, author string, number, stage int, adoptBlocked bool, holder func(*Server)) (*Server, *stagelabels.Store, *StatusPayload) {
+	t.Helper()
 	s := newTestServer()
 	clock := now
 	store := stagelabels.NewStore("", func() time.Time { return clock })
@@ -54,7 +66,7 @@ func liveHolderFixture(t *testing.T, now time.Time, number, stage int, adoptBloc
 	status.Repos = []FrontendRepo{{
 		Name: "hive", Full: "hivecommons/hive",
 		OpenPrs: []any{FrontendPR{PullRequest: github.PullRequest{
-			Number: number, Title: "Reclassify work", Author: "clubanderson", HeadSHA: "feed",
+			Number: number, Title: "Reclassify work", Author: author, HeadSHA: "feed",
 			Labels: []string{stageByNumber(stage).Label(), "author/clanker", "role/contributor"},
 		}}},
 	}}

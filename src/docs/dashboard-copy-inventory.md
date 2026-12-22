@@ -51,6 +51,7 @@ The new hover, verbatim (title line omitted):
 | Other `decisionFor*` delegate / retry / close / resolve consequences (10 strings) | ⋯ menu hints | 112 | 66 | word budget in `TestStageTrackerDecisionForHumanMerge` |
 | `delegatedHumanMergeOutcome` rationale | "Let hive decide" outcome | 43 | 11 + fix line | `TestDelegatedDecisionReadyForHumanMergeAnswersWithMergeOptions` |
 | `StageTrackerLiveHolder.Name` / `stageTrackerLiveHolderDetail` (new, `stage_tracker_live_holder.go`; the live-holder hover on a held 070/072 row) | chevron tooltip, code-activity detail | — | ≈ 15 ("Live holder: @alice's scanner clanker, role scanner, instance …, holding since … (evidence: role-work-claim).") | `TestStageTrackerLiveHolderReadsRemediatingNotAuthorOwned` (no author-owned or waiting wording on a held row) |
+| `stageTrackerApplyLiveHolderIdentity` `stage_actor.why` (new, `stage_tracker_live_holder.go`; a held 070/072 row's actor names the live holder, not the PR author, [#25986](https://github.com/hivecommons/hive/issues/25986)) | chevron actor hover, issue rows riding the PR | 3 ("@author must act", the author's wait on a row somebody else works) | 6 ("@alice's scanner clanker is remediating it") | `TestStageTrackerLiveHolderIsTheChevronIdentityNotTheAuthor`, `TestStageTrackerApplyLiveHolderIdentity` |
 
 ## SPA builders (`static-src/js`)
 
@@ -59,6 +60,7 @@ The new hover, verbatim (title line omitted):
 | `stageTrackerDecisionPopHtml` (`tracker-actions.js`) | chip popover / chevron popover | question + blocker + N buttons + legend + meta + stage echo (≈ 384 on #15315) | question + 1 button + "More ⋯" + meta (≤ 40), Details collapsed | `TestStageTrackerDecisionPopoverContent` (≤ 40 visible words, no duplicate sentence, banned-jargon list, no `a.b.c` keys) |
 | `stageTrackerSayOnce` (new) | popover Details | — | — | same |
 | `stageTrackerStripItems` 090 chevron tip (`tracker-row-strip.js`) | chevron `title` / popover Details | word + reason + stage description + actor (≈ 70) | word + reason + actor (≈ 20) | `TestStageTrackerSentinelLane…` whyTip case |
+| `stageTrackerActorFaceLabel` (new, `tracker-row.js`; the chevron face's hover / accessible name) and the live-holder words of `STAGE_TRACKER_CLAIMANT_SOURCE` | chevron actor face `title`, chevron hover *Held by:* line | 3 ("Next move: clanker" on a face that showed the PR author) | 4 ("Remediating: @alice's scanner clanker"); evidence in words ("role-work claim", "worker presence", "live roster") | `stage_tracker_live_holder_face.test.js` via `TestStageTrackerLiveHolderFaceJS` |
 | `stageTrackerTooltip` author line | row tooltip | `@x (author/clanker, inferred)` | `@x (agent, inferred)`; duplicate lines dropped | `TestStageTrackerRows` |
 | `stageTrackerDCOCaveat` | confirm dialogs | 55 | 46 | `TestStageTrackerReauthor…` in `stage_tracker_row_actions_test.go` |
 | Confirm: Approve and let hive merge (lead) | dialog | 62 | 49 | same |

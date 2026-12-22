@@ -78,7 +78,7 @@ func TestStageTrackerClankerFaceSitesWiring(t *testing.T) {
 		// THE PR / issue link's author slot.
 		"clankerFace(ak, author, authorCls, who)",
 		// The stage chevron's next mover.
-		"clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)",
+		"clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', actorLabel)",
 		// The next mover's login comes from the kind-checked helper.
 		"stageTrackerActorFaceLogin(item, actorKind)",
 		// The chevron's claim holder ("Held by: @...") .
