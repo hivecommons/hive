@@ -1126,9 +1126,15 @@ order (the operator pin, end-user, priority tier, age; the priority-items
 arrangement of [#26224](https://github.com/hivecommons/hive/issues/26224)
 where it applies) and asks about each item in that order, so the items are
 dealt highest priority first: the contributor whose turn it is gets the higher
-item, and an asker out of turn is never handed it. An end-user issue (the
-first key of that order) is urgent and is never reserved for anybody: the
-first eligible worker takes it.
+item, and an asker out of turn is never handed it. A **priority item** is
+never reserved for anybody: the first eligible worker takes it. "Priority
+item" is the verdict of the hive's one priority-items classifier
+(`hub.priority_items`, [#26224](https://github.com/hivecommons/hive/issues/26224)):
+a star from a counted role, an end-user customer's issue, or a high-priority
+label. The rotation holds no definition of its own, so with
+`hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
+a lane claim on a PR carry no labels at that point, so a star is what marks
+those; a lane rework row uses the verdict the lane already stamped on it.
 
 **A reservation is bounded twice.** It is released at once when a worker of
 that contributor asks and takes nothing (a relay's `ready` that ends

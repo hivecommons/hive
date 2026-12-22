@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -106,20 +107,31 @@ func rotationWithheldSentence(v rotationVerdict) string {
 }
 
 // rotationIssueItem is an actionable issue as the rotation reads it. urgent is
-// the end-user key of the hive's ONE issue rank (github.ActionableIssueRank,
-// the first key both hand-out paths already sort by): such an issue is never
-// kept for a turn. PRIORITY: when the priority-items classifier of
-// hivecommons/hive#26224 lands, its "priority item" verdict is what belongs
-// here; this file never ranks anything itself.
+// rotationPriorityItem's answer: a priority item is never kept for a turn.
 func rotationIssueItem(repo, key string, urgent bool) rotationItem {
 	return rotationItem{Key: key, Repo: repo, Source: clankerLaneSourceIssue, Urgent: urgent}
+}
+
+// rotationPriorityItem asks the hive's ONE priority-items classifier
+// (priorityClassifier, hivecommons/hive#26224) whether an item is a priority
+// item: starred by a counted role, an end-user customer's issue, or wearing a
+// high-priority label. The rotation holds no definition of its own; with
+// hub.priority_items off nothing is a priority item here either. prio is the
+// classifier of the current ask, built once (priorityClassifier is built per
+// use, not per item).
+func (s *Server) rotationPriorityItem(prio *ghpkg.PriorityItemClassifier, repo string, number int, labels []string, endUser bool) bool {
+	if !prio.Active() {
+		return false
+	}
+	return len(prio.Reasons(number, labels, endUser, repo, s.canonicalLaneRepo(repo))) > 0
 }
 
 // rotationReworkItem is a pull request's rework as the rotation reads it:
 // continuity favours its author and whoever worked it last on this lane,
 // from the moment it came back.
-func (s *Server) rotationReworkItem(role, repo string, number int, author string, since time.Time) rotationItem {
-	item := rotationItem{Key: fixqueue.Key(repo, number), Repo: repo, Source: rotationSourceRework, Since: since}
+// urgent is the priority-items verdict for the pull request.
+func (s *Server) rotationReworkItem(role, repo string, number int, author string, since time.Time, urgent bool) rotationItem {
+	item := rotationItem{Key: fixqueue.Key(repo, number), Repo: repo, Source: rotationSourceRework, Since: since, Urgent: urgent}
 	if author = strings.TrimSpace(author); author != "" {
 		item.Preferred = append(item.Preferred, author)
 	}
@@ -131,7 +143,7 @@ func (s *Server) rotationReworkItem(role, repo string, number int, author string
 
 // rotationFixItem builds the rotation's view of a fix-queue item from the
 // stage record that describes its pull request.
-func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item) rotationItem {
+func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *ghpkg.PriorityItemClassifier) rotationItem {
 	repo := h.canonicalRepoKey(it.Repo)
 	author, since := strings.TrimSpace(it.Author), it.OpenedAt
 	if rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number)); ok {
@@ -140,7 +152,9 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item) rotatio
 			since = rec.EnteredAt
 		}
 	}
-	item := h.server.rotationReworkItem(role, repo, it.Number, author, since)
+	// A fix-queue item carries no labels: a star is what can mark it.
+	item := h.server.rotationReworkItem(role, repo, it.Number, author, since,
+		h.server.rotationPriorityItem(prio, repo, it.Number, nil, false))
 	// The contributor a fix is queued for is one of the PR's own.
 	if owner := strings.TrimSpace(it.Owner); owner != "" && !strings.EqualFold(owner, author) {
 		item.Preferred = append(item.Preferred, owner)
@@ -399,6 +413,7 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 	}
 	role := normalizeAgentRole(target.role)
 	now := time.Now()
+	prio := h.server.priorityClassifier()
 	for _, it := range queued {
 		if _, ok := takeable[it.Key()]; !ok {
 			continue
@@ -408,7 +423,7 @@ func (h *ContributeWSHub) withoutTurnWithheldFixes(target *ContributorConnection
 			// nobody else could take the turn.
 			continue
 		}
-		if h.rotationRelayVerdict(target, h.rotationFixItem(role, it), now).Withheld {
+		if h.rotationRelayVerdict(target, h.rotationFixItem(role, it, prio), now).Withheld {
 			delete(takeable, it.Key())
 		}
 	}
@@ -423,7 +438,7 @@ func (h *ContributeWSHub) rotationRelayGrantFixes(target *ContributorConnection,
 		return
 	}
 	now := time.Now()
-	item := h.rotationFixItem(pass.role, d.Items[0])
+	item := h.rotationFixItem(pass.role, d.Items[0], h.server.priorityClassifier())
 	// An author's recorded direction is the author's own work, like rework
 	// inside its continuity window: it spends no turn.
 	continuity := d.Items[0].Cause.Signature == authorDirectionReason ||
@@ -544,6 +559,7 @@ func (s *Server) laneWorkerCannotClaim(role, login, holder string) bool {
 func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 	key := fixqueue.Key(repo, number)
 	isIssue, urgent := false, false
+	prio := s.priorityClassifier()
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -557,7 +573,7 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 				if ref.Number == number {
 					isIssue = true
 					key = ref.Key()
-					urgent = actionableIssueRankFromMap(issue).EndUser
+					urgent = s.rotationPriorityItem(prio, r.Full, number, stringSliceFromAny(issue["labels"]), actionableIssueRankFromMap(issue).EndUser)
 				}
 			})
 		}
@@ -571,7 +587,8 @@ func (s *Server) laneRotationItem(role, repo string, number int) rotationItem {
 			author, since = rec.Author, rec.EnteredAt
 		}
 	}
-	return s.rotationReworkItem(role, repo, number, author, since)
+	// A claim names only the pull request: a star is what can mark it here.
+	return s.rotationReworkItem(role, repo, number, author, since, s.rotationPriorityItem(prio, repo, number, nil, false))
 }
 
 // laneRotationVerdict asks whether login may claim an issue-lane item now.

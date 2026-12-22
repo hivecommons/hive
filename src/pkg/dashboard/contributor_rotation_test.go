@@ -328,13 +328,13 @@ func TestContributorRotationContinuityFollowsLastWorker(t *testing.T) {
 	s.rotationOnce.Do(func() { s.rotation = newContributorRotation("") })
 	r := s.rotation
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	first := s.rotationReworkItem(rotationTestRole, "myorg/repo1", 40, "alice", now)
+	first := s.rotationReworkItem(rotationTestRole, "myorg/repo1", 40, "alice", now, false)
 	if len(first.Preferred) != 1 || first.Preferred[0] != "alice" {
 		t.Fatalf("preferred = %v, want the author only", first.Preferred)
 	}
 	// Bob takes the rework over.
 	r.Grant(rotationTestRole, "bob-w1", "bob", first, false, now)
-	again := s.rotationReworkItem(rotationTestRole, "myorg/repo1", 40, "alice", now.Add(time.Hour))
+	again := s.rotationReworkItem(rotationTestRole, "myorg/repo1", 40, "alice", now.Add(time.Hour), false)
 	if len(again.Preferred) != 2 || again.Preferred[1] != "bob" {
 		t.Fatalf("preferred = %v, want the author and bob, who worked it last", again.Preferred)
 	}
@@ -845,4 +845,51 @@ func TestRoundRobinOwnLeasedIssueIsNotRotated(t *testing.T) {
 			t.Fatalf("bob = %+v, want nothing reserved for it and no turn passed", row)
 		}
 	}
+}
+
+// Priority wins over the rotation on both hand-out paths: an item the hive's
+// priority-items classifier marks (hivecommons/hive#26224; here a label named
+// in hub.priority_items.labels) is never reserved for another contributor,
+// while the ordinary item beside it is. With hub.priority_items off the same
+// item is ordinary again: the rotation keeps no definition of its own.
+func TestRoundRobinPriorityItemIsNeverReserved(t *testing.T) {
+	setup := func(t *testing.T) (*Server, *ContributeWSHub, *ContributorConnection) {
+		s, hub := rotationTwoContributors(t)
+		s.deps.Config.Hub.PriorityItems = &config.PriorityItemsConfig{Labels: []string{"urgent-fix"}}
+		alice1 := rotationRelay(hub, "alice", "conn-alice-1")
+		alice2 := rotationRelay(hub, "alice", "conn-alice-2")
+		bob := rotationRelay(hub, "bob", "conn-bob-1")
+		for _, c := range []*ContributorConnection{alice1, alice2, bob} {
+			hub.selectTask(c)
+		}
+		marked := oneWorkerIssue(2)
+		marked["labels"] = []any{"stage/010-actionable", "urgent-fix"}
+		setStatusIssues(s, oneWorkerIssue(1), marked, oneWorkerIssue(3))
+		// Alice is served first, so bob, who is waiting, is next.
+		if msg := hub.selectTask(alice1); msg == nil || msg.Type != "task_assign" {
+			t.Fatalf("alice's first relay was handed %+v, want an issue", msg)
+		}
+		return s, hub, alice2
+	}
+	t.Run("relay", func(t *testing.T) {
+		_, hub, alice2 := setup(t)
+		msg := hub.selectTask(alice2)
+		if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+			t.Fatalf("alice's second relay was handed %+v, want the priority item #2 although it is bob's turn", msg)
+		}
+	})
+	t.Run("lane claim", func(t *testing.T) {
+		s, _, _ := setup(t)
+		if code, body := rotationLaneClaim(t, s, "alice", "farm-w1", 2); code != http.StatusOK || body["status"] != "claimed" {
+			t.Fatalf("alice's claim on the priority item = %d %v, want claimed although it is bob's turn", code, body)
+		}
+	})
+	t.Run("priority items off", func(t *testing.T) {
+		s, hub, alice2 := setup(t)
+		off := false
+		s.deps.Config.Hub.PriorityItems.Enabled = &off
+		if msg := hub.selectTask(alice2); msg != nil && msg.Type == "task_assign" && msg.Number == 2 {
+			t.Fatalf("with hub.priority_items off #2 is an ordinary item and bob's turn, but alice was handed it: %+v", msg)
+		}
+	})
 }

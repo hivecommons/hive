@@ -2082,6 +2082,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	defer gateCancel()
 	chosenIdx := -1
 	noGitHubClient := false
+	// The hive's one priority-items classifier, for the round-robin: a
+	// priority item is never kept for another contributor's turn.
+	var turnPriority *ghpkg.PriorityItemClassifier
+	if rot, _ := h.rotationOn(c); rot != nil {
+		turnPriority = h.server.priorityClassifier()
+	}
 	for i, cand := range ownFirst {
 		if i >= maxAssignGateCandidates {
 			break
@@ -2093,7 +2099,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// or claim: it passed this ready's hold filter, so the hold is its
 		// own) is its work in progress, not new work: it is not rotated.
 		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
-			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issueRank.EndUser, time.Now()); turn.Withheld {
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref,
+				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
 				filtered[turn.Reason]++
 				continue
 			}
@@ -2232,7 +2239,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// The hand-out is committed: the contributor moves to the back of the
 	// rotation. A claim that does not ship is undone when the ready is
 	// answered (rotationRelaySettle).
-	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(), chosen.issueRank.EndUser),
+	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(),
+		h.server.rotationPriorityItem(turnPriority, chosen.repoFull, chosen.number, chosen.labels, chosen.issueRank.EndUser)),
 		h.issueHeldByAnyone(chosen.ref.Key(), assignedAt), assignedAt)
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
