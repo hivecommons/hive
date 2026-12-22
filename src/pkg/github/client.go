@@ -1424,6 +1424,14 @@ type Issue struct {
 	// a pull request opened after it covers the issue. Zero exactly when
 	// UnparkDecision is empty.
 	UnparkDecisionAt time.Time `json:"unpark_decision_at,omitzero"`
+	// UnparkDecisionRead says this enumeration established the two fields
+	// above: the issue has no `approved-direction` label or no comments, or
+	// its comments were read (or served from a fresh cache). False when the
+	// per-repository comment-read budget was spent or the read failed, so
+	// an empty UnparkDecision then means "not known this cycle", and the
+	// issue stage sweep keeps the direction it already has on record
+	// instead of erasing it (hivecommons/hive#25980).
+	UnparkDecisionRead bool `json:"unpark_decision_read,omitempty"`
 	// RemainderCovered is set by the issue-stage sweep when every item the
 	// issue tracks is delivered by an open or merged PR: the workable
 	// remainder is empty, the issue rests at 040, and the good-first-issue
@@ -2909,11 +2917,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		if closesOnNextRun {
 			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
-		var unparkDecision string
-		var unparkDecisionAt time.Time
-		if labelPresent(labels, HumanAckLabel) && issue.GetComments() > 0 {
-			unparkDecision, unparkDecisionAt = c.standingUnparkDecisionRecord(ctx, owner, repoName, issue, personCommentBudget)
-		}
+		unparkDecision, unparkDecisionAt, unparkDecisionRead := c.issueUnparkDecision(ctx, owner, repoName, issue, labels, personCommentBudget)
 
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
@@ -2945,6 +2949,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			WaitForRunDecidedAt:      waitForRunDecidedAt,
 			UnparkDecision:           unparkDecision,
 			UnparkDecisionAt:         unparkDecisionAt,
+			UnparkDecisionRead:       unparkDecisionRead,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)

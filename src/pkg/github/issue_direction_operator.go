@@ -33,6 +33,11 @@ import (
 // and never followed.
 var ErrDirectionIssueClosed = errors.New("issue is closed")
 
+// ErrIssueParked is returned by RecordOperatorIssueDirection when the issue
+// carries a parking label after all: the park's own path
+// (RecordOperatorIssueDecision) answers it, clearing the labels.
+var ErrIssueParked = errors.New("issue is parked on a decision")
+
 // DirectionHeldError is returned when a direction is given on an issue that
 // is not parked and carries a hold label: the hold keeps the issue out of
 // every lane, so the direction would be recorded and never followed. Label
@@ -117,11 +122,6 @@ func (c *Client) RecordOperatorIssueDirection(ctx context.Context, repo string, 
 	notifyItemRefresh(event.Repo, number, false)
 	return event, nil
 }
-
-// ErrIssueParked is returned by RecordOperatorIssueDirection when the issue
-// carries a parking label after all: the park's own path
-// (RecordOperatorIssueDecision) answers it, clearing the labels.
-var ErrIssueParked = errors.New("issue is parked on a decision")
 
 // renderOperatorDirectionReply is the one reply a dashboard direction on an
 // issue that was not parked leaves. It carries unparkAcceptedMarker and the

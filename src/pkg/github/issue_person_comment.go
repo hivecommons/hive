@@ -418,25 +418,40 @@ func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueCo
 	return decided, decidedAt
 }
 
-// standingUnparkDecision reads an actionable issue's standing accepted un-park
-// decision from its newest comment page (hivecommons/hive#23238), using the
-// same cache and per-repository read budget as closesOnNextRunComments. A
-// failed or over-budget read keeps the cached decision.
-func (c *Client) standingUnparkDecision(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) string {
-	decision, _ := c.standingUnparkDecisionRecord(ctx, owner, repo, issue, pass)
-	return decision
+// issueUnparkDecision resolves the enumeration's decision fields for one
+// actionable issue (Issue.UnparkDecision, UnparkDecisionAt,
+// UnparkDecisionRead). Without `approved-direction` the issue carries no
+// direction, which is known without a read; with it the comments decide
+// (standingUnparkDecisionRecord), and an over-budget or failed read leaves
+// the direction unknown this cycle (hivecommons/hive#25980).
+func (c *Client) issueUnparkDecision(ctx context.Context, owner, repo string, issue *gh.Issue, labels []string, pass *personCommentPass) (decision string, at time.Time, read bool) {
+	if !labelPresent(labels, HumanAckLabel) {
+		return "", time.Time{}, true
+	}
+	return c.standingUnparkDecisionRecord(ctx, owner, repo, issue, pass)
 }
 
-// standingUnparkDecisionRecord is standingUnparkDecision with the instant
-// the direction dates from (standingUnparkDecisionRecordFromComments), read
-// and cached together so the two never disagree.
-func (c *Client) standingUnparkDecisionRecord(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) (string, time.Time) {
+// standingUnparkDecisionRecord reads an actionable issue's standing accepted
+// un-park decision from its newest comment page (hivecommons/hive#23238),
+// using the same cache and per-repository read budget as
+// closesOnNextRunComments, together with the instant the direction dates
+// from (standingUnparkDecisionRecordFromComments); the two are read and
+// cached together so they never disagree. A failed or over-budget read keeps
+// the cached decision and reports read=false: the answer is the last known
+// one, not what the issue says now, so a caller that books the direction
+// (withStandingDirection) must not take an empty answer for "the issue
+// carries none" (hivecommons/hive#25980). read is true for a fresh cache
+// hit, a completed read, and an issue with no comments at all.
+func (c *Client) standingUnparkDecisionRecord(ctx context.Context, owner, repo string, issue *gh.Issue, pass *personCommentPass) (decision string, at time.Time, read bool) {
 	if c == nil || issue == nil {
-		return "", time.Time{}
+		return "", time.Time{}, false
 	}
 	count := issue.GetComments()
-	if count <= 0 || c.client == nil {
-		return "", time.Time{}
+	if count <= 0 {
+		return "", time.Time{}, true
+	}
+	if c.client == nil {
+		return "", time.Time{}, false
 	}
 	key := "decision:" + owner + "/" + repo + "#" + strconv.Itoa(issue.GetNumber())
 	updatedAt := issue.GetUpdatedAt().Time
@@ -444,11 +459,11 @@ func (c *Client) standingUnparkDecisionRecord(ctx context.Context, owner, repo s
 	entry, hit := c.personComments.entries[key]
 	c.personComments.mu.Unlock()
 	if hit && !updatedAt.IsZero() && entry.updatedAt.Equal(updatedAt) && entry.count == count {
-		return entry.unparkDecision, entry.unparkDecisionAt
+		return entry.unparkDecision, entry.unparkDecisionAt, true
 	}
 	if pass != nil {
 		if pass.reads <= 0 {
-			return entry.unparkDecision, entry.unparkDecisionAt
+			return entry.unparkDecision, entry.unparkDecisionAt, false
 		}
 		pass.reads--
 	}
@@ -458,11 +473,11 @@ func (c *Client) standingUnparkDecisionRecord(ctx context.Context, owner, repo s
 			c.logger.Warn("unpark decision: comment read failed; the issue keeps its last known decision this cycle",
 				slog.String("repo", owner+"/"+repo), slog.Int("number", issue.GetNumber()), slog.String("error", err.Error()))
 		}
-		return entry.unparkDecision, entry.unparkDecisionAt
+		return entry.unparkDecision, entry.unparkDecisionAt, false
 	}
-	decision, at := c.standingUnparkDecisionRecordFromComments(comments)
+	decision, at = c.standingUnparkDecisionRecordFromComments(comments)
 	if cacheable {
 		c.storePersonComment(key, issuePersonCommentCacheEntry{updatedAt: updatedAt, count: count, unparkDecision: decision, unparkDecisionAt: at})
 	}
-	return decision, at
+	return decision, at, true
 }

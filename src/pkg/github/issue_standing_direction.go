@@ -49,23 +49,32 @@ func claimAnswersDirection(c *IssueClaimContext, directionAt time.Time) bool {
 // withStandingDirection records the row's owner direction on the issue's
 // stage record and sets IssueStageInput.StandingDirection from the record:
 // true while the direction is on record and nothing newer has covered the
-// issue. A row that carries no direction (a held or work-detail row, or an
-// issue whose direction a maintainer has since commented past) clears the
-// record's direction and keeps its answered mark. A nil store leaves the
-// row without a standing direction, which is the behaviour before the rule
-// existed.
+// issue. Only a row whose direction the enumeration established this cycle
+// (DirectionRead) rewrites the record's direction, clearing it when the
+// issue carries none. A row that did not read it - a held or work-detail
+// row, or an actionable row whose comment read was over budget or failed -
+// keeps the direction already on record, so a busy repository cannot erase
+// a standing direction and flap the issue back to its covered rest; the
+// claim such a row carries still answers the recorded direction. A nil
+// store leaves the row without a standing direction, which is the behaviour
+// before the rule existed.
 func withStandingDirection(in IssueStageInput, store *stagelabels.Store, key string, logger *slog.Logger) IssueStageInput {
 	in.StandingDirection = false
 	if store == nil {
 		return in
 	}
-	changed := store.NoteDirection(key, in.DirectionAt, claimAnswersDirection(in.Claim, in.DirectionAt))
 	rec, _ := store.Get(key)
+	at := in.DirectionAt
+	if !in.DirectionRead {
+		at = rec.DirectionAt
+	}
+	changed := store.NoteDirection(key, at, claimAnswersDirection(in.Claim, at))
+	rec, _ = store.Get(key)
 	in.StandingDirection = !rec.StandingDirectionAt().IsZero()
 	if changed && logger != nil {
 		logger.Info("issue stage labels: owner direction on the issue changed",
 			"repo", in.Repo, "issue", in.Number, "standing", in.StandingDirection,
-			"direction_at", in.DirectionAt, "answered_at", rec.DirectionAnsweredAt)
+			"direction_at", rec.DirectionAt, "answered_at", rec.DirectionAnsweredAt)
 	}
 	return in
 }

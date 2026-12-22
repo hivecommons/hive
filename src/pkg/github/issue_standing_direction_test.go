@@ -24,7 +24,7 @@ func directedTracker(t *testing.T, fake *issueStageServer, direction, claimEvide
 		Repo: "acme/widgets", Number: 64, Title: "[governor] upstream: Escape Hatch 0.8.0", Body: body,
 		Labels:           []string{stagelabels.CoveredByPR.Label(), HumanAckLabel},
 		ClaimContext:     &IssueClaimContext{PRNumber: 67, PRURL: "https://x/pr/67", Reference: true, MergedPR: true, EvidenceAt: claimEvidence},
-		UnparkDecisionAt: direction,
+		UnparkDecisionAt: direction, UnparkDecisionRead: true,
 	}})
 	if !direction.IsZero() {
 		result.Issues.Items[0].UnparkDecision = "ship the remaining follow-ups in one PR"
@@ -271,8 +271,8 @@ func TestStandingUnparkDecisionRecordDatesTheDirection(t *testing.T) {
 		c.appBotLogin = "hive-app[bot]"
 		issue := personCommentIssue(2, personCommentUpdated)
 		for _, pass := range []string{"read", "cached"} {
-			decision, at := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, nil)
-			if decision != "ship it in one PR" || !at.Equal(reply.CreatedAt) {
+			decision, at, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, nil)
+			if decision != "ship it in one PR" || !at.Equal(reply.CreatedAt) || !read {
 				t.Fatalf("%s: decision = %q at %v, want the reply's text and instant %v", pass, decision, at, reply.CreatedAt)
 			}
 		}
@@ -281,15 +281,69 @@ func TestStandingUnparkDecisionRecordDatesTheDirection(t *testing.T) {
 		server, _, _ := personCommentServer(t, []personWireComment{command, reply, laterMaintainer})
 		c := newTestClient(t, server, "acme", []string{"server"})
 		c.appBotLogin = "hive-app[bot]"
-		decision, at := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(3, personCommentUpdated), nil)
-		if decision != "" || !at.IsZero() {
-			t.Fatalf("decision = %q at %v, want none", decision, at)
+		decision, at, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(3, personCommentUpdated), nil)
+		if decision != "" || !at.IsZero() || !read {
+			t.Fatalf("decision = %q at %v read=%v, want an established none", decision, at, read)
+		}
+	})
+	t.Run("an over-budget read is not an answer", func(t *testing.T) {
+		server, fetches, _ := personCommentServer(t, []personWireComment{command, reply})
+		c := newTestClient(t, server, "acme", []string{"server"})
+		c.appBotLogin = "hive-app[bot]"
+		issue := personCommentIssue(2, personCommentUpdated)
+		spent := &personCommentPass{}
+		decision, at, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, spent)
+		if decision != "" || !at.IsZero() || read {
+			t.Fatalf("decision = %q at %v read=%v, want an unread empty answer on a cache miss with no budget", decision, at, read)
+		}
+		if fetches.Load() != 0 {
+			t.Fatalf("an over-budget read must not fetch, got %d", fetches.Load())
+		}
+		// Once read, a stale cache entry served over budget keeps the last
+		// known direction and still says it was not read this cycle.
+		if _, _, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, nil); !read {
+			t.Fatal("a completed read establishes the direction")
+		}
+		moved := personCommentIssue(3, personCommentUpdated.Add(time.Hour))
+		decision, at, read = c.standingUnparkDecisionRecord(context.Background(), "acme", "server", moved, spent)
+		if decision != "ship it in one PR" || !at.Equal(reply.CreatedAt) || read {
+			t.Fatalf("decision = %q at %v read=%v, want the last known direction, marked unread", decision, at, read)
+		}
+	})
+	t.Run("the enumeration reads only an issue that wears approved-direction", func(t *testing.T) {
+		server, fetches, _ := personCommentServer(t, []personWireComment{command, reply})
+		c := newTestClient(t, server, "acme", []string{"server"})
+		c.appBotLogin = "hive-app[bot]"
+		issue := personCommentIssue(2, personCommentUpdated)
+		decision, at, read := c.issueUnparkDecision(context.Background(), "acme", "server", issue, []string{"roadmap"}, nil)
+		if decision != "" || !at.IsZero() || !read || fetches.Load() != 0 {
+			t.Fatalf("decision = %q at %v read=%v fetches=%d: no label is an established none, with no read", decision, at, read, fetches.Load())
+		}
+		decision, at, read = c.issueUnparkDecision(context.Background(), "acme", "server", issue, []string{"roadmap", HumanAckLabel}, nil)
+		if decision != "ship it in one PR" || !at.Equal(reply.CreatedAt) || !read {
+			t.Fatalf("decision = %q at %v read=%v, want the recorded direction", decision, at, read)
+		}
+		if _, _, read := c.issueUnparkDecision(context.Background(), "acme", "server", personCommentIssue(3, personCommentUpdated.Add(time.Hour)), []string{HumanAckLabel}, &personCommentPass{}); read {
+			t.Fatal("an over-budget read on a labelled issue leaves the direction unknown")
+		}
+	})
+	t.Run("a failed read is not an answer", func(t *testing.T) {
+		server, _, _ := personCommentServer(t, []personWireComment{command, reply})
+		c := newTestClient(t, server, "acme", []string{"server"})
+		server.Close()
+		if decision, at, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(2, personCommentUpdated), nil); decision != "" || !at.IsZero() || read {
+			t.Fatalf("decision = %q at %v read=%v, want an unread empty answer when the read fails", decision, at, read)
 		}
 	})
 	t.Run("no comments, no client", func(t *testing.T) {
+		server, _, _ := personCommentServer(t, nil)
+		live := newTestClient(t, server, "acme", []string{"server"})
+		if decision, at, read := live.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(0, personCommentUpdated), nil); decision != "" || !at.IsZero() || !read {
+			t.Fatalf("decision = %q at %v read=%v: an issue with no comments is an established none", decision, at, read)
+		}
 		var c *Client
-		if decision, at := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(0, personCommentUpdated), nil); decision != "" || !at.IsZero() {
-			t.Fatalf("decision = %q at %v, want none", decision, at)
+		if decision, at, read := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", personCommentIssue(2, personCommentUpdated), nil); decision != "" || !at.IsZero() || read {
+			t.Fatalf("decision = %q at %v read=%v: a nil client reads nothing", decision, at, read)
 		}
 	})
 }
@@ -337,5 +391,75 @@ func TestIssueChurnSinceCountsOnlyPullRequestsOpenedAfter(t *testing.T) {
 	history := prHistoryFromClaims([]IssueClaim{{Repo: "acme/widgets", Issue: 64, PRNumber: 5, PROpenedAt: at}}, PRStateMerged, at.Add(time.Hour))
 	if len(history) != 1 || !history[0].PROpenedAt.Equal(at) {
 		t.Fatalf("history = %+v, want the pull request's open instant carried over", history)
+	}
+}
+
+// The review finding on #26001: the direction's date comes from a comment
+// read that shares a small per-repository budget. A cycle in which that read
+// is over budget (or fails) carries no date; booking it as "no direction"
+// erased the standing direction and flapped the tracker back to 040. An
+// unread row keeps the direction on record, and the claim it carries can
+// still answer it; only a row that established "none" clears it.
+func TestSyncIssueStageLabels_UnreadDirectionKeepsTheOneOnRecord(t *testing.T) {
+	resetTrackerReadsForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	key := stagelabels.Key("acme/widgets", 64)
+	direction := stageNow().Add(-30 * time.Minute)
+	result := directedTracker(t, fake, direction, direction.Add(-48*time.Hour))
+	syncSeeded(t, fake, c, result, store, stageNow())
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.Actionable {
+		t.Fatalf("fixture: store stage = %v, want 010", rec.Stage)
+	}
+
+	// The next cycle's comment read is over budget: no date, not read.
+	item := &result.Issues.Items[0]
+	item.Labels = []string{stagelabels.Actionable.Label(), HumanAckLabel}
+	item.UnparkDecision, item.UnparkDecisionAt, item.UnparkDecisionRead = "", time.Time{}, false
+	fake.mu.Lock()
+	fake.added, fake.removed = map[int][]string{}, map[int][]string{}
+	fake.mu.Unlock()
+	syncSeeded(t, fake, c, result, store, stageNow().Add(time.Hour))
+	rec, _ := store.Get(key)
+	if rec.Stage != stagelabels.Actionable || !rec.StandingDirectionAt().Equal(direction) {
+		t.Fatalf("stage = %v direction = %v, want the direction kept and the tracker still 010", rec.Stage, rec.DirectionAt)
+	}
+	fake.mu.Lock()
+	writes := len(fake.added[64]) + len(fake.removed[64])
+	fake.mu.Unlock()
+	if writes != 0 {
+		t.Fatal("an unread cycle must not flap the stage label")
+	}
+
+	// Still unread, but a PR opened after the recorded direction now claims
+	// the issue: it answers the direction on record.
+	item.ClaimContext = &IssueClaimContext{PRNumber: 71, PRURL: "https://x/pr/71", Reference: true, MergedPR: true, EvidenceAt: direction.Add(10 * time.Minute)}
+	syncSeeded(t, fake, c, result, store, stageNow().Add(2*time.Hour))
+	rec, _ = store.Get(key)
+	if rec.Stage != stagelabels.CoveredByPR || !rec.DirectionAnsweredAt.Equal(direction) {
+		t.Fatalf("stage = %v answered = %v, want the recorded direction answered and the 040 rest", rec.Stage, rec.DirectionAnsweredAt)
+	}
+}
+
+// A row that established the issue carries no direction any more (a
+// maintainer commented after it) does clear the one on record.
+func TestSyncIssueStageLabels_EstablishedNoDirectionClearsTheRecord(t *testing.T) {
+	resetTrackerReadsForTest(t)
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	key := stagelabels.Key("acme/widgets", 64)
+	direction := stageNow().Add(-30 * time.Minute)
+	result := directedTracker(t, fake, direction, direction.Add(-48*time.Hour))
+	syncSeeded(t, fake, c, result, store, stageNow())
+
+	item := &result.Issues.Items[0]
+	item.Labels = []string{stagelabels.Actionable.Label(), HumanAckLabel}
+	item.UnparkDecision, item.UnparkDecisionAt, item.UnparkDecisionRead = "", time.Time{}, true
+	syncSeeded(t, fake, c, result, store, stageNow().Add(time.Hour))
+	rec, _ := store.Get(key)
+	if rec.Stage != stagelabels.CoveredByPR || !rec.DirectionAt.IsZero() {
+		t.Fatalf("stage = %v direction = %v, want the withdrawn direction cleared and the tracker rested", rec.Stage, rec.DirectionAt)
 	}
 }
