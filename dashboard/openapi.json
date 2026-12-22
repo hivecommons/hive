@@ -27875,7 +27875,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. On an issue lane an issue withheld for a person's claim (human_claim) or for an open pull request that already covers it (open_pr_claim, open_pr_linked, covering_pr_stalled) answers not_in_lane with that withheld_reason too."
           },
           "429": {
             "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."

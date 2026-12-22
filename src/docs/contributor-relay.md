@@ -1770,6 +1770,7 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | `failure_cooldown` | The issue failed recently and is inside its failure cooldown or quarantine window. | Expiry timestamp |
 | `no_work_needed` | A live `no_work_needed` verdict is suppressing the issue until it changes again. A verdict recorded before a standing owner direction does not withhold the issue; one recorded after it does. | — |
 | `in_flight` | A contributor is working the issue right now: a relay's task or lease, a claim in the ledger, or a farm worker's live claim on the role-work lane ([One issue, one worker](clanker-hive-agent-roles.md#one-issue-one-worker)). | The hold, for example `lane claim held by alice#farm-w1 (scanner lane)` |
+| `human_claim` | A person holds the issue by a claim in the ledger: the dashboard, `hivectl claim`, or a forge signal the claim gate recorded (an assignment, a `/claim` comment, a hand-applied `hive/claimed-by-human`). No agent lane is offered it, an agent session under the person's own login included, until the claim is released or expires ([#25982](https://github.com/hivecommons/hive/issues/25982)). Counted under `in_flight` in a relay's `filtered` map. | Who holds it, and how the claim was made |
 | `contributor_filter` | A title, author, or label filter above rejected the candidate. | Which filter matched |
 | `assigned_to_other` | The issue is assigned to someone else and **Skip Assigned to Others** is on. | Assignee logins |
 | `owner_grace` | An owner, maintainer or this hive filed the issue inside `governor.claims.contributor_grace_s` and no person has added `help wanted` ([#18898](https://github.com/hivecommons/hive/issues/18898)). | The forge's sentence: who filed it and how long ago |
@@ -1830,6 +1831,7 @@ Each Held back row carries a short tag saying why. Hover the tag for the full se
 | `no_work_needed`                           | Nothing to do                                                                                            |
 | `needs_decision`                           | Needs a decision                                                                                         |
 | `in_flight`                                | Agent working                                                                                            |
+| `human_claim`                              | Person claimed it                                                                                        |
 | `contributor_filter`                       | Filtered out                                                                                             |
 | `assigned_to_other`                        | Assigned to someone                                                                                      |
 | `operator_hold`                            | On hold                                                                                                  |
