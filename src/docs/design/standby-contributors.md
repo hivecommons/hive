@@ -279,7 +279,9 @@ hub:
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:433`) and
 `HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:243`) with its two
-neighbours. The types, defaults and validation are `pkg/config/standby.go`.
+neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
+is `src/crux/config/standby.go`; the hub-side lists and the defaults and
+validation pass are `pkg/config/standby.go`.
 
 ### Validation rules
 

@@ -362,9 +362,14 @@ type AgentConfig struct {
 	//
 	// Nil — the zero value, and every config written before this field —
 	// means the lane has no standby block at all, which is what keeps an
-	// existing hive byte-for-byte unchanged through a load/save cycle. As of
-	// S2 the block is parsed, defaulted and validated; NOTHING reads it to
-	// make a decision. See pkg/config/standby.go and
+	// existing hive byte-for-byte unchanged through a load/save cycle. The
+	// block is parsed, defaulted and validated at load (its type,
+	// StandbyConfig, is this package's standby.go; the hub-side lists and
+	// the defaults/validation pass live in pkg/config/standby.go), and it
+	// IS read where dispatch happens: manual and automatic dispatch (S8,
+	// opt-in per lane) and the qualified-count tile, in
+	// src/pkg/dashboard/contribute_standby_dispatch.go and
+	// src/pkg/dashboard/contribute_ws.go. See
 	// src/docs/design/standby-contributors.md.
 	Standby *StandbyConfig `yaml:"standby,omitempty" json:"standby,omitempty"`
 
