@@ -226,7 +226,7 @@ Healthy start-up reads:
 
 ```
 stream: Xvfb up on :99 (1920x1080)
-authproxy: 127.0.0.1:8099 -> http://hive.<ns>.svc.cluster.local:3002 (token set)
+authproxy: serving listen=127.0.0.1:8099 target=http://hive.<ns>.svc.cluster.local:3002 token=set
 stream: authproxy up; kiosk URL http://127.0.0.1:8099/?kiosk=1#section-activity-monitor-section …
 stream: chromium starting
 stream: ffmpeg starting (1920x1080@30, 4500k CBR, keyint 60, sink -f flv …)
@@ -239,13 +239,13 @@ and that the watchdog heartbeat is fresh:
 
 ```sh
 kubectl --context hive-oke -n hive-stream exec deploy/hive-stream -- healthcheck.sh
-# ok heartbeat_age=7s frames=12345 watchdog=ok twitch=live restarts=0 live_restarts=0
+# ok heartbeat_age=7s frames=12345 watchdog=ok twitch=live kiosk=ok restarts=0 live_restarts=0
 ```
 
 ### Self-healing
 
 The streamer must recover from an ingest drop without a human, so
-`stream-watchdog.sh` runs next to ffmpeg and checks two things:
+`stream-watchdog.sh` runs next to ffmpeg and checks three things:
 
 1. **ffmpeg is advancing** — its `-progress` frame counter grows and `speed`
    stays near 1x; a stall gets ffmpeg SIGTERMed and relaunched (2→60 s
@@ -262,10 +262,20 @@ The streamer must recover from an ingest drop without a human, so
    restarts with the channel still offline it exits, the supervisor exits,
    and Kubernetes restarts the container. Lookup errors are "unknown" and
    never count.
+3. **The kiosk content is fine** — every `WATCHDOG_EVERY` (10 s) it polls
+   authproxy's `/-/authproxy/readyz`, a verdict cached from live traffic: 503
+   `upstream-unreachable` when the last proxied request could not reach the
+   dashboard, `token-rejected` when it bounced to the hub login
+   (`login-required` under `public-safe`, where no token is sent). Encoder
+   health alone would leave the pod "healthy" while publicly streaming a 502
+   or login page, so a broken verdict withholds the heartbeat too.
 
-Only while both hold does it touch `/run/stream/stream-healthy`;
+Only while all three hold does it touch `/run/stream/stream-healthy`;
 `healthcheck.sh` fails the liveness probe when that file is older than
-`HEARTBEAT_MAX_AGE_SECONDS` (300 s), so a wedged watchdog is recovered too.
+`HEARTBEAT_MAX_AGE_SECONDS` (300 s), so a wedged watchdog is recovered too,
+and a kiosk stuck on a broken page for that window takes the stream down
+(restart, with the reason in the logs) instead of broadcasting it — a blip
+that recovers first never lets the heartbeat go stale.
 The window is wider than the ~2 min Twitch keeps a stream key locked after
 its previous publisher drops (`rtmp://live.twitch.tv/app/***: Input/output
 error` on every reconnect until it clears) — the startup probe allows 6 min
@@ -276,11 +286,13 @@ The log has one line per state change, never one per tick:
 
 ```
 stream: watchdog: live check for twitch.tv/hivecommons every 60s (gql; grace 240s, 3 misses restart ffmpeg, 5 restarts exit)
+stream: kiosk content ok
 stream: live on twitch.tv/hivecommons
 stream: offline on twitch.tv/hivecommons (1/3)
 stream: offline on twitch.tv/hivecommons (3/3)
 stream: offline (3/3) → restarting ffmpeg (1/5); next check in 270s
 stream: live on twitch.tv/hivecommons (after 1 ffmpeg restart(s))
+stream: WARN watchdog: kiosk content broken (token-rejected); withholding heartbeat until it recovers
 ```
 
 A page reload fires every `RELOAD_EVERY` (default `30m`) so a newly rolled
@@ -290,7 +302,7 @@ dashboard build is picked up without restarting the pod.
 
 | Symptom | Cause / fix |
 | --- | --- |
-| Stream shows a **login page** or **403** | Auth. Logs will say `authproxy: upstream redirected … to login`. In-cluster: the `dashboard-token` Secret is wrong or the hive is not `hub_proxied`. Public route: the GitHub token's user has no access to this hive. |
+| Stream shows a **login page** or **403** (or the stream went down with `kiosk content broken (token-rejected)` in the logs) | Auth. The watchdog notices via authproxy's `readyz` and, if the page stays broken for `HEARTBEAT_MAX_AGE_SECONDS`, withholds the heartbeat so the probe restarts the pod instead of broadcasting the login page. Logs will say `authproxy: upstream redirected to login`. In-cluster: the `dashboard-token` Secret is wrong or the hive is not `hub_proxied`. Public route: the GitHub token's user has no access to this hive. |
 | **Black** or blank frame | Chromium crashed or has not painted yet. Check `kubectl logs` for `chromium exited; restarting`; the usual cause is `/dev/shm` too small (the Deployment mounts a 512 Mi memory emptyDir — keep it). |
 | Twitch says **"Bitrate too high/unstable"** | Drop `BITRATE` to `3000k` in the ConfigMap, or `VIDEO_SIZE=1280x720` (and the matching `Xvfb` size is derived automatically). CPU-bound encodes also benefit from `X264_PRESET=superfast`. |
 | Pod **CrashLoopBackOff** on start | `DASHBOARD_URL` unset, or ffmpeg cannot reach `live.twitch.tv:1935` — check the NetworkPolicy allows egress to public IPs and that the cluster permits outbound RTMP. |
@@ -500,7 +512,7 @@ is **not** installed and the broadcast is **not** enabled.
    ConfigMap, re-apply, then
    `kubectl --context hive-oke -n hive-stream-fleet scale deploy/hive-stream-fleet --replicas=1`.
    The logs must show `public-safe gate: enabled` and
-   `authproxy: … (public-safe: anonymous, no credential, no cookies)`.
+   `authproxy: serving … profile=public-safe: anonymous, no credential, no cookies`.
 
 To stop it, scale back to `0` or set `STREAM_ENABLED: "false"`; the
 `hivecommons` stream is unaffected either way. A gate refusal reads

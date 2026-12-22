@@ -4,7 +4,7 @@
 # and it is a separate script so test-stream-watchdog.sh can drive it with a
 # fake ffmpeg and a stubbed live check.
 #
-# Two questions every tick (WATCHDOG_EVERY s):
+# Three questions every tick (WATCHDOG_EVERY s):
 #
 #   1. Is ffmpeg alive and advancing?  Sampled from its -progress file
 #      ($PROGRESS): no new frames for STALL_FRAMES_SECONDS, or speed below
@@ -24,10 +24,22 @@
 #      Kubernetes restarts the whole container (fresh Xvfb, Chromium, sockets).
 #      Lookup errors (DNS, 5xx, malformed body) are "unknown" and never count.
 #
+#   3. Is the kiosk content the proxy forwards actually fine?  authproxy's
+#      readyz is a cached verdict from live traffic: 503 with a reason when
+#      the last proxied request failed at the dashboard
+#      (upstream-unreachable) or bounced to the hub login (token-rejected /
+#      login-required). One loopback curl per tick, no extra dashboard call.
+#      Encoder health alone would leave a pod "healthy" while publicly
+#      streaming a 502 or login page (#26046).
+#
 # Heartbeat: $HEARTBEAT_FILE is touched only when ffmpeg is advancing AND the
-# channel is live (or the live check is not configured). healthcheck.sh fails
-# the liveness probe when it is older than HEARTBEAT_MAX_AGE_SECONDS, so a
-# wedged watchdog is also recovered by the orchestrator.
+# channel is live (or the live check is not configured) AND the kiosk content
+# is fine (or its check cannot answer). healthcheck.sh fails the liveness
+# probe when it is older than HEARTBEAT_MAX_AGE_SECONDS, so a wedged watchdog
+# is also recovered by the orchestrator, and a kiosk stuck on a broken page
+# for that long takes the stream down (restart + logs naming the reason)
+# instead of broadcasting the broken page forever; a blip that recovers first
+# never lets the heartbeat go stale.
 #
 # Logging: one line per state change (live, offline n/N, restarting, giving
 # up), never a line per tick. Nothing here prints a secret.
@@ -41,6 +53,7 @@
 set -euo pipefail
 
 RUN_DIR="${RUN_DIR:-/run/stream}"
+AUTHPROXY_LISTEN="${AUTHPROXY_LISTEN:-127.0.0.1:8099}"
 PROGRESS="${PROGRESS:-$RUN_DIR/ffmpeg-progress.txt}"
 FFMPEG_PID="${FFMPEG_PID:-$RUN_DIR/ffmpeg.pid}"
 FFMPEG_STARTED="${FFMPEG_STARTED:-$RUN_DIR/ffmpeg.started}"
@@ -71,6 +84,12 @@ TWITCH_HELIX_URL="${TWITCH_HELIX_URL:-https://api.twitch.tv/helix}"
 TWITCH_OAUTH_URL="${TWITCH_OAUTH_URL:-https://id.twitch.tv/oauth2/token}"
 # Test hook: a command that prints live|offline|unknown instead of asking Twitch.
 TWITCH_LIVE_CHECK_CMD="${TWITCH_LIVE_CHECK_CMD:-}"
+# Kiosk content check: authproxy's readyz on the loopback listener
+# (AUTHPROXY_LISTEN, inherited from entrypoint.sh). KIOSK_CHECK_CMD is the
+# test hook: a command that prints the readyz body ("ok" or
+# "<reason> since <ts>") instead of curling the proxy.
+KIOSK_CHECK_TIMEOUT="${KIOSK_CHECK_TIMEOUT:-5}"
+KIOSK_CHECK_CMD="${KIOSK_CHECK_CMD:-}"
 WATCHDOG_EXIT_CODE=3
 
 log() { printf '%s stream: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -135,16 +154,38 @@ live_check() {
   case "$r" in live|offline) echo "$r" ;; *) echo unknown ;; esac
 }
 
+# ---- kiosk content check -------------------------------------------------------
+# Prints ok | <reason> since <ts> | unknown. The verdict is authproxy's cached
+# view of live traffic, so this is one loopback curl, never a dashboard call.
+# "unknown" (curl failed, authproxy not answering, unrecognised body) never
+# counts against the heartbeat: a dead authproxy process is entrypoint.sh's
+# to supervise (its wait -n ends the pod).
+kiosk_check() {
+  local body code
+  if [ -n "$KIOSK_CHECK_CMD" ]; then
+    bash -c "$KIOSK_CHECK_CMD" 2>/dev/null || true
+    return
+  fi
+  body="$(curl -sS --max-time "$KIOSK_CHECK_TIMEOUT" -w '\n%{http_code}' \
+    "http://$AUTHPROXY_LISTEN/-/authproxy/readyz" 2>/dev/null)" || { echo unknown; return; }
+  code="${body##*$'\n'}"; body="${body%$'\n'*}"
+  case "$code" in
+    200) echo ok ;;
+    503) printf '%s\n' "$body" ;;
+    *)   echo unknown ;;
+  esac
+}
+
 # ---- state files --------------------------------------------------------------
 # health.json: last HEALTH_SAMPLES watchdog samples, last stall, counters and
-# the Twitch verdict. Values are numbers, enum words and ISO timestamps only,
-# so no JSON escaping is needed.
+# the Twitch + kiosk verdicts. Values are numbers, enum words and ISO
+# timestamps only, so no JSON escaping is needed.
 write_health() {
-  local state=$1 twitch=$2 last_stall=$3 restarts=$4 live_restarts=$5; shift 5
+  local state=$1 twitch=$2 kiosk=$3 last_stall=$4 restarts=$5 live_restarts=$6; shift 6
   local tmp="$HEALTH_JSON.tmp" first=1 s
   {
-    printf '{"updated":"%s","state":"%s","twitch":"%s","watchdog_restarts":%d,"live_restarts":%d,"last_stall":%s,"samples":[' \
-      "$(date -u +%FT%TZ)" "$state" "$twitch" "$restarts" "$live_restarts" "${last_stall:-null}"
+    printf '{"updated":"%s","state":"%s","twitch":"%s","kiosk":"%s","watchdog_restarts":%d,"live_restarts":%d,"last_stall":%s,"samples":[' \
+      "$(date -u +%FT%TZ)" "$state" "$twitch" "$kiosk" "$restarts" "$live_restarts" "${last_stall:-null}"
     for s in "$@"; do
       (( first )) || printf ','
       first=0; printf '%s' "$s"
@@ -165,6 +206,7 @@ kill_ffmpeg() {
 prev_frame=-1 stall_since=0 slow_since=0 restarts=0 last_stall="" samples=()
 twitch=skipped prev_twitch="" offline_n=0 live_restarts=0 last_live_check=0 hold_until=0
 live_backoff=$LIVE_RESTART_BACKOFF_MIN
+kiosk=unknown prev_kiosk=""
 [ -n "$TWITCH_CHANNEL_LOGIN" ] && twitch=unknown
 if [ -n "$TWITCH_CHANNEL_LOGIN" ]; then
   log "watchdog: live check for twitch.tv/${TWITCH_CHANNEL_LOGIN} every ${LIVE_CHECK_EVERY}s ($( [ -n "$TWITCH_HELIX_CLIENT_ID" ] && [ -n "$TWITCH_HELIX_CLIENT_SECRET" ] && echo helix || echo gql ); grace ${LIVE_GRACE_SECONDS}s, ${LIVE_OFFLINE_THRESHOLD} misses restart ffmpeg, ${LIVE_RESTART_LIMIT} restarts exit)"
@@ -231,7 +273,7 @@ while :; do
             offline_n=0; live_restarts=$(( live_restarts + 1 ))
             if (( live_restarts >= LIVE_RESTART_LIMIT )); then
               log "ERROR watchdog: twitch.tv/${TWITCH_CHANNEL_LOGIN} still offline after ${live_restarts} ffmpeg restarts; exiting so the pod is restarted"
-              write_health giving-up "$twitch" "$last_stall" "$restarts" "$live_restarts" "${samples[@]}"
+              write_health giving-up "$twitch" "$kiosk" "$last_stall" "$restarts" "$live_restarts" "${samples[@]}"
               exit "$WATCHDOG_EXIT_CODE"
             fi
             log "offline (${LIVE_OFFLINE_THRESHOLD}/${LIVE_OFFLINE_THRESHOLD}) → restarting ffmpeg (${live_restarts}/${LIVE_RESTART_LIMIT}); next check in $(( LIVE_GRACE_SECONDS + live_backoff ))s"
@@ -250,13 +292,37 @@ while :; do
     fi
   fi
 
-  # Heartbeat: ffmpeg advancing and the channel live (or the live check not
-  # configured). "grace"/"restarting"/"unknown" are deliberate waits, not
-  # failures, so they keep the heartbeat too: the probe is for a wedged
-  # watchdog, the LIVE_RESTART_LIMIT exit above is for a channel that stays
-  # offline. Only a counted "offline" verdict withholds it.
-  if (( advancing )); then
+  # ---- kiosk content check (authproxy readyz) ----
+  # First word of the verdict is the enum (ok / upstream-unreachable /
+  # token-rejected / login-required); anything unrecognised is unknown. Like
+  # the Twitch lookup, a check that cannot answer never counts.
+  verdict="$(kiosk_check)"
+  kiosk="$(printf '%s\n' "$verdict" | head -1 | cut -d' ' -f1)"
+  case "$kiosk" in
+    ok|upstream-unreachable|token-rejected|login-required) ;;
+    *) kiosk=unknown ;;
+  esac
+  if [ "$kiosk" != "$prev_kiosk" ]; then
+    case "$kiosk" in
+      ok) log "kiosk content ok${prev_kiosk:+ (was: ${prev_kiosk})}" ;;
+      unknown) log "WARN watchdog: authproxy readyz returned no answer; not counting it" ;;
+      *) log "WARN watchdog: kiosk content broken (${kiosk}); withholding heartbeat until it recovers" ;;
+    esac
+    prev_kiosk="$kiosk"
+  fi
+
+  # Heartbeat: ffmpeg advancing, the channel live (or the live check not
+  # configured) and the kiosk content fine (or its check unable to answer).
+  # "grace"/"restarting"/"unknown" are deliberate waits, not failures, so
+  # they keep the heartbeat too: the probe is for a wedged watchdog, the
+  # LIVE_RESTART_LIMIT exit above is for a channel that stays offline, and
+  # HEARTBEAT_MAX_AGE_SECONDS is the window a broken kiosk gets to recover
+  # before the probe takes the stream down. Only a counted "offline" verdict
+  # or a named kiosk failure withholds it.
+  content_ok=0
+  case "$kiosk" in ok|unknown) content_ok=1 ;; esac
+  if (( advancing )) && (( content_ok )); then
     case "$twitch" in skipped|live|grace|restarting|unknown) touch "$HEARTBEAT_FILE" ;; esac
   fi
-  write_health "$state" "$twitch" "$last_stall" "$restarts" "$live_restarts" "${samples[@]}"
+  write_health "$state" "$twitch" "$kiosk" "$last_stall" "$restarts" "$live_restarts" "${samples[@]}"
 done
