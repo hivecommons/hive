@@ -1295,7 +1295,7 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 // fixHolderLiveAt reports whether holder has live presence at now through the
 // hub's presence source (a relay heartbeat inside the presence window on a
 // live contributor connection). It is the ONE liveness reading the fix lanes
-// use; liveFixClaims and the fix sweeps read it, so there is no second notion
+// use; connectionFixClaims' presence check and the fix sweeps read the same source, so there is no second notion
 // of "live". The clock is the caller's, so a sweep judges the holder at the
 // instant it is releasing. An empty holder is never live.
 func (h *ContributeWSHub) fixHolderLiveAt(now time.Time, holder string) bool {
@@ -1984,7 +1984,7 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now ti
 
 	// Then release every dispatch that is not being worked: no live holder,
 	// no live lease inside the acceptance window, or a holder whose presence
-	// expired mid-item. Presence — the same source liveFixClaims and the
+	// expired mid-item. Presence — the same source connectionFixClaims and the
 	// shared clanker lane read — is the authority, so a dispatch recorded on
 	// a connection whose heartbeat lapsed is stale even though the socket
 	// object still exists (hivecommons/hive#25724). A dispatch still being
