@@ -173,8 +173,10 @@ while nothing in it is offerable. The one item that appears in neither list
 is one released after a push and still settling: CI/review own it until its
 head moves or the settle window lapses.
 
-`limit` defaults to 50 and is capped at 200. A caller with no verified identity
-gets `401`; a role the caller may not run gets `403`.
+`limit` defaults to 50 and is capped at 200. A caller with no credential, or
+one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
+token GitHub cannot confirm right now is not a `401`: see
+[When a worker route fails](#when-a-worker-route-fails).
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
 issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
@@ -429,6 +431,63 @@ lock on every claim, renew and release), so a
 claim survives a hive restart and every process sharing that directory refuses
 the same holders — a lane GET can no longer report `claimed_by` `-` while the
 claim POST answers `held` (hivecommons/hive#25906).
+
+## When a worker route fails
+
+The worker routes are `POST` and `GET /api/contribute/worker-presence`,
+`GET /api/contribute/role-work` and `POST /api/contribute/role-work/claim`,
+`/renew` and `/release`. A fleet calls them from one GitHub login, often in
+the same second, so how they fail matters more than for a route one person
+calls.
+
+What the hive itself answers:
+
+| Status | `reason_code` | Meaning | What a worker does |
+|---|---|---|---|
+| `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
+| `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
+| `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
+
+Every one of these is JSON with `ok: false`, a sentence in `error` and the
+code in `reason_code`. The claim answers keep `reason` for their sentence, so
+the code has its own field. A claim's own `429` is still `status: "at_cap"`:
+read `status` or `reason_code`, not the status code alone, to tell the two
+apart.
+
+The hive checks a token against GitHub once and trusts the answer for 15
+minutes (a rejected token is remembered for 5 minutes, a check GitHub could
+not answer for 60 seconds). Workers that present the same token while that
+one check is running wait for its answer instead of each making their own, so
+a fleet that starts together costs one `GET /user`. A revoked token is
+refused within the same 15 minutes as before.
+
+### Telling the hive's answer from the proxy's
+
+On a hosted hive every `/api/contribute` request first passes the hosted
+Ingress, which asks the hub who is calling before it forwards anything. If
+the hub does not answer that question with a plain yes or no (it is
+restarting, slow or unreachable), the Ingress fails the worker's request with
+its own `500` and the request never reaches the hive. That answer is an HTML
+page naming the proxy, not JSON, and carries no `reason_code`.
+
+The hive logs every 5xx it answers on a worker route, once, at error level:
+
+```
+worker route answered 5xx route="POST /api/contribute/role-work/claim" status=503 reason=identity_unavailable detail="..." instance=pod-7-worker-2 login=alice duration_ms=10012.4
+```
+
+So a `500` in a worker's log is the hive's when the body is JSON with a
+`reason_code` and the hive's log has a matching `worker route answered 5xx`
+line, and the proxy's when the body is HTML and the hive's log (and its
+request log, which records every request it served) has nothing for that
+second. Look at the hub and the ingress controller for the second kind.
+
+A `503` the hive answers on these routes reaches a worker on a hosted hive
+with its status but not its body: the hosted Ingress replaces the body of a
+502 or 503 with the "hive unavailable" page. A worker backs off on the status
+alone there; the reason is in the hive's log.
 
 ## Record the result
 
