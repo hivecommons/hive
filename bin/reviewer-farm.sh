@@ -669,8 +669,14 @@ hub_warn_once() {
 # its first forge read.
 build_scanner_prompt() {
   local repo="$1" number="$2" sha="$3" title="$4" url="$5" source="$6" read_item
+  # The section is read straight from a here-document, never through
+  # "$(cat <<...)": this script runs under /bin/bash, which is bash 3.2 on
+  # macOS, and 3.2 parses the body of a command-substituted here-document for
+  # quotes, so one apostrophe in the text ("the hive's own") left the section
+  # empty. read -d '' reads to end of input (and so returns non-zero, hence
+  # the || true under set -e) and keeps the final newline, dropped below.
   if [[ -n "$sha" ]]; then
-    read_item="$(cat <<SECTION
+    IFS= read -r -d '' read_item <<SECTION || true
 Head: ${sha}
 
 How to read the item (do this first):
@@ -681,9 +687,8 @@ How to read the item (do this first):
   It returns the current head, the changed files with their patch hunks, and
   the check summary, served by the hive's own App credential.
 SECTION
-)"
   else
-    read_item="$(cat <<SECTION
+    IFS= read -r -d '' read_item <<SECTION || true
 Head: none — this item is an issue
 
 How to read the item (do this first):
@@ -691,8 +696,8 @@ How to read the item (do this first):
   with gh (or the target forge's equivalent), and check for an existing open
   PR that already covers it before starting work.
 SECTION
-)"
   fi
+  read_item="${read_item%$'\n'}"
   cat <<PROMPT
 You are the hive scanner agent running as a Clanker farm worker.
 
