@@ -184,6 +184,8 @@ func (b *Broker) RecoverGroup(ctx context.Context, project, lane, group string, 
 	if err := b.saveGroup(ctx, key, state, revision); err != nil {
 		return api.LaneRecovered{}, err
 	}
+	recordLaneOp(ctx, lane, opRecover)
+	b.logger().Warn("crux lanes: group recovery applied", "lane", lane, "group", group, "retired", len(out.Retired), "gap_through", out.GapThrough)
 	return out, nil
 }
 

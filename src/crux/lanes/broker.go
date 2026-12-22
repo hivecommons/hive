@@ -9,13 +9,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/crux/api"
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
+
+// noopLogger is the broker's logger until SetLogger replaces it, so a broker
+// embedded without a logger records nothing rather than panicking on nil.
+var noopLogger = slog.New(slog.DiscardHandler)
 
 type Broker struct {
 	cfg      Config
@@ -26,6 +34,10 @@ type Broker struct {
 	streams  map[string]jetstream.Stream
 	registry map[string]api.Lane
 	now      func() time.Time
+	// log holds the optional logger; atomic because the NATS connection
+	// callbacks read it from their own goroutines. Never carries nil once
+	// Open returns.
+	log atomic.Pointer[slog.Logger]
 }
 
 // Open owns a bounded NATS connection. The caller owns Close. Existing broker
@@ -42,18 +54,35 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	b := &Broker{cfg: cfg, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now}
+	b.log.Store(noopLogger)
+	// The connection reconnects forever (MaxReconnects -1); without these
+	// handlers a dead or flapping NATS would do so silently, with the
+	// health endpoint still green. Log lines never carry payloads or
+	// credentials: the async error text is scrubbed, the state changes
+	// carry no error at all.
 	options = append(options, nats.Name("crux-lanes"), nats.Timeout(cfg.Timeout),
-		nats.MaxReconnects(-1), nats.ReconnectWait(time.Second), nats.ReconnectBufSize(0))
+		nats.MaxReconnects(-1), nats.ReconnectWait(time.Second), nats.ReconnectBufSize(0),
+		nats.DisconnectHandler(func(*nats.Conn) {
+			b.logger().Warn("crux lanes: broker connection lost")
+		}),
+		nats.ReconnectHandler(func(*nats.Conn) {
+			b.logger().Warn("crux lanes: broker connection reestablished")
+		}),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) {
+			b.logger().Warn("crux lanes: broker error", "err", logscrub.ScrubString(err.Error()))
+		}))
 	nc, err := nats.Connect(cfg.URL, options...)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
+	b.nc = nc
 	js, err := jetstream.New(nc)
 	if err != nil {
 		nc.Close()
 		return nil, ErrUnavailable
 	}
-	b := &Broker{cfg: cfg, nc: nc, js: js, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now}
+	b.js = js
 	if err := b.initialize(ctx); err != nil {
 		nc.Close()
 		return nil, err
@@ -63,6 +92,33 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 
 func (b *Broker) Close()         { b.nc.Close() }
 func (b *Broker) Config() Config { return b.cfg.clone() }
+
+// SetLogger sets the broker's operational logger; nil means discard (also the
+// default). Safe to call while the broker serves requests and while NATS
+// connection callbacks fire. The broker logs connection state changes, claim
+// capacity rejections, exhausted compare-and-set retries and recoveries at
+// Warn level.
+func (b *Broker) SetLogger(l *slog.Logger) {
+	if l == nil {
+		l = noopLogger
+	}
+	b.log.Store(l)
+}
+
+func (b *Broker) logger() *slog.Logger {
+	if l := b.log.Load(); l != nil {
+		return l
+	}
+	return noopLogger
+}
+
+// ConnectionState reports the broker's NATS connection state (lowercase, the
+// nats.Status name) and whether the connection is currently live, for health
+// reporting. Safe to call on a closed broker; the state is then "closed".
+func (b *Broker) ConnectionState() (state string, connected bool) {
+	status := b.nc.Status()
+	return strings.ToLower(status.String()), status == nats.CONNECTED
+}
 
 func backend(err error) error {
 	if err == nil {
