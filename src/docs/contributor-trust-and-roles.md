@@ -115,7 +115,7 @@ Approval is checked when Hive acts. Raising a contributor to an approved tier ap
 
 ## Delegated ClankeR agent roles
 
-A contributor relay can request an agent role with `HIVE_AGENT_ROLE` or the WebSocket `auth_response.role`. The `/contribute` UI labels this as **Acting as**. Operators may also assign a role directly from a contributor card; that owner assignment is shown as the active role and takes precedence over whatever the relay requested.
+A contributor relay can request an agent role with `HIVE_AGENT_ROLE` or the WebSocket `auth_response.role`. The `/contribute` UI labels this as **Acting as**. Operators may also assign a role directly from a contributor card; that owner assignment is shown as the active role and takes precedence over whatever the relay requested. Choosing **relay decides** in that control (API value `unassigned`) removes the owner assignment, so each relay uses its own request again from its next connect; **none (general work)** keeps an assignment that forces general work.
 
 The current role gates are:
 
