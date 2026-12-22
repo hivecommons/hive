@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.359.3)
+
+### Fixed
+
+- The Activity monitor no longer says the scanner will pick up an issue that the contributor queue holds back because several pull requests already merged or closed on it. The row now names the maintainer and the two ways forward: close it, or add `hive: churn-triaged` ([#25797](https://github.com/hivecommons/hive/issues/25797)).
+
+## 2026-12-21 (v6.359.2)
+
+### Fixed
+
+- Delegated PR decisions now tell administrators to verify branch protection when that is what the reviewer asked, instead of asking them to rotate a secret. The owner decision is still required.
+
 ## 2026-12-21 (v6.359.1)
 
 ### Changed

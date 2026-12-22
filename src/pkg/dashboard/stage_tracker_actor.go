@@ -188,6 +188,9 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 		if it.OpenChildren > 0 {
 			return set(StageActorNone, "", stageTrackerTrackingWhy(it.OpenChildren))
 		}
+		if it.issueChurnReason != "" {
+			return set(StageActorHuman, "", it.issueChurnReason)
+		}
 		if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" {
 			return set(StageActorHuman, "", reason)
 		}
@@ -284,6 +287,9 @@ func stageTrackerHumanReason(it StageTrackerItem, a *StageTrackerActor) string {
 	case stagelabels.Actionable:
 		if stageTrackerFiledForHelpStuckReason(it) != "" {
 			return stageTrackerClipReason(stageTrackerFiledForHelpHumanReason(it))
+		}
+		if it.issueChurnReason != "" {
+			return "check if it is finished"
 		}
 	case stagelabels.NeedsDecision, stagelabels.IssueNeedsDecision:
 		if step, _ := stageTrackerUnauthorized(it.Reason); step != "" {
