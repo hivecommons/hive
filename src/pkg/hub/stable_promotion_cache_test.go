@@ -75,7 +75,12 @@ func TestStablePromotionRunsSingleFlight(t *testing.T) {
 			results <- len(stablePromotionRuns(stablePromotionRunsCutoff{}, slog.Default()))
 		}()
 	}
-	// Let the leader reach the fetch before releasing it.
+	// Let the leader reach the fetch before releasing it — Eventually, not a
+	// hand-rolled poll loop: this is one of the five conversions that offset
+	// the five verbatim crux test sleeps the sessionbackend port brought
+	// into src/crux, holding TestSleepRatchet at its baseline of 203.
+	// Reintroducing a fixed sleep here turns that ratchet red unless another
+	// loop is converted to compensate.
 	testutil.Eventually(t, 5*time.Second, func() bool { return atomic.LoadInt32(calls) != 0 },
 		"the single-flight leader never reached the gated fetch")
 	time.Sleep(20 * time.Millisecond) // deliberate: let the other callers pile onto the in-flight entry

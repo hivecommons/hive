@@ -133,7 +133,12 @@ func TestVanityRepairKickDedupesInFlightAttempts(t *testing.T) {
 	}
 
 	s.kickVanityURLRepairAsync(id)
-	// Wait for the first attempt to reach the blocking seam.
+	// Wait for the first attempt to reach the blocking seam — Eventually, not
+	// a hand-rolled poll loop: this is one of the five conversions that
+	// offset the five verbatim crux test sleeps the sessionbackend port
+	// brought into src/crux, holding TestSleepRatchet at its baseline of 203.
+	// Reintroducing a fixed sleep here turns that ratchet red unless another
+	// loop is converted to compensate.
 	testutil.Eventually(t, waitTimeout, func() bool { return entered.Load() != 0 },
 		"first kick: the vanity seam was never entered")
 	if entered.Load() != 1 {

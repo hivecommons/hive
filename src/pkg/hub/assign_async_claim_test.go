@@ -204,6 +204,11 @@ func TestKickClaimClusterWorkDedupesPerHive(t *testing.T) {
 	}
 
 	s.kickClaimClusterWorkAsync(id)
+	// Eventually, not a hand-rolled poll loop: this is one of the five
+	// conversions that offset the five verbatim crux test sleeps the
+	// sessionbackend port brought into src/crux, holding TestSleepRatchet at
+	// its baseline of 203. Reintroducing a fixed sleep here turns that
+	// ratchet red unless another loop is converted to compensate.
 	testutil.Eventually(t, waitTimeout, func() bool { return entered.Load() != 0 },
 		"first kick: the claim seam was never entered")
 	if entered.Load() != 1 {
