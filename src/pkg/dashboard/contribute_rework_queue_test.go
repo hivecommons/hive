@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -414,7 +415,7 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			DecisionNeeded: &StageTrackerDecision{
 				Question: "@castrojo has been offline for 29d and the hive is not adopting on its own; take the PR over now, or reroute its follow-up work to another clanker?",
 				Options: []StageTrackerDecisionOption{
-					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: true},
+					{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: true},
 					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
 					{Action: decisionActionHold, Label: "Hold", Enabled: true},
 				},
@@ -434,7 +435,7 @@ func TestContributeReworkBlockedAdoptionIsNotDueAndWaitsOnOperator(t *testing.T)
 			DecisionNeeded: &StageTrackerDecision{
 				Question: "The hive cannot push to this fork's branch, so it will not adopt the PR; reroute or leave it?",
 				Options: []StageTrackerDecisionOption{
-					{Action: decisionActionAdoptNow, Label: "Adopt now — hive takes it over", Enabled: false, ReasonIfDisabled: takeoverAdoptNowDisabledFork},
+					{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: false, ReasonIfDisabled: takeoverAdoptNowDisabledFork},
 					{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true},
 					{Action: decisionActionHold, Label: "Hold", Enabled: true},
 				},
@@ -585,5 +586,27 @@ func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
 	}
 	if want := []string{"Adopt now", "Release to queue", "Reroute", "Hold"}; !slices.Equal(row.DecisionOptions, want) {
 		t.Errorf("row decision_options = %v, want %v", row.DecisionOptions, want)
+	}
+}
+
+// TestReworkDecisionOptionLabelReadsTheOneAdoptWord pins the rework row's
+// short label for the adopt offer (#25866): both decision ids read the one
+// "Adopt now" every tracker surface shows, while the rebase-exhaustion
+// "Adopt into fresh branch" — a distinct affordance sharing the decide:adopt
+// id — keeps its own words instead of summarising as the takeover offer.
+func TestReworkDecisionOptionLabelReadsTheOneAdoptWord(t *testing.T) {
+	cases := []struct {
+		opt  StageTrackerDecisionOption
+		want string
+	}{
+		{StageTrackerDecisionOption{Action: decisionActionAdopt, Label: decisionLabelAdoptNow, Enabled: true}, "Adopt now"},
+		{StageTrackerDecisionOption{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: true}, "Adopt now"},
+		{StageTrackerDecisionOption{Action: decisionActionAdopt, Label: rebasemerge.OptionAdoptFreshLabel, Enabled: true}, rebasemerge.OptionAdoptFreshLabel},
+		{StageTrackerDecisionOption{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true}, "Reroute"},
+	}
+	for _, c := range cases {
+		if got := reworkDecisionOptionLabel(c.opt); got != c.want {
+			t.Errorf("reworkDecisionOptionLabel(%+v) = %q, want %q", c.opt, got, c.want)
+		}
 	}
 }

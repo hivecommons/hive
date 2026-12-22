@@ -1418,6 +1418,20 @@ type Issue struct {
 	// commented after it. Empty when there is no standing accepted un-park or
 	// when a maintainer commented after it.
 	UnparkDecision string `json:"unpark_decision,omitempty"`
+	// UnparkDecisionAt is when the hive posted that accepted reply: the
+	// instant the owner direction dates from (hivecommons/hive#25980). The
+	// issue stage sweep reads it to make a directed issue work again until
+	// a pull request opened after it covers the issue. Zero exactly when
+	// UnparkDecision is empty.
+	UnparkDecisionAt time.Time `json:"unpark_decision_at,omitzero"`
+	// UnparkDecisionRead says this enumeration established the two fields
+	// above: the issue has no `approved-direction` label or no comments, or
+	// its comments were read (or served from a fresh cache). False when the
+	// per-repository comment-read budget was spent or the read failed, so
+	// an empty UnparkDecision then means "not known this cycle", and the
+	// issue stage sweep keeps the direction it already has on record
+	// instead of erasing it (hivecommons/hive#25980).
+	UnparkDecisionRead bool `json:"unpark_decision_read,omitempty"`
 	// RemainderCovered is set by the issue-stage sweep when every item the
 	// issue tracks is delivered by an open or merged PR: the workable
 	// remainder is empty, the issue rests at 040, and the good-first-issue
@@ -1450,6 +1464,11 @@ type IssueClaimContext struct {
 	KeepReference bool      `json:"-"`
 	MergedPR      bool      `json:"merged_pr,omitempty"`
 	MergedAt      time.Time `json:"merged_at,omitempty"`
+	// EvidenceAt is IssueClaim.EvidenceAt: when the claim's evidence dates
+	// from (the pull request's open instant, or when a verdict claim was
+	// recorded). The issue stage sweep orders it against an owner direction
+	// on the issue (hivecommons/hive#25980). Zero when unknown.
+	EvidenceAt time.Time `json:"evidence_at,omitzero"`
 	// UpstreamRef is IssueClaim.UpstreamRef: the PR covers the issue by
 	// naming the upstream PR its marker tracks (hivecommons/hive#23070).
 	UpstreamRef string `json:"upstream_ref,omitempty"`
@@ -2898,10 +2917,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		if closesOnNextRun {
 			authorCommentedAt, waitForRunDecidedAt = c.closesOnNextRunComments(ctx, owner, repoName, issue, personCommentBudget)
 		}
-		var unparkDecision string
-		if labelPresent(labels, HumanAckLabel) && issue.GetComments() > 0 {
-			unparkDecision = c.standingUnparkDecision(ctx, owner, repoName, issue, personCommentBudget)
-		}
+		unparkDecision, unparkDecisionAt, unparkDecisionRead := c.issueUnparkDecision(ctx, owner, repoName, issue, labels, personCommentBudget)
 
 		breakdown.Actionable++
 		actionable = append(actionable, Issue{
@@ -2932,6 +2948,8 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			AuthorCommentedAt:        authorCommentedAt,
 			WaitForRunDecidedAt:      waitForRunDecidedAt,
 			UnparkDecision:           unparkDecision,
+			UnparkDecisionAt:         unparkDecisionAt,
+			UnparkDecisionRead:       unparkDecisionRead,
 		})
 	}
 	dropMutualBlocks(actionable, c.logger)

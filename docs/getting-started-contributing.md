@@ -79,8 +79,8 @@ contribution:
 
 ## 6. Review and CI: what to expect
 
-- Open your PR against the **`v5`** branch (the active development branch;
-  `v4` is feature-frozen and takes security/critical fixes only).
+- Open your PR against the **`v6`** branch (the default branch; `v4` is
+  retired from CI and no longer takes PRs).
 - CI runs build, tests, a coverage check, lint and security scans, and
   container image builds. The **required** checks are `gate`,
   `build-and-test`, `test`, `coverage`, `golangci-lint`,
