@@ -314,3 +314,48 @@ func TestAnalyzeReadyMemberAlwaysFronts(t *testing.T) {
 		}
 	}
 }
+
+// OrdinaryAfter is the starvation guard among a train's not-ready members
+// (hivecommons/hive#26260): one ordinary member follows every ordinaryAfter
+// priority ones, so an ordinary member still reaches the front of its train
+// instead of waiting behind every priority item, while the ready members
+// keep their lead whatever the guard says.
+func TestAnalyzeOrdinaryAfterStarvationGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+		head(3, "v6", known("a.go", LineRange{11, 13})),
+		head(4, "v6", known("a.go", LineRange{15, 16})),
+		head(5, "v6", known("a.go", LineRange{10, 12})),
+	}
+	standing := func(n int) Standing {
+		if n == 1 {
+			// The one ready member: it fronts whatever the guard says.
+			return Standing{Ready: true, CreatedAt: t0.Add(5 * time.Hour)}
+		}
+		if n == 5 {
+			// The ordinary member, the newest of all: a plain sort puts it
+			// behind every priority member.
+			return Standing{CreatedAt: t0.Add(4*time.Hour + 30*time.Minute)}
+		}
+		return Standing{Priority: 1, CreatedAt: t0.Add(time.Duration(n) * time.Hour)}
+	}
+	plain := Analyze(heads, Options{AdjacentLines: 0, Standing: standing})
+	if want := []int{1, 2, 3, 4, 5}; !reflect.DeepEqual(plain.Trains[0].Members, want) {
+		t.Fatalf("order without the guard = %v, want %v (ready, priority oldest first, ordinary last)", plain.Trains[0].Members, want)
+	}
+	guarded := Analyze(heads, Options{AdjacentLines: 0, Standing: standing, OrdinaryAfter: 2})
+	if want := []int{1, 2, 3, 5, 4}; !reflect.DeepEqual(guarded.Trains[0].Members, want) {
+		t.Fatalf("order with ordinary_after 2 = %v, want %v (ready, then one ordinary after every two priority)", guarded.Trains[0].Members, want)
+	}
+	// The seats follow the guarded order, not the plain sort's.
+	if seat := guarded.PRs[5].Train; seat == nil || seat.Position != 4 || seat.Size != 5 {
+		t.Fatalf("#5 seat = %+v, want position 4 of 5", seat)
+	}
+	// Zero keeps the plain sort: every priority member first.
+	zero := Analyze(heads, Options{AdjacentLines: 0, Standing: standing, OrdinaryAfter: 0})
+	if !reflect.DeepEqual(zero.Trains[0].Members, plain.Trains[0].Members) {
+		t.Fatalf("order with ordinary_after 0 = %v, want the plain order %v", zero.Trains[0].Members, plain.Trains[0].Members)
+	}
+}

@@ -148,3 +148,62 @@ func TestPROverlapStoreFallsBackWhenStateIsUnreadable(t *testing.T) {
 		t.Fatal("the store must fall back to memory")
 	}
 }
+
+// The train order's starvation guard is hub.priority_items.ordinary_after
+// (hivecommons/hive#26260): the source hands it to the comparison, which
+// interleaves one ordinary member after every that many priority ones among
+// a train's not-ready members. Without a hub config the plain sort stands.
+func TestPROverlapDashSourceOrdinaryAfter(t *testing.T) {
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	store := prOverlapSeed(t, &at)
+	src := prOverlapDashSource{store: store, cfg: func() config.PROverlapAutoMergeConfig { return config.PROverlapAutoMergeConfig{} }}
+	guard := 2
+	src.hub = func() config.HubConfig {
+		return config.HubConfig{PriorityItems: &config.PriorityItemsConfig{OrdinaryAfter: &guard}}
+	}
+	if got := src.ordinaryAfter(); got != guard {
+		t.Fatalf("ordinary_after = %d, want %d from hub.priority_items", got, guard)
+	}
+	// The seeded heads at group_by files: #2 ready fronts, then the
+	// not-ready #1 (priority, oldest), #3 (priority) and #9 (ordinary,
+	// newest). A plain sort puts both priority members before the ordinary
+	// one; the guard interleaves one ordinary member after every single
+	// priority one, so #9 does not wait behind both.
+	src.cfg = func() config.PROverlapAutoMergeConfig {
+		return config.PROverlapAutoMergeConfig{GroupBy: config.PROverlapGroupByFiles}
+	}
+	prs := []dashboard.HeadOverlapPR{
+		{Number: 1, Head: "a1", Base: "v6", Priority: 1, CreatedAt: at},
+		{Number: 2, Head: "b1", Base: "v6", Ready: true, CreatedAt: at.Add(time.Hour)},
+		{Number: 3, Head: "c1", Base: "v6", Priority: 1, CreatedAt: at.Add(time.Hour)},
+		{Number: 9, Head: "m1", Base: "v6", CreatedAt: at.Add(2 * time.Hour)},
+	}
+	_, summary, ok := src.HeadOverlaps("acme/widget", prs, nil)
+	if !ok || len(summary.Trains) != 1 {
+		t.Fatalf("ok %v trains %+v, want one", ok, summary.Trains)
+	}
+	var order []int
+	for _, m := range summary.Trains[0].Members {
+		order = append(order, m.Number)
+	}
+	if !reflect.DeepEqual(order, []int{2, 1, 9, 3}) {
+		t.Fatalf("guarded order = %v, want [2 1 9 3]: the ready front leads, then one ordinary member after every single priority one", order)
+	}
+	// Without the hub config the guard is off and the plain sort stands:
+	// every priority member precedes the ordinary one.
+	plain := prOverlapDashSource{store: store, cfg: src.cfg}
+	if got := plain.ordinaryAfter(); got != 0 {
+		t.Fatalf("ordinary_after without a hub config = %d, want 0", got)
+	}
+	if _, summary, _ := plain.HeadOverlaps("acme/widget", prs, nil); len(summary.Trains) == 1 {
+		var plainOrder []int
+		for _, m := range summary.Trains[0].Members {
+			plainOrder = append(plainOrder, m.Number)
+		}
+		if !reflect.DeepEqual(plainOrder, []int{2, 1, 3, 9}) {
+			t.Fatalf("plain order = %v, want [2 1 3 9]", plainOrder)
+		}
+	} else {
+		t.Fatalf("plain source trains = %+v, want one", summary.Trains)
+	}
+}

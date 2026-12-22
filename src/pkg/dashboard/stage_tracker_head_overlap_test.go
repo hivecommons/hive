@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -140,7 +141,59 @@ func TestStageTrackerHeadOverlapReady(t *testing.T) {
 		}
 	}
 	if got := stageTrackerHeadOverlapPriority(&StageTrackerItem{}); got != 0 {
-		t.Fatalf("priority without the shared classifier = %d, want 0", got)
+		t.Fatalf("priority of an ordinary row = %d, want 0", got)
+	}
+}
+
+// The priority rank is the row's priority_reasons, the one definition the
+// lanes order by (github.PriorityItemClassifier, hivecommons/hive#26224):
+// any reason ranks 1 — a starred item and an end-user item are one class —
+// and no reason ranks 0 (hivecommons/hive#26260).
+func TestStageTrackerHeadOverlapPriority(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		item StageTrackerItem
+		want int
+	}{
+		{"no reasons", StageTrackerItem{}, 0},
+		{"starred", StageTrackerItem{PriorityReasons: []string{ghpkg.PriorityReasonStarred}}, 1},
+		{"end user", StageTrackerItem{PriorityReasons: []string{ghpkg.PriorityReasonEndUser}}, 1},
+		{"high priority", StageTrackerItem{PriorityReasons: []string{ghpkg.PriorityReasonHighPriority}}, 1},
+		{"every reason at once is still one class", StageTrackerItem{PriorityReasons: []string{ghpkg.PriorityReasonStarred, ghpkg.PriorityReasonEndUser, ghpkg.PriorityReasonHighPriority}}, 1},
+	} {
+		if got := stageTrackerHeadOverlapPriority(&tc.item); got != tc.want {
+			t.Errorf("%s: priority = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	if got := stageTrackerHeadOverlapPriority(nil); got != 0 {
+		t.Fatalf("priority of no row = %d, want 0", got)
+	}
+}
+
+// A row carrying priority_reasons hands its priority to the comparison
+// source, so the train order ranks it ahead of an equally ready ordinary
+// member (hivecommons/hive#26260).
+func TestStageTrackerApplyHeadOverlapPassesPriority(t *testing.T) {
+	resp := StageTrackerResponse{Items: []StageTrackerItem{
+		{Repo: "widget", Number: 1, Kind: "pr", Head: "h1", BaseRef: "v6", Stage: stagelabels.ReviewPending.Number()},
+		{Repo: "widget", Number: 2, Kind: "pr", Head: "h2", BaseRef: "v6", Stage: stagelabels.ReviewPending.Number(), PriorityReasons: []string{ghpkg.PriorityReasonStarred}},
+	}}
+	src := &fakeHeadOverlapSource{}
+	s := &Server{}
+	s.SetHeadOverlapSource(src)
+	s.stageTrackerApplyHeadOverlap(&resp, headOverlapQualify)
+	asked := src.asked["acme/widget"]
+	if len(asked) != 2 {
+		t.Fatalf("asked for %d rows, want 2", len(asked))
+	}
+	for _, pr := range asked {
+		want := 0
+		if pr.Number == 2 {
+			want = 1
+		}
+		if pr.Priority != want {
+			t.Fatalf("#%d priority = %d, want %d", pr.Number, pr.Priority, want)
+		}
 	}
 }
 

@@ -343,10 +343,24 @@ carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
 requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. The payload's
-`head_overlap.repos[]` lists every such train with its members in order,
-their heads, the rebases sibling merges caused and a consolidation signal.
-The monitor does not draw these fields yet; they are in the payload. See
+form, and which merge will force it to rebase. A PR short of the merge queue
+wears a muted chip for it — **head train · 2nd of 3**, or **overlaps #12,
+#15** when no relation groups it into a train yet — whose hover is the
+server's one line ("overlaps #12, #15; position 2 of 3 in merge train
+v6#12; merging #12 will require this PR to rebase"). A PR that already rides
+a merge train, or carries the planner's overlap hint, keeps the queue's own
+words for the same collision
+([#26260](https://github.com/hivecommons/hive/issues/26260)).
+
+The per-train view is the **Early merge trains** rail above the list, beside
+the GitHub merge queues: the payload's `head_overlap.repos[]` drawn as one
+block per repository — each train with its members in merge order (linked to
+their rows, with `ready`, `priority`, heads per member, the rebases a
+sibling's merge caused and the time since the first head), the train's
+totals, the consolidation signal in words, and the `merged_in_train` /
+`merged_solo` comparison behind the numbers the trains exist to cut (heads
+per merged PR, minutes from first head to merge). The rail follows the Repo
+filter and hides when no open train exists. See
 [hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
 
 **Preparation is a separate, not-yet-ready train.** Its compact gold header and
