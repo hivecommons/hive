@@ -167,6 +167,17 @@ func TestReviewerClaimEntryMatchesTheListing(t *testing.T) {
 	if _, _, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err != nil || !inLane {
 		t.Fatalf("claim before the verdict = inLane %v, err %v, want in lane", inLane, err)
 	}
+	offered := func() bool {
+		for _, item := range admissionRoleWork(t, s).Items {
+			if item.Number == admissionPRGreen050 {
+				return true
+			}
+		}
+		return false
+	}
+	if !offered() {
+		t.Fatal("the listing does not offer the head before its verdict")
+	}
 	// A settled verdict for the head lands in the artifact: the next claim
 	// must read the new file, not the parse the first claim kept.
 	if err := review.WriteArtifact(review.ReviewVerdictsPath, review.Artifact{Items: []review.Aggregate{{
@@ -179,9 +190,16 @@ func TestReviewerClaimEntryMatchesTheListing(t *testing.T) {
 	if err != nil || inLane || withheld != withheldReasonReviewSettled {
 		t.Fatalf("claim after the verdict = (withheld %q, inLane %v, err %v), want withheld %s", withheld, inLane, err, withheldReasonReviewSettled)
 	}
+	// The listing shares the claim's parsed file and follows the change too.
+	if offered() {
+		t.Fatal("the listing still offers a head whose settled verdict was just recorded")
+	}
 	// An unreadable artifact is an error, never "not in the lane".
 	if err := writeFileForClaimTest(review.ReviewVerdictsPath, "{not json"); err != nil {
 		t.Fatal(err)
+	}
+	if rec := roleWorkGet(t, s, "/api/contribute/role-work?role=reviewer", admissionReviewer); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("listing over an unreadable artifact = %d, want 500", rec.Code)
 	}
 	if _, _, inLane, err := s.claimInLane(t.Context(), admissionReviewer, "reviewer", "myorg/repo1", admissionPRGreen050); err == nil || inLane {
 		t.Fatalf("claim over an unreadable artifact = inLane %v, err %v, want an error", inLane, err)

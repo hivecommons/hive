@@ -123,22 +123,35 @@ var (
 	reviewDispatchMemo reviewStateMemo[review.DispatchState]
 )
 
-// reviewQueueClaimState reads the verdict artifact and the dispatch state for
-// a claim, with reviewQueueSnapshot's rule for each: a missing file is an
-// empty state, any other failure is an error the claim reports.
-func reviewQueueClaimState() (review.Artifact, review.DispatchState, error) {
-	artifact, err := reviewArtifactMemo.load(review.ReviewVerdictsPath, func() (review.Artifact, error) {
-		return review.LoadArtifact("")
-	})
+// reviewQueueState reads the verdict artifact and the dispatch state for a
+// review queue build: a missing file is an empty state, any other failure is
+// an error the caller reports. With shared set the two files are parsed once
+// per change and the parsed value is shared between callers, which must only
+// read it: the worker routes (the reviewer lane's listing and its claim) ask
+// that way, because a fleet calls them in the same second. Every other
+// caller gets its own parse.
+func reviewQueueState(shared bool) (review.Artifact, review.DispatchState, error) {
+	loadArtifact := func() (review.Artifact, error) { return review.LoadArtifact("") }
+	loadDispatch := func() (review.DispatchState, error) { return review.LoadDispatchState("") }
+	var artifact review.Artifact
+	var dispatch review.DispatchState
+	var err error
+	if shared {
+		artifact, err = reviewArtifactMemo.load(review.ReviewVerdictsPath, loadArtifact)
+	} else {
+		artifact, err = loadArtifact()
+	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return review.Artifact{}, review.DispatchState{}, errors.New("review verdicts unreadable: " + err.Error())
 		}
 		artifact = review.Artifact{}
 	}
-	dispatch, err := reviewDispatchMemo.load(review.ReviewDispatchStatePath, func() (review.DispatchState, error) {
-		return review.LoadDispatchState("")
-	})
+	if shared {
+		dispatch, err = reviewDispatchMemo.load(review.ReviewDispatchStatePath, loadDispatch)
+	} else {
+		dispatch, err = loadDispatch()
+	}
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return review.Artifact{}, review.DispatchState{}, errors.New("review dispatch state unreadable: " + err.Error())
@@ -154,7 +167,7 @@ func reviewQueueClaimState() (review.Artifact, review.DispatchState, error) {
 // rank among the others) and the superseded annotation, neither of which the
 // lane's admission reads.
 func (s *Server) reviewQueueEntryFor(repo string, number int, now time.Time) (ghpkg.ReviewQueueEntry, bool, error) {
-	artifact, dispatch, err := reviewQueueClaimState()
+	artifact, dispatch, err := reviewQueueState(true)
 	if err != nil {
 		return ghpkg.ReviewQueueEntry{}, false, err
 	}

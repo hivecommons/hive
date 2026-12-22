@@ -1727,14 +1727,22 @@ var reviewQueueSnapshotBuilder func(s *Server, now time.Time) (reviewQueueSnapsh
 // than one rebuild, and the claim store still decides who holds an item. The
 // shared queue is read-only to callers. A claim does not come here: it builds
 // the one entry it asks about (reviewQueueEntryFor).
+//
+// reviewQueueSnapshotBuilder, when a test sets it, replaces the whole build.
 func (s *Server) sharedReviewQueueSnapshot() (reviewQueueSnapshotResult, error) {
 	res, _ := reviewQueueBuilds.do(fmt.Sprintf("%p", s), func() reviewQueueSnapshotResultOrErr {
-		build := (*Server).reviewQueueSnapshot
 		if reviewQueueSnapshotBuilder != nil {
-			build = reviewQueueSnapshotBuilder
+			snapshot, err := reviewQueueSnapshotBuilder(s, time.Now())
+			return reviewQueueSnapshotResultOrErr{snapshot: snapshot, err: err}
 		}
-		snapshot, err := build(s, time.Now())
-		return reviewQueueSnapshotResultOrErr{snapshot: snapshot, err: err}
+		// The parsed verdict and dispatch files are reused until they
+		// change, as the claim path reuses them: a poll no longer re-parses
+		// the whole verdict history.
+		artifact, dispatch, err := reviewQueueState(true)
+		if err != nil {
+			return reviewQueueSnapshotResultOrErr{err: err}
+		}
+		return reviewQueueSnapshotResultOrErr{snapshot: s.reviewQueueSnapshotFrom(time.Now(), artifact, dispatch)}
 	})
 	return res.snapshot, res.err
 }

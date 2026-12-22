@@ -122,26 +122,30 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// verdict without an instance is not checked, and an item nobody holds is
 	// fine either way — the claim is bookkeeping, never a verdict
 	// precondition.
+	releaseInstance := func() {}
 	if req.Instance != "" && s.deps.GHClient.ExternalReviewerAllowed(login, req.Repo) {
 		role := normalizeAgentRole(req.Role)
 		if role == "" {
 			role = "reviewer"
 		}
-		holder := laneClaimHolder(login, req.Instance)
-		if claims := s.clankerLaneClaims(); claims != nil {
-			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) && holderBelongsToLogin(claim.Holder, login) {
-				// The same {ok, status, reason} shape every other verdict
-				// refusal answers with, so a client reading `.reason` (the
-				// shipped bin/hive-review-verdict.sh) prints this one too.
-				writeJSONStatus(w, http.StatusConflict, map[string]any{
-					"ok":              false,
-					"status":          "stale_holder",
-					"reason":          "stale holder: the " + role + " lane claim for " + req.Repo + "#" + strconv.Itoa(req.Number) + " is held by another worker of " + login + "; this worker's claim expired and a coworker took the item over",
-					"github_username": login,
-				})
-				return
-			}
+		// Which instance of the login may deliver this head is decided by
+		// admitVerdictInstance (api_external_review_verdict_holder.go): the
+		// first instance to deliver, while it is still on the item; a worker
+		// whose claim merely lapsed under it is not refused, a dead one is.
+		refusedFor, release := s.admitVerdictInstance(login, role, req.Instance, req.Repo, req.Number, externalVerdictRequestHead(req))
+		if refusedFor != "" {
+			// The same {ok, status, reason} shape every other verdict
+			// refusal answers with, so a client reading `.reason` (the
+			// shipped bin/hive-review-verdict.sh) prints this one too.
+			writeJSONStatus(w, http.StatusConflict, map[string]any{
+				"ok":              false,
+				"status":          "stale_holder",
+				"reason":          "stale holder: the review of " + req.Repo + "#" + strconv.Itoa(req.Number) + " in the " + role + " lane belongs to another worker of " + login + " (" + refusedFor + "), which holds its claim or is already delivering this head; this worker's claim expired and it is not shown as working the item",
+				"github_username": login,
+			})
+			return
 		}
+		releaseInstance = release
 	}
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
@@ -153,6 +157,11 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		Report:      string(req.Report),
 		PostComment: req.PostComment,
 	})
+	if !out.Recorded {
+		// Nothing of this instance's is on the head: it does not keep the
+		// head from the login's other workers.
+		releaseInstance()
+	}
 	status := http.StatusOK
 	if !out.OK {
 		switch out.Status {

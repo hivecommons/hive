@@ -1,9 +1,7 @@
 package dashboard
 
 import (
-	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,21 +105,16 @@ func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dis
 }
 
 func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {
+	artifact, dispatch, err := reviewQueueState(false)
+	if err != nil {
+		return reviewQueueSnapshotResult{}, err
+	}
+	return s.reviewQueueSnapshotFrom(now, artifact, dispatch), nil
+}
+
+// reviewQueueSnapshotFrom builds the queue from review state already read.
+func (s *Server) reviewQueueSnapshotFrom(now time.Time, artifact review.Artifact, dispatch review.DispatchState) reviewQueueSnapshotResult {
 	var out reviewQueueSnapshotResult
-	artifact, err := review.LoadArtifact("")
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return out, errors.New("review verdicts unreadable: " + err.Error())
-		}
-		artifact = review.Artifact{}
-	}
-	dispatch, err := review.LoadDispatchState("")
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return out, errors.New("review dispatch state unreadable: " + err.Error())
-		}
-		dispatch = review.DispatchState{}
-	}
 	opts := s.reviewQueueOptions(now, artifact, dispatch)
 	actionable := s.lastActionableForPRModels()
 	out.Queue = ghpkg.ReviewQueueFromActionable(actionable, opts)
@@ -129,7 +122,7 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 	out.Opts = opts
 	out.SnapshotAt = actionable.GeneratedAt
 	out.Dispatch = dispatch
-	return out, nil
+	return out
 }
 
 // handleReviewQueue serves GET /api/review/queue?limit=N&offset=M: every open

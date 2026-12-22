@@ -1072,9 +1072,23 @@ that survived the script's one repair (a summary over the schema's
 2000-character cap is truncated and resubmitted once). Exit 1 is any other
 refusal — a `stale_head` refusal means the PR moved past the judged head and
 the remedy is re-reviewing the current head, and a `stale_holder` refusal
-means a coworker took the PR over — an answer that is not the hive's JSON, or
+means another worker of the same login owns the head's review (see below) — an answer that is not the hive's JSON, or
 a hive that stayed unreachable, kept answering 5xx or kept answering 429 until
 the retry bounds ran out.
+
+Which worker of a login may deliver a head: the first instance whose verdict
+the hive admits for a head is its delivering instance. While that instance is
+still on the item (it holds the live claim, or its heartbeat names the pull
+request) every other instance of the same login is refused `stale_holder`,
+the claim holder included. When no delivering instance is on the item, an
+instance is admitted if no other instance of its login holds the live claim,
+or if one does but its own heartbeat names the pull request: a worker whose
+claim lapsed while it was alive and reviewing delivers its finished review
+instead of having it discarded. A worker with neither claim nor heartbeat on
+the item is the dead worker of a takeover and is refused. Two instances mix
+in one head's verdicts only after the first has stopped, and then the
+duplicate guard still keeps one verdict per perspective
+([#26188](https://github.com/hivecommons/hive/issues/26188)).
 
 A finished verdict is held, not discarded, while the hive is away. No answer
 at all (connection refused, timeout) and any 5xx are retried with a doubling

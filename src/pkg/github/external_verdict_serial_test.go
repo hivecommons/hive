@@ -13,6 +13,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -80,13 +81,7 @@ func serialTestClient(t *testing.T, forge *slowForge) *externalVerdictTestClient
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(serialTestWait)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	testutil.Eventually(t, serialTestWait, cond, "timed out waiting for %s", what)
 }
 
 // Forty reviewers delivering to forty different heads finish in about the
