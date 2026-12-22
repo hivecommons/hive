@@ -243,13 +243,28 @@ func runStageGoldenWithFacts(in stageGoldenInput) (stageGoldenWant, Facts) {
 		Stage: verdict.Stage.String(), Rank: verdict.Rank, Reason: verdict.Reason, Role: stageGoldenRoleString(role),
 		Terminal: verdict.Terminal, Human: verdict.Human, Lane: obs.Lane,
 	}
-	if verdict.Rank == stageRankNone {
-		w.Skipped = true
-		return w, facts
-	}
 	obs.AuthorKind = authorkind.Kind(in.AuthorKind)
 	pass := &PRPassFacts{AuthorKind: obs.AuthorKind}
 	facts.PR.Pass = pass
+	if in.Prev != nil {
+		// The store's record for the PR, before the rank check: the entry
+		// rung is for a PR nothing remembers, so the deriver must see it.
+		pass.Prior = &PriorStage{Stage: stageGoldenStage(in.Prev.Stage), Reason: in.Prev.Reason, ActivityHead: in.Prev.ActivityHead}
+	}
+	if verdict.Rank == stageRankNone {
+		// No lane has an opinion: the pass places the PR on the ladder's
+		// entry rung from the facts it holds (entryRungPRDecision,
+		// hivecommons/hive#25848) instead of skipping it — unless the store
+		// already remembers it, a pass that lost its lane opinions must not
+		// re-place it.
+		d, ok := entryRungPRDecision(facts)
+		if !ok {
+			w.Skipped = true
+			return w, facts
+		}
+		verdict = stageVerdict{Stage: d.Stage, Rank: stageRankOwned, Reason: d.Reason}
+		w.Stage, w.Rank, w.Reason = verdict.Stage.String(), verdict.Rank, verdict.Reason
+	}
 	verdict = SplitByAuthorKind(verdict, obs, pass)
 	obs.LaneReason = obs.Reason
 	if verdict.Reason != "" {
@@ -259,7 +274,6 @@ func runStageGoldenWithFacts(in stageGoldenInput) (stageGoldenWant, Facts) {
 	hadPrev := in.Prev != nil
 	if hadPrev {
 		prevRec = stagelabels.Record{Stage: stageGoldenStage(in.Prev.Stage), Reason: in.Prev.Reason, ActivityHead: in.Prev.ActivityHead, AdoptedHead: in.Prev.AdoptedHead, AdoptMode: in.Prev.AdoptMode}
-		pass.Prior = &PriorStage{Stage: prevRec.Stage, Reason: prevRec.Reason, ActivityHead: prevRec.ActivityHead}
 	}
 	if replacement, ok := PreserveNormalizedFixingStage(prevRec, hadPrev, obs, verdict); ok {
 		verdict = replacement

@@ -301,6 +301,17 @@ type Record struct {
 	// An out-of-cycle fact (a claim, its release, a start mark) consults it
 	// so a PR that still covers the issue is not forgotten between sweeps.
 	CoveringPR string `json:"covering_pr,omitempty"`
+	// DirectionAt is when the owner direction standing on this issue was
+	// recorded (the hive's accepted `/hive decision` / `/hive approve`
+	// reply), as the last issue stage sweep read it; zero when the issue
+	// carries none. DirectionAnsweredAt is the DirectionAt a pull request
+	// opened after it has since covered: that direction is spent, and only
+	// a newer one makes the issue work again (StandingDirectionAt,
+	// hivecommons/hive#25980). DirectionAnsweredAt outlives the stage, so a
+	// claim or churn record ageing out of the ledger cannot re-offer a
+	// direction that was already worked.
+	DirectionAt         time.Time `json:"direction_at,omitempty"`
+	DirectionAnsweredAt time.Time `json:"direction_answered_at,omitempty"`
 	// TriageClearedAt is when the hive's stage write last took the
 	// reporter-trust awaiting label (`needs-triage`) off this issue once
 	// its stage settled triage (hivecommons/hive#14586). Zero when the hive
@@ -3453,6 +3464,49 @@ func (s *Store) SetCoveringPR(key, prKey string) {
 	s.dirty = true
 }
 
+// StandingDirectionAt is when the owner direction that still makes this
+// issue work was recorded: Record.DirectionAt while no pull request opened
+// after it has covered the issue, zero otherwise (no direction, or one
+// already answered).
+func (r Record) StandingDirectionAt() time.Time {
+	if r.DirectionAt.IsZero() || !r.DirectionAt.After(r.DirectionAnsweredAt) {
+		return time.Time{}
+	}
+	return r.DirectionAt
+}
+
+// NoteDirection records the owner direction the issue stage sweep read on
+// key: at is when it was recorded (zero when the issue carries none), and
+// answered says a pull request opened after it covers the issue, which
+// spends it. A record is created when key has none, so the direction is
+// known before the issue is first staged. An answered direction is never
+// un-answered by a later read that no longer sees the covering pull
+// request, and a read that carries no direction keeps the answered mark.
+// It reports whether the direction standing on key changed.
+func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok && at.IsZero() {
+		return false
+	}
+	before := r.StandingDirectionAt()
+	next := r
+	next.DirectionAt = at
+	if answered && at.After(next.DirectionAnsweredAt) {
+		next.DirectionAnsweredAt = at
+	}
+	if ok && next.DirectionAt.Equal(r.DirectionAt) && next.DirectionAnsweredAt.Equal(r.DirectionAnsweredAt) {
+		return false
+	}
+	if next.LastSeen.IsZero() {
+		next.LastSeen = s.now()
+	}
+	s.items[key] = next
+	s.dirty = true
+	return !next.StandingDirectionAt().Equal(before)
+}
+
 // Forget drops key (closed/merged item), lift record included.
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
@@ -3478,10 +3532,13 @@ func (s *Store) ForgetStage(key string) {
 
 // forgetStageLocked is ForgetStage with s.mu held and the record in hand.
 func (s *Store) forgetStageLocked(key string, r Record) {
-	if r.UnblockedAt.IsZero() {
+	// The answered-direction mark outlives the stage like the lift does:
+	// an issue that derives no stage for a while (likely-done, blocked)
+	// must not come back offering a direction that was already worked.
+	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, LastSeen: s.now()}
+		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/rebasemerge"
 )
 
 // Rework queue card on /contribute Operations (hivecommons/hive#23601).
@@ -407,10 +408,16 @@ func reworkDecisionOptions(d *StageTrackerDecision) []string {
 
 func reworkDecisionOptionLabel(opt StageTrackerDecisionOption) string {
 	switch opt.Action {
-	case decisionActionAdopt:
-		return "Adopt"
-	case decisionActionAdoptNow:
-		return "Adopt now"
+	case decisionActionAdopt, decisionActionAdoptNow:
+		// One word for the one offer (#25866): the policy ask and the DCO
+		// path both label the option decisionLabelAdoptNow, so the rework
+		// row summarises the same "Adopt now" every tracker surface shows.
+		// The rebase-exhaustion "Adopt into fresh branch" is a distinct
+		// affordance sharing the decide:adopt id and keeps its own words.
+		if opt.Label == rebasemerge.OptionAdoptFreshLabel {
+			return strings.TrimSpace(opt.Label)
+		}
+		return decisionLabelAdoptNow
 	case decisionActionReleaseQueue:
 		return "Release to queue"
 	case decisionActionReroute:

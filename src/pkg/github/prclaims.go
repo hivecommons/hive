@@ -175,6 +175,11 @@ type IssueClaim struct {
 	// PRHead is the claiming pull request's last observed head commit SHA. It
 	// invalidates stored verification when new work is pushed to the PR.
 	PRHead string `json:"pr_head,omitempty"`
+	// PROpenedAt is when the claiming pull request was opened, from the
+	// listing that produced the claim. It orders the claim against an owner
+	// direction on the issue (EvidenceAt, hivecommons/hive#25980). Zero on
+	// ledgers written before the field existed and on verdict claims.
+	PROpenedAt time.Time `json:"pr_opened_at,omitempty"`
 	// ObservedAt is when this claim was last confirmed by a live API call.
 	// It is the basis for TTL expiry.
 	ObservedAt time.Time `json:"observed_at"`
@@ -400,6 +405,33 @@ func (c IssueClaim) CoversOpenIssue() bool {
 // not part of either predicate; its decision rides in the claim context.
 func (c IssueClaim) OpenPRClaim() bool {
 	return c.PRNumber > 0 && !c.MergedPR
+}
+
+// EvidenceAt is the instant the claim's evidence dates from, for ordering
+// it against an owner direction on the issue (hivecommons/hive#25980): when
+// the claiming pull request was opened, or, for a claim recovered from a
+// no_work_needed verdict (which cites a pull request that may be much older
+// than the verdict) and for a claim that does not record the open instant,
+// when the hive first recorded the claim. Evidence older than a direction
+// was known when the owner gave it and does not answer it; evidence newer
+// than the direction does.
+func (c IssueClaim) EvidenceAt() time.Time {
+	if c.Source != ClaimSourceVerdict && !c.PROpenedAt.IsZero() {
+		return c.PROpenedAt
+	}
+	if !c.FirstObservedAt.IsZero() {
+		return c.FirstObservedAt
+	}
+	return c.ObservedAt
+}
+
+// PredatesDirection reports whether the claim's evidence is older than an
+// owner direction recorded at directionAt, so the direction, not the claim,
+// says what the issue needs. False when there is no direction or the
+// claim's evidence instant is unknown: an undated claim keeps its hold.
+func (c IssueClaim) PredatesDirection(directionAt time.Time) bool {
+	at := c.EvidenceAt()
+	return !directionAt.IsZero() && !at.IsZero() && at.Before(directionAt)
 }
 
 // SettledAt is the instant the settled evidence was produced: the merge for
@@ -1084,6 +1116,7 @@ func claimsFromPR(pr *gh.PullRequest, repo string, identity HiveIdentity, now ti
 			PRAuthor:        author,
 			PRState:         observedPRState(pr),
 			PRHead:          headSHA(pr),
+			PROpenedAt:      pr.GetCreatedAt().Time,
 			ObservedAt:      now,
 			FirstObservedAt: now,
 			ExternalAuthor:  external,
@@ -2342,6 +2375,7 @@ func claimContext(c IssueClaim, decision string) *IssueClaimContext {
 		Reference:      c.Reference,
 		MergedPR:       c.MergedPR,
 		MergedAt:       c.MergedAt,
+		EvidenceAt:     c.EvidenceAt(),
 		UpstreamRef:    c.UpstreamRef,
 		Decision:       decision,
 	}

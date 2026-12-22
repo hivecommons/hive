@@ -85,9 +85,43 @@ const FORWARD_MERGE_HEAD = /^(?:sync\/v\d+-to-v\d+|topup\/)/;
 const MAX_PR_COMMITS = 250;
 const PROBOT_DCO_PATH = 'DCO path: probot DCO (App 1861)';
 
+// How the hive's PR gate words the `verify PR contents` status it posts when
+// it could not record `PR Type` or `PR Issue` on the head (unrecordedWrapper in
+// src/pkg/prgate/gate.go; the test pins both spellings together). The gate
+// replaces it with the real status on a later pass, so it is a recording
+// failure to wait out, never this PR's verdict. Like the DCO enumeration text
+// below it only classifies a non-passing status: it can never supply evidence.
+const HIVE_UNRECORDED_PREFIX = 'The hive could not record ';
+// The bounded evidence wait. It is a wall-clock budget, not an attempt count:
+// every poll also spends seconds on API reads, and 90 polls of "15s" ran past
+// the 25 minute job timeout, so the job was cancelled with no reason instead
+// of failing with one (#26079). test-native-queue-workflows.py keeps the
+// budget inside the workflow's timeout-minutes.
+const EVIDENCE_WAIT_MINUTES = 20;
+const EVIDENCE_POLL_SECONDS = 15;
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+// Leads the failure of a wait that expired. native-queue-reevaluate.cjs reads
+// it from the check's annotations to tell this failure, which a later
+// evaluation can clear, from a verdict on the PR, which it cannot.
+const EVIDENCE_TIMEOUT_PREFIX = 'Evidence wait expired';
+
 const closedNoop = (pr) => `PR #${pr.number} is closed; nothing to evaluate`;
 
 class PendingEvidence extends Error {}
+
+// The wait ran out while a provider was still missing or pending on the head.
+// Not a verdict on the PR and not PendingEvidence: this run is over, and only
+// a later evaluation of the same head can pass.
+class EvidenceTimeout extends Error {
+  constructor(waitedMinutes, pending) {
+    super(`${EVIDENCE_TIMEOUT_PREFIX} after ${waitedMinutes} min: ${pending.message}. ` +
+      'A provider did not report on this head in time. This is not a verdict on the PR and no source change is ' +
+      'requested: the check is re-evaluated when the hive\'s verify PR contents status lands on this head ' +
+      '(native-queue-policy-reevaluate.yml), and re-running this job re-reads the evidence.', { cause: pending });
+    this.pending = pending.message;
+  }
+}
 
 // A provider's inability to evaluate is not a negative sign-off verdict. It
 // still blocks admission, and is deliberately not PendingEvidence: polling or
@@ -462,7 +496,21 @@ async function assertHiveStatus(github, repo, head, name, creatorLogin = hiveCre
     .sort((a, b) => b.id - a.id)[0];
   if (!status) throw new PendingEvidence(`Missing hive ${name} status on ${head}`);
   if (status.state === 'pending') throw new PendingEvidence(`hive ${name} status is pending`);
+  if (hiveRecordingFailure(status)) {
+    const pending = new PendingEvidence(`hive ${name} status on ${head} is a recording failure, not a verdict ` +
+      `("${status.description}"); waiting for the hive to post it again`);
+    pending.hiveRecordingFailure = true;
+    throw pending;
+  }
   if (status.state !== 'success') throw new ProviderVerdict(`hive ${name} status`, status.state, head);
+}
+
+// The gate's own "could not record" wrapper (HIVE_UNRECORDED_PREFIX). Call
+// only with a status already bound to the configured creator and context. Any
+// other failure, and every `error`, stays a verdict.
+function hiveRecordingFailure(status) {
+  return status?.state === 'failure' && typeof status.description === 'string' &&
+    status.description.startsWith(HIVE_UNRECORDED_PREFIX);
 }
 
 // Accept either provider for one context. The legacy Actions evidence is
@@ -484,7 +532,10 @@ async function assertEitherProvider(github, repo, number, head, name, source, ru
     await assertHiveStatus(github, repo, head, name, creatorLogin);
     return 'hive';
   } catch (hive) {
-    throw !(legacy instanceof PendingEvidence) ? legacy : !(hive instanceof PendingEvidence) ? hive : legacy;
+    if (!(legacy instanceof PendingEvidence)) throw legacy;
+    // Both pending: the legacy "Missing" message stands, except when the hive
+    // posted its recording-failure wrapper, which says more about the wait.
+    throw !(hive instanceof PendingEvidence) || hive.hiveRecordingFailure ? hive : legacy;
   }
 }
 
@@ -586,6 +637,30 @@ async function evaluate(args) {
   } catch (error) {
     if (!isTransientAPIError(error)) throw error;
     throw new PendingEvidence(`GitHub API ${error.status} (${error.message}); retrying`, { cause: error });
+  }
+}
+
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The bounded wait around evaluate: poll while the evidence is pending, return
+// the verdict, rethrow anything that is not pending at once, and end as
+// EvidenceTimeout when the next poll would start past the budget. The clock
+// and the sleep are injectable for the tests only.
+async function waitForEvidence({
+  github, context, onPending = () => {}, now = Date.now, sleep = defaultSleep,
+  waitMinutes = EVIDENCE_WAIT_MINUTES, pollSeconds = EVIDENCE_POLL_SECONDS,
+}) {
+  const pollMs = pollSeconds * MS_PER_SECOND;
+  const deadline = now() + waitMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND;
+  for (;;) {
+    try {
+      return await evaluate({ github, context });
+    } catch (error) {
+      if (!(error instanceof PendingEvidence)) throw error;
+      if (now() + pollMs > deadline) throw new EvidenceTimeout(waitMinutes, error);
+      onPending(error.message);
+      await sleep(pollMs);
+    }
   }
 }
 
@@ -718,4 +793,6 @@ module.exports = {
   ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, SIGNOFF_RULE_HINT, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
   DCO_ENUMERATION_SUMMARY_PREFIX, DCO_ENUMERATION_SUMMARY_FALLBACK,
   DCO_PROVIDER_UNAVAILABLE_TEXT, DCO_PROVIDER_RUNBOOK,
+  HIVE_UNRECORDED_PREFIX, hiveRecordingFailure, EvidenceTimeout, EVIDENCE_TIMEOUT_PREFIX,
+  EVIDENCE_WAIT_MINUTES, EVIDENCE_POLL_SECONDS, waitForEvidence, POLICY_CHECK_NAME,
 };

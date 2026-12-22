@@ -153,6 +153,11 @@ func (lc *admissionLadder) withholdRefusal(repo FrontendRepo, issue map[string]a
 //
 // Gate order (deliberately unchanged from the queue sweep):
 //
+// A standing owner direction on the issue (standingDirectionAt, #25980)
+// sets aside the flagged-tracker hold of step 1, a no_work_needed verdict of
+// step 3 recorded before it, and in step 5 a merged claim older than it and
+// the churn hold; see contribute_owner_direction.go.
+//
 //  0. operator hold (#queue-hold) — parked, surfaced, never offered;
 //  1. umbrella / owner-only exclusion (#19078), then the tracker hold;
 //  2. remembered live-gate refusal (#23488);
@@ -195,7 +200,11 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		w := newWithheldItem(cand, reason)
 		return admissionOutcome{withheld: &w}
 	}
-	if hold := contributeTrackerHoldFor(issue); hold.held {
+	// A standing owner direction makes a flagged tracker work and sets
+	// aside the verdicts and claims older than it (#25980); the stage
+	// record the board derived from is the one source for it.
+	directionAt := h.standingDirectionAt(repo.Full, ref.Number)
+	if hold := h.trackerHoldFor(repo.Full, ref.Number, issue); hold.held {
 		w := withheldTrackerItem(cand, hold)
 		return admissionOutcome{withheld: &w}
 	}
@@ -216,7 +225,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 	}
 	// #3987: a live no_work_needed verdict withholds the issue until it
 	// changes again.
-	if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) {
+	if h.isSuppressedByNoWorkVerdictKey(itemKey, issueUpdatedAtFromMap(issue)) && !h.noWorkVerdictPredatesDirection(itemKey, directionAt) {
 		if rec, ok := h.noWorkVerdictRecordKey(itemKey); ok {
 			w := withheldNoWorkVerdictItem(cand, rec)
 			return admissionOutcome{withheld: &w}
@@ -257,6 +266,7 @@ func (lc *admissionLadder) classifyIssue(repo FrontendRepo, issue map[string]any
 		closesOnNextRun:     closesOnNextRun,
 		authorCommentedAt:   authorCommentedAt,
 		waitForRunDecidedAt: waitForRunDecidedAt,
+		directionAt:         directionAt,
 	})
 	if !decision.admitted {
 		w := withheldFromAdmissionDecision(cand, decision)
@@ -326,7 +336,9 @@ func withheldFilteredKey(reason string) string {
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
-	case withheldReasonNoWorkNeeded:
+	case withheldReasonNoWorkNeeded, withheldReasonPRSuperseded, withheldReasonPRNoWorkNeeded:
+		// The fix lanes' nothing-to-push withholds are the same class as an
+		// issue's standing verdict: a worker already said there is no work.
 		return filterNoWorkVerdict
 	case withheldReasonFailureCooldown:
 		return filterFailureCooldown
@@ -416,6 +428,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "the reviewer's own pull request"
 	case withheldReasonReviewNotGranted:
 		return "repository not in the review grant"
+	case withheldReasonPRSuperseded:
+		return "reported superseded"
+	case withheldReasonPRNoWorkNeeded:
+		return "nothing to push at this head"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

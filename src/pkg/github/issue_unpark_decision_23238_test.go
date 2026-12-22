@@ -107,13 +107,13 @@ func TestStandingUnparkDecisionReadsNewestAcceptedReply(t *testing.T) {
 			c := newTestClient(t, server, "acme", []string{"server"})
 			c.appBotLogin = "hive-app[bot]"
 			issue := personCommentIssue(len(tc.comments), personCommentUpdated)
-			got := c.standingUnparkDecision(context.Background(), "acme", "server", issue, nil)
+			got, _, _ := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, nil)
 			if got != tc.want {
-				t.Fatalf("standingUnparkDecision() = %q, want %q", got, tc.want)
+				t.Fatalf("standingUnparkDecisionRecord() = %q, want %q", got, tc.want)
 			}
 			// Second read with unchanged updated_at and comment count hits the cache.
-			if again := c.standingUnparkDecision(context.Background(), "acme", "server", issue, nil); again != tc.want {
-				t.Fatalf("cached standingUnparkDecision() = %q, want %q", again, tc.want)
+			if again, _, _ := c.standingUnparkDecisionRecord(context.Background(), "acme", "server", issue, nil); again != tc.want {
+				t.Fatalf("cached standingUnparkDecisionRecord() = %q, want %q", again, tc.want)
 			}
 			if fetches.Load() != 1 {
 				t.Fatalf("expected 1 HTTP fetch with cache hit, got %d", fetches.Load())

@@ -111,6 +111,20 @@ const (
 	// grant does not cover the PR's repository, which the verdict route
 	// refuses as unauthorized. Withheld from that caller only.
 	withheldReasonReviewNotGranted = "review_not_granted"
+	// The fix lanes' nothing-to-push withholds (clanker_lane_no_work.go,
+	// hivecommons/hive#25979). Each names a pull request head a fixer already
+	// took and found nothing to push on; the lane neither offers nor hides it
+	// until the head moves.
+	//
+	// withheldReasonPRSuperseded: a fixer reported the head as superseded by
+	// a merged pull request. The hive verified the report and either asked
+	// the owner or left the pull request to whoever holds it (a verified
+	// report on the hive's own pull request closes it, and it leaves the
+	// lane).
+	withheldReasonPRSuperseded = "pr_superseded"
+	// withheldReasonPRNoWorkNeeded: a fixer reported that the pull request
+	// needs no change at this head.
+	withheldReasonPRNoWorkNeeded = "pr_no_work_needed"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -154,6 +168,8 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
 	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
 	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts)",
+	withheldReasonPRSuperseded:                  "A fixer reported this head as superseded by a merged pull request: the hive checked the report and the close is the owner's decision, so no other fixer is offered it until the head moves",
+	withheldReasonPRNoWorkNeeded:                "A fixer found nothing to change at this head, so no other fixer is offered it until the head moves",
 }
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -212,6 +228,8 @@ var withheldReasonTags = map[string]string{
 	withheldReasonReviewRedCI:                   "Checks failing",
 	withheldReasonReviewOwnPR:                   "Reviewer's own PR",
 	withheldReasonReviewNotGranted:              "Repo not granted",
+	withheldReasonPRSuperseded:                  "Reported superseded",
+	withheldReasonPRNoWorkNeeded:                "Nothing to push",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",

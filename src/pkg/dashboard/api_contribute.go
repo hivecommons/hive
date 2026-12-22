@@ -535,10 +535,10 @@ func (s *Server) registerContributeRoutes() {
 	// role, one claim record shape, the same pre-existing Clanker gate. The
 	// reviewer queue above is the reviewer lane's existing consumer; these
 	// routes add the claim lifecycle and the other roles' lanes.
-	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
-	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
-	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
-	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.workerRoute(s.handleClankerRoleWork))
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.workerRoute(s.handleClankerRoleWorkClaim))
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
 	s.registerExternalAgentJoinRoutes()
 }
 

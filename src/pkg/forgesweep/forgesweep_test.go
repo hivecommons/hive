@@ -56,6 +56,13 @@ type fakeAPI struct {
 	posted     map[int][]string
 	closeErr   error
 	closed     []int
+	// queue-pass state: applied labels (also mirrored onto the pull facts
+	// and the open list, the way a real forge carries them) and the change
+	// request's commits.
+	addErr    error
+	added     map[int][]string
+	commits   map[int][]forge.PullCommit
+	commitErr error
 }
 
 func (f *fakeAPI) ListOpenChangeRequests(context.Context, string) ([]forge.ChangeRequest, error) {
@@ -121,6 +128,30 @@ func (f *fakeAPI) CloseIssue(_ context.Context, _ string, n int) error {
 	}
 	f.closed = append(f.closed, n)
 	return nil
+}
+func (f *fakeAPI) AddLabels(_ context.Context, _ string, n int, labels []string) error {
+	if f.addErr != nil {
+		return f.addErr
+	}
+	if f.added == nil {
+		f.added = map[int][]string{}
+	}
+	f.added[n] = append(f.added[n], labels...)
+	// A real forge carries the applied labels on the pull request and its
+	// list entry, so a later sweep in the same test sees them.
+	if pf, ok := f.pulls[n]; ok {
+		pf.Labels = append(pf.Labels, labels...)
+		f.pulls[n] = pf
+	}
+	for i := range f.open {
+		if f.open[i].Number == n {
+			f.open[i].Labels = append(f.open[i].Labels, labels...)
+		}
+	}
+	return nil
+}
+func (f *fakeAPI) PullCommits(_ context.Context, _ string, n int) ([]forge.PullCommit, error) {
+	return f.commits[n], f.commitErr
 }
 
 // readyAPI is one PR (#7) that passes every automerge gate.
