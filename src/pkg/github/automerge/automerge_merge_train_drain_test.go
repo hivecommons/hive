@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -629,6 +630,11 @@ func TestMergeTrainRefreshedSeatWindowIsASetting(t *testing.T) {
 	if mergeTrainRefreshSeatWindow != DefaultMergeTrainRefreshedSeatWindow || DefaultMergeTrainPolicy.RefreshedSeatWindow != DefaultMergeTrainRefreshedSeatWindow {
 		t.Fatal("the default seat window drifted from the policy default")
 	}
+	if DefaultMergeTrainFrontGreenWithin != config.DefaultMergeTrainFrontGreenWithin ||
+		DefaultMergeTrainMaxConcurrentRefreshes != config.DefaultMergeTrainMaxConcurrentRefreshes ||
+		DefaultMergeTrainRefreshedSeatWindow != config.DefaultMergeTrainRefreshedSeatWindow {
+		t.Fatal("the merge-train defaults drifted from the config package's")
+	}
 	policy := DefaultMergeTrainPolicy
 	c := New(nil, Options{MergeTrain: func() MergeTrainPolicy { return policy }})
 	if got := c.mergeTrainRefreshedSeatWindow(); got != DefaultMergeTrainRefreshedSeatWindow {
@@ -682,7 +688,9 @@ func TestCurrentBaseGateSkipDisjointRefresh(t *testing.T) {
 				h.c.memory().noteStrictBase("acme/widget", h.now)
 			}},
 		{name: "repository listed in require_current_base", on: true, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}},
-			tune: func(h *drainHarness, _ *gh.PullRequest) { h.c.requireCurrentBaseStrict = func(string) bool { return true } }},
+			tune: func(h *drainHarness, _ *gh.PullRequest) {
+				h.c.requireCurrentBaseStrict = func(string) bool { return true }
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDrainHarness(t, 1)

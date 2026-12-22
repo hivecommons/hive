@@ -74,6 +74,8 @@ const (
 const (
 	mergeTrainYieldHeadChanged = "head-changed"
 	mergeTrainYieldCheckRed    = "check-failing"
+	mergeTrainYieldCannotMerge = "cannot-merge-as-it-is"
+	mergeTrainYieldSlotExpired = "slot-held-past-the-review-dwell"
 	mergeTrainYieldHumanMerge  = "human-merge"
 	mergeTrainYieldNotMerged   = "not-merged-within-front-green-window"
 	mergeTrainYieldParkedAt    = "parked-at-"
@@ -216,14 +218,15 @@ func (c *Engine) preparationHeadIsHiveRefresh(ctx context.Context, owner, repo s
 	if live == attempt.Head || !attempt.AuthoritativeBase {
 		return true // claimed and not landed yet, or not judgeable
 	}
-	if !c.preparationCompleted(ctx, owner, repo, pr, attempt) {
-		return false
-	}
-	key := "merge-train-front-head|" + c.evaluatedHeadKey(owner, repo, cand.Number) + "|" + attempt.Head + "|" + live
+	// Both answers are facts about two commits, so they are read once.
+	key := "merge-train-front-head|" + c.evaluatedHeadKey(owner, repo, cand.Number) + "|" + attempt.Head + "|" + attempt.Base + "|" + live
 	if c.memory().hasOnce(key+"|refresh", c.clock()) {
 		return true
 	}
 	if c.memory().hasOnce(key+"|push", c.clock()) {
+		return false
+	}
+	if !c.preparationCompleted(ctx, owner, repo, pr, attempt) {
 		return false
 	}
 	commit, _, err := c.gh.Repositories.GetCommit(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, live, nil)
@@ -266,8 +269,10 @@ func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base 
 		switch {
 		case v.humanMerge:
 			return mergeTrainYieldHumanMerge
-		case v.blocked:
+		case classifyCIReason(v.reason) == ciReasonRed:
 			return mergeTrainYieldCheckRed
+		case v.blocked:
+			return mergeTrainYieldCannotMerge
 		}
 	}
 	// The window runs from the slot's last step: taking it, or the latest
@@ -295,8 +300,10 @@ func mergeTrainFrontYieldEject(why string) string {
 		return mergeTrainEjectCIRed
 	case mergeTrainYieldHumanMerge:
 		return mergeTrainEjectHumanMerge
-	case mergeTrainYieldNotMerged:
+	case mergeTrainYieldNotMerged, mergeTrainYieldSlotExpired:
 		return mergeTrainEjectCIPending
+	case mergeTrainYieldCannotMerge:
+		return mergeTrainEjectHeld
 	}
 	return mergeTrainEjectUnderRepair
 }
@@ -341,7 +348,7 @@ func (c *Engine) preparationYieldFronts(ctx context.Context, owner, repo, base s
 			why = c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, pr, front, st.Attempts[front.Number], true, now)
 			head = pr.GetHead().GetSHA()
 			if why == "" && now.Sub(front.Since) >= c.preparationWindow() {
-				why = "preparation-expired"
+				why = mergeTrainYieldSlotExpired
 			}
 		} else if pr != nil {
 			head = pr.GetHead().GetSHA()
