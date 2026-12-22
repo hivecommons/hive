@@ -82,9 +82,11 @@ type supersededCall struct {
 
 // stubSupersededResolver replaces the forge check with a fixed answer and
 // records the calls.
-func stubSupersededResolver(s *Server, res ghpkg.FixerSupersededClaim, err error) *[]supersededCall {
+func stubSupersededResolver(t *testing.T, res ghpkg.FixerSupersededClaim, err error) *[]supersededCall {
+	t.Helper()
 	calls := &[]supersededCall{}
-	s.fixerSupersededResolve = func(_ context.Context, repo string, number int, byRepo string, by int) (ghpkg.FixerSupersededClaim, error) {
+	t.Cleanup(func() { fixerSupersededResolveOverride = nil })
+	fixerSupersededResolveOverride = func(_ context.Context, repo string, number int, byRepo string, by int) (ghpkg.FixerSupersededClaim, error) {
 		*calls = append(*calls, supersededCall{repo, number, byRepo, by})
 		return res, err
 	}
@@ -235,7 +237,7 @@ func TestNoWorkOutcomeSurvivesRestartAndIsBounded(t *testing.T) {
 // pull request the report named; the closed pull request needs no withhold.
 func TestSupersededOutcomeVerifiedCloses(t *testing.T) {
 	s := noWorkLaneTestServer(t)
-	calls := stubSupersededResolver(s, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionClosed, Reason: "closed-already-landed", HeadSHA: "aaa", SupersededBy: 25857, Verified: true}, nil)
+	calls := stubSupersededResolver(t, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionClosed, Reason: "closed-already-landed", HeadSHA: "aaa", SupersededBy: 25857, Verified: true}, nil)
 	noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": "superseded", "superseded_by": "hivecommons/hive#25857"})
 	if len(*calls) != 1 || (*calls)[0] != (supersededCall{"hivecommons/hive", 25724, "hivecommons/hive", 25857}) {
 		t.Fatalf("forge check calls = %+v, want one for hivecommons/hive#25724 against hivecommons/hive#25857", *calls)
@@ -259,7 +261,7 @@ func TestSupersededOutcomeFalseReportIsParkedAndWithheld(t *testing.T) {
 	for _, action := range []string{ghpkg.FixerSupersededActionParked, ghpkg.FixerSupersededActionAlreadyParked, ghpkg.FixerSupersededActionSuppressed, ghpkg.FixerSupersededActionKept} {
 		t.Run(action, func(t *testing.T) {
 			s := noWorkLaneTestServer(t)
-			stubSupersededResolver(s, ghpkg.FixerSupersededClaim{Action: action, Reason: "superseding-pr-not-merged", HeadSHA: "aaa", SupersededBy: 25857}, nil)
+			stubSupersededResolver(t, ghpkg.FixerSupersededClaim{Action: action, Reason: "superseding-pr-not-merged", HeadSHA: "aaa", SupersededBy: 25857}, nil)
 			noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": "superseded", "superseded_by": "#25857"})
 			if noWork["resolution"] != action || noWork["verified"] != false || noWork["withheld"] != true || noWork["withheld_reason"] != withheldReasonPRSuperseded {
 				t.Fatalf("no_work = %v, want %s, unverified, withheld pr_superseded", noWork, action)
@@ -284,7 +286,7 @@ func TestSupersededOutcomeFalseReportIsParkedAndWithheld(t *testing.T) {
 // with does not withhold the lane's (different) head.
 func TestSupersededOutcomeUsesForgeHead(t *testing.T) {
 	s := noWorkLaneTestServer(t)
-	stubSupersededResolver(s, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionParked, Reason: "has-diff", HeadSHA: "forge-head"}, nil)
+	stubSupersededResolver(t, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionParked, Reason: "has-diff", HeadSHA: "forge-head"}, nil)
 	if noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": "superseded", "superseded_by": "25857"}); noWork["head_sha"] != "forge-head" {
 		t.Fatalf("no_work = %v, want the forge's head", noWork)
 	}
@@ -298,7 +300,7 @@ func TestSupersededOutcomeUsesForgeHead(t *testing.T) {
 // on offer, and the failure is on the audit log.
 func TestSupersededOutcomeForgeErrorStaysOnOffer(t *testing.T) {
 	s := noWorkLaneTestServer(t)
-	stubSupersededResolver(s, ghpkg.FixerSupersededClaim{}, errors.New("502 from the forge"))
+	stubSupersededResolver(t, ghpkg.FixerSupersededClaim{}, errors.New("502 from the forge"))
 	noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": "superseded", "superseded_by": "#25857"})
 	if noWork["withheld"] != false || noWork["error"] != "502 from the forge" {
 		t.Fatalf("no_work = %v, want not withheld with the error", noWork)
@@ -334,7 +336,7 @@ func TestSupersededOutcomeWithoutForgeClient(t *testing.T) {
 // only on a lane that carries fix work. Every other release is unchanged.
 func TestOrdinaryReleaseRecordsNoOutcome(t *testing.T) {
 	s := noWorkLaneTestServer(t)
-	calls := stubSupersededResolver(s, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionClosed}, nil)
+	calls := stubSupersededResolver(t, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionClosed}, nil)
 	for _, outcome := range []string{"completed", "failed", "abandoned", ""} {
 		if noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": outcome}); noWork != nil {
 			t.Fatalf("outcome %q answered no_work = %v, want none", outcome, noWork)

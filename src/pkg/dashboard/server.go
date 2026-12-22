@@ -326,10 +326,6 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
-	// fixerSupersededResolve replaces the forge check behind a fixer's
-	// superseded report (clanker_lane_no_work.go) in tests; nil means the
-	// forge client's ResolveFixerSupersededClaim.
-	fixerSupersededResolve fixerSupersededResolver
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.

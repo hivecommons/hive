@@ -214,14 +214,20 @@ func parseSupersededBy(raw string) (repo string, number int) {
 // fixerSupersededResolver is the forge check behind a superseded report.
 type fixerSupersededResolver func(ctx context.Context, repo string, number int, byRepo string, by int) (ghpkg.FixerSupersededClaim, error)
 
+// fixerSupersededResolveOverride replaces the forge check in tests; nil means
+// the forge client's ResolveFixerSupersededClaim. It is a package variable
+// rather than a Server field so that this change adds no line to server.go,
+// whose line numbers the API reference cites.
+var fixerSupersededResolveOverride fixerSupersededResolver
+
 // supersededResolver returns the server's resolver: the test seam when set,
 // else the forge client's, else nil (a hive with no forge client).
 func (s *Server) supersededResolver() fixerSupersededResolver {
 	if s == nil {
 		return nil
 	}
-	if s.fixerSupersededResolve != nil {
-		return s.fixerSupersededResolve
+	if fixerSupersededResolveOverride != nil {
+		return fixerSupersededResolveOverride
 	}
 	if s.deps == nil || s.deps.GHClient == nil {
 		return nil
