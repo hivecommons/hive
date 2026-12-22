@@ -547,8 +547,11 @@ inside its write for the whole threshold, and resumes after it was replaced.
 The journal is built so that such a writer cannot damage it:
 
 - The first holder after a replacement rewrites the journal as a checkpoint
-  in a new file before it appends anything. If that rewrite cannot be done the
-  write fails and the next holder tries again.
+  in a new file before it appends anything (a journal with nothing folded
+  from it is replaced by a new empty file). If that rewrite cannot be done
+  the write fails and the next holder tries again. The same rewrite is done
+  whenever a journal that has a head generation does not have the lock's, so
+  the two are equal before anything is appended.
 - A writer opens the journal file first, then confirms its lock file is still
   the one at the lock path, then writes to the file it opened. A writer that
   was replaced after that confirmation therefore still holds the file that
@@ -559,8 +562,10 @@ The journal is built so that such a writer cannot damage it:
   to a file. A replaced writer checks, before it renames, that the path still
   holds the file it folded, and gives up if not. If it was stopped after that
   check, its rename does land and the path then holds its stale checkpoint.
-  Every compaction therefore first gives the file it installs a second name,
-  `<journal>.live-g<generation>`. Replay compares the newest such file with
+  Every compaction writes its checkpoint to a temporary file of its own
+  (`<journal>.compact-<pid>-<time>`, so two writers never share one; one left
+  behind is deleted by a later compaction after an hour) and first gives the
+  file it installs a second name, `<journal>.live-g<generation>`. Replay compares the newest such file with
   the path: if they are different files and the live one was written under a
   later generation, the live one is the journal. Replay folds it, reports the
   path as superseded, and the next writer rewrites the path.
@@ -585,12 +590,28 @@ answer. And an operator who removes the lock file by hand while a writer is
 running takes over that guarantee: a new lock file gets the next generation
 but no rewrite.
 
-What does not hold: a torn or overwritten record inside the journal file
-itself is still refused, as any damaged journal is ("A corrupt journal
-refuses observations/enforcement"). Reaching that state takes a replaced
-writer whose open file is the new journal, which the order above excludes.
-The hive then starts normally with the integration ledger unavailable, as
-described at the top of this section, until the journal is repaired by hand.
+A last record with no newline is a write that was cut short by a crash or a
+full volume. It was never acknowledged (an append is acknowledged only after
+the whole record and its newline are synced), so replay leaves it out, reports
+it as `torn_tail_bytes`, and the next append removes it before writing. A file
+with no complete record at all is still refused.
+
+What does not hold: a torn or overwritten record in the middle of the journal
+file is still refused, as any damaged journal is ("A corrupt journal refuses
+observations/enforcement"). Reaching that state takes a replaced writer whose
+open file is the new journal, which the order above excludes. The hive then
+starts normally with the integration ledger unavailable, as described at the
+top of this section, until the journal is repaired by hand.
+
+A build that predates this (no generation, no positions) reads a journal
+written by this one: it ignores the fields it does not know. What it writes
+after a rollback is read back by this build as before, and a checkpoint it
+writes, which has no generation, is taken as the journal whatever live link
+was left behind.
+
+`src/pkg/convergence/integration/multiprocess_locktest_test.go` (build tag
+`locktest`) is a harness for running these cases with real processes on a
+real shared volume across machines; its header says how to build and run it.
 Records written before positions existed carry none and are folded as before.
 Holders' clocks differing by more than the threshold can make a live holder's
 record look old; the lock must also have been busy without a break for the
@@ -599,8 +620,15 @@ both are wrong.
 
 `GET /api/integration-orchestration` reports under `journal` the lock
 generation, `superseded_records` (records replay did not fold because a
-replaced writer wrote them) and `superseded_head` (the journal path holds a
-replaced writer's file and is being read from its live link).
+replaced writer wrote them), `superseded_head` (the journal path holds a
+replaced writer's file and is being read from its live link) and
+`torn_tail_bytes`.
+
+The lock is not fair: a waiter polls, so under sustained contention from
+several writers that never pause, one of them can wait out `lock_wait` and be
+refused for 5 seconds while the others proceed. Journal writes are occasional
+(one per piece of work handed out, plus observations), so this does not arise
+in operation; it shows in a stress test.
 
 A lock held past its wait, or replaced, is reported by `GET /api/health`
 (`file_locks`, with the file name and how long), by `GET /api/health/deep`

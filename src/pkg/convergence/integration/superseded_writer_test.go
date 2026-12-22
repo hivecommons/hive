@@ -307,8 +307,8 @@ func TestSupersededWriterCompactionIsRefusedWhenTheJournalChanged(t *testing.T) 
 	if !bytes.Contains(journal, []byte(testIntent(3).Key)) {
 		t.Fatal("writer B's records must still be in the journal")
 	}
-	if _, statErr := os.Stat(path + ".compact"); !os.IsNotExist(statErr) {
-		t.Fatal("a refused compaction must not leave its temp file")
+	if left := compactTemps(t, path); len(left) != 0 {
+		t.Fatalf("a refused compaction must not leave its temp file: %v", left)
 	}
 	fresh := replayFromDisk(t, path)
 	wantIntents(t, "replay from disk", fresh, 1, 2, 3)
@@ -328,20 +328,11 @@ func TestSupersededWriterCompactionRenameIsOutlivedByTheLiveLink(t *testing.T) {
 	a, path := frozenWriter(t)
 	var b *Store
 	stopAt(t, a, "compact-rename", func() {
-		// B's own rewrite reuses the temp name; keep A's checkpoint so its
-		// rename has something to land, which is the worst case.
-		stale, err := os.ReadFile(path + ".compact")
-		if err != nil {
-			t.Fatal(err)
-		}
 		b = takeOver(t, path)
 		for _, n := range []int{2, 3} {
 			if err := b.EnsureIntent(testIntent(n)); err != nil {
 				t.Fatalf("writer B append: %v", err)
 			}
-		}
-		if err := os.WriteFile(path+".compact", stale, 0600); err != nil {
-			t.Fatal(err)
 		}
 	})
 	a.mu.Lock()
@@ -411,15 +402,8 @@ func TestReplayPrefersTheLiveLinkOverASupersededJournalPath(t *testing.T) {
 	a, path := frozenWriter(t)
 	var b *Store
 	stopAt(t, a, "compact-rename", func() {
-		stale, err := os.ReadFile(path + ".compact")
-		if err != nil {
-			t.Fatal(err)
-		}
 		b = takeOver(t, path)
 		if err := b.EnsureIntent(testIntent(2)); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path+".compact", stale, 0600); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -657,16 +641,17 @@ func TestTakeoverRewriteIsDoneByWhoeverHoldsTheLockNext(t *testing.T) {
 	if owner := filelock.ReadOwner(lock); owner.Generation != 6 || headGeneration(path) != 6 {
 		t.Fatalf("an older lock generation must be raised above the journal's: lock=%+v head=%d", owner, headGeneration(path))
 	}
-	// A removed lock file gets the generation after the journal's, with no
-	// rewrite: there is no previous holder to guard against.
+	// A removed lock file gets the generation after the journal's, and the
+	// journal is rewritten under it: a journal that has a head generation
+	// always has the lock's before anything is appended.
 	if err := os.Remove(path + ".lock"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnsureIntent(testIntent(4)); err != nil {
 		t.Fatal(err)
 	}
-	if s.lockGen != 7 || headGeneration(path) != 6 {
-		t.Fatalf("a new lock file must take generation 7 without a rewrite: lock=%d head=%d", s.lockGen, headGeneration(path))
+	if s.lockGen != 7 || headGeneration(path) != 7 {
+		t.Fatalf("a new lock file must take generation 7 and the journal follow: lock=%d head=%d", s.lockGen, headGeneration(path))
 	}
 	wantIntents(t, "after all of it", replayFromDisk(t, path), 1, 2, 3, 4)
 }
@@ -695,5 +680,179 @@ func TestSetLockTimingKeepsDefaultsAndEnforcesTheMinimum(t *testing.T) {
 func TestLockTimingStartsAtTheConfiguredDefaults(t *testing.T) {
 	if writerLockWait() != config.DefaultIntegrationLockWait || writerLockStaleAfter() != config.DefaultIntegrationLockStaleAfter {
 		t.Fatalf("lock timing = %s %s, want the configuration defaults", writerLockWait(), writerLockStaleAfter())
+	}
+}
+
+// A rewrite after a takeover that cannot be completed fails the call and
+// leaves the mark in the lock file, so nothing is appended to a journal the
+// replaced writer may still have open, and the next call tries again.
+func TestTakeoverRewriteFailureRefusesTheWriteAndIsRetried(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIntent(t, s, testIntent(1))
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := filelock.WriteOwner(lock, filelock.Owner{Generation: 3, TakenOver: true}); err != nil {
+		t.Fatal(err)
+	}
+	size := func() int64 {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+
+	// The checkpoint cannot be written.
+	before := size()
+	restore := installFaults(&faultPlan{op: "write", n: 1, calls: map[string]int{}})
+	err = s.EnsureIntent(testIntent(2))
+	restore()
+	if err == nil || !strings.Contains(err.Error(), "could not be rewritten after its lock changed hands") {
+		t.Fatalf("write with a failing rewrite = %v, want the rewrite failure", err)
+	}
+	if owner := filelock.ReadOwner(lock); !owner.TakenOver || size() != before {
+		t.Fatalf("a failed rewrite must keep the mark and append nothing: %+v size %d -> %d", owner, before, size())
+	}
+	if left := compactTemps(t, path); len(left) != 0 {
+		t.Fatalf("a failed rewrite must not leave its temp file: %v", left)
+	}
+
+	// The live link cannot be made.
+	if err := os.MkdirAll(filepath.Join(s.liveLinkPath(3), "blocker"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	err = s.EnsureIntent(testIntent(2))
+	if err == nil || !strings.Contains(err.Error(), "linking integration journal checkpoint") {
+		t.Fatalf("write with a failing live link = %v, want the link failure", err)
+	}
+	if left := compactTemps(t, path); len(left) != 0 {
+		t.Fatalf("a failed rewrite must not leave its temp file: %v", left)
+	}
+	if err := os.RemoveAll(s.liveLinkPath(3)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The final rename fails: the live link made for it must not stay.
+	restore = installFaults(&faultPlan{op: "rename", n: 2, calls: map[string]int{}})
+	err = s.EnsureIntent(testIntent(2))
+	restore()
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("write with a failing final rename = %v, want the rename failure", err)
+	}
+	if _, statErr := os.Stat(s.liveLinkPath(3)); !os.IsNotExist(statErr) {
+		t.Fatal("a checkpoint that did not become the journal must not keep its live link")
+	}
+
+	if err := s.EnsureIntent(testIntent(2)); err != nil {
+		t.Fatalf("write once the rewrite can be done: %v", err)
+	}
+	if owner := filelock.ReadOwner(lock); owner.TakenOver || owner.Generation != 3 || headGeneration(path) != 3 {
+		t.Fatalf("after the rewrite: lock=%+v head=%d", owner, headGeneration(path))
+	}
+	wantIntents(t, "replay from disk", replayFromDisk(t, path), 1, 2)
+}
+
+// A journal file that changes between the replay made under the lock and the
+// write is not written to.
+func TestAppendRefusesAJournalReplacedSinceItsReplay(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	s, path := journalWithIntent(t)
+	s.mu.Lock()
+	unlock, err := s.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	second := testIntent(2)
+	appendErr := s.appendLocked(Event{Version: SchemaVersion, ID: "intent/2", At: second.ObservedAt, Intent: &second})
+	compactErr := s.compactLocked()
+	unlock()
+	s.mu.Unlock()
+	if !errors.Is(appendErr, errJournalReplaced) || !errors.Is(compactErr, errJournalReplaced) {
+		t.Fatalf("append = %v, compaction = %v, want errJournalReplaced for both", appendErr, compactErr)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+		t.Fatalf("the file now at the journal path must be untouched: %v", err)
+	}
+	if _, folded := s.Intent(second.Key); folded {
+		t.Fatal("a refused append must not change the folded state")
+	}
+}
+
+// compactTemps lists the temporary checkpoint files beside the journal.
+func compactTemps(t *testing.T, path string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(path + compactTempInfix + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}
+
+// A compaction's temporary file is its own, so two writers never share one,
+// and one left by a compaction that never finished is deleted by a later
+// compaction once it is old enough.
+func TestCompactionTempFilesAreUniqueAndAbandonedOnesAreRemoved(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	s, path := journalWithIntent(t)
+	recent := path + compactTempInfix + "1-1"
+	abandoned := path + compactTempInfix + "2-2"
+	directory := path + compactTempInfix + "3-3"
+	for _, name := range []string{recent, abandoned} {
+		if err := os.WriteFile(name, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * compactTempMaxAge)
+	for _, name := range []string{abandoned, directory} {
+		if err := os.Chtimes(name, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var used string
+	journalWriteHook = func(_ *Store, op string) {
+		if op == "compact-rename" {
+			for _, name := range compactTemps(t, path) {
+				if name != recent && name != directory {
+					used = name
+				}
+			}
+		}
+	}
+	t.Cleanup(func() { journalWriteHook = nil })
+	s.mu.Lock()
+	unlock, err := s.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactErr := s.compactLocked()
+	unlock()
+	s.mu.Unlock()
+	if compactErr != nil {
+		t.Fatal(compactErr)
+	}
+	if !strings.HasPrefix(used, path+compactTempInfix) || used == abandoned {
+		t.Fatalf("the compaction must use a temp file of its own, used %q", used)
+	}
+	left := compactTemps(t, path)
+	sort.Strings(left)
+	if strings.Join(left, " ") != recent+" "+directory {
+		t.Fatalf("temp files after a compaction = %v, want only the recent one and the directory kept", left)
 	}
 }

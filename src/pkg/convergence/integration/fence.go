@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,9 +26,12 @@ var ErrWriterLockBusy = errors.New("integration journal writer lock is held by a
 
 // errWriterLockReplaced reports that the lock file this writer holds is no
 // longer the journal's lock file: another process judged the holder gone and
-// replaced it. The write is refused, or, when it had already been made, is
-// reported as not recorded; the next call takes the new lock.
-var errWriterLockReplaced = errors.New("integration journal writer lock was replaced while held; write not recorded")
+// replaced it. Found before a write, the write is not made. Found after one,
+// the outcome is not known to this writer: a write made after the
+// replacement went to a file that is no longer the journal, but a write that
+// finished before it is in the journal. Either way the next call replays the
+// journal from its start and finds out.
+var errWriterLockReplaced = errors.New("integration journal writer lock was replaced while held; the write may not have been recorded")
 
 // errJournalReplaced reports that the journal file changed between the replay
 // this writer made under its lock and its write.
@@ -90,7 +94,7 @@ func (s *Store) lockPath() string { return s.path + ".lock" }
 func (s *Store) acquireWriterFlock() (*os.File, error) {
 	replaced := false
 	for {
-		lock, err := os.OpenFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0600)
+		lock, err := journalFS.openFile(s.lockPath(), os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {
 			return nil, err
 		}
@@ -176,8 +180,19 @@ func (s *Store) writerLock() (func(), error) {
 		generation, owner.TakenOver = s.headGen+1, true
 	}
 	s.lockGen = generation
-	if owner.TakenOver || s.supersededHead {
-		if err := s.compactLocked(); err != nil {
+	// Rewrite the journal before appending when the lock changed hands, when
+	// the journal path holds a replaced writer's file, and whenever the
+	// journal's head generation is not this lock's. The last keeps one rule
+	// true for every journal that has a head generation: it equals the lock
+	// generation before anything is appended, so a live link of the current
+	// generation can only ever be newer than the path if a replaced writer
+	// overwrote the path.
+	if owner.TakenOver || s.supersededHead || (s.headGen != 0 && s.headGen != generation) {
+		rewrite := s.compactLocked
+		if len(s.seen) == 0 {
+			rewrite = s.replaceUnfoldedJournalLocked
+		}
+		if err := rewrite(); err != nil {
 			unlock()
 			return nil, fmt.Errorf("integration journal could not be rewritten after its lock changed hands: %w", err)
 		}
@@ -187,10 +202,51 @@ func (s *Store) writerLock() (func(), error) {
 	return unlock, nil
 }
 
+// replaceUnfoldedJournalLocked is the takeover rewrite of a journal from which
+// nothing has been folded (it is empty, or holds only a replaced writer's
+// records): there is no state to checkpoint, but the replaced writer may
+// still have the file open, so the path gets a new, empty file. What the old
+// file held is kept under an archive name.
+func (s *Store) replaceUnfoldedJournalLocked() error {
+	current, err := os.Stat(s.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.writerLockStillOurs(); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s%s%d-%d", s.path, compactTempInfix, os.Getpid(), time.Now().UnixNano())
+	if err := writeSynced(tmp, nil); err != nil {
+		_ = journalFS.remove(tmp)
+		return err
+	}
+	if current.Size() > 0 {
+		archive := fmt.Sprintf("%s.%s-%d.archive", s.path, time.Now().UTC().Format("20060102T150405.000000000Z"), current.Size())
+		if err := journalFS.link(s.path, archive); err != nil {
+			_ = journalFS.remove(tmp)
+			return fmt.Errorf("archiving integration journal: %w", err)
+		}
+	}
+	if err := journalFS.rename(tmp, s.path); err != nil {
+		_ = journalFS.remove(tmp)
+		return err
+	}
+	skipped := s.supersededRecords
+	s.reset()
+	s.supersededRecords = skipped
+	if stat, err := os.Stat(s.path); err == nil {
+		s.journal = stat
+	}
+	return s.writerLockStillOurs()
+}
+
 // catchUp folds whatever the journal holds beyond what this store has folded.
 // Callers hold s.mu and the writer lock.
 func (s *Store) catchUp() error {
-	f, err := os.Open(s.path)
+	f, err := journalFS.open(s.path)
 	if os.IsNotExist(err) && s.offset == 0 {
 		return nil
 	}
@@ -226,17 +282,34 @@ func (s *Store) catchUp() error {
 		}
 	}
 	if stat.Size() == s.offset {
-		s.journal = stat
+		s.journal, s.tornTail = stat, 0
 		return nil
 	}
-	var last [1]byte
-	if _, err := f.ReadAt(last[:], stat.Size()-1); err != nil || last[0] != '\n' {
-		return fmt.Errorf("integration journal has an incomplete concurrent record")
+	complete, err := completeLength(f, stat.Size())
+	if err != nil {
+		return err
+	}
+	if complete == 0 {
+		// Not one complete record: nothing vouches for this file being a
+		// journal cut short, so it is refused like any damaged journal.
+		return fmt.Errorf("integration journal has an incomplete record and no complete one")
+	}
+	if complete < s.offset {
+		return fmt.Errorf("integration journal truncated; refusing stale writer")
+	}
+	// A last record with no newline is a write that was cut short (a crash
+	// or a full volume): it was never acknowledged, because an append is
+	// acknowledged only after the whole record and its newline are synced.
+	// It is left out of the replay and removed by the next append.
+	s.tornTail = stat.Size() - complete
+	if complete == s.offset {
+		s.journal = stat
+		return nil
 	}
 	if _, err := f.Seek(s.offset, 0); err != nil {
 		return err
 	}
-	err = s.foldRecords(f, s.offset, &s.base, s.supersededHead, func(n int64, event Event) {
+	err = s.foldRecords(io.LimitReader(f, complete-s.offset), s.offset, &s.base, s.supersededHead, func(n int64, event Event) {
 		s.offset += n
 		s.records++
 		if event.Checkpoint != nil {
@@ -310,7 +383,7 @@ func (s *Store) liveLinkPath(generation uint64) string {
 // newestLiveLink returns the live link with the highest generation in its
 // name, or "" when there is none.
 func (s *Store) newestLiveLink() (string, uint64) {
-	matches, _ := filepath.Glob(s.path + liveLinkInfix + "*")
+	matches, _ := journalFS.glob(s.path + liveLinkInfix + "*")
 	best, bestGen := "", uint64(0)
 	for _, match := range matches {
 		generation, err := strconv.ParseUint(strings.TrimPrefix(match, s.path+liveLinkInfix), 10, 64)
@@ -324,11 +397,11 @@ func (s *Store) newestLiveLink() (string, uint64) {
 // removeOlderLiveLinks drops the live links of generations below the current
 // one once the journal has been rewritten under it.
 func (s *Store) removeOlderLiveLinks() {
-	matches, _ := filepath.Glob(s.path + liveLinkInfix + "*")
+	matches, _ := journalFS.glob(s.path + liveLinkInfix + "*")
 	for _, match := range matches {
 		generation, err := strconv.ParseUint(strings.TrimPrefix(match, s.path+liveLinkInfix), 10, 64)
 		if err == nil && generation < s.lockGen {
-			_ = os.Remove(match)
+			_ = journalFS.remove(match)
 		}
 	}
 }
@@ -336,7 +409,7 @@ func (s *Store) removeOlderLiveLinks() {
 // headGeneration reads the lock generation recorded in the checkpoint a
 // journal file starts with; zero when it starts with anything else.
 func headGeneration(path string) uint64 {
-	f, err := os.Open(path)
+	f, err := journalFS.open(path)
 	if err != nil {
 		return 0
 	}
@@ -369,19 +442,54 @@ func (s *Store) foldLiveLinkIfPathSuperseded(pathInfo os.FileInfo) (bool, error)
 	if err != nil || os.SameFile(liveInfo, pathInfo) {
 		return false, nil
 	}
-	if headGeneration(live) <= headGeneration(s.path) {
+	// A path whose head carries no generation was not written by a replaced
+	// writer of this code: it is a journal from before generations existed,
+	// or one an older build compacted after a rollback. It is the journal,
+	// and the live link is a leftover.
+	pathGeneration := headGeneration(s.path)
+	if pathGeneration == 0 || headGeneration(live) <= pathGeneration {
 		return false, nil
 	}
-	f, err := os.Open(live)
+	f, err := journalFS.open(live)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
+	liveSize := liveInfo.Size()
+	complete, err := completeLength(f, liveSize)
+	if err != nil {
+		return false, err
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		return false, err
+	}
 	base := ""
-	if err := s.foldRecords(f, 0, &base, false, nil); err != nil {
+	if err := s.foldRecords(io.LimitReader(f, complete), 0, &base, false, nil); err != nil {
 		return false, fmt.Errorf("replaying the journal kept at %s: %w", filepath.Base(live), err)
 	}
 	return true, nil
+}
+
+// completeLength returns how many leading bytes of a journal file of the given
+// size are whole records: the offset just past its last newline.
+func completeLength(f *os.File, size int64) (int64, error) {
+	const chunk = 64 << 10
+	buf := make([]byte, chunk)
+	for end := size; end > 0; {
+		start := end - chunk
+		if start < 0 {
+			start = 0
+		}
+		n, err := f.ReadAt(buf[:end-start], start)
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return start + int64(i) + 1, nil
+		}
+		end = start
+	}
+	return 0, nil
 }
 
 // countLines counts the records of a file that is being skipped whole.

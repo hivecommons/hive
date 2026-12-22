@@ -1,6 +1,7 @@
 package filelock
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -389,5 +390,80 @@ func TestLockExclusiveBoundsAnInterruptedCall(t *testing.T) {
 		}
 	case <-time.After(testCeiling):
 		t.Fatal("a call that keeps being interrupted must stop at the deadline")
+	}
+}
+
+// The holder record is replaced in place: a shorter record leaves nothing of
+// a longer one behind, and the file is never empty between the two.
+func TestWriteOwnerReplacesALongerRecordCompletely(t *testing.T) {
+	fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	f := openLock(t, path)
+	if _, err := f.WriteAt([]byte(`{"host":"`+strings.Repeat("h", 900)+`","pid":1,"generation":9}`+"\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if owner := ReadOwner(f); owner.Generation != 9 {
+		t.Fatalf("premise: the long record reads back, got %+v", owner)
+	}
+	if err := WriteOwner(f, Owner{Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(raw, []byte("\n")) != 1 || len(raw) > 300 {
+		t.Fatalf("the file must hold exactly the new record, has %d bytes: %q", len(raw), raw)
+	}
+	if owner := ReadOwner(f); owner.Generation != 2 || owner.PID != os.Getpid() {
+		t.Fatalf("record after the rewrite = %+v", owner)
+	}
+	_ = f.Close()
+	if err := WriteOwner(f, Owner{}); err == nil {
+		t.Fatal("writing the record to a closed file must fail")
+	}
+}
+
+// The record is read through a new open of the lock file. When the name no
+// longer leads to the held file (it was replaced or removed), the held file
+// is what is read.
+func TestReadOwnerReadsTheHeldFileEvenAfterItsNameChanged(t *testing.T) {
+	fakeClock(t)
+	path := filepath.Join(t.TempDir(), "state.lock")
+	held := openLock(t, path)
+	if err := WriteOwner(held, Owner{Generation: 4}); err != nil {
+		t.Fatal(err)
+	}
+	// Replaced: another file now has the name.
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	replacement := openLock(t, path)
+	if err := WriteOwner(replacement, Owner{Generation: 5, TakenOver: true}); err != nil {
+		t.Fatal(err)
+	}
+	if owner := ReadOwner(held); owner.Generation != 4 {
+		t.Fatalf("a replaced lock file must still read its own record, got %+v", owner)
+	}
+	if owner := ReadOwner(replacement); owner.Generation != 5 || !owner.TakenOver {
+		t.Fatalf("the replacement reads its record, got %+v", owner)
+	}
+	// Removed: nothing has the name.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if owner := ReadOwner(replacement); owner.Generation != 5 {
+		t.Fatalf("a removed lock file must still read its own record, got %+v", owner)
+	}
+	// A record longer than the bound is not read as a record.
+	long := openLock(t, filepath.Join(t.TempDir(), "long.lock"))
+	if _, err := long.WriteAt([]byte(`{"host":"`+strings.Repeat("h", 2*maxOwnerBytes)+`","generation":7}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	if owner := ReadOwner(long); owner != (Owner{}) {
+		t.Fatalf("an over-long record must read as none, got generation %d", owner.Generation)
+	}
+	if _, owner, err := holderAge(long.Name()); err != nil || owner != (Owner{}) {
+		t.Fatalf("holderAge of an over-long record = %+v %v", owner, err)
 	}
 }

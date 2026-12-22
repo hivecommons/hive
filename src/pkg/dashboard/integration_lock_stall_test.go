@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -652,5 +653,104 @@ func TestIntegrationLockTimingIsConfigurable(t *testing.T) {
 	}
 	if _, stale := integration.LockTiming(); stale != 6*time.Minute {
 		t.Fatalf("a refused save changed the lock timing: %s", stale)
+	}
+}
+
+// A soak of the board the stall was measured on: 36 relays asking for work
+// and 36 status readers, round after round, with a journal lock that costs
+// 50ms to take, for the time given in LOCKTEST_SOAK (for example 3m). It is
+// skipped without that variable: it is minutes long by design. Every call
+// must stay under a latency bound, the journal lock must be taken about once
+// per piece of work handed out over the whole run, and the goroutine count
+// must come back to where it started.
+func TestAdvisoryBoardSoakWithASlowJournalLock(t *testing.T) {
+	raw := os.Getenv("LOCKTEST_SOAK")
+	if raw == "" {
+		t.Skip("set LOCKTEST_SOAK to a duration to run the soak")
+	}
+	soak, err := time.ParseDuration(raw)
+	if err != nil {
+		t.Fatalf("LOCKTEST_SOAK=%q: %v", raw, err)
+	}
+	const (
+		lockCost       = 50 * time.Millisecond
+		statusReaders  = 36
+		callCeiling    = 10 * time.Second
+		goroutineSlack = 20
+		lockOverhead   = 2
+	)
+	hub, s := stallBoardHub(t, config.IntegrationAdvisory)
+	locks := slowJournalLock(t, s.integration.path, lockCost)
+	conns := make([]*ContributorConnection, stallBoardRelays)
+	for i := range conns {
+		login := fmt.Sprintf("relay-%d", i)
+		s.deps.Config.Hub.ClankerAgentGrants = append(s.deps.Config.Hub.ClankerAgentGrants, config.ClankerAgentGrant{Login: login, Role: "scanner"})
+		conns[i] = scannerClankerConn()
+		conns[i].profile = &ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: "trusted"}
+	}
+	baseline := runtime.NumGoroutine()
+	var slowestSelect, slowestStatus atomic.Int64
+	observe := func(slowest *atomic.Int64, started time.Time) {
+		took := int64(time.Since(started))
+		for {
+			current := slowest.Load()
+			if took <= current || slowest.CompareAndSwap(current, took) {
+				return
+			}
+		}
+	}
+	handedOut := map[string]bool{}
+	var handedMu sync.Mutex
+	rounds, peakGoroutines := 0, 0
+	deadline := time.Now().Add(soak)
+	for time.Now().Before(deadline) {
+		rounds++
+		var wg sync.WaitGroup
+		for i := range conns {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				started := time.Now()
+				msg := hub.selectTask(conns[i])
+				observe(&slowestSelect, started)
+				if msg != nil && msg.Type == "task_assign" {
+					handedMu.Lock()
+					handedOut[fmt.Sprintf("%s#%d", msg.Repo, msg.Number)] = true
+					handedMu.Unlock()
+				}
+			}()
+		}
+		for range statusReaders {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				started := time.Now()
+				hub.admissionQueueSnapshot(stallBoardIssues, withheldNone)
+				observe(&slowestStatus, started)
+			}()
+		}
+		if n := runtime.NumGoroutine(); n > peakGoroutines {
+			peakGoroutines = n
+		}
+		wg.Wait()
+	}
+	settled := runtime.NumGoroutine()
+	t.Logf("soak %s: %d rounds, %d distinct items handed out, journal lock taken %d times, slowest selection %s, slowest status read %s, goroutines baseline %d peak %d settled %d",
+		soak, rounds, len(handedOut), locks.Load(), time.Duration(slowestSelect.Load()).Round(time.Millisecond),
+		time.Duration(slowestStatus.Load()).Round(time.Millisecond), baseline, peakGoroutines, settled)
+	if slow := time.Duration(slowestSelect.Load()); slow > callCeiling {
+		t.Fatalf("slowest selection took %s, ceiling %s", slow, callCeiling)
+	}
+	if slow := time.Duration(slowestStatus.Load()); slow > callCeiling {
+		t.Fatalf("slowest status read took %s, ceiling %s", slow, callCeiling)
+	}
+	if got := int(locks.Load()); got > len(handedOut)+lockOverhead {
+		t.Fatalf("journal lock taken %d times for %d items handed out over %d rounds", got, len(handedOut), rounds)
+	}
+	if settled > baseline+goroutineSlack {
+		t.Fatalf("goroutines did not settle: %d at the start, %d at the end", baseline, settled)
+	}
+	if peakGoroutines > baseline+stallBoardRelays+statusReaders+goroutineSlack {
+		t.Fatalf("goroutines peaked at %d, more than one round's callers over the baseline %d", peakGoroutines, baseline)
 	}
 }

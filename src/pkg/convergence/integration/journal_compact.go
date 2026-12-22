@@ -30,6 +30,11 @@ const (
 	journalHistoryRetention = 7 * 24 * time.Hour
 	// compactRetryInterval spaces out compaction attempts after a failure.
 	compactRetryInterval = 10 * time.Minute
+	// compactTempInfix names a compaction's temporary checkpoint file:
+	// "<journal>.compact-<pid>-<nanoseconds>". compactTempMaxAge is how old
+	// one must be before another compaction deletes it as abandoned.
+	compactTempInfix  = ".compact-"
+	compactTempMaxAge = time.Hour
 )
 
 // seenEvent is the replay index entry for one recorded event identity.
@@ -94,6 +99,9 @@ type JournalStatus struct {
 	// replayed the journal from its start. SupersededHead is true while the
 	// journal path holds such a writer's file and the journal is being read
 	// from its live link.
+	// TornTailBytes is the size of an incomplete last record (a write cut
+	// short) that replay left out and the next append will remove.
+	TornTailBytes     int64  `json:"torn_tail_bytes,omitempty"`
 	SupersededRecords int    `json:"superseded_records,omitempty"`
 	SupersededHead    bool   `json:"superseded_head,omitempty"`
 	LockGeneration    uint64 `json:"lock_generation,omitempty"`
@@ -105,6 +113,7 @@ func (s *Store) JournalStatus() JournalStatus {
 	out := JournalStatus{Records: len(s.seen), RecordLimit: maxJournalRecords, CompactAtRecords: compactJournalRecords,
 		Bytes: s.offset, ByteLimit: maxJournalBytes, LastCompaction: s.compaction}
 	out.SupersededRecords, out.SupersededHead, out.LockGeneration = s.supersededRecords, s.supersededHead, s.lockGen
+	out.TornTailBytes = s.tornTail
 	if s.compactErr != nil {
 		out.CompactionError = s.compactErr.Error()
 	}
@@ -117,6 +126,8 @@ func (s *Store) JournalStatus() JournalStatus {
 		out.Warning = "integration journal is near its limit and has not been compacted yet"
 	case s.supersededHead:
 		out.Warning = "integration journal path was overwritten by a writer whose lock had been replaced; reading the journal from its live link until it is rewritten"
+	case s.tornTail > 0:
+		out.Warning = "integration journal ends in an incomplete record from a write that was cut short; it was not replayed and the next append removes it"
 	case s.supersededRecords > 0:
 		out.Warning = "integration journal holds records from a writer whose lock had been replaced; they were not folded"
 	}
@@ -144,6 +155,14 @@ func (s *Store) compactLocked() error {
 		return nil
 	}
 	archive := fmt.Sprintf("%s.%s-%d.archive", s.path, ref.UTC().Format("20060102T150405.000000000Z"), s.offset)
+	// The name is derived from the journal's content, so a retry after a
+	// failed compaction reuses its link. A different file already under that
+	// name was put there by another writer (one whose lock was replaced, or
+	// the one that replaced it, having folded the same records): take a name
+	// of this compaction's own instead of failing every compaction on it.
+	if taken, err := os.Stat(archive); err == nil && (s.journal == nil || !os.SameFile(taken, s.journal)) {
+		archive = fmt.Sprintf("%s.%s-%d.g%d-%d.archive", s.path, ref.UTC().Format("20060102T150405.000000000Z"), s.offset, s.lockGen, time.Now().UnixNano())
+	}
 	c := s.checkpoint(ref)
 	c.Archive, c.ArchivedRecords, c.Generation = filepath.Base(archive), s.records, s.lockGen
 	e := Event{Version: SchemaVersion, ID: "checkpoint/" + c.Archive, At: ref, Checkpoint: &c}
@@ -160,14 +179,19 @@ func (s *Store) compactLocked() error {
 	if journalWriteHook != nil {
 		journalWriteHook(s, "compact")
 	}
-	tmp := s.path + ".compact"
+	// The temporary file has a name of its own. A fixed name would be shared
+	// with every other writer, and a writer whose lock was replaced, resuming
+	// in the middle of the current holder's compaction, would overwrite the
+	// checkpoint the holder is about to install.
+	s.removeAbandonedCompactTemps()
+	tmp := fmt.Sprintf("%s%s%d-%d", s.path, compactTempInfix, os.Getpid(), time.Now().UnixNano())
 	if err := writeSynced(tmp, append(b, '\n')); err != nil {
-		_ = os.Remove(tmp)
+		_ = journalFS.remove(tmp)
 		return err
 	}
-	if err := os.Link(s.path, archive); err != nil {
+	if err := journalFS.link(s.path, archive); err != nil {
 		if previous, statErr := os.Stat(archive); statErr != nil || s.journal == nil || !os.SameFile(previous, s.journal) {
-			_ = os.Remove(tmp)
+			_ = journalFS.remove(tmp)
 			return fmt.Errorf("archiving integration journal: %w", err)
 		}
 	}
@@ -175,7 +199,7 @@ func (s *Store) compactLocked() error {
 	// If it is not, the journal was rewritten by a writer that took the lock
 	// over, and this checkpoint describes a journal that no longer exists.
 	if current, statErr := os.Stat(s.path); statErr != nil || s.journal == nil || !os.SameFile(current, s.journal) {
-		_ = os.Remove(tmp)
+		_ = journalFS.remove(tmp)
 		return errJournalReplaced
 	}
 	// Give the new journal file a second name that carries the generation
@@ -185,14 +209,20 @@ func (s *Store) compactLocked() error {
 	// displace then stays reachable under its own generation's name, and
 	// replay prefers the newer generation (foldLiveLinkIfPathSuperseded).
 	if err := s.linkLive(tmp); err != nil {
-		_ = os.Remove(tmp)
+		_ = journalFS.remove(tmp)
 		return fmt.Errorf("linking integration journal checkpoint: %w", err)
 	}
 	if journalWriteHook != nil {
 		journalWriteHook(s, "compact-rename")
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
+	if err := journalFS.rename(tmp, s.path); err != nil {
+		_ = journalFS.remove(tmp)
+		// The checkpoint did not become the journal: its live link must not
+		// outlive it, or it would name a file the journal then grows past.
+		_ = journalFS.remove(s.liveLinkPath(s.lockGen))
+		if lockErr := s.writerLockStillOurs(); lockErr != nil {
+			return lockErr
+		}
 		return err
 	}
 	syncErr := syncDir(filepath.Dir(s.path))
@@ -214,30 +244,42 @@ func (s *Store) compactLocked() error {
 	return syncErr
 }
 
+// removeAbandonedCompactTemps deletes the temporary checkpoint files of
+// compactions that never finished (a crash, or a writer that was replaced),
+// once they are older than any compaction that could still be running.
+func (s *Store) removeAbandonedCompactTemps() {
+	matches, _ := journalFS.glob(s.path + compactTempInfix + "*")
+	for _, match := range matches {
+		if info, err := os.Stat(match); err == nil && !info.IsDir() && time.Since(info.ModTime()) > compactTempMaxAge {
+			_ = journalFS.remove(match)
+		}
+	}
+}
+
 // linkLive points this generation's live link at the checkpoint file about
 // to become the journal.
 func (s *Store) linkLive(checkpoint string) error {
 	live := s.liveLinkPath(s.lockGen)
 	staging := live + ".tmp"
-	_ = os.Remove(staging)
-	if err := os.Link(checkpoint, staging); err != nil {
+	_ = journalFS.remove(staging)
+	if err := journalFS.link(checkpoint, staging); err != nil {
 		return err
 	}
-	if err := os.Rename(staging, live); err != nil {
-		_ = os.Remove(staging)
+	if err := journalFS.rename(staging, live); err != nil {
+		_ = journalFS.remove(staging)
 		return err
 	}
 	return nil
 }
 
 func writeSynced(path string, b []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := journalFS.openFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	_, err = journalFS.write(f, b)
 	if err == nil {
-		err = f.Sync()
+		err = journalFS.sync(f)
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
@@ -246,11 +288,11 @@ func writeSynced(path string, b []byte) error {
 }
 
 func syncDir(dir string) error {
-	d, err := os.Open(dir)
+	d, err := journalFS.open(dir)
 	if err != nil {
 		return err
 	}
-	err = d.Sync()
+	err = journalFS.sync(d)
 	if closeErr := d.Close(); err == nil {
 		err = closeErr
 	}

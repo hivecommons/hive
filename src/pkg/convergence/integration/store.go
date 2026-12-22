@@ -63,6 +63,10 @@ type Store struct {
 	// a writer left that replay did not fold.
 	supersededHead    bool
 	supersededRecords int
+	// tornTail is the length of an incomplete last record found at the end
+	// of the journal (a write cut short). It is not replayed, and the next
+	// append removes it before writing.
+	tornTail int64
 }
 
 // maybeCompactLocked compacts a journal near its bounds; after a failure it
@@ -82,7 +86,7 @@ func (s *Store) reset() {
 	s.coverage, s.reservations, s.memberChanges, s.groupChanges = map[string]Coverage{}, map[string]Reservation{}, map[string]Event{}, map[string]Event{}
 	s.integrated, s.drifts, s.policies, s.execution = map[string]IntegrationReceipt{}, map[string]Drift{}, nil, nil
 	s.offset, s.records, s.checkpointBytes, s.journal, s.compaction = 0, 0, 0, nil, nil
-	s.headGen, s.base, s.supersededHead, s.supersededRecords = 0, "", false, 0
+	s.headGen, s.base, s.supersededHead, s.supersededRecords, s.tornTail = 0, "", false, 0, 0
 }
 
 func (s *Store) HasEvent(id string) bool {
@@ -621,7 +625,7 @@ func (s *Store) appendLocked(e Event) error {
 	// its lock is replaced meanwhile, the new holder rewrites the journal as
 	// a new file before appending (see writerLock), so the write made on
 	// resuming lands in the file that was the journal, never in the new one.
-	f, err := os.OpenFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := journalFS.openFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
@@ -638,9 +642,18 @@ func (s *Store) appendLocked(e Event) error {
 	if journalWriteHook != nil {
 		journalWriteHook(s, "append")
 	}
-	_, writeErr := f.Write(append(b, '\n'))
+	if s.tornTail > 0 {
+		// Cut the unacknowledged partial record off, so this record starts
+		// on its own line at the offset it is stamped with.
+		if err := journalFS.truncate(f, s.offset); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("removing the incomplete last record of the integration journal: %w", err)
+		}
+		s.tornTail = 0
+	}
+	_, writeErr := journalFS.write(f, append(b, '\n'))
 	if writeErr == nil {
-		writeErr = f.Sync()
+		writeErr = journalFS.sync(f)
 	}
 	if writeErr == nil {
 		s.journal, writeErr = f.Stat()

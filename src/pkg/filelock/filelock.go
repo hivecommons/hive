@@ -105,6 +105,17 @@ func MarkBusyForTest(path string) {
 	st.timeouts++
 }
 
+// ResetBackoffForLocktest lets the next LockExclusive on path try the lock at
+// once after a timeout, without forgetting how long it has been busy. The
+// multi-process lock harness uses it to probe a held lock once a second.
+func ResetBackoffForLocktest(path string) {
+	mu.Lock()
+	defer mu.Unlock()
+	if st := states[path]; st != nil {
+		st.refuseUntil = time.Time{}
+	}
+}
+
 // ResetForTest forgets everything this process recorded about lock files.
 func ResetForTest() {
 	mu.Lock()
@@ -218,8 +229,23 @@ type Owner struct {
 const maxOwnerBytes = 4096
 
 // ReadOwner returns the record in the lock file f, or the zero Owner when it
-// has none.
+// has none. It reads through a new open of the same file, not through f: on a
+// network volume a descriptor opened before another client wrote the record
+// may answer from what it cached then, while an open looks the file up again.
+// When the file at f's name is no longer f, or cannot be opened, it reads f.
 func ReadOwner(f *os.File) Owner {
+	if fresh, err := os.Open(f.Name()); err == nil {
+		defer fresh.Close()
+		held, heldErr := f.Stat()
+		current, currentErr := fresh.Stat()
+		if heldErr == nil && currentErr == nil && os.SameFile(held, current) {
+			return readOwnerFrom(fresh)
+		}
+	}
+	return readOwnerFrom(f)
+}
+
+func readOwnerFrom(f *os.File) Owner {
 	buf := make([]byte, maxOwnerBytes)
 	n, _ := f.ReadAt(buf, 0)
 	return parseOwner(buf[:n])
@@ -234,8 +260,11 @@ func parseOwner(raw []byte) Owner {
 }
 
 // WriteOwner records the calling process as the holder of the lock file it
-// has just locked, keeping the generation and taken-over mark given. A
-// failure is returned for the caller to act on; the lock is still held.
+// has just locked, keeping the generation and taken-over mark given. The
+// record replaces the old one in place and is synced before this returns:
+// the next holder may be on another machine and must read this record, not
+// an empty file and not the one before it. A failure is returned for the
+// caller to act on; the lock is still held.
 func WriteOwner(f *os.File, owner Owner) error {
 	owner.Host, _ = os.Hostname()
 	owner.PID, owner.AcquiredAt = os.Getpid(), now().UTC()
@@ -243,11 +272,16 @@ func WriteOwner(f *os.File, owner Owner) error {
 	if err != nil {
 		return err
 	}
-	if err := f.Truncate(0); err != nil {
+	b = append(b, '\n')
+	// Write over the old record first and cut the file to length after, so
+	// the file is never empty in between.
+	if _, err := f.WriteAt(b, 0); err != nil {
 		return err
 	}
-	_, err = f.WriteAt(append(b, '\n'), 0)
-	return err
+	if err := f.Truncate(int64(len(b))); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // StillCurrent reports whether f is still the file at path. A holder checks
@@ -278,6 +312,9 @@ func holderAge(path string) (time.Duration, Owner, error) {
 	at := info.ModTime()
 	var owner Owner
 	if b, err := os.ReadFile(path); err == nil {
+		if len(b) > maxOwnerBytes {
+			b = b[:maxOwnerBytes]
+		}
 		owner = parseOwner(b)
 		if !owner.AcquiredAt.IsZero() {
 			at = owner.AcquiredAt

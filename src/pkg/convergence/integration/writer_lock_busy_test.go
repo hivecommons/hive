@@ -266,8 +266,8 @@ func TestWriterRefusesToWriteAfterItsLockWasReplaced(t *testing.T) {
 	if _, found := s.Intent(second.Key); found {
 		t.Fatal("a refused append must not change the folded state")
 	}
-	if _, statErr := os.Stat(path + ".compact"); !os.IsNotExist(statErr) {
-		t.Fatal("a refused compaction must not leave its temp file")
+	if left := compactTemps(t, path); len(left) != 0 {
+		t.Fatalf("a refused compaction must not leave its temp file: %v", left)
 	}
 	// Without a held lock there is nothing to check.
 	if err := s.writerLockStillOurs(); err != nil {

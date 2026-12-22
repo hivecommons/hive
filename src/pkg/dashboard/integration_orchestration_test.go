@@ -286,7 +286,9 @@ func TestAllowDurableErrOncePerWindowPerEvent(t *testing.T) {
 // compaction fail in order to reach it.
 func TestIntegrationReleaseSurvivesPolicyRefusalAtJournalBound(t *testing.T) {
 	s := orchestrationServer(t, config.IntegrationEnforce)
-	if err := os.MkdirAll(filepath.Join(s.integration.path+".compact", "blocker"), 0700); err != nil {
+	// A directory where the first lock generation's live link has to go
+	// (<journal>.live-g1) fails every compaction.
+	if err := os.MkdirAll(filepath.Join(s.integration.path+".live-g1", "blocker"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
