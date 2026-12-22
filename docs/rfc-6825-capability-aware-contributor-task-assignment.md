@@ -1,6 +1,6 @@
 # RFC #6825: Capability-aware contributor task assignment
 
-Status: proposal — open for maintainer discussion, not accepted  
+Status: parked proposal — not accepted, not advanced until multi-spoke fleets report capability-mismatch pain ([#26067](https://github.com/hivecommons/hive/issues/26067))  
 Target: Hive v5  
 Scope: Contributor relay, task selection, model capability metadata, contributor portal  
 Initially out of scope: Autonomous provider purchasing, benchmark-based blocking, changes to contributor trust, and automatic performance-based tier adjustments  
@@ -20,6 +20,15 @@ Related design: [RFC #5698: Backend capacity, model inventory, pacing, and place
 > 2026-09-14; that lifted the bar on working the issue, and did not adopt the
 > design. Compare [RFC #5698](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md),
 > whose status line reads "accepted design" — this one deliberately does not.
+>
+> **Parked 2026-12-22** on
+> [#26067](https://github.com/hivecommons/hive/issues/26067): three months
+> after the authoring issue closed with the five decisions open, no owner had
+> stepped forward to settle them, so the proposal is parked rather than left
+> looking live. It is not declined — reviving it means settling the five
+> decisions and opening the fresh implementation-decomposition issue the #6825
+> close calls for, which fleet evidence of capability-mismatch pain should
+> trigger.
 >
 > **Branch note.** The design targets v5, and its sibling RFCs live on `v5`.
 > This copy originally landed on `v4` (then the day-to-day branch) and reached

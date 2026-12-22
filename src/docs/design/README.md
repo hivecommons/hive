@@ -15,6 +15,8 @@ that status is the thing to check before treating a page as current behaviour:
 - **Partly shipped** — some phases landed; the page still describes work that
   does not exist yet, and says which.
 - **Design only** — accepted plan, no implementation. Read it as intent.
+- **Parked** — a proposal that was written down but deliberately not adopted
+  or advanced; no owner is working it. Read it as intent, not a plan.
 - **Historical** — kept as an accurate record of something already decided;
   details reflect the era they were written in, on purpose.
 
@@ -221,7 +223,7 @@ that status is the thing to check before treating a page as current behaviour:
   toward lowering it. Answers the RFC's four open questions as recommendations,
   and reuses `holdguard`'s commit-author drift for "reworked by a human first".
   Nothing is implemented.
-- [Capability-aware contributor task assignment: the hub/relay decision boundary](capability-aware-assignment-boundary.md) — **proposed** (awaiting sign-off on #6825). Grounds RFC #6825 in the `v5` contributor protocol: the hub owns selection while the relay owns launch and veto, capability matching fails closed the way the quota guard's `unknown ⇒ HOLD` does, mixed-version behaviour reuses the #6954 `relay_capabilities`/`DeclaresCapability` matrix, and the #6541 in-flight quota park is resolved toward a first-class capacity verdict rather than `task_failed`/`environment`. Self-declared capability stays input, never authority. Leaves the tier vocabulary, evidence source, and lease-accounting for the park path as open questions for maintainers.
+- [Capability-aware contributor task assignment: the hub/relay decision boundary](capability-aware-assignment-boundary.md) — **parked** (with RFC #6825, on #26067: not adopted, no owner advancing its five open decisions; revisit when multi-spoke fleets report capability-mismatch pain). Grounds RFC #6825 in the `v5` contributor protocol: the hub owns selection while the relay owns launch and veto, capability matching fails closed the way the quota guard's `unknown ⇒ HOLD` does, mixed-version behaviour reuses the #6954 `relay_capabilities`/`DeclaresCapability` matrix, and the #6541 in-flight quota park is resolved toward a first-class capacity verdict rather than `task_failed`/`environment`. Self-declared capability stays input, never authority. Leaves the tier vocabulary, evidence source, and lease-accounting for the park path as open questions for maintainers.
 - [Automatic repo ACMM onboarding reconciler](repo-acmm-onboarding.md) — **declined** (RFC #6235 closed; #6111 on hold).
   Design for per-repo ACMM targets, gap-to-work reconciliation, explicit
   `agent-actionable` / `needs-human` / `waived` classification, and the
