@@ -14,20 +14,29 @@ download is introduced here.
 
 An evidence owner must produce and approve a complete monthly aggregate in the
 source environment. Until that owner supplies the input below and the existing
-publication credential, the scheduled/manual workflow **fails visibly and
+publication credential, a dispatched workflow run **fails visibly and
 publishes nothing**. Its presence does not establish operational collection.
 If source collection is later automated, its timer belongs with the deployment
 that owns the evidence, not on a hosted runner with expanded credentials.
 
+**The monthly schedule is retired (2026-12-22, hivecommons/hive#26066).** Both
+scheduled runs after the cadence landed (2026-11-15 and 2026-12-15) failed
+because no owner supplied the input, and no November-or-later benchmark exists
+in the tree. The workflow keeps manual dispatch for an owner who supplies it,
+and the root README's front-page numbers are scoped to the fixed October 27,
+2026 snapshot (see its "About the numbers" note): they are not refreshed.
+
 ## Cadence and cohort
 
-`.github/workflows/monthly-outcomes.yml` runs at **06:17 UTC on the 15th** and
-supports manual dispatch with an optional `month: YYYY-MM`. Empty selects the
-prior completed UTC month, including December at January rollover. GitHub may
-delay scheduled runs. The merge cohort must be exactly `[month start, next
-month start)`, and its snapshot must observe at least 14 days after month end,
-matching the existing maturation rule. A manual run before that point fails.
-Past months can be dispatched explicitly; current/future months cannot.
+`.github/workflows/monthly-outcomes.yml` has **no schedule** (retired
+2026-12-22, hivecommons/hive#26066, after both of its scheduled runs failed
+for want of an owner-supplied input) and supports manual dispatch with an
+optional `month: YYYY-MM`. Empty selects the prior completed UTC month,
+including December at January rollover. The merge cohort must be exactly
+`[month start, next month start)`, and its snapshot must observe at least 14
+days after month end, matching the existing maturation rule. A manual run
+before that point fails. Past months can be dispatched explicitly;
+current/future months cannot.
 
 The existing fold, rates, small-n suppression, Wilson intervals, lower medians,
 coverage caveats and trend history are retained. The wrapper validates counts

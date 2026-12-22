@@ -38,7 +38,7 @@ Each report's "What the README shows and leaves out" section records, per card, 
 
 ## Regenerate
 
-For the fail-closed monthly schedule, owner-supplied input contract and reviewed
+For the owner-supplied input contract, manual publication and reviewed
 PR process, see [monthly automation](monthly-automation.md). Hosted runners
 do not have the spoke's evidence; scheduling alone does not collect it.
 
