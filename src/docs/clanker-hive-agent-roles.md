@@ -317,7 +317,7 @@ the rest. The hive has one definition of such a **priority item**
 
 | Reason (`priority_reasons`) | What makes it true |
 | --- | --- |
-| `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` or `merger` role on this hive count; a `read-write` or `read` user's star stays a personal pin. The role is read from the live access list each time, so a removed or demoted user's stars stop counting at once. |
+| `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is read from the live access list each time, so a removed or demoted user's stars stop counting at once. |
 | `end_user` | The issue was opened by a person the Customers store tags `end-user`. Only an issue carries it. |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
 
@@ -359,7 +359,7 @@ All of it is a setting, under `hub.priority_items`:
 | --- | --- | --- |
 | `enabled` | `true` | Turns the rule off: no row is marked and every lane keeps its earlier order. |
 | `stars` | `true` | Whether a star makes an item a priority item. |
-| `star_roles` | `[owner, merger]` | Whose stars count, by dashboard role (`owner`, `merger`, `read-write`, `read`). `[]` means nobody's. |
+| `star_roles` | `[owner]` | Whose stars count, by dashboard role (`owner`, `merger`, `read-write`, `read`). `[]` means nobody's. |
 | `end_user_issues` | `true` | Whether an end-user customer's issue is a priority item. Off, such an issue keeps the place the earlier ranking gives it (it already leads the issue order) but is not marked as a priority item. |
 | `min_label_priority` | `high` | The lowest `governor.labels.priority` level whose labels count: `urgent`, `high`, `medium` or `low`; `off` takes no label from that mapping. |
 | `labels` | `[priority/high]` | Further labels that count. `[]` adds none. `hold` is refused: a hold is hands-off, never a priority. |
@@ -368,7 +368,7 @@ All of it is a setting, under `hub.priority_items`:
 ```yaml
 hub:
   priority_items:
-    star_roles: [owner]
+    star_roles: [owner, merger]
     labels: [priority/high, customer-escalation]
     ordinary_after: 4
 ```

@@ -16,8 +16,8 @@ func TestPriorityItems_DefaultsWhenUnset(t *testing.T) {
 	if !h.PriorityItemsEnabled() || !h.PriorityItemsStars() || !h.PriorityItemsEndUserIssues() {
 		t.Fatalf("the rule, stars and end-user issues must default on")
 	}
-	if got := h.PriorityItemsStarRoles(); !reflect.DeepEqual(got, []string{RoleOwner, RoleMerger}) {
-		t.Fatalf("default star roles = %v, want owner and merger", got)
+	if got := h.PriorityItemsStarRoles(); !reflect.DeepEqual(got, []string{RoleOwner}) {
+		t.Fatalf("default star roles = %v, want owner only", got)
 	}
 	if got := h.PriorityItemsLabels(); !reflect.DeepEqual(got, []string{"priority/high"}) {
 		t.Fatalf("default labels = %v", got)
@@ -28,11 +28,11 @@ func TestPriorityItems_DefaultsWhenUnset(t *testing.T) {
 	if got := h.PriorityItemsOrdinaryAfter(); got != DefaultPriorityItemsOrdinaryAfter {
 		t.Fatalf("default ordinary_after = %d, want %d", got, DefaultPriorityItemsOrdinaryAfter)
 	}
-	if !h.PriorityItemsStarRoleCounts("Owner") || !h.PriorityItemsStarRoleCounts(RoleMerger) {
-		t.Fatalf("an owner's and a merger's star must count by default")
+	if !h.PriorityItemsStarRoleCounts("Owner") {
+		t.Fatalf("an owner's star must count by default")
 	}
-	if h.PriorityItemsStarRoleCounts(RoleReadWrite) || h.PriorityItemsStarRoleCounts(RoleRead) || h.PriorityItemsStarRoleCounts("") {
-		t.Fatalf("a read-write, read or unknown user's star must not count by default")
+	if h.PriorityItemsStarRoleCounts(RoleMerger) || h.PriorityItemsStarRoleCounts(RoleReadWrite) || h.PriorityItemsStarRoleCounts(RoleRead) || h.PriorityItemsStarRoleCounts("") {
+		t.Fatalf("a merger, read-write, read or unknown user's star must not count by default")
 	}
 	// The defaults are copies: a caller cannot edit the package's lists.
 	h.PriorityItemsStarRoles()[0] = "read"
@@ -44,7 +44,7 @@ func TestPriorityItems_DefaultsWhenUnset(t *testing.T) {
 	h.PriorityItems = &PriorityItemsConfig{}
 	if !h.PriorityItemsEnabled() || !h.PriorityItemsStars() || !h.PriorityItemsEndUserIssues() ||
 		h.PriorityItemsMinLabelPriority() != "high" || h.PriorityItemsOrdinaryAfter() != DefaultPriorityItemsOrdinaryAfter ||
-		len(h.PriorityItemsStarRoles()) != 2 || len(h.PriorityItemsLabels()) != 1 {
+		len(h.PriorityItemsStarRoles()) != 1 || len(h.PriorityItemsLabels()) != 1 {
 		t.Fatalf("an empty hub.priority_items block must resolve to the defaults")
 	}
 }

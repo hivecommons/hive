@@ -1,7 +1,7 @@
 package github
 
 // Priority items (hivecommons/hive#26224): the hive's one definition of an
-// item that is handed out first - an item an owner or merger starred, an
+// item that is handed out first - an item an owner starred, an
 // issue an end-user customer opened, or an item carrying a high-priority
 // label.
 //

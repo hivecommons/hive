@@ -108,6 +108,10 @@ func TestPriorityLaneOwnerStarredPRLeadsTheScannerLane(t *testing.T) {
 	for _, role := range []string{config.RoleOwner, config.RoleMerger} {
 		t.Run(role, func(t *testing.T) {
 			s := priorityLaneServer(t)
+			if role == config.RoleMerger {
+				// A merger's star counts only where the hive says so.
+				s.deps.Config.Hub.PriorityItems = &config.PriorityItemsConfig{StarRoles: []string{config.RoleOwner, config.RoleMerger}}
+			}
 			// The UI stores the key lower-cased; the lane spells the repo as
 			// the snapshot does.
 			starAs(t, s, "Olive", role, "myorg/repo1#21")
@@ -131,7 +135,7 @@ func TestPriorityLaneOwnerStarredPRLeadsTheScannerLane(t *testing.T) {
 
 // Stars are per user. Only a user whose role counts reorders the hive's work.
 func TestPriorityLaneStarsOfUncountedUsersChangeNothing(t *testing.T) {
-	for _, role := range []string{config.RoleReadWrite, config.RoleRead, "unlisted"} {
+	for _, role := range []string{config.RoleMerger, config.RoleReadWrite, config.RoleRead, "unlisted"} {
 		t.Run(role, func(t *testing.T) {
 			s := priorityLaneServer(t)
 			starAs(t, s, "viewer", role, "myorg/repo1#21")

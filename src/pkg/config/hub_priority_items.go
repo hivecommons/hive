@@ -37,8 +37,10 @@ const (
 
 // DefaultPriorityItemsStarRoles are the dashboard roles whose stars count.
 // Stars are kept per user, so a read-only viewer's star is a bookmark; only
-// an owner's or a merger's star reorders the hive's work by default.
-var DefaultPriorityItemsStarRoles = []string{RoleOwner, RoleMerger}
+// an owner's star reorders the hive's work by default (the owner's decision
+// on hivecommons/hive#26224: "owner stars are good enough"). A hive that
+// wants its mergers' stars to count as well lists them in star_roles.
+var DefaultPriorityItemsStarRoles = []string{RoleOwner}
 
 // DefaultPriorityItemsLabels are the labels that count as high priority in
 // addition to the ones governor.labels.priority maps at or above
@@ -53,7 +55,7 @@ type PriorityItemsConfig struct {
 	// Stars says whether a star makes an item a priority item (default yes).
 	Stars *bool `yaml:"stars,omitempty" json:"stars,omitempty"`
 	// StarRoles lists the dashboard roles whose stars count (default owner
-	// and merger). An explicit empty list means nobody's stars count.
+	// only). An explicit empty list means nobody's stars count.
 	StarRoles []string `yaml:"star_roles,omitempty" json:"star_roles,omitempty"`
 	// EndUserIssues says whether an end-user customer's issue is a priority
 	// item (default yes).
