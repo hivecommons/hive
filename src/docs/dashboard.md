@@ -1186,6 +1186,24 @@ buckets the scanner records (`needs_human`, `needs_direction`,
 **Yours** is your turn with the verb shown; **Not yours** shows no marker; **—**
 means the situation cannot occur at that level.
 
+The PR rows below have two additional exceptions at every applicable level.
+A person's PR carrying `needs-human` waits on the hive (`fork_rehome_takeover`)
+when its current head has a recorded fork-rehome refusal, maintainer edits are
+now allowed, and the takeover guards are clear. The takeover is refused, and
+the PR stays a person's, while adoption is off, the review on the current head
+hands it to a person, or only fork-guarded checks are red. An owner-authored PR
+with a `requires_human` review hold waits on a second trusted account
+(`review_second_approver`) once its author has recorded an approval decision on
+the current head after the question; when somebody else recorded it, the row
+asks for the approval they can leave. The second account can lift the review hold
+with a GitHub Approve review or `/hive approve`. Nothing notifies that
+account, so the wait is bounded: after three days with no second approval the
+row returns to a person's turn, asking the operator to bring a second trusted
+account to the head. An unanswered question keeps its normal ownership,
+including the named-decider window and fix-cycle-cap rules.
+Contributor-authored PRs with a recorded approval decision still ask for the
+approval that releases their hold.
+
 | Item | L1–L2 | L3–L4 | L5 | L6 |
 |---|---|---|---|---|
 | Unclaimed issue filed by a person | Not yours — backlog | Not yours — backlog, or a lane will act | Not yours — a lane will act | same |

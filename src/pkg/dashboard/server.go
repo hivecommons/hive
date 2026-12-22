@@ -3208,16 +3208,8 @@ func (s *Server) isOwnerLogin(login string) bool {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return false
 	}
-	want := fleetreport.NormalizeLogin(login)
-	if want == "" {
-		return false
-	}
-	for _, owner := range fleetreport.NormalizeLogins(s.deps.Config.Dashboard.OwnerLogins()) {
-		if owner == want {
-			return true
-		}
-	}
-	return false
+	check := ownerLoginCheck(s.deps.Config)
+	return check != nil && check(login)
 }
 
 // AuthorizedUserEntry splits a dashboard.authorized_users entry

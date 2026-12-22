@@ -118,6 +118,9 @@
     }
     // Use the ownership decision shared with the overview. Older rows
     // without ownership still carry the stage and its human-gate reasons.
+    // This legacy fallback can differ from Go stageTrackerNeedsHuman, which
+    // also reads current-head CI, recorded review answers and fork takeover
+    // facts (stage_needs_human_reclassify.go).
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
       if (item.ownership) return item.ownership.your_turn === true;
