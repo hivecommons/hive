@@ -68,6 +68,11 @@ with it, in this order.
   ceiling. A lane offering 285 items on a board of several hundred is a real
   backlog; a lane offering 50000 is a bad read.
 
+  An empty board is NOT a bad read: zero items is zero demand, and every pool
+  sinks to its floor through the normal down-streak and down-cooldown. Only a
+  payload with no items list at all (the hive's "initializing" reply, or a
+  malformed one) skips the round.
+
 2. UTILISATION (roles in UTILISATION_ROLES, from the /api/status roster):
   busy = roster rows of the role that hold at least one item, across every
   transport; total = all roster rows of the role (rows the hub would refuse
@@ -87,7 +92,9 @@ with it, in this order.
   * a scale-UP of a deployment happens at most once per COOLDOWN_UP_SECONDS
   * a scale-DOWN additionally requires the target to be lower for
     DOWN_STREAK_ROUNDS consecutive rounds AND COOLDOWN_DOWN_SECONDS since the
-    last change of that deployment
+    last change of that deployment. Consecutive means consecutive: a round
+    whose target is higher, even one held back by the up-cooldown, restarts
+    the count.
   * a round whose board read fails is skipped ENTIRELY: replicas and the
     producer cap are left exactly as they were, and the failure is logged
 
@@ -526,9 +533,15 @@ def sense(now=None):
     unreadable so the caller skips the round instead of scaling on a bad read."""
     now = time.time() if now is None else now
     stages = hive_get("/api/stage-tracker")
-    items = stages.get("items") or []
-    if not isinstance(items, list) or not items:
-        raise RuntimeError("stage-tracker returned no items")
+    items = stages.get("items")
+    if not isinstance(items, list):
+        # No items list at all is the hive's "initializing" reply or a
+        # malformed payload, not an empty board: a bad read skips the round.
+        raise RuntimeError("stage-tracker returned no items list")
+    # An empty list is a valid read: a board with nothing on it is zero
+    # demand, and every pool sinks to its floor instead of being frozen
+    # above it (stage_tracker_build.go initialises Items to an empty slice,
+    # so a genuinely empty board marshals as []).
     board_total = len(items)
 
     stage_counts = Counter((i.get("stage_label") or STAGE_UNKNOWN) for i in items)
@@ -886,6 +899,10 @@ def decide(role, current, plan, roster, state, now):
     changed_at = last_change.get(role, 0)
     if want > current:
         if now - changed_at < COOLDOWN_UP:
+            # The target is higher this round, so the run of lower-target
+            # rounds is over even though the cooldown held the change back:
+            # DOWN_STREAK_ROUNDS must mean consecutive rounds.
+            down_streak[role] = 0
             return ACTION_NONE, current, "  %s: %d -> %d HELD by up-cooldown (%ds left; %s)" % (
                 role, current, want, int(COOLDOWN_UP - (now - changed_at)), why)
         last_change[role] = now

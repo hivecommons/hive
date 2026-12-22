@@ -68,7 +68,10 @@ is either/or per Deployment.
 Every `POLL_INTERVAL_SECONDS` the autoscaler reads `GET /api/stage-tracker`
 (the board), `GET /api/status` (snapshot timestamp and the `clankerAgents`
 roster) and one `GET /api/contribute/role-work?role=<role>` lane listing per
-role. A round whose board read fails is skipped entirely.
+role. A round whose board read fails is skipped entirely. An empty board is a
+valid read — zero items is zero demand, and pools sink to their floors — while
+a reply with no items list at all (the hive still initializing) is a bad read
+and skips the round.
 
 ### 1. Demand
 
@@ -79,9 +82,13 @@ role. A round whose board read fails is skipped entirely.
 | `adjudicator` | board rows needing adjudication / `ADJUDICATOR_ITEMS_PER_REPLICA` |
 | any other role | lane `total` / `<ROLE>_ITEMS_PER_REPLICA` |
 
-The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. The
-lane, not the board, is the demand figure for reviewer and scanner: it counts
-what a worker can claim right now, with in-flight claims already withheld.
+The result is clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]`. For
+reviewer and scanner the lane is the demand figure: it counts what a worker
+can claim right now, with in-flight claims already withheld. With
+`LANE_STAGE_TAKE_MAX=1` (the script default) a board that shows more waiting
+work than the lane offers widens the figure to the larger of the two; the
+shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
+never replaces a lane that could not be read.
 
 ### 2. Hold on a bad read
 
@@ -96,10 +103,12 @@ when the autoscaler cannot trust what it read:
 | the lane's `generated_at` is older than `LANE_STALE_SECONDS` | that role |
 | the lane's `offerable_total` is implausible for the board | that role |
 
-The stage-tracker counts are still printed on a held line, marked
-`seen but not used`. They are never used to size a role. A backlog that the
-hive cannot serve is not a reason to add workers: the old behaviour (fall back
-to raw board counts and scale) added workers against a stalled hive.
+The stage-tracker counts are still logged on a held round, marked
+`seen but not used` — on the role's own line for scanner and reviewer, on the
+round summary for every other role. They are never used to size a role. A
+backlog that the hive cannot serve is not a reason to add workers: the old
+behaviour (fall back to raw board counts and scale) added workers against a
+stalled hive.
 
 A lane the hive *refuses* for a role is not a bad read. That role has no
 measurable demand and sits at its floor. The hive's role-work endpoint
@@ -168,7 +177,9 @@ no longer possible.
 - A scale-up happens at most once per `COOLDOWN_UP_SECONDS` per Deployment.
 - A scale-down needs the target to be lower for `DOWN_STREAK_ROUNDS`
   consecutive rounds and `COOLDOWN_DOWN_SECONDS` since the last change the
-  autoscaler made to that Deployment.
+  autoscaler made to that Deployment. Consecutive means consecutive: a round
+  whose target is higher, even one held back by the up-cooldown, restarts the
+  count.
 
 ### Reading the log
 
@@ -183,9 +194,12 @@ scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable 
 
 ## Knobs
 
-All knobs are environment variables, shipped in the `clanker-autoscaler-config`
-ConfigMap ([`config.yaml`](../deploy/clanker-autoscaler/config.yaml)). They are
-read at start: restart the Deployment after changing one.
+All knobs are environment variables. Most are shipped in the
+`clanker-autoscaler-config` ConfigMap
+([`config.yaml`](../deploy/clanker-autoscaler/config.yaml)); the exceptions
+(`MIN_REPLICAS`, `PRODUCER_CONFIGMAP`, `ADJUDICATOR_TEMPLATE_DEPLOYMENT`) are
+documented with their defaults and set only in an overlay. They are read at
+start: restart the Deployment after changing one.
 
 ### Connection and scope
 
@@ -209,7 +223,7 @@ read at start: restart the Deployment after changing one.
 | `REVIEWER_PRS_PER_REPLICA` | `2` | The same, for reviewer. |
 | `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
 | `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
-| `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Lane the created adjudicator pods pull from. |
+| `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Lane the created adjudicator pods pull from. The shipped ConfigMap sets `reviewer` — they pull from the reviewer farm's lane rather than the adjudicator lane (the script default). |
 
 **Why 24 and 24.** Both ceilings used to be set to 100. The most work the hive
 was observed handing out at once was 17 busy scanners (of 35 connected, with
@@ -269,7 +283,7 @@ producer CronJobs read, so issue production follows the merge rate.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `PRODUCER_CONFIGMAP` | `clanker-producer-config` | ConfigMap carrying the producer cap. |
+| `PRODUCER_CONFIGMAP` | `clanker-producer-config` | ConfigMap carrying the producer cap. The shipped Role is scoped to this name; another name needs the Role widened to match. |
 | `BP_HIGH_THRESHOLD` | `40` | Open-issue count above which producers are throttled when the merge rate is behind. |
 | `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. |
 | `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. |

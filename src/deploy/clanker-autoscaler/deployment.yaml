@@ -21,6 +21,14 @@ spec:
         clanker-role: autoscaler
     spec:
       serviceAccountName: clanker-autoscaler
+      # The script writes nothing and needs no root: run it as a plain user,
+      # like the other Deployments under src/deploy.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: autoscaler
           # python:3.12-slim, pinned by digest. The script is stdlib only.

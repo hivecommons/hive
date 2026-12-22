@@ -19,10 +19,13 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "patch", "update", "create"]
-  # Republish the producer cap in clanker-producer-config.
+  # Republish the producer cap in clanker-producer-config. Scoped to that one
+  # ConfigMap (the script only gets and patches it, never lists): overriding
+  # PRODUCER_CONFIGMAP requires widening this rule to the other name.
   - apiGroups: [""]
     resources: ["configmaps"]
-    verbs: ["get", "list", "patch", "update"]
+    resourceNames: ["clanker-producer-config"]
+    verbs: ["get", "patch"]
   # Single-owner guard (#26122): the autoscaler lists the namespace's other
   # scalers every round and refuses to manage a Deployment that an active one
   # targets. Read-only: it never edits, pauses or deletes them.

@@ -484,6 +484,37 @@ class HoldOnBadRead(Harness):
         self.assertEqual(kube.created, [])
         self.assertIn("not creating it", out.getvalue())
 
+    def test_an_empty_board_is_a_valid_read_not_a_hold(self):
+        # A board with nothing on it is zero demand, not a bad read: the pools
+        # sink to their floors through the normal streak and cooldown instead
+        # of being frozen above them.
+        hive = FakeHive(stages={"items": [], "merged": {"velocity_per_hour": 0.0},
+                                "open_issues": 0, "open_prs": 0},
+                        lanes={"scanner": {"offerable_total": 0, "generated_at": FRESH},
+                               "reviewer": {"offerable_total": 0, "generated_at": FRESH},
+                               "architect": {"total": 0}})
+        sig, log = self.sense(hive)
+        self.assertEqual(sig["board_total"], 0)
+        self.assertEqual(sig["hold"], {})
+        self.assertNotIn("HOLDING", log)
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20, "clanker-architect": 2})
+        state = self.mod.new_state()
+        first = self.round(kube, hive, state, NOW)
+        self.assertIn("20 -> 1 HELD by down-streak (1/2 rounds", self.role_line(first, "scanner"))
+        second = self.round(kube, hive, state, NOW + 90)
+        self.assertIn("DECISION scanner: scale DOWN 20 -> 1", self.role_line(second, "scanner"))
+        self.assertEqual(kube.replicas["clanker-scanner"], 1, "an empty board must not freeze the pool")
+
+    def test_a_board_without_an_items_list_is_still_a_bad_read(self):
+        # The hive's initializing reply carries no items key, and a malformed
+        # payload may carry a non-list: both skip the round, they are not an
+        # empty board.
+        for stages in ({"status": "initializing"}, {"items": None}, {"items": 3}, {}):
+            hive = FakeHive(stages=stages)
+            self.mod.hive_get = hive
+            with self.assertRaises(RuntimeError):
+                self.mod.sense(now=NOW)
+
 
 class BoundedSteps(Harness):
     """Fixture: 20 -> 100 in one decision."""
@@ -537,6 +568,25 @@ class BoundedSteps(Harness):
         log = self.round(kube, self.busy_hive(285, 20), state, NOW)
         self.assertIn("PATCH FAILED", log)
         self.assertEqual(state["last_change"], {}, "a failed patch must not start the up-cooldown")
+
+    def test_a_round_blocked_by_the_up_cooldown_breaks_the_down_streak(self):
+        # DOWN_STREAK_ROUNDS means consecutive rounds with a lower target. A
+        # round whose target is higher - even one held back by the up-cooldown -
+        # restarts the count, so two lower-target rounds separated by one
+        # higher-target round must not scale down.
+        kube = FakeKube({"clanker-scanner": 20})
+        state = self.mod.new_state()
+        state["last_change"]["scanner"] = NOW - 100  # both cooldowns run from here
+        quiet = FakeHive(status={"timestamp": FRESH, "clankerAgents": []},
+                         lanes={"scanner": {"offerable_total": 0, "generated_at": FRESH}})
+        busy = self.busy_hive(285, 20)
+        first = self.round(kube, quiet, state, NOW)
+        self.assertIn("HELD by down-cooldown", self.role_line(first, "scanner"))
+        second = self.round(kube, busy, state, NOW + 10)
+        self.assertIn("HELD by up-cooldown", self.role_line(second, "scanner"))
+        third = self.round(kube, quiet, state, NOW + 501)
+        self.assertIn("HELD by down-streak (1/2 rounds", self.role_line(third, "scanner"))
+        self.assertEqual(kube.patched, [], "the streak was broken by the higher-target round")
 
 
 class Utilisation(Harness):
