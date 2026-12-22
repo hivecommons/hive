@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +30,11 @@ import (
 // authentication and fails closed on an unknown caller.
 
 const externalVerdictMaxBodyBytes = 1 << 20
+
+// externalVerdictRetryAfterField is the JSON field a rate_limited refusal
+// carries beside its Retry-After header: the same whole seconds, for a client
+// that reads the body it already parses for `.reason`.
+const externalVerdictRetryAfterField = "retry_after_s"
 
 type externalVerdictHTTPRequest struct {
 	Repo    string          `json:"repo"`
@@ -188,6 +194,15 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	if len(out.Skipped) > 0 {
 		resp["skipped"] = out.Skipped
 	}
+	// A rate_limited refusal says when the window has room for the whole
+	// submission, as a Retry-After header and the same seconds in the body,
+	// so a worker holds its finished verdict and redelivers it instead of
+	// discarding the review. No wait is named when none can help.
+	if out.Status == ghpkg.ExternalVerdictRefusedRateLimit && out.RetryAfter > 0 {
+		secs := int(math.Ceil(out.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		resp[externalVerdictRetryAfterField] = secs
+	}
 	writeJSONStatus(w, status, resp)
 }
 
@@ -250,10 +265,19 @@ func (s *Server) installExternalReviewerGrant() {
 	// closed (nobody is an owner).
 	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
 	// The config loader has already validated the limits; an absent config
-	// keeps the defaults.
+	// keeps the defaults. The reviewer limit installed here is the base every
+	// login gets; the per-PR limit is already scaled to the perspectives this
+	// hive reviews with.
 	reviewerLimit, prLimit := config.DefaultExternalVerdictReviewerLimitPerHour, config.DefaultExternalVerdictPRLimitPerHour
 	if cfg != nil {
-		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
+		reviewerLimit = cfg.Review.ExternalVerdicts.EffectiveReviewerLimitPerHour()
+		prLimit = cfg.ExternalVerdictPRLimitPerHour()
 	}
 	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
+	// A reviewer farm runs many workers behind one login, so a login's
+	// reviewer limit is sized from the reviewer runners its
+	// hub.clanker_agent_grants entry lets it run (hivecommons/hive#25951).
+	// The resolver reads the live config, so a changed max_runners applies to
+	// the next verdict; a nil config resolves to the default base.
+	s.deps.GHClient.SetExternalVerdictReviewerLimitFunc(cfg.ExternalVerdictReviewerLimitPerHour)
 }
