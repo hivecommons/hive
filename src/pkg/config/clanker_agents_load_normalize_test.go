@@ -124,7 +124,6 @@ func TestClankerAgentSettingsLoadStillRefusesInvalid(t *testing.T) {
 		want   string
 	}{
 		{"supervisor role", []string{"supervisor"}, nil, "supervisor"},
-		{"unconfigured role", []string{"ghost"}, nil, "ghost"},
 		{"grant for unpermitted role", []string{"scanner"}, []ClankerAgentGrant{{Login: "alice", Role: "quality"}}, "quality"},
 		{"grant for supervisor", []string{"scanner"}, []ClankerAgentGrant{{Login: "alice", Role: "supervisor"}}, "supervisor"},
 		{"empty role", []string{"  "}, nil, "empty role"},
@@ -160,5 +159,25 @@ func TestValidateClankerAgentSettingsWriteRefusesMixedCase(t *testing.T) {
 	// A space-padded role is refused the same way, not silently trimmed.
 	if err := cfg.ValidateClankerAgentSettings([]string{" scanner "}, nil); err == nil {
 		t.Fatal("write path accepted a space-padded role")
+	}
+}
+
+// A permitted role (and its grant) whose agent is not configured is what a
+// removed agent leaves behind. Through the real load path it must not stop the
+// hive loading: it is kept, reported as an orphan, and admits nobody.
+func TestClankerAgentSettingsLoadKeepsRemovedAgentAsOrphan(t *testing.T) {
+	cfg, err := clankerLoadFixture(t, []string{"scanner", "ghost"}, []ClankerAgentGrant{{Login: "alice", Role: "ghost"}})
+	if err != nil {
+		t.Fatalf("a config holding a removed agent's role must load: %v", err)
+	}
+	orphans := cfg.ClankerAgentOrphans()
+	if len(orphans.Roles) != 1 || orphans.Roles[0] != "ghost" {
+		t.Fatalf("orphan roles = %v, want [ghost]", orphans.Roles)
+	}
+	if len(orphans.Grants) != 1 || orphans.Grants[0].Login != "alice" || orphans.Grants[0].Role != "ghost" {
+		t.Fatalf("orphan grants = %+v, want alice/ghost", orphans.Grants)
+	}
+	if ok, reason := cfg.ClankerAgentAllowedOnHive("alice", "ghost"); ok || !strings.Contains(reason, "not configured on this hive") {
+		t.Fatalf("orphaned role: ok=%v reason=%q, want a not-configured refusal", ok, reason)
 	}
 }
