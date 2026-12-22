@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -482,5 +483,28 @@ func TestStageTrackerReworkNamesTheWorker(t *testing.T) {
 	}
 	if got := fixDispatchWorker(fixqueue.Dispatch{Holder: "danathar"}); got != "danathar" {
 		t.Fatalf("worker = %q, want the booked holder", got)
+	}
+}
+
+// The hand-out follows the lane's priority order (hivecommons/hive#26224): an
+// owner's star moves a rework row to the head of what an idle relay is handed,
+// and without one the lane's ordinary order decides.
+func TestLaneReworkFollowsLanePriorityOrder(t *testing.T) {
+	_, plain := laneReworkTestServer(t, nil)
+	first, filtered := plain.selectLaneReworkTask(laneReworkScanner(plain, laneReworkAuthor), laneReworkLate)
+	if first == nil {
+		t.Fatalf("baseline: nothing handed out (filtered %v)", filtered)
+	}
+	other := oneFixerOther
+	if first.Number == oneFixerOther {
+		other = oneFixerPR
+	}
+
+	s, hub := laneReworkTestServer(t, nil)
+	starAs(t, s, "Olive", config.RoleOwner, fmt.Sprintf("%s#%d", oneFixerRepo, other))
+	s.laneSnapshots().invalidate()
+	starred, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkAuthor), laneReworkLate)
+	if starred == nil || starred.Number != other {
+		t.Fatalf("with #%d starred by an owner the relay got %+v (filtered %v), want the starred row first", other, starred, filtered)
 	}
 }
