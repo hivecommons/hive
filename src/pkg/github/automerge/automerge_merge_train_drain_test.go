@@ -165,8 +165,11 @@ func TestMergeTrainFrontParkedAtNeedsDecisionYieldsAtOnce(t *testing.T) {
 			t.Fatalf("#%d waits with %q, want it queued behind #1", n, reason)
 		}
 	}
-	// The front goes to a person: it adds a workflow file.
+	// Its refresh lands, and the front goes to a person: it adds a workflow
+	// file. It stays approved and green.
+	parked := h.refreshLands(1)
 	h.api.mu.Lock()
+	h.api.behind[parked] = 1 // and the base has moved again since
 	h.api.prs[1].Labels = []*gh.Label{{Name: gh.Ptr(stagelabels.NeedsDecision.Label())}}
 	h.api.mu.Unlock()
 	h.now = h.now.Add(mergeTrainFrontSettle)
@@ -719,5 +722,45 @@ func TestCurrentBaseGateSkipDisjointRefresh(t *testing.T) {
 		if got := isBuildOrDependencyPath(path); got != want {
 			t.Errorf("isBuildOrDependencyPath(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// Work in flight is not yanked: a front whose refresh is claimed and not
+// visible yet, or has landed and waits for CI and review on the new head,
+// keeps the slot whatever the lanes recorded meanwhile.
+func TestMergeTrainFrontWithRefreshInFlightKeepsTheSlot(t *testing.T) {
+	h := newDrainHarness(t, 2)
+	h.sameTrain(1, 2)
+	h.gate(1)
+	// Claimed, not landed: the lane's verdict still describes the old head.
+	h.c.noteMergeTrainOutcome(stageLaneSelf, "acme", "widget", 1, "head1", "required-check-failing:build")
+	if _, reason, _ := h.gate(2); reason != preparationQueued(1) {
+		t.Fatalf("a claimed refresh was yanked: %q", reason)
+	}
+	// Landed: CI runs, then the review of the refreshed head is awaited, and
+	// the stage record still reads 070 from before the refresh.
+	refreshed := h.refreshLands(1)
+	h.api.mu.Lock()
+	h.api.pending[refreshed] = true
+	h.api.mu.Unlock()
+	h.c.stageStore.Observe(stagelabels.Key("acme/widget", 1), stagelabels.Fixing, "required-check-failing:build")
+	h.now = h.now.Add(2 * mergeTrainFrontSettle)
+	for _, verdict := range []string{"required-check-pending:build", autoMergeReasonReviewGatePrefix + ReviewGateOutcomeAwaiting, autoMergeReasonReviewGatePrefix + ReviewGateOutcomeNoBundle} {
+		h.c.noteMergeTrainOutcome(stageLaneSelf, "acme", "widget", 1, refreshed, verdict)
+		if _, reason, _ := h.gate(2); reason != preparationQueued(1) {
+			t.Fatalf("front waiting on %q lost the slot: %q", verdict, reason)
+		}
+	}
+	if strings.Contains(h.logs.String(), "merge train front yielded") {
+		t.Fatalf("a refresh in flight was logged as a yield:\n%s", h.logs.String())
+	}
+	// A cap that comes down sends the latest parallel front back in line.
+	h2 := newDrainHarness(t, 2)
+	h2.policy.MaxConcurrentRefreshes = 2
+	h2.gate(1)
+	h2.gate(2)
+	h2.policy.MaxConcurrentRefreshes = 1
+	if _, reason, _ := h2.gate(2); reason != preparationQueued(1) || !slices.Equal(h2.fronts(), []int{1}) {
+		t.Fatalf("lowered cap: reason=%q fronts=%v", reason, h2.fronts())
 	}
 }

@@ -76,6 +76,7 @@ const (
 	mergeTrainYieldCheckRed    = "check-failing"
 	mergeTrainYieldCannotMerge = "cannot-merge-as-it-is"
 	mergeTrainYieldSlotExpired = "slot-held-past-the-review-dwell"
+	mergeTrainYieldOverCap     = "over-max-concurrent-refreshes"
 	mergeTrainYieldHumanMerge  = "human-merge"
 	mergeTrainYieldNotMerged   = "not-merged-within-front-green-window"
 	mergeTrainYieldParkedAt    = "parked-at-"
@@ -134,7 +135,10 @@ func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCa
 	if a.Priority != b.Priority {
 		return a.Priority < b.Priority
 	}
-	if !a.Created.IsZero() && !b.Created.IsZero() && !a.Created.Equal(b.Created) {
+	if a.Created.IsZero() != b.Created.IsZero() {
+		return a.Created.IsZero() // written before the order existed: it was here first
+	}
+	if !a.Created.Equal(b.Created) {
 		return a.Created.Before(b.Created)
 	}
 	if !a.Since.Equal(b.Since) {
@@ -257,15 +261,32 @@ func (c *Engine) preparationHeadIsHiveRefresh(ctx context.Context, owner, repo s
 func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base string, pr *gh.PullRequest, cand preparationCandidate, attempt preparationAttempt, holding bool, now time.Time) string {
 	repairing := cand.Repair && now.Sub(cand.Since) < effects.DefaultUnresolvedTTL
 	live := pr.GetHead().GetSHA()
+	// The window runs from the slot's last step: taking it, or the latest
+	// refresh the hive claimed for it.
+	progress := cand.Since
+	if attempt.Head != "" && attempt.At.After(progress) {
+		progress = attempt.At
+	}
+	if holding && attempt.Head != "" && attempt.Head == live && now.Sub(attempt.At) < effects.DefaultUnresolvedTTL {
+		// The refresh is claimed and not visible yet. Work in flight is not
+		// yanked: what the lanes know describes the head it replaces.
+		return ""
+	}
 	if !repairing {
-		if stage := c.preparationParkedStage(owner, repo, pr, cand.Since, now); stage != "" {
-			return mergeTrainYieldParkedAt + stage
-		}
-		if holding && live != "" && live != cand.Head && !c.preparationHeadIsHiveRefresh(ctx, owner, repo, pr, cand, attempt) {
+		refreshed := holding && live != "" && live != cand.Head
+		if refreshed && !c.preparationHeadIsHiveRefresh(ctx, owner, repo, pr, cand, attempt) {
 			return mergeTrainYieldHeadChanged
 		}
+		// A front whose refresh landed and that still reads 070 fixing is
+		// waiting for CI on the refresh (the adopted stale-red recovery
+		// admits such a head on purpose); the window below bounds it.
+		if stage := c.preparationParkedStage(owner, repo, pr, progress, now); stage != "" && !(refreshed && stage == stagelabels.Fixing.Slug()) {
+			return mergeTrainYieldParkedAt + stage
+		}
 	}
-	if v, ok := c.mergeTrainVerdictFor(cand.Lane, owner, repo, cand.Number, live); ok {
+	// A verdict the front's own lane keeps the slot through (CI running,
+	// review awaited on the refresh) is not a reason to take it away.
+	if v, ok := c.mergeTrainVerdictFor(cand.Lane, owner, repo, cand.Number, live); ok && !preparationKeepsOwner(v.reason, nil) {
 		switch {
 		case v.humanMerge:
 			return mergeTrainYieldHumanMerge
@@ -275,14 +296,9 @@ func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base 
 			return mergeTrainYieldCannotMerge
 		}
 	}
-	// The window runs from the slot's last step: taking it, or the latest
-	// refresh the hive claimed for it. A front that is green and current
-	// merges on its own evaluation whether or not it holds the slot, so
-	// giving the slot up past the window costs it nothing.
-	progress := cand.Since
-	if attempt.Head != "" && attempt.At.After(progress) {
-		progress = attempt.At
-	}
+	// A front that is green and current merges on its own evaluation
+	// whether or not it holds the slot, so giving the slot up past the
+	// window costs it nothing.
 	if (holding || cand.Yielded) && now.Sub(progress) >= c.mergeTrainFrontGreenWithin() {
 		return mergeTrainYieldNotMerged
 	}
@@ -302,7 +318,7 @@ func mergeTrainFrontYieldEject(why string) string {
 		return mergeTrainEjectHumanMerge
 	case mergeTrainYieldNotMerged, mergeTrainYieldSlotExpired:
 		return mergeTrainEjectCIPending
-	case mergeTrainYieldCannotMerge:
+	case mergeTrainYieldCannotMerge, mergeTrainYieldOverCap:
 		return mergeTrainEjectHeld
 	}
 	return mergeTrainEjectUnderRepair
@@ -357,12 +373,23 @@ func (c *Engine) preparationYieldFronts(ctx context.Context, owner, repo, base s
 			continue
 		}
 		st.releaseFront(front.Number)
-		if pr != nil && why != mergeTrainYieldHeadChanged {
+		if pr == nil || why == "closed" || why == "retargeted" {
+			delete(st.Attempts, front.Number) // it does not come back to this base
+		} else if why != mergeTrainYieldHeadChanged {
 			// A new head is a new pull request as far as the slot goes: it
 			// rejoins in the train order once its lane finds it ready.
 			c.preparationNoteYield(st, front.Number, head, why, now)
 		}
 		yields = append(yields, mergeTrainFrontYielded{number: front.Number, head: head, why: why})
+	}
+	// A cap that came down (the setting, or GitHub now requiring up-to-date
+	// branches) applies to the fronts already refreshing: the latest ones
+	// go back in line in their place, with nothing held against them.
+	for limit := c.mergeTrainMaxConcurrentRefreshes(owner + "/" + repo); len(st.fronts()) > limit && len(st.Parallel) > 0; {
+		last := st.Parallel[len(st.Parallel)-1]
+		st.releaseFront(last.Number)
+		st.Waiting = append(st.Waiting, last)
+		yields = append(yields, mergeTrainFrontYielded{number: last.Number, head: last.Head, why: mergeTrainYieldOverCap})
 	}
 	return yields, nil
 }

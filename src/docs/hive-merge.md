@@ -1707,6 +1707,13 @@ front, and the front gives the slot up at once when
   a reason that is not a wait on its own refresh (changes requested, a
   decision owed, a refused update).
 
+Work in flight is not yanked. A front whose refresh the hive has claimed
+and GitHub does not show yet keeps the slot, and so does one whose refresh
+landed and that waits for CI or for the review of the refreshed head, or
+still reads `070 fixing` from before the refresh; the window above bounds
+all of them. When the cap is lowered, or GitHub starts requiring up-to-date
+branches, the latest fronts beyond the cap go back in line in their place.
+
 The hive logs one INFO line per yield, `merge train front yielded`, with
 `pr`, `reason`, `took_over` (the pull request that has the slot after the
 evaluation, `0` when the next ready member takes it on its own evaluation)
@@ -2005,8 +2012,10 @@ Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
 and merges one front at a time; the siblings park at stage/080 with lane
 reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
-the front merges, are update-branched (`behind`) or handed to the rebase
-resolver (`dirty`) so the next front is evaluated on a current base. Hive's
+the front merges, the incoming front is update-branched (`behind`) and a
+conflicting sibling is handed to the rebase resolver (`dirty`), so the next
+front is evaluated on a current base and no member further back gets a new
+head before its turn. Hive's
 own repo also runs the current-base gate (`require_current_base`), which
 holds a behind head until the update lands. On current-base-gated repositories
 the separate preparation owner above refreshes the next admitted head, rather
@@ -2078,7 +2087,10 @@ of the PR the sweep is evaluating at that moment.
 ([#26252](https://github.com/hivecommons/hive/issues/26252)). The head move
 that ejects a member is a push by someone else. When the lane itself brings
 a seated head up to date with its base (the front it found `behind`, or the
-members the train updates after the front merges), the seat follows the
+incoming front the train updates after the front merges: only that one,
+since [#26258](https://github.com/hivecommons/hive/issues/26258) a member
+further back is updated when it fronts, not once per merge ahead of it;
+a conflicting member still gets its bounded rebase request), the seat follows the
 refreshed head and keeps its place while CI runs on it, for at most
 `auto_merge.merge_train.refreshed_seat_window` (default `30m`) after the
 update. The members behind it keep waiting and are not

@@ -935,8 +935,10 @@ func (c *Engine) mergeTrainFront(ctx context.Context, plan *mergeTrainPlan, pr *
 }
 
 // mergeTrainAfterFrontMerge runs right after a train's front merged: every
-// sibling is read back and, as GitHub now reports it, updated (behind) or
-// sent for a rebase (dirty, within the loop guard). A sibling GitHub has
+// sibling is read back and, as GitHub now reports it, sent for a rebase
+// (dirty, within the loop guard); of the behind siblings only the incoming
+// front, the next seat in the order, is updated, so a member gets one new
+// head when it fronts instead of one per merge ahead of it. A sibling GitHub has
 // not re-evaluated yet (unknown) is left to the next pass, which replans,
 // and a dependency bot's branch is left to the bot.
 func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrainPlan, front int) {
@@ -949,7 +951,7 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 	}
 	c.noteMergeTrainFrontMerged(plan.owner, plan.repo, g.Base, front)
 	policy := c.mergeTrainPolicyNow()
-	for _, n := range g.Siblings() {
+	for i, n := range g.Siblings() {
 		live, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), plan.owner, plan.repo, n)
 		if err != nil {
 			if !isGitHubStatus(err, http.StatusNotFound) {
@@ -969,6 +971,15 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 		case state == "behind":
 			if c.requireCurrentBaseFor(plan.owner + "/" + plan.repo) {
 				continue // the next admitted preparation front owns its refresh
+			}
+			if i > 0 {
+				// Only the front gets a new head (hivecommons/hive#26258,
+				// from hivecommons/hive#26295): this sibling is not the
+				// incoming front, so it is updated when it fronts and not
+				// once per merge ahead of it. A conflicting sibling below
+				// still gets its bounded rebase request: without it the
+				// member could never merge.
+				continue
 			}
 			// Queue-aware base sync (#22646): on a queue-gated base the
 			// merge queue re-tests on the current base, so the sibling's
