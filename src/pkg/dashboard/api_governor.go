@@ -2118,12 +2118,12 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 		ClankerAgentGrants             []config.ClankerAgentGrant             `json:"clanker_agent_grants"`
 		// ClankerAdjudicatorLiftsNeedsHuman is a pointer so a save that does
 		// not carry it leaves the stored value alone.
-		ClankerAdjudicatorLiftsNeedsHuman *bool `json:"clanker_adjudicator_lifts_needs_human"`
-		ContributeAnnouncement         *config.ContributeAnnouncement         `json:"contribute_announcement"`
-		ContributeHelpLinks            []config.ContributeHelpLink            `json:"contribute_help_links"`
-		DisabledRepos                  []string                               `json:"disabled_repos"`
-		DisabledTiers                  []string                               `json:"disabled_tiers"`
-		TierLimits                     map[string]config.TierRate             `json:"tier_limits"`
+		ClankerAdjudicatorLiftsNeedsHuman *bool                          `json:"clanker_adjudicator_lifts_needs_human"`
+		ContributeAnnouncement            *config.ContributeAnnouncement `json:"contribute_announcement"`
+		ContributeHelpLinks               []config.ContributeHelpLink    `json:"contribute_help_links"`
+		DisabledRepos                     []string                       `json:"disabled_repos"`
+		DisabledTiers                     []string                       `json:"disabled_tiers"`
+		TierLimits                        map[string]config.TierRate     `json:"tier_limits"`
 		hubSettingsBody
 	}
 	if err := decodeBody(r, &body); err != nil {
