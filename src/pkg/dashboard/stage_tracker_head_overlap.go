@@ -170,7 +170,8 @@ type StageTrackerHeadOverlapConsolidation struct {
 	TrialMerge string `json:"trial_merge"`
 }
 
-// headOverlapState holds the installed comparison (Server embeds it).
+// headOverlapState holds the installed comparison (Server.mergeTrains
+// embeds it).
 type headOverlapState struct {
 	headOverlapMu     sync.RWMutex
 	headOverlapSource HeadOverlapSource
@@ -181,18 +182,18 @@ func (s *Server) SetHeadOverlapSource(src HeadOverlapSource) {
 	if s == nil {
 		return
 	}
-	s.headOverlapMu.Lock()
-	s.headOverlapSource = src
-	s.headOverlapMu.Unlock()
+	s.mergeTrains.headOverlapMu.Lock()
+	s.mergeTrains.headOverlapSource = src
+	s.mergeTrains.headOverlapMu.Unlock()
 }
 
 func (s *Server) headOverlapSourceRef() HeadOverlapSource {
 	if s == nil {
 		return nil
 	}
-	s.headOverlapMu.RLock()
-	defer s.headOverlapMu.RUnlock()
-	return s.headOverlapSource
+	s.mergeTrains.headOverlapMu.RLock()
+	defer s.mergeTrains.headOverlapMu.RUnlock()
+	return s.mergeTrains.headOverlapSource
 }
 
 // stageTrackerHeadOverlapReady reports whether a row is at the merge gate on
