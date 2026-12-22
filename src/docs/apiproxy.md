@@ -53,6 +53,22 @@ Environment:
 | `PROXY_AUTH_TOKEN` | **Required.** Client auth token callers must present to the proxy (`Authorization: Bearer <token>` or `X-Api-Key: <token>`). Validated with a constant-time compare and stripped before the upstream request. When unset, `cmd/apiproxy` refuses to start and the proxy handler answers `503`. |
 | `ANTHROPIC_API_KEY` | Upstream API key injected on the outbound request when the caller did not supply its own real upstream credential. Never used to authenticate callers. |
 
+## Observability
+
+- **`GET /healthz`** is the one route that escapes the client auth gate: it
+  answers `200` from the process alone (no upstream call, no state), so a
+  supervisor can tell "process up" from "upstream unreachable" without holding
+  the gate token. It is a liveness check only.
+- **Operational logging** is leveled `log/slog` JSON on stderr, matching
+  `cmd/hive`. stderr keeps it separate from the JSONL event stream, which
+  shares stdout when `--log` is not given, so the two never interleave.
+- **Request metrics** (a counter by method and status class, a duration
+  histogram, and auth-gate rejection reasons) are recorded through
+  OpenTelemetry's global meter, which is a no-op until a host registers an SDK
+  provider — the same discipline as `crux serve` and the `crux` inference
+  translator. Attributes are bounded to fixed enums: never a path, agent name,
+  model, token or body.
+
 ## Deployment notes
 
 The binary listens on `127.0.0.1:<port>` by default. Treat `--host 0.0.0.0` as
