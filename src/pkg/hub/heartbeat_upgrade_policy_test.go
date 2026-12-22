@@ -346,3 +346,43 @@ func TestHeartbeatUpgradePolicyNextUpdateAtWireShape(t *testing.T) {
 		t.Errorf("next_update_status = %s, want queued", m["next_update_status"])
 	}
 }
+
+// #26127: the policy carries the digest-verifiable channel verdict, so the
+// spoke's own version badge and the hub's My Hives pill — fed by the same
+// computation on the same channel targets — cannot disagree.
+func TestHeartbeatUpgradePolicyCarriesChannelDigestVerdict(t *testing.T) {
+	stubBranchHead(t, "v5", "5193426")
+	stubChannelRevisions(t, map[string]string{"stable": "5193426"})
+	stableDigest := digestFor("feedbee")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelStable, Digest: stableDigest}})
+	s := &HubServer{logger: targetingLogger()}
+	saas := &SaaSHive{AutoUpgrade: true, TrackedChannel: ReleaseChannelStable}
+
+	// Verified: the spoke reports running the channel's exact digest.
+	payload := &HeartbeatPayload{
+		HiveID: "h", GitBranch: "v5", GitHash: "5193426",
+		ImageRef: "ghcr.io/hivecommons/hive:stable", ImageDigest: stableDigest,
+	}
+	got := s.heartbeatUpgradePolicy(payload, saas, false, false, "v5", "")
+	if got == nil || got.ChannelDigestVerdict != ChannelDigestVerified {
+		t.Fatalf("verdict = %+v, want %q", got, ChannelDigestVerified)
+	}
+
+	// Old spoke (or missing pods RBAC): no digest reported → no verdict,
+	// never drift.
+	payload.ImageDigest = ""
+	got = s.heartbeatUpgradePolicy(payload, saas, false, false, "v5", "")
+	if got == nil || got.ChannelDigestVerdict != "" {
+		t.Fatalf("verdict = %+v, want none for a spoke that reports no digest", got)
+	}
+
+	// Drifted: both digests known and different, with a reason that names them.
+	payload.ImageDigest = digestFor("a1b2c3d")
+	got = s.heartbeatUpgradePolicy(payload, saas, false, false, "v5", "")
+	if got == nil || got.ChannelDigestVerdict != ChannelDigestDrifted {
+		t.Fatalf("verdict = %+v, want %q", got, ChannelDigestDrifted)
+	}
+	if got.ChannelDigestReason == "" {
+		t.Error("a drifted policy carries no reason; the spoke badge hover cannot say drifted from what to what")
+	}
+}

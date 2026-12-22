@@ -451,6 +451,23 @@
       return details.join('\n');
     }
 
+    // Digest-verifiable deployment (#26127): the hover text for the version
+    // chip's verified/drifted marker. ch is the releaseStatus.channel object
+    // (the same one renderReleaseStatus reads). Explains WHAT was compared —
+    // the digest this pod actually runs (pod status imageID), reported to the
+    // hub on the heartbeat, against the digest the tracked channel currently
+    // resolves to — so the verdict is checkable, not taken on faith.
+    function versionDigestTooltip(ch, verdict) {
+      ch = ch || {};
+      if (verdict === 'verified') {
+        return 'Running image verified: the digest this pod runs matches the ' +
+          (ch.channel ? String(ch.channel) + ' channel' : 'tracked channel') +
+          '\'s current digest, as resolved by the hub — what this hive runs is proven, not inferred from its tag (#26127)';
+      }
+      return (ch.digestReason || 'The digest this pod runs does not match the tracked channel\'s current digest, as resolved by the hub') +
+        ' — the pod may be stale, mid-rollout, or the channel was retagged';
+    }
+
     // Label for the commit the "N behind" readout is measured against (#7262):
     // the hub-reported target (this spoke's release channel or branch head)
     // when the hub delivered one, else the tip of this build's own branch.
@@ -1031,12 +1048,23 @@
         : '';
       const errorGlyph = ctx.fetchError ? '<span class="oc-version-fetch-error text-danger" title="' + escapeHtml(ctx.fetchError) + '">⚠</span>' : '';
       const progressGlyph = (progress && progress.completedAt ? '<span class="text-success" title="Upgrade complete">✓</span>' : '') + stateChip + errorGlyph;
+      // Digest-verifiable deployment (#26127): the hub's verdict on whether
+      // the digest this pod actually runs matches the tracked channel's
+      // current digest. Rendered only when the hub sent one — every unknown
+      // (old hub, unreported digest, unresolved channel, pin) omits it, so
+      // the badge reads exactly as before on old deployments.
+      const digestVerdict = v.releaseStatus && v.releaseStatus.channel && v.releaseStatus.channel.digestVerdict;
+      const digestChip = digestVerdict === 'verified'
+        ? '<span class="oc-version-digest is-verified" title="' + escapeHtml(versionDigestTooltip(v && v.releaseStatus && v.releaseStatus.channel, 'verified')) + '">✓ verified</span>'
+        : digestVerdict === 'drifted'
+        ? '<span class="oc-version-digest is-drifted" title="' + escapeHtml(versionDigestTooltip(v && v.releaseStatus && v.releaseStatus.channel, 'drifted')) + '">✗ drifted</span>'
+        : '';
       if (chip.classList && chip.classList.toggle) chip.classList.toggle('is-upgrading', !!upgrading);
       const html = upgrading ? versionNavbarUpgradeHTML(progress, v) + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (ctx.fetchError && !fullHash && !v.short) ? '<span class="oc-version-sha">version unavailable</span>' + errorGlyph + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>' :
         (v.release ? '<span class="oc-version-release">v' + escapeHtml(String(v.release).replace(/^v/i, '')) + '</span>' : '') +
         '<span class="oc-version-sha" title="' + escapeHtml(fullHash || shortHash) + '">' + escapeHtml(shortHash) + '</span>' +
-        (channel ? '<span class="oc-version-channel">' + escapeHtml(channel) + '</span>' : '') + progressGlyph + updateDot + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>';
+        (channel ? '<span class="oc-version-channel">' + escapeHtml(channel) + '</span>' : '') + digestChip + progressGlyph + updateDot + '<span class="oc-version-chip-chevron" aria-hidden="true">▼</span>';
       versionSetHTMLPreservingUpgradeBee(chip, html, upgrading ? versionUpgradeKey(progress) : '');
       chip.title = (v.release ? 'Release ' + v.release + ' — ' : '') + (progress && !progress.completedAt ? 'Upgrade in progress — Version & upgrade details' : 'Version & upgrade details') + (ctx.fetchError ? ' — ' + ctx.fetchError : '');
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
@@ -1457,8 +1485,20 @@
           (rs.lastHeartbeatAt ? ' (last heartbeat ' + escapeHtml(rs.lastHeartbeatAt) + ')' : '') + '.</div>';
       }
 
+      // --- Running-image digest verdict (#26127) ---
+      // Rendered only when the hub sent one. Every unknown — old hub, a
+      // spoke too old to report its running digest, an unresolved channel, a
+      // digest pin — omits the row, so the panel reads exactly as before.
+      var digestRowHtml = '';
+      if (ch.digestVerdict === 'verified') {
+        digestRowHtml = '<div class="release-status-row release-status-row--success" title="' + escapeHtml(versionDigestTooltip(ch, 'verified')) + '">✅ Running image <strong>verified</strong> <span class="text-muted">(digest matches the ' + escapeHtml(ch.channel || 'tracked') + ' channel)</span></div>';
+      } else if (ch.digestVerdict === 'drifted') {
+        digestRowHtml = '<div class="release-status-row release-status-row--danger" title="' + escapeHtml(versionDigestTooltip(ch, 'drifted')) + '">⚠ Running image <strong>drifted</strong> <span class="text-muted">(digest does not match the ' + escapeHtml(ch.channel || 'tracked') + ' channel)</span></div>';
+      }
+
       el.innerHTML =
         channelHtml +
+        digestRowHtml +
         (hideAttemptRow ? '' :
           '<div class="release-status-row release-status-row--' + aTone + '">' + aIcon + ' ' + aLabel + whenHtml + '</div>' +
           detailHtml) +

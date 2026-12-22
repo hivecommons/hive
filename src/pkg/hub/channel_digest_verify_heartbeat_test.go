@@ -1,0 +1,150 @@
+package hub
+
+// server.go — the heartbeat side of digest-verifiable deployment (#26127):
+//
+//   - image_digest is normalized (sanitizeImageDigest) into the registry
+//     entry, so the My Hives verdict and the switch completion both compare
+//     a canonical digest and a mangled value reads as unreported;
+//   - a release-channel switch is settled by a digest MATCH even while the
+//     beat still reports the old tag (the old pod answers mid-rollout with a
+//     cached ImageRef), and — the control — a digest that does NOT match
+//     keeps the switch armed exactly as the tag check alone would.
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func registryImageDigest(s *HubServer, id string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for i := range s.registry.Hives {
+		if s.registry.Hives[i].ID == id {
+			return s.registry.Hives[i].ImageDigest, true
+		}
+	}
+	return "", false
+}
+
+func TestHeartbeatStoresNormalizedImageDigest(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+
+	good := digestFor("a1b2c3d")
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"dhive","primary_repo":"r",
+		"image_digest":"ghcr.io/hivecommons/hive@`+good+`",
+		"git_hash":"abc1234"
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got, ok := registryImageDigest(s, "dhive"); !ok || got != good {
+		t.Fatalf("registry ImageDigest = (%q, %v), want the normalized %q", got, ok, good)
+	}
+
+	// A mangled digest must be dropped to empty, not stored as truth.
+	rec = postHeartbeat(t, s, `{
+		"hive_id":"dhive","primary_repo":"r",
+		"image_digest":"sha256:truncated",
+		"git_hash":"abc1234"
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got, ok := registryImageDigest(s, "dhive"); !ok || got != "" {
+		t.Fatalf("a mangled digest must read as unreported, got (%q, %v)", got, ok)
+	}
+}
+
+// A switch to a release channel is complete when the spoke reports RUNNING
+// the channel's current digest, even though its ImageRef still names the old
+// tag — the beat that carries the match comes from the pod that already runs
+// the channel image while its Deployment ref (or the beat's cached copy)
+// lags. The latch must clear and no switch_to_tag may be re-sent.
+func TestHeartbeatSwitchSettledByDigestMatch(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+	seedTrackedChannelHive(t, "chanhive")
+	stableDigest := digestFor("feedbee")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelStable, Digest: stableDigest}})
+
+	// First beat: old tag, no digest — the switch arms (positive control for
+	// the mechanism the digest check settles).
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"switch_to_tag":"stable"`) {
+		t.Fatalf("expected the switch to arm, status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Second beat: still the old tag, but the pod runs the channel digest.
+	rec = postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"image_digest":"`+stableDigest+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "switch_to_tag") {
+		t.Errorf("a digest match must settle the switch, got %s", rec.Body.String())
+	}
+	if got := armedSwitchTag(s, "chanhive"); got != "" {
+		t.Errorf("heartbeatSwitchTag = %q, want cleared by the digest match", got)
+	}
+}
+
+// The control for the test above: a reported digest that does NOT match the
+// channel keeps the switch armed — a stale pod running an older build is the
+// exact drift this feature exists to notice, not to paper over.
+func TestHeartbeatSwitchNotSettledByDigestMismatch(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+	seedTrackedChannelHive(t, "chanhive")
+	stubChannelTargets(t, []ChannelTarget{{Channel: ReleaseChannelStable, Digest: digestFor("feedbee")}})
+
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"image_digest":"`+digestFor("a1b2c3d")+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := armedSwitchTag(s, "chanhive"); got != ReleaseChannelStable {
+		t.Fatalf("heartbeatSwitchTag = %q, want the switch to stay armed on a digest mismatch", got)
+	}
+}
+
+// An unresolved channel (cold cache) must leave the tag check fully in
+// charge: the digest path yields, it never blocks a switch on a registry it
+// cannot reach.
+func TestHeartbeatSwitchDigestCheckYieldsOnUnresolvedChannel(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	s := newHeartbeatHub()
+	seedTrackedChannelHive(t, "chanhive")
+	stubChannelTargets(t, nil)
+
+	rec := postHeartbeat(t, s, `{
+		"hive_id":"chanhive","primary_repo":"r",
+		"image_ref":"ghcr.io/hivecommons/hive:v4-latest",
+		"image_digest":"`+digestFor("a1b2c3d")+`",
+		"git_branch":"v4","git_hash":"abc1234","upgrading":false
+	}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := armedSwitchTag(s, "chanhive"); got != ReleaseChannelStable {
+		t.Fatalf("heartbeatSwitchTag = %q, want the switch to stay armed when the channel is unresolved", got)
+	}
+}

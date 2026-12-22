@@ -731,6 +731,16 @@ type HeartbeatUpgradePolicy struct {
 	// UpgradeHistory is the hub's persisted record of this hive's recent
 	// upgrade attempts and missed windows, newest last (#14856).
 	UpgradeHistory []spoke.UpgradeAttempt `json:"upgrade_history,omitempty"`
+	// ChannelDigestVerdict is the digest-verifiable deployment verdict
+	// (#26127): "verified" when the running digest the spoke reported
+	// (image_digest) matches the digest its tracked channel currently
+	// resolves to, "drifted" when both are known and differ. Empty for every
+	// unknown — no tracked channel, a digest pin, a spoke too old to report a
+	// running digest, or an unresolved channel — and rendered as nothing,
+	// never as drift. ChannelDigestReason explains a drifted verdict. Mirrors
+	// spoke.HeartbeatUpgradePolicy; the JSON tags are the wire contract.
+	ChannelDigestVerdict string `json:"channel_digest_verdict,omitempty"`
+	ChannelDigestReason  string `json:"channel_digest_reason,omitempty"`
 }
 
 type TaskStatusPayload struct {

@@ -11312,7 +11312,28 @@
           } else if (!behindKnown && behindSHA && sha && !sameShaJS(sha, behindSHA)) {
             behindBadge = behindBadgeHTML(behindBadgeUnknownStyle, 'Could not compare this commit with ' + behindRef + ' ' + behindSHA + '; badge measures the running commit against the latest reachable image', '? behind');
           }
-          var shaLine = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(shaMsg) + '">' + esc(sha) + '</span>' + status + behindBadge + (driftDot ? ' ' + driftDot : '');
+          /* Digest-verifiable deployment (#26127): a channel follower whose
+             spoke reports the digest its pod actually runs gets a verdict
+             chip beside the SHA. "verified" — the running digest equals the
+             digest the tracked channel currently resolves to, so what this
+             hive runs is PROVEN, not inferred from its tag. "drifted" — both
+             digests are known and differ: a stale pod, a partially rolled
+             deployment, or a registry retag mid-switch. Every unknown (old
+             spoke with no image_digest, unresolved channel, digest pin)
+             omits the chip entirely: the hub sends channelDigestVerdict only
+             when it has a verdict, so unknown can never read as drift and
+             an old spoke renders exactly as before. */
+          var digestChip = '';
+          if (h.channelDigestVerdict === 'verified') {
+            var vT = null;
+            for (var vti = 0; vti < _channelTargets.length; vti++) {
+              if (_channelTargets[vti] && _channelTargets[vti].channel === versionSel) { vT = _channelTargets[vti]; break; }
+            }
+            digestChip = ' <span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(88,166,255,0.10);color:var(--green);border:1px solid rgba(88,166,255,0.35);white-space:nowrap" title="' + escAttr('Running image digest ' + shortDigest(h.imageDigest) + ' matches the ' + versionSel + ' channel digest ' + (vT && vT.digest ? shortDigest(vT.digest) : 'the hub resolved') + ' — what this hive runs is proven, not inferred from its tag (#26127)') + '">✓ verified</span>';
+          } else if (h.channelDigestVerdict === 'drifted') {
+            digestChip = ' <span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(239,108,0,0.12);color:var(--orange,#f59e0b);border:1px solid rgba(239,108,0,0.35);white-space:nowrap" title="' + escAttr(h.channelDigestReason || ('Running image digest ' + shortDigest(h.imageDigest) + ' does not match the ' + versionSel + ' channel digest the hub resolved')) + '">✗ drifted</span>';
+          }
+          var shaLine = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(shaMsg) + '">' + esc(sha) + '</span>' + status + behindBadge + digestChip + (driftDot ? ' ' + driftDot : '');
           /* The interrupt action is offered on the same terms as Upgrade
              now: the hub enforces owner/admin on the POST, the card only
              hides it from readers who could not click it anyway. */

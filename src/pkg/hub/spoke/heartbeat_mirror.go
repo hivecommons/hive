@@ -134,10 +134,11 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"StartedAt":         mirrorFieldMirrored,
 	"Timestamp":         mirrorFieldMirrored,
 	// Build and deployment.
-	"Version":   mirrorFieldMirrored,
-	"GitHash":   mirrorFieldMirrored,
-	"GitBranch": mirrorFieldMirrored,
-	"ImageRef":  mirrorFieldMirrored,
+	"Version":     mirrorFieldMirrored,
+	"GitHash":     mirrorFieldMirrored,
+	"GitBranch":   mirrorFieldMirrored,
+	"ImageRef":    mirrorFieldMirrored,
+	"ImageDigest": mirrorFieldMirrored,
 	// Agents, governor, stats.
 	"ACMMLevel":              mirrorFieldMirrored,
 	"Agents":                 mirrorFieldMirrored,
