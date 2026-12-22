@@ -11,6 +11,7 @@ import (
 func stageTrackerHumanGateJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
+		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_WORD"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
@@ -27,10 +28,12 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerHumanGateVerbs"),
 		jsFunc(t, html, "stageTrackerHumanGateStatusText"),
 		jsFunc(t, html, "stageTrackerHumanGateTip"),
-		jsFunc(t, html, "finisherWhy"),
+		jsFunc(t, html, "stageTrackerFinisherWhy"),
 		jsFunc(t, html, "stageTrackerNeedsHumanInnerHtml"),
 		jsFunc(t, html, "stageTrackerNeedsHumanOf"),
 		jsFunc(t, html, "stageTrackerNeedsHumanOnlyTip"),
+		jsFunc(t, html, "stageTrackerGateStatusSpan"),
+		jsFunc(t, html, "stageTrackerGateWrapHtml"),
 		jsFunc(t, html, "stageTrackerNeedsHumanOnlyHtml"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbState"),
 		jsFunc(t, html, "stageTrackerHumanGateVerbHtml"),

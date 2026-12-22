@@ -870,7 +870,10 @@
     // to work through, so the dashboard must not dress it as a human call.
     const STAGE_TRACKER_HUMAN_MODS = ['hold', 'unauthorized', 'needs-human', 'needs-decision', 'needs-rebase', 'blocked', 'stalled'];
     // The modifiers the one human-gate pill absorbs when a row renders it.
-    const STAGE_TRACKER_GATE_MODS = ['hold', 'needs-human', 'needs-decision'];
+    // The modifiers that only ever ride the one needs-human pill, never a
+    // modifier pill of their own.
+    const STAGE_TRACKER_ASK_MODS = ['needs-human', 'needs-decision'];
+    const STAGE_TRACKER_GATE_MODS = ['hold'].concat(STAGE_TRACKER_ASK_MODS);
     // The pill says what happened in words ("stage ↓" read as a sort glyph,
     // hivecommons/hive#17335); after a push it says what caused the fall.
     const STAGE_TRACKER_HANDLED_TEXT = 'stage reset', STAGE_TRACKER_HANDLED_PUSH_TEXT = 'stage reset by push';
@@ -1134,7 +1137,7 @@
       // rendering (operator, 2026-12-21). A row that also carries another
       // modifier keeps that modifier's own pill.
       const mods = allMods.slice()
-        .filter(m => m !== 'needs-human' && m !== 'needs-decision')
+        .filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) < 0)
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
         .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
       if (!mods.length) return lead;

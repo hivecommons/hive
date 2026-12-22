@@ -198,13 +198,13 @@
     // second chip of its own).
     function stageTrackerHumanGateTip(reasons, item) {
       const lines = (reasons || []).map(r => r.key + ': ' + r.tip);
-      const why = finisherWhy(item);
+      const why = stageTrackerFinisherWhy(item);
       if (why) lines.push('finishing: ' + why);
       return lines.join('\n');
     }
     // The server's "a person must finish this" reason (payload finisher,
     // from the status refresh rather than the current step). '' otherwise.
-    function finisherWhy(item) {
+    function stageTrackerFinisherWhy(item) {
       if (!item || item.finisher !== 'person') return '';
       const why = [item.finisher_verb, item.finisher_reason].filter(Boolean).join(' — ');
       return 'Hive cannot finish this on its own' + (why ? ': ' + why : '');
@@ -239,8 +239,8 @@
       if (Number(item.stage) >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110)) return '';
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       if (mods.indexOf('merged') >= 0 || mods.indexOf('draft') >= 0) return '';
-      const asked = item.needs_human === true || mods.indexOf('needs-human') >= 0 || mods.indexOf('needs-decision') >= 0;
-      let tip = finisherWhy(item);
+      const asked = item.needs_human === true || mods.some(m => STAGE_TRACKER_ASK_MODS.indexOf(m) >= 0);
+      let tip = stageTrackerFinisherWhy(item);
       if (!tip && asked) {
         const ask = (typeof stageTrackerHumanAttentionOf === 'function' && stageTrackerHumanAttentionOf(item))
           || (typeof stageTrackerNeedsHumanAsk === 'function' && stageTrackerNeedsHumanAsk(item)) || null;
@@ -258,8 +258,7 @@
       if (!fact || fact.gate) return '';
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const tip = fact.tip;
-      if (!tip) return '';
-      const folded = mods.filter(m => m === 'needs-human' || m === 'needs-decision').map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
+      const folded = mods.filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) >= 0).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
       const inner = stageTrackerNeedsHumanInnerHtml();
       const fullTip = tip + (folded.length ? ' · also flagged: ' + folded.join(', ') : '');
@@ -268,8 +267,18 @@
       const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
       const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
         ? stageTrackerDecisionTriggerHtml(ask, inner, fullTip, 'ham-gate-status ham-mod-ask')
-        : `<span class="ham-gate-status ham-mod-ask" title="${esc(fullTip)}" aria-label="${esc(STAGE_TRACKER_GATE_WORD)}">${inner}</span>`;
-      return `<span class="ham-human-gate ham-human-gate-only" data-ham-gate="${esc(key)}" role="group" aria-label="${esc(STAGE_TRACKER_GATE_WORD)}">${status}</span>`;
+        : stageTrackerGateStatusSpan(fullTip, STAGE_TRACKER_GATE_WORD, inner);
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate ham-human-gate-only', '', STAGE_TRACKER_GATE_WORD, status);
+    }
+    // The gate pill's two shared fragments, so the gated pill and the
+    // status-only pill cannot drift apart in class string, aria-label or
+    // wrapper shape: the status span (no decision popover to open) and the
+    // outer group wrapper. `attrs` is pre-escaped extra attributes.
+    function stageTrackerGateStatusSpan(tip, label, inner) {
+      return `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(label)}">${inner}</span>`;
+    }
+    function stageTrackerGateWrapHtml(key, cls, attrs, label, body) {
+      return `<span class="${cls}" data-ham-gate="${esc(key)}"${attrs} role="group" aria-label="${esc(label)}">${body}</span>`;
     }
     // Pure: whether a verb is enabled for this viewer and why not. The
     // row's own lead actions (server-judged delegate, approve) are trusted
@@ -356,7 +365,7 @@
       const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(shown) : null;
       const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
         ? stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')
-        : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text)}">${inner}</span>`;
+        : stageTrackerGateStatusSpan(tip, text, inner);
       const visibleCount = stageTrackerHumanGateVisible();
       const shownVerbs = offered.slice(0, visibleCount);
       const moreVerbs = offered.slice(visibleCount);
@@ -372,7 +381,7 @@
       const flightWhy = typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '';
       const flightWord = flightWhy ? String(stageTrackerMidFlightOf(shown).text).trim() : '';
       const wait = flightWhy ? `<span class="ham-gate-wait" data-ham-gate-wait="${esc(String(stageTrackerMidFlightOf(shown).kind || ''))}" title="${esc(flightWhy)}" role="status">waiting on ${esc(flightWord)}</span>` : '';
-      return `<span class="ham-human-gate" data-ham-gate="${esc(key)}" data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}" role="group" aria-label="${esc(text)}">${status}${wait}${acts}${more}</span>`;
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + wait + acts + more);
     }
     // The pill's optimistic state after one of its verbs ran: the status
     // reads "settling…" until the next snapshot re-renders the row.
