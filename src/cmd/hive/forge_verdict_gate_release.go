@@ -186,7 +186,7 @@ func releaseForgeVerdictGate(ctx context.Context, cfg *config.Config, gate *writ
 		}
 	}
 	for _, label := range release {
-		if err := labeler.RemoveLabel(ctx, owner, name, pr.Number, label); err != nil {
+		if err := labeler.RemoveLabel(ctx, owner, name, pr.Number, label); err != nil { // writeback:gated
 			if errors.Is(err, writeback.ErrSuppressed) {
 				logger.Info("forge verdict gate release: write-back gate refused; leaving the gate",
 					"repo", pr.Repo, "pr", pr.Number, "label", label)
