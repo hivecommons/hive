@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.4)
+
+### Fixed
+
+- The contributor queue no longer treats an old completion verdict as a reason to close an issue that Hive verified still needs work. Live claims and other queue checks still apply ([#25929](https://github.com/hivecommons/hive/issues/25929)).
+
 ## 2026-12-22 (v6.361.3)
 
 ### Fixed
