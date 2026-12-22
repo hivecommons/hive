@@ -351,6 +351,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: go vet ./... ./crux/...
 
+      # #26082: every file of the inception e2e suite (./test, the
+      # runs_e2e*/e2e_helpers tests) carries //go:build integration, so the
+      # Vet step above type-checks none of it and no CI lane ever passed
+      # -tags integration for this package — the suite could stop compiling
+      # (a helper rename, a broken import, API drift in a package it uses)
+      # with every check green, surfacing only when someone next ran the
+      # manual `just e2e-runs` targets against a live hive. go vet compiles
+      # the tagged test files without running a single test, so this stays
+      # hermetic — no network, no HIVE_URL, no live endpoint — and the #4402
+      # rationale (a plain `go test ./...` never blocks on an unreachable
+      # endpoint) is untouched. extwork/* needs a second tag the flue/omp
+      # smoke lanes own, and mock_vllm is untagged, so `integration` alone
+      # compiles exactly the suite the Vet step cannot see.
+      - name: Vet the integration-tagged e2e suite (#26082)
+        if: steps.select.outputs.run == 'true'
+        run: go vet -tags integration ./test/...
+
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
       # If that stops happening the Cost panel silently drifts from reality,
