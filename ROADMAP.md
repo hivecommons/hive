@@ -642,7 +642,11 @@ Candidate themes, deliberately not committed — see the
 - Memory and learning maturation: durable, auditable priming from retro
   findings and curated knowledge.
 - Kubernetes-native, policy-isolated agent sandboxes where that
-  complexity is justified.
+  complexity is justified: shipped opt-in on the `v6` line as the
+  [Substrate runtime](src/docs/sandbox-isolation.md#running-sandboxed-kicks-in-a-substrate-actor)
+  ([ADR-0026](src/docs/adr/0026-sandbox-runtime-selection.md)); remaining
+  scope and graduation from opt-in are tracked in
+  [#26155](https://github.com/hivecommons/hive/issues/26155).
 
 ## Documentation publication
 
