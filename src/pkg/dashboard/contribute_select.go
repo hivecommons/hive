@@ -998,6 +998,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// refused at commit on an earlier pass of this ready is held too, so the
 	// rescan offers the next candidate instead.
 	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	// An issue a lane worker holds through the role-work claim endpoint is
+	// held too, whatever login the worker runs under (#26157).
+	h.addLaneIssueHolds(activeIssues, status.Repos)
 	for key, reason := range pass.refusedAtCommit {
 		if _, held := activeIssues[key]; !held {
 			activeIssues[key] = issueHoldRefusedAtCommit + reason
@@ -2165,6 +2168,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		assignment.BundleKeys = bundleKeys
 	}
+	// One issue, one worker (#26157): the lane's claim endpoint decides under
+	// the same lock, so a lane claim and this assignment of one issue at the
+	// same instant cannot both be granted. A lane worker that claimed the
+	// issue since the candidate scan wins, and the scan runs again.
+	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
+	if laneHolder != nil {
+		unlockIssue()
+		return h.issueLaneHeldAtCommit(c, pass, chosen.repoFull, chosen.number, chosen.ref.Key(), *laneHolder)
+	}
 	c.mu.Lock()
 	c.currentTask = assignment
 	c.currentTaskGen = gen
@@ -2187,6 +2199,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	c.credentialDelivered = false
 	c.tokenMintedAt = time.Time{}
 	c.mu.Unlock()
+	unlockIssue()
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
 	// reconnect can be validated against what the hub actually issued — the exact
