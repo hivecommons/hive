@@ -39,7 +39,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Work | Status | Reader-facing outcome | Primary record |
 |---|---|---|---|
 | Token-metering sourcing | Design decision recorded; not a claim of full cutover | Reuse backend parsers while retaining Hive attribution, budgets, and price labels. | [ccusage design](design/token-metering-ccusage.md) |
-| Non-GitHub forge integration | Adapters available; complete hive operation not supported | Separate tracker/forge policy from GitHub-specific enumeration before widening deployment support. | [ADR-0005](adr/0005-forge-abstraction.md) |
+| Non-GitHub forge integration | Adapters available; complete hive operation not supported | Decide between one proving exercise and an adapter-only tier ([#26029](https://github.com/hivecommons/hive/issues/26029)); the [forge readiness bar](forge-readiness.md) is what either decision is measured against, and the adapter work itself stays tracked under [#22066](https://github.com/hivecommons/hive/issues/22066). | [ADR-0005](adr/0005-forge-abstraction.md), [#26029](https://github.com/hivecommons/hive/issues/26029) |
 | Contributor distribution | Homebrew route shipped; later phases separate | Make installing and connecting contributor compute easier. | [Distribution roadmap](https://github.com/hivecommons/hive/blob/v5/docs/contribute-distribution-roadmap.md) |
 
 ## Later
