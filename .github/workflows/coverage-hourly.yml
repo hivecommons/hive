@@ -93,7 +93,13 @@ jobs:
     # Bound setup, the race-enabled test pass and report generation together.
     # The dashboard suite can exceed Go's former ten-minute package timeout
     # under runner contention; leave time for it to finish and report a verdict.
-    timeout-minutes: 30
+    # 40 since #26077: the un-sharded dashboard binary alone measured 1054s,
+    # 1184s and 1196s on three GREEN runs (runs 51112060611, 50790432537,
+    # 50707865685), so slow-pool runs were killed by the 1200s go-test timeout
+    # mid-suite and filed as "tests failing". With the go-test timeout raised
+    # to 1800s below, a 30-minute job cap would cancel the run before the
+    # report step could turn the outcome into a verdict.
+    timeout-minutes: 40
     # Surfaced so create-issue-on-coverage-drop can report WHAT failed and on
     # WHICH commit (#3903). Without these the filed issue could only say
     # "packages below 90%" and quote github.sha — the SHA of the branch that
@@ -194,7 +200,14 @@ jobs:
         id: cover
         continue-on-error: true
         run: |
-          go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -coverprofile=coverage.out -count=1 -timeout 1200s \
+          # -timeout 1800s (#26077): 1200s was set in #20884 when the dashboard
+          # suite needed well under it; it has since grown past the cap on green
+          # runs (1054s-1196s measured across runner pools), so the binary was
+          # killed mid-suite — "TESTS FAILING" with a different test named each
+          # time and no assertion failure — and the gate could not score the
+          # package. The pre-merge half of this gate (v2-tests.yml) is
+          # unaffected: it shards the suite with 10 minutes per shard.
+          go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -coverprofile=coverage.out -count=1 -timeout 1800s \
             2>&1 | tee race-run.log
           exit "${PIPESTATUS[0]}"
 

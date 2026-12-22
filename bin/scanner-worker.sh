@@ -94,6 +94,12 @@
 #                                (default 120)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
+#   HIVE_SCANNER_PR_COVER_CHECK  `1` (default) re-checks, immediately before the
+#                                agent's `gh pr create` on a claimed ISSUE,
+#                                whether an open pull request already closes
+#                                it, and stops the turn with outcome `covered`
+#                                instead of opening a duplicate
+#                                (bin/hive-pr-cover-gh.sh); `0` disables it.
 #   HIVE_SCANNER_POLICY          scanner policy handed to the agent
 #
 # The token is sent to curl through --config on stdin, never on the command
@@ -147,6 +153,18 @@ HELD_SEEN_FILE="$STATE/held-seen"
 # The agent's structured outcome for the turn (see read_turn_outcome). The
 # worker clears it before each turn and reads it after a turn that exited 0.
 OUTCOME_FILE="$STATE/turn-outcome"
+# The pre-create cover check (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157):
+# the `gh` the agent runs while it works a claimed issue lives in GH_SHIM_DIR,
+# and a refused `gh pr create` leaves the covering pull request in COVER_FILE.
+# The worker clears the file before each turn and reads it after the turn,
+# whatever the agent's exit code.
+COVER_FILE="$STATE/turn-cover"
+GH_SHIM_DIR="$STATE/gh-shim"
+PR_COVER_CHECK="${HIVE_SCANNER_PR_COVER_CHECK:-1}"
+# The lane `source` of an issue (a pull request row is rework or fix work,
+# which pushes to an existing head and opens nothing).
+LANE_SOURCE_ISSUE="issues"
+AGENT_ENV=()
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
@@ -415,7 +433,10 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # next claim, and a record this worker's own instance left behind is answered
 # as a renewal, so both print an empty holder and the row is claimed, not
 # skipped. A record with no readable expiry stays held: nothing here can call
-# it lapsed. The separator matters: bash's `read` treats a tab as
+# it lapsed. The expiry is read by lane_claim_expiry (bin/lib/lane-claims.sh),
+# which knows the "Z" form and the local-offset form ("...-05:00") the hive has
+# also sent: jq's fromdateiso8601 alone read every offset stamp as unreadable,
+# so a lapsed record in that shape stayed held. The separator matters: bash's `read` treats a tab as
 # IFS whitespace, so a run of tabs collapses and an item with an EMPTY
 # claimed_by shifted its title into claimed_by — every titled unclaimed item
 # then read as held and the worker skipped the whole lane. 0x1f is not IFS
@@ -426,8 +447,8 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # reach this printer or the claim loop.
 lane_rows() {
   jq -r --arg allow "$REST_SOURCES" --arg me "$LANE_CLAIMS_INSTANCE" \
-    "$REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
-    | ((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null)) as $expiry
+    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
+    | (.claim_expires_at | lane_claim_expiry) as $expiry
     | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
     | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
        ((.title // "") | gsub("[\\n\\r]"; " ")), (.source // ""), (.stage // "")]
@@ -502,6 +523,10 @@ Hard rules:
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
   out of scope), say so in your exit message instead of forcing a change.
+- If gh pr create is refused because an open pull request already closes this
+  issue (reason=issue_covered_by_open_pr), another worker got there first: do
+  not retry, do not open the pull request another way and do not push to that
+  pull request. Stop; the worker records the outcome.
 - If the item is a pull request with nothing left to push, do not exit as a
   silent no-op and do not close it: write ONE line to the Outcome file named
   above and stop.
@@ -531,10 +556,14 @@ run_agent() {
   # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
   # returns as soon as TERM arrives, and the trap kills the agent, kills the
   # renewer and releases the claim.
+  #
+  # AGENT_ENV is the pre-create cover check's environment for a claimed issue
+  # (prepare_cover_check); empty for every other item.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+      "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
   fi
   AGENT_PID=$!
@@ -588,6 +617,51 @@ read_turn_outcome() {
   esac
 }
 
+# prepare_cover_check sets AGENT_ENV for one turn. For a claimed ISSUE it puts
+# a `gh` first on the agent's PATH that re-checks, immediately before
+# `gh pr create`, whether an open pull request already closes the issue
+# (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157): the hive refuses a second
+# claim, but a pull request another worker opened while this turn was running
+# is only visible at the moment of the create. For every other item, with the
+# check switched off, or on a machine with no gh, the agent's environment is
+# left as it is.
+prepare_cover_check() { # <repo> <number> <source>
+  local repo="$1" number="$2" source="$3" real_gh
+  AGENT_ENV=()
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  [[ "$PR_COVER_CHECK" != "0" && "$source" == "$LANE_SOURCE_ISSUE" ]] || return 0
+  real_gh="$(command -v gh 2>/dev/null || true)"
+  if [[ -z "$real_gh" || "$real_gh" == "$GH_SHIM_DIR/gh" ]]; then
+    log "no gh on PATH: $repo#$number runs without the pre-create cover check"
+    return 0
+  fi
+  mkdir -p "$GH_SHIM_DIR"
+  printf '#!/bin/bash\nexec %q "$@"\n' "$BIN_DIR/hive-pr-cover-gh.sh" >"$GH_SHIM_DIR/gh"
+  chmod +x "$GH_SHIM_DIR/gh"
+  AGENT_ENV=(
+    "PATH=$GH_SHIM_DIR:$PATH"
+    "HIVE_PR_COVER_REAL_GH=$real_gh"
+    "HIVE_PR_COVER_REPO=$repo"
+    "HIVE_PR_COVER_NUMBER=$number"
+    "HIVE_PR_COVER_FILE=$COVER_FILE"
+  )
+}
+
+# read_cover_outcome reads what a refused `gh pr create` left in COVER_FILE
+# and sets COVERED_BY to the covering pull request (`owner/repo#n url`), or to
+# nothing when the create was not refused. The file is consumed.
+read_cover_outcome() {
+  local line="" word rest
+  COVERED_BY=""
+  [[ -r "$COVER_FILE" ]] || return 0
+  IFS= read -r line <"$COVER_FILE" || true
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  if [[ "$word" == "covered" && -n "$rest" ]]; then
+    COVERED_BY="$rest"
+  fi
+}
+
 release_claim() { # <repo> <number> <outcome> [outcome-arg]
   local repo="$1" number="$2" outcome="$3" arg="${4:-}"
   CURRENT_REPO=""
@@ -595,6 +669,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg]
   case "$outcome" in
     superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
     no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
     *) lane_claims_release "$repo" "$number" "$outcome" ;;
   esac
   case "$LANE_CLAIM_STATUS" in
@@ -835,6 +910,7 @@ one_cycle() {
 
   local turn_rc=0
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
   run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
 
   stop_renewer
@@ -842,6 +918,16 @@ one_cycle() {
   presence_clear_item "scanner-${WORKER_ID}"
   presence_beat "scanner-${WORKER_ID}"
 
+  # A refused `gh pr create` is the turn's outcome whatever the agent exited
+  # with: the issue is covered by another worker's open pull request, so the
+  # claim is released as `covered`, not as a completed or a failed turn.
+  read_cover_outcome
+  if [[ -n "$COVERED_BY" ]]; then
+    rm -f "$OUTCOME_FILE" 2>/dev/null || true
+    log "stopped $chosen_repo#$chosen_number before opening a duplicate pull request (outcome=covered: $COVERED_BY)"
+    release_claim "$chosen_repo" "$chosen_number" covered "$COVERED_BY"
+    return 0
+  fi
   if [[ "$turn_rc" == "0" ]]; then
     read_turn_outcome
     log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"

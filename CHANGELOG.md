@@ -11,6 +11,45 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.15)
+
+### Fixed
+
+- A dependency bot's pull request is no longer handed to a person, with a comment blaming the update and a `needs-human` label, while every one of its failing checks is also red on the base branch; a hand-off posted before the base was known to be red is taken back ([#26104](https://github.com/hivecommons/hive/issues/26104)). The hive already showed such a pull request as waiting for the base branch to recover, so the comment's advice to fix, pin or close the update was wrong.
+
+## 2026-12-22 (v6.365.14)
+
+### Fixed
+
+- Hub mode (`HIVE_MODE=hub`) now wires the same runtime observability and tracing as a spoke: the cgroup-derived `GOMEMLIMIT`, the loopback-only pprof listener, the periodic `mem:` log lines, and the `otel` block from hive.yaml, which was previously silently ignored for a hub ([#26087](https://github.com/hivecommons/hive/issues/26087)). The hub is the fleet's single control plane, yet it was the one hive process with none of these runtime signals — a colony.db/registry heap leak rode the container limit to an OOM kill with no profile and no memory trend in the logs, and an operator who turned tracing on fleet-wide got spans from every spoke and zero from the coordinator. Hub spans default to `service.name: hub` so they are distinguishable from spoke spans in a shared collector.
+
+## 2026-12-22 (v6.365.13)
+
+### Fixed
+
+- Stage-engine state now survives a hosted-spoke rolling update ([hivecommons/hive#25959](https://github.com/hivecommons/hive/issues/25959)). A rollout runs two pods over one ReadWriteMany `/data`, and the stage-label and sticky-label-removal stores each loaded the shared JSON once and later wrote their whole in-memory map back through one fixed `.tmp` path: whichever pod saved last silently dropped the other's records (nudge counts and caps, regression/stall/entry comment deduplication, adoption and supersession marks, sticky-label removals — so a person's label removal could be re-added and a restart's worth of nudges re-posted), and two saves sharing the temp path could publish a torn file that the next load read as empty. Both stores now take a best-effort cross-process lock, re-read and merge the file before every write (per-item newest-observation-wins, with tombstones so a dropped item is not resurrected), and replace it through `pkg/atomicfile` (unique temp name, fsync, rename, directory sync); sticky-label save failures are logged instead of silently dropped. The pod also flushes the stage-label store at shutdown, so the replacement picks up the outgoing pod's last sweep.
+- The contributor quota publisher no longer hides failed writes: when a quota reading or presence marker cannot be written (unwritable pool directory, full disk), it logs a throttled `contributor quota publish failed` warning and keeps a `<poolKey>.publisher-health.json` file with the last success, last error and counts, so an operator can tell a working publisher from one that is landing nothing. `hive-quota-publisher` now writes its warnings as leveled JSON with secrets scrubbed ([#26033](https://github.com/hivecommons/hive/issues/26033)).
+- Reviewer farms no longer queue behind each other on the hive. External review verdicts are serialised per pull request head instead of across the whole hive, so verdicts for different heads are posted and recorded at the same time (two for the same head stay ordered and the second is still refused `duplicate`); the forge calls on the verdict route each have a deadline, a verdict that waits more than 5 seconds behind another on its head answers `503` `status:"overloaded"` with `Retry-After` instead of hanging, the hourly admission is handed back when a submission leaves nothing behind, the report directory is listed by name instead of stat'ing every historical report, and every `5xx` on the route is logged once. A reviewer claim builds the one queue entry it asks about instead of rebuilding the whole review queue, and answers `held` from the claim store first; a verdict lookup no longer normalizes every recorded aggregate. Claim times are serialised in UTC (`Z`), and the farm scripts read both the `Z` and the local-offset form and treat another holder's unreadable expiry as held, so live claims stop reading as lapsed. A worker token GitHub verified keeps its login for up to 15 more minutes while the re-check is rate limited or GitHub is unreachable (a 401 still ends it at once), a heartbeat that names the item its own instance holds renews that claim (`claims_renewed`), the claim client retries an unanswered renewal after 2 seconds, and a reviewer worker that just delivered a review reads the lane again without the poll nap. A finished review is no longer refused as a stale holder because its worker's claim lapsed mid-review: the first instance of a login to deliver a head owns it while it holds the claim or its heartbeat names the item, a second instance is refused `stale_holder` meanwhile, and a worker with neither claim nor heartbeat is still refused. The reviewer lane listing reuses the parsed verdict and dispatch files until they change (#26188).
+
+## 2026-12-22 (v6.365.12)
+
+### Security
+
+- `bin/hive-setup.sh` no longer requires the GitHub PAT, dashboard token and Anthropic key as command-line arguments: secrets are read from `HIVE_GITHUB_TOKEN` / `HIVE_DASHBOARD_TOKEN` / `ANTHROPIC_API_KEY` (with a quiet terminal prompt when no PAT is supplied), so they are no longer world-readable in `ps(1)` for the whole install or saved in the operator's shell history; the old flags still work but warn (#26058).
+- The docker-compose file generated by `bin/hive-setup.sh` no longer publishes port 7681 (the raw writable ttyd terminal of the credential-holding container) on all host interfaces; it now publishes only the authenticating dashboard port `3001:3001`, matching the tracked `src/docker-compose.yaml` SECURITY decision, and the install's success message points at the authenticated `:3001/terminal` path instead of the raw port. A new CI guard (`src/deploy/test_setup_script_port_boundary.sh`) reads the generated template and fails if a future edit reintroduces the publish (#26078).
+
+## 2026-12-22 (v6.365.11)
+
+### Fixed
+
+- **One issue is no longer worked twice by a lane worker and a relay** ([#26157](https://github.com/hivecommons/hive/issues/26157)). A farm worker's claim on the role-work lane (`POST /api/contribute/role-work/claim`) and a relay's task selection kept separate books, so the same issue was handed out twice and ended with two open pull requests (four issues on 2026-12-22). A live lane claim on an issue now makes selection skip it and hand out the next one, for every relay including one under the claim holder's own login; a relay's live task makes a lane claim answer `409 held` naming the relay; and both decide under one lock, so a claim and a selection at the same instant end with one holder. A lane claim on an issue is also decided by the admission ladder the listing uses, at claim time, plus a live read of the forge: an issue the listing would withhold (an open pull request covers it, a tracker, a cooldown, a hold) answers `not_in_lane` with `withheld_reason`. The lane listing names a relay holder in `claimed_by`. Worker side: `bin/scanner-worker.sh` and the contributor `gh` wrapper re-check, immediately before `gh pr create`, whether an open pull request already closes the issue, and stop with a recorded outcome (`covered` on the lane release, `no_work_needed` from a relay) instead of opening a duplicate. Operators: the script-side check takes effect when scanner workers are restarted from the new checkout and when relay images carrying the new `gh` wrapper roll out; `HIVE_SCANNER_PR_COVER_CHECK=0` and `HIVE_PR_COVER_CHECK=off` switch it off.
+
+## 2026-12-22 (v6.365.10)
+
+### Fixed
+
+- The `github.requests` metric's `endpoint` label and the REST accounting rows keyed by the same string are now bounded: free-form GitHub REST path suffixes — file paths under `contents`, branch and tag names under `git/ref`, `branches` and `releases/tags`, compare ranges, logins — collapse to single templated placeholders, a segment-count backstop degrades anything untemplated to `{truncated}`, and the in-memory event log is capped, so metric series and accounting rows no longer grow per file, branch or org touched (#26021). The forgestate metrics' `repo` label is documented as the configured watched-repo enum it draws from.
+
 ## 2026-12-22 (v6.365.9)
 
 ### Fixed

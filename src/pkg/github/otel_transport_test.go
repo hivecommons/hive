@@ -365,10 +365,18 @@ func TestOTelTransport_EndpointLabelBoundedAcrossFilePaths(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// The meter is process-global and never reset, so earlier tests in the
+	// same binary may already have recorded requests on this endpoint
+	// template under other callers or statuses. Snapshot the baseline with
+	// the same caller/endpoint/status filters the assertion uses, or those
+	// series inflate the expected delta without ever counting toward it.
 	before := collectMetrics(t, reader)
 	var templateBefore int64
 	if m, ok := before[MetricGitHubRequests]; ok {
-		templateBefore = sumInt64(t, m, attribute.String("endpoint", "/repos/{owner}/{repo}/contents/{path}"))
+		templateBefore = sumInt64(t, m,
+			attribute.String("caller", "governor"),
+			attribute.String("endpoint", "/repos/{owner}/{repo}/contents/{path}"),
+			attribute.String("status", "200"))
 	}
 
 	client := &http.Client{Transport: githubTransportChain(http.DefaultTransport)}
