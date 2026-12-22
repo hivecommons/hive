@@ -14,8 +14,10 @@
  * cross-process flock cannot be taken.
  *
  * Time is a scaled discrete clock: one tick is 15 production minutes, so
- *   TTL    = 2 ticks  (clankerLaneClaimTTL = 30 min; hub.clanker_lane_claim_ttl_s)
- *   SETTLE = 1 tick   (clankerLaneSettleWindow = 15 min)
+ *   SETTLE = 1 tick   (clankerLaneSettleWindow = 15 min, the tick's anchor)
+ *   TTL    = 2 ticks  (a hive configured with hub.clanker_lane_claim_ttl_s = 1800;
+ *                      the key defaults to 60 s with a 15 s floor, and the 30 min
+ *                      clankerLaneClaimTTL constant is only the no-config fallback)
  *
  * Workers (holders are composed server-side as login or login#instance):
  *   W0 = "alice#w0" — a farm worker of login alice

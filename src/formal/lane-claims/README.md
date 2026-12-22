@@ -33,7 +33,7 @@ environment had no Spin); the workflow's Spin runs are authoritative and
 report the current state counts.
 
 Per the formal-verification workstream's rule
-([ROADMAP.md](../../../../ROADMAP.md), v5): **changes to the modeled
+([ROADMAP.md](../../../ROADMAP.md), v5): **changes to the modeled
 protocol update this model in the same PR.**
 
 ## Model ↔ code mapping
@@ -55,7 +55,7 @@ protocol update this model in the same PR.**
 | `W2` (`bob`) | a relay with no instance string, advertised fan-out 2 (`relayFanoutCapacity`) |
 | instance limit (`lim`) | `clankerLaneCapacity`: the relay's advertised fan-out, bounded by the grant |
 | `ll` / `count_login_alice` | `clankerGrantMaxRunners` + `countByLoginLocked` / `holderBelongsToLogin` |
-| `TTL=2`, `SETTLE=1` | `clankerLaneClaimTTL` / `hub.clanker_lane_claim_ttl_s` (30 min) and `clankerLaneSettleWindow` (15 min); one tick is 15 production minutes |
+| `TTL=2`, `SETTLE=1` | `clankerLaneClaimTTL` / `hub.clanker_lane_claim_ttl_s` and `clankerLaneSettleWindow` (15 min); one tick is 15 production minutes, anchored on the fixed settle window. The claim TTL is configurable: `hub.clanker_lane_claim_ttl_s` defaults to 60 s with a 15 s floor (`config.DefaultClankerLaneClaimTTLS`), and the 30-min `clankerLaneClaimTTL` constant is only the fallback for a store built with no config. `TTL=2` ticks (30 min) models a hive configured with `ttl_s=1800`; on the default 60 s the claim TTL is far shorter than the settle window, inverting the modelled TTL:settle ratio |
 | `closed[item]` | the item leaving the lane (a closed issue or merged PR is not claimable) |
 | `MAXHEAD=2`, `HORIZON=8` | finite bounds: a head is either the settlement's head or a different one; eight ticks cover claim → renew → expire → retake → release → settle → lapse → retake |
 
@@ -72,7 +72,7 @@ cannot reset its grant's `max_runners` by minting instance strings.
 
 | ID | Run | Expected | Assertion |
 |---|---|---|---|
-| P1 | `p1_single_holder` | pass | At most one live holder per item, across every process view. |
+| P1 | `p1_single_holder` | pass | At most one live holder per item. Built with no defines, so the second process view is compiled out: `holder[i]` is one slot per item, so the single-view invariant is pinned structurally — the assertion cannot fail by representation. The cross-view case (two process views disagreeing) is exactly the `w_lock_timeout` witness below. |
 | P2 | `p2_held_names_live` | pass | A `held` refusal always names a LIVE holder: the record was pruned before the decision, so a lapsed record never blocks — the #25906 lane contract that a past `claim_expires_at` is takeable. |
 | P3 | `p3_fleet_cap` | pass | A worker instance holds at most its fan-out, and a login's whole fleet of instances holds at most the grant's `max_runners` (`-DCAPS`: two items, the second `alice#` worker, the settle/close events compiled out — they only ever suppress takes, so the caps are verified on a superset of the claim behavior). |
 | P4 | `p4_settle_gate` | pass | An item released after a push is refused (`settling`) for as long as its settlement's window is live; a grant never happens while settled; and every refusal is justified (the window is live at the moment of refusal). |
@@ -133,6 +133,12 @@ keep failing.
   do-branches are the workers' interleaved requests). B's renew/release
   paths are symmetric to its claim and omitted — the witness needs only
   one holder per process view.
+- **Release heads.** `settleHead` is only ever the item's live head or 0
+  (not reported), while Go records the client-supplied `req.HeadSHA` — a
+  release may report a head that differs from the item's live one. Benign
+  for the pinned properties: in the model only a *subsequent* head move
+  lifts a settlement at a listing read, whereas Go would also lift one
+  whose recorded (mis-reported) head already differs from the live head.
 - **Lapsed records.** Pruned on the tick as well as at mutation start.
   Behaviorally identical: every reader prunes before deciding, and a lapsed
   record's only remaining reader is the lane's display read (`claimRecord`,
