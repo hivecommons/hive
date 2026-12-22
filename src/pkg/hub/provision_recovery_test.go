@@ -188,13 +188,22 @@ func TestProvisionWatcherRequeuesNeverAttemptedInsteadOfTimeout(t *testing.T) {
 			<-done
 			t.Fatalf("never-attempted record was failed: error=%q", h.Error)
 		}
-		if h.ProvisionAttemptAt != "" || h.ProvisionRequeues > 0 {
+		// Wait for the durable attempt marker, not the requeue counter: the
+		// watcher persists provision_requeues when it requeues, but the
+		// requeued job stamps provision_attempt_at only once its worker
+		// goroutine starts, which can trail the requeue by a scheduler slice.
+		// Breaking on the counter alone let the final read below see an empty
+		// marker and flake (#25976).
+		if h.ProvisionAttemptAt != "" {
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 	cancel()
 	<-done
+	// Drain the requeued job so the assertions below read a settled record,
+	// the same contract TestReconcileRequeuesQueuedJobLostToRestart uses.
+	provisionWG.Wait()
 
 	h := loadSaaSHive(id)
 	if h == nil {
@@ -206,9 +215,11 @@ func TestProvisionWatcherRequeuesNeverAttemptedInsteadOfTimeout(t *testing.T) {
 	if h.ProvisionAttemptAt == "" {
 		t.Error("never-attempted record was not requeued (no attempt marker)")
 	}
-	// The watcher polls every few ms, so a slow scheduler can let it requeue
-	// again before this goroutine observes the first one; what matters is that
-	// the record was requeued at least once and stays within the retry bound.
+	// The in-memory requeued marker keeps the watcher to one requeue per
+	// process while the job waits for a slot, and the attempt marker stops
+	// requeues once the job starts; the assertion stays a bound, not an exact
+	// count, because what it proves is "requeued at least once, within the
+	// retry cap".
 	if h.ProvisionRequeues < 1 || h.ProvisionRequeues > maxProvisionRequeues {
 		t.Errorf("provision_requeues = %d, want 1..%d", h.ProvisionRequeues, maxProvisionRequeues)
 	}

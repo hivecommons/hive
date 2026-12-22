@@ -171,3 +171,10 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 | `stageTrackerEventHtml` with auto-collapse on (`tracker-motion.js`) | the row's event line, open for 30 s then tucked into a ⬡-i button | the line itself unchanged; the button adds `aria-label` *Hive note* (2) | `TestStageTrackerNoteTuckNode` |
 | `stageTrackerNoteTitle` | the button's tooltip | the line and its age: *Hive: moved to CI / Review · 2m ago* (≤ line + 3) | same |
 | `stageTrackerNoteTuckSectionHtml` (`tracker-sound.js`) | ⚙ → Hive notes | title (2), hint (≈ 70), *Auto-collapse hive notes (default on)* (5) | `TestStageTrackerNoteTuckWiring` |
+
+## Rows arriving and leaving (hivecommons/hive#25864)
+
+| Builder | Reaches | Words | Held by |
+|---|---|---:|---|
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_NEW` (`tracker-motion.js`) | a visually hidden `.ham-row-say` word on a row that just arrived, removed when its flash ends; screen readers only, nothing visible | *new* (1) | `TestStageTrackerRowMovementWiring`, `stage_tracker_row_movement.test.js` |
+| `stageTrackerRowSay` with `STAGE_TRACKER_ROW_SAY_GONE` | the same hidden word on a row held before it leaves the list | *removed* (1) | same |

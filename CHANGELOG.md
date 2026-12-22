@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.363.1)
+
+### Fixed
+
+- The duplicate-fix escalation's `needs-human` park now clears with its cause: when the keeper PR it asked the owner to pick against closes or merges, the supersession release recognises the duplicate-fix notice and lifts the hive-applied label (with `hive/supersession-pending`), so a green PR no longer waits on a person to strip the label by hand (#25966).
+- The contributor-hub "fix-pr dispatch orphaned by a dropped connection; requeued" line now logs at Info instead of Warn, so a relay socket that drops mid-dispatch no longer files a fleet-wide `unclassified_error_repeated` self-report against the hive when it flaps; the requeue itself (no attempt counted, no backoff) and the scheduler's own Info-level "fix queue release" event are unchanged ([#25984](https://github.com/hivecommons/hive/issues/25984)).
+- Stage labels are now mutually exclusive by construction: the label plan removes every `stage/NNN-*` label other than the stage it derived in the same write that lands the correct one, so an item can no longer wear two stages at once (hivecommons/crux#210 wedged a PR at 085 and 070 for 40 hours). An approved, otherwise-ready PR whose only red is a required check GitHub concluded `cancelled` or `stale` is now re-run once per head through the Actions API and recorded as `check-cancelled:rerun`, so the board shows it progressing at review instead of waiting on a fixer that has nothing to fix (hivecommons/forager#145).
+
+## 2026-12-22 (v6.363.0)
+
+### Added
+
+- The desktop companion's "Transcribe on this computer and send text, not audio" mode now works end to end: hive serves `POST /api/companion/meetings/{id}/segments` and relays each transcribed utterance to Quorum's text-segment route (behind `QUORUM_COMPANION_TEXT_SEGMENTS`, documented in env-vars.md and meetings.md; the bundled Quorum is bumped to v0.7.5, the first release with it), so a person on that privacy path no longer disappears from the meeting. ([#25916](https://github.com/hivecommons/hive/issues/25916))
+
+## 2026-12-22 (v6.362.1)
+
+### Fixed
+
+- Include repository owners in pull request links on the Check if finished issue card and its exports ([hive#25933](https://github.com/hivecommons/hive/issues/25933)).
+- The external verdict rate limit now scales with the reviewer fleet a login is granted to run: a login whose `hub.clanker_agent_grants` reviewer entry sets `max_runners` may submit `max_runners` x perspectives x `review.external_verdicts.reviews_per_runner_per_hour` (default 6) verdicts an hour instead of sharing one flat 30, while a login with no runner cap keeps `reviewer_limit_per_hour`. The per-PR limit is now perspectives x `review.external_verdicts.pr_reviews_per_hour` (default 3) when that exceeds `pr_limit_per_hour`. A submission is admitted whole or not at all, and a `rate_limited` 429 carries a `Retry-After` header and `retry_after_s` naming when the same payload can be redelivered; the shipped delivery client does not act on it yet ([#25951](https://github.com/hivecommons/hive/issues/25951)).
+- A returned pull request is offered for rework once its pushed head is settled against the author, in two more cases the earlier fix ([#25960](https://github.com/hivecommons/hive/issues/25960)) missed. A head the Activity monitor row already says the author owes (`owed_by: author`: review findings, red CI or an unrebased conflict) no longer holds the shared lane even when the stage record never re-entered on it, and a rebase loop that gave up ("Rebase failed · 2/2 — needs a person") no longer counts as the hive still rebasing. Rows in that state read "any free clanker may also take it" while the lane withheld them as in flight ([#25969](https://github.com/hivecommons/hive/issues/25969)).
+- An Activity Monitor row whose item is held by a live worker (a role-work claim or a worker-presence heartbeat) now reads `Remediating` instead of `Waiting for…` / `Deferred` / an author-owned caption, drops the "waiting on @author" chip, and no longer offers "Adopt now" over that worker (hivecommons/hive#25460, #25820, #25866, #25896, #25842, #25815). The author-owned wording returns when the holder's presence expires or the claim is released.
+
 ## 2026-12-22 (v6.362.0)
 
 ### Added
