@@ -420,6 +420,11 @@ func (c *Engine) preparationOwnerHoldsSuccessor(ctx context.Context, owner, repo
 	if err != nil || c.preparationInvalidPR(front, base, false) != "" || !c.preparationCompleted(ctx, owner, repo, front, attempt) {
 		return ""
 	}
+	if c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, front, snapshot.Owner, attempt, true, c.now()) != "" {
+		// A front that can no longer use the slot (parked, pushed, red, out
+		// of time) holds nobody: admission takes the slot from it.
+		return ""
+	}
 	if ready, known := c.preparationReadiness(ctx, owner, repo, front, snapshot.Owner.Lane); !ready || !known {
 		return ""
 	}
