@@ -220,7 +220,8 @@ type Consolidation struct {
 	Reasons   []string `json:"reasons,omitempty"`
 }
 
-// Report is what Analyze returns for one repository.
+// Report is what Analyze returns for one repository. Trains are ordered by
+// their fronts under the same rule that orders the members of one train.
 type Report struct {
 	PRs    map[int]*PR `json:"prs"`
 	Trains []Train     `json:"trains,omitempty"`
@@ -427,6 +428,10 @@ func Analyze(heads []Head, opts Options) Report {
 			}
 		}
 	}
+	// Trains compete for shared limits in the order of their fronts.
+	sort.SliceStable(report.Trains, func(a, b int) bool {
+		return leads(report.Trains[a].Members[0], report.Trains[b].Members[0], standing)
+	})
 	return report
 }
 

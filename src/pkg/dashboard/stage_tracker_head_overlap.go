@@ -14,8 +14,9 @@ import (
 // The merge train (stage_tracker_merge_train.go) starts at the merge queue.
 // head_overlap is the earlier view: for every open pull request whose head
 // the hive has compared, the other open pull requests it shares code with,
-// its place in the train those relations form, and which merge will force
-// it to rebase. The comparison is cmd/hive's (pkg/proverlap, fed by the
+// its place in the merge train those relations form, and which merge will
+// force it to rebase. A pull request that relates to no other is in no
+// train and waits behind nothing. The comparison is cmd/hive's (pkg/proverlap, fed by the
 // automerge lanes' file-list reads); this file hands it the rows' facts and
 // prints the answer. It changes no stage, gate, caption or count.
 
@@ -299,7 +300,7 @@ func stageTrackerHeadOverlapNote(o *StageTrackerHeadOverlap) string {
 	}
 	parts := []string{"overlaps " + stageTrackerHeadOverlapNumbers(with)}
 	if o.Train != nil {
-		seat := "position " + strconv.Itoa(o.Train.Position) + " of " + strconv.Itoa(o.Train.Size) + " in train " + o.Train.ID
+		seat := "position " + strconv.Itoa(o.Train.Position) + " of " + strconv.Itoa(o.Train.Size) + " in merge train " + o.Train.ID
 		if o.Train.ConsolidationCandidate {
 			seat += " (consolidation candidate)"
 		}

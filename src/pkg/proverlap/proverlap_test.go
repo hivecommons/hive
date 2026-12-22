@@ -253,3 +253,64 @@ func TestAnalyzeConsolidation(t *testing.T) {
 		t.Fatalf("no facts must not be a candidate: %+v", c)
 	}
 }
+
+// Trains are the connected components of the grouping relation: disjoint
+// file sets make separate trains, a pull request that bridges two joins
+// them under the lower id, and when the bridge leaves they are two again.
+func TestAnalyzeSeveralTrainsBridgeAndSplit(t *testing.T) {
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+		head(3, "v6", known("b.go", LineRange{10, 20})),
+		head(4, "v6", known("b.go", LineRange{12, 14})),
+		head(5, "v6", known("c.go", LineRange{1, 2})),
+	}
+	report := Analyze(heads, Options{AdjacentLines: 0})
+	if len(report.Trains) != 2 || report.Trains[0].ID != "v6#1" || report.Trains[1].ID != "v6#3" ||
+		!reflect.DeepEqual(report.Trains[0].Members, []int{1, 2}) || !reflect.DeepEqual(report.Trains[1].Members, []int{3, 4}) {
+		t.Fatalf("disjoint file sets = %+v, want trains v6#1 [1 2] and v6#3 [3 4]", report.Trains)
+	}
+	if report.PRs[5].Train != nil {
+		t.Fatalf("an unrelated pull request is in no train, got %+v", report.PRs[5].Train)
+	}
+	bridge := head(6, "v6", known("a.go", LineRange{13, 13}), known("b.go", LineRange{13, 13}))
+	joined := Analyze(append(heads, bridge), Options{AdjacentLines: 0})
+	if len(joined.Trains) != 1 || joined.Trains[0].ID != "v6#1" || !reflect.DeepEqual(joined.Trains[0].Members, []int{1, 2, 3, 4, 6}) {
+		t.Fatalf("bridged = %+v, want one train v6#1 of 1,2,3,4,6", joined.Trains)
+	}
+	if again := Analyze(heads, Options{AdjacentLines: 0}); len(again.Trains) != 2 {
+		t.Fatalf("after the bridge left = %+v, want two trains again", again.Trains)
+	}
+	// Trains are listed in the order of their fronts: the train whose front
+	// is ready, then of higher priority, comes first.
+	second := Analyze(heads, Options{AdjacentLines: 0, Standing: func(n int) Standing {
+		return Standing{Ready: n == 4, Priority: map[int]int{2: 1}[n]}
+	}})
+	if second.Trains[0].ID != "v6#3" || !reflect.DeepEqual(second.Trains[0].Members, []int{4, 3}) || !reflect.DeepEqual(second.Trains[1].Members, []int{2, 1}) {
+		t.Fatalf("trains by front = %+v, want v6#3 [4 3] (ready front) before v6#1 [2 1]", second.Trains)
+	}
+}
+
+// The order's drain property: whenever a train has a ready member, its
+// front is ready, whatever the priority and age of the members that are
+// not. A front that is not ready therefore never stands before a ready one.
+func TestAnalyzeReadyMemberAlwaysFronts(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	heads := []Head{
+		head(1, "v6", known("a.go", LineRange{10, 20})),
+		head(2, "v6", known("a.go", LineRange{12, 14})),
+		head(3, "v6", known("a.go", LineRange{11, 13})),
+	}
+	for ready := 1; ready <= 3; ready++ {
+		standing := func(n int) Standing {
+			if n == ready {
+				return Standing{Ready: true, CreatedAt: t0.Add(time.Duration(n) * time.Hour)}
+			}
+			return Standing{Priority: 5, CreatedAt: t0}
+		}
+		members := Analyze(heads, Options{AdjacentLines: 0, Standing: standing}).Trains[0].Members
+		if members[0] != ready {
+			t.Fatalf("ready #%d: order %v, want it first ahead of older priority members", ready, members)
+		}
+	}
+}
