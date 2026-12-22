@@ -129,7 +129,14 @@ the new line's branch unless noted:
 9. **Docs.** Update [releases.md](releases.md#release-lines-and-the-per-line-semver-policy)
    §Release lines, [release-channels.md](release-channels.md) (which branch
    publishes which channel), the branch table in `CONTRIBUTING.md`, and the
-   line policy in `ROADMAP.md`.
+   line policy in `ROADMAP.md`. The line-status tables in
+   [roadmap.md](roadmap.md) ("Release status and operator action") and
+   `ROADMAP.md` ("Release lines at a glance") are enforced on the default
+   branch: `src/scripts/check-roadmap-lines.sh` (a job in
+   docs-link-check.yml) fails until they carry a row for every
+   `release_lines` entry, mark non-release lines as retired, and put each
+   channel word (`edge`, `candidate`, `stable`) only in the owning line's
+   row ([#26017](https://github.com/hivecommons/hive/issues/26017)).
 
 ## What it checks
 

@@ -10,14 +10,22 @@ decision record below preserves the original evidence.
 
 | Line | Availability | What an operator should know |
 |---|---|---|
-| v5 | Former stable line (stable 2026-09-21 until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut); still cuts `v5.x.y` tags | Publishes only `v5-latest`; `stable`, `candidate` and `latest` now follow v6 ([release channels](release-channels.md)). Freeze/EOL is undecided ([#26018](https://github.com/hivecommons/hive/issues/26018)). |
-| v4 | Closed — EOL **2026-12-21** reached | No further releases or image retags: retired from CI on 2026-12-11 ([#23260](https://github.com/hivecommons/hive/pull/23260)) and read-only in effect (its required checks no longer run, so nothing can merge). Use [v4 → v5 migration](migration-v4-v5.md). |
-| v6 | Default branch and release line since 2026-11-07 (cuts `v6.x.y` tags) | Owns `candidate`; `stable` and `latest` are promoted by digest from the v6 candidate after soak ([release channels](release-channels.md)). |
+| v5 | Release line (cuts `v5.x.y` tags); was the default-branch line from 2026-09-21 until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut | Publishes only `v5-latest`; it stopped writing `latest` with [#25615](https://github.com/hivecommons/hive/pull/25615) ([#25245](https://github.com/hivecommons/hive/issues/25245)). Freeze/EOL is undecided ([#26018](https://github.com/hivecommons/hive/issues/26018)). |
+| v6 | Release line since 2026-11-07; the default branch | `candidate` is built from v6 and promoted to `stable` (moving `latest` with it) by the soak-gated promotion workflow; see [release channels](release-channels.md). |
+| v7 | Release line since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut | `edge` (plus `v7-latest`); kept current with v6 by the v7 sync. |
+| v4 | Closed — retired from CI on 2026-12-11 ([#23260](https://github.com/hivecommons/hive/pull/23260)), EOL **2026-12-21** reached | No further releases, image retags or fixes; read-only in effect (its required checks no longer run, so nothing can merge). Use the [v4 → v5 migration](migration-v4-v5.md). The checked release allowlist is `[v5, v6, v7]`. |
 
-The v5 readiness tracker closed **2026-09-21**. The cutover and the EOL
-announcement are completed work, not future roadmap items. The source and
-channel distinction above was checked against the current release configuration;
-the historical item dates below are not a fresh audit of every linked issue.
+The v5 readiness tracker closed **2026-09-21**, the v6 cut followed on
+2026-11-07, and the [#23260](https://github.com/hivecommons/hive/pull/23260)
+re-cut retired v4 — completed work, not future roadmap items. The line and
+channel claims in this table are asserted against
+`.github/release-lines.yml` and the channel rows of
+`.github/workflows/docker.yml` by `src/scripts/check-roadmap-lines.sh` in CI,
+so the table can no longer silently desynchronize from the release
+configuration after a re-cut ([#26017](https://github.com/hivecommons/hive/issues/26017);
+this drift class was point-fixed four times before: #8167, #7599, #8251,
+#22896). The historical item dates below are not a fresh audit of every
+linked issue.
 
 ## Now
 
@@ -80,7 +88,7 @@ hard-floor violations on one backend, no blocking), when any of these holds:
 
 | Work | Status / date from the decision record | Operator consequence | Primary record |
 |---|---|---|---|
-| v5 readiness and channel cutover | Completed 2026-09-21 | v5 is the stable line; migrate v4 before 2026-12-21. | [#6016](https://github.com/hivecommons/hive/issues/6016) |
+| v5 readiness and channel cutover | Completed 2026-09-21 | v5 was the stable line until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut moved the channels to v6; v4 has since been retired from CI and closed at its 2026-12-21 EOL. | [#6016](https://github.com/hivecommons/hive/issues/6016) |
 | Documentation publication | Live; sync ref decided to follow the stable-owning line | [docs.hivecommons.dev](https://docs.hivecommons.dev) renders the release line that owns `stable` — the sync default moves to `v6` (which has owned `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut) in `hivecommons/docs`, mirroring the v4 → v5 move; Hive remains the canonical source for synced pages. | [#7814](https://github.com/hivecommons/hive/issues/7814), [#26042](https://github.com/hivecommons/hive/issues/26042) |
 | HiveCommons org migration | Tracker closed 2026-09-03 | Native org/package names changed; the `ghcr.io/kubestellar/*` mirror stopped updating on 2026-12-01, so repoint pinned hosts to `ghcr.io/hivecommons/*`. Redirects remain. | [Migration tracker](hivecommons-migration.md) |
 | Architecture decision records | Back-fill completed | Knowledge, skills, triggers, and hub/spoke choices have an auditable record. | [ADR index](adr/README.md) |
@@ -99,9 +107,10 @@ The tables below preserve the earlier planning record, including its original
 Now/Next/Later grouping. They are **not a second current roadmap**.
 In particular, the September per-repo-ACMM rejection is historical:
 `Config.EffectiveACMMLevelForRepo` now takes the narrower of the hive level
-and a repository override. The current `.github/release-lines.yml` still
-excludes v6 as a supported release line. Use the concise status tables above
-and linked current guides for operator decisions.
+and a repository override. The `.github/release-lines.yml` release lines have
+moved on since this record was written (they are `[v5, v6, v7]` today; the
+record below still describes v6 as a development branch). Use the concise
+status tables above and linked current guides for operator decisions.
 
 > **Directional, not a promise.** This roadmap reflects the direction of the v5
 > stable line as of **2026-09-22** (v5 has been the supported stable line since

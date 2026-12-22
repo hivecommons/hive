@@ -220,11 +220,12 @@ with live tracker [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 
 (Original sequencing decision: [#7577](https://github.com/hivecommons/hive/issues/7577);
 v4 freeze policy: [#6346](https://github.com/hivecommons/hive/issues/6346).)
 
-**Known gaps ahead of promotion.** No GA/release-workflow path exists for
-`v6` yet — `tagged-release.yml`, `promote-stable.yml`, and
-`.github/release-lines.yml` are still `v5`-only, so even a fully green
-readiness bar has nowhere to promote to today
-([#9154](https://github.com/hivecommons/hive/issues/9154)). A fast-growing
+**Known gaps ahead of promotion.** The GA/release-workflow path resolved with
+the re-cut — `tagged-release.yml`, `promote-stable.yml`, and
+`.github/release-lines.yml` all carry `v6` now, so a green readiness bar
+promotes through the normal channel path
+([#9154](https://github.com/hivecommons/hive/issues/9154); see the GA note at
+the end of this section). A fast-growing
 bug backlog has appeared across nearly every shipped chat surface and is
 not reflected in the readiness bar's conformance checkmarks
 ([#9227](https://github.com/hivecommons/hive/issues/9227),
