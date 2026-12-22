@@ -299,6 +299,9 @@ func (st *externalWorkerPresenceStore) holderFor(repo string, number int) (exter
 	if st == nil || number <= 0 {
 		return out, outItem, false
 	}
+	// laneRepoMatches normalizes only its first argument; normalize want
+	// here too so a mixed-case repo agrees with the claim and roster reads.
+	repo = normalizeClankerLaneRepo(repo)
 	for _, rec := range st.List(st.now()) {
 		for _, item := range rec.Items {
 			if item.Number != number || !laneRepoMatches(item.Repo, repo) {

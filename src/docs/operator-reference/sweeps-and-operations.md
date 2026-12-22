@@ -191,7 +191,12 @@ audit entry; with no clanker online the Reroute item is disabled ("no
 clankers online — use Adopt now"). All three are also options in the
 Needs-human popover once the nudge grace has elapsed, and "Let hive decide"
 picks Adopt now then (hivecommons/hive#15038;
-[dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor)). While
+[dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor)).
+The one exception is a row a live worker holds (a role-work claim, a
+worker-presence heartbeat or the live roster): it reads `Remediating`, shows
+no waiting-on pill and offers no Adopt now until the holder lapses, and the
+stall-fallback sweep still honours an adoption queued before the holder
+appeared (hivecommons/hive#25903). While
 the row waits at 071 / 072 its waiting-on pill also says whether the rework
 has been picked up — `· no response`, `· queued` (on the clanker's fix queue,
 N ahead), `· acknowledged` (activity on the PR after the request),

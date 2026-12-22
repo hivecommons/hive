@@ -261,3 +261,39 @@ func TestStageTrackerLiveHolderJS(t *testing.T) {
 		t.Fatalf("live-holder JavaScript: %v\n%s", err, out)
 	}
 }
+
+// The live-holder pass clears the payload's AdoptionQueued on a held row, but
+// the stall-fallback sweep (which writes to GitHub) must still see the queued
+// adoption and skip the row: otherwise a spent stall budget would re-queue
+// adoption or reroute the fix over the live worker (review of #25903).
+func TestStallFallbackSkipsHeldRowWithQueuedAdoption(t *testing.T) {
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	s, store, status := liveHolderFixture(t, now, 25460, trackerNumberReturned, false, claimScannerHolder("hivecommons/hive", 25460))
+	key := stagelabels.Key("hivecommons/hive", 25460)
+	store.NoteAdoptionForced(key, "operator", now)
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 25460)
+	if it.LiveHolder == nil {
+		t.Fatal("fixture row is not held")
+	}
+	rec, ok := store.Get(key)
+	if !ok {
+		t.Fatal("no stage record for the fixture row")
+	}
+	if !stallFallbackAdoptionQueued(it, rec) {
+		t.Fatalf("held row with a forced adoption is not skipped by the stall sweep (payload adoption_queued=%v)", it.AdoptionQueued)
+	}
+	if stallFallbackAdoptionQueued(StageTrackerItem{}, stagelabels.Record{}) {
+		t.Fatal("a row with no queued adoption is skipped")
+	}
+}
+
+// holderFor normalizes the repo it is asked for, the way the claim and roster
+// reads do, so a mixed-case repo still finds the heartbeat.
+func TestWorkerPresenceHolderForNormalizesRepo(t *testing.T) {
+	s := newTestServer()
+	s.workerPresence().Announce("clubanderson", "scanner", "t7vmj",
+		[]externalWorkerPresenceItem{{Repo: "hivecommons/hive", Number: 25820, Kind: "fix-pr", State: "working"}}, true, time.Hour)
+	if _, _, ok := s.workerPresence().holderFor("HiveCommons/Hive", 25820); !ok {
+		t.Fatal("holderFor missed the heartbeat for a mixed-case repo")
+	}
+}
