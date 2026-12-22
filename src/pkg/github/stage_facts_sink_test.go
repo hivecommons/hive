@@ -37,7 +37,7 @@ type stageFactsServer struct {
 	prMerged bool
 	// prDraft makes the covering-PR re-read answer a draft.
 	prDraft bool
-	prReads  int
+	prReads int
 }
 
 func newStageFactsServer(t *testing.T, labels ...string) *stageFactsServer {
