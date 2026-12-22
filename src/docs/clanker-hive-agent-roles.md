@@ -162,6 +162,9 @@ relay here (a known absence, never a missing presence source) or is a clanker
 identity, withheld as `owner_working` while the owner's own live clanker has
 it, and withheld as `in_flight` while a head the owner just pushed is still in
 CI or re-review, while its lane already holds the rework, or under a hold.
+A pushed head the hive has already evaluated and returned to the owner on that
+same head (`rework.reasked` on the tracker row) no longer counts as in flight:
+the rework is owed again and the item is offered.
 External contributors' PRs are never carried here: they stay on the nudge
 path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
