@@ -1,0 +1,426 @@
+package automerge
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/effects"
+	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// The front of a merge train yields (hivecommons/hive#26258).
+//
+// A base under the current-base rule lets one pull request at a time bring
+// its branch up to date: the front of the merge train. The slot used to be
+// sticky. Its holder kept it through anything short of being closed, held by
+// a label or an hour old, so a front parked for a person's decision, or one
+// whose author pushed again, kept every ready pull request behind it waiting
+// (38 of them for up to 127 minutes, and 18 for up to 216, on the hive that
+// reported the issue).
+//
+// The rules here are the same for the pull request that holds the slot and
+// for one that waits ahead of the caller:
+//
+//   - The slot is held only by a pull request that can use it now. A front
+//     gives it up on the next evaluation of any pull request on the base when
+//     it is parked at a repair or decision stage, when a lane found its head
+//     red or a person's to merge, when its head moved by anything other than
+//     the hive's own base refresh, or when it has not merged within
+//     auto_merge.merge_train.front_green_within of taking the slot or of its
+//     last refresh.
+//   - A waiting pull request in one of those states is passed over: it keeps
+//     its ticket and blocks nobody.
+//   - A front that yielded rejoins behind the other ready members while the
+//     yield is recent and its head is the one it yielded at, so a pull
+//     request that cannot use the slot does not take it back from one that
+//     can. A new head clears that.
+//   - Order among ready members is preparationTicketLess: priority class,
+//     then the oldest pull request, then arrival.
+//   - Where GitHub itself does not require up-to-date branches, fronts of
+//     trains whose files are disjoint may refresh side by side, at most
+//     auto_merge.merge_train.max_concurrent_refreshes per base.
+
+const (
+	// DefaultMergeTrainFrontGreenWithin mirrors
+	// config.DefaultMergeTrainFrontGreenWithin: a full CI run on the hives
+	// that reported hivecommons/hive#26258 took 30 to 44 minutes, so a front
+	// that has not merged 45 minutes after its last refresh has stalled past
+	// one run.
+	DefaultMergeTrainFrontGreenWithin = 45 * time.Minute
+	// DefaultMergeTrainMaxConcurrentRefreshes mirrors
+	// config.DefaultMergeTrainMaxConcurrentRefreshes: one refresh per base
+	// at a time.
+	DefaultMergeTrainMaxConcurrentRefreshes = 1
+	// DefaultMergeTrainRefreshedSeatWindow mirrors
+	// config.DefaultMergeTrainRefreshedSeatWindow: how long a train seat
+	// follows a head the hive refreshed (hivecommons/hive#26252).
+	DefaultMergeTrainRefreshedSeatWindow = 30 * time.Minute
+	// mergeTrainFrontSettle is how long after a pull request takes the
+	// refresh slot, or joins the line, its stage record and stage label are
+	// not read as a reason to pass it over. The lane that admitted it writes
+	// both at the end of the same evaluation, so until then they describe
+	// the pass before: a pull request that just left 070 would be read as
+	// still under repair.
+	mergeTrainFrontSettle = 2 * time.Minute
+)
+
+// Why a front gave up the refresh slot, or a waiting member was passed over.
+// They appear in the yield log line and, mapped by mergeTrainFrontYieldEject,
+// on the row of the pull request that yielded.
+const (
+	mergeTrainYieldHeadChanged = "head-changed"
+	mergeTrainYieldCheckRed    = "check-failing"
+	mergeTrainYieldHumanMerge  = "human-merge"
+	mergeTrainYieldNotMerged   = "not-merged-within-front-green-window"
+	mergeTrainYieldParkedAt    = "parked-at-"
+)
+
+// mergeTrainFrontGreenWithin is the live
+// auto_merge.merge_train.front_green_within.
+func (c *Engine) mergeTrainFrontGreenWithin() time.Duration {
+	if d := c.mergeTrainPolicyNow().FrontGreenWithin; d > 0 {
+		return d
+	}
+	return DefaultMergeTrainFrontGreenWithin
+}
+
+// mergeTrainMaxConcurrentRefreshes is the live
+// auto_merge.merge_train.max_concurrent_refreshes for repo (owner/repo). It
+// is 1 wherever GitHub requires up-to-date branches: only one head can merge
+// per tip of such a base, so a second refresh is a CI run paid again.
+func (c *Engine) mergeTrainMaxConcurrentRefreshes(repo string) int {
+	if c.strictBaseObserved(repo) {
+		return DefaultMergeTrainMaxConcurrentRefreshes
+	}
+	if n := c.mergeTrainPolicyNow().MaxConcurrentRefreshes; n > 0 {
+		return n
+	}
+	return DefaultMergeTrainMaxConcurrentRefreshes
+}
+
+// mergeTrainPriorityClass is a pull request's class in the one train order:
+// lower leads. Every pull request is class 0 until the shared priority
+// classifier is on this branch.
+//
+// PRIORITY CALL SITE (hivecommons/hive#26237, #26260): return 0 for a
+// priority item (starred by a counted user, opened by a listed end user, or
+// carrying a high-priority label) and 1 for an ordinary one, from
+// github.PriorityItemClassifier. Nothing else in the train order changes:
+// preparationTicketLess and mergeTrainSeatLess both read this function.
+func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest) int {
+	return 0
+}
+
+// preparationTicketLess is the one order among members that are ready:
+// a member whose refresh already ran and that stepped aside for an
+// independent one (Yielded) keeps its place, then a member that did not
+// recently give the slot up leads one that did, then the priority class,
+// then the oldest pull request, then the earliest arrival, then the lowest
+// number. Tickets written before the order existed carry no opening time and
+// keep their arrival order.
+func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCandidate) bool) bool {
+	if a.Yielded != b.Yielded {
+		return a.Yielded
+	}
+	if ca, cb := cooling(a), cooling(b); ca != cb {
+		return !ca
+	}
+	if a.Priority != b.Priority {
+		return a.Priority < b.Priority
+	}
+	if !a.Created.IsZero() && !b.Created.IsZero() && !a.Created.Equal(b.Created) {
+		return a.Created.Before(b.Created)
+	}
+	if !a.Since.Equal(b.Since) {
+		return a.Since.Before(b.Since)
+	}
+	return a.Number < b.Number
+}
+
+// preparationCooling reports whether cand gave the refresh slot up at its
+// current head within the front-green window: it rejoins behind the other
+// ready members.
+func (c *Engine) preparationCooling(st *basePreparation, now time.Time) func(preparationCandidate) bool {
+	window := c.mergeTrainFrontGreenWithin()
+	return func(cand preparationCandidate) bool {
+		y, ok := st.Yields[cand.Number]
+		return ok && y.Head == cand.Head && now.Sub(y.At) < window
+	}
+}
+
+// preparationOrderWaiting puts the waiting tickets in the one train order.
+// The sort is stable, so tickets the order does not tell apart stay as they
+// arrived.
+func (c *Engine) preparationOrderWaiting(st *basePreparation, now time.Time) {
+	cooling := c.preparationCooling(st, now)
+	slices.SortStableFunc(st.Waiting, func(a, b preparationCandidate) int {
+		switch {
+		case preparationTicketLess(a, b, cooling):
+			return -1
+		case preparationTicketLess(b, a, cooling):
+			return 1
+		}
+		return 0
+	})
+}
+
+// preparationNoteYield records that number gave the slot up at head, and
+// drops the records of pull requests that are no longer in the line.
+func (c *Engine) preparationNoteYield(st *basePreparation, number int, head, reason string, now time.Time) {
+	window := c.mergeTrainFrontGreenWithin()
+	for n, y := range st.Yields {
+		if now.Sub(y.At) >= window {
+			delete(st.Yields, n)
+		}
+	}
+	if st.Yields == nil {
+		st.Yields = map[int]preparationYield{}
+	}
+	st.Yields[number] = preparationYield{Head: head, Reason: reason, At: now}
+}
+
+// preparationParkedStage names the repair or decision stage pr is parked at
+// (070 fixing, 071 needs-author, 072 returned, 085 needs-decision), from its
+// stage label or the stage store, or "" when it is at none. since is when the
+// pull request took its slot or ticket: inside mergeTrainFrontSettle of it
+// nothing is read.
+func (c *Engine) preparationParkedStage(owner, repo string, pr *gh.PullRequest, since, now time.Time) string {
+	if now.Sub(since) < mergeTrainFrontSettle {
+		return ""
+	}
+	return c.mergeTrainUnderRepair(owner, repo, pr)
+}
+
+// mergeTrainRefreshMergeParents is how many parents the hive's base refresh
+// has: the head it updated and the base tip it merged in.
+const mergeTrainRefreshMergeParents = 2
+
+// preparationHeadIsHiveRefresh reports whether pr's live head, which differs
+// from the head cand took the slot at, is explained by the refresh the hive
+// claimed for it. It is not when no refresh was claimed, when the claimed
+// head and base are not in the live head's history (preparationCompleted),
+// or when the live head is a commit somebody put on top of the refresh: a
+// commit with one parent, or a merge that does not have the claimed head as
+// a parent. A refresh claimed before the base was recorded with authority,
+// and a commit GitHub does not return, cannot be judged: the front keeps the
+// slot, and the front-green window still bounds it.
+func (c *Engine) preparationHeadIsHiveRefresh(ctx context.Context, owner, repo string, pr *gh.PullRequest, cand preparationCandidate, attempt preparationAttempt) bool {
+	if attempt.Head == "" || attempt.Base == "" {
+		return false
+	}
+	live := pr.GetHead().GetSHA()
+	if live == attempt.Head || !attempt.AuthoritativeBase {
+		return true // claimed and not landed yet, or not judgeable
+	}
+	if !c.preparationCompleted(ctx, owner, repo, pr, attempt) {
+		return false
+	}
+	key := "merge-train-front-head|" + c.evaluatedHeadKey(owner, repo, cand.Number) + "|" + attempt.Head + "|" + live
+	if c.memory().hasOnce(key+"|refresh", c.clock()) {
+		return true
+	}
+	if c.memory().hasOnce(key+"|push", c.clock()) {
+		return false
+	}
+	commit, _, err := c.gh.Repositories.GetCommit(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, live, nil)
+	if err != nil || commit == nil || len(commit.Parents) == 0 {
+		return true
+	}
+	refresh := len(commit.Parents) == mergeTrainRefreshMergeParents &&
+		slices.ContainsFunc(commit.Parents, func(p *gh.Commit) bool { return p.GetSHA() == attempt.Head })
+	if refresh {
+		c.memory().markOnce(key+"|refresh", c.clock())
+	} else {
+		c.memory().markOnce(key+"|push", c.clock())
+	}
+	return refresh
+}
+
+// mergeTrainFrontYieldWhy is the one rule for whether a pull request may
+// hold, or wait in line for, a base's refresh slot: "" while it can use the
+// slot, else why it cannot. pr is the live pull request, cand its slot or
+// ticket, attempt its last recorded refresh, holding whether it has the slot
+// now. The caller has already applied the terminal gates of
+// preparationInvalidPR (closed, retargeted, draft, conflicting, held by a
+// label, a person's merge by title or label).
+//
+// A repair owner (cand.Repair: the merge-forward of a conflicting head) is
+// exempt from the stage and head rules while its repair runs: being at 070
+// with a moving head is what a repair is.
+func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base string, pr *gh.PullRequest, cand preparationCandidate, attempt preparationAttempt, holding bool, now time.Time) string {
+	repairing := cand.Repair && now.Sub(cand.Since) < effects.DefaultUnresolvedTTL
+	live := pr.GetHead().GetSHA()
+	if !repairing {
+		if stage := c.preparationParkedStage(owner, repo, pr, cand.Since, now); stage != "" {
+			return mergeTrainYieldParkedAt + stage
+		}
+		if holding && live != "" && live != cand.Head && !c.preparationHeadIsHiveRefresh(ctx, owner, repo, pr, cand, attempt) {
+			return mergeTrainYieldHeadChanged
+		}
+	}
+	if v, ok := c.mergeTrainVerdictFor(cand.Lane, owner, repo, cand.Number, live); ok {
+		switch {
+		case v.humanMerge:
+			return mergeTrainYieldHumanMerge
+		case v.blocked:
+			return mergeTrainYieldCheckRed
+		}
+	}
+	// The window runs from the slot's last step: taking it, or the latest
+	// refresh the hive claimed for it. A front that is green and current
+	// merges on its own evaluation whether or not it holds the slot, so
+	// giving the slot up past the window costs it nothing.
+	progress := cand.Since
+	if attempt.Head != "" && attempt.At.After(progress) {
+		progress = attempt.At
+	}
+	if (holding || cand.Yielded) && now.Sub(progress) >= c.mergeTrainFrontGreenWithin() {
+		return mergeTrainYieldNotMerged
+	}
+	return ""
+}
+
+// mergeTrainFrontYieldEject maps a yield reason to the ejection the stage
+// store already records for a train member that lost its seat, so the row
+// of the pull request that yielded says why in the words the board has.
+func mergeTrainFrontYieldEject(why string) string {
+	switch why {
+	case mergeTrainYieldHeadChanged:
+		return mergeTrainEjectHeadMoved
+	case mergeTrainYieldCheckRed:
+		return mergeTrainEjectCIRed
+	case mergeTrainYieldHumanMerge:
+		return mergeTrainEjectHumanMerge
+	case mergeTrainYieldNotMerged:
+		return mergeTrainEjectCIPending
+	}
+	return mergeTrainEjectUnderRepair
+}
+
+// mergeTrainFrontYielded is the outcome of one front giving up its slot.
+type mergeTrainFrontYielded struct {
+	number int
+	head   string
+	why    string
+}
+
+// reportMergeTrainFrontYields logs one INFO line per yield with the pull
+// request, the reason and who has the slot now, and notes the reason on the
+// yielding pull request's stage record. Called outside the store's lock.
+func (c *Engine) reportMergeTrainFrontYields(owner, repo, base string, yields []mergeTrainFrontYielded, tookOver, waiting int) {
+	if len(yields) == 0 {
+		return
+	}
+	store := c.stageStoreOrShared()
+	for _, y := range yields {
+		c.info("merge train front yielded", "repo", owner+"/"+repo, "base", base, "pr", y.number, "head", y.head,
+			"reason", y.why, "took_over", tookOver, "waiting", waiting)
+		if store != nil {
+			store.NoteTrainEjected(stagelabels.Key(owner+"/"+repo, y.number), y.head, mergeTrainFrontYieldEject(y.why), c.now())
+		}
+	}
+}
+
+// preparationYieldFronts applies mergeTrainFrontYieldWhy and the terminal
+// gates to every pull request holding a refresh slot and releases the ones
+// that cannot use it. A yield for a reason that passes (anything but closed,
+// gone or retargeted) is remembered so the member rejoins behind the others.
+func (c *Engine) preparationYieldFronts(ctx context.Context, owner, repo, base string, st *basePreparation, now time.Time) ([]mergeTrainFrontYielded, error) {
+	var yields []mergeTrainFrontYielded
+	for _, front := range st.fronts() {
+		pr, why, err := c.preparationFrontLive(ctx, owner, repo, base, front, front.Repair && now.Sub(front.Since) < effects.DefaultUnresolvedTTL)
+		if err != nil {
+			return yields, err
+		}
+		head := front.Head
+		if why == "" {
+			why = c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, pr, front, st.Attempts[front.Number], true, now)
+			head = pr.GetHead().GetSHA()
+			if why == "" && now.Sub(front.Since) >= c.preparationWindow() {
+				why = "preparation-expired"
+			}
+		} else if pr != nil {
+			head = pr.GetHead().GetSHA()
+		}
+		if why == "" {
+			continue
+		}
+		st.releaseFront(front.Number)
+		if pr != nil && why != mergeTrainYieldHeadChanged {
+			// A new head is a new pull request as far as the slot goes: it
+			// rejoins in the train order once its lane finds it ready.
+			c.preparationNoteYield(st, front.Number, head, why, now)
+		}
+		yields = append(yields, mergeTrainFrontYielded{number: front.Number, head: head, why: why})
+	}
+	return yields, nil
+}
+
+// preparationFrontLive reads a front's live pull request and applies the
+// terminal gates; relaxConflict lets a conflicting head through, for a repair
+// in progress. A pull request GitHub no longer has is "gone" with a nil
+// payload.
+func (c *Engine) preparationFrontLive(ctx context.Context, owner, repo, base string, front preparationCandidate, relaxConflict bool) (*gh.PullRequest, string, error) {
+	pr, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, front.Number)
+	if isGitHubStatus(err, http.StatusNotFound) {
+		return nil, "gone", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return pr, c.preparationInvalidPR(pr, base, relaxConflict), nil
+}
+
+// preparationParallelSlot reports whether candidate may take a refresh slot
+// beside the fronts that hold one: the base's cap leaves room, neither side
+// is a repair, and candidate's train is disjoint from every front's
+// (preparationIndependent: no shared build-affecting file, no shared or
+// blocked claimed issue, diverged heads). An unreadable front refuses.
+func (c *Engine) preparationParallelSlot(ctx context.Context, owner, repo string, st *basePreparation, candidate *gh.PullRequest, repair bool) bool {
+	fronts := st.fronts()
+	if repair || len(fronts) == 0 || len(fronts) >= c.mergeTrainMaxConcurrentRefreshes(owner+"/"+repo) {
+		return false
+	}
+	for _, front := range fronts {
+		if front.Repair {
+			return false
+		}
+		other, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, front.Number)
+		if err != nil || !c.preparationIndependent(ctx, owner, repo, candidate, other) {
+			return false
+		}
+	}
+	return true
+}
+
+// preparationParallelTurn reports the waiting pull request that has the
+// prior claim on a free parallel slot, or 0 when it is number's turn: a
+// usable member ahead of number in the train order whose own train is also
+// disjoint from every front. A member ahead that shares a front's train
+// waits for that front and is passed. At most preparationMaxPredecessors
+// usable members are examined; the next one keeps its place.
+func (c *Engine) preparationParallelTurn(ctx context.Context, owner, repo, base string, st *basePreparation, number int, now time.Time) (int, error) {
+	passed := 0
+	for _, next := range st.Waiting {
+		if next.Number == number {
+			return 0, nil
+		}
+		pr, why, err := c.preparationFrontLive(ctx, owner, repo, base, next, next.Repair)
+		if err != nil {
+			return 0, err
+		}
+		if why != "" || pr.GetHead().GetSHA() != next.Head ||
+			c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, pr, next, st.Attempts[next.Number], false, now) != "" {
+			continue // cannot use a slot now: it blocks nobody
+		}
+		if passed >= preparationMaxPredecessors || c.preparationParallelSlot(ctx, owner, repo, st, pr, next.Repair) {
+			return next.Number, nil
+		}
+		passed++
+	}
+	return 0, nil
+}

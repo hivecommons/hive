@@ -44,11 +44,32 @@ import (
 type MergeTrainPolicy struct {
 	Enabled           bool
 	MaxRebaseAttempts int
+	// FrontGreenWithin is auto_merge.merge_train.front_green_within: how
+	// long a front may hold a base's refresh slot without merging, from
+	// taking it or from its latest refresh. 0 or less means the default.
+	FrontGreenWithin time.Duration
+	// MaxConcurrentRefreshes is
+	// auto_merge.merge_train.max_concurrent_refreshes: fronts of disjoint
+	// trains refreshing side by side per base. 0 or less means the default.
+	MaxConcurrentRefreshes int
+	// RefreshedSeatWindow is auto_merge.merge_train.refreshed_seat_window:
+	// how long a seat follows a head the hive refreshed. 0 or less means
+	// the default.
+	RefreshedSeatWindow time.Duration
+	// SkipDisjointRefresh is auto_merge.merge_train.skip_disjoint_refresh.
+	SkipDisjointRefresh bool
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
-// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts).
-var DefaultMergeTrainPolicy = MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2}
+// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts),
+// and the config package's defaults for the front and its refresh.
+var DefaultMergeTrainPolicy = MergeTrainPolicy{
+	Enabled:                true,
+	MaxRebaseAttempts:      2,
+	FrontGreenWithin:       DefaultMergeTrainFrontGreenWithin,
+	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
+	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
+}
 
 // RebaseRequest names the PR the merge train wants rebased onto its base.
 type RebaseRequest struct {
@@ -650,7 +671,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 		}
 		// The hive's own base update of the seated head keeps the seat
 		// (hivecommons/hive#26252); any other head move gives it up.
-		carried := mergeTrainSeatCarried(seat, m.HeadSHA, seatNow)
+		carried := mergeTrainSeatCarriedWithin(seat, m.HeadSHA, seatNow, c.mergeTrainRefreshedSeatWindow())
 		if seat.sha == m.HeadSHA || carried {
 			m.SeatedSince = seat.since
 		}
@@ -1155,7 +1176,7 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		sha := g.members[n].HeadSHA
 		if seat, ok := c.mergeTrainSeats[key]; !ok || seat.sha != sha {
 			next := mergeTrainSeat{sha: sha, since: now}
-			if ok && mergeTrainSeatCarried(seat, sha, now) {
+			if ok && mergeTrainSeatCarriedWithin(seat, sha, now, c.mergeTrainRefreshedSeatWindow()) {
 				// The hive's refresh moved the head: the seat follows it
 				// and keeps its place (hivecommons/hive#26252).
 				next.since, next.refreshedFrom, next.refreshedAt = seat.since, seat.refreshedFrom, seat.refreshedAt

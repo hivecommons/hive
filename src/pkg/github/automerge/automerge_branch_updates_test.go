@@ -200,6 +200,10 @@ func (a *strictBaseAPI) server(t *testing.T) *httptest.Server {
 				runs = append(runs, map[string]string{"name": "build", "status": "completed", "conclusion": "success"})
 			}
 			encode(map[string]any{"total_count": len(runs), "check_runs": runs})
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/commits/") && strings.Count(path, "/") == 5:
+			// The front's refreshed head, read to tell the hive's refresh from
+			// a push (hivecommons/hive#26258). No parents: not judgeable.
+			encode(map[string]any{"sha": strings.TrimPrefix(path, "/repos/acme/widget/commits/"), "parents": []any{}})
 		case r.Method == http.MethodGet && path == "/repos/acme/widget/actions/runs":
 			encode(map[string]any{"total_count": 0, "workflow_runs": []any{}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/compare/main..."):

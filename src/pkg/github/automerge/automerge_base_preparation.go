@@ -115,34 +115,32 @@ func preparationQueued(front int) string {
 }
 
 // admitBasePreparation is called only after admission gates, not after the
-// current-base gate: a green/reviewed behind head can therefore enter. The
-// durable owner is not a ready merge-train seat.
+// current-base gate: a green/reviewed behind head can therefore enter. It
+// answers "" when number holds a refresh slot of the base, as the front of
+// its merge train, and otherwise the reason it waits. Every call first takes
+// the slot away from a front that cannot use it now
+// (automerge_merge_train_front.go), so a stuck front never holds the ready
+// members behind it.
 func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base string, number int, head, lane string, repair bool) (string, error) {
 	reason := ""
 	yieldedOwner := preparationCandidate{}
+	var yields []mergeTrainFrontYielded
+	tookOver, stillWaiting := 0, 0
 	now := c.now()
 	key := preparationKey(owner, repo, base)
 	err := c.preparationStore().change(key, func(st *basePreparation) error {
-		if st.Owner.Number != 0 {
-			repairing := st.Owner.Repair && now.Sub(st.Owner.Since) < effects.DefaultUnresolvedTTL
-			why, err := c.preparationInvalid(ctx, owner, repo, base, st.Owner.Number, "", repairing)
-			if err != nil {
-				return err
-			}
-			if why == "" && now.Sub(st.Owner.Since) >= c.preparationWindow() {
-				why = "preparation-expired"
-			}
-			if why != "" {
-				c.info("automerge base preparation released", "repo", owner+"/"+repo, "base", base, "pr", st.Owner.Number, "reason", why)
-				st.Owner = preparationCandidate{}
-			}
+		var err error
+		if yields, err = c.preparationYieldFronts(ctx, owner, repo, base, st, now); err != nil {
+			return err
 		}
-		if st.Owner.Number == number {
-			return nil // sticky through expected pending checks and review
+		defer func() { tookOver, stillWaiting = st.Owner.Number, len(st.Waiting) }()
+		if _, holds := st.front(number); holds {
+			return nil // kept through the pending checks and review of its own refresh
 		}
 		i := slices.IndexFunc(st.Waiting, func(w preparationCandidate) bool { return w.Number == number })
 		if i < 0 {
 			st.Waiting = append(st.Waiting, preparationCandidate{Number: number, Head: head, Lane: lane, Repair: repair, Since: now})
+			i = len(st.Waiting) - 1
 		} else {
 			st.Waiting[i].Head = head
 		}
@@ -154,13 +152,32 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			reason = basePreparationPrefix + "snapshot-changed"
 			return nil
 		}
+		st.Waiting[i].Created = candidate.GetCreatedAt().Time
+		st.Waiting[i].Priority = c.mergeTrainPriorityClass(owner, repo, candidate)
+		c.preparationOrderWaiting(st, now)
 		var yielded preparationCandidate
 		if st.Owner.Number != 0 {
+			if c.preparationParallelSlot(ctx, owner, repo, st, candidate, repair) {
+				ahead, err := c.preparationParallelTurn(ctx, owner, repo, base, st, number, now)
+				if err != nil {
+					return err
+				}
+				if ahead == 0 {
+					st.Waiting = slices.DeleteFunc(st.Waiting, func(w preparationCandidate) bool { return w.Number == number })
+					front := preparationCandidate{Number: number, Head: head, Lane: lane, Since: now, Created: candidate.GetCreatedAt().Time}
+					st.Parallel = append(st.Parallel, front)
+					c.info("merge train front selected", "repo", owner+"/"+repo, "base", base, "pr", number, "head", head, "lane", lane,
+						"beside", st.Owner.Number, "refreshing", len(st.fronts()), "max_concurrent_refreshes", c.mergeTrainMaxConcurrentRefreshes(owner+"/"+repo))
+					return nil
+				}
+				reason = preparationQueued(ahead)
+				return nil
+			}
 			front, _, err := c.gh.PullRequests.Get(ctx, owner, repo, st.Owner.Number)
 			if err != nil {
 				return err
 			}
-			if st.Owner.Repair || repair || !c.preparationCompleted(ctx, owner, repo, front, st.Attempts[st.Owner.Number]) ||
+			if st.Owner.Repair || repair || len(st.Parallel) > 0 || !c.preparationCompleted(ctx, owner, repo, front, st.Attempts[st.Owner.Number]) ||
 				!c.preparationMayPass(ctx, owner, repo, base, candidate, front, lane, st.Owner.Lane) {
 				reason = preparationQueued(st.Owner.Number)
 				return nil
@@ -176,28 +193,43 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			passed := 0
 			for index := 0; index < len(st.Waiting); {
 				next := st.Waiting[index]
-				why, err := c.preparationInvalid(ctx, owner, repo, base, next.Number, next.Head, next.Repair)
+				live, why, err := c.preparationFrontLive(ctx, owner, repo, base, next, next.Repair)
 				if err != nil {
 					return err
 				}
-				if why == "head-changed-before-preparation" && next.Yielded {
-					reason = preparationQueued(next.Number)
-					break
+				if why == "" && live.GetHead().GetSHA() != next.Head {
+					why = "head-changed-before-preparation"
 				}
 				if why != "" || (!next.Yielded && now.Sub(next.Since) >= c.preparationWindow()) {
+					if next.Yielded && why == "head-changed-before-preparation" {
+						// The head its refresh finished on is gone: a push owes CI
+						// and review again. It rejoins when its lane finds it
+						// ready; until then it blocks nobody.
+						yields = append(yields, mergeTrainFrontYielded{number: next.Number, head: live.GetHead().GetSHA(), why: mergeTrainYieldHeadChanged})
+					}
 					st.Waiting = slices.Delete(st.Waiting, index, index+1)
 					continue
 				}
 				if next.Number != number {
+					if pass := c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, live, next, st.Attempts[next.Number], false, now); pass != "" {
+						// A member that cannot use the slot now is passed over. One
+						// whose refresh had run (Yielded) is no longer in flight:
+						// its ticket goes, and it rejoins behind the others.
+						if next.Yielded {
+							c.preparationNoteYield(st, next.Number, next.Head, pass, now)
+							yields = append(yields, mergeTrainFrontYielded{number: next.Number, head: next.Head, why: pass})
+							st.Waiting = slices.Delete(st.Waiting, index, index+1)
+							continue
+						}
+						c.debug("merge train member passed over", "repo", owner+"/"+repo, "base", base, "pr", next.Number, "reason", pass, "by", number)
+						index++
+						continue
+					}
 					if passed >= preparationMaxPredecessors {
 						reason = preparationQueued(next.Number)
 						break
 					}
-					front, _, err := c.gh.PullRequests.Get(ctx, owner, repo, next.Number)
-					if err != nil {
-						return err
-					}
-					if !repair && !next.Repair && c.preparationMayPass(ctx, owner, repo, base, candidate, front, lane, next.Lane) {
+					if !repair && !next.Repair && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
 						passed++
 						index++
 						continue
@@ -234,6 +266,9 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		}
 		return nil
 	})
+	if err == nil {
+		c.reportMergeTrainFrontYields(owner, repo, base, yields, tookOver, stillWaiting)
+	}
 	if err == nil && yieldedOwner.Number != 0 {
 		c.info("automerge base preparation completed owner yielded", "repo", owner+"/"+repo, "base", base, "pr", number, "head", head, "former_owner", yieldedOwner.Number, "former_since", yieldedOwner.Since)
 	}
@@ -261,11 +296,12 @@ func (c *Engine) claimBasePreparationUpdate(ctx context.Context, owner, repo str
 	coalescedAttempt, coalesce := c.preparationRefreshCoalesces(ctx, owner, repo, base, baseSHA, pr)
 	var wait string
 	err = c.preparationStore().change(preparationKey(owner, repo, base), func(st *basePreparation) error {
-		if st.Owner.Number != number {
+		front, holds := st.front(number)
+		if !holds {
 			wait = preparationQueued(st.Owner.Number)
 			return nil
 		}
-		if why := c.preparationInvalidPR(pr, base, st.Owner.Repair); why != "" {
+		if why := c.preparationInvalidPR(pr, base, front.Repair); why != "" {
 			wait = why
 			return nil
 		}
@@ -307,10 +343,10 @@ func (c *Engine) claimBasePreparationUpdate(ctx context.Context, owner, repo str
 // one judged, so the caller applies the wait only if it is still current.
 func (c *Engine) preparationRefreshCoalesces(ctx context.Context, owner, repo, base, baseSHA string, pr *gh.PullRequest) (preparationAttempt, bool) {
 	snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, base))
-	if err != nil || snapshot.Owner.Number == 0 || snapshot.Owner.Number != pr.GetNumber() || snapshot.Owner.Repair {
+	front, prior, holds := snapshot.front(pr.GetNumber())
+	if err != nil || !holds || front.Repair {
 		return preparationAttempt{}, false
 	}
-	prior := snapshot.Attempt
 	head := pr.GetHead().GetSHA()
 	if prior.Head == "" || prior.Head == head || prior.Base == "" || prior.Base == baseSHA ||
 		c.now().Sub(prior.At) >= preparationRefreshCoalesceMaxWait {
@@ -442,12 +478,13 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 		return
 	}
 	keep := !merged && preparationKeepsOwner(reason, evalErr)
-	if reason == basePreparationPrefix+"snapshot-changed" && snapshot.Owner.Number == pr.GetNumber() && snapshot.Attempt.Head == "" {
+	if _, attempt, holds := snapshot.front(pr.GetNumber()); reason == basePreparationPrefix+"snapshot-changed" && holds && attempt.Head == "" {
 		// A push won the race before we issued any refresh. Pending
 		// work on that unreviewed head is not our preparation.
 		keep = false
 	}
-	owns := snapshot.Owner.Lane == lane && snapshot.Owner.Number == pr.GetNumber()
+	slot, slotAttempt, holds := snapshot.front(pr.GetNumber())
+	owns := holds && slot.Lane == lane
 	changes := owns && !keep
 	for _, w := range snapshot.Waiters {
 		if w.Lane == lane && w.Number == pr.GetNumber() {
@@ -465,17 +502,18 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 		c.info("automerge base preparation observation skipped", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", "unverified-current-identity", "error", err)
 		return
 	}
-	if owns && !keep && !merged && snapshot.Attempt.Head != "" &&
-		snapshot.Attempt.Head == current.GetHead().GetSHA() &&
-		c.now().Sub(snapshot.Attempt.At) < effects.DefaultUnresolvedTTL &&
-		c.preparationInvalidPR(current, base, snapshot.Owner.Repair) == "" {
+	if owns && !keep && !merged && slotAttempt.Head != "" &&
+		slotAttempt.Head == current.GetHead().GetSHA() &&
+		c.now().Sub(slotAttempt.At) < effects.DefaultUnresolvedTTL &&
+		c.preparationInvalidPR(current, base, slot.Repair) == "" {
 		// The accepted write has not become observable. An older evaluation
 		// cannot release its exclusive slot while that mutation is unresolved.
 		c.info("automerge base preparation observation skipped", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", "refresh-mutation-unobserved")
 		return
 	}
+	yielded, tookOver, stillWaiting := false, 0, 0
 	if err := c.preparationStore().change(key, func(st *basePreparation) error {
-		if owns && (st.Owner != snapshot.Owner || st.Attempts[pr.GetNumber()] != snapshot.Attempt) {
+		if held, _ := st.front(pr.GetNumber()); owns && (held != slot || st.Attempts[pr.GetNumber()] != slotAttempt) {
 			return nil
 		}
 		matchesWaiter := func(w preparationCandidate) bool {
@@ -497,17 +535,30 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 			}
 			return w.Head != pr.GetHead().GetSHA() || !strings.HasPrefix(reason, basePreparationPrefix)
 		})
-		if owns && !keep && st.Owner.Lane == lane && st.Owner.Number == pr.GetNumber() {
+		if owns && !keep {
 			if merged {
 				reason = "merged"
 				delete(st.Attempts, pr.GetNumber())
+				delete(st.Yields, pr.GetNumber())
+			} else {
+				// Its own lane found it unable to use the slot: it rejoins
+				// behind the other ready members while that is recent.
+				c.preparationNoteYield(st, pr.GetNumber(), current.GetHead().GetSHA(), reason, c.now())
+				yielded = true
 			}
-			c.info("automerge base preparation released", "repo", owner+"/"+repo, "base", base, "pr", pr.GetNumber(), "reason", reason)
-			st.Owner = preparationCandidate{}
+			st.releaseFront(pr.GetNumber())
+			tookOver, stillWaiting = st.Owner.Number, len(st.Waiting)
+			if merged {
+				c.info("merge train front merged; refresh slot released", "repo", owner+"/"+repo, "base", base, "pr", pr.GetNumber(), "next_front", tookOver, "waiting", stillWaiting)
+			}
 		}
 		return nil
 	}); err != nil {
 		c.warn("automerge base preparation persistence failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "error", err)
+	}
+	if yielded {
+		c.info("merge train front yielded", "repo", owner+"/"+repo, "base", base, "pr", pr.GetNumber(), "head", current.GetHead().GetSHA(),
+			"reason", nonEmpty(reason, "evaluation-error"), "took_over", tookOver, "waiting", stillWaiting)
 	}
 }
 
@@ -517,7 +568,7 @@ func (c *Engine) preparingBase(owner, repo, base string, number int) bool {
 	}
 	preparing := false
 	err := c.preparationStore().change(preparationKey(owner, repo, base), func(st *basePreparation) error {
-		preparing = st.Owner.Number == number
+		_, preparing = st.front(number)
 		return nil
 	})
 	// A failed ownership read must not let a potentially preparing PR become

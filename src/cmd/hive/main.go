@@ -2669,7 +2669,14 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		if b.cfg == nil {
 			return automerge.DefaultMergeTrainPolicy
 		}
-		return automerge.MergeTrainPolicy{Enabled: b.cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
+		return automerge.MergeTrainPolicy{
+			Enabled:                b.cfg.AutoMerge.MergeTrain.IsEnabled(),
+			MaxRebaseAttempts:      b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
+			FrontGreenWithin:       b.cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
+			MaxConcurrentRefreshes: b.cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
+			RefreshedSeatWindow:    b.cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
+			SkipDisjointRefresh:    b.cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
+		}
 	}
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.

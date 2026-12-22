@@ -1542,7 +1542,14 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
 		opts.MergeTrain = func() automerge.MergeTrainPolicy {
-			return automerge.MergeTrainPolicy{Enabled: cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
+			return automerge.MergeTrainPolicy{
+				Enabled:                cfg.AutoMerge.MergeTrain.IsEnabled(),
+				MaxRebaseAttempts:      cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
+				FrontGreenWithin:       cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
+				MaxConcurrentRefreshes: cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
+				RefreshedSeatWindow:    cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
+				SkipDisjointRefresh:    cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
+			}
 		}
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {

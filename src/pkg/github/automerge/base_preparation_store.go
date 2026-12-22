@@ -33,6 +33,22 @@ type preparationCandidate struct {
 	Repair  bool      `json:"repair,omitempty"`
 	Yielded bool      `json:"yielded,omitempty"`
 	Since   time.Time `json:"since"`
+	// Created is when the pull request was opened and Priority its class
+	// from the shared priority classifier: together they are the ticket's
+	// place in the one train order (preparationTicketLess). Zero on a
+	// ticket written before hivecommons/hive#26258: such tickets keep their
+	// arrival order.
+	Created  time.Time `json:"created,omitempty"`
+	Priority int       `json:"priority,omitempty"`
+}
+
+// preparationYield records that a front gave up the refresh slot: at which
+// head, why and when. While it is recent and the head is unchanged the
+// member rejoins behind the other ready members (hivecommons/hive#26258).
+type preparationYield struct {
+	Head   string    `json:"head"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
 }
 
 type preparationAttempt struct {
@@ -46,6 +62,67 @@ type basePreparation struct {
 	Owner    preparationCandidate       `json:"owner"`
 	Waiting  []preparationCandidate     `json:"waiting,omitempty"`
 	Attempts map[int]preparationAttempt `json:"attempts,omitempty"`
+	// Parallel are the fronts of other merge trains refreshing beside
+	// Owner: at most auto_merge.merge_train.max_concurrent_refreshes minus
+	// one, each with files disjoint from every other front, and only on a
+	// base GitHub itself does not require up-to-date branches for
+	// (hivecommons/hive#26258). Owner is always set while Parallel is not
+	// empty.
+	Parallel []preparationCandidate `json:"parallel,omitempty"`
+	// Yields are the recent yields by pull request number.
+	Yields map[int]preparationYield `json:"yields,omitempty"`
+}
+
+// front returns the refresh-slot record number holds, as the first front or
+// a parallel one.
+func (st *basePreparation) front(number int) (preparationCandidate, bool) {
+	if number <= 0 {
+		return preparationCandidate{}, false
+	}
+	if st.Owner.Number == number {
+		return st.Owner, true
+	}
+	for _, p := range st.Parallel {
+		if p.Number == number {
+			return p, true
+		}
+	}
+	return preparationCandidate{}, false
+}
+
+// fronts lists every pull request holding a refresh slot, the first front
+// leading.
+func (st *basePreparation) fronts() []preparationCandidate {
+	if st.Owner.Number == 0 {
+		return nil
+	}
+	return append([]preparationCandidate{st.Owner}, st.Parallel...)
+}
+
+// releaseFront takes number's refresh slot away. When the first front
+// leaves, the earliest parallel front takes its place, so Owner names a
+// front whenever any pull request holds a slot.
+func (st *basePreparation) releaseFront(number int) {
+	if st.Owner.Number == number {
+		st.Owner = preparationCandidate{}
+		if len(st.Parallel) > 0 {
+			st.Owner = st.Parallel[0]
+			st.Parallel = append([]preparationCandidate(nil), st.Parallel[1:]...)
+		}
+		if len(st.Parallel) == 0 {
+			st.Parallel = nil
+		}
+		return
+	}
+	for i, p := range st.Parallel {
+		if p.Number == number {
+			st.Parallel = append(append([]preparationCandidate(nil), st.Parallel[:i]...), st.Parallel[i+1:]...)
+			break
+		}
+	}
+	if len(st.Parallel) == 0 {
+		st.Parallel = nil
+	}
 }
 
 // NewBasePreparationStore accepts an empty directory for isolated, in-memory
@@ -97,6 +174,24 @@ type preparationOwnerSnapshot struct {
 	Waiting      int
 	WaitingSince time.Time
 	Waiters      []preparationCandidate
+	// Parallel are the other fronts refreshing beside Owner, and
+	// ParallelAttempts their recorded refreshes by pull request number.
+	Parallel         []preparationCandidate
+	ParallelAttempts map[int]preparationAttempt
+}
+
+// front returns the slot record and refresh attempt of number when it holds
+// a refresh slot in this snapshot.
+func (s preparationOwnerSnapshot) front(number int) (preparationCandidate, preparationAttempt, bool) {
+	if number > 0 && s.Owner.Number == number {
+		return s.Owner, s.Attempt, true
+	}
+	for _, p := range s.Parallel {
+		if number > 0 && p.Number == number {
+			return p, s.ParallelAttempts[number], true
+		}
+	}
+	return preparationCandidate{}, preparationAttempt{}, false
 }
 
 // ownerSnapshot reads the existing atomic snapshot without creating or
@@ -122,6 +217,13 @@ func (s *BasePreparationStore) ownerSnapshot(key string) (preparationOwnerSnapsh
 		Waiters: append([]preparationCandidate(nil), st.Waiting...)}
 	if len(st.Waiting) > 0 {
 		out.WaitingSince = st.Waiting[0].Since
+	}
+	for _, p := range st.Parallel {
+		out.Parallel = append(out.Parallel, p)
+		if out.ParallelAttempts == nil {
+			out.ParallelAttempts = map[int]preparationAttempt{}
+		}
+		out.ParallelAttempts[p.Number] = st.Attempts[p.Number]
 	}
 	return out, nil
 }

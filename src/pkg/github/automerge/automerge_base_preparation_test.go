@@ -41,6 +41,11 @@ type preparationAPI struct {
 	truncated         bool
 	onFiles           func(*preparationAPI, int)
 	onGet             func(*preparationAPI, int)
+	// ahead names compare specs ("old...new") the API answers "ahead" for,
+	// and parents the parent SHAs of a commit: together they describe a
+	// head the hive refreshed or somebody pushed (hivecommons/hive#26258).
+	ahead   map[string]bool
+	parents map[string][]string
 }
 
 func preparationPR(number int, base, head string) *gh.PullRequest {
@@ -146,6 +151,9 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			if api.stacked && base == "head2" && head == "refreshed1" {
 				status = "ahead"
 			}
+			if api.ahead[path[4]] {
+				status = "ahead"
+			}
 			if (base == "head1" || base == "base1") && head == "refreshed1" ||
 				(base == "head2" || base == "base1" || base == "base2") && head == "refreshed2" {
 				status = "ahead"
@@ -193,6 +201,16 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			write([]any{})
 		case "commits":
 			head := path[4]
+			if len(path) == 5 {
+				// The commit itself; a commit the fixture knows no parents
+				// for is returned without any, which reads as not judgeable.
+				parents := []map[string]string{}
+				for _, sha := range api.parents[head] {
+					parents = append(parents, map[string]string{"sha": sha})
+				}
+				write(map[string]any{"sha": head, "parents": parents})
+				return
+			}
 			if api.missing[head] {
 				write(map[string]any{"state": "pending", "total_count": 0, "statuses": []any{}, "check_runs": []any{}})
 				return
@@ -404,15 +422,17 @@ func TestBasePreparationHeadBaseChangesAndFairRelease(t *testing.T) {
 	if err := c.executeUpdateBranchEffect(context.Background(), "acme", "widget", 1, "head1", "another-lane"); preparationWaitReason(err) != basePreparationPrefix+"snapshot-changed" {
 		t.Fatalf("stale head update: %v", err)
 	}
-	// A new external base tip may be coalesced once the owner qualifies again.
+	// The owner's own push gives the slot up (hivecommons/hive#26258): the
+	// new head owes CI and review again and rejoins in the train order once
+	// its lane finds it ready. These fixtures carry no opening time, so it
+	// stands behind the two that arrived before it came back.
 	api.prs[1].Base.SHA = gh.Ptr("base2")
 	api.behind["pushed1"] = 1
-	if ev, _, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || !ev.BranchUpdated {
-		t.Fatalf("new qualified head/base: %+v %v", ev, err)
+	if ev, reason, _, err := preparationGate(c, 1, "main", "pushed1"); err != nil || ev.BranchUpdated || reason != preparationQueued(2) {
+		t.Fatalf("pushed owner kept the slot: %+v %q %v", ev, reason, err)
 	}
-	c.recordStage(stageLaneSelf, "acme/widget", "acme", "widget", api.prs[1], "", true, nil)
 	if _, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || reason != preparationQueued(2) {
-		t.Fatalf("arrival order lost after merge: %q %v", reason, err)
+		t.Fatalf("arrival order lost after the yield: %q %v", reason, err)
 	}
 	if ev, _, _, err := preparationGate(c, 2, "main", "head2"); err != nil || !ev.BranchUpdated {
 		t.Fatalf("oldest waiting candidate did not advance: %+v %v", ev, err)
