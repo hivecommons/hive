@@ -118,6 +118,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	attempts := s.stageTrackerMergeAttempts()
 	workers := stageTrackerWorkersFromStatus(status)
 	isClankerOwner := stageTrackerIsClankerOwner()
+	churnStash := s.cardStashSnapshot()
 	adoptionClock := s.stageTrackerAdoptionClock()
 	rerouteCandidates := s.stageTrackerRerouteCandidates()
 	pushStaleAfter := s.stageTrackerWaitingPushStale()
@@ -143,6 +144,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			t := rec.StageSinceAt()
 			it.StageSince = &t
 			it.Reason = rec.Reason
+			// The reason describes the head the stage pass last saw
+			// (Record.ActivityHead). When the PR has since been pushed, it is
+			// about an older commit: the caption may still show it, but the
+			// one human-need rule must read it as no reason (human_need.go),
+			// as the ownership pass's stageReasonFor already does.
+			it.reasonOnOtherHead = stageTrackerReasonOnOtherHead(rec, it.Head)
 			stageTrackerRegression(it, rec)
 			it.NudgeCount = rec.NudgeCount
 			if !rec.LastNudgeAt.IsZero() {
@@ -252,7 +259,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// wording; explicit adoption actions and provenance stay separate.
 		personRefused := hasRec && it.Kind == "pr" && rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson
 		if personRefused || (stage == stagelabels.ReturnedToContributor && it.Kind == "pr" && it.AuthorKind != authorKindHuman) {
-			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now); it.Adoption != nil {
+			if it.Adoption = stageTrackerAdoption(*it, rec, hasRec, presence, maintainerPolicy, adoptionClock, now, s.stageTrackerPoolOffered(*it)); it.Adoption != nil {
 				it.Caption = stageTrackerAdoptionCaption(it.Caption, it.Adoption)
 			}
 		}
@@ -425,10 +432,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// Triage accepted on the labels but no stage anywhere yet: 010, not
 		// 000-new, until the engine's next pass (hivecommons/hive#16652).
 		stage = s.stageTrackerAcceptedTriageStage(stage, rec, ok, issue.Labels)
-		// A held issue is "Open · on hold" whatever stage label or store
+		// A held issue is "Open · hold" whatever stage label or store
 		// record the hold caught it with; the reconciler drops both on its
-		// next cycle (hivecommons/hive#13012).
-		if len(holdLabels(issue.Labels, status.HiveID)) > 0 {
+		// next cycle (hivecommons/hive#13012). 005-excluded is the one
+		// exception: it IS the hold's explicit stage, written by the same
+		// reconciler, so the row keeps it and stays in a lane instead of
+		// reading as stageless.
+		if len(holdLabels(issue.Labels, status.HiveID)) > 0 && stage != stagelabels.Excluded {
 			stage, rec, ok = stagelabels.None, stagelabels.Record{}, false
 		}
 		finish(&it, issue.Labels, stage, rec, ok, false)
@@ -509,6 +519,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		if advisory == nil {
 			stageTrackerApplyFiledForHelp(&it, issue, cfg, status, qualifyRepo)
+			stageTrackerApplyIssueChurn(&it, churnStash, qualifyRepo(repoName))
 		}
 		it.DecisionNeeded = stageTrackerDecisionNeededWith(it, nil, sentinelLabel, now, itemContext)
 		it.StageActor = stageTrackerStageActor(it, workers, now)
@@ -669,11 +680,31 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
+		// A person's recorded approval decision on this head answers the
+		// verdict that asked it, so the row must not ask again
+		// (hivecommons/hive#25370). recordedReviewAnswer applies the same
+		// approval-kind, decision-source filter the ownership pass does, so
+		// a changes_requested directive never clears the ask.
+		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
 		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 		stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(&it, pr, reviewerLane))
+		// The decision above was derived before the row knew its CI, its
+		// recorded answer and its review activity, so neither the answered
+		// review question nor the CI-only author park could fire there. Now
+		// that they are known, such a row re-derives its decision (the
+		// outranking cases still apply) and its person's reason, so the
+		// popover, the human reason and the review-question sweep stop
+		// asking a question that is answered or that only CI moves
+		// (hivecommons/hive#25849 review).
+		if it.DecisionNeeded != nil && (stageTrackerReviewDecisionAnsweredHere(it) || stageTrackerAuthorWorkOnly(it)) {
+			it.DecisionNeeded = stageTrackerDecisionNeededWith(it, agg, sentinelLabel, now, bctx)
+			if it.StageActor != nil && it.StageActor.Kind == StageActorHuman {
+				it.StageActor.HumanReason = stageTrackerHumanReason(it, it.StageActor)
+			}
+		}
 		stageTrackerLeadApproveForSignOff(&it)
 		if stageTrackerClaimantStage(it.Kind, it.Stage) {
 			var worker *stageTrackerWorker
@@ -752,6 +783,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			stageTrackerReviewPresenceState(it.ReviewActivity, status, currentPR.Repo, it.Number, now)
 			stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
 			stageTrackerReviewFallbackState(it.ReviewActivity, stageTrackerReviewFallbackInputsFor(it, currentPR, reviewerLane))
+		}
+		// A review an external reviewer has claimed reads as work in flight
+		// (assigned to the holder), not as an unassigned queue entry: the
+		// claim is the only record of it before the first verdict lands
+		// (stage_tracker_review_claim.go).
+		if claim, ok := s.reviewClaimOn(activityItem.Repo, it.Number); ok {
+			stageTrackerApplyReviewClaim(it.ReviewActivity, claim, now)
 		}
 		activityItem.CIActivity, activityItem.ReviewActivity = it.CIActivity, it.ReviewActivity
 		activityItem.Deferral = stageTrackerDeferralFor(&activityItem, deferrals, status.GitHubBaseURL)
@@ -857,7 +895,12 @@ var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUn
 // ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
 // (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
 // only thing that advances the item. A hold wins: a held item is paused, not
-// waiting on a person (hivecommons/hive#15008).
+// waiting on a person (hivecommons/hive#15008). An author-stage row whose only
+// named blocker is CI is work for the fix lane rather than a decision
+// (stageTrackerAuthorWorkOnly). The SPA fallback
+// (static-src/js/tracker-filter.js stageTrackerItemNeedsHuman) is
+// intentionally not mirrored here: a row with an ownership decision reads
+// your_turn instead, so only ownership-less rows can diverge.
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).
@@ -870,6 +913,11 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerIssueWaitingOnCoveringPR(it) {
 		return false
 	}
+	// A review question a person already answered on this head is not a
+	// decision still owed (stageTrackerReviewDecisionAnsweredHere).
+	if stageTrackerReviewDecisionAnsweredHere(it) {
+		return false
+	}
 	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
@@ -880,7 +928,26 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 		return true
 	}
 	humanOwner := it.AuthorKind == authorKindHuman || (it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedAuthorPerson)
-	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
+	if !slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) || !humanOwner || stageTrackerPushPending(it) {
+		return false
+	}
+	// A row whose only named blocker is the head's own CI is work, not a
+	// decision: the fix lane, or the author's own push, moves it
+	// (stageTrackerAuthorWorkOnly). A fork the hive can supersede is the
+	// ownership pass's call (ownership_fork_takeover.go): a human-authored row
+	// never carries the fork-rehome refusal here.
+	return !stageTrackerAuthorWorkOnly(it)
+}
+
+// stageTrackerReasonOnOtherHead reports that a store record's reason was
+// observed on a different head than the row's: the stage pass notes the head
+// it saw in Record.ActivityHead, and when both that and the PR's head are
+// known and differ, the reason describes an older commit. It is the same gate
+// stageReasonFor and prParkReasonFor (ownership_review_refusal.go) apply
+// before feeding a reason to the ownership decision.
+func stageTrackerReasonOnOtherHead(rec stagelabels.Record, head string) bool {
+	seen, current := strings.TrimSpace(rec.ActivityHead), strings.TrimSpace(head)
+	return seen != "" && current != "" && !strings.EqualFold(seen, current)
 }
 
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an
@@ -891,39 +958,46 @@ func stageTrackerOnHold(it StageTrackerItem) bool {
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header. When a row carries
-// the ownership decision (stageTrackerSetFinisher), that decision alone
-// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
-// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
-// per-item flags, the payload totals and the chips cannot disagree. A held
-// row that is not the operator's turn counts as on hold whether or not it is
-// waiting on someone else: no row wearing the hold pill drops out of both
-// chips. A held your-turn row is therefore NeedsHuman, not OnHold, so a
-// caller that must skip every held row (the automated pickers) checks the
-// hold pill itself (stageTrackerOnHold), never OnHold alone. An advisory is
-// never NeedsHuman, and a row that is not NeedsHuman carries no
-// NeedsHumanWhy. Rows without a decision keep the stage/modifier predicates
-// below.
+// flag and returns the three totals for the payload header. One rule decides
+// NeedsHuman for every row (stageTrackerHumanNeed, human_need.go) — the same
+// rule the server's your-turn decision and the status payload use — and the
+// result is the same field the SPA's chip and filter read (dashboard
+// stageTrackerItemNeedsHuman / stageTrackerItemOnHold), so the per-item
+// flags, the payload totals and the chips cannot disagree. A machine wait in
+// flight (CI running, the review gate waiting on a verdict, a fixer lane
+// about to pick a red check up) is not NeedsHuman: the row keeps its stage,
+// caption and reason and reads as waiting elsewhere. A held row that is not
+// the operator's turn counts as on hold whether or not it is waiting on
+// someone else: no row wearing the hold pill drops out of both chips. A held
+// NeedsHuman row with a stored decision is not OnHold, so a caller that must
+// skip every held row (the automated pickers) checks the hold pill itself
+// (stageTrackerOnHold), never OnHold alone; a decision-less held row keeps
+// its hold pill either way. An advisory is never NeedsHuman, and a row that
+// is not NeedsHuman carries no NeedsHumanWhy. Rows without a decision keep
+// the stage/modifier predicates below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
+		// One rule decides every row (human_need.go): a machine wait in
+		// flight is not Needs human, whether the row carries a stored
+		// your-turn decision or falls back to its stage and modifiers.
+		items[i].NeedsHuman = stageTrackerHumanNeed(items[i]) == HumanNeedPerson
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
+		// A held row that is not the operator's turn counts as on hold
+		// whether or not it waits on someone else, so no held row drops out
+		// of both chips. A decision-less held row keeps its hold pill even
+		// when the row also needs a person (a hive hold states both).
 		if o := items[i].Ownership; o != nil {
-			// An advisory waits on nobody whatever the decision says: the
-			// SPA's stageTrackerItemNeedsHuman checks item.advisory first
-			// (hivecommons/hive#15381).
-			items[i].NeedsHuman = o.YourTurn && items[i].Advisory == nil
 			items[i].OnHold = stageTrackerOnHold(items[i]) && !o.YourTurn
-			if !items[i].NeedsHuman {
-				// The reason rides only a row that needs a human: the SPA
-				// shows it on needs_human rows alone, so a reason on a row
-				// the decision says is not the operator's turn would claim
-				// a wait the flag denies.
-				items[i].NeedsHumanWhy = nil
-			}
 		} else {
-			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
 			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
+		if !items[i].NeedsHuman {
+			// The reason rides only a row that needs a human: the SPA
+			// shows it on needs_human rows alone, so a reason on a row
+			// the rule says is not a person's wait would claim a need the
+			// flag denies.
+			items[i].NeedsHumanWhy = nil
 		}
 		if items[i].NeedsHuman {
 			needsHuman++
@@ -1388,4 +1462,31 @@ func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time)
 		return false
 	}
 	return s.deps.GHClient.RequestHeadCIRelist(pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, maxAge)
+}
+
+// stageTrackerApplyIssueChurn rewrites an actionable issue row the
+// contributor queue withholds for issue_churn (#7995). Several pull requests
+// already merged or closed on it, so a maintainer moves it next, not the
+// scanner: they close it or add the churn-triaged label
+// (hivecommons/hive#25797). stash is the published card stash; nil, before
+// the first publish, changes nothing. It lives in this file because only the
+// card's serving files may read the card stash (TestOverviewCardSourceGuard).
+func stageTrackerApplyIssueChurn(it *StageTrackerItem, stash *cardStash, repoFull string) {
+	if it == nil || stash == nil || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
+		return
+	}
+	if it.OpenChildren > 0 || it.Mirrored || stageTrackerFiledForHelpStuckReason(*it) != "" {
+		return
+	}
+	item, ok := stash.withheld[cardStashKey(repoFull, it.Number)]
+	if !ok || item.Reason != contributorAdmissionReasonIssueChurn {
+		return
+	}
+	detail := strings.TrimSpace(item.Detail)
+	if detail == "" {
+		detail = "Several PRs already merged or closed on it"
+	}
+	it.issueChurnReason = detail
+	it.Caption = detail + " — close it if it is done, or add `" + churnTriagedMarker + "` to give it back to agents"
+	it.Actor = "maintainer"
 }

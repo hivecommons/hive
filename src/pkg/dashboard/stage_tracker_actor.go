@@ -167,13 +167,7 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 	case stagelabels.None:
 		switch {
 		case slices.Contains(mods, modBlocked):
-			why := "blocked"
-			if it.BlockedOnPR != nil && it.BlockedOnPR.Number > 0 {
-				why += " on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
-			} else if len(it.BlockedOn) > 0 {
-				why += " on " + strings.Join(it.BlockedOn, ", ")
-			}
-			return set(StageActorNone, "", why+" — nothing moves until the dependency closes")
+			return set(StageActorNone, "", stageTrackerBlockedWhy(it))
 		case slices.Contains(mods, modDraft):
 			k := stageTrackerAuthorActorKind(it.Author, it.AuthorKind)
 			if k == StageActorNone {
@@ -182,9 +176,20 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 			return set(k, it.Author, "draft — waits for the author to mark it ready for review")
 		}
 		return set(StageActorNone, "", "not in any stage yet — the stage engine has not classified it")
+	case stagelabels.Excluded:
+		// 005 is open work that is not on the ladder: the reason names why
+		// nobody in the hive moves it (held, blocked, a tracker, sidelined),
+		// and the row never reads "out of the pipeline".
+		if slices.Contains(mods, modBlocked) {
+			return set(StageActorNone, "", stageTrackerBlockedWhy(it))
+		}
+		return set(StageActorNone, "", joinClause("open, not on the ladder", humanizeStageReason(it.Reason)))
 	case stagelabels.Actionable:
 		if it.OpenChildren > 0 {
 			return set(StageActorNone, "", stageTrackerTrackingWhy(it.OpenChildren))
+		}
+		if it.issueChurnReason != "" {
+			return set(StageActorHuman, "", it.issueChurnReason)
 		}
 		if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" {
 			return set(StageActorHuman, "", reason)
@@ -258,6 +263,18 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 	return set(StageActorNone, "", "no stage recorded yet")
 }
 
+// stageTrackerBlockedWhy is the nobody-moves wording of a blocked row,
+// shared by the stageless and the excluded reading of the blocked modifier.
+func stageTrackerBlockedWhy(it StageTrackerItem) string {
+	why := "blocked"
+	if it.BlockedOnPR != nil && it.BlockedOnPR.Number > 0 {
+		why += " on PR #" + strconv.Itoa(it.BlockedOnPR.Number)
+	} else if len(it.BlockedOn) > 0 {
+		why += " on " + strings.Join(it.BlockedOn, ", ")
+	}
+	return why + " — nothing moves until the dependency closes"
+}
+
 // stageTrackerHumanReason is the short "what for" of a person's move on
 // it: the specific thing when the row knows it (the 090 merge-reason word,
 // the 085 lane reason), else what the stage asks of a person. Never "".
@@ -270,6 +287,9 @@ func stageTrackerHumanReason(it StageTrackerItem, a *StageTrackerActor) string {
 	case stagelabels.Actionable:
 		if stageTrackerFiledForHelpStuckReason(it) != "" {
 			return stageTrackerClipReason(stageTrackerFiledForHelpHumanReason(it))
+		}
+		if it.issueChurnReason != "" {
+			return "check if it is finished"
 		}
 	case stagelabels.NeedsDecision, stagelabels.IssueNeedsDecision:
 		if step, _ := stageTrackerUnauthorized(it.Reason); step != "" {

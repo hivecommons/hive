@@ -540,13 +540,16 @@ func TestModelSourceLabel(t *testing.T) {
 	cases := []struct {
 		name, model, source, resolved, status, want string
 	}{
-		{"alias unresolved", "9router/hive-free", "router_alias", "", "", "9router/hive-free · router alias (upstream unknown)"},
+		{"alias unresolved", "9router/hive-free", "router_alias", "", "", "9router/hive-free · real model unknown"},
 		{"alias resolved", "9router/hive-free", "router_alias", "gpt-5.6-terra", "", "9router/hive-free → gpt-5.6-terra"},
 		{"alias source case and space", "r/x", " Router_Alias ", " up ", "", "r/x → up"},
-		{"alias unresolved with http status", "team/glm", "router_alias", "", "http_403", "team/glm · router alias (upstream unknown: proxy answered 403 to /model/info)"},
-		{"alias unresolved no key", "team/glm", "router_alias", "", "no_key", "team/glm · router alias (upstream unknown: no HIVE_LITELLM_API_KEY is set and the proxy answered 401)"},
-		{"alias unresolved ambiguous", "team/glm", "router_alias", "", "alias_ambiguous", "team/glm · router alias (upstream unknown: the alias maps to more than one upstream)"},
-		{"alias unresolved unknown status", "team/glm", "router_alias", "", "something_new", "team/glm · router alias (upstream unknown: lookup status something_new)"},
+		{"alias unresolved with http status", "team/glm", "router_alias", "", "http_403", "team/glm · real model unknown (their LiteLLM proxy refused the lookup)"},
+		{"alias unresolved no key", "team/glm", "router_alias", "", "no_key", "team/glm · real model unknown (no LiteLLM key was set for the lookup)"},
+		{"alias unresolved ambiguous", "team/glm", "router_alias", "", "alias_ambiguous", "team/glm · real model unknown (this alias spreads requests over several models)"},
+		{"alias unresolved unknown status", "team/glm", "router_alias", "", "something_new", "team/glm · real model unknown (unrecognized lookup result something_new)"},
+		{"alias unresolved other http status", "team/glm", "router_alias", "", "http_500", "team/glm · real model unknown (their LiteLLM proxy returned error 500)"},
+		{"alias unresolved not litellm", "team/glm", "router_alias", "", "not_litellm", "team/glm · real model unknown"},
+		{"alias unresolved ok without upstream", "team/glm", "router_alias", "", "ok", "team/glm · real model unknown"},
 		{"status ignored once resolved", "team/glm", "router_alias", "openai/glm-5.3", "http_403", "team/glm → openai/glm-5.3"},
 		{"status ignored for observed", "gpt-5.6-terra", "observed", "", "http_403", "gpt-5.6-terra"},
 		{"observed", "gpt-5.6-terra", "observed", "", "", "gpt-5.6-terra"},
@@ -576,6 +579,7 @@ func TestCCModelWithSource_Behaviour(t *testing.T) {
 	script := extractJSFunc(t, page, "function esc(s){") + "\n" +
 		jsFunc(t, page, "ccModelWithSource") + "\n" +
 		jsFunc(t, page, "ccModelStatusPhrase") + "\n" +
+		jsFunc(t, page, "ccModelStatusTip") + "\n" +
 		jsFunc(t, page, "ccEffortWithSource") + "\n" +
 		jsFunc(t, page, "ccFormatLoadout") + "\n" +
 		jsFunc(t, page, "ccAdvisorLabel") + "\n" +
@@ -615,27 +619,26 @@ console.log(JSON.stringify(out));
 	want := map[string]string{
 		"proxyFleet":    `<span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration">glm-5.3 via LiteLLM</span>`,
 		"proxyActivity": ` <span class="ref"><span title="LiteLLM alias team/glm, resolved to openai/glm-5.3 from the proxy configuration (backend litellm)">glm-5.3 via LiteLLM</span></span>`,
-		"unresolved":    "9router/hive-free &middot; router alias (upstream unknown)",
+		"unresolved":    "9router/hive-free &middot; real model unknown",
 		"resolved":      "9router/hive-free &rarr; gpt-5.6-terra",
 		"observed":      "gpt-5.6-terra",
 		"configured":    "m",
 		"unknown":       "m &middot; model source unknown",
 		"absent":        "m",
 		"none":          "",
-		"override":      "exec &middot; router alias (upstream unknown)",
-		"history":       ` <span class="feed-cli">via omp CLI with r/a &middot; router alias (upstream unknown) (high &middot; observed)</span>`,
+		"override":      "exec &middot; real model unknown",
+		"history":       ` <span class="feed-cli">via omp CLI with r/a &middot; real model unknown (high &middot; observed)</span>`,
 		// #23794: a model the relay gave no provenance for is never shown
 		// as a concrete model on the feed line.
 		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,
-		// #25034: an unresolved router alias names why the LiteLLM lookup
-		// did not resolve, in the fleet card and on the feed line alike.
-		"statusHttp":                "team/glm &middot; router alias (upstream unknown: proxy answered 403 to /model/info)",
-		"statusNoKey":               "team/glm &middot; router alias (upstream unknown: no HIVE_LITELLM_API_KEY is set and the proxy answered 401)",
-		"statusAmbiguous":           "team/glm &middot; router alias (upstream unknown: the alias maps to more than one upstream)",
-		"statusUnknown":             "team/glm &middot; router alias (upstream unknown: lookup status something_new)",
-		"statusEscaped":             "team/glm &middot; router alias (upstream unknown: lookup status &lt;b&gt;)",
+		// #25034, #25789: an unresolved router alias names why the LiteLLM lookup did not resolve, in plain words and in red, in the fleet card and on the feed line alike.
+		"statusHttp":                `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">real model unknown (their LiteLLM proxy refused the lookup)</span>`,
+		"statusNoKey":               `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy asked for a key (HTTP 401) but none was set, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">real model unknown (no LiteLLM key was set for the lookup)</span>`,
+		"statusAmbiguous":           `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy spreads this alias over more than one model, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: point the alias at a single model if runs should be credited to it.">real model unknown (this alias spreads requests over several models)</span>`,
+		"statusUnknown":             `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (something_new), so this run isn&#39;t credited to any specific model.">real model unknown (unrecognized lookup result something_new)</span>`,
+		"statusEscaped":             `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay reported a lookup result this dashboard does not recognize (&lt;b&gt;), so this run isn&#39;t credited to any specific model.">real model unknown (unrecognized lookup result &lt;b&gt;)</span>`,
 		"statusIgnoredWhenResolved": "team/glm &rarr; openai/glm-5.3",
-		"feedStatus":                ` <span class="ref">via litellm CLI with team/glm &middot; router alias (upstream unknown: the alias has no deployment in /model/info)</span>`,
+		"feedStatus":                ` <span class="ref">via litellm CLI with team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">real model unknown (their proxy doesn&#39;t list this alias)</span></span>`,
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -644,5 +647,58 @@ console.log(JSON.stringify(out));
 	}
 	if strings.Contains(got["escaped"], "<b>") || strings.Contains(got["escaped"], `"x"`) {
 		t.Errorf("model not escaped: %q", got["escaped"])
+	}
+}
+
+// TestCCModelStatusReasonInRed: when the relay says why a LiteLLM alias's
+// real model is unknown, the fleet card, run history and Live Activity line
+// give that reason in plain words, in red, with a tooltip naming the cause
+// and the contributor's fix (hivecommons/hive#25789). ok and not_litellm
+// give no reason, so they are not red.
+func TestCCModelStatusReasonInRed(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	page := renderContributePage(t)
+	if !strings.Contains(page, ".cc-model-why{color:var(--cc-red)}") {
+		t.Errorf("contribute page has no .cc-model-why{color:var(--cc-red)} rule")
+	}
+	script := extractJSFunc(t, page, "function esc(s){") + "\n" +
+		jsFunc(t, page, "ccModelWithSource") + "\n" +
+		jsFunc(t, page, "ccModelStatusPhrase") + "\n" +
+		jsFunc(t, page, "ccModelStatusTip") + `
+const out = {};
+for (const st of ['ok', 'not_litellm', 'no_endpoint', 'bad_endpoint', 'no_key', 'http_403', 'http_500', 'timeout', 'bad_json', 'error', 'alias_missing', 'alias_ambiguous', 'alias_invalid_upstream']) {
+  out[st] = ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model_status: st});
+}
+console.log(JSON.stringify(out));
+`
+	raw, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, raw)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	want := map[string]string{
+		"ok":                     `team/glm &middot; real model unknown`,
+		"not_litellm":            `team/glm &middot; real model unknown`,
+		"no_endpoint":            `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The relay was not told where that proxy is (HIVE_LITELLM_ENDPOINT is not set), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_ENDPOINT to the proxy&#39;s URL.">real model unknown (the relay wasn&#39;t told where their LiteLLM proxy is)</span>`,
+		"bad_endpoint":           `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The proxy address the relay was given (HIVE_LITELLM_ENDPOINT) is not a plain http(s) URL, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_ENDPOINT to the proxy&#39;s http:// or https:// URL.">real model unknown (the LiteLLM proxy address is malformed)</span>`,
+		"no_key":                 `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy asked for a key (HTTP 401) but none was set, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">real model unknown (no LiteLLM key was set for the lookup)</span>`,
+		"http_403":               `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy refused (HTTP 403), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set HIVE_LITELLM_API_KEY to a LiteLLM key that is allowed to read /model/info.">real model unknown (their LiteLLM proxy refused the lookup)</span>`,
+		"http_500":               `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy answered with an error (HTTP 500), so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy and that HIVE_LITELLM_API_KEY is accepted there.">real model unknown (their LiteLLM proxy returned error 500)</span>`,
+		"timeout":                `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the proxy did not answer in time, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: check that the proxy at HIVE_LITELLM_ENDPOINT is reachable from the relay.">real model unknown (their LiteLLM proxy didn&#39;t answer in time)</span>`,
+		"bad_json":               `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the answer was not usable JSON, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: check that HIVE_LITELLM_ENDPOINT points at the LiteLLM proxy itself.">real model unknown (the lookup to their LiteLLM proxy failed)</span>`,
+		"error":                  `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. The hive asked that proxy which model the alias points to, and the request failed before the proxy answered, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: check that the proxy at HIVE_LITELLM_ENDPOINT is reachable from the relay.">real model unknown (the lookup to their LiteLLM proxy failed)</span>`,
+		"alias_missing":          `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s model list has no entry for this alias, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: make sure the model name the agent uses is a model_name in the proxy&#39;s config.">real model unknown (their proxy doesn&#39;t list this alias)</span>`,
+		"alias_ambiguous":        `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy spreads this alias over more than one model, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: point the alias at a single model if runs should be credited to it.">real model unknown (this alias spreads requests over several models)</span>`,
+		"alias_invalid_upstream": `team/glm &middot; <span class="cc-model-why" title="This name is an alias set up in the contributor&#39;s own LiteLLM proxy. That proxy&#39;s entry for this alias names no usable model, so this run isn&#39;t credited to any specific model. Fix on the contributor&#39;s side: set litellm_params.model for this alias to the real model name (64 characters at most).">real model unknown (their proxy lists no usable model for this alias)</span>`,
+	}
+	for _, k := range []string{"ok", "not_litellm", "no_endpoint", "bad_endpoint", "no_key", "http_403", "http_500", "timeout", "bad_json", "error", "alias_missing", "alias_ambiguous", "alias_invalid_upstream"} {
+		if got[k] != want[k] {
+			t.Errorf("%s = %q, want %q", k, got[k], want[k])
+		}
 	}
 }

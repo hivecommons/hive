@@ -76,50 +76,47 @@ func sanitizeResolvedModelStatus(source, status string) string {
 	return sanitizeCapabilityField(status)
 }
 
-// resolvedModelStatusPhrase renders a lookup status for the fleet, activity
-// and run-history views (hivecommons/hive#25034), inside the "router alias
-// (upstream unknown: …)" marker. The statuses are the relay's vocabulary;
-// one this hub does not know renders as sent, already bounded by
-// sanitizeResolvedModelStatus.
+// resolvedModelStatusPhrase renders a lookup status in plain words for the
+// fleet, activity and run-history views (hivecommons/hive#25034,
+// hivecommons/hive#25789), inside the "real model unknown (…)" marker.
+// The statuses are the relay's vocabulary; one this hub does not know is
+// named as sent, already bounded by sanitizeResolvedModelStatus. ok and
+// not_litellm give no reason: there is no failure to explain.
 func resolvedModelStatusPhrase(status string) string {
 	s := strings.TrimSpace(status)
 	switch s {
-	case "":
+	case "", "ok", "not_litellm":
 		return ""
-	case "not_litellm":
-		return "the backend is not litellm"
 	case "no_endpoint":
-		return "HIVE_LITELLM_ENDPOINT is not set"
+		return "the relay wasn't told where their LiteLLM proxy is"
 	case "bad_endpoint":
-		return "HIVE_LITELLM_ENDPOINT is not a plain http(s) URL"
+		return "the LiteLLM proxy address is malformed"
 	case "no_key":
-		return "no HIVE_LITELLM_API_KEY is set and the proxy answered 401"
+		return "no LiteLLM key was set for the lookup"
+	case "http_403":
+		return "their LiteLLM proxy refused the lookup"
 	case "timeout":
-		return "the model info lookup timed out"
-	case "bad_json":
-		return "the model info answer was not usable JSON"
-	case "error":
-		return "the model info request failed"
+		return "their LiteLLM proxy didn't answer in time"
+	case "bad_json", "error":
+		return "the lookup to their LiteLLM proxy failed"
 	case "alias_missing":
-		return "the alias has no deployment in /model/info"
+		return "their proxy doesn't list this alias"
 	case "alias_ambiguous":
-		return "the alias maps to more than one upstream"
+		return "this alias spreads requests over several models"
 	case "alias_invalid_upstream":
-		return "the alias's upstream is missing or invalid"
-	case "ok":
-		return "resolved"
+		return "their proxy lists no usable model for this alias"
 	}
 	if code := strings.TrimPrefix(s, "http_"); code != s {
-		return "proxy answered " + code + " to /model/info"
+		return "their LiteLLM proxy returned error " + code
 	}
-	return "lookup status " + s
+	return "unrecognized lookup result " + s
 }
 
 // modelSourceLabel renders a model name with its identity provenance for the
 // fleet, activity and run-history views (hivecommons/hive#23360). A router
-// alias with no recorded upstream reads "alias · router alias (upstream
-// unknown)", or "alias · router alias (upstream unknown: <why>)" when the
-// relay reported why its LiteLLM lookup did not resolve (resolved_model_status,
+// alias with no recorded upstream reads "alias · real model unknown", or
+// "alias · real model unknown (<why>)" when the relay reported why its
+// LiteLLM lookup did not resolve (resolved_model_status,
 // hivecommons/hive#25034); one with a resolved_model reads "alias → resolved".
 // A model the hub stored as unknown (the relay sent no recognized
 // model_source, hivecommons/hive#23794) reads "model · model source unknown",
@@ -142,7 +139,7 @@ func modelSourceLabel(model, source, resolved, status string) string {
 		return model + " → " + resolved
 	}
 	if phrase := resolvedModelStatusPhrase(status); phrase != "" {
-		return model + " · router alias (upstream unknown: " + phrase + ")"
+		return model + " · real model unknown (" + phrase + ")"
 	}
-	return model + " · router alias (upstream unknown)"
+	return model + " · real model unknown"
 }

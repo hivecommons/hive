@@ -388,10 +388,17 @@ type StageTrackerItem struct {
 	Abandoned string `json:"abandoned,omitempty"`
 	// Head is the PR head SHA the lane last evaluated ("" for issues), so
 	// a "waiting for a verdict" caption can name the revision it waits on.
-	Head           string `json:"head,omitempty"`
-	BaseRef        string `json:"base_ref,omitempty"`
-	ClaimReference bool   `json:"claim_reference,omitempty"`
-	IsTracker      bool   `json:"is_tracker,omitempty"`
+	Head    string `json:"head,omitempty"`
+	BaseRef string `json:"base_ref,omitempty"`
+	// reasonOnOtherHead records that the store record the row reads was
+	// observed on a commit the PR has since replaced (Record.ActivityHead
+	// differs from Head). Reason still carries the recorded text for the
+	// caption, but the one human-need rule (human_need.go) reads it as none,
+	// as the ownership pass does (stageReasonFor). Not serialized: it is a
+	// property of this build's read, not of the row.
+	reasonOnOtherHead bool
+	ClaimReference    bool `json:"claim_reference,omitempty"`
+	IsTracker         bool `json:"is_tracker,omitempty"`
 
 	ReviewConversationBlocker string `json:"review_conversation_blocker,omitempty"`
 
@@ -576,6 +583,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
+	// issue the contributor queue withholds for issue_churn.
+	issueChurnReason string
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -691,6 +701,11 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
+	// reviewAnswered is true when a person's recorded decision stands on this
+	// head after the review verdict that asked it (the same ledger ownership
+	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// an answered question is not asked again.
+	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the
@@ -1391,6 +1406,11 @@ func stageTrackerBranchFrom(number int) int {
 // stageTrackerShort is the segment caption: short enough for a ~26px strip.
 func stageTrackerShort(s stagelabels.Stage) string {
 	switch s {
+	case stagelabels.Excluded:
+		// Presentation only: an excluded issue is still open work, so the
+		// strip's neutral word is the Open column's. The reason rides the
+		// caption and the row's qualifier ("Open · hold", "Open · filtered").
+		return "Open"
 	case stagelabels.Actionable:
 		return "Actionable"
 	case stagelabels.TriageNeeded:
