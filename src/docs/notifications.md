@@ -474,6 +474,29 @@ a reply. A bot that starts but never answers usually has an empty
 `allowed_users` (commands disabled) or, for Discord, a missing Message Content
 Intent.
 
+## Acting on an escalation
+
+Escalation email and push (`escalation.email`, `escalation.push`; design:
+[escalation-surfaces](design/escalation-surfaces.md)) are notify-only.
+Replying to the mail, or acknowledging the page in ntfy, Pushover or PagerDuty,
+changes nothing in the hive. Act on the surface that owns the decision:
+
+| Escalation | Severity | Where it links | How to act |
+|---|---|---|---|
+| `HUMAN DECISION NEEDED: owner/repo#N` (a review verdict needs a person) | `decision` | The pull request on GitHub | On the PR, as a trusted merger: an **Approve** or **Request changes** review, or, on a hive-authored PR, a comment `/hive decision approve <rationale>` or `/hive decision <instruction>`. The dashboard activity monitor offers the same decisions. See [who can answer, and how](adr/0019-escalation-over-stalling.md#current-action-boundary). |
+| A run checkpoint waited past `runs.wait_timeout_seconds` | `runs.wait_severity` (default `decision`) | The run's dashboard page, when `dashboard.public_url` is set | The run page, or an owner in chat: `!runs approve <key>` or `!runs reject <key> <reason>`. |
+| `Agent paused: <agent>` | `page` | No link | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
+| `Governor budget exhausted: kicks stopped` | `page` | No link | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
+
+Two things to know when setting this up:
+
+- **Chat cannot answer a pull request verdict.** The [chat bots](#chat-bots-slack-socket-mode-telegram-matrix-teams)
+  accept `!runs approve` for run checkpoints only. Use GitHub or the dashboard
+  for a `HUMAN DECISION NEEDED` escalation.
+- **Push skips `decision` events by default.** `escalation.push.min_severity`
+  defaults to `page`, so `HUMAN DECISION NEEDED` reaches email but not a phone.
+  Set it to `decision` to be pushed for those too.
+
 ## RFC lifecycle notices (Discord bot)
 
 Set `notifications.discord.rfc_channel_id` (or the env var `HIVE_DISCORD_RFC_CHANNEL_ID`, which overrides it) together with `notifications.discord.bot_token` and the hive posts one line to that channel when an RFC issue in a managed repo:

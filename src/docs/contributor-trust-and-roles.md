@@ -176,6 +176,21 @@ set is never closed at once. The role-work HTTP claim
 surface applies the same number to how many claims one login may hold at once,
 and refuses a new claim at the cap.
 
+`max_runners` is also the only concurrency bound on a ClankeR fleet. The
+trust tier's `hub.tier_limits` row (`max_concurrent`, `max_per_hour`,
+`max_per_day`) meters a contributor's ordinary relay sessions, counted per
+account across all of its sessions. It does not meter a ClankeR-run agent that
+holds its role: such a runner is not refused with `concurrency_limit`,
+`hourly_limit` or `daily_limit`, and the tasks it holds are not counted
+against the same account's ordinary relays. Before
+[#26130](https://github.com/hivecommons/hive/issues/26130) the tier row
+applied to both, so a fleet of granted runners under one login was held to
+that login's `max_concurrent` (5 for `trusted` and `merger`) and the rest sat
+idle on `concurrency_limit` with work queued. An ordinary relay that takes a
+delegated role without the ClankeR grant is still metered by its tier, and so
+is a runner whose grant was revoked. If a granted login should not be able to
+run an unbounded fleet, give its grant a `max_runners`.
+
 The cap is enforced where the hive can count. The relay count covers
 connected runners with a fresh heartbeat (the same rows the fleet view lists,
 so a relay that died without a clean close stops holding a slot when it drops

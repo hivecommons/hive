@@ -255,7 +255,7 @@ that status is the thing to check before treating a page as current behaviour:
   `v2/pkg/...` path examples are **deliberately historical** — PRs merged before
   the `v2/` → `src/` rename report those paths from the forge API forever, and
   the component mapper still handles both eras (`src/pkg/reach/mapping.go`).
-- [Sourcing token metering from ccusage behind a tokens.Source seam](token-metering-ccusage.md) — **proposed.**
+- [Sourcing token metering from ccusage behind a tokens.Source seam](token-metering-ccusage.md) — **accepted; implementation tracked in [#26111](https://github.com/hivecommons/hive/issues/26111).**
   Design for replacing most hand-written token parsing with a pinned offline
   ccusage subprocess behind a `tokens.Source` seam, while preserving Hive's
   attribution layer, native-versus-estimated cost labeling, and Bob coverage.

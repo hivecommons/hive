@@ -233,8 +233,9 @@ func workerRouteCases() []struct {
 }
 
 // A fleet of one login calling presence and claim in the same second, while
-// the identity backend is slow: nobody gets a 5xx, GitHub is asked once, the
-// queue is not rebuilt per worker, and each item ends with exactly one holder.
+// the identity backend is slow: nobody gets a 5xx, GitHub is asked once, no
+// claim rebuilds the queue (hivecommons/hive#26188), and each item ends with
+// exactly one holder.
 func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 	token := uniqueWorkerToken("fleet_slow_identity")
 	stub := newIdentityStub(t, admissionReviewer, true)
@@ -242,7 +243,8 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 	logs := captureWorkerRouteLog(s)
 
 	// The queue rebuild is held until the test lets it go, like the identity
-	// check: a slow rebuild the whole fleet arrives behind.
+	// check: a slow rebuild the whole fleet's listings arrive behind. A claim
+	// answers for its one item and must never ask for a rebuild at all.
 	var builds atomic.Int32
 	buildGate := make(chan struct{})
 	reviewQueueSnapshotBuilder = func(s *Server, now time.Time) (reviewQueueSnapshotResult, error) {
@@ -282,11 +284,27 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 		return workerCall(s, http.MethodPost, "/api/contribute/role-work/claim", token,
 			map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": target(i), "instance": instance(i)})
 	})
+	claims := waitClaims()
+	if got := builds.Load(); got != 0 {
+		t.Fatalf("review queue rebuilt %d times for %d same-second claims, want 0", got, workerFleetSize)
+	}
+
+	// The same fleet reading the lane in one second shares one rebuild.
+	waitListings := fleet(workerFleetSize, func(i int) *httptest.ResponseRecorder {
+		return workerCall(s, http.MethodGet, "/api/contribute/role-work?role=reviewer", token, nil)
+	})
 	testutil.Eventually(t, fleetGatherTimeout, func() bool {
 		return reviewQueueBuilds.waiting(fmt.Sprintf("%p", s)) == workerFleetSize-1
 	}, "the fleet never gathered behind one review queue rebuild")
 	close(buildGate)
-	claims := waitClaims()
+	for i, rec := range waitListings() {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("listing from %s = %d, want 200: %s", instance(i), rec.Code, rec.Body.String())
+		}
+	}
+	if got := builds.Load(); got != 1 {
+		t.Fatalf("review queue rebuilt %d times for %d same-second listings, want 1", got, workerFleetSize)
+	}
 	winners := map[int][]string{}
 	for i, rec := range claims {
 		switch rec.Code {
@@ -314,9 +332,6 @@ func TestWorkerFleetSameSecondCallsAgainstSlowIdentity(t *testing.T) {
 	}
 	if got := stub.hits.Load(); got != 1 {
 		t.Fatalf("GitHub /user called %d times after the claims, want still 1", got)
-	}
-	if got := builds.Load(); got != 1 {
-		t.Fatalf("review queue rebuilt %d times for %d same-second claims, want 1", got, workerFleetSize)
 	}
 	if got := logs.failures(t); len(got) != 0 {
 		t.Fatalf("a healthy burst logged %d 5xx lines: %v", len(got), got)

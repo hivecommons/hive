@@ -215,3 +215,6 @@ sinks are tested against local fakes (`net/smtp` test server, httptest).
 - No per-user notification preferences; recipients are operator config,
   not profiles. The dashboard remains the richest surface — these are
   interrupts, not a second dashboard.
+- No act path from the mail or push itself today. Where a paged person acts
+  instead is documented for operators in
+  [Acting on an escalation](../notifications.md#acting-on-an-escalation).
