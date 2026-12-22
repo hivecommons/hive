@@ -142,6 +142,11 @@ type contributorAdmissionCandidate struct {
 	closesOnNextRun     bool
 	authorCommentedAt   time.Time
 	waitForRunDecidedAt time.Time
+	// directionAt is when the owner direction standing on the issue was
+	// recorded (ContributeWSHub.standingDirectionAt), zero when none
+	// stands. A merged-pull-request claim older than it and the churn hold
+	// do not withhold the candidate (hivecommons/hive#25980).
+	directionAt time.Time
 }
 
 // closesOnNextRunFromIssueMap reads the self-closing workflow fields the
@@ -392,7 +397,18 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 			return h.recordedVerdictDisproved(candidate.repoFull, candidate.number, claim)
 		}
 	}
-	claim, claimed := h.issueClaimedByOpenPRWithDisproof(candidate.repoFull, candidate.repoName, candidate.number, disproved)
+	// A standing owner direction (hivecommons/hive#25980): a merged claim
+	// whose evidence is older than the direction restates what the owner
+	// knew when they gave it, so it no longer withholds the issue. Tested
+	// before the disproof, which costs a forge read, and never on the
+	// self-closing workflow path, for the same reason as above.
+	discard := disproved
+	if !candidate.closesOnNextRun && !candidate.directionAt.IsZero() {
+		discard = func(claim ghpkg.IssueClaim) bool {
+			return claimPredatesDirection(claim, candidate.directionAt) || claimDisproved(disproved, claim)
+		}
+	}
+	claim, claimed := h.issueClaimedByOpenPRWithDisproof(candidate.repoFull, candidate.repoName, candidate.number, discard)
 	// A self-closing workflow issue (#21670): while its merged fix waits on
 	// the workflow's next run it is nobody's work here; once its author
 	// comments after the merge (the run failed again) the merged claim no
@@ -468,10 +484,15 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	// can answer that. Checked after the claim gate because a live open PR is
 	// the more specific and more current signal, and before the dependency
 	// gate because churn is a property of the issue itself.
-	if churn, needs := h.issueNeedsHumanTriage(candidate); needs {
-		return contributorAdmissionDecision{
-			reason: contributorAdmissionReasonIssueChurn,
-			churn:  churn,
+	// A standing owner direction is the maintainer's answer to that
+	// question, so the guard steps aside until a pull request opened after
+	// the direction covers the issue (hivecommons/hive#25980).
+	if candidate.directionAt.IsZero() {
+		if churn, needs := h.issueNeedsHumanTriage(candidate); needs {
+			return contributorAdmissionDecision{
+				reason: contributorAdmissionReasonIssueChurn,
+				churn:  churn,
+			}
 		}
 	}
 

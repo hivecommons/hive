@@ -173,7 +173,15 @@ path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
 item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. The relay's websocket selector applies the same order to the
+own creation age. An issue the owner gave a standing direction on carries the text
+as `owner_direction`: follow it. Such an issue is offered even when it is a
+tracker, when a merged pull request or a `no_work_needed` verdict older than
+the direction would otherwise withhold it, or when it has churned through
+several pull requests; it is withheld again (`tracker`, `merged_pr_claim`,
+`no_work_needed`, `issue_churn`) once a pull request opened after the
+direction, or a verdict recorded after it, covers the issue
+([#25980](https://github.com/hivecommons/hive/issues/25980); see
+[A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work)). The relay's websocket selector applies the same order to the
 issues and the fix queue, so a lane worker and a relay never disagree about
 what is next there. Author-owned rework is the exception: the websocket
 selector never serves a row the fix queue does not carry, so those items are

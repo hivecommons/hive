@@ -204,6 +204,12 @@ type clankerRoleWorkItem struct {
 	// github.ActionableIssueRank. A PR carries prPriorityTier and no label.
 	PriorityTier int `json:"priority_tier,omitempty"`
 	PriorityRank int `json:"priority_rank,omitempty"`
+	// OwnerDirection is the standing owner direction on an issue-lane item
+	// (github.Issue.UnparkDecision: the text of the newest accepted
+	// `/hive decision` / `/hive approve`), so a worker reading the lane
+	// follows it; empty when the issue carries none
+	// (hivecommons/hive#25980).
+	OwnerDirection string `json:"owner_direction,omitempty"`
 	// ClaimedBy / ClaimExpiresAt name the ledger's claim record for the item.
 	// A future ClaimExpiresAt is a live holder (the item is not offered to
 	// this caller); a past one is a lapsed record not yet pruned — the item
@@ -1301,6 +1307,8 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 				AgeMinutes:   rank.AgeMinutes,
 				PriorityTier: rank.Tier,
 				PriorityRank: rank.PriorityRank,
+
+				OwnerDirection: res.offered.UnparkDecision,
 			}
 			if claims != nil {
 				if claim, ok := claims.claimRecord(role, repo.Full, ref.Number); ok {

@@ -839,6 +839,11 @@ func joinClause(head, clause string) string {
 	return head + " — " + clause
 }
 
+// stageTrackerOwnerDirectionCaption is the caption of an issue a standing
+// owner direction makes actionable past its covered-tracker or merged-PR
+// rest (stageengine.ReasonIsOwnerDirection).
+const stageTrackerOwnerDirectionCaption = "Owner gave a direction; offered to the scanner with it until a PR opened after the direction covers the issue"
+
 const stageTrackerRemediationNeededCaption = "CI failed or review changes requested; remediation needed"
 
 // stageTrackerNativeQueuedCaption and stageTrackerNativeQueuedActor are the
@@ -880,6 +885,12 @@ func stageTrackerCaption(stage stagelabels.Stage, reason, author string, kind st
 		// on acme/widgets#7", "filtered out by the project's issue filter").
 		return joinClause("Open", clause), "maintainer"
 	case stagelabels.Actionable:
+		// A tracker or an issue with a merged PR is here because the owner
+		// said what to do next: the row says so instead of reading as
+		// ordinary triaged work (hivecommons/hive#25980).
+		if kind == "issue" && stageengine.ReasonIsOwnerDirection(reason) {
+			return stageTrackerOwnerDirectionCaption, "scanner"
+		}
 		return joinClause("Triaged and eligible; waiting for the scanner to pick it up", clause), "scanner"
 	case stagelabels.TriageNeeded:
 		// The lane reason ("triage needed: carries needs-triage") would say
