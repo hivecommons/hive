@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,7 +36,34 @@ const clankerLaneClaimsFileName = "clanker-lane-claims.json"
 
 // clankerLaneClaimsPath overrides the ledger file in tests; "" means the
 // contributors data directory.
-var clankerLaneClaimsPath = ""
+//
+// clankerLaneClaimsPathMu guards it because the path is resolved from a
+// background goroutine too: the hub's cleanup loop sweeps lane claims
+// (sweepLaneClaims → clankerLaneClaims → clankerLaneClaimsLedgerPath), and a
+// server whose loop is still running while the NEXT test swaps the override
+// is a concurrent reader an unguarded read/write pair races under -race
+// (hivecommons/hive#25961). Reads go through clankerLaneClaimsPathOverride,
+// writes through setClankerLaneClaimsPathOverride.
+var (
+	clankerLaneClaimsPathMu sync.Mutex
+	clankerLaneClaimsPath   = ""
+)
+
+// clankerLaneClaimsPathOverride returns the test override for the durable
+// claim ledger's file, "" when the contributors data directory decides.
+func clankerLaneClaimsPathOverride() string {
+	clankerLaneClaimsPathMu.Lock()
+	defer clankerLaneClaimsPathMu.Unlock()
+	return clankerLaneClaimsPath
+}
+
+// setClankerLaneClaimsPathOverride points the durable claim ledger at path in
+// a test ("" restores the contributors-data-directory reading).
+func setClankerLaneClaimsPathOverride(path string) {
+	clankerLaneClaimsPathMu.Lock()
+	defer clankerLaneClaimsPathMu.Unlock()
+	clankerLaneClaimsPath = path
+}
 
 // clankerLaneClaimLedgerVersion is the persisted schema version.
 const clankerLaneClaimLedgerVersion = 1

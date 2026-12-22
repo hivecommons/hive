@@ -1375,8 +1375,11 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 // a hive restart does not forget a live claim), else "" — the store stays in
 // memory, the pre-ledger behaviour.
 func clankerLaneClaimsLedgerPath() string {
-	if clankerLaneClaimsPath != "" {
-		return clankerLaneClaimsPath
+	// The override read is guarded: the hub's cleanup loop resolves this path
+	// on a background goroutine, so a test swapping the override must not
+	// race it (hivecommons/hive#25961).
+	if path := clankerLaneClaimsPathOverride(); path != "" {
+		return path
 	}
 	dir := getContributorsDir()
 	if dir == "" {
