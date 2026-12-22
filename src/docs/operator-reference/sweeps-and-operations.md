@@ -164,13 +164,16 @@ regardless of the owner's repo role
 decision on hivecommons/hive#14524 — the PR a contributor's clanker opened is the
 hive's to stand in for when that hive disconnects, maintainer or not).
 `ask` holds a maintainer's PR for an owner: the activity monitor row says
-"waiting on @author (maintainer, offline 26h) — adopt?" and offers **Adopt**
-(decision API `adopt`, which sets `adoption/supersede` for the next sweep);
+"waiting on @author (maintainer, offline 26h) — adopt?" and offers **Adopt now**
+(decision API `adopt`, which sets `adoption/supersede` for the next sweep; on a
+row whose takeover clock has also run out, the one **Adopt now** offered is the
+takeover's below, `adopt` + `force: true`, when that offer is live — switched
+off or already spent, the ask's own `adopt` entry is the one that survives);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
 Dashboard: Settings → Labels → "When the PR author maintains the
 repository". Whatever the policy and the clocks say, the row's ⋯ menu on a
-072 / 071 clanker PR offers the operator **Adopt now — hive takes it over**
+072 / 071 clanker PR offers the operator **Adopt now**
 (decision API `adopt` + `force: true`: supersede adoption on the next nudged
 sweep, bypassing presence, grace, `maintainer_policy` and an earlier
 Approve's admission; `hold` still stops it; marker `hive:adopted
@@ -758,7 +761,12 @@ between. Two mechanisms close that gap
   (no update for 24h) **and** the later PR is green does the hive ask the
   owner: the later PR is parked `needs-human` → `stage/085-needs-decision`
   with a comment naming both PRs and the check states
-  (`duplicate-fix-escalated`). A closed issue is left to the supersession
+  (`duplicate-fix-escalated`). That park clears with its cause: once the
+  keeper PR the notice named closes or merges, the pick it asked for is
+  answered on the forge and the supersession release lifts the hive's own
+  `needs-human` (with `hive/supersession-pending`) on a later pass, exactly
+  as it does for its own escalation
+  ([#25966](https://github.com/hivecommons/hive/issues/25966)). A closed issue is left to the supersession
   sweep, held / `do-not-merge` PRs are skipped, a PR already carrying the
   sweep's `<!-- hive:duplicate-fix -->` marker is never written to again,
   and at most 10 writes are made per pass. A stage-074 **adoption pair** is

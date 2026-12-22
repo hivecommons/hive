@@ -290,7 +290,10 @@ func TestStageTrackerPresenceJS(t *testing.T) {
 		stageTrackerRowActionsPreamble(t, html),
 		jsFunc(t, html, "stageTrackerAdoptionTip"),
 		jsFunc(t, html, "stageTrackerAdoptOffered"),
+		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
+		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
+		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
 		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
 		jsFunc(t, html, "stageTrackerDecisionTriggerHtml"),
@@ -310,7 +313,7 @@ const human = { kind: 'pr', repo: 'hivecommons/hive', number: 15000, stage: 71, 
   presence: { login: 'zoe', state: 'unknown', kind: 'human', since: iso(NOW - 40 * MIN), next: 'wait' } };
 const ask = { kind: 'pr', repo: 'hivecommons/hive', number: 14524, stage: 72, author: 'hanthor', author_kind: 'clanker',
   adoption: { author: 'hanthor', due: true, blocked_by: 'author-is-maintainer', nudges: 2, author_online: false, author_maintainer: true, policy: 'ask', action: 'decide:adopt', text: 'waiting on @hanthor (maintainer, offline 26h) — adopt?' },
-  decision_needed: { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', asked_by: 'the hive', since: iso(NOW - 26 * HOUR), blocker: 'maintainer_policy is ask', options: [{ action: 'decide:adopt', label: 'Adopt (hive takes over)', enabled: true }] },
+  decision_needed: { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', asked_by: 'the hive', since: iso(NOW - 26 * HOUR), blocker: 'maintainer_policy is ask', options: [{ action: 'decide:adopt', label: 'Adopt now', enabled: true }] },
   presence: { login: 'hanthor', state: 'offline', kind: 'clanker', since: iso(NOW - 26 * HOUR), last_seen: iso(NOW - 26 * HOUR), next: 'wait' } };
 
 assert.strictEqual(stageTrackerPresenceTip(online, NOW), "Waiting on @Danathar's clanker (online, last seen 2 min ago) — hive is waiting for them");
@@ -334,9 +337,10 @@ assert.ok(/>waiting on <span class="ham-presence ham-presence-offline ham-presen
 assert.ok(chip.includes("title=\"waiting on @hanthor (offline 26h, 2 nudges) · Waiting on @hanthor&#39;s clanker (offline 26h)"), chip);
 assert.ok(chip.includes("aria-label=\"Adoption — waiting on @hanthor (offline 26h, 2 nudges) · Waiting on @hanthor&#39;s clanker ("), chip);
 assert.strictEqual(stageTrackerPresenceChipHtml(offline), '', 'one pill, not two');
-// The "adopt?" trigger carries the dot in front of its word.
+// The "Adopt now" trigger carries the dot in front of its word.
 const trig = stageTrackerAdoptionChipHtml(ask);
-assert.ok(/<button [^>]*ham-decision-trigger[^>]*><span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*>[\s\S]*<\/span>adopt\?<\/button>$/.test(trig), trig);
+assert.ok(/<button [^>]*ham-decision-trigger[^>]*><span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*>[\s\S]*<\/span>Adopt now<\/button>$/.test(trig), trig);
+assert.ok(trig.includes('ham-adopt') && !trig.includes('adopt?'), 'one adopt word on the trigger: ' + trig);
 // No adoption line (071, a human): the muted waiting pill carries it.
 const w = stageTrackerPresenceChipHtml(online);
 assert.ok(/^<span class="ham-badge ham-badge-waiting" title="Waiting on @Danathar&#39;s clanker \(online, last seen 2 min ago\) — hive is waiting for them" aria-label="Waiting on @Danathar&#39;s clanker \([^"]*">waiting on <span class="ham-presence ham-presence-online ham-presence-clanker"[^>]*>[\s\S]*<i class="ham-presence-dot"><\/i><\/span>@Danathar<\/span>$/.test(w), w);

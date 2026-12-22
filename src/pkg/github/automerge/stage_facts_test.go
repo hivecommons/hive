@@ -5,6 +5,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -40,8 +41,8 @@ func TestPRDeriverReproducesResolveStage(t *testing.T) {
 		{"merged", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Merged: true})}},
 		{"closed", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "closed"})}},
 		{"draft", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "draft"})}},
-		{"handoff abstains", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "not-app-authored"})}},
-		{"error abstains", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "fetch-pr", Err: true})}},
+		{"handoff placed on the entry rung", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "not-app-authored"})}},
+		{"error placed on the entry rung", []stageObservation{obs(stageObservation{Lane: stageLaneSelf, Reason: "fetch-pr", Err: true})}},
 		{"review pending", []stageObservation{obs(stageObservation{Lane: stageLaneContributor, Reason: contributorLaneReasonNoVerdict})}},
 		{"requires_human", []stageObservation{obs(stageObservation{Lane: stageLaneContributor, Reason: contributorLaneReasonNoVerdict, Detail: human})}},
 		{"human approval on current head", []stageObservation{obs(stageObservation{Lane: stageLaneContributor, Reason: contributorLaneReasonSoaking + "(remaining=30m)", Detail: humanApproved})}},
@@ -62,11 +63,11 @@ func TestPRDeriverReproducesResolveStage(t *testing.T) {
 			obs(stageObservation{Lane: stageLaneSelf, Reason: "check-failing:unit", Detail: trusted}),
 			obs(stageObservation{Lane: stageLaneContributor, Reason: contributorLaneReasonAppAuthored}),
 		}},
-		{"registry-trusted with no contributor opinion abstains", []stageObservation{
+		{"registry-trusted with no contributor opinion placed on the entry rung", []stageObservation{
 			obs(stageObservation{Lane: stageLaneTrusted, Reason: "untrusted-author-role"}),
 			obs(stageObservation{Lane: stageLaneContributor, Reason: "something-new", Detail: trusted}),
 		}},
-		{"maintainer trusted error and contributor no-claim abstains", []stageObservation{
+		{"maintainer trusted error and contributor no-claim placed on the entry rung", []stageObservation{
 			obs(stageObservation{Lane: stageLaneTrusted, Reason: "fetch-pr", Err: true, Detail: trusted}),
 			obs(stageObservation{Lane: stageLaneContributor, Reason: contributorLaneReasonNoClaim, Detail: stageDetail{Role: stagelabels.RoleUntrusted}}),
 		}},
@@ -97,8 +98,13 @@ func TestPRDeriverReproducesResolveStage(t *testing.T) {
 			}
 			got := deriver.Derive(f)
 			if want.Rank == stageRankNone {
-				if !got.Abstain || got.Reason != wantObs.Reason {
-					t.Fatalf("legacy has no opinion; got %+v", got)
+				// No lane has an opinion. A PR nothing has staged yet is
+				// placed on the ladder's entry rung from the facts
+				// (hivecommons/hive#25848); the deriver has nothing else to
+				// say, so anything but that rung means the two sides
+				// disagree.
+				if got.Abstain || got.Stage != stagelabels.ReviewPending || got.Reason != prstage.CauseEntryRung {
+					t.Fatalf("legacy has no opinion (lane reason %q); got %+v, want the entry rung 050", wantObs.Reason, got)
 				}
 				return
 			}

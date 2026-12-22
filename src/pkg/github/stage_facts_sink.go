@@ -95,7 +95,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		if f, err = c.enrichCoveringPR(ctx, store, f); err != nil {
 			return f, err
 		}
-		return enrichTriageClearYield(store, f, c.logger), nil
+		return enrichStandingDirection(store, enrichTriageClearYield(store, f, c.logger)), nil
 	}})
 	// A fact derived from a snapshot the issue reconciler has just overtaken
 	// must not put a stage back in the same cycle (stage_revision.go,

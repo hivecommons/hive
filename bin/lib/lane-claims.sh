@@ -85,12 +85,13 @@ lane_claims_claim_body() { # <repo> <number>
     '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
-lane_claims_release_body() { # <repo> <number> <outcome> [reason]
+lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason]
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg outcome "$3" --arg reason "${4:-}" \
+    --arg outcome "$3" --arg by "${4:-}" --arg reason "${5:-}" \
     '{role:$role,repo:$repo,number:$number,instance:$instance,outcome:$outcome}
-     + (if $reason == "" then {} else {reason:$reason} end)'
+     + (if $by != "" then {superseded_by:$by} else {} end)
+     + (if $reason != "" then {reason:$reason} else {} end)'
 }
 
 # lane_claims_claim <repo> <number> — acquire the item through the hub's
@@ -170,18 +171,22 @@ lane_claims_claim() {
   LANE_CLAIM_RESULT="ok"
 }
 
-# lane_claims_release <repo> <number> <outcome> [reason] — give the lease back
-# (contract property 4). Outcomes are advisory words the hub records:
-# completed, failed, abandoned. The optional reason is the turn's own account
-# of how it ended; `not_writable` tells the hub this worker may not push to the
-# pull request's branch, so the hub stops offering that head to the lane
-# instead of handing it to the next worker (hivecommons/hive#25999).
+# lane_claims_release <repo> <number> <outcome> [superseded-by] [reason] — give
+# the lease back (contract property 4). Outcomes are advisory words the hub
+# records: completed, failed, abandoned. Two more are acted on for a pull
+# request on a fix lane: `superseded` (with the merged pull request that
+# carries the change as superseded-by, which the hub verifies itself) and
+# `no_work_needed` (with a one-line reason); the hub then withholds that head
+# from the fix lanes until it moves. The optional reason is the turn's own
+# account of how it ended; `not_writable` tells the hub this worker may not
+# push to the pull request's branch, so the hub stops offering that head to the
+# lane instead of handing it to the next worker (hivecommons/hive#25999).
 # Best-effort: never fails a turn.
 lane_claims_release() {
-  local repo="$1" number="$2" outcome="$3" reason="${4:-}" url body
+  local repo="$1" number="$2" outcome="$3" by="${4:-}" reason="${5:-}" url body
   LANE_CLAIM_STATUS=""
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/release"
-  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "$reason")"
+  body="$(lane_claims_release_body "$repo" "$number" "$outcome" "$by" "$reason")"
   lane_claims_post "$url" "$body" || true
   LANE_CLAIM_STATUS="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.status // ""' 2>/dev/null || printf '')"
 }

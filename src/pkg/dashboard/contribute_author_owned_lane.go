@@ -205,6 +205,12 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		// exactly as the fix lane reads the same window.
 		return authorOwnedLaneVerdict{skip: true}
 	}
+	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
+		// A fixer already found nothing to push on this head
+		// (hivecommons/hive#25979): withheld by name until the head moves,
+		// and refused at claim time by the same verdict.
+		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
+	}
 	if hold := stageTrackerAuthorOwnedLaneHold(it); hold != "" {
 		// The head's own work is in flight (a pushed head or a head whose
 		// checks still run, a rework its lane already holds, or an operator's
@@ -249,6 +255,9 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	if _, exhausted := claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head); exhausted {
 		// The lane gave up on this head: the caption must not promise a
 		// pickup that no claim would be granted (hivecommons/hive#25999).
+		return false
+	}
+	if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), it.Repo, it.Number, it.Head, "", ""); held {
 		return false
 	}
 	return stageTrackerAuthorOwnedLaneOfferable(it, s.stageTrackerPresence())

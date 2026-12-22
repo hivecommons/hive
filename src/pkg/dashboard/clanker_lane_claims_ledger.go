@@ -48,6 +48,9 @@ type clankerLaneClaimLedgerFile struct {
 	// NoProgress is additive (hivecommons/hive#25999): a ledger written
 	// before it simply has none.
 	NoProgress map[string]clankerLaneNoProgress `json:"no_progress,omitempty"`
+	// NoWork are the nothing-to-push outcomes recorded on pull request heads
+	// (clanker_lane_no_work.go), so a restart does not re-offer them.
+	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
 }
 
 // setLedgerPath points the store at its durable ledger file and loads
@@ -126,6 +129,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.settled = settled
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
 	st.noProgress = file.NoProgress
+	st.noWork = file.NoWork
 }
 
 // rememberStatLocked records the ledger file's stat after a read. fi nil
@@ -228,8 +232,9 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		Claims:   claims,
 		Settled:  settled,
 		Releases: st.releaseLog,
-		// Records past retention are dropped on write.
+		// No-progress records past retention are dropped on write.
 		NoProgress: st.livingNoProgressLocked(st.now()),
+		NoWork:     st.noWork,
 	}, "", "  ")
 	if err != nil {
 		slog.Error("lane claim ledger marshal failed", "error", err)

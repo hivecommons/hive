@@ -213,6 +213,24 @@ If the only gap is that the PR body has no `Fixes`/`Closes`/`Resolves #N` line, 
 4. Monitor sub-agent results
 5. Report summary of completed work
 
+## A Pull Request With Nothing Left to Push: Report It (MANDATORY)
+
+You never close a pull request. That does not make "this pull request should be closed" a silent no-op: a turn that ends without a push and without a report leaves the pull request on offer, and the next worker repeats your verification. Report the outcome and let the hive act on it.
+
+When you were handed a pull request to fix (lane source `fix_ci`, `fix_review` or `rework_author_owned`) and there is nothing to push:
+
+- **Its change already landed through another pull request** (that pull request is MERGED into the same base branch, and this branch adds nothing the base lacks): report `superseded <owner/repo>#<n>`, naming the merged pull request.
+- **It needs no change at its current head** for any other reason: report `no_work_needed <one-line reason>`.
+
+How to report: a local Clanker worker's prompt names an `Outcome file`; write that one line to it and stop. A caller of the role-work API sends the same thing on `POST /api/contribute/role-work/release` as `outcome` (`superseded` with `superseded_by`, or `no_work_needed` with `reason`).
+
+What the hive does with it:
+
+- `superseded` is checked by the hive, never taken on your word: the named pull request must be merged into the same base, and every file this branch changes must already be identical on the base tip. If both hold and the hive opened the pull request, the hive closes it with a comment naming the superseding pull request. If either fails, the repository's autonomy level does not allow the close, or a person authored the pull request, the hive asks the owner once and leaves it open.
+- Either outcome withholds that head from the fix lanes (`pr_superseded` / `pr_no_work_needed`) until the head moves, so it is not handed to another worker.
+
+Do not report `superseded` for a pull request that merely overlaps another one, whose named pull request is still open, or whose branch carries a change the base does not have: say what is left instead and fix it. Do not post "closing left to a maintainer" comments on the pull request; the report is the record.
+
 ## Closing an Issue You Verified Complete
 
 When your verification finds nothing left, **close the issue yourself** if every one of these conditions holds; do not leave the close to a maintainer:
