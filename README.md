@@ -122,7 +122,7 @@ Work stays with the project, not just one chat. You can bring different agents a
 
 ### About the numbers
 
-The numbers and charts are October 27, 2026 snapshots, never refreshed. They show activity, not time saved or proof of better code.
+The review numbers and charts are October 27, 2026 snapshots, never refreshed. They show activity, not time saved or proof of better code.
 
 [Sources and limits](src/docs/benchmarks/outcomes-2026-10.md#methodology).
 
