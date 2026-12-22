@@ -99,7 +99,10 @@ func laneBenchServer(tb testing.TB, forgeLatency time.Duration) (*Server, *atomi
 			return ""
 		}
 		forgeReads.Add(1)
-		time.Sleep(forgeLatency)
+		if forgeLatency > 0 {
+			// The simulated round trip itself, not a wait on a condition.
+			<-time.After(forgeLatency)
+		}
 		return ""
 	}
 	now := time.Now().UTC()

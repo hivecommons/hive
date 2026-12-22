@@ -72,21 +72,24 @@ func laneSnapshotBuildNumber(t *testing.T, snap *clankerLaneSnapshot) int {
 	return snap.withheld[0].Number
 }
 
-// laneSnapshotWaitIdle waits until no build of role is running.
+// laneSnapshotWaitIdle waits until the build of role that is running, if
+// any, has ended: it waits on the build's own channel.
 func laneSnapshotWaitIdle(t *testing.T, c *clankerLaneSnapshotCache, role string) {
 	t.Helper()
-	deadline := time.Now().Add(laneSnapshotTestWait)
-	for time.Now().Before(deadline) {
-		c.mu.Lock()
-		slot := c.lanes[role]
-		idle := slot == nil || slot.building == nil
-		c.mu.Unlock()
-		if idle {
-			return
-		}
-		time.Sleep(time.Millisecond)
+	c.mu.Lock()
+	var building chan struct{}
+	if slot := c.lanes[role]; slot != nil {
+		building = slot.building
 	}
-	t.Fatal("lane snapshot build did not finish")
+	c.mu.Unlock()
+	if building == nil {
+		return
+	}
+	select {
+	case <-building:
+	case <-time.After(laneSnapshotTestWait):
+		t.Fatal("lane snapshot build did not finish")
+	}
 }
 
 // TestLaneSnapshotConcurrentCallersShareOneBuild: callers that arrive while
