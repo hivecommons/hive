@@ -1,0 +1,86 @@
+package dashboard
+
+import (
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// The offer ladder's reading of a standing owner direction
+// (hivecommons/hive#25980).
+//
+// The stage derivation decides whether an owner direction makes an issue
+// work (pkg/github's withStandingDirection) and books it on the issue's
+// stage record. The ladder reads that record, never a second copy of the
+// rule, so the board and the lane cannot disagree: while the record says a
+// direction stands (stagelabels.Record.StandingDirectionAt), the gates that
+// only restate what the owner already knew when they gave it step aside:
+//
+//   - the tracker hold (a parent with an open sub-issue is still held for
+//     its children: the direction does not make the parent their work);
+//   - a no_work_needed verdict recorded before the direction;
+//   - a merged-pull-request claim whose evidence is older than the direction
+//     (IssueClaim.PredatesDirection), including a verified verdict citing one;
+//   - the issue-churn hold, whose question ("what is left?") the direction
+//     answers for every pull request opened before it (IssueChurn.Since):
+//     pull requests opened after the direction count toward a new hold.
+//
+// Everything newer than the direction still withholds, and so does every
+// gate that is about now rather than about history: a hold, an open pull
+// request, a live claim, an umbrella or owner-only issue, dependencies, the
+// repository gates. With no standing direction every gate is exactly as it
+// was.
+
+// standingDirectionAt is when the owner direction standing on the issue was
+// recorded, from the stage record the issue stage sweep keeps; zero when
+// the issue has none, when a pull request opened after it has already
+// covered the issue, or before the sweep has read the direction.
+func (h *ContributeWSHub) standingDirectionAt(repoFull string, number int) time.Time {
+	if h == nil || h.server == nil || repoFull == "" || number <= 0 {
+		return time.Time{}
+	}
+	store := h.server.stageStoreOrShared()
+	if store == nil {
+		return time.Time{}
+	}
+	rec, _ := store.Get(stagelabels.Key(repoFull, number))
+	return rec.StandingDirectionAt()
+}
+
+// trackerHoldFor is the tracker rule both offer paths apply
+// (contributeTrackerHoldFor) with the owner direction read in: a flagged
+// tracker the owner gave a standing direction on is work, so the flag no
+// longer holds it, while a parent with open sub-issues stays held for them
+// whatever was said.
+func (h *ContributeWSHub) trackerHoldFor(repoFull string, number int, issue map[string]any) contributeTrackerHold {
+	hold := contributeTrackerHoldFor(issue)
+	if !hold.held || h.standingDirectionAt(repoFull, number).IsZero() {
+		return hold
+	}
+	if open := childrenFromIssueMap(issue).Open(); open > 0 {
+		return contributeTrackerHold{held: true, openSubIssues: open}
+	}
+	return contributeTrackerHold{}
+}
+
+// noWorkVerdictPredatesDirection reports whether the live no_work_needed
+// verdict on key was recorded before the owner direction at directionAt: a
+// verdict that said "nothing to do" before the owner said what to do does
+// not withhold the issue. A verdict recorded after the direction does.
+func (h *ContributeWSHub) noWorkVerdictPredatesDirection(key string, directionAt time.Time) bool {
+	if h == nil || directionAt.IsZero() {
+		return false
+	}
+	rec, ok := h.noWorkVerdictRecordKey(key)
+	return ok && rec.RecordedAt.Before(directionAt)
+}
+
+// claimPredatesDirection reports whether a merged-pull-request claim (a
+// merged fix the scan found, or a verified no_work_needed verdict citing
+// one) is older than the owner direction at directionAt, so it no longer
+// withholds the issue. An open pull request's claim always withholds: a
+// pull request is on the issue right now, whenever it was opened.
+func claimPredatesDirection(claim ghpkg.IssueClaim, directionAt time.Time) bool {
+	return claim.MergedPR && claim.PredatesDirection(directionAt)
+}

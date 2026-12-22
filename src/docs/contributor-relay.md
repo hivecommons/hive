@@ -1011,6 +1011,8 @@ The publisher **starts and stops with the contributor**, so a stopped contributo
 - The backend is not one of the guard-supported automatic-reader candidates (`claude`, `codex`, `agy`, `gemini`, `kiro`, `copilot`): it is named as unsupported at startup rather than left waiting for a reading that can never be produced. This includes Pi.
 - The backend is `copilot` and `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` is unset or invalid. Set it to a positive integer matching the plan's included premium requests per calendar month to enable the built-in reader.
 
+**Checking that readings land.** The startup line says the publisher started, not that its writes succeed. After each publish it updates `<poolKey>.publisher-health.json` in the pool directory with `last_success_at`, `last_error_at`, `last_error`, `success_count` and `error_count` for the current process. A success means the reading and the presence marker were both written, even when the reading itself is `unknown`. If the whole directory is unwritable this file cannot be updated either, so an `updated_at` more than a few `interval_ms` old also means nothing is landing. A failed write is logged on the publisher's stderr as a JSON `WARN` line, `contributor quota publish failed`, naming the backend, operation, path and error; it repeats on every five-minute poll until the fault is fixed. The relay does not read the health file.
+
 In local mode a host with neither an installed binary nor a Go toolchain keeps the previous no-publisher behaviour and prints a note pointing here; nothing about the guard's own semantics changes in that case.
 
 Two safety properties are deliberate:
@@ -1749,28 +1751,46 @@ Withheld rows carry a stable reason code and, where the refusing gate had one, t
 | Reason | Meaning | Evidence |
 |---|---|---|
 | `open_pr_claim` | An open pull request already claims the issue. | Claiming PR URL and author |
-| `merged_pr_claim` | The claim ledger holds a claim from a pull request that has merged: a merged fix the scan found, or a verified `no_work_needed` verdict citing a merged PR or a commit on the default branch. The detail reads like "Fixed by merged PR #N 1 day ago; waiting for the issue to be closed", and for a settled claim it adds that a maintainer is asked after 7 days, when the reason becomes `merged_claim_stale`. An external author's merged PR is not settled, never reaches `merged_claim_stale`, and is held only as long as its ledger record lasts. | Merged PR (or, for a verdict citing a commit, the commit) URL and author; the age |
+| `merged_pr_claim` | The claim ledger holds a claim from a pull request that has merged: a merged fix the scan found, or a verified `no_work_needed` verdict citing a merged PR or a commit on the default branch. A claim older than a standing owner direction on the issue (the pull request was opened, or the verdict recorded, before the direction) does not withhold it. The detail reads like "Fixed by merged PR #N 1 day ago; waiting for the issue to be closed", and for a settled claim it adds that a maintainer is asked after 7 days, when the reason becomes `merged_claim_stale`. An external author's merged PR is not settled, never reaches `merged_claim_stale`, and is held only as long as its ledger record lasts. | Merged PR (or, for a verdict citing a commit, the commit) URL and author; the age |
 | `issue_claim` | Someone has claimed the issue on the issue itself - a `hive:claim` marker comment posted by the hive's own App bot, or an assignee the claim ledger backs - and the claim has not expired ([#8380](https://github.com/hivecommons/hive/issues/8380)). An assignee the ledger holds no claim for is ignored, not a hold ([#24141](https://github.com/hivecommons/hive/issues/24141)). Only while `governor.claims.enabled` is on. | `claimed_by` and `claim_expires_at` |
 | `merged_claim_stale` | A merged pull request (or a verified `no_work_needed` verdict citing a merged PR or a commit on the default branch) has claimed to fix the issue for 7+ days and the issue is still open; the next step is a maintainer's — close it, or say what remains ([#8003](https://github.com/hivecommons/hive/issues/8003)). | Fixing PR URL and author; the age in days |
 | `covering_pr_stalled` | An open pull request by another author covers the issue (from the claim ledger or the live link guard), and that PR has been flagged abandoned: it sat at `071-needs-author` or at an `adoption-stalled:` `085` with no outside activity past `governor.labels.stage.abandon_after`. The issue stays locked exactly as under `open_pr_claim` / `open_pr_linked`; the hive does not release it or re-implement it, because whether to close or take over another author's PR is the owner's call ([#9691](https://github.com/hivecommons/hive/issues/9691), [#17292](https://github.com/hivecommons/hive/issues/17292)). The row says what the lock waits on: "Open PR #N stalled Nd — close it or take it over; the owner decides". Never shown while `abandon_after` is off. | Covering PR URL and author, idle age and the PR's original blocker |
-| `issue_churn` | The issue has already absorbed several merged or abandoned pull requests without settling, so what is left is a maintainer's call ([#7995](https://github.com/hivecommons/hive/issues/7995)). | Merged / closed-unmerged counts and the PR numbers |
+| `issue_churn` | The issue has already absorbed several merged or abandoned pull requests without settling, so what is left is a maintainer's call ([#7995](https://github.com/hivecommons/hive/issues/7995)). With a standing owner direction on the issue, only the pull requests opened after the direction count. | Merged / closed-unmerged counts and the PR numbers |
 | `workflow_blocked` | The issue carries the `blocked` workflow label. | Matched label |
 | `label_skipped` | The issue carries a label from `contribute_skip_labels` / `HIVE_CONTRIBUTE_SKIP_LABELS` (for example `wayfinder:grilling`). | Matched label |
 | `dependency_blocked` | A declared dependency is established as unsatisfied. | Blocker keys, observed record/generation |
 | `dependency_unknown` | A declared dependency could not be resolved, so satisfaction cannot be asserted. | Blocker keys, observed record/generation |
 | `disabled_repo` | The repository is switched off for contribution (`disabled_repos`). | — |
-| `tracker` | A tracker/umbrella issue; its children carry the work and queue independently. Recognised by an `epic`/`tracker`/`tracking`/`meta-tracker` label (including prefixed spellings such as `kind/epic`), an `[Epic]`/`[Tracker]` title prefix, or a body listing three or more child issues. An issue with open sub-issues is held the same way, whatever its labels, title and body say: GitHub's native sub-issues, or children the hive split from it (the [decomposed-parent](labels-and-control-signals/stage-labels.md#decomposed-parents--closed-by-their-children-never-stalled) relation the issue stage sweep reads). It is on offer again only when none of them is open. | For open sub-issues the detail reads `Tracker / umbrella issue: has N open sub-issues` |
+| `tracker` | A tracker/umbrella issue; its children carry the work and queue independently. A tracker the owner gave a standing direction on is offered with that direction instead, unless it has open sub-issues. Recognised by an `epic`/`tracker`/`tracking`/`meta-tracker` label (including prefixed spellings such as `kind/epic`), an `[Epic]`/`[Tracker]` title prefix, or a body listing three or more child issues. An issue with open sub-issues is held the same way, whatever its labels, title and body say: GitHub's native sub-issues, or children the hive split from it (the [decomposed-parent](labels-and-control-signals/stage-labels.md#decomposed-parents--closed-by-their-children-never-stalled) relation the issue stage sweep reads). It is on offer again only when none of them is open. | For open sub-issues the detail reads `Tracker / umbrella issue: has N open sub-issues` |
 | `unsupported_forge` | The repository is on an unsupported forge, such as GitLab or Gitea. | — |
 | `missing_forgejo_credential` | The Forgejo repository lacks a valid per-repository integration audience or HTTPS forge configuration. | — |
 | `umbrella` | An umbrella, epic, tracker or decomposed parent under the `hub.contribute_umbrella` rules: a label (default `umbrella`, `tracker`, `epic`, `meta-tracker`), the `<!-- hive:umbrella -->` body marker, a title prefix (default `[Tracking]`, `[Epic]`, `[Umbrella]`, `[Tracker]`), a task list of two or more issue or PR references, or sub-issues. It stays actionable for the owner and the hive and is never offered to a contributor ([#19078](https://github.com/hivecommons/hive/issues/19078)). | Matched rule |
 | `human_only` | The issue waits on a person: label `needs-human`, `human-only` or `human-only:*`, or the `<!-- hive:human-only -->` body marker. Never offered to a contributor. | Matched rule |
 | `cooldown` | The issue completed recently and is inside its post-completion cooldown. | Expiry timestamp; when that completion ended with no pull request and no verdict, the reason the last relay gave (`Completion cooldown until 15:04 UTC — last relay: <reason>`, see [A relay that drops an issue says why](#a-relay-that-drops-an-issue-says-why)) |
 | `failure_cooldown` | The issue failed recently and is inside its failure cooldown or quarantine window. | Expiry timestamp |
-| `no_work_needed` | A live `no_work_needed` verdict is suppressing the issue until it changes again. | — |
-| `in_flight` | A contributor is working the issue right now. | — |
+| `no_work_needed` | A live `no_work_needed` verdict is suppressing the issue until it changes again. A verdict recorded before a standing owner direction does not withhold the issue; one recorded after it does. | — |
+| `in_flight` | A contributor is working the issue right now: a relay's task or lease, a claim in the ledger, or a farm worker's live claim on the role-work lane ([One issue, one worker](clanker-hive-agent-roles.md#one-issue-one-worker)). | The hold, for example `lane claim held by alice#farm-w1 (scanner lane)` |
 | `contributor_filter` | A title, author, or label filter above rejected the candidate. | Which filter matched |
 | `assigned_to_other` | The issue is assigned to someone else and **Skip Assigned to Others** is on. | Assignee logins |
 | `owner_grace` | An owner, maintainer or this hive filed the issue inside `governor.claims.contributor_grace_s` and no person has added `help wanted` ([#18898](https://github.com/hivecommons/hive/issues/18898)). | The forge's sentence: who filed it and how long ago |
+
+#### Owner directions and the Withheld list
+
+A maintainer's recorded direction on an issue (`/hive approve`,
+`/hive decision <text>`, or the dashboard's direction) is an instruction to
+do work, so while it stands the gates that only restate what the maintainer
+already knew step aside ([#25980](https://github.com/hivecommons/hive/issues/25980)):
+a flagged `tracker` is offered, a `no_work_needed` verdict or a
+`merged_pr_claim` / `merged_claim_stale` claim older than the direction no
+longer withholds the issue, and `issue_churn` counts only the pull requests
+opened after the direction. The offered task carries the direction in its
+prompt. Everything else in the table still applies: an open pull request, a
+live claim, a hold, `umbrella` / `human_only`, an open sub-issue, the
+cooldowns and the dependency gates. The direction is spent once a pull
+request opened after it (or a verdict recorded after it) covers the issue,
+and the ordinary rows apply again from then on. See
+[A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work).
+
 
 Two properties are worth relying on:
 

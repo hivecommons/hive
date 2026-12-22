@@ -52,12 +52,15 @@ function stageTrackerReturnedWord(item, fallback) {
 }
 ` + fn(rowSource, 'stageTrackerSegments') + ';return stageTrackerSegments;')(getAnchor);
 
-// The chip and adopt predicate: lift the 072 adoption helpers. The guarded
-// helpers they may call are absent on purpose; the lifted code checks
-// typeof before calling them.
+// The chip and adopt predicate: lift the 072 adoption helpers, including the
+// one Adopt-now presence predicate stageTrackerAdoptionChipText reads (it
+// composes the policy offer and the takeover offer). The guarded helpers they
+// may call are absent on purpose; the lifted code checks typeof before
+// calling them.
 const chip = new Function('esc', `
 const STAGE_TRACKER_ADOPTION_QUEUED_CHIP = 'adopting… (queued)';
 ` + fn(words, 'stageTrackerAdoptionTip') + fn(words, 'stageTrackerAdoptOffered')
+  + fn(words, 'stageTrackerTakeoverAdoptNowOffered') + fn(words, 'stageTrackerAdoptNowOffered')
   + fn(words, 'stageTrackerAdoptionQueued') + fn(words, 'stageTrackerAdoptionChipText')
   + ';return { tip: stageTrackerAdoptionTip, offered: stageTrackerAdoptOffered, text: stageTrackerAdoptionChipText };')(esc);
 
