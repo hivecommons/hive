@@ -59,6 +59,7 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 			Bucket:           issueBucketFrom(in.Bucket),
 			FilteredReason:   in.Reason,
 			AuthorTrusted:    in.AuthorTrusted,
+			KeepOpen:         in.KeepOpen,
 			RemainderCovered: in.RemainderCovered,
 		},
 	}
@@ -72,6 +73,10 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 			c.PRRepo, c.PRNumber = in.Claim.PRRepo, in.Claim.PRNumber
 			// A non-closing "Refs #N" claim stages 040 but never "covers".
 			c.Partial = in.Claim.Reference && !in.Claim.Closing
+			// The claim is the PR evidence the 040 recompute reads
+			// (hivecommons/hive#25910): a merged cover, or one a person
+			// voided by reopening the issue after its merge, is not open.
+			c.Merged = in.Claim.MergedPR || in.Claim.Decision == ClaimDecisionReopenedAfterMerge
 		}
 		f.Issue.Claim = c
 	}
@@ -245,6 +250,7 @@ func issueInputFrom(f stageengine.Facts) IssueStageInput {
 		}
 		in.Reason = f.Issue.FilteredReason
 		in.AuthorTrusted = f.Issue.AuthorTrusted
+		in.KeepOpen = f.Issue.KeepOpen
 	}
 	return in
 }

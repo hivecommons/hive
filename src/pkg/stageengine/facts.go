@@ -235,6 +235,16 @@ type IssueFacts struct {
 	// it: the evidence is its listing, so an out-of-cycle fact keeps the
 	// label as found.
 	StaleOpenPRLabel string
+	// KeepOpen is the operator's keep-open verdict for this issue: it
+	// carries `hive/keep-open` and this hive opted into the restage
+	// exemption (governor.labels.stage.keep_open_issues, off by default), so
+	// a 040 whose covering PRs settled stays where it is. One hive
+	// deliberately keeps its RFCs open when all their items complete
+	// (hivecommons/hive#25910). The label is the same one the supersession
+	// guard reads (pkg/github.SupersessionKeepOpenLabel); this is that
+	// treatment on the issue side, not a second mechanism. The deriver never
+	// closes anything, so the label's close exemption is the sweep's.
+	KeepOpen bool
 	// RemainderCovered says the workable remainder is empty: every item the
 	// issue tracks is delivered, closed or brought by an open or merged
 	// pull request (a release or port tracker fully picked up,
@@ -261,6 +271,12 @@ type ClaimFact struct {
 	PRStarted bool
 	PRRepo    string
 	PRNumber  int
+	// Merged says the named pull request is MERGED (or its claim was voided
+	// by a person reopening the issue after the merge), so it is no longer
+	// an open cover. The enumerator names a claim for a merged PR that
+	// references the issue; the deriver recomputes 040 from it instead of
+	// carrying the stage forward (hivecommons/hive#25910).
+	Merged bool
 	// Partial says the covering PR references the issue without a closing
 	// keyword ("Refs #N", "Part of #N") — it works the issue but does not
 	// claim to finish it (hivecommons/hive#15008). The deriver still stages

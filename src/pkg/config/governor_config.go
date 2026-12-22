@@ -536,6 +536,19 @@ type StageLabelsConfig struct {
 	// StageLabelDebounce. Serialize an empty value so a hosted dashboard save
 	// can turn off debounce even when the seed sets a positive duration.
 	Debounce string `yaml:"debounce"`
+	// KeepOpenIssues opts this hive into the issue-side keep-open restage
+	// exemption (hivecommons/hive#25910): an issue carrying the
+	// `hive/keep-open` label — the same label the supersession guard reads
+	// on a PR — stays at its stage when the stage derivation would otherwise
+	// move it, so a hive can deliberately keep its RFCs and trackers open
+	// after every item they list has completed. Off by default: without it
+	// the label changes nothing for the restage and a 040-covered-by-pr
+	// issue is recomputed from its currently-open PRs like any other. The
+	// label stops the issue stage sweep from closing an issue on ANY hive,
+	// setting or not. Per hive, read live, so a config reload applies on the
+	// next sweep. Dashboard: Settings → Labels; admin MCP:
+	// `governor.stage_labels`.
+	KeepOpenIssues bool `yaml:"keep_open_issues,omitempty"`
 	// ContributorGraceOnline is how long after the nudge an ONLINE
 	// contributor (relay heartbeat within presence_window) has to push a new
 	// head before the hive adopts the PR (default 2h).

@@ -97,6 +97,12 @@ type IssueStagePolicy struct {
 	// repo (config.ParentAutoCloseOn / Off / EpicsToo, repos.<repo>.
 	// parent_autoclose, hivecommons/hive#18869). Nil means the default.
 	ParentAutoClose func(repo string) string
+	// KeepOpenIssues is this hive's opt-in for the issue-side keep-open
+	// restage exemption (governor.labels.stage.keep_open_issues, off by
+	// default): with it on, an issue carrying `hive/keep-open` stays where
+	// it is when its covering PRs settle. Whether or not it is on, this
+	// sweep never closes an issue carrying the label (hivecommons/hive#25910).
+	KeepOpenIssues bool
 }
 
 // SetIssueStageLabels installs the live policy resolver. Nil disables.
@@ -223,6 +229,13 @@ type IssueStageInput struct {
 	// claimed issue 030-pr-in-progress rather than 020-claimed.
 	PRStarted bool
 	Claim     *IssueClaimContext
+	// KeepOpen is set when the issue carries `hive/keep-open`: every close
+	// helper in the sweep stands down for it on any hive. The derivation
+	// additionally exempts it from the 040 restage only when this hive opted
+	// in (IssueStagePolicy.KeepOpenIssues,
+	// governor.labels.stage.keep_open_issues, off by default)
+	// (hivecommons/hive#25910).
+	KeepOpen bool
 	// Children is set on a decomposed parent (hivecommons/hive#12857).
 	Children *IssueChildren
 	// DelegatesWork mirrors the watcher's unchecked issue-task predicate.
@@ -710,6 +723,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		return rec.Stage
 	}
 	seen := map[string]bool{}
+	// coverSettled caches, per pass, what a remembered covering PR's fresh
+	// read said (withClosedCover): one read per PR, never one per row.
+	coverSettled := map[string]coverState{}
 	legacyCarriers := map[string]int{}
 	reposSeen := map[string]bool{}
 	marks := newRemainderMarks(result)
@@ -734,6 +750,13 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		seen[key] = true
 		res.Items++
 		reposSeen[in.Repo] = true
+		// `hive/keep-open` is the label the supersession guard reads on a
+		// PR, reused here rather than invented a second time. Every close
+		// helper below stands down for it on any hive; the 040 restage
+		// exemption is the per-hive opt-in (governor.labels.stage
+		// .keep_open_issues, off by default), applied at the derivation
+		// (hivecommons/hive#25910).
+		in.KeepOpen = in.KeepOpen || issueHasLabel(in.Labels, SupersessionKeepOpenLabel)
 		if hasLegacyDecisionLabel(in.Labels) {
 			legacyCarriers[in.Repo]++
 		}
@@ -769,7 +792,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.Writes++
 		}
 		if in.Children != nil && in.Children.Total > 0 {
-			if in.Children.AllClosed() && client.closeDecomposedParent(ctx, in, store, key, logger) {
+			if in.Children.AllClosed() && !in.KeepOpen && client.closeDecomposedParent(ctx, in, store, key, logger) {
 				res.ParentsClosed++
 				res.Writes++
 				res.Comments++
@@ -777,13 +800,13 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			}
 			awaitingChildren = true
 			res.ParentsAwaitingChildren++
-		} else if in.Children == nil && client.closeDoneTracker(ctx, in, store, key, now, logger) {
+		} else if in.Children == nil && !in.KeepOpen && client.closeDoneTracker(ctx, in, store, key, now, logger) {
 			res.TrackersClosed++
 			res.Writes++
 			res.Comments++
 			continue
 		}
-		if !awaitingChildren && client.closeVerifiedComplete(ctx, in, store, key, now, logger) {
+		if !awaitingChildren && !in.KeepOpen && client.closeVerifiedComplete(ctx, in, store, key, now, logger) {
 			res.VerifiedClosed++
 			res.Writes++
 			res.Comments++
@@ -799,7 +822,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		if in.RemainderCovered {
 			marks.mark(in)
 		}
-		if closed, commented := handleMergedPRIssueStage(ctx, client, in, logger); closed {
+		// A keep-open issue is never closed by any pass, so the merged-PR
+		// close is not even run for it, with the other close helpers
+		// (hivecommons/hive#25910).
+		closed, commented := false, false
+		if !in.KeepOpen {
+			closed, commented = handleMergedPRIssueStage(ctx, client, in, logger)
+		}
+		if closed {
 			res.MergedPRIssuesClosed++
 			res.Writes++
 			if commented {
@@ -811,7 +841,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.Comments++
 		}
 		if in.Claim != nil && in.Claim.MergedPR {
-			in.Bucket = ""
+			// The bucket a claim settles is cleared so no claim stage is
+			// derived from its debris. The claimed_by_pr bucket IS the cover
+			// and is left to the deriver, which recomputes it from what
+			// remains — or keeps it for a keep-open issue
+			// (hivecommons/hive#25910).
+			if in.Bucket != workBucketClaimedByPR {
+				in.Bucket = ""
+			}
 			in.ClaimKind = ""
 			in.ClaimedBy = ""
 			in.PRStarted = false
@@ -820,6 +857,18 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.ClaimStageFallbacks++
 		}
 		in = client.withLedgerCover(in)
+		// 040 means an OPEN PR covers the issue, so a row the bucket still
+		// says is covered, with no claim to re-read, asks the store's memory
+		// of its cover once: a merged or closed PR is recorded on the row and
+		// the derivation recomputes the stage instead of carrying 040
+		// forward (hivecommons/hive#25910).
+		in = client.withClosedCover(ctx, in, store, coverSettled, logger)
+		// Only a hive that opted in exempts a kept-open issue from the
+		// restage; without the setting the label changes nothing here (and
+		// the issue is still never closed above). From here on the row, the
+		// stage it plans and the facts the reconciler re-derives from all
+		// carry the same verdict.
+		in.KeepOpen = in.KeepOpen && policy.KeepOpenIssues
 		d := issueStageDecision(in, prStage)
 		stage, covered, reason := d.Stage, d.Covered, d.Reason
 		var want stagelabels.Desired

@@ -44,6 +44,21 @@ const (
 	// reasonIssueOperationalAlert is 010 for an infrastructure alert the
 	// operations-family lanes file: operational work, never a 045 park.
 	reasonIssueOperationalAlert = "operations alert worked in the operations lane"
+	// reasonIssueKeptOpen is 040 for an issue the operator keeps open: it
+	// carries `hive/keep-open` on a hive that opted into the keep-open
+	// behaviour (governor.labels.stage.keep_open_issues). One hive keeps its
+	// RFCs open when all their items complete, so the stage must not be
+	// recomputed out from under it (hivecommons/hive#25910).
+	reasonIssueKeptOpen = "kept open (hive/keep-open)"
+	// reasonIssueCoverClosed is the stage a 040 recomputes to once every
+	// covering pull request has closed or merged: 010 (or 015 / 018, or the
+	// live claim's stage) when what remains is agent work
+	// (hivecommons/hive#25910).
+	reasonIssueCoverClosed = "covering PR closed; what remains is actionable"
+	// reasonIssueCoverClosedPerson prefixes the same recompute when what
+	// remains is a person's ask: a discussion only they can settle, so the
+	// issue parks at 045 rather than going back to the scanner.
+	reasonIssueCoverClosedPerson = "covering PR closed; what remains needs a person: "
 )
 
 // ReasonIsPartialCover reports whether a 040 reason describes a PR that
@@ -333,14 +348,51 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		}
 		return stagelabels.Claimed, false, "in-progress start mark (no PR yet)"
 	case BucketCoveredByPR:
-		// Every case with a named covering PR was answered above; this is the
-		// bucket whose row carried no PR number.
+		// Every case with a named OPEN covering PR was answered above; this is
+		// the bucket whose row named none. The bucket is only memory — the
+		// enumeration's suppression reason, a work-detail row rebuilt from it,
+		// or a cycle's snapshot — so it must not stage 040 on its own:
+		// carrying it forward is how an issue stayed "covered by PR" for hours
+		// after its covering pull requests merged (hivecommons/hive#25910).
+		if is.KeepOpen {
+			return stagelabels.CoveredByPR, false, reasonIssueKeptOpen
+		}
+		if is.RemainderCovered {
+			return stagelabels.CoveredByPR, false, reasonIssueRemainderCovered
+		}
+		if claim != nil && claim.PRNumber > 0 && claim.Merged {
+			// The named cover is merged, not open: recompute the stage from
+			// what is left. Never a close — closing is a separate judgement.
+			return restageAfterClosedCover(is)
+		}
+		// No evidence either way about the cover (a row rebuilt from the
+		// bucket alone names no claim to re-read): keep 040 as before, so an
+		// issue whose covering PR is still open is not released to the
+		// scanner under it (hivecommons/pluk#601, #611).
 		if claim != nil && claim.Partial {
 			return stagelabels.CoveredByPR, false, reasonIssueOpenPRPartial
 		}
 		return stagelabels.CoveredByPR, false, reasonIssueOpenPR
 	}
 	return stagelabels.Excluded, false, "outside the pipeline: " + string(is.Bucket)
+}
+
+// restageAfterClosedCover recomputes the stage of a 040-covered-by-pr issue
+// whose every covering pull request has closed or merged
+// (hivecommons/hive#25910). 040 means "an open PR covers this issue", so with
+// no open cover left the issue goes back to the stage its remaining ask gives
+// it: 045-needs-decision when that ask is a person's (the remaining content is
+// a discussion only they can settle), otherwise the unclaimed 010 / 015 / 018
+// for agent work. An umbrella keeps the unclaimed stage rather than a 045: it
+// is the list of work, and a real stage would drag it back onto the board
+// (hivecommons/hive#12999). An issue an operator keeps open never reaches
+// here, and nothing here closes an issue.
+func restageAfterClosedCover(is *IssueFacts) (stage stagelabels.Stage, covered bool, reason string) {
+	if is.UmbrellaLabel == "" && is.DiscussionLabel != "" {
+		return stagelabels.IssueNeedsDecision, false, reasonIssueCoverClosedPerson + is.DiscussionLabel
+	}
+	stage, reason = unclaimedIssueStage(is, reasonIssueCoverClosed)
+	return stage, false, reason
 }
 
 // coveringPRStage is the 040 derivation for an issue whose Facts name the pull

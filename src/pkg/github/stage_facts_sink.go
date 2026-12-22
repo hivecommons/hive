@@ -298,6 +298,72 @@ func (c *Client) enrichCoveringPR(ctx context.Context, store *stagelabels.Store,
 	return f, nil
 }
 
+// coverState is what one fresh read of a remembered covering PR said: open
+// (the cover still stands), settled (merged or closed, so 040 no longer
+// describes the issue), or unknown (the read failed; the labels stand until
+// the next pass).
+type coverState int
+
+const (
+	coverUnknown coverState = iota
+	coverOpen
+	coverSettled
+)
+
+// withClosedCover settles a 040 row the sweep cannot otherwise recompute
+// (hivecommons/hive#25910): the bucket says an open PR covers the issue, the
+// row names no claim, and so nothing ever re-reads the covering PR the store
+// remembers (Record.CoveringPR) — the issue stayed "covered by PR" with the
+// board showing work in flight for hours after its PR merged. The remembered
+// PR is read once per pass (cache keyed by PR, so many issues never cost many
+// reads) and a merged or closed one is recorded on the row as a merged claim,
+// which the deriver recomputes from. A failed read leaves the row exactly as
+// found: the labels stand rather than flapping on a transient error. The
+// row is never closed — restaging is the whole effect.
+func (c *Client) withClosedCover(ctx context.Context, in IssueStageInput, store *stagelabels.Store, cache map[string]coverState, logger *slog.Logger) IssueStageInput {
+	if c == nil || c.client == nil || store == nil || in.Claim != nil || in.Bucket != workBucketClaimedByPR {
+		return in
+	}
+	owner, name := c.splitRepo(in.Repo)
+	rec, ok := store.Get(stagelabels.Key(owner+"/"+name, in.Number))
+	if !ok || rec.Stage != stagelabels.CoveredByPR || rec.CoveringPR == "" {
+		return in
+	}
+	pr, ok := parseStoreKeyRef(rec.CoveringPR)
+	if !ok {
+		return in
+	}
+	state, cached := cache[pr.Key()]
+	if !cached {
+		live, _, err := c.client.PullRequests.Get(WithRESTCaller(ctx, issueStageRESTCaller), pr.Owner, pr.Repo, pr.Number)
+		switch {
+		case err != nil:
+			// A read failure is not evidence the cover closed: keep 040 and
+			// let the next pass retry (the labels stand, as with any
+			// unreadable fact).
+			state = coverUnknown
+			if logger != nil {
+				logger.Warn("issue stage labels: covering PR unreadable, 040 not recomputed", "repo", in.Repo, "issue", in.Number, "pr", pr.String(), "error", err)
+			}
+		case strings.EqualFold(live.GetState(), "closed") || live.GetMerged() || !live.GetMergedAt().IsZero():
+			state = coverSettled
+		default:
+			state = coverOpen
+		}
+		cache[pr.Key()] = state
+	}
+	if state != coverSettled {
+		return in
+	}
+	in.Claim = &IssueClaimContext{
+		PRNumber: pr.Number,
+		PRRepo:   pr.FullRepo(),
+		MergedPR: true,
+		Decision: "merged_pr_needs_verification",
+	}
+	return in
+}
+
 // rememberedCoveringPR is the store's memory of the issue's covering PR: a
 // 040 record naming it.
 func (c *Client) rememberedCoveringPR(store *stagelabels.Store, issue stageengine.Ref) (stageengine.Ref, bool) {
