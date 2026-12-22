@@ -642,6 +642,49 @@ else
   bad "a lapsed claim record hid its item: $(cat "$tmp/case10c/state/logs/worker.log" 2>/dev/null)"
 fi
 
+# claim_expires_at has reached workers with a LOCAL OFFSET instead of "Z"
+# ("2026-12-22T08:30:00-05:00"), which jq's fromdateiso8601 cannot read. Both
+# shapes must be read: a live record of another worker is held (no claim call
+# for it, the free item behind it is claimed) and a lapsed one is claimed. An
+# expiry that cannot be read at all leaves the record HELD, never lapsed.
+# expiry_case serves a held item 48 with the given expiry and a free item 49,
+# and prints the claim calls the hive received.
+expiry_n=0
+expiry_case() { # $1=claim_expires_at value (a JSON literal)
+  expiry_n=$((expiry_n + 1))
+  state="$(instance "case10x$expiry_n")"
+  : >"$INVOCATIONS"
+  reset_requests
+  lane <<JSON
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":48,"claim_key":"k48",
+   "claimed_by":"tester#pod-busy-worker-x","claim_expires_at":$1},
+  {"repo":"acme/widget","number":49,"claim_key":"k49"}
+]}
+JSON
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10x$expiry_n/ledger" \
+    "$WORKER" run --once >"$tmp/case10x$expiry_n/out.log" 2>&1
+  claim_calls
+}
+while IFS='|' read -r stamp want what; do
+  [[ -n "$stamp" ]] || continue
+  expiry_case "$stamp" >"$tmp/expiry-calls.txt"
+  if [[ "$(cat "$tmp/expiry-calls.txt")" == "$want " ]]; then
+    ok "claim expiry $what"
+  else
+    bad "claim expiry $what ($stamp): claim calls '$(cat "$tmp/expiry-calls.txt")', want '$want '"
+  fi
+done <<'CASES'
+"2099-01-01T00:00:00Z"|49|a live Z stamp is held
+"2099-01-01T08:30:00-05:00"|49|a live negative-offset stamp is held
+"2099-01-01T08:30:00.123456789+05:30"|49|a live positive-offset stamp with fractional seconds is held
+"2020-01-01T00:00:00Z"|48|a lapsed Z stamp is claimed
+"2020-01-01T00:00:00-05:00"|48|a lapsed negative-offset stamp is claimed
+"2020-01-01T00:00:00.123456789+05:30"|48|a lapsed positive-offset stamp with fractional seconds is claimed
+"next tuesday"|49|an unparsable stamp leaves the record held
+""|49|an empty stamp leaves the record held
+CASES
+
 # The worker's OWN unexpired claim (claimed_by ends in #<its instance>) is
 # asked for first and renewed, not skipped and not left behind free items.
 # Worker id sw-own on host pod-own composes the instance pod-own-worker-sw-own.
@@ -991,11 +1034,191 @@ else
   bad "a stale outcome file was replayed as this turn's outcome"
 fi
 
-# ── 18. a turn that may not push says so, and the release carries it ────────
+# ── 18. the pre-create cover check: no duplicate pull request ───────────────
+# hivecommons/hive#26157: the same issue was worked twice and ended with two
+# open pull requests. Immediately before the agent's `gh pr create` on a
+# claimed issue the worker's gh asks the forge whether an open pull request
+# already closes it, and stops the turn with outcome `covered` instead.
+mkdir -p "$tmp/case18/bin"
+fake_gh="$tmp/case18/bin/gh"
+gh_calls="$tmp/case18/gh-calls.txt"
+cat >"$fake_gh" <<'FAKE'
+#!/bin/bash
+# The "real" gh: records every call, answers the cover query from
+# FAKE_GH_COVER_ROWS (one TSV row per open closing pull request).
+printf '%s\n' "$*" >>"$FAKE_GH_CALLS"
+if [[ "${1:-}" == "api" && "${2:-}" == "graphql" ]]; then
+  [[ "${FAKE_GH_COVER_FAIL:-}" == "1" ]] && { echo "HTTP 502" >&2; exit 1; }
+  printf '%b' "${FAKE_GH_COVER_ROWS:-}"
+  exit 0
+fi
+exit 0
+FAKE
+chmod +x "$fake_gh"
+cover_agent="$tmp/case18/agent.sh"
+cat >"$cover_agent" <<'AGENT'
+#!/bin/bash
+# The agent's last step: open the pull request, with whatever gh is on PATH.
+rc=0
+# shellcheck disable=SC2086
+gh pr create --repo "${AGENT_PR_REPO:-acme/widget}" ${AGENT_PR_ARGS:-} --title "Fix" --body "Fixes #80" 2>>"$AGENT_GH_STDERR" || rc=$?
+printf '%s\n' "$rc" >"$AGENT_GH_RC"
+exit "${AGENT_EXIT:-0}"
+AGENT
+chmod +x "$cover_agent"
+cover_turn() { # <case-dir> [VAR=value ...] - one worker turn on issue #80
+  local dir="$1"
+  shift
+  mkdir -p "$tmp/$dir"
+  : >"$gh_calls"
+  : >"$tmp/$dir/gh-stderr"
+  rm -f "$tmp/$dir/gh-rc"
+  reset_requests
+  env PATH="$tmp/case18/bin:$PATH" FAKE_GH_CALLS="$gh_calls" \
+    AGENT_GH_RC="$tmp/$dir/gh-rc" AGENT_GH_STDERR="$tmp/$dir/gh-stderr" \
+    HIVE_SCANNER_AGENT_CMD="$cover_agent" \
+    HIVE_SCANNER_WORKER_STATE="$tmp/$dir/state" HIVE_SCANNER_LEDGER="$tmp/$dir/ledger" \
+    "$@" "$WORKER" run --once >"$tmp/$dir/out.log" 2>&1 || true
+}
+pr_creates() { grep -c '^pr create' "$gh_calls" || true; }
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+]}
+JSON
+
+# 18a. Another worker's open pull request closes the issue: refused, recorded.
+cover_turn case18a FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "0" && "$(cat "$tmp/case18a/gh-rc" 2>/dev/null)" == "1" ]]; then
+  ok "gh pr create is refused when an open pull request already closes the claimed issue"
+else
+  bad "the duplicate pull request was opened (pr creates: $(pr_creates), agent's gh rc: $(cat "$tmp/case18a/gh-rc" 2>/dev/null))"
+fi
+if grep -q 'reason=issue_covered_by_open_pr' "$tmp/case18a/gh-stderr" && grep -q 'acme/widget#81' "$tmp/case18a/gh-stderr"; then
+  ok "the refusal names the covering pull request and its reason code"
+else
+  bad "the refusal did not name the covering pull request: $(cat "$tmp/case18a/gh-stderr")"
+fi
+if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
+          | .body | select(.number == 80 and .outcome == "covered" and (.reason|test("acme/widget#81")) and (has("superseded_by")|not))' \
+    "$requests" >/dev/null 2>&1; then
+  ok "the claim is released with outcome=covered naming the pull request"
+else
+  bad "the covered turn was not released with outcome=covered"
+fi
+if grep -q 'stopped acme/widget#80 before opening a duplicate pull request (outcome=covered: acme/widget#81' "$tmp/case18a/state/logs/worker.log"; then
+  ok "the worker log records the covered outcome"
+else
+  bad "the worker log does not record the covered outcome"
+fi
+if [[ ! -e "$tmp/case18a/state/turn-cover" ]]; then
+  ok "the cover record is consumed"
+else
+  bad "the cover record was left behind for the next turn"
+fi
+
+# 18b. A turn the agent FAILED after the refusal is still `covered`, not failed.
+cover_turn case18b AGENT_EXIT=3 FAKE_GH_COVER_ROWS='acme/docs\t9\thttps://x/acme/docs/pull/9\tdocs-fix\n'
+if [[ "$(count_requests POST 'acme/widget.*80.*covered')" == "1" && "$(count_requests POST 'acme/widget.*80.*failed')" == "0" ]]; then
+  ok "a covered turn is released as covered whatever the agent exited with (cover in another repository)"
+else
+  bad "a covered turn that exited non-zero was not released as covered"
+fi
+
+# 18c. Nothing closes the issue: the create reaches gh, the turn completes.
+cover_turn case18c
+if [[ "$(pr_creates)" == "1" && "$(cat "$tmp/case18c/gh-rc" 2>/dev/null)" == "0" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "with no covering pull request the create goes through and the turn completes"
+else
+  bad "an uncovered issue's pull request was not opened (pr creates: $(pr_creates))"
+fi
+if [[ "$(grep -c '^api graphql' "$gh_calls" || true)" == "1" ]]; then
+  ok "the cover check is one forge read, made at the create"
+else
+  bad "the cover check made $(grep -c '^api graphql' "$gh_calls" || true) forge reads, want 1"
+fi
+
+# 18d. The only open pull request is this turn's own head branch: gh decides.
+cover_turn case18d AGENT_PR_ARGS='--head me:fix/mine' FAKE_GH_COVER_ROWS='acme/widget\t82\thttps://x/acme/widget/pull/82\tfix/mine\n'
+if [[ "$(pr_creates)" == "1" && "$(count_requests POST 'acme/widget.*80.*covered')" == "0" ]]; then
+  ok "the turn's own head branch is not a covering pull request"
+else
+  bad "the turn's own pull request was treated as cover"
+fi
+# The same branch name in ANOTHER repository is somebody else's pull request.
+cover_turn case18d2 AGENT_PR_ARGS='--head fix/mine' FAKE_GH_COVER_ROWS='acme/docs\t9\thttps://x/acme/docs/pull/9\tfix/mine\n'
+if [[ "$(pr_creates)" == "0" && "$(count_requests POST 'acme/widget.*80.*covered')" == "1" ]]; then
+  ok "a same-named branch in another repository is still cover"
+else
+  bad "a covering pull request in another repository was let through because its branch name matched"
+fi
+
+# 18e. The forge cannot be read: the create goes ahead (fail open).
+cover_turn case18e FAKE_GH_COVER_FAIL=1
+if [[ "$(pr_creates)" == "1" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "an unreadable forge does not block the pull request"
+else
+  bad "an unreadable forge blocked the pull request"
+fi
+
+# 18f. A pull request into another repository is not judged.
+cover_turn case18f AGENT_PR_REPO=acme/docs FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "1" && "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" ]]; then
+  ok "a pull request into another repository is opened without the check"
+else
+  bad "a pull request into another repository was judged by the claimed issue's cover"
+fi
+
+# 18g. Switched off: the agent runs the plain gh.
+cover_turn case18g HIVE_SCANNER_PR_COVER_CHECK=0 FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(pr_creates)" == "1" && "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" ]]; then
+  ok "HIVE_SCANNER_PR_COVER_CHECK=0 disables the check"
+else
+  bad "the disabled check still ran"
+fi
+
+# 18h. A pull request row (rework) pushes to its own head: no check at all.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"rework_author_owned"}
+]}
+JSON
+cover_turn case18h FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/other-branch\n'
+if [[ "$(grep -c '^api graphql' "$gh_calls" || true)" == "0" && "$(count_requests POST 'acme/widget.*80.*completed')" == "1" ]]; then
+  ok "a rework item runs without the cover check"
+else
+  bad "a rework item was judged by the cover check"
+fi
+
+# 18i. A stale cover record from an earlier turn is not replayed.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issues"}
+]}
+JSON
+mkdir -p "$tmp/case18i/state"
+printf 'covered acme/widget#81 https://x/acme/widget/pull/81\n' >"$tmp/case18i/state/turn-cover"
+cover_turn case18i
+if [[ "$(count_requests POST 'acme/widget.*80.*completed')" == "1" && "$(count_requests POST 'acme/widget.*80.*covered')" == "0" ]]; then
+  ok "a stale cover record is cleared before the turn"
+else
+  bad "a stale cover record was replayed as this turn's outcome"
+fi
+
+# 18j. The shim refuses to run without the real gh it wraps.
+shim_rc=0
+env -u HIVE_PR_COVER_REAL_GH "$TEST_DIR/hive-pr-cover-gh.sh" pr list >/dev/null 2>&1 || shim_rc=$?
+if [[ "$shim_rc" == "127" ]]; then
+  ok "the gh shim fails loudly when the real gh is not named"
+else
+  bad "the gh shim ran without a real gh (rc=$shim_rc)"
+fi
+
+# ── 19. a turn that may not push says so, and the release carries it ────────
 # hivecommons/hive#25999: the single word `not_writable` in the outcome file
 # becomes the release's reason (the outcome stays completed), so the hive
 # stops offering the head to workers that cannot act on it.
-state="$(instance case18)"
+state="$(instance case19)"
 reset_requests
 lane <<'JSON'
 {"role":"scanner","lane":"issues","total":1,"items":[
@@ -1003,8 +1226,8 @@ lane <<'JSON'
 ]}
 JSON
 STUB_OUTCOME="not_writable" \
-  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case18/ledger" \
-  "$WORKER" run --once >"$tmp/case18/out.log" 2>&1
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case19/ledger" \
+  "$WORKER" run --once >"$tmp/case19/out.log" 2>&1
 if jq -e 'select(.method == "POST" and (.path|endswith("/release")))
           | .body | select(.number == 67 and .outcome == "completed" and .reason == "not_writable" and (has("superseded_by")|not))' \
   "$requests" >/dev/null 2>&1; then
@@ -1018,8 +1241,8 @@ else
   bad "the turn's outcome file was left behind for the next turn"
 fi
 
-# ── 19. a stale outcome file never speaks for a later turn ───────────────────
-state="$(instance case19)"
+# ── 20. a stale outcome file never speaks for a later turn ───────────────────
+state="$(instance case20)"
 mkdir -p "$state"
 printf 'not_writable\n' >"$state/turn-outcome"
 reset_requests
@@ -1029,8 +1252,8 @@ lane <<'JSON'
 ]}
 JSON
 env -u HIVE_SCANNER_REST_SOURCES \
-  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case19/ledger" \
-  "$WORKER" run --once >"$tmp/case19/out.log" 2>&1
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case20/ledger" \
+  "$WORKER" run --once >"$tmp/case20/out.log" 2>&1
 if [[ "$(count_requests POST 'acme/widget.*68.*completed')" == "1" && "$(count_requests POST 'acme/widget.*68.*not_writable')" == "0" ]]; then
   ok "an outcome file left by an earlier turn is not sent as this turn's reason"
 else

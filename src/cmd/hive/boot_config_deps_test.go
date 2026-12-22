@@ -82,6 +82,13 @@ func newBootConfigFake(t *testing.T) *bootConfigFake {
 			cfg.Debug.PprofAddr = config.PprofAddrOff
 			return cfg, nil
 		},
+		loadHubConfig: func(string) (*config.Config, error) {
+			// Same no-bind rule as loadConfig above: the hub wiring runs
+			// startRuntimeObservabilityWith too (#26087).
+			cfg := &config.Config{}
+			cfg.Debug.PprofAddr = config.PprofAddrOff
+			return cfg, nil
+		},
 		gateRegressions: func(*config.Config) []config.GateRegression { return nil },
 		// Every logger the phase installs is captured, including the stdout
 		// bootstrap logger's replacement, so assertions see the whole boot.

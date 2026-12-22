@@ -200,25 +200,38 @@ lane_claims_release() {
 # longer recognizes this worker's claim (held by another holder, or gone), so
 # a renewal loop stops instead of fighting the new holder.
 lane_claims_renew() {
-  local repo="$1" number="$2" url body resp status
+  local repo="$1" number="$2" url body resp status attempt=1
+  local tries="${LANE_CLAIMS_RENEW_TRIES:-$LANE_CLAIMS_DEFAULT_RENEW_TRIES}"
+  local gap="${LANE_CLAIMS_RENEW_RETRY_S:-$LANE_CLAIMS_DEFAULT_RENEW_RETRY_S}"
+  [[ "$tries" =~ ^[0-9]+$ ]] && (( tries >= 1 )) || tries="$LANE_CLAIMS_DEFAULT_RENEW_TRIES"
+  [[ "$gap" =~ ^[0-9]+$ ]] || gap="$LANE_CLAIMS_DEFAULT_RENEW_RETRY_S"
   url="${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work/renew"
   body="$(lane_claims_claim_body "$repo" "$number")"
-  if ! lane_claims_post "$url" "$body"; then
-    return 0
-  fi
-  resp="$LANE_CLAIMS_BODY"
-  status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
-  LANE_CLAIM_STATUS="$status"
-  case "$status" in
-    renewed|claimed) return 0 ;;
-    # The hub's own positive refusals: another holder owns the item (held),
-    # or this worker's claim is gone (not_held). Only these stop the
-    # heartbeat.
-    held|not_held) return 1 ;;
-  esac
-  # Anything else — a 500, a 401, a proxy's error page, an unreadable body —
-  # is not the hub refusing the renewal: keep beating. The lease lapses on
-  # its own if the claim really is gone.
+  while :; do
+    status=""
+    if lane_claims_post "$url" "$body"; then
+      resp="$LANE_CLAIMS_BODY"
+      status="$(printf '%s' "$resp" | jq -r '.status // ""' 2>/dev/null || printf '')"
+    fi
+    LANE_CLAIM_STATUS="$status"
+    case "$status" in
+      renewed|claimed) return 0 ;;
+      # The hub's own positive refusals: another holder owns the item (held),
+      # or this worker's claim is gone (not_held). Only these stop the
+      # heartbeat.
+      held|not_held) return 1 ;;
+    esac
+    # Anything else (no answer, a 500, a 429, a 401, a proxy's error page, an
+    # unreadable body) is not the hub refusing the renewal, and the lease is
+    # still running down: ask again after a short pause instead of waiting a
+    # whole heartbeat interval, which let one slow answer plus one refused
+    # one lapse the claim under a live worker (hivecommons/hive#26188).
+    (( attempt >= tries )) && break
+    attempt=$((attempt + 1))
+    sleep "$gap"
+  done
+  # Still unanswered: keep beating. The lease lapses on its own if the claim
+  # really is gone.
   return 0
 }
 
@@ -268,6 +281,40 @@ lane_claims_heartbeat_sec() {
   printf '%s\n' "$sec"
 }
 
+# ── reading a listed claim record ───────────────────────────────────────────
+#
+# LANE_CLAIMS_EXPIRY_JQ is a jq prelude (definitions only) every entrypoint
+# puts in front of the program that reads a lane listing. It defines
+# lane_claim_expiry: the epoch seconds of a claim_expires_at string, or null
+# when the value cannot be read.
+#
+# jq's own fromdateiso8601 accepts ONLY the "...Z" form. The hive has
+# serialised this field with a local offset ("2026-12-22T08:30:00-05:00"), and
+# a filter that mapped the failed parse to "expired" read EVERY live claim as
+# lapsed: workers spent their claim calls on rows other workers held. So this
+# reads "Z", "+HH:MM" / "-HH:MM" (and "+HHMM"), with or without fractional
+# seconds, and answers null for anything else. The rule for a caller: a
+# record of ANOTHER holder whose expiry is null is HELD, never lapsed. Only an
+# expiry that was read and has passed makes a row takeable.
+# shellcheck disable=SC2016 # a jq program; nothing here is for the shell
+LANE_CLAIMS_EXPIRY_JQ='
+def lane_claim_expiry:
+  if type != "string" then null
+  else
+    ([capture("^(?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})T(?<time>[0-9]{2}:[0-9]{2}:[0-9]{2})(?:[.][0-9]+)?(?:(?<utc>[Zz])|(?<sign>[+-])(?<oh>[0-9]{2}):?(?<om>[0-9]{2}))$")] | first // null) as $m
+    | if $m == null then null
+      else
+        (try (($m.date + "T" + $m.time + "Z") | fromdateiso8601) catch null) as $wall
+        | if $wall == null then null
+          elif $m.sign == null then $wall
+          else
+            ((($m.oh | tonumber) * 3600) + (($m.om | tonumber) * 60)) as $offset
+            | if $m.sign == "-" then $wall + $offset else $wall - $offset end
+          end
+      end
+  end;
+'
+
 # ── spreading a fleet over one lane ─────────────────────────────────────────
 #
 # Every worker of a role reads the SAME lane listing. Walking it top-down made
@@ -300,6 +347,11 @@ lane_claims_heartbeat_sec() {
 #   HIVE_LANE_CLAIM_PASS_TRIES  unconfirmed claims one pass may spend before
 #                               it backs off; default 3, minimum 1
 LANE_CLAIMS_DEFAULT_PASS_TRIES=3
+# A renewal the hub did not answer is asked again this many times in all,
+# this many seconds apart, before the heartbeat waits for its next tick
+# (LANE_CLAIMS_RENEW_TRIES / LANE_CLAIMS_RENEW_RETRY_S override them).
+LANE_CLAIMS_DEFAULT_RENEW_TRIES=3
+LANE_CLAIMS_DEFAULT_RENEW_RETRY_S=2
 # The string hash the order ranks on: h = (h * FACTOR + byte) mod MODULUS from
 # SEED. The modulus is the largest prime below 2^25, so the product of two
 # hashes stays an exact integer in jq's double arithmetic (below 2^53).
