@@ -2669,7 +2669,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		if b.cfg == nil {
 			return automerge.DefaultMergeTrainPolicy
 		}
-		return automerge.MergeTrainPolicy{Enabled: b.cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
+		return automerge.MergeTrainPolicy{
+			Enabled:           b.cfg.AutoMerge.MergeTrain.IsEnabled(),
+			MaxRebaseAttempts: b.cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
+			FrontGreenWithin:  b.cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
+			SiblingRefresh:    b.cfg.AutoMerge.MergeTrain.EffectiveSiblingRefresh(),
+		}
+	}
+	// Rule 5 (hivecommons/hive#26258): skip a refresh whose base delta
+	// provably touches no file the pull request changes, behind the
+	// default-off auto_merge.current_base_skip_unrelated.
+	autoMergeOpts.CurrentBaseSkipUnrelated = func() bool {
+		return b.cfg != nil && b.cfg.AutoMerge.CurrentBaseSkipUnrelated
 	}
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.

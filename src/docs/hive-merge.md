@@ -1668,6 +1668,38 @@ Train sibling refreshes and client-side follow-up/relay/supersession updates
 defer to preparation on these repositories; opted-out repositories retain
 their previous behavior.
 
+**The front yields when its head changes and it is not ready**
+([#26258](https://github.com/hivecommons/hive/issues/26258)). An owner whose
+head changed after it took the slot — a push, not the hive's own recorded
+bot refresh — and that is known not ready on the new head (CI running, a
+verdict owed) releases the slot at once, with the release reason
+`head-changed-not-ready`. The yielding member keeps its place in the waiting
+order: its ticket returns to the front of the queue at its new head, flagged
+so it blocks nobody while the head is short of the gate, and it takes its
+turn again once the head is green and reviewed. An owner whose new head is
+the hive's own recorded bot refresh keeps the slot (that refresh is the work
+the slot exists to finish), and so does one that is ready on its changed
+head. On the measured base, one approved owner whose pushed head had CI
+running kept 18 pull requests — 15 of them approved — reading
+`base-refresh:queued-behind#N` for hours.
+
+**A refresh that cannot matter is skipped**
+([#26258](https://github.com/hivecommons/hive/issues/26258), rule 5; default
+off, `auto_merge.current_base_skip_unrelated`). Where GitHub itself does not
+require up-to-date branches, a behind head counts as current when every file
+the base changed since the PR's merge base provably misses the files the PR
+itself changes: the refresh would re-run every workflow without testing
+anything new. The skip is bounded exactly like the risk it accepts: never
+past `unrelatedDeltaMaxCommits` base commits, never when the base delta
+touches a build or dependency file (root manifests, lockfiles, build entry
+points, the workflow, vendor and third-party trees), and never on a base
+GitHub requires current (a `behind` mergeable state). A missing merge base,
+an API error, an empty, truncated or over-deep file list or unreadable PR
+files all leave the head stale and refreshed, and the existing base-red
+detection remains the backstop. The INFO line is the same
+`automerge head treated as current` with
+`reason="behind only by commits that touch no file this pull request touches"`.
+
 A refresh the App makes this way is cheap for CI on this repository: the
 heavy Docker multi-arch, FOSSA and Mutation jobs skip a head whose only
 change is that verified base merge, while every required context still
@@ -1880,13 +1912,32 @@ activation are not prerequisites for detection and are not made by this change.
 Every lane groups its candidates on one base whose changed files overlap
 into a **merge train** (`auto_merge.merge_train.*`, [#15117](https://github.com/hivecommons/hive/issues/15117))
 and merges one front at a time; the siblings park at stage/080 with lane
-reason `merge-train:queued-behind#<front>:<pos>/<size>:…` and, the moment
-the front merges, are update-branched (`behind`) or handed to the rebase
-resolver (`dirty`) so the next front is evaluated on a current base. Hive's
+reason `merge-train:queued-behind#<front>:<pos>/<size>:…`. Hive's
 own repo also runs the current-base gate (`require_current_base`), which
 holds a behind head until the update lands. On current-base-gated repositories
 the separate preparation owner above refreshes the next admitted head, rather
 than refreshing every waiting sibling when a front merges.
+
+**Only the front gets a new head** ([#26258](https://github.com/hivecommons/hive/issues/26258),
+`auto_merge.merge_train.sibling_refresh`, default `front-only`). No member
+but the front is updated or re-reviewed by the hive: a behind sibling's
+refresh is the front's step — it is refreshed when it fronts, by the lane's
+own behind handling, so N waiting members cost N heads instead of up to
+N(N+1)/2 as each refresh goes stale at the next merge. A dirty sibling's
+rebase request is repair, not a refresh, and still runs on both modes;
+`sibling_refresh: all` restores the #15117 post-merge sibling update-branch.
+
+**The front yields when it is not green in time**
+([#26258](https://github.com/hivecommons/hive/issues/26258),
+`auto_merge.merge_train.front_green_within`, default 30m — one measured CI
+run). A front whose current head has held its seat that long without going
+green yields the lead to the next ready member in the same evaluation, with
+one INFO line `merge train: front yielded`. The yielding member keeps its
+seat — and so its place in the order — and returns to the front when the
+lane sees its head green again; it is a candidate (evaluated on the lane's
+normal path) until then. The rule makes a stale ready verdict harmless: a
+head the lane last saw ready whose checks went pending again can no longer
+hold approved members behind it for as long as the verdict stays unrefreshed.
 
 **Dependency-bot branches are the bot's to rebase.** A PR whose head ref is
 `renovate/*` or whose author is `renovate[bot]`, `dependabot[bot]` or

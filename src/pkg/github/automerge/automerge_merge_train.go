@@ -40,15 +40,51 @@ import (
 // Train state (attempt counters, last merged front, transition log
 // signatures) is in-memory per process; a restart simply re-plans.
 
+// Merge train sibling refresh modes (auto_merge.merge_train.sibling_refresh,
+// mirrored from pkg/config so the engine never imports it).
+const (
+	// MergeTrainSiblingRefreshAll keeps the post-merge sibling refresh of
+	// #15117: the moment the front merges, every behind sibling is
+	// update-branched.
+	MergeTrainSiblingRefreshAll = "all"
+	// MergeTrainSiblingRefreshFrontOnly is the default: only the front gets
+	// a new head; a non-front member is refreshed when it fronts, by the
+	// lane's own behind handling (hivecommons/hive#26258 rule 3).
+	MergeTrainSiblingRefreshFrontOnly = "front-only"
+)
+
+// defaultMergeTrainFrontGreenWithin is the front-green bound when the policy
+// hook does not set one, matching the codebase's standing estimate of one
+// full CI run (preparationRefreshCoalesceMaxWait) on the measured bases of
+// hivecommons/hive#26258: a front whose head has been seated this long
+// without going green yields the lead.
+const defaultMergeTrainFrontGreenWithin = 30 * time.Minute
+
 // MergeTrainPolicy is the live auto_merge.merge_train.* policy.
 type MergeTrainPolicy struct {
 	Enabled           bool
 	MaxRebaseAttempts int
+	// FrontGreenWithin bounds how long a train front that is not green on
+	// its current head may hold the lead (hivecommons/hive#26258 rule 2):
+	// past it the front yields to the next ready member in the same
+	// evaluation and returns when green.
+	FrontGreenWithin time.Duration
+	// SiblingRefresh is MergeTrainSiblingRefreshAll (post-merge sibling
+	// update-branch) or MergeTrainSiblingRefreshFrontOnly (only the front
+	// gets a new head; the default).
+	SiblingRefresh string
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
-// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts).
-var DefaultMergeTrainPolicy = MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2}
+// on, two rebase attempts per PR per front
+// (config.DefaultMergeTrainMaxRebaseAttempts), a front-green bound of one
+// measured CI run and only the front refreshed.
+var DefaultMergeTrainPolicy = MergeTrainPolicy{
+	Enabled:           true,
+	MaxRebaseAttempts: 2,
+	FrontGreenWithin:  defaultMergeTrainFrontGreenWithin,
+	SiblingRefresh:    MergeTrainSiblingRefreshFrontOnly,
+}
 
 // RebaseRequest names the PR the merge train wants rebased onto its base.
 type RebaseRequest struct {
@@ -513,7 +549,7 @@ func (c *Engine) mergeTrainCandidateReason(plan *mergeTrainPlan, number int) str
 	return prstage.MergeTrain{State: prstage.MergeTrainStateAdmitted, Front: g.Front(), Position: 0, Size: len(g.Order), OverlapFiles: g.OverlapFiles}.Reason()
 }
 
-// mergeTrainPolicyNow reads the live policy.
+// mergeTrainPolicyNow reads the live policy with the defaults applied.
 func (c *Engine) mergeTrainPolicyNow() MergeTrainPolicy {
 	if c == nil || c.mergeTrainPolicy == nil {
 		return DefaultMergeTrainPolicy
@@ -522,7 +558,84 @@ func (c *Engine) mergeTrainPolicyNow() MergeTrainPolicy {
 	if p.MaxRebaseAttempts <= 0 {
 		p.MaxRebaseAttempts = DefaultMergeTrainPolicy.MaxRebaseAttempts
 	}
+	if p.FrontGreenWithin <= 0 {
+		p.FrontGreenWithin = DefaultMergeTrainPolicy.FrontGreenWithin
+	}
+	switch p.SiblingRefresh {
+	case MergeTrainSiblingRefreshAll, MergeTrainSiblingRefreshFrontOnly:
+	default:
+		p.SiblingRefresh = DefaultMergeTrainPolicy.SiblingRefresh
+	}
 	return p
+}
+
+// mergeTrainYieldUngreenFront applies the front-yield rule
+// (hivecommons/hive#26258 rule 2): a front whose current head has held its
+// seat for front_green_within without going green yields the lead to the
+// next ready member in the same evaluation, so a stuck front never holds a
+// ready member behind it (the drain guarantee). The yielding member keeps
+// its seat — and so its place in the order — and returns to the front when
+// the lane sees its head green again. It is demoted to a candidate for this
+// pass, which the lane evaluates on its normal path. Unreadable or green CI
+// evidence never yields (the merge gate still fails closed on the head), a
+// train of one has nobody to yield to, and a front that already yielded is
+// left alone.
+func (c *Engine) mergeTrainYieldUngreenFront(ctx context.Context, lane, owner, repo, displayRepo string, g *mergeTrainGroup) {
+	if g == nil || len(g.Order) < 2 {
+		return
+	}
+	policy := c.mergeTrainPolicyNow()
+	if policy.FrontGreenWithin <= 0 {
+		return
+	}
+	front := g.Front()
+	m := g.members[front]
+	seat, ok := c.mergeTrainSeatFor(lane, owner, repo, front)
+	if !ok || seat.sha != m.HeadSHA || seat.yielded {
+		return
+	}
+	if c.mergeTrainClock().Sub(seat.since) < policy.FrontGreenWithin {
+		return
+	}
+	green, reason := c.mergeTrainFrontCI(ctx, owner, repo, g.Base, m)
+	if green {
+		return
+	}
+	g.Order = g.Order[1:]
+	g.Candidates = append(g.Candidates, front)
+	c.mergeTrainMarkSeatYielded(lane, owner, repo, front)
+	// The lane's remembered verdict for this head still says ready — that is
+	// how a head whose checks went pending again kept fronting. Record the
+	// live CI reason so the next plan keeps the yielded front a candidate
+	// until the lane sees the head green again.
+	c.noteMergeTrainOutcome(lane, owner, repo, front, m.HeadSHA, reason)
+	c.info("merge train: front yielded", "repo", displayRepo, "lane", lane, "base", g.Base, "pr", front, "head", m.HeadSHA,
+		"seat_since", seat.since, "front_green_within", policy.FrontGreenWithin, "reason", reason, "new_front", g.Front())
+}
+
+// mergeTrainFrontCI reads required CI on a front's current head. It returns
+// green=true for unreadable evidence — a yield must never fire on a read
+// error — and otherwise the live verdict with its reason. The same evidence
+// the merge gate fails closed on is what makes a front stuck; reading it
+// here only reorders the train, it never merges anything.
+func (c *Engine) mergeTrainFrontCI(ctx context.Context, owner, repo, base string, m mergeTrainMember) (bool, string) {
+	st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, base, m.HeadSHA, m.Number, time.Time{}, newExpectedCheckCache(), nil)
+	if err != nil || st.Green {
+		return true, ""
+	}
+	return false, st.Reason
+}
+
+// mergeTrainMarkSeatYielded flags a front's seat as yielded so
+// mergeTrainSettleSeats keeps it while the member re-qualifies.
+func (c *Engine) mergeTrainMarkSeatYielded(lane, owner, repo string, number int) {
+	c.mergeTrainMu.Lock()
+	defer c.mergeTrainMu.Unlock()
+	key := mergeTrainVerdictKey(lane, owner, repo, number)
+	if seat, ok := c.mergeTrainSeats[key]; ok {
+		seat.yielded = true
+		c.mergeTrainSeats[key] = seat
+	}
 }
 
 // mergeTrainCandidate reports whether a prefilter verdict admits a PR to
@@ -644,6 +757,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 	plan.groups = groupMergeTrains(members)
 	for i := range plan.groups {
 		g := &plan.groups[i]
+		c.mergeTrainYieldUngreenFront(ctx, lane, owner, repo, displayRepo, g)
 		for _, n := range g.Order {
 			plan.byNumber[n] = g
 		}
@@ -899,10 +1013,11 @@ func (c *Engine) mergeTrainFront(ctx context.Context, plan *mergeTrainPlan, pr *
 }
 
 // mergeTrainAfterFrontMerge runs right after a train's front merged: every
-// sibling is read back and, as GitHub now reports it, updated (behind) or
-// sent for a rebase (dirty, within the loop guard). A sibling GitHub has
-// not re-evaluated yet (unknown) is left to the next pass, which replans,
-// and a dependency bot's branch is left to the bot.
+// sibling is read back and, as GitHub now reports it, updated (behind, only
+// under auto_merge.merge_train.sibling_refresh=all) or sent for a rebase
+// (dirty, within the loop guard — repair, not a refresh, so it runs on both
+// modes). A sibling GitHub has not re-evaluated yet (unknown) is left to the
+// next pass, which replans, and a dependency bot's branch is left to the bot.
 func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrainPlan, front int) {
 	if plan == nil {
 		return
@@ -933,6 +1048,16 @@ func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrain
 		case state == "behind":
 			if c.requireCurrentBaseFor(plan.owner + "/" + plan.repo) {
 				continue // the next admitted preparation front owns its refresh
+			}
+			if c.mergeTrainPolicyNow().SiblingRefresh != MergeTrainSiblingRefreshAll {
+				// Only the front gets a new head
+				// (hivecommons/hive#26258 rule 3): the sibling's refresh is
+				// the front's step — it is refreshed when it fronts, by the
+				// lane's own behind handling, so N waiting members cost N
+				// heads instead of up to N(N+1)/2. A dirty sibling's rebase
+				// (below) is repair, not a refresh, and still runs.
+				c.info("merge train: sibling refresh left to the front's turn", "repo", plan.displayRepo, "pr", n, "front", front)
+				continue
 			}
 			// Queue-aware base sync (#22646): on a queue-gated base the
 			// merge queue re-tests on the current base, so the sibling's
@@ -1037,9 +1162,12 @@ type mergeTrainState struct {
 }
 
 // mergeTrainSeat is one PR's train seat: the head seated and since when.
+// A yielded front keeps its seat (yielded) while it re-qualifies, so it
+// returns to the front when green instead of to the back of the train.
 type mergeTrainSeat struct {
-	sha   string
-	since time.Time
+	sha     string
+	since   time.Time
+	yielded bool
 }
 
 // Ejection reasons: why a seated member left the train
@@ -1117,6 +1245,22 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		if g, ok := plan.group(number); ok && g.Position(number) > 0 {
 			continue
 		}
+		if seat.yielded {
+			// A front that yielded the lead keeps its seat while it
+			// re-qualifies (it is a candidate this pass): the kept seat
+			// keeps its place in the order, so it returns to the front when
+			// green, not to the back (hivecommons/hive#26258 rule 2). A
+			// yielded seat whose PR left the train entirely is forgotten
+			// silently, like a merged one.
+			if _, ok := plan.group(number); ok {
+				continue
+			}
+			if _, ok := plan.candidateOf(number); ok {
+				continue
+			}
+			delete(c.mergeTrainSeats, key)
+			continue
+		}
 		delete(c.mergeTrainSeats, key)
 		pr, isOpen := open[number]
 		if !isOpen {
@@ -1133,7 +1277,10 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		}
 		key := mergeTrainVerdictKey(lane, owner, repo, n)
 		sha := g.members[n].HeadSHA
-		if seat, ok := c.mergeTrainSeats[key]; !ok || seat.sha != sha {
+		if seat, ok := c.mergeTrainSeats[key]; ok && seat.sha == sha {
+			seat.yielded = false // a re-seated member leads again
+			c.mergeTrainSeats[key] = seat
+		} else {
 			c.mergeTrainSeats[key] = mergeTrainSeat{sha: sha, since: now}
 		}
 		seatedNow = append(seatedNow, n)

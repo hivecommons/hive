@@ -114,6 +114,45 @@ func preparationQueued(front int) string {
 	return fmt.Sprintf("%squeued-behind#%d", basePreparationPrefix, front)
 }
 
+// preparationOwnerReleaseReason is why the current refresh owner loses the
+// slot, "" while it keeps it; liveHead is the owner's head as read now (set
+// whenever the reason is). It keeps preparationInvalid's terminal-gate and
+// expiry releases and adds the front-yield rule
+// (hivecommons/hive#26258 rule 2): an owner whose head changed after it took
+// the slot yields at once — unless the new head is the hive's own recorded
+// bot refresh (that refresh is the work the slot exists to finish) or the
+// owner is ready on it (green and reviewed: its refresh is productive
+// either way). A changed head that is known not ready owes CI and review
+// again and must not hold the single refresh slot: on the measured base one
+// such owner — approved, CI running on its pushed head — kept 18 pull
+// requests, 15 of them approved, reading base-refresh:queued-behind for
+// hours. The released owner re-qualifies on its next evaluation.
+func (c *Engine) preparationOwnerReleaseReason(ctx context.Context, owner, repo, base string, st *basePreparation, now time.Time) (string, string, error) {
+	cand := st.Owner
+	repairing := cand.Repair && now.Sub(cand.Since) < effects.DefaultUnresolvedTTL
+	front, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, cand.Number)
+	if err != nil {
+		if isGitHubStatus(err, http.StatusNotFound) {
+			return "gone", "", nil
+		}
+		return "", "", err
+	}
+	liveHead := front.GetHead().GetSHA()
+	if why := c.preparationInvalidPR(front, base, repairing); why != "" {
+		return why, liveHead, nil
+	}
+	if cand.Head != "" && liveHead != cand.Head &&
+		!c.preparationCompleted(ctx, owner, repo, front, st.Attempts[cand.Number]) {
+		if ready, known := c.preparationReadiness(ctx, owner, repo, front, cand.Lane); known && !ready {
+			return "head-changed-not-ready", liveHead, nil
+		}
+	}
+	if now.Sub(cand.Since) >= c.preparationWindow() {
+		return "preparation-expired", liveHead, nil
+	}
+	return "", liveHead, nil
+}
+
 // admitBasePreparation is called only after admission gates, not after the
 // current-base gate: a green/reviewed behind head can therefore enter. The
 // durable owner is not a ready merge-train seat.
@@ -124,15 +163,21 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 	key := preparationKey(owner, repo, base)
 	err := c.preparationStore().change(key, func(st *basePreparation) error {
 		if st.Owner.Number != 0 {
-			repairing := st.Owner.Repair && now.Sub(st.Owner.Since) < effects.DefaultUnresolvedTTL
-			why, err := c.preparationInvalid(ctx, owner, repo, base, st.Owner.Number, "", repairing)
+			why, liveHead, err := c.preparationOwnerReleaseReason(ctx, owner, repo, base, st, now)
 			if err != nil {
 				return err
 			}
-			if why == "" && now.Sub(st.Owner.Since) >= c.preparationWindow() {
-				why = "preparation-expired"
-			}
 			if why != "" {
+				if why == "head-changed-not-ready" && liveHead != "" {
+					// The yielding member keeps its place in the order
+					// (rule 2): its ticket returns to the front of the
+					// waiting queue at its new head, flagged so it blocks
+					// nobody while the head is short of the gate.
+					ticket := st.Owner
+					ticket.Head = liveHead
+					ticket.YieldedNotReady = true
+					st.Waiting = append([]preparationCandidate{ticket}, st.Waiting...)
+				}
 				c.info("automerge base preparation released", "repo", owner+"/"+repo, "base", base, "pr", st.Owner.Number, "reason", why)
 				st.Owner = preparationCandidate{}
 			}
@@ -188,6 +233,26 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 					st.Waiting = slices.Delete(st.Waiting, index, index+1)
 					continue
 				}
+				if next.YieldedNotReady && next.Number != number {
+					// A front that yielded because its changed head is not
+					// ready keeps its FIFO place but blocks nobody
+					// (hivecommons/hive#26258 rules 1-2): while the lane can
+					// still see the head short of the gate the ticket is
+					// stepped over without spending a predecessor pass, and
+					// it takes its turn again once the head is ready (or
+					// unreadable, which fails safe toward waiting).
+					ticket, _, err := c.gh.PullRequests.Get(ctx, owner, repo, next.Number)
+					if err != nil {
+						return err
+					}
+					if ticket.GetHead().GetSHA() == next.Head {
+						if ready, known := c.preparationReadiness(ctx, owner, repo, ticket, next.Lane); known && !ready {
+							index++
+							continue
+						}
+					}
+					st.Waiting[index].YieldedNotReady = false
+				}
 				if next.Number != number {
 					if passed >= preparationMaxPredecessors {
 						reason = preparationQueued(next.Number)
@@ -209,6 +274,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 				next.Since = now
 				next.Lane = lane
 				next.Repair = repair
+				next.YieldedNotReady = false
 				st.Owner = next
 				c.info("automerge base preparation selected", "repo", owner+"/"+repo, "base", base, "pr", next.Number, "head", next.Head, "lane", next.Lane)
 				break

@@ -124,6 +124,19 @@ project:
 #     require_reviewer_verdict: true
 #     require_tiers: [trusted, merger]
 #     registry_tiers_sufficient: true
+#   # Merge-train drain rules (src/docs/hive-merge.md#merge-train-ready-prs-lead,
+#   # hivecommons/hive#26258). front_green_within: a train front that is not
+#   # green on its current head within this bound yields the lead to the next
+#   # ready member (default 30m, one measured CI run). sibling_refresh:
+#   # front-only (default) never gives a non-front member a new head — each
+#   # member is refreshed when it fronts; all restores the #15117 post-merge
+#   # sibling update-branch. current_base_skip_unrelated: treat a behind head
+#   # as current when the base delta provably touches no file the PR changes
+#   # (default off; only where GitHub does not require up-to-date branches).
+#   merge_train:
+#     front_green_within: 30m
+#     sibling_refresh: front-only
+#   current_base_skip_unrelated: false
 
 # Optional suspicious-activity alerts. Default: enabled, `sentinel-alert` is a
 # hard block for untrusted authors, and trusted authors (Hive App, owner-tier

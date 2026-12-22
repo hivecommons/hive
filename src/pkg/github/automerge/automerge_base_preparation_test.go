@@ -27,6 +27,7 @@ type preparationAPI struct {
 	stale             map[string]bool
 	failing           map[string]bool
 	baseDelta         map[string][]*gh.CommitFile
+	baseDeltaCommits  map[string]int
 	stacked           bool
 	requiredContexts  []string
 	requirementsError bool
@@ -138,7 +139,11 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 			}
 		case "compare":
 			if files, ok := api.baseDelta[path[4]]; ok {
-				write(map[string]any{"status": "ahead", "ahead_by": 1, "total_commits": 1, "files": files})
+				commits := 1
+				if n, ok := api.baseDeltaCommits[path[4]]; ok {
+					commits = n
+				}
+				write(map[string]any{"status": "ahead", "ahead_by": 1, "total_commits": commits, "files": files})
 				return
 			}
 			base, head, _ := strings.Cut(path[4], "...")
@@ -150,7 +155,7 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 				(base == "head2" || base == "base1" || base == "base2") && head == "refreshed2" {
 				status = "ahead"
 			}
-			write(map[string]any{"status": status, "behind_by": api.behind[head], "base_commit": map[string]string{"sha": api.baseSHA}})
+			write(map[string]any{"status": status, "behind_by": api.behind[head], "merge_base_commit": map[string]string{"sha": "mb1"}, "base_commit": map[string]string{"sha": api.baseSHA}})
 		case "issues":
 			if api.dependencyError {
 				w.WriteHeader(http.StatusServiceUnavailable)

@@ -42,7 +42,59 @@ const (
 	// compare response. A list this long may be truncated, so it can never
 	// prove a base move changelog-only.
 	compareFilesResponseCap = 300
+	// currentBaseUnrelatedDeltaReason is the reason logged when a behind
+	// head is treated as current because every file the base changed since
+	// the PR's merge base misses the files the PR itself changes, behind
+	// auto_merge.current_base_skip_unrelated (hivecommons/hive#26258 rule 5).
+	currentBaseUnrelatedDeltaReason = "behind only by commits that touch no file this pull request touches"
+	// unrelatedDeltaMaxCommits bounds the base depth of the unrelated-delta
+	// skip: past this many base commits the semantic blast radius of the
+	// delta is no longer bounded by the files it lists, so the head
+	// refreshes as before.
+	unrelatedDeltaMaxCommits = 16
 )
+
+// buildOrDependencyFiles are the repo-root manifests, lockfiles and build
+// entry points a base delta may never touch for the unrelated-delta skip: a
+// change there (a renamed function, a changed interface, a swapped
+// dependency) can break a head that edits no file the delta lists, so their
+// presence in the delta always refreshes (hivecommons/hive#26258 rule 5's
+// risk bound).
+var buildOrDependencyFiles = []string{
+	"go.mod", "go.sum",
+	"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+	"Cargo.toml", "Cargo.lock",
+	"pyproject.toml", "requirements.txt", "poetry.lock", "Pipfile", "Pipfile.lock",
+	"Gemfile", "Gemfile.lock",
+	"composer.json", "composer.lock",
+	"pom.xml", "Makefile", "Justfile", "Dockerfile",
+}
+
+// buildOrDependencyPathPrefixes are the directory prefixes whose every file
+// is build or dependency machinery for the same purpose.
+var buildOrDependencyPathPrefixes = []string{".github/workflows/", "vendor/", "third_party/"}
+
+// isBuildOrDependencyPath reports whether path is build or dependency
+// machinery: a root manifest, lockfile or build entry point above, anything
+// under buildOrDependencyPathPrefixes, or a root Gradle build script
+// (build.gradle, settings.gradle, and their .kts forms).
+func isBuildOrDependencyPath(path string) bool {
+	if path == "" || strings.Contains(path, "..") {
+		return false
+	}
+	if !strings.Contains(path, "/") {
+		if slices.Contains(buildOrDependencyFiles, path) {
+			return true
+		}
+		return strings.HasSuffix(path, ".gradle") || strings.HasSuffix(path, ".gradle.kts")
+	}
+	for _, prefix := range buildOrDependencyPathPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 // docsOnlyRoots are the documentation directory roots this repo uses
 // (trailing slash included). A path under one of them is documentation only:
@@ -137,11 +189,71 @@ func (c *Engine) behindOnlyByChangelog(ctx context.Context, owner, repo, baseBra
 	return true
 }
 
+// behindOnlyByUnrelatedDelta reports whether a head that is behind its base
+// is behind only by commits that provably touch no file the pull request
+// changes (hivecommons/hive#26258 rule 5), so the refresh would re-run
+// every workflow for nothing. It is honored only where GitHub itself does
+// not require up-to-date branches (the caller checks mergeable_state) and
+// only behind auto_merge.current_base_skip_unrelated. Like
+// behindOnlyByChangelog it fails closed — a missing merge base, an API
+// error, a compare that is not ahead, an empty, truncated or over-deep
+// file list, unreadable PR files, any shared path, and any build or
+// dependency path in the delta all leave the head stale — and it adds the
+// rule's risk bounds: never past unrelatedDeltaMaxCommits base commits and
+// never when the delta touches build or dependency files, however unrelated
+// to the PR's own files. headSide is the base...head comparison the gate
+// already read; pr is the PR payload the lane evaluated.
+func (c *Engine) behindOnlyByUnrelatedDelta(ctx context.Context, owner, repo, baseBranch string, headSide *gh.CommitsComparison, pr *gh.PullRequest) bool {
+	if c == nil || c.gh == nil || headSide == nil || pr == nil {
+		return false
+	}
+	mergeBase := strings.TrimSpace(headSide.GetMergeBaseCommit().GetSHA())
+	if mergeBase == "" || len(headSide.Files) >= compareFilesResponseCap {
+		return false
+	}
+	baseSide, _, err := c.gh.Repositories.CompareCommits(hgithub.WithRESTCaller(ctx, "hive:automerge_current_base"), owner, repo, mergeBase, baseBranch, nil)
+	if err != nil || baseSide == nil || !strings.EqualFold(baseSide.GetStatus(), "ahead") || baseSide.GetTotalCommits() <= 0 {
+		return false
+	}
+	if baseSide.GetTotalCommits() > unrelatedDeltaMaxCommits || len(baseSide.Files) == 0 || len(baseSide.Files) >= compareFilesResponseCap {
+		return false
+	}
+	ours, err := c.preparationFiles(ctx, owner, repo, pr)
+	if err != nil {
+		return false
+	}
+	mine := make(map[string]bool, len(ours))
+	for _, f := range ours {
+		mine[f] = true
+	}
+	for _, f := range baseSide.Files {
+		name := f.GetFilename()
+		if prev := f.GetPreviousFilename(); prev != "" {
+			if mine[prev] || isBuildOrDependencyPath(prev) {
+				return false
+			}
+		}
+		if name == "" || mine[name] || isBuildOrDependencyPath(name) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Engine) requireCurrentBaseFor(repo string) bool {
 	if c == nil || c.requireCurrentBase == nil {
 		return false
 	}
 	return c.requireCurrentBase(repo)
+}
+
+// currentBaseSkipUnrelatedFor reports the live
+// auto_merge.current_base_skip_unrelated policy for repo.
+func (c *Engine) currentBaseSkipUnrelatedFor(repo string) bool {
+	if c == nil || c.currentBaseSkipUnrelated == nil {
+		return false
+	}
+	return c.currentBaseSkipUnrelated()
 }
 
 func (c *Engine) requireCurrentBaseStrictFor(repo string) bool {
@@ -249,6 +361,15 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		// workflow on the head and starves the preparation front, so the
 		// head counts as current. Anything else still refreshes.
 		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", currentBaseChangelogOnlyReason)
+		return AutoMergeSweepEvent{}, "", false, nil
+	}
+	// Rule 5 (hivecommons/hive#26258): a refresh that cannot matter is
+	// skipped. Only where GitHub itself does not require up-to-date branches
+	// (a "behind" mergeable state is GitHub's requirement) and only behind
+	// the default-off auto_merge.current_base_skip_unrelated.
+	if c.currentBaseSkipUnrelatedFor(owner+"/"+repo) && pr != nil && !strings.EqualFold(pr.GetMergeableState(), "behind") &&
+		c.behindOnlyByUnrelatedDelta(ctx, owner, repo, baseBranch, cmp, pr) {
+		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", currentBaseUnrelatedDeltaReason)
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
 	if !branchUpdateAllowed {

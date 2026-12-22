@@ -885,6 +885,18 @@ type AutoMergeConfig struct {
 	// runs independently of native_merge_queue.enabled and reuses
 	// native_merge_queue.probe_ttl for its cache.
 	QueueAwareBaseSync string `yaml:"queue_aware_base_sync,omitempty" json:"queue_aware_base_sync,omitempty"`
+	// CurrentBaseSkipUnrelated treats a behind head as current when the
+	// base commits it is behind by provably touch no file the pull request
+	// changes (hivecommons/hive#26258 rule 5), so the refresh is skipped
+	// instead of re-running every workflow for nothing. Default OFF and
+	// only honored where GitHub itself does not require up-to-date branches:
+	// the risk it accepts is a semantic break (a renamed function, a changed
+	// interface) that a file-level comparison cannot see, so the skip is
+	// bounded — never when the base delta touches a build or dependency
+	// file, never past a maximum number of base commits — and the existing
+	// base-red detection remains the backstop. Soak per repository before
+	// enabling.
+	CurrentBaseSkipUnrelated bool `yaml:"current_base_skip_unrelated,omitempty" json:"current_base_skip_unrelated,omitempty"`
 	// HiveSuperseding is the owner's rule for the hive's own superseding
 	// copies of other PRs (@clubanderson: "if a pr is superseded by a pr
 	// that a hive agent creates, it should auto merge"). Default ON.
@@ -978,9 +990,45 @@ type MergeTrainAutoMergeConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxRebaseAttempts bounds rebase-resolve tasks before human escalation.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
+	// FrontGreenWithin bounds how long a train front that is not green on
+	// its current head may hold the lead ("30m"; empty means the default).
+	// A front whose head has held its seat this long without going green
+	// yields to the next ready member in the same evaluation and returns
+	// when green, so a stuck front never holds a ready member behind it
+	// (hivecommons/hive#26258 rule 2).
+	FrontGreenWithin string `yaml:"front_green_within,omitempty" json:"front_green_within,omitempty"`
+	// SiblingRefresh decides whether the train refreshes a non-front member
+	// right after the front merges: "all" keeps the post-merge sibling
+	// update-branch of #15117; "front-only" (the default) never gives a
+	// non-front member a new head — each member is refreshed when it
+	// fronts, by the lane's own behind handling (hivecommons/hive#26258
+	// rule 3). A dirty sibling's rebase request is repair, not a refresh,
+	// and stays on both settings.
+	SiblingRefresh string `yaml:"sibling_refresh,omitempty" json:"sibling_refresh,omitempty"`
 }
 
 const DefaultMergeTrainMaxRebaseAttempts = 2
+
+// DefaultMergeTrainFrontGreenWithin is
+// auto_merge.merge_train.front_green_within's default, set from measured CI
+// time: it matches preparationRefreshCoalesceMaxWait, the codebase's standing
+// estimate of one full CI run on the hive's own repositories. A front whose
+// head has been seated this long without going green yields the lead.
+const DefaultMergeTrainFrontGreenWithin = 30 * time.Minute
+
+// Merge-train sibling refresh modes (auto_merge.merge_train.sibling_refresh).
+const (
+	// MergeTrainSiblingRefreshAll keeps the post-merge sibling refresh: the
+	// moment the front merges, every behind sibling is update-branched.
+	MergeTrainSiblingRefreshAll = "all"
+	// MergeTrainSiblingRefreshFrontOnly is the default: only the front gets
+	// a new head; a non-front member is refreshed when it fronts.
+	MergeTrainSiblingRefreshFrontOnly = "front-only"
+)
+
+// MergeTrainSiblingRefreshModes lists the accepted
+// auto_merge.merge_train.sibling_refresh values.
+var MergeTrainSiblingRefreshModes = []string{MergeTrainSiblingRefreshAll, MergeTrainSiblingRefreshFrontOnly}
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
 	return m.Enabled == nil || *m.Enabled
@@ -992,6 +1040,39 @@ func (m MergeTrainAutoMergeConfig) EffectiveMaxRebaseAttempts() int {
 		return DefaultMergeTrainMaxRebaseAttempts
 	}
 	return m.MaxRebaseAttempts
+}
+
+// EffectiveFrontGreenWithin parses front_green_within with the default bound
+// applied: empty, unparsable or non-positive values return the default.
+func (m MergeTrainAutoMergeConfig) EffectiveFrontGreenWithin() time.Duration {
+	return parseDurationOr(m.FrontGreenWithin, DefaultMergeTrainFrontGreenWithin)
+}
+
+// EffectiveSiblingRefresh is sibling_refresh with the default applied:
+// empty and unknown values read as front-only, which never refreshes a
+// non-front member (an unknown value is refused at load by Validate).
+func (m MergeTrainAutoMergeConfig) EffectiveSiblingRefresh() string {
+	switch mode := strings.ToLower(strings.TrimSpace(m.SiblingRefresh)); mode {
+	case MergeTrainSiblingRefreshAll, MergeTrainSiblingRefreshFrontOnly:
+		return mode
+	}
+	return MergeTrainSiblingRefreshFrontOnly
+}
+
+// ValidateMergeTrain rejects an unknown sibling_refresh mode and an
+// unparsable front_green_within.
+func (m MergeTrainAutoMergeConfig) ValidateMergeTrain() error {
+	switch mode := strings.ToLower(strings.TrimSpace(m.SiblingRefresh)); mode {
+	case "", MergeTrainSiblingRefreshAll, MergeTrainSiblingRefreshFrontOnly:
+	default:
+		return fmt.Errorf("auto_merge.merge_train.sibling_refresh must be all or front-only, got %q", m.SiblingRefresh)
+	}
+	if raw := strings.TrimSpace(m.FrontGreenWithin); raw != "" {
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("auto_merge.merge_train.front_green_within must be a positive duration like 30m, got %q", m.FrontGreenWithin)
+		}
+	}
+	return nil
 }
 
 // DefaultNudgeRepeatAfter is auto_merge.nudge_repeat_after's default: a

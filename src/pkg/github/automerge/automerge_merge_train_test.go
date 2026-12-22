@@ -211,6 +211,10 @@ type mergeTrainAPI struct {
 	updates []int
 	gets    int
 	lists   int
+	// ci is the observed CI state per head SHA ("success", "pending" or
+	// "failure"), served on the commit status and check-runs endpoints the
+	// front-green read uses (hivecommons/hive#26258 rule 2).
+	ci map[string]string
 }
 
 func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
@@ -218,6 +222,10 @@ func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.mu.Lock()
 		defer api.mu.Unlock()
+		if !strings.HasPrefix(r.URL.Path, "/repos/acme/widget/pulls/") {
+			serveMergeTrainCI(t, w, r, api)
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/")
 		parts := strings.Split(path, "/")
 		n, _ := strconv.Atoi(parts[0])
@@ -255,6 +263,49 @@ func newMergeTrainServer(t *testing.T, api *mergeTrainAPI) *httptest.Server {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
+}
+
+// serveMergeTrainCI answers the non-pull requests the front-green read makes
+// (commit status and check-runs per head SHA, branch protection, rulesets,
+// workflow runs) from api.ci; no other non-pull request is expected.
+func serveMergeTrainCI(t *testing.T, w http.ResponseWriter, r *http.Request, api *mergeTrainAPI) {
+	t.Helper()
+	if r.Method != http.MethodGet {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/"), "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "commits" && (parts[2] == "status" || parts[2] == "check-runs"):
+		state, conclusion := "success", "success"
+		switch api.ci[parts[1]] {
+		case "pending":
+			state, conclusion = "pending", ""
+		case "failure":
+			state, conclusion = "failure", "failure"
+		}
+		if parts[2] == "status" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": state, "total_count": 1, "statuses": []map[string]string{{"context": "build", "state": state}}})
+			return
+		}
+		status := "completed"
+		if conclusion == "" {
+			status = "queued"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "check_runs": []map[string]string{{"name": "build", "status": status, "conclusion": conclusion}}})
+	case len(parts) >= 2 && parts[0] == "branches":
+		// Unprotected base: the required-check set is not branch-declared.
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Branch not protected"}`))
+	case parts[0] == "rules":
+		_ = json.NewEncoder(w).Encode([]any{})
+	case parts[0] == "actions":
+		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "workflow_runs": []any{}})
+	default:
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}
 }
 
 func mtPR(n int, created time.Time, state string) *gh.PullRequest {
@@ -371,50 +422,65 @@ func TestPlanMergeTrainsDisabledAndSingletons(t *testing.T) {
 
 func TestMergeTrainAfterFrontMergeBehindAndDirty(t *testing.T) {
 	t0 := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
-	api := &mergeTrainAPI{
-		files: map[int][]string{20: {"a.go"}, 21: {"a.go"}, 22: {"a.go"}, 23: {"a.go"}},
-		state: map[int]string{20: "clean", 21: "clean", 22: "clean", 23: "clean"},
-	}
-	srv := newMergeTrainServer(t, api)
-	defer srv.Close()
-	var mu sync.Mutex
-	var requests []RebaseRequest
-	resolver := RebaseResolverFunc(func(_ context.Context, req RebaseRequest) error {
-		mu.Lock()
-		defer mu.Unlock()
-		requests = append(requests, req)
-		return nil
-	})
-	c, _ := newMergeTrainEngine(t, srv.URL, DefaultMergeTrainPolicy, resolver)
-	prs := []*gh.PullRequest{mtPR(20, t0, ""), mtPR(21, t0.Add(time.Minute), ""), mtPR(22, t0.Add(2*time.Minute), ""), mtPR(23, t0.Add(3*time.Minute), "")}
-	mtReady(c, "self", prs...)
-	plan := c.planMergeTrains(context.Background(), "self", "acme/widget", "acme", "widget", prs, func(*gh.PullRequest) string { return "" })
-	if !plan.isFront(20) {
-		t.Fatalf("front = %v", plan.groups)
-	}
-	// The front merged: GitHub now says #21 is behind, #22 dirty, #23 closed.
-	api.mu.Lock()
-	api.state[21], api.state[22] = "behind", "dirty"
-	api.closed = map[int]bool{23: true}
-	api.mu.Unlock()
-	c.mergeTrainAfterFrontMerge(context.Background(), plan, 20)
-	api.mu.Lock()
-	updates := append([]int(nil), api.updates...)
-	api.mu.Unlock()
-	if !reflect.DeepEqual(updates, []int{21}) {
-		t.Fatalf("update-branch on %v, want [21]", updates)
-	}
-	mu.Lock()
-	got := append([]RebaseRequest(nil), requests...)
-	mu.Unlock()
-	if len(got) != 1 || got[0].Number != 22 || got[0].Front != 20 || got[0].Attempt != 1 || got[0].MaxAttempts != 2 || got[0].Base != "v5" || got[0].Repo != "acme/widget" || got[0].Lane != "self" {
-		t.Fatalf("rebase requests = %+v", got)
-	}
-	if c.mergeTrainLastFront("acme", "widget", "v5") != 20 {
-		t.Fatal("merged front not recorded")
-	}
-	if s := got[0].String(); !strings.Contains(s, "acme/widget#22 onto v5 (behind #20, attempt 1/2, self)") {
-		t.Fatalf("String() = %q", s)
+	for _, tc := range []struct {
+		name        string
+		policy      MergeTrainPolicy
+		wantUpdates []int
+	}{
+		// #26258 rule 3 is the default: only the front gets a new head, so
+		// a behind sibling is refreshed when it fronts, not now.
+		{"front-only default", DefaultMergeTrainPolicy, nil},
+		{"all keeps the post-merge sibling refresh", MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2, SiblingRefresh: MergeTrainSiblingRefreshAll}, []int{21}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &mergeTrainAPI{
+				files: map[int][]string{20: {"a.go"}, 21: {"a.go"}, 22: {"a.go"}, 23: {"a.go"}},
+				state: map[int]string{20: "clean", 21: "clean", 22: "clean", 23: "clean"},
+			}
+			srv := newMergeTrainServer(t, api)
+			defer srv.Close()
+			var mu sync.Mutex
+			var requests []RebaseRequest
+			resolver := RebaseResolverFunc(func(_ context.Context, req RebaseRequest) error {
+				mu.Lock()
+				defer mu.Unlock()
+				requests = append(requests, req)
+				return nil
+			})
+			c, _ := newMergeTrainEngine(t, srv.URL, tc.policy, resolver)
+			prs := []*gh.PullRequest{mtPR(20, t0, ""), mtPR(21, t0.Add(time.Minute), ""), mtPR(22, t0.Add(2*time.Minute), ""), mtPR(23, t0.Add(3*time.Minute), "")}
+			mtReady(c, "self", prs...)
+			plan := c.planMergeTrains(context.Background(), "self", "acme/widget", "acme", "widget", prs, func(*gh.PullRequest) string { return "" })
+			if !plan.isFront(20) {
+				t.Fatalf("front = %v", plan.groups)
+			}
+			// The front merged: GitHub now says #21 is behind, #22 dirty, #23 closed.
+			api.mu.Lock()
+			api.state[21], api.state[22] = "behind", "dirty"
+			api.closed = map[int]bool{23: true}
+			api.mu.Unlock()
+			c.mergeTrainAfterFrontMerge(context.Background(), plan, 20)
+			api.mu.Lock()
+			updates := append([]int(nil), api.updates...)
+			api.mu.Unlock()
+			if !reflect.DeepEqual(updates, tc.wantUpdates) {
+				t.Fatalf("update-branch on %v, want %v", updates, tc.wantUpdates)
+			}
+			mu.Lock()
+			got := append([]RebaseRequest(nil), requests...)
+			mu.Unlock()
+			// A dirty sibling's rebase is repair, not a refresh: it runs on
+			// both sibling_refresh modes.
+			if len(got) != 1 || got[0].Number != 22 || got[0].Front != 20 || got[0].Attempt != 1 || got[0].MaxAttempts != 2 || got[0].Base != "v5" || got[0].Repo != "acme/widget" || got[0].Lane != "self" {
+				t.Fatalf("rebase requests = %+v", got)
+			}
+			if c.mergeTrainLastFront("acme", "widget", "v5") != 20 {
+				t.Fatal("merged front not recorded")
+			}
+			if s := got[0].String(); !strings.Contains(s, "acme/widget#22 onto v5 (behind #20, attempt 1/2, self)") {
+				t.Fatalf("String() = %q", s)
+			}
+		})
 	}
 }
 
@@ -423,7 +489,8 @@ func TestMergeTrainAfterFrontMergeBehindAndDirty(t *testing.T) {
 // Renovate sibling — behind or dirty — gets neither update-branch nor a
 // fixer rebase request, and a dirty Renovate front falls through to the
 // lane's conflicting path without a rebase request. Ordinary siblings are
-// still updated and rebased.
+// still updated and rebased (sibling_refresh=all: the bot distinction only
+// exists where the post-merge refresh runs at all).
 func TestMergeTrainLeavesDependencyBotBranchesToTheBot(t *testing.T) {
 	t0 := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	api := &mergeTrainAPI{
@@ -441,7 +508,7 @@ func TestMergeTrainLeavesDependencyBotBranchesToTheBot(t *testing.T) {
 		requests = append(requests, req)
 		return nil
 	})
-	c, logs := newMergeTrainEngine(t, srv.URL, DefaultMergeTrainPolicy, resolver)
+	c, logs := newMergeTrainEngine(t, srv.URL, MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2, SiblingRefresh: MergeTrainSiblingRefreshAll}, resolver)
 	prs := []*gh.PullRequest{mtPR(40, t0, ""), mtPR(41, t0.Add(time.Minute), ""), mtPR(42, t0.Add(2*time.Minute), ""), mtPR(43, t0.Add(3*time.Minute), ""), mtPR(44, t0.Add(4*time.Minute), "")}
 	mtReady(c, "self", prs...)
 	plan := c.planMergeTrains(context.Background(), "self", "acme/widget", "acme", "widget", prs, func(*gh.PullRequest) string { return "" })

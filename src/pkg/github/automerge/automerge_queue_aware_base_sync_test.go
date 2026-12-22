@@ -118,7 +118,12 @@ func TestMergeTrainAfterFrontMergeQueueGatedBase(t *testing.T) {
 			})
 			c, restore := newQueueGatedSweepClient(srv.URL, tc.mode, tc.gated)
 			defer restore()
-			c.mergeTrainPolicy = func() MergeTrainPolicy { return DefaultMergeTrainPolicy }
+			// sibling_refresh=all: this test pins the queue-aware verdict's
+			// effect on the post-merge sibling refresh, which the front-only
+			// default already skips everywhere.
+			c.mergeTrainPolicy = func() MergeTrainPolicy {
+				return MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2, SiblingRefresh: MergeTrainSiblingRefreshAll}
+			}
 			c.rebaseResolver = resolver
 			prs := []*gh.PullRequest{mtPR(20, t0, ""), mtPR(21, t0.Add(time.Minute), ""), mtPR(22, t0.Add(2*time.Minute), "")}
 			mtReady(c, "self", prs...)

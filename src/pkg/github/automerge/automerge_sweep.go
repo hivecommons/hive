@@ -344,6 +344,11 @@ type Options struct {
 	// MergeTrain returns the live auto_merge.merge_train.* policy
 	// (hivecommons/hive#15117); nil means DefaultMergeTrainPolicy.
 	MergeTrain func() MergeTrainPolicy
+	// CurrentBaseSkipUnrelated reports the live
+	// auto_merge.current_base_skip_unrelated policy
+	// (hivecommons/hive#26258 rule 5); nil means off, so a behind head is
+	// always refreshed unless the base delta is changelog-only.
+	CurrentBaseSkipUnrelated func() bool
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -650,6 +655,7 @@ type Engine struct {
 	sweepClock *SweepClock
 
 	mergeTrainPolicy         func() MergeTrainPolicy
+	currentBaseSkipUnrelated func() bool
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -752,6 +758,7 @@ func New(transport Transport, opts Options) *Engine {
 		openPRs:                           opts.OpenPRs,
 		sweepTrigger:                      opts.SweepTrigger,
 		mergeTrainPolicy:                  mergeTrainPolicyOption(opts),
+		currentBaseSkipUnrelated:          opts.CurrentBaseSkipUnrelated,
 		nativeMergeQueuePolicy:            opts.NativeMergeQueue,
 		integrationAdmission:              opts.IntegrationAdmission,
 		integrationExecution:              opts.IntegrationExecution,

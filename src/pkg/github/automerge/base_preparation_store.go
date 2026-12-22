@@ -25,12 +25,17 @@ type BasePreparationStore struct {
 }
 
 type preparationCandidate struct {
-	Number  int       `json:"number"`
-	Head    string    `json:"head"`
-	Lane    string    `json:"lane"`
-	Repair  bool      `json:"repair,omitempty"`
-	Yielded bool      `json:"yielded,omitempty"`
-	Since   time.Time `json:"since"`
+	Number  int    `json:"number"`
+	Head    string `json:"head"`
+	Lane    string `json:"lane"`
+	Repair  bool   `json:"repair,omitempty"`
+	Yielded bool   `json:"yielded,omitempty"`
+	// YieldedNotReady marks a front that lost the refresh slot because its
+	// changed head is not ready (hivecommons/hive#26258 rule 2): the ticket
+	// keeps the member's FIFO place but blocks nobody while the head is
+	// still short of the gate.
+	YieldedNotReady bool      `json:"yielded_not_ready,omitempty"`
+	Since           time.Time `json:"since"`
 }
 
 type preparationAttempt struct {
