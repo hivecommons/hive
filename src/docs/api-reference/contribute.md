@@ -85,6 +85,20 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `POST` | `/api/contribute/operators/message` | Owner/read-write | Sends a sanitized, length-capped one-to-one operator note to a contributor profile, persists it until acknowledgement, and pushes it to matching live relay sockets only ([#8461](https://github.com/hivecommons/hive/issues/8461)). | `pkg/dashboard/api_contribute.go:385` |
 | `POST` | `/api/contribute/operators/message/ack` | Public path; caller identity resolved server-side | Acknowledges the signed-in contributor's own message, optionally recording a short sanitized reply for operators. | `pkg/dashboard/api_contribute.go:386` |
 
+### Worker route failures (hivecommons/hive#25981)
+
+`/api/contribute/worker-presence` and `/api/contribute/role-work` (with
+`/claim`, `/renew` and `/release`) answer a failure as JSON with `ok: false`,
+`error` and a machine-readable `reason_code`: `429 identity_rate_limited` and
+`503 identity_unavailable` (both with `Retry-After` and `retry_after_s`) when
+GitHub cannot confirm the caller's token right now, `500
+review_state_unreadable` when the reviewer lane cannot be read, `500
+internal_error` for a bug. A missing or rejected credential is still a plain
+`401`. The hive logs each 5xx it answers on these routes once (`worker route
+answered 5xx`, with route, instance, reason and duration). A `500` that is an
+HTML page with no `reason_code` came from the hosted Ingress, not the hive:
+see [When a worker route fails](../clanker-hive-agent-roles.md#when-a-worker-route-fails).
+
 ### Issue claims (hivecommons/hive#8380)
 
 | Method | Path | Auth | Purpose | Source |

@@ -930,12 +930,18 @@ func clankerLaneClaimsLedgerPath() string {
 // role's trust floor). Nothing here widens it, and nothing here decides who may
 // take work: it only reuses the gate the reviewer route already uses.
 func (s *Server) gateRoleWorkCaller(w http.ResponseWriter, r *http.Request, role string) (string, string, bool) {
-	username := s.resolveVerifiedContributorIdentity(r)
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
+		// A check GitHub could not answer is not a refusal of the caller: it
+		// answers 429 or 503 with Retry-After and is not audited as one.
+		if refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to read a role's work lane") {
+			return "", "", false
+		}
 		s.recordClankerGateRefusal("", clankerInvalidRole, "GitHub identity required to read a role's work lane")
 		jsonError(w, "GitHub identity required to read a role's work lane", http.StatusUnauthorized)
 		return "", "", false
 	}
+	noteWorkerRouteLogin(r, username)
 	// Sanitize BEFORE the role reaches the audit, the log or the lane
 	// resolution: the same plain-name contract the role-trust route applies.
 	// A name that is not a configured agent becomes clankerInvalidRole, never
@@ -1001,9 +1007,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 	}
 	switch lane.Kind {
 	case clankerLaneReviewQueue:
-		snapshot, err := s.reviewQueueSnapshot(time.Now())
+		snapshot, err := s.sharedReviewQueueSnapshot()
 		if err != nil {
-			jsonError(w, err.Error(), http.StatusInternalServerError)
+			writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
+				err.Error(), err.Error(), 0)
 			return
 		}
 		queue := snapshot.Queue
@@ -1385,6 +1392,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 	req.Role = normalizeAgentRole(req.Role)
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Instance = strings.TrimSpace(req.Instance)
+	noteWorkerRouteInstance(r, req.Instance)
 	if req.Role == "" || req.Repo == "" || req.Number <= 0 {
 		jsonError(w, "claim requests need role, repo and a positive number", http.StatusBadRequest)
 		return req, false
@@ -1469,19 +1477,24 @@ func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role stri
 // listing was. withheld names the reviewer lane's reason when the item is in
 // the queue but withheld from this caller; it is empty for an item that is
 // simply not there, and for every other lane.
-func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane bool) {
+//
+// err is set only when the lane could not be read at all (the reviewer lane's
+// verdict or dispatch state is unreadable). That is not "the item is not in
+// the lane": answering it as one told a worker to drop an item it could have
+// claimed, and hid the fault.
+func (s *Server) claimInLane(ctx context.Context, login, role, repo string, number int) (canonicalRepo, withheld string, inLane bool, err error) {
 	if s == nil {
-		return "", "", false
+		return "", "", false, nil
 	}
 	switch resolveClankerLane(s.laneConfig(), role).Kind {
 	case clankerLaneReviewQueue:
 		return s.claimInReviewQueueLane(login, repo, number)
 	case clankerLaneCIQueue:
 		canonicalRepo, inLane = s.claimInCIQueueLane(repo, number)
-		return canonicalRepo, "", inLane
+		return canonicalRepo, "", inLane, nil
 	}
 	canonicalRepo, inLane = s.claimInIssueLane(ctx, role, repo, number)
-	return canonicalRepo, "", inLane
+	return canonicalRepo, "", inLane, nil
 }
 
 // laneRepoMatches reports whether a lane item's repo spelling names the
@@ -1605,10 +1618,10 @@ func reviewerLaneWithheldRow(entry ghpkg.ReviewQueueEntry, reason string) clanke
 	}
 }
 
-func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonicalRepo, withheld string, inLane bool) {
-	snapshot, err := s.reviewQueueSnapshot(time.Now())
+func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonicalRepo, withheld string, inLane bool, err error) {
+	snapshot, err := s.sharedReviewQueueSnapshot()
 	if err != nil {
-		return "", "", false
+		return "", "", false, err
 	}
 	want := normalizeClankerLaneRepo(repo)
 	refusal := s.reviewerLaneVerdictRefusal(login)
@@ -1619,16 +1632,52 @@ func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonic
 		// A withheld head is listed as withheld, so it must not be claimable:
 		// the same predicate the listing applied decides the claim.
 		if reason, out := reviewerLaneAdmission(entry, refusal); out {
-			return "", reason, false
+			return "", reason, false, nil
 		}
 		// Withheld from the listing while a swarm review is in flight, so
 		// refused here too: listing and claiming must not disagree.
 		if reviewerLaneDispatchPending(entry) {
-			return "", withheldReasonInFlight, false
+			return "", withheldReasonInFlight, false, nil
 		}
-		return entry.Repo, "", true
+		return entry.Repo, "", true, nil
 	}
-	return "", "", false
+	return "", "", false, nil
+}
+
+// reviewQueueSnapshotResultOrErr is one shared reviewer-lane snapshot build.
+type reviewQueueSnapshotResultOrErr struct {
+	snapshot reviewQueueSnapshotResult
+	err      error
+}
+
+// reviewQueueBuilds shares one reviewer-lane queue rebuild among the
+// worker-route callers of one server that ask while it runs. It lives here
+// rather than on Server so server.go, which the api-reference cites by line,
+// does not move.
+var reviewQueueBuilds inflightGroup[reviewQueueSnapshotResultOrErr]
+
+// reviewQueueSnapshotBuilder replaces the builder sharedReviewQueueSnapshot
+// runs, in tests; nil means (*Server).reviewQueueSnapshot.
+var reviewQueueSnapshotBuilder func(s *Server, now time.Time) (reviewQueueSnapshotResult, error)
+
+// sharedReviewQueueSnapshot is reviewQueueSnapshot for the worker routes: the
+// reviewer lane's listing and its claim each rebuild the whole review queue,
+// and a fleet polls and claims in the same second, so every worker paid for
+// its own rebuild at once (hivecommons/hive#25981: the listing took over
+// three seconds while a claim's client gave up after fifteen). Callers that
+// arrive while a rebuild is running share it. Nothing is cached once it
+// returns, so the answer is never older than one rebuild, and the claim store
+// still decides who holds an item. The shared queue is read-only to callers.
+func (s *Server) sharedReviewQueueSnapshot() (reviewQueueSnapshotResult, error) {
+	res, _ := reviewQueueBuilds.do(fmt.Sprintf("%p", s), func() reviewQueueSnapshotResultOrErr {
+		build := (*Server).reviewQueueSnapshot
+		if reviewQueueSnapshotBuilder != nil {
+			build = reviewQueueSnapshotBuilder
+		}
+		snapshot, err := build(s, time.Now())
+		return reviewQueueSnapshotResultOrErr{snapshot: snapshot, err: err}
+	})
+	return res.snapshot, res.err
 }
 
 // claimInCIQueueLane re-reads the lane at CLAIM time from the snapshot the
@@ -1712,7 +1761,12 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	lane := resolveClankerLane(s.laneConfig(), role)
-	canonicalRepo, withheldReason, inLane := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
+	canonicalRepo, withheldReason, inLane, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
+	if laneErr != nil {
+		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
+			"the "+role+" lane could not be read, so the claim was neither taken nor refused: "+laneErr.Error(), laneErr.Error(), 0)
+		return
+	}
 	if !inLane {
 		reason := "item is not in the " + role + " lane"
 		if lane.Kind == clankerLaneCIQueue {
