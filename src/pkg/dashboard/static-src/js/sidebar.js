@@ -1049,7 +1049,8 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + unauthPill + drainPauseMarkerHTML(drainHeld) + '</button>' +
+              drainPauseMarkerHTML(drainHeld) +
+              badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +

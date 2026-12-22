@@ -413,6 +413,8 @@
       flex-wrap: wrap;
     }
     .oc-nav-drain-pause {
+      /* Always the row's last line, wherever the marker sits in the markup. */
+      order: 99;
       flex-basis: 100%;
       display: flex;
       align-items: center;

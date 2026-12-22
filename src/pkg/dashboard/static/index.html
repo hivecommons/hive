@@ -556,6 +556,7 @@
       flex-wrap: wrap;
     }
     .oc-nav-drain-pause {
+      order: 99;
       flex-basis: 100%;
       display: flex;
       align-items: center;
@@ -11416,7 +11417,7 @@ html[data-ff="phone"] .hive-row-menu {
            in every governor mode until released. Producers below render dimmed
            while engaged. State and toggle live in sidebar.js. -->
       <div class="oc-drain" id="oc-drain">
-        <label class="oc-drain-toggle" title="Drain mode pauses every producer: the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working. Producers resume by themselves when it ends.">
+        <label class="oc-drain-toggle" title="Drain mode pauses every producer (strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations): the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working, and exempt roles (brainstorm unless configured otherwise) are never paused. Producers resume by themselves when it ends.">
           <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
           <span class="oc-drain-text">Drain mode</span>
           <span class="oc-drain-until" id="oc-drain-until" hidden></span>
@@ -19553,8 +19554,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     };
     const QUEUE_EFFECT_ROLE_DEFAULTS = {
       strategist: 'produces', outreach: 'produces', architect: 'produces', quality: 'produces',
-      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces',
-      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves', operations: 'resolves',
+      'sec-check': 'produces', redteam: 'produces', telemetry: 'produces', guide: 'produces', operations: 'produces',
+      scanner: 'resolves', adjudicator: 'resolves', dedupe: 'resolves', 'ci-maintainer': 'resolves',
       reviewer: 'gates', 'final-review': 'gates', supervisor: 'gates',
     };
     // Chip order is the row order. 'paused' is a state, not a category: it
@@ -20757,7 +20758,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + unauthPill + drainPauseMarkerHTML(drainHeld) + '</button>' +
+              drainPauseMarkerHTML(drainHeld) +
+              badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +

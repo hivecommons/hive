@@ -24,8 +24,9 @@ const producerDrainIssueRefusal = "producer_drain"
 // cadence, which stops its next kick but not a turn already running when the
 // hold was engaged; that turn could still file its findings through the relay
 // and grow the backlog the hold exists to empty. While Drain mode is active a
-// new issue from an agent whose queue effect is `produces` is refused with a
-// reason that names Drain mode and when it ends. Comments, closes, labels and
+// new issue from an agent whose queue effect is `produces`, and which is not
+// on the Drain exempt list, is refused with a reason that names Drain mode and
+// when it ends. Comments, closes, labels and
 // claims are untouched, and so is every agent that resolves or gates work.
 //
 // The inner authorizer runs first, so an unauthorized request is still refused
@@ -43,7 +44,9 @@ func bindProducerDrainIssueAuthz(inner github.IssueRequestAuthorizer, cfg func()
 		if c == nil || !c.Governor.ProducerDrainActive(now()) {
 			return nil
 		}
-		if c.AgentQueueEffect(agent) != config.QueueEffectProduces {
+		// Producers only, and never an exempt role
+		// (governor.drain_exempt_roles, brainstorm by default).
+		if !c.DrainHoldsAgent(agent) {
 			return nil
 		}
 		until := "until it is turned off"

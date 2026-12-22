@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -44,6 +43,9 @@ type producerHoldState struct {
 	SetBy      string   `json:"set_by,omitempty"`
 	SetAt      string   `json:"set_at,omitempty"`
 	Producers  []string `json:"producers,omitempty"`
+	// Exempt is the list of roles Drain mode never holds
+	// (governor.drain_exempt_roles, brainstorm by default).
+	Exempt []string `json:"exempt,omitempty"`
 }
 
 // producerHoldStatus is the reduced Drain mode summary attached to non-owner
@@ -100,6 +102,7 @@ func producerHoldStateFor(cfg *config.Config) producerHoldState {
 		return producerHoldState{}
 	}
 	st := producerHoldStateOf(cfg.Governor)
+	st.Exempt = cfg.Governor.EffectiveDrainExemptRoles()
 	if !st.Engaged {
 		st.Producers = producerAgents(cfg)
 	}
@@ -113,7 +116,7 @@ func producerAgents(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	for _, mode := range cfg.Governor.Modes {
 		for agent := range mode.Cadences {
-			if agentQueueEffect(cfg, agent) == autobalance.Produces {
+			if drainHoldsAgent(cfg, agent) {
 				seen[agent] = true
 			}
 		}
@@ -355,7 +358,9 @@ func (s *Server) producerHoldEngage(until *time.Time, hasDeadline, extend bool, 
 			continue
 		}
 		for agent, cad := range mode.Cadences {
-			if agentQueueEffect(s.deps.Config, agent) != autobalance.Produces {
+			// Producers only, and never an exempt role
+			// (governor.drain_exempt_roles; hivecommons/hive#26131).
+			if !drainHoldsAgent(s.deps.Config, agent) {
 				continue
 			}
 			if saved[modeName] == nil {
