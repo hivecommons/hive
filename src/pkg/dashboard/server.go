@@ -321,9 +321,9 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
-	// clankerLaneStore is the in-memory claim registry behind the generic
-	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
-	// built lazily by clankerLaneClaims.
+	// clankerLaneStore is the claim registry behind the generic role-work
+	// surface (api_clanker_role_work.go, hivecommons/hive#25060), backed by
+	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
