@@ -605,3 +605,27 @@ func containsString(list []string, s string) bool {
 	}
 	return false
 }
+
+// Handler hands Deps.Logger to the callback server, so a refused request
+// reaches the operator's log instead of a discard handler
+// (hivecommons/hive#26097).
+func TestHandlerLogsRefusalToDepsLogger(t *testing.T) {
+	var logBuf bytes.Buffer
+	deps := allDeps(&fakeDeps{})
+	deps.Logger = slog.New(slog.NewTextHandler(&logBuf, nil))
+	h := Handler(deps, "shared-secret")
+	rr := &recorder{header: http.Header{}}
+	req, _ := http.NewRequest(http.MethodGet, callback.PathHealth, nil)
+	req.Header.Set("Authorization", "Bearer probe-token-value")
+	h.ServeHTTP(rr, req)
+	if rr.status != http.StatusUnauthorized {
+		t.Fatalf("wrong bearer: %d", rr.status)
+	}
+	out := logBuf.String()
+	if !strings.Contains(out, "hive callback refused") || !strings.Contains(out, "status=401") {
+		t.Fatalf("refusal not logged:\n%s", out)
+	}
+	if strings.Contains(out, "probe-token-value") {
+		t.Fatalf("log carries the bearer token:\n%s", out)
+	}
+}
