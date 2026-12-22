@@ -264,7 +264,11 @@ and renew answer). The claim is the only thing keeping an item away from
 other workers, so the lifetime is short: a worker that dies without releasing
 strands its items for at most this long. A running worker renews at a third
 of `claim_ttl_s`. A hive.yaml hot reload applies a changed value to the next
-claim or renew.
+claim or renew. The claim record outlives the process that took it: a lane
+row reports `claimed_by` and `claim_expires_at` whenever the ledger holds a
+record, so a worker can tell a real holder (a future expiry) from a stale
+record (a past expiry, which the next claim takes over) without attempting a
+claim and being refused.
 
 A caller that runs several workers behind one login (a reviewer farm, a
 scanner worker fleet) sends its worker id as `instance` on every claim, renew
@@ -282,7 +286,11 @@ The claim has a full lifecycle, not just an acquisition:
   moment the TTL lapses: the next claim of that item succeeds immediately —
   expiry-based takeover, no operator action and no manual cleanup. The TTL
   is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default.
+  is why it is short by default. Until something prunes it, the lapsed
+  record stays on the row with its past `claim_expires_at` — a stale record,
+  visibly takeable. The next claim, renew or release of ANY item prunes every
+  lapsed record, so the row may read `claimed_by` `-` for an item that is
+  takeable; either way a claim of it succeeds.
 - A reviewer-farm worker's verdict (`POST /api/contribute/review-verdict`)
   carries its `instance` and `role`, and the hive checks them against the
   lane claim: a STALE holder — a worker whose claim expired after it died
@@ -325,9 +333,14 @@ status is one of:
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
-else is refused by name. The claim registry is in memory, so a hive restart
-forgets live claims and the item is offered again. That is the same recovery
-the reviewer lane already has.
+else is refused by name. The claim registry is a durable ledger
+(`clanker-lane-claims.json` in the hive's contributors data directory, which
+must exist when the role-work surface is first used — otherwise the registry
+stays in memory for that process; it is loaded then and re-read under a file
+lock on every claim, renew and release), so a
+claim survives a hive restart and every process sharing that directory refuses
+the same holders — a lane GET can no longer report `claimed_by` `-` while the
+claim POST answers `held` (hivecommons/hive#25906).
 
 ## Record the result
 
@@ -417,6 +430,41 @@ far shorter than the local TTL.
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
 
+## Run a scanner worker
+
+A scanner that is connected only over the relay websocket never sees
+author-owned rework at `stage/072-returned-to-contributor`: `selectFixTask`
+serves the fix queue, not that rework. `bin/scanner-worker.sh` is the REST
+consumer for it. It re-checks `role-trust?role=scanner` every cycle, reads
+`GET /api/contribute/role-work?role=scanner`, claims the first item through
+`POST /api/contribute/role-work/claim` with this worker's instance, renews at
+a third of the granted `claim_ttl_s` while the turn runs, and releases with
+`completed`, `failed` or `abandoned` on every exit path — including a `stop`
+during a turn and a turn that ends without pushing.
+
+```bash
+bin/scanner-worker.sh gate
+bin/scanner-worker.sh start
+bin/scanner-worker.sh status
+bin/scanner-worker.sh stop
+```
+
+The lane carries the same sources the websocket relay serves
+(`issue_lane`, `fix_ci`, `fix_review`) as well as the lane-only rework. To
+keep the two consumers off the same item, the scanner worker's REST poll
+claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
+`rework_author_owned`; issue and fix work stays on the websocket. A pod with
+no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
+everything. The lane's own `withheld` rows are never in `items`, and an item
+another live worker holds (`claimed_by`) is skipped and logged once.
+
+The worker also announces itself through
+`POST /api/contribute/worker-presence` for its whole life
+(`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
+All agents as a runner with no active items, exactly as a reviewer farm
+worker does. Presence is display only; it is never a claim or a liveness
+signal.
+
 ## Deliver an outside review verdict
 
 A reviewer outside the hive can post a GitHub comment, but the Activity
@@ -466,11 +514,27 @@ curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The body is `{repo, number, head_sha, body, report}`, where `report` is one
-JSON verdict object for one perspective at the reviewed head, plus the
-optional `role` and `instance` of the reviewer-farm worker that claimed this
-PR's review lane (the hub composes the claim holder as `login#instance`). The
-response carries `ok`, `status`, `reason`, `perspective`, `head_sha`,
-`comment_posted`, `recorded` and `github_username`.
+JSON verdict object for one perspective at the reviewed head (or an array of
+them, one per perspective), plus the optional `role` and `instance` of the
+reviewer-farm worker that claimed this PR's review lane (the hub composes the
+claim holder as `login#instance`) and the optional `post_comment`. The response
+carries `ok`, `status`, `reason`, `perspective`, `head_sha`, `comment_posted`,
+`comment_deferred`, `recorded` and `github_username`.
+
+`post_comment` (default `true`) is the per-perspective delivery option.
+`false` runs the same admission and recording path - the same head binding,
+validator, duplicate guard and receipts - and skips only the comment, so a
+reviewer that judges one perspective at a time advances the Activity Monitor's
+"Review n/5" chevrons step by step; the response reports
+`comment_deferred:true` while the head's perspective coverage is incomplete.
+The submission that completes coverage posts the ONE aggregated comment over
+every perspective's report on file for that head, with the same footer a
+combined submission posts. A repeat of a perspective already recorded on a
+fully covered head, when that comment failed to post, posts the still-owed
+comment and answers `status:"comment_recovered"` with `recorded:false`; once
+the comment is on the PR, further repeats are refused as duplicates. A `GET`
+on the same path answers `{ok, post_comment}` so a client can detect the
+option before it delivers a set one call at a time.
 
 The hive applies the same admission a resident verdict gets:
 
@@ -491,11 +555,12 @@ The hive applies the same admission a resident verdict gets:
   and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
-`403` (unauthorized or author self-review), `409` (duplicate, or `stale
-holder` — the verdict's worker instance no longer holds the lane claim
-because it expired and another worker of the SAME login took the item over),
-`429` (rate limit), `422` (malformed or stale head) and `502` (the post or
-the record failed). The stale-holder check runs after the verdict grant and
+`403` (unauthorized or author self-review), `409` (duplicate - except the
+suppressed recovery above, which answers 200 with `status:"comment_recovered"`
+- or `stale holder`, the verdict's worker instance no longer holding the lane
+claim because it expired and another worker of the SAME login took the item
+over), `429` (rate limit), `422` (malformed or stale head) and `502` (the post
+or the record failed). The stale-holder check runs after the verdict grant and
 never names another contributor's holder; a claim held by a different login
 does not refuse a verdict.
 
@@ -515,6 +580,32 @@ stale-holder check. The verdict file must be one object with a `head_sha`;
 `--head`, if given, may only confirm that value, and a mismatch is refused.
 `--body-file -` reads the comment from stdin; without it the report's
 `summary` is used.
+
+A reviewer that judges the PR from several perspectives should deliver each
+one as it finishes, rather than batching the set:
+
+```bash
+# one perspective, recorded, no comment posted yet
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file one-perspective.json --defer-comment
+# the last perspective, with the review body: the hive posts ONE comment
+bin/hive-review-verdict.sh --repo owner/name --number 42 \
+  --verdict-file last-perspective.json --body-file comment.md
+```
+
+Each deferred call records exactly what a posting call records, so the
+Activity Monitor's "Review n/5" chevrons advance 1/5, 2/5, 3/5, 4/5, 5/5
+while the reviewer works. The submission that completes the head's
+perspective coverage posts the single aggregated comment, covering every
+perspective recorded on that head; no call ever posts one comment per
+perspective. `--no-comment` is accepted as an alias of `--defer-comment`.
+`--progressive --verdicts-file <array.json>` does the same for a caller that
+already holds the whole set; on a hive that predates `post_comment` it falls
+back to the single combined submission, never one comment per perspective.
+`--defer-comment` cannot be emulated that way - on such a hive it would post a
+comment of its own - so it refuses and tells the caller to submit the set once
+with `--verdicts-file`. Both forms probe the hive first (`GET` on the verdict
+path answers `{ok, post_comment}`).
 
 ## Point Clankers at CI work
 
