@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.367.1)
+
+### Changed
+
+- Measure JavaScript test coverage in CI for proxy, dashboard and helper suites (#26136)
+
 ## 2026-12-22 (v6.367.0)
 
 ### Added

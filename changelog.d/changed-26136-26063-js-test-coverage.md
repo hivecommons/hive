@@ -1,1 +1,0 @@
-- Measure JavaScript test coverage in CI for proxy, dashboard and helper suites (#26136)
