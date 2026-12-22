@@ -156,3 +156,93 @@ func TestSweepStaleInFlightReleasedItemNeedsNewClaim(t *testing.T) {
 		t.Fatalf("new dispatch holder = %q, want alice", nd.Holder)
 	}
 }
+
+// The sweep's callbacks run WITHOUT the scheduler lock. The dashboard wires
+// the liveness predicate to the hub's presence reading, which takes hub and
+// connection locks a relay can hold across RenewLease — the AB-BA the review
+// of hivecommons/hive#25908 flagged. A predicate that itself takes the
+// scheduler lock (RenewLease's own lock) therefore must not deadlock: under
+// the single-phase sweep it wedged forever; the three-phase sweep judges
+// every callback with s.mu released. The renewal inside the predicate also
+// exercises the apply-phase re-check from the other side: the dispatch was
+// scheduler-live at the snapshot and stays live, so it is kept.
+func TestSweepStaleInFlightCallbacksRunOutsideSchedulerLock(t *testing.T) {
+	at := time.Now()
+	s := New(Options{Now: func() time.Time { return at }})
+	s.Enqueue("", Item{Repo: "org/r", Number: 1, OpenedAt: at.Add(-time.Hour)})
+	d := s.DispatchAtBoundary("alice", Capacity{Parallel: true, Max: 1, Holder: "alice"})
+	if d == nil {
+		t.Fatal("dispatch = nil")
+	}
+	if !s.SetLease("", d.ID, "alice", "relay-1", DefaultLeaseTTL) {
+		t.Fatal("SetLease failed")
+	}
+	done := make(chan struct{})
+	var released []Dispatch
+	go func() {
+		defer close(done)
+		alive := func(holder string) bool {
+			// Takes s.mu, exactly what the old sweep held while calling
+			// here. This is RenewLease's lock; the hub's presence reading
+			// takes the locks a relay holds across that same call.
+			s.RenewLease(holder, d.ID, DefaultLeaseTTL)
+			return true
+		}
+		released = s.SweepStaleInFlight(at, time.Minute, alive, nil, nil)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("SweepStaleInFlight deadlocked calling its liveness callback under the scheduler lock")
+	}
+	if len(released) != 0 {
+		t.Fatalf("released = %+v, want none: the holder is live and the dispatch renewed", released)
+	}
+	if inFlight := s.InFlight(""); len(inFlight) != 1 {
+		t.Fatalf("in flight = %+v, want the live holder's dispatch", inFlight)
+	}
+}
+
+// A dispatch judged dead by the scheduler's own reading is released only if
+// it is STILL not live when the verdict is applied: a lease taken or re-armed
+// between the snapshot and the apply means somebody just started working it,
+// and the sweep must not recall it (the next sweep judges that state
+// instead). The liveness predicate re-arms the second dispatch's expired
+// lease while judging the first, which is exactly the interleave the
+// three-phase sweep allows and the single-pass sweep could not see.
+func TestSweepStaleInFlightKeepsDispatchLeasedAfterSnapshot(t *testing.T) {
+	at := time.Now()
+	s := New(Options{Now: func() time.Time { return at }})
+	s.Enqueue("alice", Item{Repo: "org/r", Number: 1, OpenedAt: at.Add(-2 * time.Hour)})
+	s.Enqueue("bob", Item{Repo: "org/r", Number: 2, OpenedAt: at.Add(-time.Hour)})
+	d1 := s.DispatchAtBoundary("alice", Capacity{Parallel: true, Max: 1, Holder: "alice"})
+	d2 := s.DispatchAtBoundary("bob", Capacity{Parallel: true, Max: 1, Holder: "bob"})
+	if d1 == nil || d2 == nil {
+		t.Fatalf("dispatches = %v, %v, want two", d1, d2)
+	}
+	if !s.SetLease("", d1.ID, "alice", "relay-1", LeaseTTLMax) {
+		t.Fatal("SetLease d1 failed")
+	}
+	if !s.SetLease("", d2.ID, "bob", "relay-2", LeaseTTLMin) {
+		t.Fatal("SetLease d2 failed")
+	}
+	// Ten minutes on: d1's lease (60m) is open, d2's (5m) has expired, so the
+	// snapshot books d2 as not scheduler-live — but the predicate re-arms
+	// d2's lease while judging d1, before the verdicts are applied.
+	now := at.Add(10 * time.Minute)
+	released := s.SweepStaleInFlight(now, time.Minute, func(holder string) bool {
+		if holder == "alice" && !s.SetLease("", d2.ID, "bob", "relay-2", LeaseTTLMax) {
+			t.Error("re-arming d2's lease inside the liveness predicate failed")
+		}
+		return true
+	}, nil, nil)
+	if len(released) != 0 {
+		t.Fatalf("released = %+v, want none: d2 was re-armed before the verdict applied", released)
+	}
+	if inFlight := s.InFlight(""); len(inFlight) != 2 {
+		t.Fatalf("in flight = %+v, want both dispatches kept", inFlight)
+	}
+	if q := s.Queued(""); len(q) != 0 {
+		t.Fatalf("queued = %+v, want nothing re-offered", q)
+	}
+}

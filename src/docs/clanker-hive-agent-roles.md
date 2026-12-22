@@ -384,9 +384,15 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. Each item has `source`, `role`,
-`repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
-worker holds a live claim, `claimed_by` and `claim_expires_at`.
+of it rather than at a compiled-in interval. A claim also ends before its TTL
+when its holder has no live presence — no relay heartbeat and no
+worker-presence row naming the item (hivecommons/hive#25724): the lane
+listing and the cleanup tick release it with reason `holder_not_live`, a renew
+from that holder is refused `not_held`, and a fresh claim takes the item, so
+an external worker that holds a claim must keep heartbeating. Each item has
+`source`, `role`, `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and,
+while another worker holds a live claim, `claimed_by`, `claimed_since` (when
+the holder took it, RFC 3339) and `claim_expires_at`.
 
 An issue lane page (the scanner's and every other issue role's) is cut from a
 shared snapshot of the role's lane, not built for each caller. The hive

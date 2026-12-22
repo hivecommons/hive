@@ -1349,7 +1349,10 @@ func (h *ContributeWSHub) liveFixDispatches(now time.Time) []fixqueue.Dispatch {
 	live := h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow())
 	out := make([]fixqueue.Dispatch, 0, len(live))
 	for _, d := range live {
-		if h.fixHolderLive(d.Holder) {
+		// fixHolderLiveAt, not fixHolderLive: the sweep judges the holder at
+		// the SAME instant it read the dispatch set (a test's driven clock, or
+		// a tick that bounds the whole pass), never the wall clock beside it.
+		if h.fixHolderLiveAt(now, d.Holder) {
 			out = append(out, d)
 		}
 	}

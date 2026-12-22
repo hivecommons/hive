@@ -1004,27 +1004,83 @@ type InFlightHolder func(holder string) bool
 // login can run several relay lanes, so a holder that is online through one
 // lane must not keep a dispatch the dropped lane owned (a nil owned keeps the
 // holder-presence reading alone).
+//
+// The callbacks are never invoked while the scheduler mutex is held. alive and
+// owned read the hub's presence and connection state (the hub lock, then each
+// connection's own mutex), while a relay reporting task_progress holds its
+// connection's mutex across RenewLease, which takes the scheduler mutex —
+// calling either callback under s.mu is the AB-BA that wedges the scheduler
+// and the hub together. The sweep therefore runs in three phases: it
+// snapshots the candidates under the lock, judges them with the callbacks
+// outside it, and applies the verdicts under the lock again, re-validating
+// each one so a dispatch that became scheduler-live between the judgment and
+// the apply (its relay took or re-armed the lease) is kept, never recalled.
 func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duration, alive InFlightHolder, skip func(id string) bool, owned func(id, relayID string) bool) []Dispatch {
 	if unleasedGrace <= 0 {
 		unleasedGrace = DefaultLeaseTTL
 	}
+	// Phase 1 — scheduler lock only: snapshot what needs judging. The
+	// dispatch IDs are unique for the scheduler's life (epoch + sequence), so
+	// a verdict keyed on an ID can only name the dispatch it was made for.
+	type sweepCandidate struct {
+		id        string
+		holder    string
+		relayID   string
+		schedLive bool
+	}
+	s.mu.Lock()
+	candidates := make([]sweepCandidate, 0, len(s.inflight))
+	for _, d := range s.inflight {
+		relayID := ""
+		if d.lease != nil {
+			relayID = d.lease.RelayID
+		}
+		candidates = append(candidates, sweepCandidate{
+			id:        d.id,
+			holder:    d.holder,
+			relayID:   relayID,
+			schedLive: d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "",
+		})
+	}
+	s.mu.Unlock()
+
+	// Phase 2 — no scheduler lock held: judge. A dispatch mid-send is never
+	// recalled (#24085); one that is not live by the scheduler's own reading
+	// needs no callback; the rest are worked only while their holder is live
+	// and a live relay lane owns them.
+	wasSchedLive := map[string]bool{}
+	release := map[string]bool{}
+	for _, c := range candidates {
+		if skip != nil && skip(c.id) {
+			continue
+		}
+		if !c.schedLive {
+			release[c.id] = true
+			continue
+		}
+		if (alive == nil || alive(c.holder)) && (owned == nil || owned(c.id, c.relayID)) {
+			continue
+		}
+		wasSchedLive[c.id] = true
+		release[c.id] = true
+	}
+
+	// Phase 3 — scheduler lock again: apply. A dispatch the sweep did not
+	// judge dead is kept; one judged dead only by the callbacks (its lease
+	// was open and its holder absent) is released; one judged dead by the
+	// scheduler's own reading is released only if it is STILL not live — a
+	// lease taken or re-armed since the judgment means somebody just started
+	// working it, and the next sweep judges that state instead.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []Dispatch
 	kept := s.inflight[:0:0]
 	for _, d := range s.inflight {
-		if skip != nil && skip(d.id) {
+		if !release[d.id] {
 			kept = append(kept, d)
 			continue
 		}
-		relayID := ""
-		if d.lease != nil {
-			relayID = d.lease.RelayID
-		}
-		worked := d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "" &&
-			(alive == nil || alive(d.holder)) &&
-			(owned == nil || owned(d.id, relayID))
-		if worked {
+		if !wasSchedLive[d.id] && d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "" {
 			kept = append(kept, d)
 			continue
 		}

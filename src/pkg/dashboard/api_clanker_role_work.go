@@ -413,11 +413,11 @@ type clankerLaneClaimStore struct {
 	// lane is offerable rather than withheld for a worker that is not there.
 	holderLive func(role, holder, repo string, number int) bool
 	// holderGrace is how long a claim is exempt from the presence test after
-	// it was taken or renewed. A worker that has just claimed has not
-	// necessarily sent its first heartbeat yet; presence can only refute a
-	// claim once the claim itself has outlived the presence window. The server
-	// wires this to the live presence window; zero means judge immediately
-	// (a directly built store in a test).
+	// it was taken or renewed, before holderGraceEffective caps it. A worker
+	// that has just claimed has not necessarily sent its first heartbeat yet;
+	// presence can only refute a claim once the claim itself has outlived the
+	// grace. The server wires this to the live presence window; zero means
+	// judge immediately (a directly built store in a test).
 	holderGrace time.Duration
 	// settled suppresses an item released after a push until its head moves
 	// or settleWindow elapses, so the next poll cannot hand the same relay
@@ -569,10 +569,28 @@ func (st *clankerLaneClaimStore) claimInFlightLocked(now time.Time, claim clanke
 	if st == nil || st.holderLive == nil {
 		return true
 	}
-	if st.holderGrace > 0 && now.Sub(lastActivity(claim)) < st.holderGrace {
+	if grace := st.holderGraceEffective(); grace > 0 && now.Sub(lastActivity(claim)) < grace {
 		return true
 	}
 	return st.holderLive(claim.Role, claim.Holder, claim.Repo, claim.Number)
+}
+
+// holderGraceEffective is how long after a claim is taken or renewed it is
+// exempt from the presence test. The server wires holderGrace to the presence
+// window (how stale a heartbeat may be before its holder reads absent), but a
+// grace that outlives the claim TTL can never elapse — pruneLocked deletes the
+// claim at its TTL first — which left the presence leg inert at the default
+// 60 s claim TTL beside a 15 min window. The grace is therefore capped at half
+// the live TTL, so the presence test binds inside the claim's own lifetime; a
+// live holder renews at a third of the TTL, so its claim is always inside the
+// grace and never judged mid-renewal. The full presence window still applies
+// unchanged whenever it is the shorter of the two.
+func (st *clankerLaneClaimStore) holderGraceEffective() time.Duration {
+	grace := st.holderGrace
+	if ttl := st.claimTTL(); ttl > 0 && grace > ttl/2 {
+		return ttl / 2
+	}
+	return grace
 }
 
 // releaseDeadClaimLocked drops one claim whose holder has no live presence and
@@ -1153,6 +1171,13 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// the claim TTL remains the only bound there, exactly as before.
 		if s.contributeHub != nil {
 			st.holderLive = s.laneHolderLive
+			// The presence window, capped by holderGraceEffective at half the
+			// live claim TTL: a grace longer than the TTL could never elapse
+			// (pruneLocked deletes the claim first), which left the presence
+			// leg of the sweep inert at the default 60 s TTL beside this 15
+			// minute window. With the cap, the presence test binds inside the
+			// claim's own lifetime; the TTL prune remains the bound for a
+			// holder whose presence simply went stale.
 			st.holderGrace = s.contributeHub.presenceWindow()
 		}
 		s.clankerLaneStore = st
