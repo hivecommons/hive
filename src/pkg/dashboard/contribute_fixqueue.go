@@ -720,6 +720,12 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// access caches make that cheap.
 		queued := sched.Queued("")
 		takeable := h.takeableFixes(target, queued)
+		// One PR, one fixer (hivecommons/hive#25978): a PR a role-work lane
+		// worker is fixing right now is not this relay's to take, so the
+		// preview skips to the next candidate. Read from the live claim
+		// ledger, not the tracker payload; bookFixDispatch decides again
+		// under the exclusion lock.
+		takeable = h.withoutLaneHeldFixes(takeable, queued)
 		// Own work first: the PRs the relay's contributor can push with
 		// their own login (hivecommons/hive#25022).
 		accept := func(it fixqueue.Item) bool { return takeable[it.Key()] == fixTakeOwn }
@@ -780,8 +786,21 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 // in-flight set under fixSendMu too, so it never sees the dispatch booked
 // but unmarked. The mark lasts until sendFixTask returns, by which time the
 // connection holds the dispatch (hivecommons/hive#24085). accept is the same
-// filter NextFor previewed with (hivecommons/hive#25016).
+// filter NextFor previewed with (hivecommons/hive#25016). nil also means a
+// lane worker claimed one of the previewed PRs in the meantime.
 func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item, accept fixqueue.Accept) *fixqueue.Dispatch {
+	// The fix queue's half of "one PR, one fixer" (hivecommons/hive#25978),
+	// decided here because this is the only place a dispatch is booked: the
+	// lane is re-read and the items popped under fixerExclusionMu, which a
+	// lane claim also holds from its own check to its own write. A PR a lane
+	// worker claimed since the preview is not booked; the pass looks again
+	// and its filter then skips it. Taken before fixSendMu
+	// (fixer_exclusivity.go has the order).
+	unlockFixers, free := h.lockFixersForDispatch(next)
+	defer unlockFixers()
+	if !free {
+		return nil
+	}
 	h.fixSendMu.Lock()
 	defer h.fixSendMu.Unlock()
 	d := sched.DispatchCheckedFor("", cap, boundary, next, accept)
