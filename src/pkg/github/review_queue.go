@@ -483,7 +483,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 	}
 	// A definitely red head is not waiting on a reviewer: it is waiting on
 	// the rework lane. Say which checks put it there.
-	if gating := pr.FailingGatingChecks(); len(gating) > 0 {
+	if gating := pr.FailingGatingChecks(); externalVerdictRedHead(gating) {
 		e.ReviewState = ReviewQueueStateReworkRequired
 		e.Reasons = append(e.Reasons, reviewQueueReworkReason(gating))
 	}

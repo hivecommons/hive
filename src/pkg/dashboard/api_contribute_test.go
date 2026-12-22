@@ -35,8 +35,11 @@ func redirectContributeWSDisk(t *testing.T, dir string) {
 	// On a live hive host /data exists, so newAuditLog both LOADS the real
 	// /data/audit.jsonl into the ring (breaking every "no audit entries"
 	// assertion) and WRITES test fixture entries into the production audit
-	// log. Redirect it with the rest of the /data state (#8545).
-	oldAuditLogPath := auditLogPath
+	// log. Redirect it with the rest of the /data state (#8545). The audit
+	// path goes through the guarded seam: background goroutines a test
+	// spawns (the stall-fallback sweep) keep reading it after the test
+	// returns, so a bare var write here is a data race.
+	restoreAuditLogPath := setAuditLogPathForTest(filepath.Join(dir, "audit.jsonl"))
 	oldTurnEnvelopeDir := turnEnvelopeDirPath
 	oldAsyncActivitySave := asyncActivitySave
 	oldActivityPersistenceEnabled := activityPersistenceEnabled
@@ -45,14 +48,13 @@ func redirectContributeWSDisk(t *testing.T, dir string) {
 	failedTasksFile = filepath.Join(dir, "failed-tasks.json")
 	noPRStreaksFile = filepath.Join(dir, "no-pr-streaks.json")
 	taskLeasesFile = filepath.Join(dir, "task-leases.json")
-	auditLogPath = filepath.Join(dir, "audit.jsonl")
 	turnEnvelopeDirPath = filepath.Join(dir, "turn-envelopes")
 	asyncActivitySave = false
 	activityPersistenceEnabled = false
 	t.Cleanup(func() {
 		activityFilePath, completedTasksFile, failedTasksFile, noPRStreaksFile = oldActivity, oldCompleted, oldFailed, oldNoPR
 		taskLeasesFile = oldLeases
-		auditLogPath = oldAuditLogPath
+		restoreAuditLogPath()
 		turnEnvelopeDirPath = oldTurnEnvelopeDir
 		asyncActivitySave = oldAsyncActivitySave
 		activityPersistenceEnabled = oldActivityPersistenceEnabled

@@ -177,16 +177,19 @@ func stageTrackerStageActorOf(it StageTrackerItem, workers map[string]stageTrack
 		}
 		return set(StageActorNone, "", "not in any stage yet — the stage engine has not classified it")
 	case stagelabels.Excluded:
-		// 005 is the pipeline's explicit exit: the reason names why the issue
-		// is out (held, blocked, a standing tracker, sidelined), and nobody
-		// in the hive moves it while that stands.
+		// 005 is open work that is not on the ladder: the reason names why
+		// nobody in the hive moves it (held, blocked, a tracker, sidelined),
+		// and the row never reads "out of the pipeline".
 		if slices.Contains(mods, modBlocked) {
 			return set(StageActorNone, "", stageTrackerBlockedWhy(it))
 		}
-		return set(StageActorNone, "", joinClause("out of the pipeline", humanizeStageReason(it.Reason)))
+		return set(StageActorNone, "", joinClause("open, not on the ladder", humanizeStageReason(it.Reason)))
 	case stagelabels.Actionable:
 		if it.OpenChildren > 0 {
 			return set(StageActorNone, "", stageTrackerTrackingWhy(it.OpenChildren))
+		}
+		if it.issueChurnReason != "" {
+			return set(StageActorHuman, "", it.issueChurnReason)
 		}
 		if reason := stageTrackerFiledForHelpStuckReason(it); reason != "" {
 			return set(StageActorHuman, "", reason)
@@ -284,6 +287,9 @@ func stageTrackerHumanReason(it StageTrackerItem, a *StageTrackerActor) string {
 	case stagelabels.Actionable:
 		if stageTrackerFiledForHelpStuckReason(it) != "" {
 			return stageTrackerClipReason(stageTrackerFiledForHelpHumanReason(it))
+		}
+		if it.issueChurnReason != "" {
+			return "check if it is finished"
 		}
 	case stagelabels.NeedsDecision, stagelabels.IssueNeedsDecision:
 		if step, _ := stageTrackerUnauthorized(it.Reason); step != "" {

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +31,11 @@ import (
 
 const externalVerdictMaxBodyBytes = 1 << 20
 
+// externalVerdictRetryAfterField is the JSON field a rate_limited refusal
+// carries beside its Retry-After header: the same whole seconds, for a client
+// that reads the body it already parses for `.reason`.
+const externalVerdictRetryAfterField = "retry_after_s"
+
 type externalVerdictHTTPRequest struct {
 	Repo    string          `json:"repo"`
 	Number  int             `json:"number"`
@@ -49,6 +55,14 @@ type externalVerdictHTTPRequest struct {
 	// bookkeeping, not a verdict precondition.
 	Instance string `json:"instance,omitempty"`
 	Role     string `json:"role,omitempty"`
+	// PostComment is the per-perspective delivery option. Omitted (the
+	// default every existing caller keeps) posts the comment-only review
+	// exactly as before. false records the perspective verdict and posts
+	// nothing, so a reviewer that judges one perspective at a time advances
+	// the Activity Monitor's "Review n/5" chevrons step by step; the
+	// submission that completes the head's coverage posts the one aggregated
+	// comment. true is the same as omitting it.
+	PostComment *bool `json:"post_comment,omitempty"`
 }
 
 // resolveExternalReviewerIdentity returns the server-verified GitHub login of
@@ -129,12 +143,13 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	}
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
-		Repo:    req.Repo,
-		Number:  req.Number,
-		HeadSHA: req.HeadSHA,
-		Login:   login,
-		Body:    req.Body,
-		Report:  string(req.Report),
+		Repo:        req.Repo,
+		Number:      req.Number,
+		HeadSHA:     req.HeadSHA,
+		Login:       login,
+		Body:        req.Body,
+		Report:      string(req.Report),
+		PostComment: req.PostComment,
 	})
 	status := http.StatusOK
 	if !out.OK {
@@ -156,14 +171,15 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		}
 	}
 	resp := map[string]any{
-		"ok":              out.OK,
-		"status":          out.Status,
-		"reason":          out.Reason,
-		"perspective":     out.Perspective,
-		"head_sha":        out.HeadSHA,
-		"comment_posted":  out.CommentPosted,
-		"recorded":        out.Recorded,
-		"github_username": login,
+		"ok":               out.OK,
+		"status":           out.Status,
+		"reason":           out.Reason,
+		"perspective":      out.Perspective,
+		"head_sha":         out.HeadSHA,
+		"comment_posted":   out.CommentPosted,
+		"comment_deferred": out.CommentDeferred,
+		"recorded":         out.Recorded,
+		"github_username":  login,
 	}
 	// A combined submission names every perspective it recorded. A single
 	// object's response is unchanged: it carries only the one perspective
@@ -178,7 +194,41 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	if len(out.Skipped) > 0 {
 		resp["skipped"] = out.Skipped
 	}
+	// A rate_limited refusal says when the window has room for the whole
+	// submission, as a Retry-After header and the same seconds in the body,
+	// so a worker holds its finished verdict and redelivers it instead of
+	// discarding the review. No wait is named when none can help.
+	if out.Status == ghpkg.ExternalVerdictRefusedRateLimit && out.RetryAfter > 0 {
+		secs := int(math.Ceil(out.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		resp[externalVerdictRetryAfterField] = secs
+	}
 	writeJSONStatus(w, status, resp)
+}
+
+// handleContributeReviewVerdictCapabilities answers the capability probe the
+// off-pod reviewer client (bin/hive-review-verdict.sh) sends before it
+// delivers perspectives one at a time. It is read-only and names only the
+// protocol options this hive's verdict route honours, so a client that talks
+// to an older hive can fall back to the single combined submission instead of
+// discovering the gap by posting one comment per perspective.
+//
+// It requires the same server-verified identity the POST does. It reads no
+// state, but an open route on the verdict path still looks like an unguarded
+// write surface to anyone probing a directly exposed spoke, and the client
+// sends its token on the probe anyway.
+func (s *Server) handleContributeReviewVerdictCapabilities(w http.ResponseWriter, r *http.Request) {
+	if s.resolveExternalReviewerIdentity(r) == "" {
+		jsonError(w, "GitHub identity required to probe the review verdict route", http.StatusUnauthorized)
+		return
+	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{
+		"ok": true,
+		// post_comment: the route honours post_comment:false, recording a
+		// perspective verdict without posting, and posts the one aggregated
+		// comment when the head's coverage completes.
+		"post_comment": true,
+	})
 }
 
 // writeJSONStatus writes v as JSON with the given status. Kept local so the
@@ -215,10 +265,19 @@ func (s *Server) installExternalReviewerGrant() {
 	// closed (nobody is an owner).
 	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
 	// The config loader has already validated the limits; an absent config
-	// keeps the defaults.
+	// keeps the defaults. The reviewer limit installed here is the base every
+	// login gets; the per-PR limit is already scaled to the perspectives this
+	// hive reviews with.
 	reviewerLimit, prLimit := config.DefaultExternalVerdictReviewerLimitPerHour, config.DefaultExternalVerdictPRLimitPerHour
 	if cfg != nil {
-		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
+		reviewerLimit = cfg.Review.ExternalVerdicts.EffectiveReviewerLimitPerHour()
+		prLimit = cfg.ExternalVerdictPRLimitPerHour()
 	}
 	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
+	// A reviewer farm runs many workers behind one login, so a login's
+	// reviewer limit is sized from the reviewer runners its
+	// hub.clanker_agent_grants entry lets it run (hivecommons/hive#25951).
+	// The resolver reads the live config, so a changed max_runners applies to
+	// the next verdict; a nil config resolves to the default base.
+	s.deps.GHClient.SetExternalVerdictReviewerLimitFunc(cfg.ExternalVerdictReviewerLimitPerHour)
 }

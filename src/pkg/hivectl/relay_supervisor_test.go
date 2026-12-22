@@ -162,7 +162,7 @@ func TestRelayStopWaitsForTheSupervisorsCleanup(t *testing.T) {
 		}
 		return nil
 	})
-	launcher := exec.Command("sh", "-c", `d=$(mktemp -d "$1/hive-cli-stage.XXXXXX"); trap 'rm -rf "$d"; exit 0' TERM; while :; do sleep 0.05; done`, "sh", dir)
+	launcher := exec.Command("sh", "-c", `d=$(mktemp -d "$1/hive-cli-stage.XXXXXX"); trap 'rm -rf "$d"; exit 0' TERM; : > "$d/ready"; while :; do sleep 0.05; done`, "sh", dir)
 	instance := NewProfileStore(dir)
 	done := make(chan error, 1)
 	go func() {
@@ -172,7 +172,8 @@ func TestRelayStopWaitsForTheSupervisorsCleanup(t *testing.T) {
 	}()
 	stages := func() []string { m, _ := filepath.Glob(filepath.Join(dir, "hive-cli-stage.*")); return m }
 	testutil.Eventually(t, 5*time.Second, func() bool {
-		return len(stages()) != 0 && fileExists(instance.RelaySupervisorPath())
+		dirs := stages()
+		return len(dirs) == 1 && fileExists(filepath.Join(dirs[0], "ready")) && fileExists(instance.RelaySupervisorPath())
 	}, "the launcher never staged")
 
 	stopped, err := StopRelaySupervisor(context.Background(), instance)

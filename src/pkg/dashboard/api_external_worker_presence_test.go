@@ -112,12 +112,40 @@ func TestRelayClankerAgentCarriesActiveItems(t *testing.T) {
 		t.Fatalf("relay items = %+v, want the primary task and both fix tasks", items)
 	}
 	for _, item := range items {
-		if item.State != "working" {
-			t.Fatalf("item %+v state = %q, want working", item, item.State)
+		// A fix task is remediation: the board's chip for the same pickup
+		// says "Remediating", and the panel row must use the same word.
+		want := "working"
+		if item.Kind == taskKindFixPR {
+			want = codeStateRemediating
+		}
+		if item.State != want {
+			t.Fatalf("item %+v state = %q, want %q", item, item.State, want)
 		}
 	}
 	if items[2].Kind != "fix-pr" {
 		t.Fatalf("empty kind fallback = %q, want fix-pr", items[2].Kind)
+	}
+}
+
+// When the primary task and a fix task share a target, the fix-pr row wins
+// the per-target dedupe: the roster is the board chip's input, and a
+// primary-task row (a review, say) would report the runner as anything but
+// the fixer, so a PR this relay is actively fixing would read unclaimed.
+func TestRelayClankerItemPrefersFixTaskOnSharedTarget(t *testing.T) {
+	conn := &ContributorConnection{
+		currentTask: &WSTaskAssign{Kind: "review", Repo: "o/r", Number: 7},
+		fixTasks: map[string]*WSTaskAssign{
+			"fix-a": {Kind: taskKindFixPR, Repo: "o/r", Number: 7},
+		},
+	}
+	conn.mu.Lock()
+	items := relayClankerItemsLocked(conn)
+	conn.mu.Unlock()
+	if len(items) != 1 {
+		t.Fatalf("relay items = %+v, want the shared target deduped to one item", items)
+	}
+	if items[0].Kind != taskKindFixPR || items[0].State != codeStateRemediating {
+		t.Fatalf("shared target item = %+v, want the fix-pr row reading remediating", items[0])
 	}
 }
 
@@ -133,6 +161,129 @@ func TestExternalWorkerPresenceExpiresAfterTTL(t *testing.T) {
 	}
 	if got := st.List(now.Add(31 * time.Second)); len(got) != 0 {
 		t.Fatalf("presence after TTL = %d rows, want 0", len(got))
+	}
+}
+
+// A worker that is stopping signs off with leaving:true and its row is gone at
+// once, item included, instead of lingering until the TTL lapses. Only that
+// (login, role, instance) row goes: a sibling instance stays listed with its
+// work, and a second sign-off for the removed row is still ok.
+func TestExternalWorkerPresenceLeavingRemovesOnlyThatRow(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer", "scanner"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}, {Login: "alice", Role: "scanner"}})
+	for _, body := range []string{
+		`{"role":"reviewer","instance":"w1","items":[{"repo":"o/r","number":3,"kind":"review"}],"ttl_s":120}`,
+		`{"role":"reviewer","instance":"w2","items":[{"repo":"o/r","number":4,"kind":"review"}],"ttl_s":120}`,
+		`{"role":"scanner","instance":"w1","items":[],"ttl_s":120}`,
+	} {
+		if rec := presenceRequest(t, s, "alice", body); rec.Code != http.StatusOK {
+			t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","leaving":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sign-off status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode sign-off: %v", err)
+	}
+	if resp["ok"] != true || resp["left"] != true || resp["removed"] != true || resp["instance"] != "w1" {
+		t.Fatalf("sign-off response = %v, want ok, left and removed for w1", resp)
+	}
+
+	got := map[string][]externalWorkerPresenceItem{}
+	for _, row := range s.workerPresence().List(time.Now()) {
+		got[row.Role+"/"+row.Instance] = row.Items
+	}
+	if _, still := got["reviewer/w1"]; still {
+		t.Fatalf("rows after sign-off = %v, want reviewer/w1 removed", got)
+	}
+	if items, ok := got["reviewer/w2"]; !ok || len(items) != 1 || items[0].Number != 4 {
+		t.Fatalf("rows after sign-off = %v, want reviewer/w2 untouched with its item", got)
+	}
+	if _, ok := got["scanner/w1"]; !ok {
+		t.Fatalf("rows after sign-off = %v, want the same instance name under another role untouched", got)
+	}
+
+	rec = presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","leaving":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("repeat sign-off status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	resp = map[string]any{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode repeat sign-off: %v", err)
+	}
+	if resp["ok"] != true || resp["removed"] != false {
+		t.Fatalf("repeat sign-off response = %v, want ok with removed:false", resp)
+	}
+}
+
+// A sign-off is authenticated and gated exactly like a heartbeat: an anonymous
+// caller, a caller without the role grant and a malformed instance are all
+// refused, and the row they named stays.
+func TestExternalWorkerPresenceLeavingNeedsTheHeartbeatGate(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[],"ttl_s":120}`); rec.Code != http.StatusOK {
+		t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	for name, tc := range map[string]struct {
+		login, body string
+		want        int
+	}{
+		"anonymous":    {"", `{"role":"reviewer","instance":"w1","leaving":true}`, http.StatusUnauthorized},
+		"ungranted":    {"mallory", `{"role":"reviewer","instance":"w1","leaving":true}`, http.StatusForbidden},
+		"bad instance": {"alice", `{"role":"reviewer","instance":"w 1","leaving":true}`, http.StatusBadRequest},
+	} {
+		if rec := presenceRequest(t, s, tc.login, tc.body); rec.Code != tc.want {
+			t.Fatalf("%s sign-off status = %d, want %d, body=%s", name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+	if rows := s.workerPresence().List(time.Now()); len(rows) != 1 || rows[0].Login != "alice" || rows[0].Instance != "w1" {
+		t.Fatalf("rows after refused sign-offs = %+v, want alice's w1 still listed", rows)
+	}
+}
+
+// The store's Remove reaches one key only: the same role and instance under
+// another login is a different worker.
+func TestExternalWorkerPresenceRemoveIsScopedToTheLogin(t *testing.T) {
+	now := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
+	st := newExternalWorkerPresenceStoreWithNow(func() time.Time { return now })
+	st.Announce("alice", "reviewer", "w1", nil, true, time.Minute)
+	st.Announce("bob", "reviewer", "w1", nil, true, time.Minute)
+	if !st.Remove("alice", "reviewer", "w1") {
+		t.Fatal("Remove(alice) = false, want true for a live row")
+	}
+	if st.Remove("alice", "reviewer", "w1") {
+		t.Fatal("second Remove(alice) = true, want false once the row is gone")
+	}
+	rows := st.List(now)
+	if len(rows) != 1 || rows[0].Login != "bob" {
+		t.Fatalf("rows after Remove(alice) = %+v, want only bob's", rows)
+	}
+}
+
+// The farm's lifetime is three missed 30 s heartbeats: a row announced with
+// ttl_s 90 survives two missed beats and is gone after the third, not minutes
+// later.
+func TestExternalWorkerPresenceHonoursThreeBeatLifetime(t *testing.T) {
+	const beatSec, missedBeats = 30, 3
+	now := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
+	st := newExternalWorkerPresenceStoreWithNow(func() time.Time { return now })
+	ttl := normalizeExternalWorkerTTL(beatSec * missedBeats)
+	if ttl != beatSec*missedBeats*time.Second {
+		t.Fatalf("normalized ttl = %s, want %ds honoured as asked", ttl, beatSec*missedBeats)
+	}
+	st.Announce("alice", "reviewer", "w1", nil, true, ttl)
+	if got := st.List(now.Add((missedBeats*beatSec - 1) * time.Second)); len(got) != 1 {
+		t.Fatalf("rows just inside the lifetime = %d, want 1 (a slow beat must not drop a live worker)", len(got))
+	}
+	if got := st.List(now.Add((missedBeats*beatSec + 1) * time.Second)); len(got) != 0 {
+		t.Fatalf("rows after three missed beats = %d, want 0", len(got))
 	}
 }
 

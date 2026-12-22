@@ -124,6 +124,13 @@ type Capacity struct {
 	// contributor holds count against its slots; empty counts every in-flight
 	// dispatch (hivecommons/hive#24841).
 	Holder string
+	// Held, when non-nil, is how many fix tasks occupy the asking connection's
+	// slots, and replaces the scheduler's in-flight count in the slot test.
+	// One contributor can run several relays against the one global queue, so
+	// contributor-scoped counting still let one relay's fix fill every other
+	// relay's slots (hivecommons/hive#25905). A pointer keeps "holds none" (0)
+	// distinct from "not supplied" (nil).
+	Held *int
 }
 
 func (c Capacity) spawns() bool { return c.Parallel && c.Max >= 2 }
@@ -160,6 +167,13 @@ type Dispatch struct {
 	ID    string
 	Mode  Mode
 	Items []Item
+	// Holder is the contributor the dispatch was booked for (the relay's
+	// login, lower-cased by the caller that booked it), empty for a
+	// holder-less dispatch. Callers deciding whether somebody is actually
+	// working the dispatch read it together with LiveInFlight: raw InFlight
+	// entries outlive the relay that never leased them
+	// (hivecommons/hive#25724).
+	Holder string
 	// At is when the dispatch was handed out (the contributor's relay took
 	// the fix task); the stage tracker reads it as when the rework began.
 	At time.Time
@@ -690,8 +704,12 @@ func (s *Scheduler) parkedLocked() []string {
 }
 
 // heldLocked counts the in-flight dispatches that occupy cap's slots: the
-// asking contributor's own, or all of them when cap names no holder.
+// count the asking connection supplied, else the asking contributor's own,
+// else all of them when cap names no holder (hivecommons/hive#25905).
 func (s *Scheduler) heldLocked(cap Capacity) int {
+	if cap.Held != nil {
+		return max(*cap.Held, 0)
+	}
 	if cap.Holder == "" {
 		return len(s.inflight)
 	}
@@ -847,7 +865,7 @@ func (d *dispatch) public() Dispatch {
 		items = append(items, it)
 	}
 	sortQueue(items)
-	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at, Lease: d.lease}
+	return Dispatch{ID: d.id, Mode: d.mode, Items: items, Holder: d.holder, At: d.at, Lease: d.lease}
 }
 
 // Overflow removes and returns queued items that have waited longer

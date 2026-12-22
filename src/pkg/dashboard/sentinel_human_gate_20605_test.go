@@ -38,7 +38,7 @@ assert.ok(row.includes('<span class="ham-badge ham-badge-sentinel" title="') && 
 assert.ok(!row.includes('ham-plan-chip') && !row.includes('⚠ Sentinel') && !row.includes('>sentinel<'), 'no second sentinel rendering: ' + row);
 // The human-gate reason is still there for the verbs, but not as a word.
 assert.ok(row.includes('data-ham-gate-reasons="decision sentinel"') && row.includes('>Confirm safe</button>'), 'the sentinel reason still offers its verb: ' + row);
-assert.strictEqual(stageTrackerHumanGateStatusText(stageTrackerHumanGateReasons(flagged)), 'Needs human · decision', 'the gate word never repeats the pill');
+assert.strictEqual(stageTrackerHumanGateStatusText(stageTrackerHumanGateReasons(flagged)), 'Needs human', 'the gate word is the one word and never repeats the pill');
 // The detail text names the finding once.
 const detail = stageTrackerTooltip(flagged, Date.now());
 assert.strictEqual(detail.split('Sentinel flagged security-relevant changes').length - 1, 1, 'the row detail says the signal once: ' + detail);
@@ -62,7 +62,7 @@ assert.ok(!noticeRow.includes('data-ham-gate-reasons="decision sentinel"'), 'the
 const deferred = Object.assign({}, flagged, { deferred_modifiers: ['sentinel'] });
 const deferredRow = stageTrackerRowHtml(deferred, stages, ctx);
 assert.strictEqual(pills(deferredRow), 0, 'a deferred pill waits');
-assert.ok(deferredRow.includes('>Confirm safe</button>') && deferredRow.includes('<span class="ham-mod-word">Needs human · decision, sentinel</span>'), 'with no badge drawn the gate word names the sentinel: ' + deferredRow);
+assert.ok(deferredRow.includes('>Confirm safe</button>') && deferredRow.includes('data-ham-gate-reasons="decision sentinel"') && deferredRow.includes('<span class="ham-mod-word">Needs human</span>'), 'with no badge drawn the gate still carries the sentinel reason: ' + deferredRow);
 assert.ok(stageTrackerTooltip(deferred, Date.now()).includes(STAGE_TRACKER_DEFERRED_NOTE + 'sentinel'), 'the detail says it waits at the gate');
 `)
 }

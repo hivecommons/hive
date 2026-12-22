@@ -413,8 +413,10 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// actually in force.
 			"contribute_cooldown_enabled": cfg.Hub.IsContributeCooldownEnabled(),
 			"contribute_cooldown_hours":   cfg.Hub.ContributeCooldownHoursOrDefault(),
-			// contribute.max_parallel_fixes / contribute.min_focus_window
-			// (hivecommons/hive#12436): the per-contributor red-PR fix budget.
+			// contribute.max_parallel_fixes / contribute.min_focus_window:
+			// the red-PR fix budget. The sub-session cap is per relay
+			// connection (hivecommons/hive#25905); the focus window stays
+			// per contributor (hivecommons/hive#12436).
 			"contribute_max_parallel_fixes": cfg.Contribute.EffectiveMaxParallelFixes(),
 			"contribute_min_focus_window":   cfg.Contribute.MinFocusWindow,
 			"contribute_delegatable_roles":  normalizeContributeDelegatableRoles(cfg.Hub.ContributeDelegatableRoles),

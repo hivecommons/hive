@@ -773,7 +773,7 @@ func TestStageTrackerIssueFeedPRsAreNotIssues(t *testing.T) {
 	}
 }
 
-// hivecommons/hive#13012: a held issue is "Open · on hold" in the tracker
+// hivecommons/hive#13012: a held issue is "Open · hold" in the tracker
 // whatever stage label or store record the hold caught it with — #9846
 // wore stage/045-needs-decision beside `hold` + `needs-human` and rendered
 // as "Needs a human decision". needs-human without a hold still parks at
