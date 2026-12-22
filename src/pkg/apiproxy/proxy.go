@@ -317,7 +317,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A handler panic unwinds through here (net/http recovers it further
 	// up), so record in a defer and count it as a 5xx; the panic then
-	// continues untouched.
+	// continues untouched. Every normal exit — including the gate's early
+	// refusals — must set returned so its own status class is recorded
+	// instead of the panic fallback.
 	returned := false
 	defer func() {
 		status := rec.status
@@ -335,6 +337,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.clientAuthToken == "" {
 		recordAuthRejection(r.Context(), rejectNoTokenConfigured)
 		http.Error(out, "proxy misconfigured: client auth token required", http.StatusServiceUnavailable)
+		returned = true
 		return
 	}
 
@@ -345,6 +348,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !validateClientAuth(r, p.clientAuthToken) {
 		recordAuthRejection(r.Context(), rejectInvalidToken)
 		http.Error(out, "unauthorized", http.StatusUnauthorized)
+		returned = true
 		return
 	}
 	// The gate token is proxy-local and must never reach the upstream. Once

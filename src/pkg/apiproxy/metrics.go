@@ -38,7 +38,7 @@ const (
 // Why the client auth gate refused a request: a fixed enum, so the rejection
 // counter's reason attribute stays bounded.
 const (
-	rejectNoTokenConfigured = "no_token_configured"
+	rejectNoTokenConfigured = "no_token_configured" // #nosec G101 -- fixed reason-enum value, not a credential
 	rejectInvalidToken      = "missing_or_invalid_token"
 )
 
