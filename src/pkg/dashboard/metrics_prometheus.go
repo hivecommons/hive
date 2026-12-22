@@ -68,6 +68,7 @@ func metricsToken() string {
 //	hive_trajectory_reviews_total{hive_id,decision}        — trajectory lane decisions: reviewed / skipped
 //	hive_trajectory_skipped_total{hive_id,reason}          — trajectory reviews skipped, by reason
 //	hive_trajectory_ran_total{hive_id,reason}              — trajectory reviews that ran, by reason
+//	hive_trajectory_no_verdict_total{hive_id,reason}       — trajectory reviews that ran but gave no verdict
 //	hive_pr_followup_pointers_pruned_total{hive_id,reason} — pointers deleted by the sweep
 //	hive_stage_derivations_total{hive_id,kind,stage}       — central stage engine derivations (ADR-0025)
 //	hive_stage_transition_anomaly_total{hive_id,kind,from,to}    — transitions the admission table rejected

@@ -16,8 +16,9 @@
 > reads.
 > **GitLab** can list, comment, label, hold and merge, but cannot file issues or
 > open merge requests. On all three, agents still run through the `gh` CLI
-> wrapper, and the stage engine, advisory report and merge gate are
-> GitHub-only. The operation list per adapter is on
+> wrapper, and the advisory report and merge gate are
+> GitHub-only; the stage engine reconciles issue stages on all three and PR
+> stages on Forgejo (Gitea and GitLab PR stages remain open) ([#25723](https://github.com/hivecommons/hive/issues/25723)). The operation list per adapter is on
 > [Forges: GitLab, Gitea and Forgejo](integrations/forges.md), and the
 > remaining work is tracked in
 > [#22066](https://github.com/hivecommons/hive/issues/22066). This page lets you
@@ -1001,7 +1002,7 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 4. A forge-neutral agent execution path, since agents reach their forge through
    the `gh` CLI wrapper rather than through `pkg/forge`
    ([#22085](https://github.com/hivecommons/hive/issues/22085)).
-5. The stage engine, advisory report and merge gate moved off GitHub-only code
+5. The advisory report, merge gate and Gitea/GitLab PR stages moved off GitHub-only code
    ([#22086](https://github.com/hivecommons/hive/issues/22086)).
 6. Credential plumbing for token-based forges alongside the GitHub App minting
    machinery, including per-tier scoping. Forgejo mints a short-lived token per

@@ -158,10 +158,6 @@
     .ham-head-cols .ham-seg.ham-head-tools { align-items: flex-start; }
     .ham-head-cols .ham-seg.ham-head-tools:has(> .ham-badges:empty) { display: none; }
     .ham-head-cols .ham-badges > :is(button, a) { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-    /* The short needs-human popover pill stays one line: breaking "needs
-       human decision" mid-pill grows a nested-PR row by a text line and a
-       landscape phone loses its second row (hivecommons/hive#17453). */
-    .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-needs-decision { white-space: nowrap; }
     .ham-badge-mod.ham-mod-ask { position: relative; }
     .ham-badge-mod .ham-mod-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
     .ham-head-cols .ham-badge { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -296,6 +292,13 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
+    /* The merge train's plain state beside its rail: the border wears the
+       train's own accent (--ham-train-accent from .ham-row.ham-train) so the
+       chip and the rail read as one train, while the words keep the row's
+       text colour; a state a person must resolve (a rebase the train gave up
+       on) reads in the error colour. Tokens only. */
+    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
+    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
@@ -360,7 +363,6 @@
     /* A regression the hive is already working through: muted, never red. */
     .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge.ham-finisher-person { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     /* hive:unauthorized — the App lacks a permission for the next step; muted, never red: a person must take the step. */
     .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
@@ -490,9 +492,6 @@
 /* A done decision column that still names the blocker a person must
    clear while a covering PR drives the strip (hivecommons/docs#612). */
 .ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }
-/* The "needs human" pill is a button: click scrolls to the Needs human line. */
-.ham-needs-human-pill { cursor: pointer; font: inherit; }
-.ham-needs-human-pill:hover, .ham-needs-human-pill:focus-visible { text-decoration: underline; }
     .ham-seg.todo { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.5; }
     .ham-seg.blank { visibility: hidden; }
     .ham-sub { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); position: relative; }

@@ -14681,7 +14681,7 @@
           "Governor"
         ],
         "summary": "Update trajectory-review lane settings",
-        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, and on-divergence action (pause/alert). Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
+        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, reasoning effort, completion token cap, and on-divergence action (pause/alert). An unknown reasoningEffort or a negative maxTokens is rejected with 400 and changes nothing. Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -14702,6 +14702,25 @@
                   },
                   "transcriptLines": {
                     "type": "integer"
+                  },
+                  "reasoningEffort": {
+                    "type": "string",
+                    "description": "Sent as reasoning_effort on every review; empty omits it.",
+                    "enum": [
+                      "",
+                      "none",
+                      "minimal",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ]
+                  },
+                  "maxTokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Completion cap per review, reasoning included. 0 uses 200 when reasoningEffort is none, else 1024."
                   },
                   "onDivergence": {
                     "type": "string",
@@ -27099,12 +27118,27 @@
       }
     },
     "/api/contribute/review-verdict": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Review verdict route capabilities",
+        "description": "Read-only capability probe for the external review verdict route. It records nothing, posts nothing and reads no state; it names only the protocol options the route honours, so an off-pod reviewer client (bin/hive-review-verdict.sh) can decide how to deliver a perspective set before it submits anything. post_comment true means POST on this path accepts post_comment:false, recording a perspective verdict without posting and posting the ONE aggregated comment when the head's coverage completes. A client that does not get this answer falls back to the single combined array submission. It requires the same server-verified GitHub identity the POST does (a dashboard session, or a GitHub bearer token validated against the API); it reads no state, but an open route on the verdict path would look like an unguarded write surface on a directly exposed spoke.",
+        "responses": {
+          "200": {
+            "description": "{ok: true, post_comment: true}: the route honours post_comment:false and posts the aggregated comment when coverage completes"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited per reviewer login and per PR, each over one hour; each verdict in an array costs one admission and an array is admitted whole or not at all. The reviewer limit is review.external_verdicts.reviewer_limit_per_hour (default 30), raised for a login whose hub.clanker_agent_grants reviewer entry sets max_runners to max_runners x configured perspectives x review.external_verdicts.reviews_per_runner_per_hour (default 6), so a reviewer farm behind one login is not held to the throughput of one worker; the limit is keyed on the verified login, never on the client-asserted instance. The per-PR limit is the larger of pr_limit_per_hour (default 10) and configured perspectives x pr_reviews_per_hour (default 3). The reviewer limit must be at least the number of configured perspectives. A 429 answers status rate_limited with a reason naming the limit and the settings that size it, a Retry-After header and the same whole seconds in retry_after_s: the wait after which the same payload can be redelivered. The shipped bin/hive-review-verdict.sh does not act on it yet and exits non-zero on a 429.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27126,6 +27160,10 @@
                   "body": {
                     "type": "string",
                     "description": "Review comment text; neutralised before posting"
+                  },
+                  "post_comment": {
+                    "type": "boolean",
+                    "description": "Omitted or true posts the comment-only review, the historic behaviour. false records the perspective verdict exactly as a posting call does (same head binding, validator, duplicate guard and receipts) and posts nothing, so a reviewer that judges one perspective at a time advances the Activity Monitor's perspective counter step by step; the submission that completes the head's coverage posts the ONE aggregated comment. A suppressed submission may omit body but still needs a complete verdict object."
                   },
                   "report": {
                     "oneOf": [
@@ -27163,13 +27201,13 @@
             "description": "No reviewer grant, or the caller authored the PR"
           },
           "409": {
-            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is"
+            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is. A suppressed (post_comment:false) repeat is also the recovery path for an aggregated comment whose post failed after the verdicts that complete coverage were recorded: it posts that still-owed comment and answers 200 with status comment_recovered and recorded false, posting nothing once the comment is on the PR"
           },
           "422": {
             "description": "Malformed verdict, stale head or invalid request"
           },
           "429": {
-            "description": "Per-reviewer or per-PR rate limit reached"
+            "description": "Per-reviewer or per-PR rate limit reached. The answer carries a Retry-After header and retry_after_s, the whole seconds until the window has room for the whole submission; both are omitted when the submission carries more verdicts than the limit admits in a whole hour"
           },
           "502": {
             "description": "The review post or the verdict recording failed"
@@ -27629,7 +27667,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
           },
           "503": {
             "description": "Claim store unavailable."

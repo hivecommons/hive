@@ -7216,6 +7216,8 @@ func (b *boot) bootLanes() {
 			APIKey:          reviewKey,
 			Model:           reviewModel,
 			TranscriptLines: b.cfg.Governor.Trajectory.TranscriptLines,
+			ReasoningEffort: b.cfg.Governor.Trajectory.NormalizedReasoningEffort(),
+			MaxTokens:       b.cfg.Governor.Trajectory.MaxTokens,
 		})
 		if terr != nil {
 			// Enabled but not runnable — surface it as a dashboard alert, not

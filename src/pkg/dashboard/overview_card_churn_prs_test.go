@@ -302,3 +302,38 @@ assert.match(bare, /<summary>PRs on this issue: 3 merged<\/summary>/);
 		t.Fatalf("churn PR links check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }
+
+func TestIssueChurnPRsQualifyBareRepoLinks(t *testing.T) {
+	item := AdmissionWithheldItem{
+		Key: "projectbluefin/utah#2104", Repo: "utah", Number: 2104,
+		Reason: contributorAdmissionReasonIssueChurn, ChurnMerged: 3, ChurnClosed: 2,
+		ChurnPRs: []string{"utah#2106", "#2114", "utah#2196", "utah#2111", "other/elsewhere#9"},
+	}
+	st := newCardStash(cardTestNow)
+	st.addAdmission(queueAdmissionSnapshot{withheld: []AdmissionWithheldItem{item}}, 1, cardTestNow)
+	st.addChurnMerged(func(repo string, number int) (MergedLedgerEntry, bool) {
+		if repo == "projectbluefin/utah" && number == 2114 {
+			return MergedLedgerEntry{Repo: repo, Number: number, Title: "Merged fix"}, true
+		}
+		return MergedLedgerEntry{}, false
+	})
+	issue := cardIssue(2104)
+	issue.Repo = "projectbluefin/utah"
+	band := decideIssueCard(cardIssueRow{repoFull: "projectbluefin/utah", issue: issue}, cardTestInputs(st))
+	got := overviewChurnPRCells(band.ChurnPRs, "https://github.com")
+	if len(got) != 5 {
+		t.Fatalf("churn PR count = %d, want 5", len(got))
+	}
+	if want := "https://github.com/projectbluefin/utah/pull/2111"; got[3].URL != want {
+		t.Fatalf("closed PR URL = %q, want %q", got[3].URL, want)
+	}
+	if got[1].Title != "Merged fix" || got[1].State != "merged" || got[3].State != "closed" {
+		t.Errorf("lost merge-ledger data or state: %+v", got)
+	}
+	if got[4].URL != "https://github.com/other/elsewhere/pull/9" {
+		t.Errorf("cross-owner PR URL = %q", got[4].URL)
+	}
+	if compact := band.rowFields().CardChurnPRs; compact[3].Repo != "projectbluefin/utah" || compact[3].URL != "" {
+		t.Errorf("compact PR = %+v, want qualified repo without expanded URL", compact[3])
+	}
+}

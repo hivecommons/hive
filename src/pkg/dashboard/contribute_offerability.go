@@ -322,7 +322,7 @@ func withheldFilteredKey(reason string) string {
 	switch reason {
 	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
 		return filterExcluded
-	case withheldReasonInFlight:
+	case withheldReasonInFlight, withheldReasonOwnerWorking:
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
@@ -334,6 +334,14 @@ func withheldFilteredKey(reason string) string {
 		return filterConfigFilter
 	case withheldReasonAssignedToOther:
 		return filterAssignedToOthers
+	case withheldReasonReviewSettled:
+		// Not offered at all: the aggregate verdict already answered this
+		// head. "excluded" is the relay's existing key for that class.
+		return filterExcluded
+	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+		// Not offered to this reviewer at all: the head is out of the review
+		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
 		return reason
@@ -377,6 +385,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "claimed by @" + strings.TrimPrefix(w.ClaimedBy, "@")
 		}
 		return "already in flight"
+	case withheldReasonOwnerWorking:
+		return "owner is working it"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:
@@ -396,6 +406,16 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 			return "assigned to @" + strings.TrimPrefix(w.Assignees[0], "@")
 		}
 		return "assigned to someone else"
+	case withheldReasonReviewSettled:
+		return "already reviewed"
+	case withheldReasonReviewStage:
+		return "not in a review stage"
+	case withheldReasonReviewRedCI:
+		return "checks failing"
+	case withheldReasonReviewOwnPR:
+		return "the reviewer's own pull request"
+	case withheldReasonReviewNotGranted:
+		return "repository not in the review grant"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
