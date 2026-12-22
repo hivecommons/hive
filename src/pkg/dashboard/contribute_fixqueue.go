@@ -726,6 +726,13 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// At a `ready`, rework nobody holds is shared in turn across the
+		// contributors waiting for it, after the pull request's own
+		// contributor had its window (hivecommons/hive#26265). A push to a
+		// connected relay is not an ask and is not rotated.
+		if boundary {
+			takeable = h.withoutTurnWithheldFixes(target, takeable, queued)
+		}
 		// Own work first: the PRs the relay's contributor can push with
 		// their own login (hivecommons/hive#25022).
 		accept := func(it fixqueue.Item) bool { return takeable[it.Key()] == fixTakeOwn }
@@ -764,6 +771,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept)
 		if d == nil {
 			continue // A concurrent nudge or dispatch changed the preview.
+		}
+		if boundary {
+			h.rotationRelayGrantFixes(target, d)
 		}
 		// At a boundary the `ready` handler ships the returned message
 		// itself; pushing it here as well delivered the same task twice,

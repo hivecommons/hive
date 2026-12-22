@@ -327,6 +327,10 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// rotation is the contributor round-robin's turn-keeper, built on first
+	// use (contributor_rotation.go, hivecommons/hive#26265).
+	rotation     *contributorRotation
+	rotationOnce sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -1002,6 +1006,11 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ContributorRotation is the contributor round-robin as the "All agents"
+	// section reads it: per role lane, each contributor's hand-out counts,
+	// runners in flight, idle workers waiting and whose turn it is
+	// (hivecommons/hive#26265). Stamped at serve time like ClankerAgents.
+	ContributorRotation *FrontendContributorRotation `json:"contributorRotation,omitempty"`
 	// UnregisteredClankerRoles names granted Clanker roles with no live relay
 	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
 	// Stamped at serve time like ClankerAgents; display only.

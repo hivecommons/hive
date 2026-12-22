@@ -97,6 +97,10 @@ func wsSameOrigin(r *http.Request) bool {
 type ContributorConnection struct {
 	ws     *websocket.Conn
 	connID string
+	// rotationPass is the contributor round-robin's record of the `ready`
+	// being answered (contributor_rotation_wire.go); nil between readies.
+	// Guarded by mu.
+	rotationPass *relayRotationPass
 	// consoleBusy is set while one console_diag batch from this connection
 	// is being stored (contribute_console_diag.go).
 	consoleBusy atomic.Bool
@@ -729,6 +733,13 @@ type WSMessage struct {
 	Login                        string         `json:"login,omitempty"`
 	Since                        string         `json:"since,omitempty"`
 	ContributeNeedsDecisionLabel *string        `json:"contribute_needs_decision_label,omitempty"`
+	// RetryAfterS, on a task_unavailable, asks the relay to send its next
+	// `ready` after this many seconds instead of backing off: another
+	// contributor is waiting on the same lane, and a turn kept for this
+	// relay lapses at contribute.round_robin_turn_pass_after
+	// (hivecommons/hive#26265). Additive; a relay that does not read it
+	// keeps its own cadence.
+	RetryAfterS int `json:"retry_after_s,omitempty"`
 	// ManagedRepos lists the owner/repo names this hive manages, sent on
 	// auth_ok so a relay can file a follow-up in a sibling repository instead
 	// of blocking on an owner action (#22573). Additive; older relays ignore it.
