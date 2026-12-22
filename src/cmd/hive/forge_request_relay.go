@@ -46,7 +46,8 @@ import (
 //   - Every pull request opened here carries the ready-for-review gate label,
 //     so a human releases it. The GitHub relay's self-authorization,
 //     reporter-trust and duplicate-claim checks read GitHub data and are not
-//     ported; the label holds the PR in their place.
+//     ported; the label holds the PR in their place. An approving verdict
+//     also releases it (forge_verdict_gate_release.go, #25938).
 //   - Issue kinds served: issue, comment, label, claim, close and edit_pr
 //     (hivecommons/hive#22074). No request may add or remove a
 //     hive-controlled label (the hold labels and

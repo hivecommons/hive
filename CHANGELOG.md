@@ -11,6 +11,42 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.6)
+
+### Fixed
+
+- The worker routes a Clanker fleet calls (`/api/contribute/worker-presence` and `/api/contribute/role-work` with `/claim`, `/renew`, `/release`) now fail in a way a worker and an operator can act on. Workers behind one GitHub login reported HTTP 500 in short bursts; the presence and claim handlers have no path that writes a 500, so those answers came from in front of the hive (the hosted Ingress fails a request with its own HTML 500 when the hub does not answer its identity question), and nothing on the hive said so. Every 5xx the hive itself answers on these routes is now logged once at error level (`worker route answered 5xx`, with route, worker instance, reason and duration, never the token), and a handler bug answers a JSON 500 naming `internal_error` instead of dropping the connection. A check GitHub cannot answer right now is `429 identity_rate_limited` or `503 identity_unavailable` with `Retry-After`, `retry_after_s` and a `reason_code`, instead of the `401` that told a worker with a valid token it was unauthenticated; such an unanswerable check is no longer recorded as a Clanker gate refusal either, so gate-refusal counts now fall when GitHub, not the caller, is the one refusing. An unreadable review state is `500 review_state_unreadable` on the listing and on the claim, which used to answer `not_in_lane`. Workers presenting the same token in the same second now share one `GET /user` (the 15 minute trust window and revocation are unchanged), and same-second reviewer-lane listings and claims share one review-queue rebuild instead of each rebuilding it. See "When a worker route fails" in `src/docs/clanker-hive-agent-roles.md` for how to tell the hive's answer from the proxy's (hivecommons/hive#25981).
+
+## 2026-12-22 (v6.365.5)
+
+### Fixed
+
+- Farm workers no longer all ask for the same first lane item, and no longer wait on one item while others sit unclaimed ([#26024](https://github.com/hivecommons/hive/issues/26024)). Every worker read the same role-work listing and walked it top-down, so a fleet issued its claims for one item, and a worker whose claim went unanswered waited on that item with a growing backoff (measured on a live hive: 15 reviewer workers logged 82 refused claims and 42 unanswered ones in 30 minutes, and 9 workers sat idle beside 9 unclaimed heads, waiting up to 130 seconds each). `bin/lib/lane-claims.sh` now orders the listing per worker (`lane_claims_order`): the hive's priority tiers keep their order, the items inside a tier are ranked by a hash of the worker's instance id and the item, and an item the worker's own instance still holds comes first and is renewed. A claim the hive did not confirm (unreachable, 5xx) still starts no turn, and the worker now tries the next candidate in the same pass; only a pass that confirmed no claim backs off (after at most `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims, default 3), and the next pass reads the lane again. A `409 held` answer never counts toward that backoff. `bin/reviewer-farm.sh` and `bin/scanner-worker.sh` both use it; the scanner worker also stops treating a lapsed claim record, or its own instance's record, as held. `HIVE_LANE_CLAIM_SPREAD=0` restores the listed order.
+
+## 2026-12-22 (v6.365.4)
+
+### Fixed
+
+- The role-work lane listing no longer builds the whole lane for every caller ([#26060](https://github.com/hivecommons/hive/issues/26060)). On a hosted hive with about 240 open issues and 130 open pull requests, `GET /api/contribute/role-work?role=scanner` stopped answering inside a worker's 15 second limit, so the scanner pool sat idle and the autoscaler reported the lane unavailable: each listing ran the admission ladder over every issue (with its forge reads for issues inside the owner grace), read every bead store, decoded the stage tracker and took the claim ledger's lock two or three times per item, and a pool of workers did all of that at once. An issue lane is now built at most once every 5 seconds per role and every caller is served from that one build (a snapshot up to 30 seconds old is still served while its rebuild runs); on a fixture of that size one polling round of 32 workers went from 32 builds and 960 forge reads to 1 build and 30, and a listing inside the interval is under a millisecond with none. The page carries `lane_snapshot_at`. `claimed_by` and `claim_expires_at` are still read from the claim ledger for every response (in one read per page, on the reviewer lane too), `capacity`, the page limit and the grant check stay per caller, and a claim is still decided against current state for its one item, so an item that left the lane after the snapshot was built is refused. A release that pushed a head or reported nothing to push drops the snapshot. A listing with no snapshot to serve answers `503` with `Retry-After` instead of an empty lane.
+
+## 2026-12-22 (v6.365.3)
+
+### Fixed
+
+- An approving review verdict now lifts the `ready-for-review` hold gate on a Forgejo change request the relay opened, the forge-side counterpart of what the GitHub verdict flow does: when the newest verdict recorded for the PR's exact head is an approve that deems it merge eligible, the eval cycle removes the gate label (only after a fresh read, only when the label was last added by the account that opened the PR, and only when the write-back gate allows it), so the PR leaves the Held bucket, walks the stage ladder and merges instead of parking forever until a person deletes the label by hand ([#25938](https://github.com/hivecommons/hive/issues/25938)).
+
+## 2026-12-22 (v6.365.2)
+
+### Fixed
+
+- An owner direction on an issue is now acted on instead of being recorded and left ([#25980](https://github.com/hivecommons/hive/issues/25980)). Three roadmap trackers took a direction from the dashboard and half an hour later had no claimant, branch or pull request: each rested at `stage/040-covered-by-pr` ("every listed item is covered by an open or merged PR") with no open PR, a stage the scanner lane does not read, and one was also withheld by a `no_work_needed` verdict recorded before the direction. A standing direction (a recorded `/hive approve` / `/hive decision`) now stages an unclaimed issue `010-actionable` past the covered-tracker and `hive/likely-done` rests, with a board caption that says why, and the issue lane and contributor queue offer it with the text (`owner_direction` on role-work items) past the tracker rule, an older `no_work_needed` verdict, an older merged-PR claim and the churn hold (which now counts only pull requests opened after the direction). The direction is spent once a pull request opened after it, or a verdict recorded after it, covers the issue, and stays spent after that PR leaves the ledgers; trackers without a direction, holds, parks, live claims and open PRs behave as before. Separately, a direction typed in the dashboard on an issue that is not parked was answered "issue is not waiting on a decision" and logged as a no-op: it is now recorded (`approved-direction` plus one reply, status `direction-recorded`), or, on a closed or held issue, refused with a reason the row shows and the action log books as failed.
+
+## 2026-12-22 (v6.365.1)
+
+### Fixed
+
+- The "Adopt now" offer on an Activity Monitor row now draws one word, one color and one `.ham-adopt` class whether it appears as the row badge, the inline row button, the ⋯ menu entry, the phone card or the confirmation dialog; previously the same offer read "Adopt now — hive takes it over", "Adopt (hive takes over)", "Adopt as hive PR" and "adopt?" with two different tints and no shared class. A row whose adoption comes due now swaps its amber "waiting on @x" chip for the red offer pill, and a row carrying both payload spellings of the offer (the maintainer-policy ask and the takeover clock) lists one **Adopt now** entry — the takeover's force path when that offer is live, the policy ask's sweep path when it is switched off or spent — instead of two or three identically worded entries posting different payloads (hivecommons/hive#25866).
+
 ## 2026-12-22 (v6.365.0)
 
 ### Added

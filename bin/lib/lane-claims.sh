@@ -267,3 +267,102 @@ lane_claims_heartbeat_sec() {
   fi
   printf '%s\n' "$sec"
 }
+
+# ── spreading a fleet over one lane ─────────────────────────────────────────
+#
+# Every worker of a role reads the SAME lane listing. Walking it top-down made
+# the whole fleet ask for the first item at once: one worker won, the rest
+# spent a claim call each on a 409, and every one of those calls made the hub
+# rebuild its queue, which is what pushed the claim endpoint past the worker's
+# own curl limit (hivecommons/hive#26024: 15 reviewer workers, 82 "another
+# holder has it" and 42 "HTTP 000" in 30 minutes, 9 workers idle beside 9
+# unclaimed heads). Two rules, shared by every entrypoint:
+#
+#   ORDER  lane_claims_order gives each worker its OWN walk of the lane. The
+#          hive's priority still leads: a run of neighbouring items with the
+#          same end_user / priority_tier keeps its place, and only the order
+#          INSIDE a run differs per worker, ranked by a hash of the worker's
+#          instance and the item. The order is a pure function of the two, so
+#          one worker walks a given lane the same way every pass, and two
+#          workers start on different items. An item this worker's own
+#          instance still holds comes first: the hub answers the holder's own
+#          claim as a renewal, so a restarted worker resumes its item.
+#   TRIES  a claim the hub did not confirm (unreachable, 5xx) is no reason to
+#          wait on that one item while others sit unclaimed: the entrypoint
+#          takes the next candidate, at most lane_claims_pass_tries
+#          unconfirmed claims in one pass, so a hub that is down for everyone
+#          is not asked once per lane item before the worker backs off.
+#
+# Optional:
+#   HIVE_LANE_CLAIM_SPREAD      0 walks the lane exactly as the hive listed it
+#                               (one worker, or a test that pins lane order);
+#                               default 1
+#   HIVE_LANE_CLAIM_PASS_TRIES  unconfirmed claims one pass may spend before
+#                               it backs off; default 3, minimum 1
+LANE_CLAIMS_DEFAULT_PASS_TRIES=3
+# The string hash the order ranks on: h = (h * FACTOR + byte) mod MODULUS from
+# SEED. The modulus is the largest prime below 2^25, so the product of two
+# hashes stays an exact integer in jq's double arithmetic (below 2^53).
+LANE_CLAIMS_HASH_SEED=5381
+LANE_CLAIMS_HASH_FACTOR=33
+LANE_CLAIMS_HASH_MODULUS=33554393
+
+lane_claims_spread_on() {
+  case "${HIVE_LANE_CLAIM_SPREAD:-1}" in
+    0|false|no|off) return 1 ;;
+  esac
+  return 0
+}
+
+# lane_claims_pass_tries: how many unconfirmed claims one pass may spend.
+lane_claims_pass_tries() {
+  local tries="${HIVE_LANE_CLAIM_PASS_TRIES:-}"
+  if [[ "$tries" =~ ^[0-9]+$ ]] && (( tries >= 1 )); then
+    printf '%s\n' "$tries"
+  else
+    printf '%s\n' "$LANE_CLAIMS_DEFAULT_PASS_TRIES"
+  fi
+}
+
+# lane_claims_order: a filter. The lane listing (the role-work answer, an
+# object with .items) on stdin, the same listing on stdout with .items in THIS
+# worker's order (LANE_CLAIMS_INSTANCE). Nothing is added or dropped: which
+# rows are claimable stays the entrypoint's rule. The rank is the item's hash
+# cubed times the instance's hash squared, both mod the modulus: neighbouring
+# issue numbers and pod names that differ in one character hash to
+# neighbouring values, and the powers keep them from ranking as neighbours;
+# the product (rather than a sum) makes two workers' orders different
+# permutations, not one order rotated, so workers that lose the same race do
+# not all fall through to the same second item. A listing jq cannot
+# read, a listing without .items, spreading turned off, or no instance, all
+# pass through untouched.
+lane_claims_order() {
+  local lane me="${LANE_CLAIMS_INSTANCE:-}"
+  lane="$(cat)"
+  if [[ -z "$me" ]] || ! lane_claims_spread_on; then
+    printf '%s\n' "$lane"
+    return 0
+  fi
+  printf '%s' "$lane" | jq -c --arg me "$me" \
+    --argjson seed "$LANE_CLAIMS_HASH_SEED" --argjson factor "$LANE_CLAIMS_HASH_FACTOR" \
+    --argjson mod "$LANE_CLAIMS_HASH_MODULUS" '
+    def lane_hash: explode | reduce .[] as $c ($seed; (. * $factor + $c) % $mod);
+    def lane_tier: [(.end_user // false), (.priority_tier // 0)];
+    def lane_mine: ((.claimed_by // "") | endswith("#" + $me));
+    def lane_rank($mine):
+      ("\(.repo // "")#\(.number // 0)" | lane_hash) as $item
+      | (((($item * $item) % $mod) * $item) % $mod + 1) * $mine % $mod;
+    if (.items | type) == "array" then
+      ($me | lane_hash | (. * .) % $mod + 1) as $mine
+      | .items |= (
+          [.[] | select(lane_mine)]
+          + ([.[] | select(lane_mine | not)]
+             | reduce .[] as $item ([];
+                 ($item | lane_tier) as $tier
+                 | if length > 0 and .[-1].tier == $tier
+                   then .[:-1] + [.[-1] | .items += [$item]]
+                   else . + [{tier: $tier, items: [$item]}] end)
+             | map(.items | sort_by(lane_rank($mine)))
+             | add // []))
+    else . end' 2>/dev/null || printf '%s\n' "$lane"
+}

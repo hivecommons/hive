@@ -21,7 +21,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   # Serialise per PR but never cancel: the evidence wait below runs up to
-  # 22.5 min, and every stage-label flip re-fires this workflow. With
+  # 20 min, and every stage-label flip re-fires this workflow. With
   # cancel-in-progress the check could never reach a verdict on a PR the
   # hive is actively staging (#16942). The queued run re-reads the mutable
   # PR state after the current one finishes, so fail-closed is preserved.
@@ -105,43 +105,70 @@ jobs:
             // The validator comes from the trusted base, which can predate
             // held verdicts: without the export nothing is ever held.
             const isHeldVerdict = typeof policy.isHeldVerdict === 'function' ? policy.isHeldVerdict : () => false;
-            const attempts = 90;
-            const intervalMs = 15000;
-            for (let attempt = 0; attempt < attempts; attempt++) {
-              try {
-                const verdict = await evaluate({github, context});
-                if (isHeldVerdict(verdict)) {
-                  // A hold is PR state, not a CI failure: the evidence is
-                  // green, so the check passes and says it is held. Holds
-                  // still block landing; every merge-group run re-checks them.
-                  core.notice(verdict);
-                  await core.summary.addHeading('Held: evidence green, not admitted').addRaw(verdict).write();
-                } else {
-                  core.info(verdict);
+            // The same holds for the bounded wait: a forward-merge PR carries
+            // this workflow onto a line whose base script has no
+            // waitForEvidence yet. It then waits on the same budget here and
+            // ends with the pending message itself.
+            const fallbackWaitMs = 20 * 60 * 1000;
+            const fallbackPollMs = 15 * 1000;
+            const waitForEvidence = typeof policy.waitForEvidence === 'function' ? policy.waitForEvidence : async ({onPending}) => {
+              const deadline = Date.now() + fallbackWaitMs;
+              for (;;) {
+                try {
+                  return await evaluate({github, context});
+                } catch (error) {
+                  if (!(error instanceof PendingEvidence) || Date.now() + fallbackPollMs > deadline) throw error;
+                  onPending(error.message);
+                  await new Promise(resolve => setTimeout(resolve, fallbackPollMs));
                 }
-                return;
-              } catch (error) {
-                if (error instanceof ProviderUnavailable) {
-                  await core.summary
-                    .addHeading('Admission blocked: DCO provider unavailable')
-                    .addRaw(error.message)
-                    .write();
-                  core.setFailed(error.message);
-                  return;
-                }
-                if (error instanceof ProviderVerdict) {
-                  // The PR's own provider is red (#18280): a per-PR verdict to
-                  // fix on the PR, reported plainly rather than as an
-                  // unhandled exception that reads like a broken workflow.
-                  await core.summary
-                    .addHeading('Admission blocked: ' + error.provider + ' is ' + error.conclusion + ' on this PR')
-                    .addRaw(error.message)
-                    .write();
-                  core.setFailed(error.message);
-                  return;
-                }
-                if (!(error instanceof PendingEvidence) || attempt === attempts - 1) throw error;
-                core.info(error.message);
-                await new Promise(resolve => setTimeout(resolve, intervalMs));
               }
+            };
+            const isEvidenceTimeout = error => typeof policy.EvidenceTimeout === 'function' && error instanceof policy.EvidenceTimeout;
+            try {
+              // The wait is a wall-clock budget kept inside timeout-minutes
+              // (EVIDENCE_WAIT_MINUTES in the script), so a provider that
+              // never reports ends this job as a named failure, never as a
+              // job-timeout cancellation with no reason (#26079).
+              const verdict = await waitForEvidence({github, context, onPending: message => core.info(message)});
+              if (isHeldVerdict(verdict)) {
+                // A hold is PR state, not a CI failure: the evidence is
+                // green, so the check passes and says it is held. Holds
+                // still block landing; every merge-group run re-checks them.
+                core.notice(verdict);
+                await core.summary.addHeading('Held: evidence green, not admitted').addRaw(verdict).write();
+              } else {
+                core.info(verdict);
+              }
+            } catch (error) {
+              if (error instanceof ProviderUnavailable) {
+                await core.summary
+                  .addHeading('Admission blocked: DCO provider unavailable')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              if (error instanceof ProviderVerdict) {
+                // The PR's own provider is red (#18280): a per-PR verdict to
+                // fix on the PR, reported plainly rather than as an
+                // unhandled exception that reads like a broken workflow.
+                await core.summary
+                  .addHeading('Admission blocked: ' + error.provider + ' is ' + error.conclusion + ' on this PR')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              if (isEvidenceTimeout(error)) {
+                // A provider never reported: nothing to fix on the PR. The
+                // message is what native-queue-policy-reevaluate.yml looks
+                // for when the evidence lands later.
+                await core.summary
+                  .addHeading('Admission blocked: an evidence provider did not report in time')
+                  .addRaw(error.message)
+                  .write();
+                core.setFailed(error.message);
+                return;
+              }
+              throw error;
             }
