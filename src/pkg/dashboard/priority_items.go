@@ -96,7 +96,7 @@ func priorityItemLabels(hub config.HubConfig) []string {
 // arrangeLanePriority stamps priority / priority_reasons on a lane's
 // offerable items and moves the priority items ahead, keeping each class in
 // the order it arrived in and leaving one slot for an ordinary item after
-// every the ordinary_after setting priority items so a long list of
+// every group of ordinary_after priority items, so a long list of
 // stars cannot starve the rest. With the rule off, or nothing marked, the
 // list is returned as it came.
 func (s *Server) arrangeLanePriority(items []clankerRoleWorkItem) []clankerRoleWorkItem {

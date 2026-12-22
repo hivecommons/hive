@@ -336,10 +336,11 @@ What it changes, and what it does not:
 - **Reviewer lane**: the offerable heads keep review-queue order inside each
   class, priority heads first. The page is cut after the ordering, so a
   starred head is on the first page however deep it sits in the review queue.
-- **The row says why.** Each lane row carries `priority: true` and
-  `priority_reasons`, and each `GET /api/stage-tracker` row carries
-  `priority_reasons`, so the board can show the same answer the lanes order
-  by.
+- **The row says why.** Each row of the issue lanes and the `reviewer` lane
+  carries `priority: true` and `priority_reasons`, and each
+  `GET /api/stage-tracker` row carries `priority_reasons`, so the board can
+  show the same answer the lanes order by. The `ci_queue` (ci-maintainer)
+  lane stamps neither field yet.
 - **Workers keep it.** `lane_claims_order` treats a run of priority rows as
   its own tier, so the per-worker spread shuffles inside the run and never
   across it. A worker script older than this change still shuffles the whole

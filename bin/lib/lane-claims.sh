@@ -329,11 +329,12 @@ def lane_claim_expiry:
 #          starred, end-user or high-priority item (hub.priority_items,
 #          hivecommons/hive#26224): without it in the key every row of a
 #          reviewer lane, and every PR row of an issue lane, was one run, so
-#          a starred PR was as likely to be walked last as first. The order is a pure function of the two, so
-#          one worker walks a given lane the same way every pass, and two
-#          workers start on different items. An item this worker's own
-#          instance still holds comes first: the hub answers the holder's own
-#          claim as a renewal, so a restarted worker resumes its item.
+#          a starred PR was as likely to be walked last as first. The order
+#          is a pure function of the two, so one worker walks a given lane
+#          the same way every pass, and two workers start on different
+#          items. An item this worker's own instance still holds comes
+#          first: the hub answers the holder's own claim as a renewal, so
+#          a restarted worker resumes its item.
 #   TRIES  a claim the hub did not confirm (unreachable, 5xx) is no reason to
 #          wait on that one item while others sit unclaimed: the entrypoint
 #          takes the next candidate, at most lane_claims_pass_tries
