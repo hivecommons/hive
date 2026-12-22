@@ -158,10 +158,6 @@
     .ham-head-cols .ham-seg.ham-head-tools { align-items: flex-start; }
     .ham-head-cols .ham-seg.ham-head-tools:has(> .ham-badges:empty) { display: none; }
     .ham-head-cols .ham-badges > :is(button, a) { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-    /* The short needs-human popover pill stays one line: breaking "needs
-       human decision" mid-pill grows a nested-PR row by a text line and a
-       landscape phone loses its second row (hivecommons/hive#17453). */
-    .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-needs-decision { white-space: nowrap; }
     .ham-badge-mod.ham-mod-ask { position: relative; }
     .ham-badge-mod .ham-mod-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
     .ham-head-cols .ham-badge { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -367,7 +363,6 @@
     /* A regression the hive is already working through: muted, never red. */
     .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge.ham-finisher-person { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     /* hive:unauthorized — the App lacks a permission for the next step; muted, never red: a person must take the step. */
     .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
     .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
@@ -412,8 +407,17 @@
        a trusted-author notice. No other item surface draws a second pill. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    /* 072 adoption chip (maintainer-policy, hive PR 14524): "waiting on @author (maintainer, offline 26h) — adopt?" */
+    /* 072 adoption STATUS chip (maintainer-policy, hive PR 14524): "waiting on
+       @author", "author-owned", "adoption blocked" — a description, not the
+       offer. Warn-tinted. */
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    /* The one adopt offer (2026-12-21): one word from STAGE_TRACKER_ADOPT_LABEL
+       and one danger tint from --status-error, whether it draws as the row's
+       badge, its inline lead button, its ⋯ menu item or the dialog primary.
+       No second adopt variant exists. */
+    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
+    .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     /* "held back · covered by #152": an issue the admission ladder withholds
@@ -497,9 +501,6 @@
 /* A done decision column that still names the blocker a person must
    clear while a covering PR drives the strip (hivecommons/docs#612). */
 .ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }
-/* The "needs human" pill is a button: click scrolls to the Needs human line. */
-.ham-needs-human-pill { cursor: pointer; font: inherit; }
-.ham-needs-human-pill:hover, .ham-needs-human-pill:focus-visible { text-decoration: underline; }
     .ham-seg.todo { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.5; }
     .ham-seg.blank { visibility: hidden; }
     .ham-sub { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); position: relative; }
@@ -1394,6 +1395,24 @@
     @media (prefers-reduced-motion: reduce) { .ham-row.ham-leaving { animation-name: ham-row-exit-rm; } .ham-row.ham-entering { animation: none; } }
     .ham-rm-preview .ham-row.ham-leaving { animation-name: ham-row-exit-rm; }
     .ham-rm-preview .ham-row.ham-entering { animation: none; }
+    /* A row whose set membership changed (not one that merely re-sorted).
+       An arrival takes one soft background flash over --ham-row-flash-ms and
+       settles; a departure is held in place, visibly marked, for
+       --ham-row-hold-ms before the collapse above runs — the next poll is the
+       only signal, so the hold is what lets the operator see the row go. One
+       fade, never a strobe (seizure safety). The visually hidden words carry
+       the meaning for assistive tech, so arrival and removal are never
+       conveyed by colour alone. */
+    .ham-row.ham-row-new { animation: ham-row-new var(--ham-row-flash-ms) ease-out both; }
+    @keyframes ham-row-new { from { background-color: color-mix(in srgb, var(--amber) 22%, transparent); } to { background-color: transparent; } }
+    .ham-row.ham-entering.ham-row-new { animation-name: ham-row-enter, ham-row-new; animation-duration: var(--ham-move-enter-ms), var(--ham-row-flash-ms); animation-timing-function: ease-out, ease-out; }
+    .ham-row.ham-row-new.static { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
+    .ham-row.ham-leaving.ham-held { animation: none; background-color: color-mix(in srgb, var(--muted) 16%, transparent); }
+    .ham-row-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    @media (prefers-reduced-motion: reduce) {
+      .ham-row.ham-row-new, .ham-row.ham-entering.ham-row-new { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
+    }
+    .ham-rm-preview .ham-row.ham-row-new, .ham-rm-preview .ham-row.ham-entering.ham-row-new { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
     /* Group-by-repo headers depart and arrive like rows (a header whose
        last row leaves collapses out beside it). */
     .ham-group.ham-leaving { overflow: hidden; pointer-events: none; position: static; animation: ham-row-exit var(--ham-move-exit-ms) var(--ham-move-ease) both; }

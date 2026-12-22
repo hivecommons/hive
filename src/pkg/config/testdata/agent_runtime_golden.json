@@ -235,6 +235,7 @@
         "DCO": {
           "Required": null
         },
+        "CoveredKeepOpen": null,
         "Engine": {
           "Mode": ""
         }

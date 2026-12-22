@@ -98,6 +98,9 @@ var clientSetterAllowlist = map[string]string{
 		"live reviewer and per-PR admission limits from config before submitting each verdict, " +
 		"including on a rebuilt client; the limiter is only read from that same submission, so " +
 		"the install always precedes the read",
+	"SetExternalVerdictReviewerLimitFunc": "owned by the same external verdict route, which installs the " +
+		"per-login reviewer limit resolver (sized from the login's granted reviewer runners) from the " +
+		"live config before submitting each verdict, including on a rebuilt client (#25951)",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

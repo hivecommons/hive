@@ -474,6 +474,29 @@ a reply. A bot that starts but never answers usually has an empty
 `allowed_users` (commands disabled) or, for Discord, a missing Message Content
 Intent.
 
+## Acting on an escalation
+
+Escalation email and push (`escalation.email`, `escalation.push`; design:
+[escalation-surfaces](design/escalation-surfaces.md)) are notify-only.
+Replying to the mail, or acknowledging the page in ntfy, Pushover or PagerDuty,
+changes nothing in the hive. Act on the surface that owns the decision:
+
+| Escalation | Severity | Where it links | How to act |
+|---|---|---|---|
+| `HUMAN DECISION NEEDED: owner/repo#N` (a review verdict needs a person) | `decision` | The pull request on GitHub | On the PR, as a trusted merger: an **Approve** or **Request changes** review, or, on a hive-authored PR, a comment `/hive decision approve <rationale>` or `/hive decision <instruction>`. The dashboard activity monitor offers the same decisions. See [who can answer, and how](adr/0019-escalation-over-stalling.md#current-action-boundary). |
+| A run checkpoint waited past `runs.wait_timeout_seconds` | `runs.wait_severity` (default `decision`) | The run's dashboard page, when `dashboard.public_url` is set | The run page, or an owner in chat: `!runs approve <key>` or `!runs reject <key> <reason>`. |
+| `Agent paused: <agent>` | `page` | No link | An owner in chat: `!resume <agent>`, or resume the agent on the dashboard. Read the pause reason in the message first. |
+| `Governor budget exhausted: kicks stopped` | `page` | No link | An owner changes or resets the budget in the dashboard's Governor settings, or waits for the window to end (the message says when). There is no chat command for it. |
+
+Two things to know when setting this up:
+
+- **Chat cannot answer a pull request verdict.** The [chat bots](#chat-bots-slack-socket-mode-telegram-matrix-teams)
+  accept `!runs approve` for run checkpoints only. Use GitHub or the dashboard
+  for a `HUMAN DECISION NEEDED` escalation.
+- **Push skips `decision` events by default.** `escalation.push.min_severity`
+  defaults to `page`, so `HUMAN DECISION NEEDED` reaches email but not a phone.
+  Set it to `decision` to be pushed for those too.
+
 ## RFC lifecycle notices (Discord bot)
 
 Set `notifications.discord.rfc_channel_id` (or the env var `HIVE_DISCORD_RFC_CHANNEL_ID`, which overrides it) together with `notifications.discord.bot_token` and the hive posts one line to that channel when an RFC issue in a managed repo:
@@ -702,6 +725,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.runRecheckSoak` | `status` |  |
 | `main.(*gapIssueFiler).CommentGap` | `status` | a repeat of a filed meeting knowledge gap, noted on its issue (second sighting, then every tenth) |
 | `main.postReviewAcknowledgements` | `status` |  |
+| `main.recordReviewDeltaRestamps` | `status` | the carried-verdict note posted when a review verdict is carried onto a head whose three-dot diff against the base is identical (#25873) |
 | `main.releaseGreenHold` | `status` | one note on the pass that removes a hold whose PR carries the opt-in release-when-green label (`escalation.release_when_green_label`) |
 | `main.improveGitHubFiler.Annotate` | `status` | the before/after measurement on a closed `betty-improve` issue |
 | `main.reviewFeedbackSweep.acknowledgeRules` | `status` |  |
@@ -733,6 +757,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).relayScannerNote` | `attention` | scanner PR note: an unchanged or edited note records a suppressed comment (#18451) |
 | `github.(*Client).remindAttention` | `attention` | attention-pilot reminder: at most one per unresolved episode per `reminder_interval`; write-back gate consulted first |
 | `github.(*Client).resolveDuplicateFixGroup` | `attention` |  |
+| `github.(*Client).parkFixerSupersededClaim` | `attention` | a fixer's superseded report the hive did not close on: one owner question per PR under its marker, then the `needs-human` park (#25979) |
 | `github.(*Client).upsertScannerNote` | `attention` | one scanner note per PR; a new comment only for the first note or when the author must act on a new head (#18451) |
 | `github.(*Client).warnProwLgtmUnbound` | `attention` | once per PR when the `prow/lgtm` status cannot be set (statuses write missing or failed) |
 | `github.attentionDelivery.Post` | `attention` | condition-episode page; live write-back policy rechecked before the write |

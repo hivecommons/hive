@@ -77,6 +77,16 @@ func (d *meetingsDashboard) CompanionAudio(ctx context.Context, id, user string,
 	return res, nil
 }
 
+func (d *meetingsDashboard) CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg dashboard.CompanionSegmentRequest) (any, error) {
+	res, err := d.mgr.CompanionSegment(ctx, id, user, asOwner, channel, seq, meetings.CompanionTextSegment{
+		StartMS: seg.StartMS, EndMS: seg.EndMS, SpeechEndMS: seg.SpeechEndMS, Text: seg.Text,
+	})
+	if err != nil {
+		return nil, companionDashboardError(err)
+	}
+	return res, nil
+}
+
 func (d *meetingsDashboard) CompanionReplies(ctx context.Context, id, user string, asOwner bool, after int64) (any, error) {
 	res, err := d.mgr.CompanionReplies(ctx, id, user, asOwner, after)
 	if err != nil {

@@ -15,6 +15,13 @@ set -euo pipefail
 # fallback therefore tries every plausible default socket — the current UID's,
 # dev's, and any /tmp/tmux-*/default — rather than assuming one of them.
 
+# What hosts the agent sessions, chosen by the same variable as in the manager
+# (crux/agent/tmux). crux-tmux takes tmux's command line and socket paths.
+TMUX_BIN=tmux
+if [ "$(printf '%s' "${CRUX_SESSION_BACKEND:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" = libghostty ]; then
+  TMUX_BIN=crux-tmux
+fi
+
 # Remember whether ttyd actually forwarded a session name. When it did not, the
 # fallback below picks a session the operator never asked for, and the resulting
 # "no tmux socket found" is a symptom several steps downstream of the real cause
@@ -143,7 +150,7 @@ list_available_sessions() {
     while IFS= read -r session; do
       [ -n "$session" ] || continue
       found="${found} ${session}"
-    done < <(tmux -S "$default_socket" list-sessions -F '#S' 2>/dev/null || true)
+    done < <("$TMUX_BIN" -S "$default_socket" list-sessions -F '#S' 2>/dev/null || true)
   done < <(default_socket_candidates)
   if [ -n "$found" ]; then
     echo "available sessions:${found}" >&2
@@ -289,7 +296,7 @@ socket_has_session() {
     owner_spec="${owner_uid}:${owner_gid}"
     run=(su-exec "$owner_spec")
   fi
-  "${run[@]}" tmux -S "$socket" has-session -t "$SESSION" 2>/dev/null
+  "${run[@]}" "$TMUX_BIN" -S "$socket" has-session -t "$SESSION" 2>/dev/null
 }
 
 find_tmux_socket() {
@@ -452,16 +459,16 @@ attach_with() {
   local exit_code=0 counted=0
   # Count this viewer in; the first one snapshots the options (see
   # TTYD_OPTS_SAVE). Only a viewer that was counted in counts itself out.
-  if "${run[@]}" tmux -S "$TMUX_SOCKET" \
+  if "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" \
       set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|+:#{@hive-ttyd-viewers},1}' \; \
       if-shell -F -t "$SESSION" '#{==:#{@hive-ttyd-viewers},1}' "$TTYD_OPTS_SAVE" 2>/dev/null; then
     counted=1
   fi
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" mouse on 2>/dev/null || true
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -t "$SESSION" history-limit "$TTYD_HISTORY_LIMIT" 2>/dev/null || true
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right "$TTYD_STATUS_RIGHT" 2>/dev/null || true
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right-length "$TTYD_STATUS_RIGHT_LENGTH" 2>/dev/null || true
-  "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-interval "$TTYD_STATUS_INTERVAL" 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -t "$SESSION" mouse on 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -t "$SESSION" history-limit "$TTYD_HISTORY_LIMIT" 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right "$TTYD_STATUS_RIGHT" 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-right-length "$TTYD_STATUS_RIGHT_LENGTH" 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -gt "$SESSION" status-interval "$TTYD_STATUS_INTERVAL" 2>/dev/null || true
   # #4399: hide tmux's unlabelled black-on-yellow copy-mode marker (its
   # "<top-line write time> [pos/total]" is what the issue could not parse) —
   # the labelled status line above carries the position instead. This is
@@ -470,7 +477,7 @@ attach_with() {
   # Server-wide by nature and deliberately not restored on detach: each agent
   # runs its own private tmux server, and the binding must persist so the
   # NEXT wheel scroll — possibly before any browser attach — also hides it.
-  "${run[@]}" tmux -S "$TMUX_SOCKET" bind-key -n WheelUpPane if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -eH' 2>/dev/null || true
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" bind-key -n WheelUpPane if-shell -F '#{||:#{pane_in_mode},#{mouse_any_flag}}' 'send-keys -M' 'copy-mode -eH' 2>/dev/null || true
   # #9941: the agent CLI owns the mouse, so a drag selects in the CLI, which
   # copies with an OSC 52 escape. tmux only ever forwards that escape — in
   # EITHER set-clipboard mode, per tmux(1) — when the attached client's
@@ -488,8 +495,8 @@ attach_with() {
   # User sessions keep the clipboard escape OFF (set at creation by the
   # runtime): a session must not write to the clipboard of whoever attaches.
   if [ "$IS_USER_SESSION" -ne 1 ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -s terminal-features ",${TERM:-xterm-256color}:clipboard" 2>/dev/null || true
-    "${run[@]}" tmux -S "$TMUX_SOCKET" set-option -s set-clipboard on 2>/dev/null || true
+    "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -s terminal-features ",${TERM:-xterm-256color}:clipboard" 2>/dev/null || true
+    "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" set-option -s set-clipboard on 2>/dev/null || true
   fi
   # Attached-client leak (dashboard showed "26 attached" on one session). When
   # the browser closes or reloads the terminal, ttyd sends its close signal
@@ -516,7 +523,7 @@ attach_with() {
   detach_this_client() {
     detached=1
     if [ -n "$attach_tty" ]; then
-      "${run[@]}" tmux -S "$TMUX_SOCKET" detach-client -t "$attach_tty" 2>/dev/null || true
+      "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" detach-client -t "$attach_tty" 2>/dev/null || true
     fi
   }
   # A viewer without the session's keyboard attaches read-only (-r): tmux
@@ -526,7 +533,7 @@ attach_with() {
     attach_flags=(-r)
   fi
   trap detach_this_client HUP TERM INT
-  "${run[@]}" tmux -S "$TMUX_SOCKET" attach-session ${attach_flags[@]+"${attach_flags[@]}"} -t "$SESSION" <&0 &
+  "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" attach-session ${attach_flags[@]+"${attach_flags[@]}"} -t "$SESSION" <&0 &
   attach_pid=$!
   # wait is interrupted (status > 128) when the trap fires. A hang-up ends the
   # attach on purpose, so it is not a failure whatever the client's own status
@@ -548,7 +555,7 @@ attach_with() {
   # Count this viewer out; the last one restores the snapshot. The trap stays
   # armed until then so a late hang-up cannot kill the script mid-count.
   if [ "$counted" -eq 1 ]; then
-    "${run[@]}" tmux -S "$TMUX_SOCKET" \
+    "${run[@]}" "$TMUX_BIN" -S "$TMUX_SOCKET" \
       set-option -t "$SESSION" -F @hive-ttyd-viewers '#{e|-:#{@hive-ttyd-viewers},1}' \; \
       if-shell -F -t "$SESSION" '#{e|<=:#{@hive-ttyd-viewers},0}' "$TTYD_OPTS_RESTORE" 2>/dev/null || true
   fi

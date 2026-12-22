@@ -66,7 +66,7 @@ jobs:
         with:
           node-version: '22'
       - name: Exercise native queue policy with mocked APIs
-        run: node --test .github/scripts/native-queue-policy.test.cjs .github/scripts/native-queue-settings.test.cjs .github/scripts/native-queue-tracker.test.cjs .github/scripts/diagnose-dco-provider.test.cjs
+        run: node --test .github/scripts/native-queue-policy.test.cjs .github/scripts/native-queue-reevaluate.test.cjs .github/scripts/native-queue-settings.test.cjs .github/scripts/native-queue-tracker.test.cjs .github/scripts/diagnose-dco-provider.test.cjs
       - name: Ensure YAML parser for workflow contracts
         run: |
           python3 -c 'import yaml' 2>/dev/null && exit 0

@@ -165,6 +165,79 @@ func parseVerificationMarkers(body string) []verification {
 	return out
 }
 
+// VerdictClaimVerifiedOpen reports whether the hive's own verification notes
+// on repo#number disprove a recorded merged verdict claim: the newest trusted
+// note with a recognized verdict says the issue is only partly addressed
+// (verdict=partial) and cites exactly the claim's pull request. Only a
+// ClaimSourceVerdict claim that is merged, non-closing and anchored by
+// FirstObservedAt is ever tested, and only notes the hive's own account
+// wrote after that first observation count — verifyCloseTimelineFacts applies
+// the same author and marker checks — so a verified-open label alone is not
+// proof about a different or newer claim. An unqualified PR reference means
+// the issue's repository; an empty claim PRRepo falls back to it. False on
+// no match, a mixed or complete verdict, a missing first observation, or an
+// unreadable timeline: the recorded claim then stands.
+func (c *Client) VerdictClaimVerifiedOpen(ctx context.Context, repo string, number int, claim IssueClaim) bool {
+	if c == nil || c.client == nil {
+		return false
+	}
+	if !claim.MergedPR || claim.Closing || claim.Source != ClaimSourceVerdict || claim.PRNumber <= 0 || claim.FirstObservedAt.IsZero() {
+		return false
+	}
+	events, err := c.IssueTimelineSince(ctx, repo, number, claim.FirstObservedAt)
+	if err != nil {
+		return false
+	}
+	issueRepo := strings.ToLower(strings.TrimSpace(repo))
+	claimRepo := strings.ToLower(strings.TrimSpace(claim.PRRepo))
+	if claimRepo == "" {
+		claimRepo = issueRepo
+	}
+	var verdicts []string
+	var cited []ChildRef
+	disagree := false
+	for _, ev := range events {
+		if ev.Event != "commented" || !c.IsHiveAuthorLogin(ev.Actor) {
+			continue
+		}
+		if isUnparkAcceptedReply(ev.Body) {
+			// The hive accepted an approval or decision and sent the issue
+			// back to work, so earlier verdicts no longer stand
+			// (hivecommons/hive#21752). A later note counts again.
+			verdicts, cited, disagree = nil, nil, false
+			continue
+		}
+		note := parseVerificationMarkers(ev.Body)
+		if len(note) == 0 {
+			continue
+		}
+		for _, v := range note {
+			// One note carrying both verdicts is ambiguous: fail closed.
+			if v.Verdict != note[0].Verdict {
+				disagree = true
+			}
+		}
+		verdicts = append(verdicts, note[len(note)-1].Verdict)
+		cited = nil
+		for _, v := range note {
+			cited = append(cited, v.PRs...)
+		}
+	}
+	if disagree || len(verdicts) == 0 || verdicts[len(verdicts)-1] != VerificationVerdictPartial {
+		return false
+	}
+	for _, ref := range cited {
+		refRepo := ref.Repo
+		if refRepo == "" {
+			refRepo = issueRepo
+		}
+		if ref.Number == claim.PRNumber && strings.EqualFold(refRepo, claimRepo) {
+			return true
+		}
+	}
+	return false
+}
+
 // verifyCloseAction is what the sweep does with one issue.
 type verifyCloseAction int
 

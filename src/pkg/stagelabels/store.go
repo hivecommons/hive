@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 // DefaultStateDir matches the review swarm's durable data dir (the PVC on a
@@ -63,14 +65,23 @@ type Record struct {
 	// StallReason, StallHead, StallCycles, StallAction and StallAt are the
 	// stall-budget ledger (pkg/stallfallback): the reason class whose cycle
 	// budget was spent, the head it counted on, the cycle count at the time,
-	// the fallback that ran and when. One record holds the last fallback; a
-	// new reason or head replaces it. StallAction "needs-human" is terminal:
-	// no stage pass falls back on that reason and head again.
+	// the fallback that ran and when. The scalar fields describe the LATEST
+	// fallback; a new reason or head replaces them. StallAction
+	// "needs-human" is terminal: no stage pass falls back on that reason and
+	// head again.
 	StallReason string    `json:"stall_reason,omitempty"`
 	StallHead   string    `json:"stall_head,omitempty"`
 	StallCycles int       `json:"stall_cycles,omitempty"`
 	StallAction string    `json:"stall_action,omitempty"`
 	StallAt     time.Time `json:"stall_at,omitempty"`
+	// StallActionsByReason maps every reason class that has already spent
+	// its fallback on StallHead to the action it ran, so alternating reasons
+	// on one commit cannot re-run a finished handoff. It lives for the
+	// current StallHead only: a head change drops every entry, because a new
+	// revision restarts every stall budget. The scalar fields above still
+	// describe the latest entry and let upgraded stores read a legacy record
+	// written before this map existed.
+	StallActionsByReason map[string]string `json:"stall_actions_by_reason,omitempty"`
 	// UnblockedAt is when the blocked sweep last lifted the item's block
 	// (hivecommons/hive#15779). A blocked issue has no stage, so the lift
 	// leaves a stage-less record carrying only this time until the next
@@ -292,6 +303,17 @@ type Record struct {
 	// An out-of-cycle fact (a claim, its release, a start mark) consults it
 	// so a PR that still covers the issue is not forgotten between sweeps.
 	CoveringPR string `json:"covering_pr,omitempty"`
+	// DirectionAt is when the owner direction standing on this issue was
+	// recorded (the hive's accepted `/hive decision` / `/hive approve`
+	// reply), as the last issue stage sweep read it; zero when the issue
+	// carries none. DirectionAnsweredAt is the DirectionAt a pull request
+	// opened after it has since covered: that direction is spent, and only
+	// a newer one makes the issue work again (StandingDirectionAt,
+	// hivecommons/hive#25980). DirectionAnsweredAt outlives the stage, so a
+	// claim or churn record ageing out of the ledger cannot re-offer a
+	// direction that was already worked.
+	DirectionAt         time.Time `json:"direction_at,omitempty"`
+	DirectionAnsweredAt time.Time `json:"direction_answered_at,omitempty"`
 	// TriageClearedAt is when the hive's stage write last took the
 	// reporter-trust awaiting label (`needs-triage`) off this issue once
 	// its stage settled triage (hivecommons/hive#14586). Zero when the hive
@@ -930,12 +952,22 @@ func NewStore(path string, now func() time.Time) *Store {
 }
 
 // markSeenSaved notes the LastSeen the file now holds for every record.
-// Caller holds s.mu.
+// Keys that have left the store keep their tombstone (see dropTombstone),
+// so a peer pod's stale copy of a record this process dropped is not
+// adopted back by the next merge. Tombstones live in memory only: they are
+// needed for the length of one rollout overlap, not across restarts, and
+// they are replaced the moment the key returns. Caller holds s.mu.
 func (s *Store) markSeenSaved() {
-	s.seenSaved = make(map[string]time.Time, len(s.items))
-	for k, r := range s.items {
-		s.seenSaved[k] = r.LastSeen
+	seen := make(map[string]time.Time, len(s.items)+len(s.seenSaved))
+	for k, at := range s.seenSaved {
+		if _, live := s.items[k]; !live {
+			seen[k] = at
+		}
 	}
+	for k, r := range s.items {
+		seen[k] = r.LastSeen
+	}
+	s.seenSaved = seen
 }
 
 var (
@@ -944,8 +976,12 @@ var (
 )
 
 // Shared returns the process-wide store backed by StatePath, loading it on
-// first use. A missing or unreadable file starts empty: the only effect is
-// that stalled timers restart from this cycle.
+// first use. A missing or unreadable file starts empty, which resets every
+// persisted per-item state the record carries — stall and quiet clocks,
+// regression/stall/entry comment deduplication, nudge counts and caps,
+// adoption and supersession marks, sticky yield flags — not just the stall
+// timers; a torn file is usually a sign two pods wrote it at once, which
+// Save no longer allows (hivecommons/hive#25959).
 func Shared() *Store {
 	sharedOnce.Do(func() {
 		sharedStore = NewStore(StatePath, nil)
@@ -988,6 +1024,15 @@ func (s *Store) Load() error {
 }
 
 // Save writes the store if anything changed since the last Save/Load.
+//
+// The write is safe across a hosted-spoke rolling update
+// (hivecommons/hive#25959): a rollout runs two pods over one ReadWriteMany
+// /data, so Save first takes a best-effort cross-process lock on the
+// store's lock file, then re-reads the file and merges whatever the other
+// pod persisted since this process's last write (mergeFromDiskLocked), then
+// replaces the file through pkg/atomicfile — a unique temp name, fsync,
+// rename and a directory sync, where the old fixed path+".tmp" let two pods
+// rename each other's partial write into place and publish torn JSON.
 func (s *Store) Save() error {
 	if s == nil || s.path == "" {
 		return nil
@@ -997,6 +1042,10 @@ func (s *Store) Save() error {
 	if !s.dirty {
 		return nil
 	}
+	if unlock := s.lockStore(); unlock != nil {
+		defer unlock()
+	}
+	s.mergeFromDiskLocked()
 	data, err := json.MarshalIndent(s.items, "", "  ")
 	if err != nil {
 		return err
@@ -1004,11 +1053,7 @@ func (s *Store) Save() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
+	if err := atomicfile.WriteFile(s.path, data, 0o644); err != nil {
 		return err
 	}
 	s.markSeenSaved()
@@ -2863,13 +2908,18 @@ const StallActionNeedsHuman = "needs-human"
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new
 // revision restarts the stall budget. A record with no head (an issue) is
-// matched by reason alone.
+// matched by reason alone. The per-reason map answers first; a record
+// persisted before it existed falls back to the single scalar entry.
 func (r Record) StallFallbackFor(reason, head string) (string, bool) {
-	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != ReasonClass(reason) {
-		return "", false
-	}
 	head, recorded := strings.TrimSpace(head), strings.TrimSpace(r.StallHead)
 	if head != "" && recorded != "" && recorded != head {
+		return "", false
+	}
+	class := ReasonClass(reason)
+	if action, ok := r.StallActionsByReason[class]; ok && strings.TrimSpace(action) != "" {
+		return action, true
+	}
+	if strings.TrimSpace(r.StallAction) == "" || ReasonClass(r.StallReason) != class {
 		return "", false
 	}
 	return r.StallAction, true
@@ -2877,7 +2927,9 @@ func (r Record) StallFallbackFor(reason, head string) (string, bool) {
 
 // NoteStallFallback records that action ended a spent stall budget for
 // reason's class on head at cycles. It is the ledger pkg/stallfallback reads
-// to perform a fallback once per reason and head.
+// to perform a fallback once per reason and head: the per-reason map keeps
+// every reason class that has spent its fallback on the recorded head, while
+// the scalar fields describe the latest entry.
 func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2885,11 +2937,31 @@ func (s *Store) NoteStallFallback(key, reason, head, action string, cycles int, 
 	if !ok || strings.TrimSpace(action) == "" {
 		return
 	}
+	head = strings.TrimSpace(head)
+	// Copy on write: Store.Get returns Record values whose maps can still
+	// share backing storage with the store, so the prior map is never
+	// mutated in place. On a head change the map starts empty: a new
+	// revision restarts every reason's budget.
+	actions := make(map[string]string, len(r.StallActionsByReason)+1)
+	if head == strings.TrimSpace(r.StallHead) {
+		for class, spent := range r.StallActionsByReason {
+			actions[class] = spent
+		}
+		if prior := strings.TrimSpace(r.StallAction); prior != "" {
+			if class := ReasonClass(r.StallReason); class != "" {
+				if _, ok := actions[class]; !ok {
+					actions[class] = prior
+				}
+			}
+		}
+	}
+	actions[ReasonClass(reason)] = strings.TrimSpace(action)
 	r.StallReason = ReasonClass(reason)
-	r.StallHead = strings.TrimSpace(head)
+	r.StallHead = head
 	r.StallCycles = cycles
 	r.StallAction = strings.TrimSpace(action)
 	r.StallAt = now
+	r.StallActionsByReason = actions
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3411,11 +3483,55 @@ func (s *Store) SetCoveringPR(key, prKey string) {
 	s.dirty = true
 }
 
+// StandingDirectionAt is when the owner direction that still makes this
+// issue work was recorded: Record.DirectionAt while no pull request opened
+// after it has covered the issue, zero otherwise (no direction, or one
+// already answered).
+func (r Record) StandingDirectionAt() time.Time {
+	if r.DirectionAt.IsZero() || !r.DirectionAt.After(r.DirectionAnsweredAt) {
+		return time.Time{}
+	}
+	return r.DirectionAt
+}
+
+// NoteDirection records the owner direction the issue stage sweep read on
+// key: at is when it was recorded (zero when the issue carries none), and
+// answered says a pull request opened after it covers the issue, which
+// spends it. A record is created when key has none, so the direction is
+// known before the issue is first staged. An answered direction is never
+// un-answered by a later read that no longer sees the covering pull
+// request, and a read that carries no direction keeps the answered mark.
+// It reports whether the direction standing on key changed.
+func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok && at.IsZero() {
+		return false
+	}
+	before := r.StandingDirectionAt()
+	next := r
+	next.DirectionAt = at
+	if answered && at.After(next.DirectionAnsweredAt) {
+		next.DirectionAnsweredAt = at
+	}
+	if ok && next.DirectionAt.Equal(r.DirectionAt) && next.DirectionAnsweredAt.Equal(r.DirectionAnsweredAt) {
+		return false
+	}
+	if next.LastSeen.IsZero() {
+		next.LastSeen = s.now()
+	}
+	s.items[key] = next
+	s.dirty = true
+	return !next.StandingDirectionAt().Equal(before)
+}
+
 // Forget drops key (closed/merged item), lift record included.
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.items[key]; ok {
+		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true
 	}
@@ -3436,10 +3552,14 @@ func (s *Store) ForgetStage(key string) {
 
 // forgetStageLocked is ForgetStage with s.mu held and the record in hand.
 func (s *Store) forgetStageLocked(key string, r Record) {
-	if r.UnblockedAt.IsZero() {
+	// The answered-direction mark outlives the stage like the lift does:
+	// an issue that derives no stage for a while (likely-done, blocked)
+	// must not come back offering a direction that was already worked.
+	if r.UnblockedAt.IsZero() && r.DirectionAt.IsZero() && r.DirectionAnsweredAt.IsZero() {
+		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 	} else {
-		s.items[key] = Record{UnblockedAt: r.UnblockedAt, LastSeen: s.now()}
+		s.items[key] = Record{UnblockedAt: r.UnblockedAt, DirectionAt: r.DirectionAt, DirectionAnsweredAt: r.DirectionAnsweredAt, LastSeen: s.now()}
 	}
 	s.resetDampenerLocked(key)
 	delete(s.dampenerHead, key)
@@ -3518,6 +3638,7 @@ func (s *Store) Prune(maxAge time.Duration) int {
 			c = trustCutoff
 		}
 		if r.LastSeen.Before(c) {
+			s.dropTombstone(k, now)
 			delete(s.items, k)
 			delete(s.dampener, k)
 			delete(s.dampenerHead, k)

@@ -83,6 +83,10 @@ type externalVerdictsSection struct {
 	Grants               []config.ExternalVerdictGrant `json:"grants"`
 	ReviewerLimitPerHour int                           `json:"reviewer_limit_per_hour"`
 	PRLimitPerHour       int                           `json:"pr_limit_per_hour"`
+	// The two review rates that scale the limits above: complete reviews an
+	// hour per granted reviewer runner, and per PR.
+	ReviewsPerRunnerPerHour int `json:"reviews_per_runner_per_hour"`
+	PRReviewsPerHour        int `json:"pr_reviews_per_hour"`
 }
 
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
@@ -148,6 +152,9 @@ func reviewSectionResponse(cfg *config.Config) reviewSection {
 		Grants:               rc.ExternalVerdicts.Grants,
 		ReviewerLimitPerHour: reviewerLimit,
 		PRLimitPerHour:       prLimit,
+
+		ReviewsPerRunnerPerHour: rc.ExternalVerdicts.EffectiveReviewsPerRunnerPerHour(),
+		PRReviewsPerHour:        rc.ExternalVerdicts.EffectivePRReviewsPerHour(),
 	}
 	if out.ExternalVerdicts.Grants == nil {
 		out.ExternalVerdicts.Grants = []config.ExternalVerdictGrant{}
@@ -863,6 +870,9 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspective
 		Enabled:              in.Enabled,
 		ReviewerLimitPerHour: in.ReviewerLimitPerHour,
 		PRLimitPerHour:       in.PRLimitPerHour,
+
+		ReviewsPerRunnerPerHour: in.ReviewsPerRunnerPerHour,
+		PRReviewsPerHour:        in.PRReviewsPerHour,
 	}
 	// The limits are validated whatever the switch says, so a typo is
 	// reported when it is saved rather than when the route later refuses a

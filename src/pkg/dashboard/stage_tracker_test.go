@@ -145,6 +145,7 @@ func TestHumanizeStageReason(t *testing.T) {
 		"check-failure":                      "CI failed",
 		"status-error":                       "CI failed",
 		"check-timed_out":                    "CI failed (timed out)",
+		"check-cancelled:rerun":              "CI re-run (cancelled check)",
 		"check-failing:lint":                 "CI failed: lint",
 		"status-failing:tests":               "CI failed: tests",
 		"ci-red":                             "CI failed",

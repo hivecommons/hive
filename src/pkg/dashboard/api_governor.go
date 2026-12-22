@@ -413,8 +413,10 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// actually in force.
 			"contribute_cooldown_enabled": cfg.Hub.IsContributeCooldownEnabled(),
 			"contribute_cooldown_hours":   cfg.Hub.ContributeCooldownHoursOrDefault(),
-			// contribute.max_parallel_fixes / contribute.min_focus_window
-			// (hivecommons/hive#12436): the per-contributor red-PR fix budget.
+			// contribute.max_parallel_fixes / contribute.min_focus_window:
+			// the red-PR fix budget. The sub-session cap is per relay
+			// connection (hivecommons/hive#25905); the focus window stays
+			// per contributor (hivecommons/hive#12436).
 			"contribute_max_parallel_fixes": cfg.Contribute.EffectiveMaxParallelFixes(),
 			"contribute_min_focus_window":   cfg.Contribute.MinFocusWindow,
 			"contribute_delegatable_roles":  normalizeContributeDelegatableRoles(cfg.Hub.ContributeDelegatableRoles),
@@ -429,6 +431,14 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// the cap itself.
 			"clanker_agent_runners":         s.clankerRunnerCounts(time.Now()),
 			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
+			// The deliberate exclusions (role -> reason): the only roles no
+			// setting can make runnable. Everything else follows the
+			// configured agents, so the exclusion is shown as a rule rather
+			// than left as an absence from the list above.
+			"clanker_agent_roles_never_runnable": config.ClankerNeverRunnableRoles(),
+			// Permitted roles and grants whose agent is no longer configured.
+			// They admit nobody; the settings view lists them for removal.
+			"clanker_agent_orphans": cfg.ClankerAgentOrphans(),
 			// Which roles have a work lane a Clanker can actually be handed
 			// (review queue, issue lane, CI queue) and which have none, with the reason
 			// (clanker_role_lanes.go, hivecommons/hive#25060). The dashboard
@@ -2010,6 +2020,17 @@ func clankerAgentRoleLaneChoices(cfg *config.Config) map[string]clankerLane {
 			continue
 		}
 		out[name] = resolveClankerLane(cfg, name)
+	}
+	// Every role the choice list offers carries a lane answer, including a
+	// role offered under an agent's Role rather than its name: the settings
+	// view says what a ClankeR for each one can actually be handed.
+	for _, role := range cfg.ClankerAgentRoleCandidates() {
+		if _, ok := out[role]; ok {
+			continue
+		}
+		if name, _, ok := cfg.AgentForRole(role); ok {
+			out[role] = resolveClankerLane(cfg, name)
+		}
 	}
 	return out
 }

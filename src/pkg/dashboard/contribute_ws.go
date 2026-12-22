@@ -1805,8 +1805,9 @@ type ContributeWSHub struct {
 	clankerReviewQueue  func(time.Time) ([]ghpkg.ReviewQueueEntry, error)
 	clankerReviewSubmit func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
 	clankerReviewRun    func(func())
-	// fixSched is the per-contributor red-PR fix scheduler behind stage 072
-	// (hivecommons/hive#12436; contribute_fixqueue.go). fixOwners maps a
+	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
+	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
+	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
 	// lower-cased username to the PR keys in their queue so Resolve can find
 	// the owner without a GitHub call. fixDispatched is a test hook.
 	fixQueueMu    sync.Mutex
@@ -1822,6 +1823,18 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
+	// connection's held count, previewing, booking and sending — because that
+	// count is derived, not authoritative: a dispatch occupies its
+	// connection's slots only once sendFixTaskFor records it there, so two
+	// concurrent passes aimed at one relay (a nudge, a refill, the relay's own
+	// `ready`) could both read an empty slot set and book two fix tasks for
+	// one connection's capacity (hivecommons/hive#25905). The send stays
+	// inside the lock so the next pass sees the task the last one booked. It
+	// is the outermost fix lock: c.mu, fixSendMu, fixQueueMu, h.mu.RLock
+	// (heldFixTaskIDs walks h.connections) and the scheduler are taken under
+	// it, never it under them.
+	fixDispatchMu sync.Mutex
 	// directionRequests is the recorded author-direction store
 	// requeueDirectedWork reads. Nil means the process-wide
 	// review.DefaultHumanChangeRequests(); a test hook.
@@ -5588,7 +5601,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		h.revokeLease(identityOf(contributor), msg.TaskID)
 		h.auditRelay(contributor, agentaudit.AuditRelayTaskDeclined, declined, "reason", auditRelayText(msg.Reason))
 		if msg.Reason == taskDeclinedOutOfScope {
-			h.unrecordAssignment(accountOf(contributor), assignedAt)
+			h.unrecordAssignment(tierMeterKey(contributor), assignedAt)
 		}
 		h.logger.Info("[contribute-ws] task declined by contributor preflight",
 			"username", contributor.profile.GitHubUsername,

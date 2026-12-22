@@ -9,10 +9,17 @@
        have no controls to take action, others have too many."
 
        Now every gated row carries exactly ONE segmented pill:
-         [👤 Needs human · <reasons>] [verb] [verb] [verb] [… more]
-       The status segment names why (review / decision / sentinel / hold,
-       comma-separated when they stack) and carries the reviewer's question
-       or the sentinel rule as its hover and popover; the verb segments are
+         [👤 Needs human] [verb] [verb] [verb] [… more]
+       The status segment's word never varies ("Needs human") and its
+       accessible name is always "Needs human"; why the row is parked
+       (review / decision / sentinel / hold / the server's finisher) rides
+       data-ham-gate-reasons, the hover and the decision popover — never a
+       second pill elsewhere on the row (operator, 2026-12-21: the same fact
+       showed as "🧑 needs a person", "Needs human · decision", a lowercase
+       "needs human" modifier pill and a "Needs human decision" chevron).
+       A row a person must finish that is not parked at a gate
+       (stageTrackerNeedsHumanOnlyHtml) draws the same component, word and
+       accessible name without verbs; the verb segments are
        the fixed set for those reasons (STAGE_TRACKER_GATE_VERBS), unioned
        and de-duplicated, at most STAGE_TRACKER_GATE_VISIBLE visible with the
        rest behind a `…` menu. "Needs human" is never a chevron word: the lit
@@ -174,19 +181,104 @@
       });
       return out;
     }
-    // Pure: the status segment's words — "Needs human · review, hold".
-    function stageTrackerHumanGateStatusText(reasons, item) {
-      // The sentinel is the row's own badge, so the status segment does not
-      // repeat its word. The reason still rides the gate for its verbs,
-      // hover and data attribute. While the badge is deferred to the merge
-      // queue the word stays here: Confirm safe never shows unexplained.
-      const badgeDeferred = !!item && Array.isArray(item.deferred_modifiers) && item.deferred_modifiers.indexOf('sentinel') >= 0;
-      const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel' || badgeDeferred);
-      return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
+    // Pure: the status segment's words. Always the one label "Needs human":
+    // the operator saw the same fact as "🧑 needs a person", "Needs human ·
+    // decision", a lowercase "needs human" modifier pill and a
+    // "Needs human decision" chevron in different positions on one row
+    // (2026-12-21: "consolidate to 1 way to pin and show it"). Why the row
+    // is parked (review / decision / sentinel / hold) rides the
+    // data-ham-gate-reasons attribute, the hover and the decision popover,
+    // never a second word inside the pill. `reasons` is still accepted so
+    // every caller passes the one computed list.
+    function stageTrackerHumanGateStatusText(reasons) {
+      return STAGE_TRACKER_GATE_WORD;
     }
-    // Pure: the status segment's hover — one line per reason.
-    function stageTrackerHumanGateTip(reasons) {
-      return (reasons || []).map(r => r.key + ': ' + r.tip).join('\n');
+    // Pure: the status segment's hover — one line per reason, then the
+    // server's finisher fact when the row carries one (it is no longer a
+    // second chip of its own).
+    function stageTrackerHumanGateTip(reasons, item) {
+      const lines = (reasons || []).map(r => r.key + ': ' + r.tip);
+      const why = stageTrackerFinisherWhy(item);
+      if (why) lines.push('finishing: ' + why);
+      return lines.join('\n');
+    }
+    // The server's "a person must finish this" reason (payload finisher,
+    // from the status refresh rather than the current step). '' otherwise.
+    function stageTrackerFinisherWhy(item) {
+      if (!item || item.finisher !== 'person') return '';
+      const why = [item.finisher_verb, item.finisher_reason].filter(Boolean).join(' — ');
+      return 'Hive cannot finish this on its own' + (why ? ': ' + why : '');
+    }
+    // The one pill's status segment: the person icon plus the one word. Both
+    // the gated pill and a finisher-only row draw it, so every needs-human
+    // indicator on a row is the same component with the same accessible name.
+    function stageTrackerNeedsHumanInnerHtml() {
+      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
+      return `${ico}<span class="ham-mod-word">${esc(STAGE_TRACKER_GATE_WORD)}</span>`;
+    }
+    // Pure: the one computed "this row waits on a person" fact. Every
+    // needs-human pill on a row is decided here, so the needs_human flag,
+    // the needs-human / needs-decision modifiers, the human-gate reason list
+    // and the server's finisher cannot each grow a pill of their own.
+    //   { gate: true, reasons }  — the row draws the segmented gate pill
+    //   { gate: false, tip }     — it draws the same pill without verbs
+    //   null                     — no needs-human pill at all
+    function stageTrackerNeedsHumanOf(item) {
+      if (!item) return null;
+      const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(item) : [];
+      if (reasons.length) return { gate: true, reasons, tip: stageTrackerHumanGateTip(reasons, item) };
+      const tip = stageTrackerNeedsHumanOnlyTip(item);
+      return tip ? { gate: false, reasons: [], tip } : null;
+    }
+    // Pure: the reason for a row that waits on a person but not at a gate —
+    // the server's finisher: 'person', or a needs-human / needs-decision
+    // input whose gate a more specific pill (unauthorized, a structured
+    // blocker …) names instead. '' when the row waits on nobody.
+    function stageTrackerNeedsHumanOnlyTip(item) {
+      if (!item || item.advisory || item.superseded || item.superseded_by || item.adopted_by || item.state === 'closed') return '';
+      if (Number(item.stage) >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110)) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      if (mods.indexOf('merged') >= 0 || mods.indexOf('draft') >= 0) return '';
+      const asked = item.needs_human === true || mods.some(m => STAGE_TRACKER_ASK_MODS.indexOf(m) >= 0);
+      let tip = stageTrackerFinisherWhy(item);
+      if (!tip && asked) {
+        const ask = (typeof stageTrackerHumanAttentionOf === 'function' && stageTrackerHumanAttentionOf(item))
+          || (typeof stageTrackerNeedsHumanAsk === 'function' && stageTrackerNeedsHumanAsk(item)) || null;
+        const why = item.needs_human_why || {};
+        tip = String((ask && (ask.reason || ask.question)) || why.reason || item.caption || '').trim() || 'Automated work is exhausted; a person must act.';
+      }
+      return tip;
+    }
+    // Pure: the whole status-only pill for a row a person must finish that
+    // is not parked at a gate. Same .ham-human-gate component, word and
+    // accessible name as the gated pill; it carries no verbs, so the row
+    // keeps its own lead action beside it.
+    function stageTrackerNeedsHumanOnlyHtml(item) {
+      const fact = stageTrackerNeedsHumanOf(item);
+      if (!fact || fact.gate) return '';
+      const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
+      const tip = fact.tip;
+      const folded = mods.filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) >= 0).map(m => STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' '));
+      const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
+      const inner = stageTrackerNeedsHumanInnerHtml();
+      const fullTip = tip + (folded.length ? ' · also flagged: ' + folded.join(', ') : '');
+      // The same decision popover every parked row opens, when the server
+      // supplies an ask for this one (needs_human_why / human_attention).
+      const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
+      const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
+        ? stageTrackerDecisionTriggerHtml(ask, inner, fullTip, 'ham-gate-status ham-mod-ask')
+        : stageTrackerGateStatusSpan(fullTip, STAGE_TRACKER_GATE_WORD, inner);
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate ham-human-gate-only', '', STAGE_TRACKER_GATE_WORD, status);
+    }
+    // The gate pill's two shared fragments, so the gated pill and the
+    // status-only pill cannot drift apart in class string, aria-label or
+    // wrapper shape: the status span (no decision popover to open) and the
+    // outer group wrapper. `attrs` is pre-escaped extra attributes.
+    function stageTrackerGateStatusSpan(tip, label, inner) {
+      return `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(label)}">${inner}</span>`;
+    }
+    function stageTrackerGateWrapHtml(key, cls, attrs, label, body) {
+      return `<span class="${cls}" data-ham-gate="${esc(key)}"${attrs} role="group" aria-label="${esc(label)}">${body}</span>`;
     }
     // Pure: whether a verb is enabled for this viewer and why not. The
     // row's own lead actions (server-judged delegate, approve) are trusted
@@ -232,7 +324,8 @@
     function stageTrackerHumanGateHtml(item, shown, nowMs, subRows, opts) {
       shown = shown || item;
       if (!item) return '';
-      const reasons = stageTrackerHumanGateReasons(shown);
+      const fact = stageTrackerNeedsHumanOf(shown);
+      const reasons = fact && fact.gate ? fact.reasons : [];
       if (!reasons.length) return '';
       // A secondary row of a shared PR (drawn under another issue's row,
       // hivecommons/hive#17333) never carries the gate: the primary row
@@ -261,10 +354,9 @@
       // "nothing to act on" is never drawn (hivecommons/hive#18769).
       const verbs = stageTrackerHumanGateVerbs(reasons, shown, modelVerbs);
       const offered = verbs.filter(v => v.model || typeof stageTrackerGateAccepts !== 'function' || stageTrackerGateAccepts(item, v.id));
-      const text = stageTrackerHumanGateStatusText(reasons, shown);
-      const tip = stageTrackerHumanGateTip(reasons);
-      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      const inner = `${ico}<span class="ham-mod-word">${esc(text)}</span>`;
+      const text = stageTrackerHumanGateStatusText(reasons);
+      const tip = stageTrackerHumanGateTip(reasons, shown);
+      const inner = stageTrackerNeedsHumanInnerHtml();
       // Every needs-human row opens the one popover (hivecommons/hive#24141
       // P1-1): the server's needs_human_why is enough, so a row with no
       // decision question is not left with a hover-only explanation. On the
@@ -273,7 +365,7 @@
       const ask = typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(shown) : null;
       const status = ask && typeof stageTrackerDecisionTriggerHtml === 'function'
         ? stageTrackerDecisionTriggerHtml(ask, inner, tip, 'ham-gate-status ham-mod-ask')
-        : `<span class="ham-gate-status ham-mod-ask" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}">${inner}</span>`;
+        : stageTrackerGateStatusSpan(tip, text, inner);
       const visibleCount = stageTrackerHumanGateVisible();
       const shownVerbs = offered.slice(0, visibleCount);
       const moreVerbs = offered.slice(visibleCount);
@@ -289,7 +381,7 @@
       const flightWhy = typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '';
       const flightWord = flightWhy ? String(stageTrackerMidFlightOf(shown).text).trim() : '';
       const wait = flightWhy ? `<span class="ham-gate-wait" data-ham-gate-wait="${esc(String(stageTrackerMidFlightOf(shown).kind || ''))}" title="${esc(flightWhy)}" role="status">waiting on ${esc(flightWord)}</span>` : '';
-      return `<span class="ham-human-gate" data-ham-gate="${esc(key)}" data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}" role="group" aria-label="${esc(text + (flightWord ? ' — waiting on ' + flightWord : ''))}">${status}${wait}${acts}${more}</span>`;
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + wait + acts + more);
     }
     // The pill's optimistic state after one of its verbs ran: the status
     // reads "settling…" until the next snapshot re-renders the row.

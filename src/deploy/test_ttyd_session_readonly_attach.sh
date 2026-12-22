@@ -83,7 +83,9 @@ st = os.stat(path)
 print(fmt.replace("%u", str(st.st_uid)).replace("%g", str(st.st_gid)).replace("%a", oct(stat.S_IMODE(st.st_mode))[2:]))
 PY
 EOF
-chmod +x "${STUB_BIN}/su-exec" "${STUB_BIN}/tmux" "${STUB_BIN}/stat"
+# The same fake as crux-tmux, which hosts the sessions on libghostty.
+sed 's/echo "attach-session/echo "crux-tmux attach-session/' "${STUB_BIN}/tmux" > "${STUB_BIN}/crux-tmux"
+chmod +x "${STUB_BIN}/su-exec" "${STUB_BIN}/tmux" "${STUB_BIN}/crux-tmux" "${STUB_BIN}/stat"
 
 token() {
   python3 -c 'import hashlib, hmac, sys
@@ -142,5 +144,11 @@ if [ -z "$OUT" ] && grep -q "attach not authorised" "${WORK}/stderr"; then
 else
   fail "a write token without the attach token is still refused" "${OUT:-$(cat "${WORK}/stderr")}"
 fi
+
+OUT="$(CRUX_SESSION_BACKEND=libghostty run "$ATTACH_TOKEN")"
+case "$OUT" in
+  "crux-tmux attach-session -r -t ${SESSION}") pass "CRUX_SESSION_BACKEND=libghostty attaches through crux-tmux, still read-only" ;;
+  *) fail "CRUX_SESSION_BACKEND=libghostty attaches through crux-tmux, still read-only" "${OUT:-never attached: $(cat "${WORK}/stderr")}" ;;
+esac
 
 finish

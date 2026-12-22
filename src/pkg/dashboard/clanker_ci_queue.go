@@ -351,7 +351,7 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 			FixerQueueStatus:   c.fixer,
 		}
 		if claims != nil {
-			if claim, held := claims.liveClaim(role, c.repo, c.pr.Number); held {
+			if claim, ok := claims.claimRecord(role, c.repo, c.pr.Number); ok {
 				item.ClaimedBy = claim.Holder
 				item.ClaimExpiresAt = claim.ExpiresAt
 			}

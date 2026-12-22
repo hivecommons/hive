@@ -37,8 +37,9 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// behind the read-only GET /api/evidence/summary aggregate
 	// (hivecommons/hive#12063), plus pkg/hivestate for the state-snapshot time
 	// series behind the nous self-report and fleet report (hivecommons/hive#12339),
-	// plus pkg/fixqueue for the per-contributor red-PR fix budget the contribute
-	// hub schedules stage-072 fix-pr interrupts through (hivecommons/hive#12436),
+	// plus pkg/fixqueue for the red-PR fix budget (per relay connection,
+	// hivecommons/hive#25905) the contribute hub schedules stage-072 fix-pr
+	// interrupts through (hivecommons/hive#12436),
 	// plus pkg/stagelabels so the Operations fleet payload can derive
 	// new-vs-rework from the persisted stage-label store (hivecommons/hive#12502),
 	// plus pkg/nous for the per-campaign experiment store that scopes the
@@ -147,8 +148,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and cycle counter the tracker row's stall_cycles fields and the
 	// stall-budget sweep read so a reason that keeps returning an item
 	// terminates in adopt, reroute or needs-human instead of ping-ponging
-	// (hivecommons/crux#210).
-	const maxDashboardInternalImports = 97
+	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
+	// last required-check drift sweep whose Findings() the /api/health/deep
+	// and health summary rows render so the board reads the same
+	// required/published pair the sweep recorded (hivecommons/pluk).
+	const maxDashboardInternalImports = 98
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

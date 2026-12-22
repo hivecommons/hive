@@ -189,6 +189,9 @@ func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]
 	}
 	return map[string]any{
 		"roles_available": clankerAgentRoleChoices(cfg),
+		// Permitted roles and grants left behind by a removed agent: they
+		// admit nobody and are listed so an operator can clear them.
+		"orphans":         cfg.ClankerAgentOrphans(),
 		"roles_permitted": permitted,
 		"role_floors":     floors,
 		"grants":          grants,

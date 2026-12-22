@@ -364,6 +364,13 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 			take(it.Key(), fixTakeOwn)
 			continue
 		}
+		if _, held := h.server.laneNoWorkWithheld(h.server.clankerLaneClaims(), it.Repo, it.Number, it.HeadSHA, "", ""); held {
+			// A fixer already reported nothing to push on this head
+			// (hivecommons/hive#25979): it stays queued, unoffered, until
+			// the head moves. A reroute above is a person's choice and
+			// still goes out.
+			continue
+		}
 		author := ""
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author

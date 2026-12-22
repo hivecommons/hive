@@ -57,7 +57,7 @@ assert(off.includes('No grants. Add one to name a reviewer.'), off);
 // Every YAML key the block stores has a hint, which is what the settings
 // parity guard looks for. The leaf names are assembled so this test file does
 // not itself satisfy the corpus scan the parity guard performs.
-for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role', 'reviewer_limit_per_hour', 'pr_limit_per_hour'].map(k => 'review.external_verdicts.' + k)) {
+for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role', 'reviewer_limit_per_hour', 'pr_limit_per_hour', 'reviews_per_runner_per_hour', 'pr_reviews_per_hour'].map(k => 'review.external_verdicts.' + k)) {
   assert(html.includes('[' + key + ']'), key);
 }
 
@@ -77,6 +77,20 @@ assert.equal(viaGrant.reviewer_limit_per_hour, 240, 'adding a grant must keep a 
 assert.equal(viaGrant.pr_limit_per_hour, 60, 'adding a grant must keep a raised limit');
 assert.equal(externalVerdictsNormalized({}).reviewer_limit_per_hour, null, 'an empty field means the server default');
 assert.equal(externalVerdictLimitNumber(''), null);
+
+// The review rates that scale the limits to a granted fleet are edited and
+// staged with the block too, so a grant edit cannot clear them.
+const rated = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [], reviews_per_runner_per_hour: 12, pr_reviews_per_hour: 7 } }, true);
+assert(rated.includes('id="rv-external-verdicts-runner-reviews"'), rated);
+assert(rated.includes('id="rv-external-verdicts-pr-reviews"'), rated);
+assert(rated.includes('value="12"'), rated);
+assert(rated.includes('value="7"'), rated);
+const withRates = externalVerdictsNormalized({ enabled: true, grants: [], reviews_per_runner_per_hour: 12, pr_reviews_per_hour: 7 });
+const ratesViaGrant = externalVerdictsWithGrant(withRates, 'bob', ['o/r']);
+assert.equal(ratesViaGrant.reviews_per_runner_per_hour, 12, 'adding a grant must keep the per-runner review rate');
+assert.equal(ratesViaGrant.pr_reviews_per_hour, 7, 'adding a grant must keep the per-PR review rate');
+assert.equal(externalVerdictsNormalized({}).reviews_per_runner_per_hour, null, 'an empty field means the server default');
+assert.equal(externalVerdictsNormalized({}).pr_reviews_per_hour, null, 'an empty field means the server default');
 assert.equal(externalVerdictLimitNumber('  30 '), 30);
 
 // The security copy is exact about what enabling does and refuses.
@@ -163,7 +177,7 @@ func TestExternalVerdictsSettingsParityCoverage(t *testing.T) {
 	html := indexHTML(t)
 	// The leaf names are assembled rather than written out so this test does
 	// not satisfy the parity guard's corpus scan by itself: the UI must.
-	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role", "reviewer_limit_per_hour", "pr_limit_per_hour"}
+	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role", "reviewer_limit_per_hour", "pr_limit_per_hour", "reviews_per_runner_per_hour", "pr_reviews_per_hour"}
 	allow, err := os.ReadFile(filepath.Join("settings_parity_allowlist.txt"))
 	if err != nil {
 		t.Fatalf("read settings parity allowlist: %v", err)

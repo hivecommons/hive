@@ -439,17 +439,41 @@ func stageTrackerAdoptOfferHeld(it StageTrackerItem) string {
 
 // stageTrackerReworkHeld reports whether the author's lane holds the
 // rework: the fix waits in its queue (evidence queued), its relay took the
-// task (in_progress / claim) or a new head is already up (pushed). Only
-// "requested with no evidence" — sent, nobody has acted — leaves the item
-// take-over-able, and then only once the run settles.
+// task (in_progress / claim) or a new head is up that the hive has not
+// answered yet (pushed, awaiting CI or the re-review). "Requested with no
+// evidence" — sent, nobody has acted — leaves the item take-over-able once
+// the run settles, and so does a pushed head the hive has already answered:
+// one the engine evaluated and returned to its author (Rework.Reasked), or
+// one the row says the author owes the next move on (Rework.OwedBy). That
+// push is spent, the rework is owed again, and a hold on it would keep the
+// row from every lane for as long as nobody pushes
+// (hivecommons/hive#25960, #25969). A head the hive's rebase loop still
+// has in hand stays held; a loop that gave up does not hold.
 func stageTrackerReworkHeld(it StageTrackerItem) bool {
 	r := it.Rework
 	if r == nil {
 		return false
 	}
-	switch r.State {
-	case reworkStateInProgress, reworkStatePushed:
+	if r.State == reworkStateInProgress {
 		return true
+	}
+	if r.State == reworkStatePushed {
+		if stageTrackerRebaseInHand(it) {
+			// The hive is rebasing the pushed head: a second writer on the
+			// branch would race that rebase. A loop that gave up
+			// (Rebase.Exhausted) holds nothing.
+			return true
+		}
+		// A push the engine has not answered yet is work in flight, unless
+		// the row already says the author owes the next move on that head
+		// (red CI, findings, a conflict nobody is rebasing): then the push
+		// is spent whether or not the stage record re-entered on it
+		// (hivecommons/hive#25969). OwedBy is filled once the row's CI and
+		// review activity are known, so the surfaces that read the finished
+		// row (the shared lane) see it; an earlier read holds as before.
+		if r.awaitsHive() && r.OwedBy != reworkOwedByAuthor {
+			return true
+		}
 	}
 	switch r.Evidence {
 	case reworkEvidenceQueued, reworkEvidenceClaim:

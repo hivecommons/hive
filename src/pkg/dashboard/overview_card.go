@@ -937,15 +937,24 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "An agent needs a maintainer decision before it can go on.")
 	case withheldReasonReviewSettled:
 		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
+	case withheldReasonReviewStage, withheldReasonReviewRedCI:
+		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
+	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")
+	case withheldReasonPRSuperseded:
+		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")
+	case withheldReasonPRNoWorkNeeded:
+		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
+		issueRepo := cardChurnIssueRepo(item, row.repoFull)
 		// A person ends the guard only by closing the issue or adding the
 		// churn label (issueNeedsHumanTriage); nothing reads a comment, and
 		// otherwise it lapses when the churn history ages out. The hive does
 		// not claim the work is done (it often labels such an issue partly
 		// addressed), so the row asks a person to check, in its own band,
 		// not Yours to close.
-		band := cardBand(cardBandCheckFinished, code, cardChurnReason(item, prs, nonEmpty(item.Repo, row.repoFull)))
+		band := cardBand(cardBandCheckFinished, code, cardChurnReason(item, prs, issueRepo))
 		band.ChurnPRs = prs
 		return band
 	case contributorAdmissionReasonLabelSkipped:
@@ -1004,7 +1013,7 @@ const cardChurnInlineMax = 5
 // "owner/repo#N" in another. stash adds what the merged ledger lists for a
 // merged one; nil adds nothing.
 func cardChurnPRs(item AdmissionWithheldItem, repoFull string, stash *cardStash) []OverviewChurnPR {
-	issueRepo := nonEmpty(item.Repo, repoFull)
+	issueRepo := cardChurnIssueRepo(item, repoFull)
 	var out []OverviewChurnPR
 	for i, ref := range item.ChurnPRs {
 		repo, number, ok := cardChurnRef(ref, issueRepo)
@@ -1028,7 +1037,36 @@ func cardChurnPRs(item AdmissionWithheldItem, repoFull string, stash *cardStash)
 	return out
 }
 
-// cardChurnRef parses one PRNumbers entry; "#N" is in issueRepo.
+// cardChurnIssueRepo is the issue's owner/repo for its churn PR references.
+// A withheld item can carry a bare repository name ("utah") while its key is
+// qualified ("projectbluefin/utah#2104"), so the first qualified one of
+// item.Repo, item.Key's repository and repoFull wins (hivecommons/hive#25933);
+// with none qualified it falls back to item.Repo, then repoFull.
+func cardChurnIssueRepo(item AdmissionWithheldItem, repoFull string) string {
+	if cardRepoQualified(item.Repo) {
+		return strings.TrimSpace(item.Repo)
+	}
+	if i := strings.LastIndexByte(item.Key, '#'); i > 0 {
+		if repo := strings.TrimSpace(item.Key[:i]); cardRepoQualified(repo) {
+			return repo
+		}
+	}
+	if cardRepoQualified(repoFull) {
+		return strings.TrimSpace(repoFull)
+	}
+	return nonEmpty(item.Repo, repoFull)
+}
+
+// cardRepoQualified reports whether repo is "owner/name" with both parts
+// present.
+func cardRepoQualified(repo string) bool {
+	owner, name, ok := strings.Cut(strings.TrimSpace(repo), "/")
+	return ok && owner != "" && name != "" && !strings.Contains(name, "/")
+}
+
+// cardChurnRef parses one PRNumbers entry; "#N" is in issueRepo. A bare
+// repository name ("utah#7") takes issueRepo's owner when issueRepo has one;
+// an "owner/repo#N" reference is kept as written.
 func cardChurnRef(ref, issueRepo string) (string, int, bool) {
 	ref = strings.TrimSpace(ref)
 	i := strings.LastIndexByte(ref, '#')
@@ -1040,8 +1078,12 @@ func cardChurnRef(ref, issueRepo string) (string, int, bool) {
 		return "", 0, false
 	}
 	repo := strings.TrimSpace(ref[:i])
-	if repo == "" {
+	switch {
+	case repo == "":
 		repo = issueRepo
+	case !strings.Contains(repo, "/") && cardRepoQualified(issueRepo):
+		owner, _, _ := strings.Cut(strings.TrimSpace(issueRepo), "/")
+		repo = owner + "/" + repo
 	}
 	return repo, n, repo != ""
 }

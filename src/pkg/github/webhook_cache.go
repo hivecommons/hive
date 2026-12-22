@@ -998,6 +998,7 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.URL = pr.GetHTMLURL()
 			ref.BaseRef = pr.GetBase().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
+			ref.Draft = pr.GetDraft()
 			break
 		}
 		if ref.Number > 0 {

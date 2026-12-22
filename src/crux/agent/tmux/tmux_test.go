@@ -78,3 +78,34 @@ exit 1`)
 		t.Fatalf("HasSession(missing) output = %q, want tmux diagnostic", out)
 	}
 }
+
+func TestProgramFollowsTheBackend(t *testing.T) {
+	dir := filepath.Dir(installFakeTmux(t, "exit 0"))
+	crux := filepath.Join(dir, LibghosttyBinary)
+	if err := os.WriteFile(crux, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for value, want := range map[string]string{"": Binary, "tmux": Binary, " TMUX ": Binary, "libghostty": LibghosttyBinary, "LibGhostty": LibghosttyBinary} {
+		t.Setenv(BackendEnv, value)
+		if got := Attach("s").Args[0]; got != want {
+			t.Errorf("%q: runs %q, want %q", value, got, want)
+		}
+		if path, err := LookPath(); err != nil || filepath.Base(path) != want {
+			t.Errorf("%q: LookPath = %q, %v", value, path, err)
+		}
+	}
+	t.Setenv(BackendEnv, "screen")
+	if _, err := LookPath(); err == nil || !strings.Contains(err.Error(), `"screen"`) {
+		t.Errorf("unknown backend: %v", err)
+	}
+	if Program() != Binary {
+		t.Errorf("unknown backend runs %q", Program())
+	}
+	t.Setenv(BackendEnv, "libghostty")
+	if err := os.Remove(crux); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LookPath(); err == nil {
+		t.Error("a missing crux-tmux fell back to tmux")
+	}
+}

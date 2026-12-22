@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
+	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
@@ -321,9 +322,9 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
-	// clankerLaneStore is the in-memory claim registry behind the generic
-	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
-	// built lazily by clankerLaneClaims.
+	// clankerLaneStore is the claim registry behind the generic role-work
+	// surface (api_clanker_role_work.go, hivecommons/hive#25060), backed by
+	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
@@ -4805,6 +4806,26 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		failCount++
 	}
 
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes. This endpoint is PUBLIC (isPublicPath
+	// exempts every /api/health path from DASHBOARD_AUTH_TOKEN), so it
+	// carries only the aggregate counts: the per-repo findings name managed
+	// repositories, their required contexts and workflow job names — and on
+	// unknown rows the raw read error — which is not for an unauthenticated
+	// caller. The authenticated status payload's health summary carries one
+	// row per affected repo with the exact pair and recommendation.
+	if drifted, unknown := checkdrift.Counts(); drifted > 0 || unknown > 0 {
+		detail := fmt.Sprintf("managed repos requiring a check context no workflow publishes: %d", drifted)
+		if unknown > 0 {
+			detail += fmt.Sprintf("; repos with unreadable branch protection: %d", unknown)
+		}
+		status := "warn"
+		if drifted == 0 {
+			status = "unknown"
+		}
+		checks["required_check_drift"] = map[string]any{"status": status, "detail": detail}
+	}
+
 	etagInfo := github.ETagCacheInfoSnapshot()
 	if w := github.ETagCacheCapWarning(etagInfo, s.etagEvictions.baseline(etagInfo.Evictions, time.Now())); w != "" {
 		checks["etag_cache"] = map[string]any{"status": "warn", "detail": w}
@@ -6244,6 +6265,26 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	} else {
 		checks = append(checks, check{Name: "github_auth", Status: "fail", Detail: "no auth"})
 		fails++
+	}
+
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes, so the required check can never appear.
+	// One row per affected repo, naming the exact pair and the fix. This
+	// surface rides the authenticated status payload, so it may carry the
+	// per-repo detail the public /api/health/deep aggregate omits. An
+	// unreadable protection answer is a row too, marked "unknown" exactly as
+	// the deep endpoint marks it — never drift, and never a warn.
+	for _, f := range checkdrift.Findings() {
+		if f.Unknown {
+			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "unknown", Detail: f.Summary()})
+			continue
+		}
+		detail := f.Summary()
+		for _, m := range f.Mismatches {
+			detail += ". " + m.Recommendation
+		}
+		checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: detail})
+		warns++
 	}
 
 	if status != nil && status.RepoTargetMisconfigured {

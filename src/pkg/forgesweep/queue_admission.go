@@ -217,7 +217,7 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, admit AdmitA
 		HiveAuthored: sweepSelf != "" && strings.EqualFold(cr.Author, sweepSelf),
 	}
 	preview := "admit the approved change request to the merge queue (" + strings.Join(s.admitLabels(), ", ") + ")"
-	if d := s.allowedKind(repo, item, writeback.KindVerdictLabel, preview); !d.Allowed {
+	if d := s.allowed(repo, item, writeback.KindVerdictLabel, preview); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
 	// The label write addresses the pull request number, and unlike the

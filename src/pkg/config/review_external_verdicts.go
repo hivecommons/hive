@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -29,11 +30,37 @@ const ExternalVerdictRoleReviewer = "reviewer"
 // historic hardcoded constants, so an unconfigured hive keeps exactly the
 // behaviour it had. Each perspective verdict is one admission, so a
 // five-perspective hive consumes five of the reviewer limit to complete one
-// PR; raise review.external_verdicts.reviewer_limit_per_hour to let an
-// owner-run Clanker fleet go faster.
+// PR. They are the floor: a login granted reviewer runners gets the larger
+// fleet-scaled limit below.
 const (
 	DefaultExternalVerdictReviewerLimitPerHour = 30
 	DefaultExternalVerdictPRLimitPerHour       = 10
+)
+
+// Fleet-scaled admission (hivecommons/hive#25951). A reviewer farm runs many
+// workers behind ONE GitHub login, so a limit that is one number per login
+// holds the whole fleet to the throughput of a single worker. The reviewer
+// limit is therefore sized from what the login is granted to run: its
+// hub.clanker_agent_grants reviewer entry's max_runners, times the
+// perspectives a head needs, times how many full reviews one runner may
+// deliver in an hour. The worker instance a verdict names is asserted by the
+// client and never verified, so it is deliberately NOT the limiter key: a
+// caller could mint instances to multiply its budget. The grant is written by
+// an operator, so the budget stays an abuse bound.
+const (
+	// DefaultExternalVerdictReviewsPerRunnerPerHour is how many complete
+	// reviews (one verdict per perspective) each granted runner may deliver
+	// in an hour. With the built-in five perspectives one runner comes to
+	// 30 verdicts, the historic per-login default.
+	DefaultExternalVerdictReviewsPerRunnerPerHour = 6
+	// DefaultExternalVerdictPRReviewsPerHour is how many complete reviews one
+	// PR may receive in an hour: the first full perspective set plus two
+	// re-reviews of newer heads.
+	DefaultExternalVerdictPRReviewsPerHour = 3
+	// MaxExternalVerdictReviewsPerHour bounds both review-rate knobs at one
+	// complete review a minute, so a typo cannot turn the abuse bound into no
+	// bound at all.
+	MaxExternalVerdictReviewsPerHour = 60
 )
 
 // ExternalVerdictGrant grants one GitHub login the reviewer role for the
@@ -75,12 +102,28 @@ type ExternalVerdictsConfig struct {
 	// runaway client, not a review budget. Nil keeps the default (10). An
 	// explicit zero or negative value is refused.
 	PRLimitPerHour *int `yaml:"pr_limit_per_hour,omitempty" json:"pr_limit_per_hour,omitzero"`
+	// ReviewsPerRunnerPerHour sizes the reviewer limit of a login that holds
+	// a reviewer grant in hub.clanker_agent_grants with a max_runners cap:
+	// that login may submit max_runners x perspectives x this many verdicts
+	// an hour, or ReviewerLimitPerHour when that is larger. A login with no
+	// such grant, or a grant with no cap, keeps ReviewerLimitPerHour. Nil
+	// keeps the default (6). An explicit zero, a negative value, or one above
+	// MaxExternalVerdictReviewsPerHour is refused.
+	ReviewsPerRunnerPerHour *int `yaml:"reviews_per_runner_per_hour,omitempty" json:"reviews_per_runner_per_hour,omitzero"`
+	// PRReviewsPerHour is how many complete reviews (one verdict per
+	// perspective) one PR may receive in an hour: the per-PR limit is
+	// perspectives x this, or PRLimitPerHour when that is larger, so one head
+	// always fits a full perspective set and a bounded number of re-reviews
+	// whatever the perspective count. Nil keeps the default (3). Same
+	// refusals as ReviewsPerRunnerPerHour.
+	PRReviewsPerHour *int `yaml:"pr_reviews_per_hour,omitempty" json:"pr_reviews_per_hour,omitzero"`
 }
 
 // IsZero lets yaml omitempty drop the block while it is disabled and empty,
 // so the zero value serialises exactly as it loads: off.
 func (c ExternalVerdictsConfig) IsZero() bool {
-	return !c.Enabled && len(c.Grants) == 0 && c.ReviewerLimitPerHour == nil && c.PRLimitPerHour == nil
+	return !c.Enabled && len(c.Grants) == 0 && c.ReviewerLimitPerHour == nil && c.PRLimitPerHour == nil &&
+		c.ReviewsPerRunnerPerHour == nil && c.PRReviewsPerHour == nil
 }
 
 // EffectiveReviewerLimitPerHour returns the configured reviewer limit, or the
@@ -107,6 +150,102 @@ func (c ExternalVerdictsConfig) EffectivePRLimitPerHour() int {
 // without a restart.
 func (c ExternalVerdictsConfig) LimitsPerHour() (reviewer, pr int) {
 	return c.EffectiveReviewerLimitPerHour(), c.EffectivePRLimitPerHour()
+}
+
+// EffectiveReviewsPerRunnerPerHour returns the configured complete reviews
+// each granted runner may deliver in an hour, or the default when unset.
+func (c ExternalVerdictsConfig) EffectiveReviewsPerRunnerPerHour() int {
+	if c.ReviewsPerRunnerPerHour != nil {
+		return *c.ReviewsPerRunnerPerHour
+	}
+	return DefaultExternalVerdictReviewsPerRunnerPerHour
+}
+
+// EffectivePRReviewsPerHour returns the configured complete reviews one PR
+// may receive in an hour, or the default when unset.
+func (c ExternalVerdictsConfig) EffectivePRReviewsPerHour() int {
+	if c.PRReviewsPerHour != nil {
+		return *c.PRReviewsPerHour
+	}
+	return DefaultExternalVerdictPRReviewsPerHour
+}
+
+// ReviewerLimitPerHourForFleet is the reviewer limit of a login granted
+// grantedRunners reviewer runners on a hive that reviews with perspectiveCount
+// perspectives: grantedRunners x perspectiveCount x
+// EffectiveReviewsPerRunnerPerHour, never below
+// EffectiveReviewerLimitPerHour. Zero runners (no grant, or a grant with no
+// cap) is exactly the base limit, so the fleet budget can only ever raise a
+// login's limit and an ungranted login is held to what it always was.
+func (c ExternalVerdictsConfig) ReviewerLimitPerHourForFleet(grantedRunners, perspectiveCount int) int {
+	limit := c.EffectiveReviewerLimitPerHour()
+	if grantedRunners <= 0 || perspectiveCount <= 0 {
+		return limit
+	}
+	// perRunner is small: the rate is validated to at most
+	// MaxExternalVerdictReviewsPerHour and the perspective count is a list
+	// length. max_runners is only validated as non-negative, so a product
+	// that would overflow is refused here and the login keeps the base: an
+	// absurd max_runners fails toward the stricter limit instead of wrapping
+	// into an arbitrary one.
+	perRunner := perspectiveCount * c.EffectiveReviewsPerRunnerPerHour()
+	if perRunner <= 0 || grantedRunners > math.MaxInt/perRunner {
+		return limit
+	}
+	if fleet := grantedRunners * perRunner; fleet > limit {
+		limit = fleet
+	}
+	return limit
+}
+
+// PRLimitPerHourForPerspectives is the per-PR limit on a hive that reviews
+// with perspectiveCount perspectives: perspectiveCount x
+// EffectivePRReviewsPerHour, never below EffectivePRLimitPerHour.
+func (c ExternalVerdictsConfig) PRLimitPerHourForPerspectives(perspectiveCount int) int {
+	limit := c.EffectivePRLimitPerHour()
+	if perspectiveCount <= 0 {
+		return limit
+	}
+	if scaled := perspectiveCount * c.EffectivePRReviewsPerHour(); scaled > limit {
+		limit = scaled
+	}
+	return limit
+}
+
+// ExternalVerdictGrantedRunners is how many reviewer runners login is granted
+// to run on this hive: the max_runners of its reviewer entry in
+// hub.clanker_agent_grants, provided hub.clanker_agent_roles lets a Clanker
+// run the reviewer role at all. It is 0 for a login with no such grant and
+// for a grant that sets no cap: "no cap" names no fleet size, and an
+// unbounded budget is not an abuse bound, so an operator sizes the verdict
+// budget by writing max_runners.
+func (c *Config) ExternalVerdictGrantedRunners(login string) int {
+	if c == nil {
+		return 0
+	}
+	if allowed, _ := c.Hub.ClankerAgentAllowed(login, ExternalVerdictRoleReviewer); !allowed {
+		return 0
+	}
+	return c.Hub.ClankerAgentGrantMaxRunners(login, ExternalVerdictRoleReviewer)
+}
+
+// ExternalVerdictReviewerLimitPerHour is the reviewer limit login is held to:
+// the fleet-scaled limit for the runners it is granted, or the base limit
+// when it is granted none. A nil config answers the default.
+func (c *Config) ExternalVerdictReviewerLimitPerHour(login string) int {
+	if c == nil {
+		return DefaultExternalVerdictReviewerLimitPerHour
+	}
+	return c.Review.ExternalVerdicts.ReviewerLimitPerHourForFleet(c.ExternalVerdictGrantedRunners(login), c.Review.EffectivePerspectiveCount())
+}
+
+// ExternalVerdictPRLimitPerHour is the per-PR limit this hive applies, scaled
+// to the perspectives it reviews with. A nil config answers the default.
+func (c *Config) ExternalVerdictPRLimitPerHour() int {
+	if c == nil {
+		return DefaultExternalVerdictPRLimitPerHour
+	}
+	return c.Review.ExternalVerdicts.PRLimitPerHourForPerspectives(c.Review.EffectivePerspectiveCount())
 }
 
 func normalizeExternalVerdictLogin(login string) string {
@@ -254,6 +393,27 @@ func (c ExternalVerdictsConfig) ValidateLimits(perspectiveCount int) error {
 			return fmt.Errorf("review.external_verdicts.pr_limit_per_hour is %d, below the %d configured review perspectives; each perspective verdict is one admission, so the limit must be at least %d or a PR could never be fully reviewed",
 				limit, perspectiveCount, perspectiveCount)
 		}
+	}
+	if err := validateExternalVerdictReviewRate("reviews_per_runner_per_hour", c.ReviewsPerRunnerPerHour, DefaultExternalVerdictReviewsPerRunnerPerHour); err != nil {
+		return err
+	}
+	return validateExternalVerdictReviewRate("pr_reviews_per_hour", c.PRReviewsPerHour, DefaultExternalVerdictPRReviewsPerHour)
+}
+
+// validateExternalVerdictReviewRate refuses a review-rate knob that is not
+// between 1 and MaxExternalVerdictReviewsPerHour. Unset is valid and means
+// the default.
+func validateExternalVerdictReviewRate(field string, value *int, fallback int) error {
+	if value == nil {
+		return nil
+	}
+	if *value <= 0 {
+		return fmt.Errorf("review.external_verdicts.%s must be a positive whole number, got %d; omit it to use the default of %d",
+			field, *value, fallback)
+	}
+	if *value > MaxExternalVerdictReviewsPerHour {
+		return fmt.Errorf("review.external_verdicts.%s is %d, above the maximum of %d complete reviews an hour",
+			field, *value, MaxExternalVerdictReviewsPerHour)
 	}
 	return nil
 }

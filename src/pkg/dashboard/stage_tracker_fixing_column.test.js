@@ -148,6 +148,7 @@ const leadSrc = [
   pick(/function stageTrackerLinkedSorted\(item, stages\) \{[\s\S]*?\n    \}\n/, 'stageTrackerLinkedSorted'),
   pick(/function stageTrackerLeadStage\(lp\) \{[\s\S]*?\n    \}\n/, 'stageTrackerLeadStage'),
   pick(/function stageTrackerLead\(item, stages\) \{[\s\S]*?\n    \}\n/, 'stageTrackerLead'),
+  pick(/function stageTrackerUnplacedStage\(stage\) \{[\s\S]*?\n    \}\n/, 'stageTrackerUnplacedStage'),
   pick(/function stageTrackerSortKey\(item, stages\) \{[\s\S]*?\n    \}\n/, 'stageTrackerSortKey'),
 ].join('\n');
 

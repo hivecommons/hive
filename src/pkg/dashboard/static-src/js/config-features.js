@@ -421,6 +421,10 @@
         // grant change would clear a raised limit.
         reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
         pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
+        // The two review rates scale those limits: per granted reviewer
+        // runner for a login's fleet, and per PR.
+        reviews_per_runner_per_hour: externalVerdictLimitNumber(ev.reviews_per_runner_per_hour),
+        pr_reviews_per_hour: externalVerdictLimitNumber(ev.pr_reviews_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -479,6 +483,8 @@
       const sw = document.getElementById('rv-external-verdicts-switch');
       const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
       const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
+      const runnerReviews = document.getElementById('rv-external-verdicts-runner-reviews');
+      const prReviews = document.getElementById('rv-external-verdicts-pr-reviews');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
@@ -488,6 +494,8 @@
         enabled: !!(sw && sw.classList.contains('on')),
         reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
         pr_limit_per_hour: prLimit ? prLimit.value : null,
+        reviews_per_runner_per_hour: runnerReviews ? runnerReviews.value : null,
+        pr_reviews_per_hour: prReviews ? prReviews.value : null,
         grants
       });
     }
@@ -548,6 +556,14 @@
           <div class="config-field">
             <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
             <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-runner-reviews">Reviews per granted runner per hour ${yamlHint('review.external_verdicts.reviews_per_runner_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per granted runner per hour', `How many complete reviews (one verdict per perspective) each granted reviewer runner may deliver in an hour. Default 6. A login whose Clanker reviewer grant sets a runner cap may submit that cap times the perspective count times this many verdicts an hour, so a reviewer farm behind one login is not held to the pace of one worker. The reviewer limit above stays the floor, and a login with no runner cap keeps it. Between 1 and 60.`)}</label>
+            <input id="rv-external-verdicts-runner-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviews_per_runner_per_hour == null ? '' : ev.reviews_per_runner_per_hour))}" placeholder="6" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-reviews">Reviews per PR per hour ${yamlHint('review.external_verdicts.pr_reviews_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per PR per hour', `How many complete reviews (one verdict per perspective) one PR may receive in an hour: the first full perspective set plus re-reviews of newer heads. Default 3. The per-PR limit is the perspective count times this, or the per-PR limit above when that is larger. Between 1 and 60.`)}</label>
+            <input id="rv-external-verdicts-pr-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_reviews_per_hour == null ? '' : ev.pr_reviews_per_hour))}" placeholder="3" data-change-action="gh112">
           </div>
           <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">

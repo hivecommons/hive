@@ -1801,6 +1801,55 @@ func runOverlapLabelSweepIfDue(ctx context.Context, ghClient *github.Client, das
 	}
 }
 
+// requiredCheckDriftSweepInterval is how often the guard re-reads branch
+// protection and recent workflow evidence. A configuration change is rare,
+// so this is cheap housekeeping rather than a hot path.
+const requiredCheckDriftSweepInterval = 20 * time.Minute
+
+// runRequiredCheckDriftSweepIfDue detects a branch-protection configuration
+// no workflow can satisfy (hivecommons/pluk: protection required
+// `test (22)` while the workflow published `test (ubuntu-latest, 22)`).
+// It never edits protection; each finding is logged with the exact
+// recommendation and recorded for the dashboard health surface and the
+// commit-CI reason rewrite.
+func runRequiredCheckDriftSweepIfDue(ctx context.Context, ghClient *github.Client, lastRun *time.Time, logger *slog.Logger) {
+	if ghClient == nil {
+		return
+	}
+	now := time.Now()
+	if lastRun != nil && !lastRun.IsZero() && now.Sub(*lastRun) < requiredCheckDriftSweepInterval {
+		return
+	}
+	if lastRun != nil {
+		*lastRun = now
+	}
+	result, err := ghClient.SweepRequiredCheckDrift(ctx, github.RequiredCheckDriftOptions{})
+	if err != nil {
+		logger.Warn("required-check drift sweep failed", "error", err)
+		return
+	}
+	drift, unknown := 0, 0
+	for _, f := range result.Findings {
+		if f.Unknown {
+			unknown++
+			logger.Info("required-check drift unknown: branch protection could not be read", "repo", f.Repo, "detail", f.Summary())
+			continue
+		}
+		for _, m := range f.Mismatches {
+			drift++
+			logger.Warn("required-check drift: no workflow publishes the required context",
+				"repo", f.Repo,
+				"required", m.Required,
+				"closest_published", m.ClosestPublished,
+				"kind", m.Kind,
+				"recommendation", m.Recommendation)
+		}
+	}
+	if result.Scanned > 0 {
+		logger.Info("required-check drift sweep complete", "scanned", result.Scanned, "drift", drift, "unknown", unknown)
+	}
+}
+
 // runSharedCIRerunSweepIfDue re-runs failed jobs on open PRs deferred to a
 // [shared-ci] incident that has since closed (hivecommons/hive#12253), at most
 // once per sharedCIRerunInterval. Gates and dedupe live in
@@ -2824,7 +2873,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 		for name := range cfg.Agents {
 			agents = append(agents, name)
 		}
-		return github.IssueStagePolicy{Enabled: p.Enabled, Dwell: p.Dwell, AgentNames: agents, ParentAutoClose: func(repo string) string { return cfg.ParentAutoCloseFor(repo) }}
+		return github.IssueStagePolicy{Enabled: p.Enabled, CoveredKeepOpen: cfg.Governor.Labels.Stage.KeepsCoveredOpen(), Dwell: p.Dwell, AgentNames: agents, ParentAutoClose: func(repo string) string { return cfg.ParentAutoCloseFor(repo) }}
 	})
 	client.SetReviewCadenceLimits(
 		func() bool { return cfg.Review.CombinedPerspectives },
@@ -3769,7 +3818,11 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				"primary", cfg.Review.FixerAgent, "agent", k.Agent)
 		}
 	}
-	recordReviewDeltaRestamps(plan, logger)
+	var carryPoster reviewCommentPoster
+	if p, ok := ghr.(reviewCommentPoster); ok {
+		carryPoster = p
+	}
+	recordReviewDeltaRestamps(ctx, plan, carryPoster, logger)
 	pendingRecords, pendingAgents, confirmedAgents := review.PendingReviewerOccupancy(plan.State)
 	if pendingRecords > 0 || plan.SettledReviews > 0 {
 		logger.Info("review dispatch occupancy", "pending_records", pendingRecords,
@@ -3898,8 +3951,11 @@ func fixExclusionReasonSummary(exclusions []review.FixDispatchExclusion) string 
 // recordReviewDeltaRestamps writes the verdicts the planner carried forward
 // onto a new head without a session (trivial delta, review.delta_rereview)
 // into the verdict artifact, and logs each one. A write failure is logged,
-// not fatal: the next cycle plans the same restamp again.
-func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
+// not fatal: the next cycle plans the same restamp again. When the restamp is
+// a same-patch carry (the head moved but the PR's diff against the base did
+// not), poster is used to post a note on the PR, because a verdict carried
+// onto a head no reviewer read must not be silent.
+func recordReviewDeltaRestamps(ctx context.Context, plan review.DispatchPlan, poster reviewCommentPoster, logger *slog.Logger) {
 	if len(plan.DeltaRestamps) == 0 {
 		return
 	}
@@ -3909,6 +3965,7 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			note = r.Aggregate.Delta.Note
 		}
 		baseSync := r.Aggregate.Delta != nil && r.Aggregate.Delta.BaseSync
+		samePatch := r.Aggregate.Delta != nil && r.Aggregate.Delta.SamePatch
 		carried := ""
 		if r.Aggregate.Delta != nil && len(r.Aggregate.Delta.CarriedPerspectives) > 0 {
 			names := make([]string, 0, len(r.Aggregate.Delta.CarriedPerspectives))
@@ -3917,10 +3974,41 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			}
 			carried = strings.Join(names, ",")
 		}
-		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "carried", carried, "note", note)
+		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "same_patch", samePatch, "carried", carried, "note", note)
 	}
-	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
+	written, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC())
+	if err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))
+		return
+	}
+	if poster == nil || written == 0 {
+		return
+	}
+	for _, r := range plan.DeltaRestamps {
+		body, ok := review.CarriedReviewNotice(r)
+		if !ok {
+			continue
+		}
+		if err := poster.CreateIssueCommentBudgeted(ctx, r.Repo, r.Number, body); err != nil {
+			logger.Warn("review carry: could not post the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+			continue
+		}
+		logger.Info("review carry: posted the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead)
+		// The aggregate was recorded before the note was posted (a record
+		// failure must be retried, a posted note must not be duplicated), so
+		// it still says no note is on the PR. Record the posting now: the
+		// stage tracker claims the note only when this flag is true, and a
+		// reader must never be told a note is there when posting failed. A
+		// failure here only costs the tracker its sentence, not the verdict.
+		posted := r
+		if posted.Aggregate.Delta != nil {
+			delta := *posted.Aggregate.Delta
+			delta.NotePosted = true
+			posted.Aggregate.Delta = &delta
+		}
+		if _, err := review.RecordDeltaRestamps("", []review.DeltaRestamp{posted}, time.Now().UTC()); err != nil {
+			logger.Warn("review carry: could not record that the carried-verdict note was posted", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+		}
 	}
 }
 

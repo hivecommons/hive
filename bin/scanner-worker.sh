@@ -24,12 +24,17 @@
 # into this one.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
-# walks it in ARRAY ORDER. It never sorts, never scores, and never skips a
-# higher item to take a cheaper one further down: an item is passed over only
-# when it is already held (the lane reports claimed_by, or the claim endpoint
-# answers held), when the claim endpoint says it left the lane, or when the
-# retryable read of a higher item failed (then the whole cycle stops and
-# retries rather than lowering the bar).
+# keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
+# never scores an item and never takes a lower tier while a higher one has a
+# claimable item. Inside one tier each worker walks in its own order
+# (lane_claims_order, a hash of the worker's instance and the item), so a
+# fleet reading one listing does not all ask for the same first item;
+# HIVE_LANE_CLAIM_SPREAD=0 walks the listing exactly as the hive returned it.
+# An item is passed over only when it is already held (the lane reports a live
+# claimed_by of another worker, or the claim endpoint answers held), when the
+# claim endpoint says it left the lane, or when the hub could not confirm the
+# claim (then the next candidate is tried, and after
+# HIVE_LANE_CLAIM_PASS_TRIES unconfirmed claims the cycle stops and retries).
 #
 # The claim is TWO locks, and the hive's is the authority: a local atomic
 # claim (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused
@@ -89,6 +94,12 @@
 #                                (default 120)
 #   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
 #                                Default: agent-launch.sh --exec claude -p
+#   HIVE_SCANNER_PR_COVER_CHECK  `1` (default) re-checks, immediately before the
+#                                agent's `gh pr create` on a claimed ISSUE,
+#                                whether an open pull request already closes
+#                                it, and stops the turn with outcome `covered`
+#                                instead of opening a duplicate
+#                                (bin/hive-pr-cover-gh.sh); `0` disables it.
 #   HIVE_SCANNER_POLICY          scanner policy handed to the agent
 #
 # The token is sent to curl through --config on stdin, never on the command
@@ -106,8 +117,9 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # The lane-claim client every Clanker entrypoint shares: the claim/renew/
 # release mechanics against the hive's role-work registry, keyed on this
 # worker's instance so one login's many workers serialize across machines.
-# Mechanics only — this worker owns the policy (retry the cycle when the hub
-# claim cannot be taken, never silently skip the lane's order).
+# Mechanics only — this worker owns the policy (try the next candidate when
+# the hub claim cannot be confirmed, retry the cycle when none was, never
+# take a lower priority tier first).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
@@ -138,6 +150,21 @@ AGENT_PID_FILE="$STATE/agent.pid"
 LOG_DIR="$STATE/logs"
 LOG_FILE="$LOG_DIR/worker.log"
 HELD_SEEN_FILE="$STATE/held-seen"
+# The agent's structured outcome for the turn (see read_turn_outcome). The
+# worker clears it before each turn and reads it after a turn that exited 0.
+OUTCOME_FILE="$STATE/turn-outcome"
+# The pre-create cover check (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157):
+# the `gh` the agent runs while it works a claimed issue lives in GH_SHIM_DIR,
+# and a refused `gh pr create` leaves the covering pull request in COVER_FILE.
+# The worker clears the file before each turn and reads it after the turn,
+# whatever the agent's exit code.
+COVER_FILE="$STATE/turn-cover"
+GH_SHIM_DIR="$STATE/gh-shim"
+PR_COVER_CHECK="${HIVE_SCANNER_PR_COVER_CHECK:-1}"
+# The lane `source` of an issue (a pull request row is rework or fix work,
+# which pushes to an existing head and opens nothing).
+LANE_SOURCE_ISSUE="issues"
+AGENT_ENV=()
 HELD_SUMMARY_FILE="$STATE/held-summary"
 POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
 CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
@@ -395,10 +422,21 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
   | select(($allowed | index("*")) != null
            or (($allowed | index($source)) != null))'
 
-# lane_rows prints the lane in the exact order the hive returned it:
+# lane_rows prints the lane in the order it is given (one_cycle passes it
+# through lane_claims_order first: the hive's priority tiers in the hive's
+# order, and this worker's own order inside a tier, so a fleet does not all
+# ask for the same first item):
 # repo<US>number<US>claim_key<US>claimed_by<US>title<US>source<US>stage, joined
-# on the ASCII unit separator (0x1f), not a tab. There is no sort anywhere in
-# this script, by design. The separator matters: bash's `read` treats a tab as
+# on the ASCII unit separator (0x1f), not a tab. The claimed_by column names a
+# holder only while the claim record is a LIVE one of another worker: a record
+# whose claim_expires_at has passed is a lapsed holder the hive prunes on the
+# next claim, and a record this worker's own instance left behind is answered
+# as a renewal, so both print an empty holder and the row is claimed, not
+# skipped. A record with no readable expiry stays held: nothing here can call
+# it lapsed. The expiry is read by lane_claim_expiry (bin/lib/lane-claims.sh),
+# which knows the "Z" form and the local-offset form ("...-05:00") the hive has
+# also sent: jq's fromdateiso8601 alone read every offset stamp as unreadable,
+# so a lapsed record in that shape stayed held. The separator matters: bash's `read` treats a tab as
 # IFS whitespace, so a run of tabs collapses and an item with an EMPTY
 # claimed_by shifted its title into claimed_by — every titled unclaimed item
 # then read as held and the worker skipped the whole lane. 0x1f is not IFS
@@ -408,8 +446,11 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # line. Withheld rows live in `.withheld`, never in `.items`, so they cannot
 # reach this printer or the claim loop.
 lane_rows() {
-  jq -r --arg allow "$REST_SOURCES" \
-    "$REST_SOURCES_JQ"' | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""),
+  jq -r --arg allow "$REST_SOURCES" --arg me "$LANE_CLAIMS_INSTANCE" \
+    "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
+    | (.claim_expires_at | lane_claim_expiry) as $expiry
+    | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
+    | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
        ((.title // "") | gsub("[\\n\\r]"; " ")), (.source // ""), (.stage // "")]
     | join("\u001f")' <<<"$1"
 }
@@ -464,6 +505,7 @@ URL: ${url:-unknown}
 Lane: ${lane:-scanner}
 Source: ${source:-issue_lane}
 Stage: ${stage:-none}
+Outcome file: ${OUTCOME_FILE}
 
 Hard rules:
 - Work ONLY this item. Do not list, filter or redirect the lane; the hive owns
@@ -481,6 +523,19 @@ Hard rules:
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
   out of scope), say so in your exit message instead of forcing a change.
+- If gh pr create is refused because an open pull request already closes this
+  issue (reason=issue_covered_by_open_pr), another worker got there first: do
+  not retry, do not open the pull request another way and do not push to that
+  pull request. Stop; the worker records the outcome.
+- If the item is a pull request with nothing left to push, do not exit as a
+  silent no-op and do not close it: write ONE line to the Outcome file named
+  above and stop.
+    superseded <owner/repo>#<n>    its change already landed through that
+                                   MERGED pull request (same base branch)
+    no_work_needed <one-line why>  it needs no change at its current head
+  The hive verifies a superseded report itself, then closes the pull request
+  or asks the owner once; either line stops the hive offering this head to
+  another worker until the head moves.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the pull request is open (or its head is pushed for rework), or you have
@@ -501,10 +556,14 @@ run_agent() {
   # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
   # returns as soon as TERM arrives, and the trap kills the agent, kills the
   # renewer and releases the claim.
+  #
+  # AGENT_ENV is the pre-create cover check's environment for a claimed issue
+  # (prepare_cover_check); empty for every other item.
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+      "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
   else
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
   fi
   AGENT_PID=$!
@@ -532,11 +591,87 @@ stop_agent() {
   rm -f "$AGENT_PID_FILE" 2>/dev/null || true
 }
 
-release_claim() {
-  local repo="$1" number="$2" outcome="$3"
+# read_turn_outcome reads the one line the agent may leave in OUTCOME_FILE
+# and sets TURN_OUTCOME (completed, superseded or no_work_needed) and
+# TURN_OUTCOME_ARG (the superseding pull request, or the reason). Anything
+# else in the file, including `superseded` with nothing named, is an ordinary
+# completed turn: the hub acts only on an outcome it can check.
+read_turn_outcome() {
+  local line="" word rest
+  TURN_OUTCOME="completed"
+  TURN_OUTCOME_ARG=""
+  [[ -r "$OUTCOME_FILE" ]] || return 0
+  IFS= read -r line <"$OUTCOME_FILE" || true
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  case "$word" in
+    superseded)
+      [[ -n "$rest" ]] || return 0
+      TURN_OUTCOME="superseded"
+      TURN_OUTCOME_ARG="${rest%% *}"
+      ;;
+    no_work_needed)
+      TURN_OUTCOME="no_work_needed"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+  esac
+}
+
+# prepare_cover_check sets AGENT_ENV for one turn. For a claimed ISSUE it puts
+# a `gh` first on the agent's PATH that re-checks, immediately before
+# `gh pr create`, whether an open pull request already closes the issue
+# (bin/hive-pr-cover-gh.sh, hivecommons/hive#26157): the hive refuses a second
+# claim, but a pull request another worker opened while this turn was running
+# is only visible at the moment of the create. For every other item, with the
+# check switched off, or on a machine with no gh, the agent's environment is
+# left as it is.
+prepare_cover_check() { # <repo> <number> <source>
+  local repo="$1" number="$2" source="$3" real_gh
+  AGENT_ENV=()
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  [[ "$PR_COVER_CHECK" != "0" && "$source" == "$LANE_SOURCE_ISSUE" ]] || return 0
+  real_gh="$(command -v gh 2>/dev/null || true)"
+  if [[ -z "$real_gh" || "$real_gh" == "$GH_SHIM_DIR/gh" ]]; then
+    log "no gh on PATH: $repo#$number runs without the pre-create cover check"
+    return 0
+  fi
+  mkdir -p "$GH_SHIM_DIR"
+  printf '#!/bin/bash\nexec %q "$@"\n' "$BIN_DIR/hive-pr-cover-gh.sh" >"$GH_SHIM_DIR/gh"
+  chmod +x "$GH_SHIM_DIR/gh"
+  AGENT_ENV=(
+    "PATH=$GH_SHIM_DIR:$PATH"
+    "HIVE_PR_COVER_REAL_GH=$real_gh"
+    "HIVE_PR_COVER_REPO=$repo"
+    "HIVE_PR_COVER_NUMBER=$number"
+    "HIVE_PR_COVER_FILE=$COVER_FILE"
+  )
+}
+
+# read_cover_outcome reads what a refused `gh pr create` left in COVER_FILE
+# and sets COVERED_BY to the covering pull request (`owner/repo#n url`), or to
+# nothing when the create was not refused. The file is consumed.
+read_cover_outcome() {
+  local line="" word rest
+  COVERED_BY=""
+  [[ -r "$COVER_FILE" ]] || return 0
+  IFS= read -r line <"$COVER_FILE" || true
+  rm -f "$COVER_FILE" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  if [[ "$word" == "covered" && -n "$rest" ]]; then
+    COVERED_BY="$rest"
+  fi
+}
+
+release_claim() { # <repo> <number> <outcome> [outcome-arg]
+  local repo="$1" number="$2" outcome="$3" arg="${4:-}"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  lane_claims_release "$repo" "$number" "$outcome"
+  case "$outcome" in
+    superseded) lane_claims_release "$repo" "$number" "$outcome" "$arg" ;;
+    no_work_needed) lane_claims_release "$repo" "$number" "$outcome" "" "$arg" ;;
+    covered) lane_claims_release "$repo" "$number" "$outcome" "" "an open pull request already closes this issue: $arg" ;;
+    *) lane_claims_release "$repo" "$number" "$outcome" ;;
+  esac
   case "$LANE_CLAIM_STATUS" in
     released) log "released $repo#$number (outcome=$outcome)" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
@@ -635,7 +770,7 @@ one_cycle() {
   # (issue_lane, fix_ci, fix_review). Only this poll's lane-only sources
   # (HIVE_SCANNER_REST_SOURCES, default rework_author_owned) are ours; the
   # rest stay untouched here so the two channels never double-pull.
-  rows="$(lane_rows "$lane")"
+  rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0
   if [[ "$candidates" == "0" ]]; then
@@ -654,6 +789,10 @@ one_cycle() {
   local chosen_repo="" chosen_number="" chosen_title="" chosen_lane=""
   local chosen_source="" chosen_stage=""
   local hub_claimed=0
+  # Unconfirmed hub claims this cycle, and how many the cycle may spend before
+  # it stops asking a hub that is not answering.
+  local pass_unconfirmed=0 pass_tries
+  pass_tries="$(lane_claims_pass_tries)"
   while IFS=$'\x1f' read -r repo number claim_key claimed_by title source stage; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if [[ -n "$claimed_by" ]]; then
@@ -711,16 +850,28 @@ one_cycle() {
           chosen_lane=""
           break
         fi
+        # Fail closed on THIS item, and take the next one: an item the hub
+        # did not confirm is no reason to leave the rest of the lane waiting
+        # (hivecommons/hive#26024). The cycle still ends, and is retried,
+        # once pass_tries claims went unconfirmed.
         ledger release "$repo" "$number" "$WORKER_ID" || true
-        store_held
-        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; retrying the lane next cycle"
-        return 1
+        pass_unconfirmed=$((pass_unconfirmed + 1))
+        if (( pass_unconfirmed >= pass_tries )); then
+          log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not asking for another item this cycle"
+          break
+        fi
+        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; trying the next candidate"
+        continue
         ;;
     esac
   done <<<"$rows"
 
   store_held
 
+  if [[ -z "$chosen_repo" ]] && (( pass_unconfirmed > 0 )); then
+    log "confirmed no hub claim this cycle ($pass_unconfirmed unconfirmed); retrying the lane next cycle"
+    return 1
+  fi
   if [[ -z "$chosen_repo" ]]; then
     local held_count summary
     held_count="$(printf '%s' "$HELD_NOW" | grep -c . || true)"
@@ -758,6 +909,8 @@ one_cycle() {
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
   local turn_rc=0
+  rm -f "$OUTCOME_FILE" 2>/dev/null || true
+  prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
   run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
 
   stop_renewer
@@ -765,9 +918,20 @@ one_cycle() {
   presence_clear_item "scanner-${WORKER_ID}"
   presence_beat "scanner-${WORKER_ID}"
 
+  # A refused `gh pr create` is the turn's outcome whatever the agent exited
+  # with: the issue is covered by another worker's open pull request, so the
+  # claim is released as `covered`, not as a completed or a failed turn.
+  read_cover_outcome
+  if [[ -n "$COVERED_BY" ]]; then
+    rm -f "$OUTCOME_FILE" 2>/dev/null || true
+    log "stopped $chosen_repo#$chosen_number before opening a duplicate pull request (outcome=covered: $COVERED_BY)"
+    release_claim "$chosen_repo" "$chosen_number" covered "$COVERED_BY"
+    return 0
+  fi
   if [[ "$turn_rc" == "0" ]]; then
-    log "finished $chosen_repo#$chosen_number"
-    release_claim "$chosen_repo" "$chosen_number" completed
+    read_turn_outcome
+    log "finished $chosen_repo#$chosen_number (outcome=$TURN_OUTCOME${TURN_OUTCOME_ARG:+: $TURN_OUTCOME_ARG})"
+    release_claim "$chosen_repo" "$chosen_number" "$TURN_OUTCOME" "$TURN_OUTCOME_ARG"
     return 0
   fi
   log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"

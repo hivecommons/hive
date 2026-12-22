@@ -124,12 +124,12 @@
       if (!clause) return '';
       return clause.length > STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX ? clause.slice(0, STAGE_TRACKER_NEEDS_HUMAN_SHORT_MAX - 1).replace(/\s+\S*$/, '') + '…' : clause;
     }
-    // The lit 045 / 085 chevron's caption: "Needs human · edits CI
-    // workflows" rather than a bare "Needs human decision". '' when no
-    // short reason is known (the plain stage word stands).
+    // The one needs-human label: exactly "Needs human", never a second
+    // variant with the reason glued on. '' when no short reason is known
+    // (the plain stage word stands). The reason rides the pill's hover and
+    // the row's detail line instead.
     function stageTrackerNeedsHumanWord(item) {
-      const short = stageTrackerNeedsHumanShort(item);
-      return short ? STAGE_TRACKER_NEEDS_HUMAN_WORD + ' · ' + short : '';
+      return stageTrackerNeedsHumanShort(item) ? STAGE_TRACKER_NEEDS_HUMAN_WORD : '';
     }
     // A decomposed parent at 010 (server `open_children` > 0, hive#16481)
     // reads "Tracking · 3/4" (children known) or "Tracking · 1 open child",

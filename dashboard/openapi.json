@@ -983,6 +983,185 @@
         }
       }
     },
+    "/api/companion/meetings/{id}/segments": {
+      "post": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Upload one companion text segment",
+        "description": "The companion meeting's starter (or an owner). For people who chose \"Transcribe on this computer and send text, not audio\": the body is one utterance transcribed on their own computer, sent in place of the audio chunk it was cut from. Segments are accepted in order per channel from seq 0, counted independently of the audio route; a gap answers 409 with expected_seq and a resend of a stored seq is acknowledged with duplicate: true. A hive whose Quorum has QUORUM_COMPANION_TEXT_SEGMENTS off answers 404, so the companion stops sending text.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Meeting id from the start response"
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "call",
+                "mic"
+              ]
+            },
+            "description": "call = the meeting app's audio, mic = the person's microphone"
+          },
+          {
+            "name": "seq",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Segment number per channel, from 0"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "start_ms",
+                  "end_ms",
+                  "text"
+                ],
+                "properties": {
+                  "start_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Start on the channel audio clock, in milliseconds"
+                  },
+                  "end_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "End on the channel audio clock, in milliseconds; at least start_ms"
+                  },
+                  "speech_end_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Where the last speech ended, when reported"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "description": "The transcription, 1 to 2000 characters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored or recognised",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "seq": {
+                      "type": "integer"
+                    },
+                    "duplicate": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad channel, seq or segment (times out of order, text empty or over 2000 characters)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting, or this hive takes no text segments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Out of order (expected_seq) or the meeting is not live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "expected_seq": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not owner or read-write, or another person's companion meeting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meetings or companion meetings are not enabled on this hive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/companion/meetings/{id}/replies": {
       "get": {
         "tags": [
@@ -27138,7 +27317,7 @@
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited by review.external_verdicts.reviewer_limit_per_hour (default 30) per reviewer per hour and pr_limit_per_hour (default 10) per PR per hour; each verdict in an array costs one admission. Those limits are a backstop against a runaway client, not a review budget: raise them for an owner-run Clanker fleet. At the default a five-perspective hive completes at most reviewer_limit_per_hour / 5 fully reviewed PRs per hour, and the reviewer limit must be at least the number of configured perspectives. A 429 reason names the field to raise.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, whose repos scopes cover it: an exact owner/name, owner/* for every repository under that owner, @managed for the repositories this hive manages (project.repos qualified with project.org, resolved at request time), or * for every repository on a single-tenant hive. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first. Admission is limited per reviewer login and per PR, each over one hour; each verdict in an array costs one admission and an array is admitted whole or not at all. The reviewer limit is review.external_verdicts.reviewer_limit_per_hour (default 30), raised for a login whose hub.clanker_agent_grants reviewer entry sets max_runners to max_runners x configured perspectives x review.external_verdicts.reviews_per_runner_per_hour (default 6), so a reviewer farm behind one login is not held to the throughput of one worker; the limit is keyed on the verified login, never on the client-asserted instance. The per-PR limit is the larger of pr_limit_per_hour (default 10) and configured perspectives x pr_reviews_per_hour (default 3). The reviewer limit must be at least the number of configured perspectives. A 429 answers status rate_limited with a reason naming the limit and the settings that size it, a Retry-After header and the same whole seconds in retry_after_s: the wait after which the same payload can be redelivered. The shipped bin/hive-review-verdict.sh does not act on it yet and exits non-zero on a 429.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27207,7 +27386,7 @@
             "description": "Malformed verdict, stale head or invalid request"
           },
           "429": {
-            "description": "Per-reviewer or per-PR rate limit reached"
+            "description": "Per-reviewer or per-PR rate limit reached. The answer carries a Retry-After header and retry_after_s, the whole seconds until the window has room for the whole submission; both are omitted when the submission carries more verdicts than the limit admits in a whole hour"
           },
           "502": {
             "description": "The review post or the verdict recording failed"
@@ -27293,6 +27472,15 @@
           },
           "403": {
             "description": "Role is unknown, is supervisor, or is not granted to this caller."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       },
@@ -27308,6 +27496,15 @@
           },
           "401": {
             "description": "No server-verified GitHub identity."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27594,6 +27791,11 @@
                         }
                       }
                     },
+                    "lane_snapshot_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Issue lanes only: when the shared snapshot of the role's lane this page was cut from started building. The lane is built at most once every 5 seconds per role and shared by every caller; items, withheld and the totals are as old as this, while claimed_by and claim_expires_at are read per request. A listing with no snapshot to serve answers 503 with Retry-After."
+                    },
                     "snapshot_generated_at": {
                       "type": "string",
                       "format": "date-time",
@@ -27637,8 +27839,14 @@
           "409": {
             "description": "Role work page with lane set to none and a reason explaining why."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
           "500": {
-            "description": "Could not read the review queue."
+            "description": "The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The hive logs each 5xx it answers here once at error level; a 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27667,10 +27875,16 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
+          },
+          "500": {
+            "description": "The lane could not be read, so the claim was neither taken nor refused (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The underlying cause is in the hive's log, not the answer."
           },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27701,8 +27915,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27719,7 +27939,7 @@
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read."
           },
           "400": {
             "description": "Invalid claim request."
@@ -27733,8 +27953,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -43506,7 +43732,7 @@
           "Status"
         ],
         "summary": "Record an operator decision on one parked issue or pull request from the activity monitor",
-        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close.",
+        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close. A direction on an open issue that is NOT parked is recorded too (status `direction-recorded`: approved-direction is applied and one reply records the text; no parking label comes off and the stage is not changed directly), and the hive then offers the issue to an agent with that direction until a pull request opened after it covers the issue. A direction the hive will not act on (the issue is closed, or carries a hold label) answers 200 with status `refused` and the reason in result.outcome. An approve on an issue that is not parked still answers 409.",
         "parameters": [
           {
             "name": "owner",
@@ -64820,7 +65046,11 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Advisory release outcome, e.g. completed, failed or abandoned. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. Ignored for claim and renew."
+                },
+                "superseded_by": {
+                  "type": "string",
+                  "description": "With outcome superseded on a release: the merged pull request that carries this pull request's change, as owner/repo#123, #123 or its URL. The hive verifies it and never closes on it alone."
                 }
               }
             }

@@ -465,6 +465,11 @@ type StageTrackerItem struct {
 	// leaves the "waiting on you" count immediately.
 	AdoptionQueued bool `json:"adoption_queued,omitempty"`
 	Adopted        bool `json:"adopted,omitempty"`
+	// LiveHolder names the worker the role-work lane or the worker-presence
+	// registry reports holding this item right now (hivecommons/hive#25460).
+	// While it is set the row reads Remediating, carries no author-owned
+	// wait, and offers no takeover (stage_tracker_live_holder.go).
+	LiveHolder *StageTrackerLiveHolder `json:"live_holder,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -1432,7 +1437,7 @@ func stageTrackerShort(s stagelabels.Stage) string {
 	case stagelabels.Reviewed:
 		return "Review passed"
 	case stagelabels.Fixing:
-		return "Remediating"
+		return stageTrackerRemediatingWord
 	case stagelabels.NeedsAuthor:
 		return "Needs author"
 	case stagelabels.ReturnedToContributor:

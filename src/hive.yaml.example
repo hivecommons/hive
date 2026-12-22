@@ -846,6 +846,10 @@ governor:
       #                                 # or hold/do-not-merge/needs-human/hive/keep-open label → Adopt now path
       #   person_repos: [your-org/repo] # default empty; repositories where it applies to owners' agent PRs
       #   person_human_repos: []        # default empty; repositories where it applies to author/human PRs
+      # covered_keep_open: false       # default false; keep an open issue at stage/040-covered-by-pr after every
+      #                                 # covering PR merged, instead of restaging it per its remaining ask
+      #                                 # (045 for a person's decision, 010 for agent work; never closes it).
+      #                                 # An issue carrying hive/keep-open is never restaged either way (#25910)
 
   # Optional: read actionable work from Linear instead of GitHub Issues.
   # Secrets should come from env interpolation, not literal values.
