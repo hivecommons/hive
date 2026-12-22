@@ -139,6 +139,9 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 	}
 	rec.At = st.now()
 	st.noWork[clankerLaneNoWorkKey(repo, number)] = rec
+	// The head is withheld from now on: drop the shared lane snapshots, so
+	// the next listing does not offer it from one built before this record.
+	st.laneSnapshots.invalidate()
 	for len(st.noWork) > clankerLaneNoWorkMax {
 		oldest, found := "", false
 		for key, r := range st.noWork {

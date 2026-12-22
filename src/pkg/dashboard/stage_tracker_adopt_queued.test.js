@@ -20,9 +20,12 @@ function pick(re, what) {
 }
 
 const src = [
+  pick(/const STAGE_TRACKER_ADOPT_LABEL = [^\n]*\n/, 'STAGE_TRACKER_ADOPT_LABEL'),
   pick(/const STAGE_TRACKER_ACTION_LABELS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ACTION_LABELS'),
   pick(/const STAGE_TRACKER_WHY_WRITE = [^\n]*\n/, 'STAGE_TRACKER_WHY_WRITE'),
   pick(/function stageTrackerAdoptOffered\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptOffered'),
+  pick(/function stageTrackerTakeoverAdoptNowOffered\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerTakeoverAdoptNowOffered'),
+  pick(/function stageTrackerAdoptNowOffered\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptNowOffered'),
   pick(/const STAGE_TRACKER_ADOPTION_QUEUED_CHIP = [^\n]*\n/, 'STAGE_TRACKER_ADOPTION_QUEUED_CHIP'),
   pick(/function stageTrackerAdoptionQueued\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptionQueued'),
   pick(/function stageTrackerAdoptionChipText\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptionChipText'),
@@ -45,10 +48,12 @@ function row(over) {
   }, over || {});
 }
 
-test('before Adopt now: the approved-head blocker shows and Adopt now is offered', () => {
+test('before Adopt now: the offer is the one word and Adopt now is offered', () => {
   const it = row();
   assert.equal(api.queued(it), false);
-  assert.equal(api.chipText(it), 'contributor-managed');
+  // The takeover payload offers the same adoption the blocker describes;
+  // the chip names the offer, not the status (one wording).
+  assert.equal(api.chipText(it), 'Adopt now');
   const adopt = api.actions(it, ctx).find(a => a.id === 'decide:adopt-now');
   assert.ok(adopt && adopt.enabled, 'Adopt now offered');
 });

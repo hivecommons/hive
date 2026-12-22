@@ -207,7 +207,7 @@ func decisionDCOBlocker(it StageTrackerItem) string {
 	if it.DCOUnsigned <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %s no Signed-off-by, so a required DCO check refuses the merge. Adopt as hive PR is the separate choice for that; an Approve never re-authors by itself.",
+	return fmt.Sprintf("%d of %s no Signed-off-by, so a required DCO check refuses the merge. "+decisionLabelAdoptNow+" is the separate choice for that; an Approve never re-authors by itself.",
 		it.DCOUnsigned, pluralCommitsHave(it.DCOTotal))
 }
 
@@ -234,7 +234,7 @@ func pluralCommitsHave(total int) string {
 // is never adopted by the hive, so for a human author the option is
 // shown disabled with the step that does unblock it.
 func decisionAdoptSignedOption(it StageTrackerItem, ref string, held bool) StageTrackerDecisionOption {
-	o := decisionOption(decisionActionAdopt, "Adopt as hive PR", !held && it.AuthorKind != authorKindHuman, "Release the hold first")
+	o := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, !held && it.AuthorKind != authorKindHuman, "Release the hold first")
 	if it.AuthorKind == authorKindHuman {
 		who := "the author"
 		if it.Author != "" {

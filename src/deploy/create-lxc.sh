@@ -15,8 +15,15 @@ set -euo pipefail
 # Or from your Mac:
 #   sshpass -p <pw> ssh root@<proxmox-ip> 'bash -s' < create-lxc.sh
 #
-# After creation, run bootstrap-lxc.sh inside the container:
-#   pct exec <CTID> -- bash -c 'curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/deploy/bootstrap-lxc.sh | bash'
+# After creation, run bootstrap-lxc.sh inside the container (the next-steps
+# output prints the exact command, pinned to BOOTSTRAP_REF):
+#   pct exec <CTID> -- bash -c 'curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/<tag-or-sha>/src/deploy/bootstrap-lxc.sh | bash'
+
+# Ref the bootstrap script is fetched from — an immutable release tag, never
+# a mutable branch/HEAD ref: whatever the documented command pipes into a root
+# shell must be a fixed, auditable revision (#26007). Bump the default when
+# cutting a release; override per-run with BOOTSTRAP_REF=<tag-or-sha>.
+BOOTSTRAP_REF="${BOOTSTRAP_REF:-v6.363.0}"
 
 CTID="${CTID:-111}"
 HOSTNAME="${LXC_HOSTNAME:-hive}"
@@ -148,12 +155,14 @@ else
   echo "   pct exec ${CTID} -- bash -c 'sed -i s/PasswordAuthentication yes/PasswordAuthentication no/ /etc/ssh/sshd_config && systemctl restart sshd'"
 fi
 echo ""
-echo "Next: run the bootstrap script inside the LXC:"
-echo "  pct exec ${CTID} -- bash -c 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/deploy/bootstrap-lxc.sh | bash'"
+echo "Next: run the bootstrap script inside the LXC."
+echo "  Fetched at immutable ref ${BOOTSTRAP_REF} (not a moving branch ref) so the"
+echo "  revision that runs as root is auditable; set BOOTSTRAP_REF=<tag-or-sha> to change it."
+echo "  pct exec ${CTID} -- bash -c 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
 echo ""
 echo "Or via SSH:"
 if [[ "${KEY_ONLY}" -eq 1 ]]; then
-  echo "  ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/deploy/bootstrap-lxc.sh | bash'"
+  echo "  ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
 else
-  echo "  sshpass -p ${PASSWORD} ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/HEAD/src/deploy/bootstrap-lxc.sh | bash'"
+  echo "  sshpass -p ${PASSWORD} ssh root@${LXC_IP} 'apt-get update -qq && apt-get install -y -qq curl && curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/${BOOTSTRAP_REF}/src/deploy/bootstrap-lxc.sh | bash'"
 fi

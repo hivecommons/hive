@@ -792,6 +792,7 @@ func runEvalCycle(
 		applyDuplicatePRGuard(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
 		syncForgePRStages(ctx, cfg, actionable, forgeStageGate(), logger)
+		syncForgeVerdictGateRelease(ctx, cfg, actionable, forgeStageGate(), logger)
 	}
 	if enumFallback || (source == evalSourceCached && cachedSnapshot == nil) {
 		// A cached wake whose snapshot was wholly stale enumerated fresh

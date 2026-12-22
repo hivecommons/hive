@@ -27472,6 +27472,15 @@
           },
           "403": {
             "description": "Role is unknown, is supervisor, or is not granted to this caller."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       },
@@ -27487,6 +27496,15 @@
           },
           "401": {
             "description": "No server-verified GitHub identity."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27773,6 +27791,11 @@
                         }
                       }
                     },
+                    "lane_snapshot_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Issue lanes only: when the shared snapshot of the role's lane this page was cut from started building. The lane is built at most once every 5 seconds per role and shared by every caller; items, withheld and the totals are as old as this, while claimed_by and claim_expires_at are read per request. A listing with no snapshot to serve answers 503 with Retry-After."
+                    },
                     "snapshot_generated_at": {
                       "type": "string",
                       "format": "date-time",
@@ -27816,8 +27839,14 @@
           "409": {
             "description": "Role work page with lane set to none and a reason explaining why."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
           "500": {
-            "description": "Could not read the review queue."
+            "description": "The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The hive logs each 5xx it answers here once at error level; a 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
@@ -27848,8 +27877,14 @@
           "409": {
             "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again. The claim's own cap refusal is also a 429 but keeps the claim-result shape with status at_cap and no reason_code: read status or reason_code, not the status code alone."
+          },
+          "500": {
+            "description": "The lane could not be read, so the claim was neither taken nor refused (reason_code review_state_unreadable), or the handler hit a bug (reason_code internal_error). The underlying cause is in the hive's log, not the answer."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27880,8 +27915,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -27912,8 +27953,14 @@
           "409": {
             "description": "Another worker holds the claim or the role has no work lane."
           },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
           "503": {
-            "description": "Claim store unavailable."
+            "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
           }
         }
       }
@@ -43685,7 +43732,7 @@
           "Status"
         ],
         "summary": "Record an operator decision on one parked issue or pull request from the activity monitor",
-        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close.",
+        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close. A direction on an open issue that is NOT parked is recorded too (status `direction-recorded`: approved-direction is applied and one reply records the text; no parking label comes off and the stage is not changed directly), and the hive then offers the issue to an agent with that direction until a pull request opened after it covers the issue. A direction the hive will not act on (the issue is closed, or carries a hold label) answers 200 with status `refused` and the reason in result.outcome. An approve on an issue that is not parked still answers 409.",
         "parameters": [
           {
             "name": "owner",

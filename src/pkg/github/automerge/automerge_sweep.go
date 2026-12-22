@@ -393,9 +393,17 @@ type Options struct {
 // Engine owns the automerge sweep policy state.
 type Engine struct {
 	basePreparation *BasePreparationStore
-	transport       Transport
-	gh              *gh.Client
-	logger          *slog.Logger
+	// preparationOwnerTurns throttles the turns other lanes give a
+	// self-authored preparation owner; nil uses the process-shared memo.
+	preparationOwnerTurns *preparationOwnerTurns
+	// preparationOwnerLeaseWait and preparationOwnerLeasePoll bound how long a
+	// preparation owner waits for a busy destination guard; zero uses the
+	// defaults (automerge_preparation_owner_turn.go).
+	preparationOwnerLeaseWait time.Duration
+	preparationOwnerLeasePoll time.Duration
+	transport                 Transport
+	gh                        *gh.Client
+	logger                    *slog.Logger
 
 	inactiveQueueMu   sync.Mutex
 	inactiveQueueLast map[string]time.Time
