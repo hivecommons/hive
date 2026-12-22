@@ -74,7 +74,7 @@ func (s *Server) maybeApplyStallFallbacks(status *StatusPayload, now time.Time) 
 // fallbacks it performed.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
 	store := s.stageStoreOrShared()
-	acted, lifted := 0, 0
+	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts
 	for _, it := range s.buildStageTracker(status, store, now).Items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {
 			break
@@ -121,7 +121,7 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), reason, it.Head, string(action), stall.Cycles, now)
 		acted++
 	}
-	return acted - lifted
+	return acted - lifted // fallbacks performed; lifts are not fallbacks
 }
 
 // applyStallFallback performs one fallback and writes its audit line.

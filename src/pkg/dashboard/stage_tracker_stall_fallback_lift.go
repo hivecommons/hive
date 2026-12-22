@@ -28,14 +28,7 @@ func stallFallbackLiftCandidate(it StageTrackerItem, rec stagelabels.Record) boo
 	if it.Reason != "label:needs-human" || it.OnHold {
 		return false
 	}
-	has := func(label string) bool {
-		for _, l := range it.Labels {
-			if l == label {
-				return true
-			}
-		}
-		return false
-	}
+	has := func(label string) bool { return hasLabelFold(it.Labels, label) }
 	if !has("needs-human") || !has("reviewer-passed") || has("reviewer-handoff") || has("reviewer-recommend-close") {
 		return false
 	}
@@ -63,24 +56,19 @@ func adjudicatorClearedHead(reviews []ghpkg.AdjudicationReview, appLogin, head s
 	return false
 }
 
-// stallFallbackClockTolerance absorbs skew between GitHub's timestamps and the
-// hive's own StallAt, so the fallback's own labeling event (stamped just after
-// StallAt) is not read as a re-add.
-const stallFallbackClockTolerance = time.Minute
-
-// needsHumanRelabeledSince reports whether any needs-human labeling event
-// happened after since plus stallFallbackClockTolerance. Pass the stall
-// fallback's StallAt; the fallback's own label falls inside the tolerance.
-// The actor is not distinguished: any later labeling means someone re-asked
-// for a human, so the lift leaves it alone.
+// needsHumanRelabeledSince reports whether needs-human was labeled more than
+// once at or after since (the stall fallback's StallAt). The first labeling
+// is the fallback's own write, however far GitHub's timestamp lags the hive's
+// clock; any further labeling means someone re-asked for a human, so the lift
+// leaves it alone. The actor is not distinguished.
 func needsHumanRelabeledSince(events []ghpkg.IssueEvent, since time.Time) bool {
-	cutoff := since.Add(stallFallbackClockTolerance)
+	seen := 0
 	for _, e := range events {
-		if e.Event == "labeled" && e.Label == "needs-human" && e.At.After(cutoff) {
-			return true
+		if e.Event == "labeled" && e.Label == "needs-human" && !e.At.Before(since) {
+			seen++
 		}
 	}
-	return false
+	return seen > 1
 }
 
 // liftStallFallbackNeedsHuman removes the stall fallback's own needs-human
