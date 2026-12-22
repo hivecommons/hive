@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -70,25 +69,9 @@ func (c *Engine) preparationWindow() time.Duration {
 	return d
 }
 
-// preparationInvalid checks live terminal gates without requiring green CI or
-// a new verdict: those are expected to become pending after our refresh.
-func (c *Engine) preparationInvalid(ctx context.Context, owner, repo, base string, number int, expectedHead string, repair bool) (string, error) {
-	pr, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, number)
-	if isGitHubStatus(err, http.StatusNotFound) {
-		return "gone", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if why := c.preparationInvalidPR(pr, base, repair); why != "" {
-		return why, nil
-	}
-	if expectedHead != "" && pr.GetHead().GetSHA() != expectedHead {
-		return "head-changed-before-preparation", nil
-	}
-	return "", nil
-}
-
+// preparationInvalidPR applies the live terminal gates without requiring
+// green CI or a new verdict: those are expected to become pending after our
+// refresh.
 func (c *Engine) preparationInvalidPR(pr *gh.PullRequest, base string, repair bool) string {
 	switch {
 	case !strings.EqualFold(pr.GetState(), "open"):
