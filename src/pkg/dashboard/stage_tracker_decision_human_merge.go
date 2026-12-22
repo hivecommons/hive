@@ -270,6 +270,17 @@ func decisionMergeNowOption(it StageTrackerItem, held bool) StageTrackerDecision
 // stageTrackerNeedsRebase: the row wears needs-rebase (modifier or label),
 // or a rebase-then-merge follow-through is already running on it.
 func stageTrackerNeedsRebase(it StageTrackerItem) bool {
+	return stageTrackerNeedsRebaseMarked(it) ||
+		it.RebaseMerge != nil && it.RebaseMerge.State != "" && it.RebaseMerge.State != "merged" && it.RebaseMerge.State != "failed"
+}
+
+// stageTrackerNeedsRebaseMarked is the row's own needs-rebase mark: the
+// modifier or the label. It is the ONE test for that mark, so the human-merge
+// decision (stageTrackerNeedsRebase, which adds the queued/in-progress
+// auto-rebase state) and the fixing lane's conflict test
+// (stageTrackerFixingConflicting) cannot drift apart on the same modifier
+// list.
+func stageTrackerNeedsRebaseMarked(it StageTrackerItem) bool {
 	if slices.Contains(it.Modifiers, modNeedsRebase) {
 		return true
 	}
@@ -278,7 +289,7 @@ func stageTrackerNeedsRebase(it StageTrackerItem) bool {
 			return true
 		}
 	}
-	return it.RebaseMerge != nil && it.RebaseMerge.State != "" && it.RebaseMerge.State != "merged" && it.RebaseMerge.State != "failed"
+	return false
 }
 
 // decisionForAutoMergeOffNew: a 000-new pull request on a repo whose

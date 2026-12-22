@@ -27,8 +27,9 @@ export HIVE_SCANNER_POLL_SEC=1
 export HIVE_SCANNER_CLAIM_TTL=1800
 export HIVE_SCANNER_TOKEN=test-token
 # The claim-mechanics cases below use generic lane rows without a `source`, so
-# they opt into "every source". The channel-disjointness cases (11-13) clear
-# this to exercise the real default, which is lane-only (`rework_author_owned`).
+# they opt into "every source". The channel-disjointness cases (11-13, 18)
+# clear this to exercise the real default, which is lane-only (rework, the
+# board-derived fixing rows and the scanner's stale claims).
 export HIVE_SCANNER_REST_SOURCES="*"
 # The cases below pin WHICH item a worker takes, so they walk the lane exactly
 # as it is listed. The DEFAULT (each worker walks a priority tier in its own
@@ -1212,6 +1213,39 @@ if [[ "$shim_rc" == "127" ]]; then
   ok "the gh shim fails loudly when the real gh is not named"
 else
   bad "the gh shim ran without a real gh (rc=$shim_rc)"
+fi
+
+# ── 19. the default takes the fixing and stale-claim sources too ────────────
+# The lane-only default was widened (hivecommons/hive#25807 review): the
+# board's stage-070 fixing rows and the scanner's stale-claim takeovers are
+# reachable only through this REST poll, so a worker left on the old
+# rework-only default idled beside them. With no HIVE_SCANNER_REST_SOURCES
+# set, every new source is claimed and issue_lane still is not.
+state="$(instance case19)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":6,"offerable_total":6,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"},
+  {"repo":"acme/widget","number":81,"claim_key":"k81","source":"fix_review"},
+  {"repo":"acme/widget","number":82,"claim_key":"k82","source":"fix_conflict"},
+  {"repo":"acme/widget","number":83,"claim_key":"k83","source":"fix_ci"},
+  {"repo":"acme/widget","number":84,"claim_key":"k84","source":"stale_claim"},
+  {"repo":"acme/widget","number":85,"claim_key":"k85","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case19/ledger" \
+  "$WORKER" run --once >"$tmp/case19/out.log" 2>&1
+if [[ "$(cat "$INVOCATIONS")" == "acme/widget#81" ]]; then
+  ok "the default claims a board-derived fixing row (fix_review) and leaves issue_lane to the websocket"
+else
+  bad "worker took '$(cat "$INVOCATIONS")', want acme/widget#81 (first non-issue row)"
+fi
+if [[ "$(count_requests POST 'acme/widget.*80' )" == "0" ]]; then
+  ok "an issue_lane row is never claimed by the default REST poll"
+else
+  bad "the default REST poll claimed an issue_lane row the websocket owns"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

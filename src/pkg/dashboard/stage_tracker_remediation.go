@@ -39,7 +39,36 @@ const (
 	// codeStateFixPushed: a head landed after the red signal; CI and the
 	// re-review for it are the open work.
 	codeStateFixPushed = "fix_pushed"
+	// codeStateHiveFixing: the code-activity derivation's word for a hive
+	// fix dispatch whose agent was observed editing the head
+	// (stageTrackerApplyCodeActivity). The remediation derivation leaves it
+	// standing.
+	codeStateHiveFixing = "fixing"
 )
+
+// Remediation evidence sources more than one reader keys on.
+const (
+	// remediationSourceFixDispatch: a hive fix dispatch record for this head,
+	// inside its pending-fix TTL.
+	remediationSourceFixDispatch = "fix-dispatch"
+	// remediationSourceAgentNow: a working hive agent whose current action is
+	// on this PR.
+	remediationSourceAgentNow = "agent-now"
+	// remediationSourceReworkCommit: the author's pushed head on a rework
+	// request (remediationFromRework).
+	remediationSourceReworkCommit = "rework-commit"
+)
+
+// remediationLiveHiveKick reports a hive fix kick the tracker itself observed
+// running: a fix dispatch record or a working agent's current action on the
+// PR. Unlike a claim ledger row or a kick history entry, both sources lapse
+// when the work stops, so they are a holder by construction. The board's
+// holder test and the fixing lane's ownership test
+// (stageTrackerFixingOtherOwner) share it, so the two cannot drift.
+func remediationLiveHiveKick(ev *StageTrackerRemediation) bool {
+	return ev != nil && ev.Kind == remediationKindKick &&
+		(ev.Source == remediationSourceFixDispatch || ev.Source == remediationSourceAgentNow)
+}
 
 // StageTrackerRemediation is the evidence that somebody picked a red PR up:
 // who, what kind of evidence, when it started and which record it rests on.
@@ -175,7 +204,13 @@ const (
 // follows a push (the agent iterating) reads as remediating again. On a
 // deferred head (deferred) an agent's comment is the deferral or a note
 // about it, never pickup.
-func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, redSince, now time.Time, deferred bool) *StageTrackerRemediation {
+// laneClaim is the role-work lane's live claim on the item
+// (stageTrackerLaneClaim), which the tracker build passes in; nil when no lane
+// holds it. Keeping the lane claim here is what makes the board and the lane
+// agree: a PR a scanner claimed from GET /api/contribute/role-work reads
+// "Remediating · @login's clanker" instead of "Unassigned", so the board never
+// advertises claimed work as free.
+func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, laneClaim *StageTrackerRemediation, redSince, now time.Time, deferred bool) *StageTrackerRemediation {
 	var best *StageTrackerRemediation
 	consider := func(c *StageTrackerRemediation) {
 		if c == nil || c.Actor == "" {
@@ -192,9 +227,45 @@ func stageTrackerRemediationEvidence(it *StageTrackerItem, dispatch review.Dispa
 	consider(remediationFromFixDispatch(it, dispatch, status, now))
 	consider(remediationFromAgentNow(it, status, redSince, now, deferred))
 	consider(remediationFromClaimant(it, redSince))
+	consider(laneClaim)
 	consider(remediationFromRework(it))
 	consider(remediationFromPush(it, redSince))
 	return best
+}
+
+// stageTrackerLaneClaim is the role-work lane's live claim on repo#number, as
+// pickup evidence for the board: kind claim, source
+// stageTrackerLaneClaimSource, actor the holder's login (a farm worker's
+// "login#instance" holder names the login). Nil when no lane holds the item.
+// The claim store is in-memory and tiny, so this costs the tracker build no
+// I/O; the tracker's own TTL-cached body may lag a claim by up to that TTL,
+// which is the same lag every other evidence source has.
+func (s *Server) stageTrackerLaneClaim(repo string, number int) *StageTrackerRemediation {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return nil
+	}
+	claim, held := claims.LiveFixClaim(repo, number)
+	if !held {
+		return nil
+	}
+	login := strings.TrimSpace(claim.Holder)
+	if i := strings.Index(login, "#"); i >= 0 {
+		login = login[:i]
+	}
+	if login == "" {
+		return nil
+	}
+	var since *time.Time
+	if !claim.ClaimedAt.IsZero() {
+		since = timePtr(claim.ClaimedAt)
+	}
+	return &StageTrackerRemediation{
+		Actor:  "@" + login + "'s clanker",
+		Kind:   remediationKindClaim,
+		Since:  since,
+		Source: stageTrackerLaneClaimSource,
+	}
 }
 
 func remediationFromFixDispatch(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, now time.Time) *StageTrackerRemediation {
@@ -204,7 +275,7 @@ func remediationFromFixDispatch(it *StageTrackerItem, dispatch review.DispatchSt
 			fix.Dispatched.IsZero() || fix.Dispatched.After(now) || now.Sub(fix.Dispatched) > review.DefaultPendingFixTTL {
 			continue
 		}
-		return &StageTrackerRemediation{Actor: fix.Agent, Kind: remediationKindKick, Since: timePtr(fix.Dispatched), Source: "fix-dispatch"}
+		return &StageTrackerRemediation{Actor: fix.Agent, Kind: remediationKindKick, Since: timePtr(fix.Dispatched), Source: remediationSourceFixDispatch}
 	}
 	return nil
 }
@@ -230,7 +301,7 @@ func remediationFromAgentNow(it *StageTrackerItem, status *StatusPayload, redSin
 		if err != nil || at.After(now) || at.Before(redSince) {
 			continue
 		}
-		return &StageTrackerRemediation{Actor: worker.Name, Kind: remediationKindKick, Since: &at, Source: "agent-now"}
+		return &StageTrackerRemediation{Actor: worker.Name, Kind: remediationKindKick, Since: &at, Source: remediationSourceAgentNow}
 	}
 	return nil
 }
@@ -262,7 +333,7 @@ func remediationFromRework(it *StageTrackerItem) *StageTrackerRemediation {
 	case reworkStateInProgress:
 		return &StageTrackerRemediation{Actor: "@" + r.Actor + "'s clanker", Kind: remediationKindClaim, Since: r.Since, Source: "contributor-fix-relay"}
 	case reworkStatePushed:
-		return &StageTrackerRemediation{Actor: "@" + r.Actor, Kind: remediationKindPush, Since: r.Since, Source: "rework-commit", Head: r.Head}
+		return &StageTrackerRemediation{Actor: "@" + r.Actor, Kind: remediationKindPush, Since: r.Since, Source: remediationSourceReworkCommit, Head: r.Head}
 	}
 	return nil
 }
@@ -347,6 +418,14 @@ func stageTrackerShortAge(since *time.Time, now time.Time) string {
 // of the head (it.Deferral, set by the caller) reads Deferred unless pickup
 // evidence is newer than it; it.Deferral survives only on a Deferred row.
 func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, fixer string, now time.Time) {
+	stageTrackerApplyRemediationWithLane(it, dispatch, status, fixer, nil, now)
+}
+
+// stageTrackerApplyRemediationWithLane is stageTrackerApplyRemediation with
+// the role-work lane's live claim on the item (nil when none): a claim a
+// scanner took from the lane is pickup evidence, so the board's chevron reads
+// Remediating the moment the item is claimed.
+func stageTrackerApplyRemediationWithLane(it *StageTrackerItem, dispatch review.DispatchState, status *StatusPayload, fixer string, laneClaim *StageTrackerRemediation, now time.Time) {
 	it.Remediation = nil
 	deferral := it.Deferral
 	it.Deferral = nil
@@ -375,9 +454,9 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 			return
 		}
 	}
-	ev := stageTrackerRemediationEvidence(it, dispatch, status, redSince, now, deferral != nil)
+	ev := stageTrackerRemediationEvidence(it, dispatch, status, laneClaim, redSince, now, deferral != nil)
 	it.Remediation = ev
-	if out.State == "fixing" && out.Active {
+	if out.State == codeStateHiveFixing && out.Active {
 		return
 	}
 	if out.State == "waiting_ci" && out.Source == "recorded-ci-retry" {
@@ -398,8 +477,15 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	// that somebody ONCE picked the item up; it is not proof that anybody
 	// holds it now, which is exactly the gap the operator reported.
 	holder := stageTrackerRunHolderFor(status, it.Repo, it.Number)
-	liveHiveKick := ev != nil && ev.Kind == remediationKindKick && (ev.Source == "fix-dispatch" || ev.Source == "agent-now")
-	held := (holder != nil && holder.remediating()) || liveHiveKick
+	liveHiveKick := remediationLiveHiveKick(ev)
+	// The role-work lane's own claim is live by construction —
+	// LiveFixClaim prunes expired claims, so a TTL-current claim IS a
+	// holder even before the worker's relay socket or presence heartbeat
+	// names the item (#25807). The once-picked-up sources #25842 guarded
+	// against (claim ledger, claim comment, fix-queue in-flight) are
+	// unaffected: they never carry this source.
+	liveLaneClaim := ev != nil && ev.Source == stageTrackerLaneClaimSource
+	held := (holder != nil && holder.remediating()) || liveHiveKick || liveLaneClaim
 	switch {
 	case deferral != nil && !stageTrackerPickupAfter(ev, deferral):
 		// The hive decided this head: its deferral and successors are the
