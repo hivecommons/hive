@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
-const { addressOnHost, legalForwarderBind, plan, requestHeadAuthorized, stripBrackets, tcpReachable } = require('./local-model-forwarder');
+const { addressOnHost, authRejectReason, legalForwarderBind, makeServeLog, plan, requestHeadAuthorized, stripBrackets, tcpReachable } = require('./local-model-forwarder');
 
 const FORWARDER = path.join(__dirname, 'local-model-forwarder.js');
 // os.networkInterfaces()-shaped fixture: the loopback pair plus a container
@@ -140,6 +140,30 @@ test('addressOnHost matches gateway addresses with and without brackets', () => 
 
 test('tcpReachable resolves false for a closed port instead of rejecting', async () => {
   assert.equal(await tcpReachable('127.0.0.1', 1, 250), false);
+});
+
+test('authRejectReason distinguishes a non-HTTP head, a missing key and a wrong key', () => {
+  const head = (...headers) => ['POST /v1/messages HTTP/1.1', 'Host: gw', ...headers].join('\r\n');
+  assert.equal(authRejectReason('ping'), 'bad_head');
+  assert.equal(authRejectReason(head()), 'missing_key');
+  assert.equal(authRejectReason(head('X-Nothing: here')), 'missing_key');
+  assert.equal(authRejectReason(head('Authorization: Bearer wrong-key')), 'bad_key');
+  assert.equal(authRejectReason(head('x-api-key: wrong-key')), 'bad_key');
+});
+
+test('makeServeLog emits one line per reason per gap and carries the suppressed count', () => {
+  const lines = [];
+  let nowMs = 0;
+  const log = makeServeLog({ now: () => nowMs, gapMs: 60000, write: (l) => lines.push(l) });
+  log.record('WARN', 'rejections', 'missing_key', 'from 172.17.0.2');
+  log.record('WARN', 'rejections', 'missing_key', 'from 172.17.0.3'); // same reason, inside the gap
+  log.record('WARN', 'rejections', 'bad_key', 'from 172.17.0.4'); // a different reason logs at once
+  assert.deepEqual(lines, ['WARN: missing_key from 172.17.0.2', 'WARN: bad_key from 172.17.0.4']);
+  assert.equal(log.counts.rejections, 3);
+  nowMs = 60000; // the gap has passed: the next line carries what was suppressed
+  log.record('WARN', 'rejections', 'missing_key', 'from 172.17.0.5');
+  assert.deepEqual(lines[2], 'WARN: missing_key from 172.17.0.5 [1 suppressed]');
+  assert.equal(log.summary(), 'stats: connections=0 rejections=4 upstream_failures=0 client_errors=0');
 });
 
 // serveForwarder spawns `--serve` and resolves once it printed its port.
@@ -308,4 +332,64 @@ test('serve exits on SIGTERM and refuses to bind anything but a private address'
   assert.equal(code, 2);
   assert.match(err, /never 0\.0\.0\.0/);
   target.server.close();
+});
+
+// captureStderr accumulates a spawned forwarder's stderr so a test can assert
+// on its diagnostic lines.
+function captureStderr(child) {
+  const state = { text: '' };
+  child.stderr.on('data', (c) => { state.text += c; });
+  return state;
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('serve logs auth rejections to stderr, throttled, and prints its counters on exit', async () => {
+  const target = await echoServer();
+  const { child, port } = await serveForwarder(['--bind', '127.0.0.1', '--target-port', String(target.port)]);
+  const err = captureStderr(child);
+  try {
+    for (let i = 0; i < 2; i++) {
+      const { seen } = await exchange({ host: '127.0.0.1', port, payload: authedRequest('X-Nothing: here') });
+      assert.match(seen, /^HTTP\/1\.1 401 Unauthorized\r\n/);
+    }
+    // The first rejection logs at once with the reason and the peer's
+    // address; the second, inside the log gap, is only counted.
+    await delay(500);
+    assert.equal((err.text.match(/^WARN: /gm) || []).length, 1);
+    assert.match(err.text, /^WARN: missing_key from /m);
+    assert.equal(target.state.connections, 0);
+    // The exit summary names which side failed, so a support report can tell
+    // a wrong-key client from a dead model server.
+    const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 0);
+    assert.match(err.text, /stats: connections=2 rejections=2 upstream_failures=0 client_errors=0/);
+  } finally {
+    child.kill('SIGKILL');
+    target.server.close();
+  }
+});
+
+test('serve logs an upstream dial failure with the target before tearing down', async () => {
+  // A port that nothing listens on: bind an ephemeral one, then close it.
+  const gone = await echoServer();
+  const deadPort = gone.port;
+  await new Promise((resolve) => gone.server.close(resolve));
+  const { child, port } = await serveForwarder(['--bind', '127.0.0.1', '--target-port', String(deadPort)]);
+  const err = captureStderr(child);
+  try {
+    const client = net.connect({ host: '127.0.0.1', port });
+    await new Promise((resolve) => client.once('connect', resolve));
+    client.end(authedRequest(`x-api-key: ${KEY}`));
+    await delay(500);
+    assert.match(err.text, new RegExp(`^ERROR: upstream_connect_failed 127\\.0\\.0\\.1:${deadPort} \\(`));
+    client.destroy();
+    const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 0);
+    assert.match(err.text, /stats: connections=1 rejections=0 upstream_failures=1 client_errors=0/);
+  } finally {
+    child.kill('SIGKILL');
+  }
 });
