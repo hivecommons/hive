@@ -160,6 +160,25 @@ type HubConfig struct {
 	// MinReworkAcceptWindow or above MaxReworkAcceptWindow are rejected by
 	// ValidateReworkAcceptWindow. Resolve with EffectiveReworkAcceptWindow.
 	ReworkAcceptWindowS *int `yaml:"rework_accept_window_s,omitempty" json:"rework_accept_window_s,omitempty"`
+	// FixRecoverMaxRequeues bounds how often one PR head is put back in the
+	// fix queue after losing its delivery (hivecommons/hive#21890), and so
+	// how many relay hand-outs a returned PR gets before the stage engine's
+	// re-nudge owns it (hivecommons/hive#26249). 0/unset uses
+	// DefaultFixRecoverMaxRequeues (3). Resolve with
+	// EffectiveFixRecoverMaxRequeues.
+	FixRecoverMaxRequeues int `yaml:"fix_recover_max_requeues,omitempty" json:"fix_recover_max_requeues,omitempty"`
+	// FixRecoverIntervalS spaces those requeues, and keeps a PR whose fix
+	// just finished out of the queue until the stage pass has seen the push.
+	// 0/unset uses DefaultFixRecoverInterval (15m). Resolve with
+	// EffectiveFixRecoverInterval.
+	FixRecoverIntervalS int `yaml:"fix_recover_interval_s,omitempty" json:"fix_recover_interval_s,omitempty"`
+	// ReworkAuthorFirstRefusalS is how long, after a PR is returned to its
+	// contributor, the author's own relays get sole refusal on the rework
+	// before another contributor's scanner may take it over
+	// (hivecommons/hive#26249). Unset uses DefaultReworkAuthorFirstRefusal
+	// (30m); an explicit 0 turns the window off. Resolve with
+	// EffectiveReworkAuthorFirstRefusal.
+	ReworkAuthorFirstRefusalS *int `yaml:"rework_author_first_refusal_s,omitempty" json:"rework_author_first_refusal_s,omitempty"`
 	// Tunnel opens one outbound, authenticated WebSocket to the hub so a
 	// self-hosted hive that is not publicly reachable (tailnet, NAT) still
 	// serves contributor relays. Off by default. See docs/register-self-hosted-hive.md.

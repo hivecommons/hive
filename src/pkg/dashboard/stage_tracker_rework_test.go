@@ -40,6 +40,11 @@ func TestStageTrackerReworkFor(t *testing.T) {
 	rerouted := func(login, repo string, n int) (StageTrackerFixWork, bool) {
 		return StageTrackerFixWork{InFlight: true, DispatchedAt: now.Add(-2 * time.Minute), Mode: "preempt"}, login == "kai"
 	}
+	// hivecommons/hive#26249: another login's relay holds the dispatch the
+	// global fix queue handed the returned work.
+	foreignHolder := func(login, repo string, n int) (StageTrackerFixWork, bool) {
+		return StageTrackerFixWork{InFlight: true, DispatchedAt: now.Add(-7 * time.Minute), Mode: "boundary", Holder: "bob"}, true
+	}
 
 	cases := []struct {
 		name      string
@@ -81,6 +86,8 @@ func TestStageTrackerReworkFor(t *testing.T) {
 			state: "requested", evidence: "queued", actor: "zoe", since: now.Add(-10 * time.Minute), ahead: 2, reqAtFrom: requested},
 		{name: "clanker claimed the fix", it: pr("aaa", tp(-30*time.Minute)), login: "zoe", stage: stagelabels.ReturnedToContributor, rec: nudged, hasRec: true, fixWork: inflight,
 			state: "in_progress", evidence: "claim", actor: "zoe", since: now.Add(-5 * time.Minute), mode: "spawn", reqAtFrom: requested},
+		{name: "another login's relay holds the dispatch", it: pr("aaa", nil), login: "zoe", stage: stagelabels.ReturnedToContributor, rec: nudged, hasRec: true, fixWork: foreignHolder,
+			state: "in_progress", evidence: "claim", actor: "bob", since: now.Add(-7 * time.Minute), mode: "boundary", reqAtFrom: requested},
 		{name: "rerouted fix claimed by the other clanker", it: pr("aaa", nil), login: "zoe", stage: stagelabels.ReturnedToContributor,
 			rec: stagelabels.Record{Stage: stagelabels.ReturnedToContributor, EnteredAt: requested, NudgeHead: "aaa", FirstNudgeAt: requested, LastNudgeAt: requested, NudgeCount: 1, RerouteTo: "kai", RerouteHead: "aaa"}, hasRec: true, fixWork: rerouted,
 			state: "in_progress", evidence: "claim", actor: "kai", since: now.Add(-2 * time.Minute), mode: "preempt", reqAtFrom: requested},

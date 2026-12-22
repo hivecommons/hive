@@ -178,7 +178,13 @@ func (h *ContributeWSHub) fixLentPushFacts(login, repo string, number int) (fact
 // fixTakeFor says how c's relay (login) may take repo#number. author is the
 // PR's author from the stage record (may be empty). It may read GitHub, so
 // it never runs under the scheduler's lock. A nil c is never lent a key.
+// Inside the author's first-refusal window on returned work
+// (hub.rework_author_first_refusal_s, hivecommons/hive#26249) nobody but the
+// author's own relay — or the reroute target — may take it at all.
 func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnection, login, repo string, number int, author string) fixTake {
+	if h.reworkFirstRefusalHeld(login, repo, number, author) {
+		return fixTakeNo
+	}
 	switch h.fixPushAccessFor(ctx, login, repo, number) {
 	case fixAccessDenied:
 		if c != nil && h.fixLendable(c, login, repo, number) {

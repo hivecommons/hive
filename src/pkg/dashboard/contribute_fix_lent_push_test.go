@@ -37,6 +37,11 @@ func newLentPushHub(t *testing.T, mode string) *lentPushHub {
 	// The reader is a contributor-tier relay; the default minimum is trusted,
 	// so these tests lower it explicitly.
 	srv.deps.Config.Hub.ContributeFixLentPushMinTier = "contributor"
+	// The author's first-refusal window (hivecommons/hive#26249) is off in
+	// these fixtures: they test the delivery mechanics of a takeover the
+	// window has already let happen (the reader takes alice's fresh PR).
+	off := 0
+	srv.deps.Config.Hub.ReworkAuthorFirstRefusalS = &off
 	hub.fixPushAccessHook = fixAccessByLogin(map[string]fixAccess{"reader": fixAccessDenied}, fixAccessAllowed)
 	hub.fixPushMintHook = func(tier, repo string) (string, error) {
 		lp.mu.Lock()

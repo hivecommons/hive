@@ -33,12 +33,35 @@ import (
 
 const (
 	// fixRecoverMaxRequeues bounds how often one PR head is put back in the
-	// fix queue after losing its delivery.
+	// fix queue after losing its delivery. It is the DEFAULT of the
+	// hub.fix_recover_max_requeues setting (hivecommons/hive#26249);
+	// fixRecoverMaxRequeuesSetting resolves the configured value.
 	fixRecoverMaxRequeues = 3
 	// fixRecoverInterval spaces those requeues, and keeps a PR whose fix
 	// just finished out of the queue until the stage pass has seen the push.
+	// It is the DEFAULT of the hub.fix_recover_interval_s setting
+	// (hivecommons/hive#26249); fixRecoverIntervalSetting resolves the
+	// configured value.
 	fixRecoverInterval = 15 * time.Minute
 )
+
+// fixRecoverMaxRequeuesSetting is hub.fix_recover_max_requeues with its
+// default applied.
+func (h *ContributeWSHub) fixRecoverMaxRequeuesSetting() int {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return fixRecoverMaxRequeues
+	}
+	return h.server.deps.Config.Hub.EffectiveFixRecoverMaxRequeues()
+}
+
+// fixRecoverIntervalSetting is hub.fix_recover_interval_s with its default
+// applied.
+func (h *ContributeWSHub) fixRecoverIntervalSetting() time.Duration {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return fixRecoverInterval
+	}
+	return h.server.deps.Config.Hub.EffectiveFixRecoverInterval()
+}
 
 // takeFixRecovery books one requeue of key for head when the budget allows
 // it: never within fixRecoverInterval of the last one, and at most
@@ -56,13 +79,13 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 		return false
 	}
 	st := rec.ReworkRequeue
-	if !st.At.IsZero() && now.Sub(st.At) < fixRecoverInterval {
+	if !st.At.IsZero() && now.Sub(st.At) < h.fixRecoverIntervalSetting() {
 		return false
 	}
 	if st.Head != head || !st.PushChecked {
 		st = stagelabels.ReworkRequeue{Head: head, PushChecked: true}
 	}
-	if st.Count >= fixRecoverMaxRequeues {
+	if st.Count >= h.fixRecoverMaxRequeuesSetting() {
 		return false
 	}
 	st.Count++
@@ -75,7 +98,7 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 func (h *ContributeWSHub) exhaustFixRecovery(key, head string, now time.Time) {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: fixRecoverMaxRequeues, At: now, PushChecked: true})
+	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: h.fixRecoverMaxRequeuesSetting(), At: now, PushChecked: true})
 }
 
 // holdFixRecovery restarts key's requeue interval: its fix just finished,
@@ -100,11 +123,12 @@ func (h *ContributeWSHub) forgetFixRecoveryLocked(key string) {
 	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 }
 
-// fixRecoveryExhausted reports whether rq has no requeue left for head. A
-// count booked before the push-access check (no PushChecked flag) does not
-// hold the PR back (hivecommons/hive#25016).
-func fixRecoveryExhausted(rq stagelabels.ReworkRequeue, head string) bool {
-	return rq.PushChecked && rq.Head == head && rq.Count >= fixRecoverMaxRequeues
+// fixRecoveryExhausted reports whether rq has no requeue left for head under
+// the configured budget (hivecommons/hive#26249). A count booked before the
+// push-access check (no PushChecked flag) does not hold the PR back
+// (hivecommons/hive#25016).
+func (h *ContributeWSHub) fixRecoveryExhausted(rq stagelabels.ReworkRequeue, head string) bool {
+	return rq.PushChecked && rq.Head == head && rq.Count >= h.fixRecoverMaxRequeuesSetting()
 }
 
 // contributorRenudgeInterval is the stage engine's contributor re-nudge
@@ -233,7 +257,7 @@ func (h *ContributeWSHub) fleetReworkNotQueuedReason(pending []FleetReworkPR) (s
 		if store != nil {
 			rec, _ = store.Get(key)
 		}
-		if !fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
+		if !h.fixRecoveryExhausted(rec.ReworkRequeue, rec.NudgeHead) {
 			return FleetReworkBlockedLostDelivery, time.Time{}
 		}
 		base := rec.LastNudgeAt

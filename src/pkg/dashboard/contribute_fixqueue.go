@@ -1210,6 +1210,13 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// dispatchFixesHeld keeps the queued item offerable only to that
 	// author's relay.
 	h.requeueDirectedWork(user, sched)
+	// hivecommons/hive#26249: the role-work lane's rework rows reach a relay
+	// too. The lane lists author-owned returned PRs that are in no fix queue;
+	// the same rows are enqueued for this relay when it holds the lane's
+	// role and can deliver the fix, so an idle relay scanner no longer sits
+	// beside unclaimed rework it is allowed to do. The rows the relay was
+	// not handed are counted by reason and ride the idle answer (filtered).
+	h.noteLaneRework(c, h.requeueLaneReworkFor(c, user, sched))
 	if !sched.Pending("") {
 		return nil
 	}
@@ -1291,6 +1298,8 @@ func (h *ContributeWSHub) connectionFixClaims(c *ContributorConnection, now time
 // takes rework only. It gets the queued fix a task boundary would serve, or
 // task_unavailable; never an issue or an eval.
 func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage {
+	// hivecommons/hive#26249: this ready's lane-rework counts start empty.
+	h.resetLaneRework(c)
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
@@ -1300,7 +1309,12 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 	if msg := h.selectFixTask(c); msg != nil {
 		return msg
 	}
-	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)
+	// The fix-only idle answer names the rework the lane offered and this
+	// relay was not handed, exactly as the ordinary idle answer does
+	// (hivecommons/hive#26249).
+	msg := h.taskUnavailable(taskUnavailableFixOnlyNoFix)
+	h.mergeLaneReworkFiltered(c, msg)
+	return msg
 }
 
 // fixTaskOnConnection reports whether taskID is a fix task held on this
@@ -2222,7 +2236,7 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
-				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true
+				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID), Holder: d.Holder}, true
 			}
 		}
 	}

@@ -591,6 +591,10 @@ func (h *ContributeWSHub) repoUnmintableUntil(repo string, now time.Time) time.T
 }
 
 func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
+	// hivecommons/hive#26249: this ready's lane-rework counts start empty;
+	// the lane pass inside selectFixTask fills them fresh, and the idle
+	// answer below reads them back.
+	h.resetLaneRework(c)
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {
@@ -647,6 +651,10 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 			return msg
 		}
 	}
+	// hivecommons/hive#26249: the idle answer names what was filtered, PR
+	// rework included — the lane pass this same ready ran counted the
+	// rework rows the relay was not handed, by reason.
+	h.mergeLaneReworkFiltered(c, result)
 	return result
 }
 

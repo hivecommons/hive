@@ -187,6 +187,10 @@ type StageTrackerFixWork struct {
 	// LentPush: the in-flight task was lent a push key
 	// (hivecommons/hive#25022).
 	LentPush bool
+	// Holder is the login of the relay the in-flight dispatch was handed to
+	// (hivecommons/hive#26249): the board's rework actor names the worker
+	// that holds the item, not the author the PR was returned to.
+	Holder string
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -263,7 +267,16 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				continue
 			}
 			if w.InFlight {
-				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				// The board names the worker that holds the item, not the
+				// author it was returned to: the global fix queue hands
+				// returned work to any relay that can deliver it
+				// (hivecommons/hive#26249), and a row another login's relay
+				// is fixing read as the author's own in-progress rework.
+				heldBy := actor
+				if w.Holder != "" {
+					heldBy = w.Holder
+				}
+				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, heldBy, w.Mode
 				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt

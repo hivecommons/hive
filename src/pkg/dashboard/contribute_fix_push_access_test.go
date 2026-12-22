@@ -314,7 +314,13 @@ func TestFixPushAccessUnknownOffersAuthorOnly(t *testing.T) {
 // asks ten times and the requeue budget stays at zero; a relay that can push
 // requeues it and the count is one.
 func TestFixPushAccessNoCountForRelayThatCannotPush(t *testing.T) {
-	hub, _, store := reworkHub(t)
+	hub, srv, store := reworkHub(t)
+	// The author's first-refusal window (hivecommons/hive#26249) is off
+	// here: this test pins the budget rules for a push-capable NON-author
+	// relay (writer takes alice's PR), a takeover the window paces in
+	// production.
+	off := 0
+	srv.deps.Config.Hub.ReworkAuthorFirstRefusalS = &off
 	key := stagelabels.Key("org/r", 1)
 	noteRework(store, "org/r", 1, stagelabels.ReturnedToContributor, "alice")
 	store.MarkNudged(key, "abc123", 1, true, time.Now().Add(-time.Hour))
@@ -367,10 +373,10 @@ func TestFixPushAccessOldCountsForgivenOnce(t *testing.T) {
 	if hub.takeFixRecovery(key, "h1", time.Now()) {
 		t.Fatal("a push-checked count must not be forgiven")
 	}
-	if fixRecoveryExhausted(stagelabels.ReworkRequeue{Head: "h1", Count: fixRecoverMaxRequeues}, "h1") {
+	if hub.fixRecoveryExhausted(stagelabels.ReworkRequeue{Head: "h1", Count: fixRecoverMaxRequeues}, "h1") {
 		t.Fatal("an old count must not report the budget exhausted")
 	}
-	if !fixRecoveryExhausted(stagelabels.ReworkRequeue{Head: "h1", Count: fixRecoverMaxRequeues, PushChecked: true}, "h1") {
+	if !hub.fixRecoveryExhausted(stagelabels.ReworkRequeue{Head: "h1", Count: fixRecoverMaxRequeues, PushChecked: true}, "h1") {
 		t.Fatal("a push-checked count must report the budget exhausted")
 	}
 }

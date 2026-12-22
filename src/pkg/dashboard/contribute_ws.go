@@ -263,6 +263,14 @@ type ContributorConnection struct {
 	// is answered fix_pr_in_flight instead of handing the busy relay an issue
 	// it must refuse. Cleared by that `ready` or once the fix reports.
 	unseenPrimaryFix string
+	// laneReworkFiltered carries the PR-rework rows the role-work lane
+	// offered and this connection's task boundary did not hand it, by reason
+	// (hivecommons/hive#26249): the lane pass writes them, and the
+	// no_matching_work / fix_only_no_fix answer of the SAME `ready` folds
+	// them into task_unavailable.filtered, so the idle reason names the
+	// rework it was refused. Read and cleared only on the connection's read
+	// goroutine (the ready handler), one ready at a time.
+	laneReworkFiltered map[string]int
 	// currentTaskGen is the assignment GENERATION stamped on currentTask (kubestellar/
 	// hive#2568, the Gate). It is a monotonically increasing token minted per
 	// assignment (task_assign, and the task_progress RESUME path that adopts a task).
