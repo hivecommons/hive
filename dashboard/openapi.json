@@ -27773,6 +27773,11 @@
                         }
                       }
                     },
+                    "lane_snapshot_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Issue lanes only: when the shared snapshot of the role's lane this page was cut from started building. The lane is built at most once every 5 seconds per role and shared by every caller; items, withheld and the totals are as old as this, while claimed_by and claim_expires_at are read per request. A listing with no snapshot to serve answers 503 with Retry-After."
+                    },
                     "snapshot_generated_at": {
                       "type": "string",
                       "format": "date-time",

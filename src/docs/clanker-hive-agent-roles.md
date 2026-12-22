@@ -115,6 +115,30 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`,
 `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
 worker holds a live claim, `claimed_by` and `claim_expires_at`.
 
+An issue lane page (the scanner's and every other issue role's) is cut from a
+shared snapshot of the role's lane, not built for each caller. The hive
+builds a role's lane at most once every 5 seconds, and every worker that
+lists it meanwhile is served that one build, so a pool polling together costs
+one pass over the board instead of one per worker
+([#26060](https://github.com/hivecommons/hive/issues/26060)). `lane_snapshot_at`
+says when that build started: `items`, `withheld`, `offerable_total` and
+`lane_total` are as old as it. Normally that is under 5 seconds. While a
+rebuild is running the previous snapshot is still served, up to 30 seconds
+old; past that a listing waits for the rebuild, and a listing that has no
+snapshot to be served (the caller gave up first, or the build failed) answers
+`503` with `Retry-After` rather than an empty lane. Three things are never
+taken from the snapshot:
+
+- `claimed_by` / `claim_expires_at` are read from the claim ledger for every
+  response, so a holder shows on the next listing and a release frees the row
+  on the next listing.
+- `capacity`, the page `limit` and the grant check are the caller's own.
+- A claim is decided against the hive's current state for that one item, not
+  against the listing: an item that left the lane after `lane_snapshot_at` is
+  refused `not_in_lane` even though a page still showed it. A release that
+  pushed a head, or that reported nothing to push, also drops the snapshot, so
+  the releasing worker's next listing does not offer the item back.
+
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
 websocket selector applies — a claim on
