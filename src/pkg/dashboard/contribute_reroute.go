@@ -317,27 +317,12 @@ func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
 	// dispatch is never recalled; the handler's FixInFlight gate has already
 	// refused the release in that case.
 	//
-	// The same pre-pass releaseOrphanedFixes runs: re-arm the expired lease
-	// of a holder that is still reporting progress, so the stale sweep below
-	// judges a live lease instead of releasing a long fix mid-run (#24787),
-	// and revoke a quiet one with its notice rather than re-offering it
-	// silently. The mid-send guard is the same too: a dispatch still being
-	// sent is never recalled (#24085), exactly as the cleanup tick's sweep
-	// promises.
-	h.sweepExpiredFixLeases(sched)
-	now := time.Now()
-	h.fixSendMu.Lock()
-	sending := make(map[string]bool, len(h.fixSending))
-	for id := range h.fixSending {
-		sending[id] = true
-	}
-	h.fixSendMu.Unlock()
-	sched.SweepStaleInFlight(now, h.reworkAcceptWindow(), func(holder string) bool {
-		return h.fixHolderLiveAt(now, holder)
-	}, func(id string) bool { return sending[id] }, h.fixDispatchOwned(h.heldFixTaskIDs()))
-	// A lent push key lives exactly as long as its dispatch is in flight, so
-	// a dispatch the sweep just recalled must not keep one either.
-	h.endStaleFixPushKeys(sched)
+	// Call the shared releaseOrphanedFixes rather than hand-inlining its
+	// wiring: the re-arm of a still-progressing lease, the mid-send guard
+	// (#24085) and the stale-sweep closures must stay identical between the
+	// operator release route and the cleanup tick, or a future fix to one
+	// silently misses the other.
+	h.releaseOrphanedFixes(sched, time.Now())
 	// Queued copies only: an in-flight dispatch keeps its items and settles
 	// on its own, so the removal never recalls mid-run work. An item that
 	// went in flight after the handler's gate check is refreshed in place

@@ -1969,16 +1969,20 @@ func (h *ContributeWSHub) revokeQuietFixLease(d *fixqueue.Dispatch) {
 }
 
 // releaseOrphanedFixes returns to the global queue every dispatch the scheduler
-// books in flight that no live connection holds. Called at a task boundary,
-// when the relay has just said it is running nothing.
+// books in flight that no live connection holds. It runs at a task boundary
+// (when the relay has just said it is running nothing), from the cleanup tick
+// (contribute_ws.go) and from the role-work lane listing
+// (api_clanker_role_work.go), and the operator release route calls it directly
+// (contribute_reroute.go), so all four surfaces release on the same rules.
 //
 // A dispatch still being sent is not orphaned: sendFixTask may read the PR
 // from GitHub before its connection records it, and releasing it then
 // handed the PR to another lane while the first send still went out
-// (hivecommons/hive#24085). The in-flight set and the being-sent marks are
-// read together under fixSendMu. A dispatch unmarked there was recorded on
-// its connection before the mark was cleared, so the read of held IDs below
-// sees it unless that connection has gone.
+// (hivecommons/hive#24085). Only the being-sent marks are snapshotted under
+// fixSendMu; the in-flight walk itself runs under the scheduler's own lock. A
+// dispatch unmarked in that snapshot was recorded on its connection before the
+// mark was cleared, so the read of held IDs below sees it unless that
+// connection has gone.
 func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now time.Time) {
 	// First, release any expired leases.
 	h.sweepExpiredFixLeases(sched)
