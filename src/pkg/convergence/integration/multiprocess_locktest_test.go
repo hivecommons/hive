@@ -279,6 +279,30 @@ func TestLocktest(t *testing.T) {
 		status, _ := json.Marshal(s.JournalStatus())
 		fmt.Printf("WRITER id=%d acknowledged=%d failures=%v final-lock=%v latency %s\nSTATUS %s\n", id, acked, failures, lockErr, locktestPercentiles(latencies), status)
 
+	case "crash-compact":
+		// Appends a few records, starts a compaction, and dies (SIGKILL to
+		// itself) after the rename over the journal path and before the
+		// replaced file is marked retired: the one point at which a machine
+		// with an old view of the path would find no retirement record.
+		s := locktestOpen(t, journal)
+		for i := 0; i < 5; i++ {
+			if err := s.EnsureIntent(testIntent(key(i))); err != nil {
+				t.Fatalf("append %d: %v", i, err)
+			}
+		}
+		journalWriteHook = func(hooked *Store, op string) {
+			if hooked == s && op == "compact-retire" {
+				fmt.Printf("%s CRASH after the rename, before the retirement record pid=%d\n", locktestStamp(), os.Getpid())
+				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				select {}
+			}
+		}
+		s.mu.Lock()
+		if _, err := s.writerLock(); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("compaction returned instead of dying: %v", s.compactLocked())
+
 	case "compactor":
 		// Compacts the journal over and over while writers append.
 		s := locktestOpen(t, journal)

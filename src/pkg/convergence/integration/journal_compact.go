@@ -240,6 +240,9 @@ func (s *Store) compactLocked() error {
 		return err
 	}
 	retire = nil
+	if journalWriteHook != nil {
+		journalWriteHook(s, "compact-retire")
+	}
 	retireErr := retireJournalFile(old, e.ID)
 	syncErr := syncDir(filepath.Dir(s.path))
 	generation, skipped := s.lockGen, s.supersededRecords

@@ -1106,3 +1106,50 @@ func TestWriterRefusesAJournalFileThatWasRetired(t *testing.T) {
 	}
 	wantIntents(t, "replay from disk", replayFromDisk(t, path), 1, 2, 3, 4, 5)
 }
+
+// A compaction that dies after its rename and before the retirement record
+// leaves the replaced file unmarked. On one machine that costs nothing: the
+// path resolves to the new file, the dead writer's lock is free, and the
+// next writer carries on from the checkpoint.
+func TestCompactionKilledBeforeTheRetirementRecordLeavesAWorkingJournal(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	s, path := journalWithIntent(t)
+	putIntent(t, s, testIntent(2))
+	died := errors.New("died here")
+	journalWriteHook = func(_ *Store, op string) {
+		if op == "compact-retire" {
+			panic(died)
+		}
+	}
+	t.Cleanup(func() { journalWriteHook = nil })
+	func() {
+		defer func() {
+			if r := recover(); r != died {
+				t.Fatalf("the compaction must reach the point before the retirement record, got %v", r)
+			}
+			// What the dead process leaves: its lock is released.
+			filelock.Unlock(s.heldLock)
+			_ = s.heldLock.Close()
+			s.mu.Unlock()
+		}()
+		s.mu.Lock()
+		if _, err := s.writerLock(); err != nil {
+			t.Fatal(err)
+		}
+		_ = s.compactLocked()
+	}()
+	journalWriteHook = nil
+	archived, err := os.ReadFile(archiveOf(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(archived, []byte(`"retired"`)) {
+		t.Fatal("test premise: the replaced file was not marked retired")
+	}
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay after the crash", fresh, 1, 2)
+	if err := fresh.EnsureIntent(testIntent(3)); err != nil {
+		t.Fatalf("the journal must accept a write after the crash: %v", err)
+	}
+	wantIntents(t, "replay", replayFromDisk(t, path), 1, 2, 3)
+}
