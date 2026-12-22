@@ -4,8 +4,9 @@
 # Each worker runs in its own detached tmux session, which is the same survival
 # mechanism the repo's agent supervisor uses: closing the terminal does not
 # stop it. A worker loop re-checks the hive authorization gate on every cycle,
-# pulls the ranked review queue from the hive, atomically claims one PR, and
-# runs one reviewer turn for it.
+# reads the reviewer role-work lane from the hive (the claimable heads only,
+# not the ranked review queue), atomically claims one PR, and runs one
+# reviewer turn for it.
 #
 # The claim is TWO locks, and the hive's is the authority across machines:
 # the local mkdir ledger serializes the workers on this machine, then the
@@ -139,7 +140,16 @@ if [[ -n "${HIVE_REVIEWER_FARM_RENEW_SEC:-}" ]]; then
 else
   RENEW_SEC="$(lane_claims_local_renew_sec "$CLAIM_TTL")"
 fi
-QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
+# How many lane rows one cycle reads. The reviewer lane lists only claimable
+# heads, so this is a bound on candidates, not on the whole review queue; the
+# default is the largest page the hive serves (LANE_PAGE_MAX), and a larger
+# setting is clamped to it because the hive refuses a limit above its page cap
+# with a 400, which would read as "could not read the review queue" forever.
+LANE_PAGE_MAX=200
+QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-$LANE_PAGE_MAX}"
+if ! [[ "$QUEUE_LIMIT" =~ ^[0-9]+$ ]] || (( QUEUE_LIMIT < 1 || QUEUE_LIMIT > LANE_PAGE_MAX )); then
+  QUEUE_LIMIT="$LANE_PAGE_MAX"
+fi
 # Presence heartbeat: announce each worker to the hive for its WHOLE life, not
 # only while it holds a claim, so "All agents" lists a farm worker that has no
 # relay socket — idle workers show as runners with no active items, and a
@@ -335,7 +345,21 @@ gate_check() {
   [[ "$allowed" == "true" ]]
 }
 
+# queue_json prints the rows this cycle may pick from. A reviewer reads its
+# role-work lane (GET /api/contribute/role-work?role=reviewer), NOT the ranked
+# review queue: the lane is the hive's own list of claimable heads, already
+# minus the judged ones and the ones with a swarm review in flight, and it is
+# the count the autoscaler scales this pool on. The review queue ranks reviewed
+# heads above unreviewed ones within a class, so one page of it could be all
+# settled heads while claimable ones sat past the cutoff, never seen
+# (hivecommons/hive#25953: 16 of 33 workers idle beside 12 unreviewed PRs).
+# Each lane row carries repo, number, head_sha, title, url, author and the
+# claim record (claimed_by / claim_expires_at) reviewable_rows reads.
 queue_json() {
+  if [[ -z "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" && "$ROLE" == "reviewer" ]]; then
+    auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$QUEUE_LIMIT"
+    return
+  fi
   if [[ -n "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" ]]; then
     cat "$HIVE_REVIEWER_FARM_QUEUE_FILE"
     return
@@ -357,11 +381,30 @@ queue_json() {
 # with a pending swarm dispatch (pending_since set) is skipped: the policy
 # marks it dispatched@<sha> and says to skip it, and reviewing it again would
 # duplicate the in-flight review.
+#
+# The reviewer lane applies the reviewed / review_incomplete and pending_since
+# rules itself and sends neither field, so on a lane row those two selects pass
+# by construction: the hive decides them once, for the listing, the offerable
+# count and the claim alike. They stay for a row in the review-queue shape
+# (HIVE_REVIEWER_FARM_QUEUE_FILE, a role with no lane of its own).
+#
+# A lane row also carries its claim record. A row another worker holds
+# (claimed_by set, claim_expires_at still ahead) is skipped without spending a
+# claim call on it. A record whose claim_expires_at has passed is a LAPSED
+# holder, not a live one: the hive prunes it on the next claim, so the row is
+# takeable and must not be skipped. The same goes for a record with no
+# readable expiry (the hub claim decides), and for a record this very worker
+# left behind (claimed_by ends in #<its own instance>): the hive answers the
+# holder's own claim as a renewal, so a restarted worker picks its PR back up
+# instead of waiting out its own lease.
 reviewable_rows() {
   jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true or .review_incomplete == true)
+    | select(((.claimed_by // "") == "")
+        or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
+        or (((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch 0)) <= now))
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
