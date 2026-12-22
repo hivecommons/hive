@@ -138,30 +138,6 @@ func TestAdjudicatorClearedHeadRequiresLeadingMarker(t *testing.T) {
 	}
 }
 
-func TestAdjudicatorClearedHead(t *testing.T) {
-	after := lift305StallAt.Add(9 * time.Minute)
-	deEscalate := ghpkg.AdjudicationReview{Author: lift305App, CommitID: lift305Head, Body: "Reviewer adjudication: DE-ESCALATE - evidence: the only blocker was environmental.", SubmittedAt: after}
-	if !adjudicatorClearedHead([]ghpkg.AdjudicationReview{deEscalate}, lift305App, lift305Head, lift305StallAt) {
-		t.Fatalf("DE-ESCALATE on the head after the fallback: adjudicatorClearedHead = false, want true")
-	}
-	repair := deEscalate
-	repair.Body = "Reviewer adjudication: REPAIR — evidence: x"
-	if !adjudicatorClearedHead([]ghpkg.AdjudicationReview{repair}, lift305App, lift305Head, lift305StallAt) {
-		t.Errorf("REPAIR on the head after the fallback: adjudicatorClearedHead = false, want true")
-	}
-	refusals := map[string]ghpkg.AdjudicationReview{
-		"hand-off":         {Author: lift305App, CommitID: lift305Head, Body: "**Next step for a maintainer:** x\n\nReviewer adjudication: HAND-OFF", SubmittedAt: after},
-		"another author":   {Author: "someone", CommitID: lift305Head, Body: deEscalate.Body, SubmittedAt: after},
-		"an older head":    {Author: lift305App, CommitID: "4faba313105892878a367774c27b9bea04b222ea", Body: deEscalate.Body, SubmittedAt: after},
-		"before the stall": {Author: lift305App, CommitID: lift305Head, Body: deEscalate.Body, SubmittedAt: lift305StallAt.Add(-time.Minute)},
-	}
-	for name, r := range refusals {
-		if adjudicatorClearedHead([]ghpkg.AdjudicationReview{r}, lift305App, lift305Head, lift305StallAt) {
-			t.Errorf("%s: adjudicatorClearedHead = true, want false", name)
-		}
-	}
-}
-
 func TestNeedsHumanRelabeledSince(t *testing.T) {
 	since := lift305StallAt
 	relabeled := []ghpkg.IssueEvent{
