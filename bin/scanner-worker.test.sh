@@ -684,5 +684,60 @@ else
   bad "the worker never sent an idle heartbeat after the turn"
 fi
 
+# ── 16. a turn that may not push says so, and the release carries it ────────
+# The agent's only channel back to the worker is the result file the prompt
+# names (hivecommons/hive#25999): `not_writable` there becomes the release
+# reason, so the hive stops offering the head to workers that cannot act.
+nw_agent="$tmp/stub/agent-not-writable.sh"
+cat >"$nw_agent" <<'SH'
+#!/bin/bash
+# Follows the prompt: finds the result file it names and reports that the
+# branch is not writable.
+file="$(printf '%s' "$1" | grep -o '[^ ]*/turn-result' | head -1)"
+[[ -n "$file" ]] && printf 'not_writable\n' >"$file"
+exit 0
+SH
+chmod +x "$nw_agent"
+state="$(instance case16)"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":67,"claim_key":"k67","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case16/ledger" \
+  HIVE_SCANNER_AGENT_CMD="$nw_agent" \
+  "$WORKER" run --once >"$tmp/case16/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*67.*completed.*not_writable')" == "1" ]]; then
+  ok "a turn that may not push releases with reason not_writable"
+else
+  bad "the not-writable turn did not release with reason not_writable"
+fi
+if [[ ! -e "$state/turn-result" ]]; then
+  ok "the turn's result file is removed once it is read"
+else
+  bad "the turn's result file was left behind for the next turn"
+fi
+
+# ── 17. a stale result file never speaks for a later turn ───────────────────
+state="$(instance case17)"
+mkdir -p "$state"
+printf 'not_writable\n' >"$state/turn-result"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":68,"claim_key":"k68","source":"rework_author_owned"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case17/ledger" \
+  "$WORKER" run --once >"$tmp/case17/out.log" 2>&1
+if [[ "$(count_requests POST 'acme/widget.*68.*completed')" == "1" && "$(count_requests POST 'acme/widget.*68.*not_writable')" == "0" ]]; then
+  ok "a result file left by an earlier turn is not sent as this turn's reason"
+else
+  bad "a stale result file leaked into this turn's release"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

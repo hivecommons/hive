@@ -168,6 +168,20 @@ owes the next move on (`rework.owed_by: author`), no longer counts as in
 flight: the rework is owed again and the item is offered. A head the hive's
 own rebase loop still has in hand stays withheld; a loop that gave up does not
 withhold it.
+A rework head is offered a bounded number of times
+([#25999](https://github.com/hivecommons/hive/issues/25999)). A claim on a pull
+request records the head it was taken at, and a turn released without a new
+head (`outcome` `completed` or `failed`, or `reason: no_head`) counts against
+that head. After `hub.clanker_lane_no_progress_cap` such turns (default 2) the
+head is withheld as `no_progress` and a claim of it answers `not_in_lane`, so
+worker after worker cannot take the same head, push nothing and comment on the
+pull request again. A release with `reason: not_writable` (the worker may not
+push to the branch) withholds the head at once. A new head, or a release that
+reports a pushed head, starts from zero; an `abandoned` turn is never counted;
+the count is kept in the durable claim ledger, so a restart does not re-offer
+the head, and a record lapses after seven days. The tracker row says so too:
+`adoption.pool_offered` turns false and `adoption.lane_no_progress` (also
+appended to `adoption.text`) names the turns spent and that a person decides.
 External contributors' PRs are never carried here: they stay on the nudge
 path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
@@ -187,11 +201,19 @@ the caller's whole fleet of worker instances together on the claim endpoint,
 so a farm sharing one login cannot multiply the grant's cap by minting
 instance strings.
 
-A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`) and the
-`head_sha` the agent pushed. A `head_pushed` release also settles the item:
-that head is now CI/review's until it moves or the settle window lapses, so the
-item is not offered straight back to the relay that pushed it. A `no_head`
-release is recorded and the item returns to the queue.
+A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`,
+`not_writable`) and the `head_sha` the agent pushed. A `head_pushed` release
+also settles the item: that head is now CI/review's until it moves or the
+settle window lapses, so the item is not offered straight back to the relay
+that pushed it. A `no_head` release is recorded and the item returns to the
+queue; on a pull request it also counts as a turn without progress on the head
+the claim was taken at (see the bound above), and the release answer then
+carries `no_progress_turns`, `no_progress_head` and `no_progress_withheld`.
+`not_writable` is the worker's statement that it may not push to the pull
+request's branch: the head leaves the lane at once. `bin/scanner-worker.sh`
+sends it when its agent writes `not_writable` to the turn's result file, which
+the prompt asks for after at most one marker comment
+(`<!-- hive:rework-not-writable head=SHA -->`) per head.
 
 The lane table decides what work exists. It does not decide who may take it;
 the grant check above still applies.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -545,6 +546,66 @@ func TestRoleWorkReleaseAfterPushHasNoNoProgressFields(t *testing.T) {
 	}
 	if _, has := out["no_progress_turns"]; has {
 		t.Fatalf("a pushed head is progress: %v", out)
+	}
+}
+
+// An abandoned turn after counted ones answers without no-progress fields: the
+// release itself added nothing to the count.
+func TestRoleWorkAbandonedReleaseHasNoNoProgressFields(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	writeContributorProfileForTest(t, &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"})
+	body := map[string]any{"role": "scanner", "repo": "hivecommons/hive", "number": 25724}
+	for _, outcome := range []string{clankerLaneOutcomeCompleted, "abandoned"} {
+		if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", body); rec.Code != http.StatusOK {
+			t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+		}
+		body["outcome"] = outcome
+		rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice", body)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out["status"] != "released" {
+			t.Fatalf("release (%s) = %d %s", outcome, rec.Code, rec.Body.String())
+		}
+		if _, has := out["no_progress_turns"]; has != (outcome == clankerLaneOutcomeCompleted) {
+			t.Fatalf("release (%s) no-progress fields present=%v: %v", outcome, has, out)
+		}
+		delete(body, "outcome")
+	}
+	if rec, _, _ := s.clankerLaneClaims().noProgressAt("scanner", "hivecommons/hive", 25724, "aaa"); rec.Turns != 1 {
+		t.Fatalf("turns = %d, want 1: the abandoned turn must not be counted", rec.Turns)
+	}
+}
+
+// The reviewer lane records its result as a verdict, never as a pushed head:
+// a reviewer's claim must not bind a head, or every review would count as a
+// turn without progress.
+func TestReviewerLaneClaimIsNeverCountedAsNoProgress(t *testing.T) {
+	s := reviewerLaneAdmissionTestServer(t)
+	const repo = "myorg/repo1"
+	// The tracker knows the PR and its head, exactly as it does for a
+	// rework row: only the lane kind keeps the head off the claim.
+	status := minimalPayload()
+	status.Repos = []FrontendRepo{{Name: "repo1", Full: repo, OpenPrs: []any{
+		FrontendPR{PullRequest: ghpkg.PullRequest{Number: admissionPRGreen050, Title: "green at 050", Author: "alice", HeadSHA: "h1"}},
+	}}}
+	s.UpdateStatus(status)
+	if s.lanePRHead(context.Background(), repo, admissionPRGreen050) == "" {
+		t.Fatal("fixture: the tracker must know the reviewed PR's head, or this test proves nothing")
+	}
+	body := map[string]any{"role": "reviewer", "repo": repo, "number": admissionPRGreen050, "instance": "w1"}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", admissionReviewer, body); rec.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+	}
+	if claim, ok := s.clankerLaneClaims().claimRecord("reviewer", repo, admissionPRGreen050); !ok || claim.HeadSHA != "" {
+		t.Fatalf("reviewer claim bound a head: %+v ok=%v", claim, ok)
+	}
+	body["outcome"] = clankerLaneOutcomeCompleted
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", admissionReviewer, body)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "no_progress") {
+		t.Fatalf("reviewer release = %d %s, want no no-progress fields", rec.Code, rec.Body.String())
+	}
+	if _, _, ok := s.clankerLaneClaims().noProgressAt("reviewer", repo, admissionPRGreen050, ""); ok {
+		t.Fatal("a completed review was counted as a turn without progress")
 	}
 }
 

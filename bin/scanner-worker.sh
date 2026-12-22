@@ -135,6 +135,10 @@ PID_FILE="$STATE/worker.pid"
 # off if the worker itself had to be killed before its cleanup ran.
 RENEW_PID_FILE="$STATE/renewer.pid"
 AGENT_PID_FILE="$STATE/agent.pid"
+# TURN_RESULT_FILE is where the agent of one turn may leave a single word about
+# how the turn ended (see turn_result_reason). It is removed before and after
+# every turn.
+TURN_RESULT_FILE="$STATE/turn-result"
 LOG_DIR="$STATE/logs"
 LOG_FILE="$LOG_DIR/worker.log"
 HELD_SEEN_FILE="$STATE/held-seen"
@@ -450,6 +454,7 @@ store_held() {
 
 build_prompt() {
   local repo="$1" number="$2" title="$3" url="$4" lane="$5" source="${6:-}" stage="${7:-}"
+  local result_file="${8:-$TURN_RESULT_FILE}"
   cat <<PROMPT
 You are the hive scanner agent running as a local Clanker worker.
 
@@ -474,9 +479,25 @@ Hard rules:
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request this hive's
-  author owns that was returned at stage/072-returned-to-contributor: push the
-  fix to that pull request's own head branch, address the review or CI reason
-  it came back for, and do not open a second pull request for the same work.
+  owner authored that was returned at stage/072-returned-to-contributor. What
+  you do depends on whether you may push to its head branch:
+  - You may push when this identity can write the branch and the rules you
+    follow let it commit there. Then do the work it came back for (rebase onto
+    the base when it conflicts, address the review or CI reason), push to that
+    pull request's own head branch, and do not open a second pull request for
+    the same work.
+  - When you may not push (a fork this identity cannot write, a protected
+    branch, or a rule that leaves the branch to its author), push nothing and
+    open no pull request. Read the pull request's comments first: if one
+    starts with the marker <!-- hive:rework-not-writable head=SHA --> for the
+    pull request's current head SHA, post nothing at all. Otherwise post
+    exactly ONE comment that starts with that marker line (the full head SHA
+    in place of SHA) and says in a few sentences what is still owed on this
+    head and that this hive could not push it. Never post a second comment on
+    the same head, and never repeat proposed patches an earlier comment
+    already carries. Then write the single word not_writable to the file
+    ${result_file} and stop: the hive stops offering this head to workers
+    that cannot act on it.
 - Respect hold labels: an item labelled hold, on-hold, hold/review,
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
@@ -532,13 +553,27 @@ stop_agent() {
   rm -f "$AGENT_PID_FILE" 2>/dev/null || true
 }
 
+# turn_result_reason prints the release reason the agent left in the turn's
+# result file, when it is one the hub understands; anything else (no file, an
+# unknown word, free text) prints nothing. The file is the one channel a
+# headless agent has for telling the worker how its turn ended, since its
+# exit status says only that it ran.
+turn_result_reason() {
+  local word=""
+  [[ -f "$TURN_RESULT_FILE" ]] || return 0
+  word="$(head -c 64 "$TURN_RESULT_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$word" in
+    not_writable) printf '%s' "$word" ;;
+  esac
+}
+
 release_claim() {
-  local repo="$1" number="$2" outcome="$3"
+  local repo="$1" number="$2" outcome="$3" reason="${4:-}"
   CURRENT_REPO=""
   CURRENT_NUMBER=""
-  lane_claims_release "$repo" "$number" "$outcome"
+  lane_claims_release "$repo" "$number" "$outcome" "$reason"
   case "$LANE_CLAIM_STATUS" in
-    released) log "released $repo#$number (outcome=$outcome)" ;;
+    released) log "released $repo#$number (outcome=$outcome${reason:+, reason=$reason})" ;;
     not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
     held) log "could not release $repo#$number: the hive says another holder has it" ;;
     *) log "released $repo#$number locally; the hive release answer was '${LANE_CLAIM_STATUS:-none}' (outcome=$outcome)" ;;
@@ -757,8 +792,12 @@ one_cycle() {
 
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
-  local turn_rc=0
+  local turn_rc=0 turn_reason=""
+  # A result an earlier turn left must never speak for this one.
+  rm -f "$TURN_RESULT_FILE" 2>/dev/null || true
   run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage")" || turn_rc=$?
+  turn_reason="$(turn_result_reason)"
+  rm -f "$TURN_RESULT_FILE" 2>/dev/null || true
 
   stop_renewer
   # The turn is over: report idle from the next beat on.
@@ -766,12 +805,12 @@ one_cycle() {
   presence_beat "scanner-${WORKER_ID}"
 
   if [[ "$turn_rc" == "0" ]]; then
-    log "finished $chosen_repo#$chosen_number"
-    release_claim "$chosen_repo" "$chosen_number" completed
+    log "finished $chosen_repo#$chosen_number${turn_reason:+ ($turn_reason: this worker may not push to its branch)}"
+    release_claim "$chosen_repo" "$chosen_number" completed "$turn_reason"
     return 0
   fi
   log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"
-  release_claim "$chosen_repo" "$chosen_number" failed
+  release_claim "$chosen_repo" "$chosen_number" failed "$turn_reason"
   return 1
 }
 

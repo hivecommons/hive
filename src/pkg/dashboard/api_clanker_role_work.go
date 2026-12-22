@@ -1858,7 +1858,7 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
-	if rec, exhausted, ok := claims.noProgressAt(role, repo, req.Number, ""); ok && status == "released" && !settled {
+	if rec, exhausted, ok := claims.noProgressAt(role, repo, req.Number, ""); ok && status == "released" && !settled && clankerLaneReleaseEndedTurn(req.Outcome, req.Reason) {
 		// The turn ended without a head: say how many such turns this head
 		// has had and whether the lane has now stopped offering it, so the
 		// worker's log names the reason the item does not come back.
