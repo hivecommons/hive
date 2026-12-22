@@ -184,7 +184,7 @@ func (s *Server) laneClaimItemGone(ctx context.Context, view clankerLaneOpenItem
 	// The lane is asked as the claim's own holder: the reviewer lane's
 	// admission depends on the caller, and the question is whether THIS
 	// holder's item is still there.
-	_, _, inLane, known := s.claimInLane(context.WithoutCancel(ctx), laneClaimHolderLogin(claim.Holder), claim.Role, claim.Repo, claim.Number)
+	_, _, inLane, known, _ := s.claimInLane(context.WithoutCancel(ctx), laneClaimHolderLogin(claim.Holder), claim.Role, claim.Repo, claim.Number)
 	return known && !inLane
 }
 

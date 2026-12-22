@@ -295,7 +295,7 @@ func TestGoneReleaseKeepsItemStillEnumerated(t *testing.T) {
 	if _, status, _ := claims.Claim("reviewer", goneTestRepo, goneTestSettledPR, string(clankerLaneReviewQueue), "alice#w1"); status != "claimed" {
 		t.Fatalf("store claim = %q", status)
 	}
-	if _, _, inLane, known := s.claimInLane(context.Background(), "alice", "reviewer", goneTestRepo, goneTestSettledPR); inLane || !known {
+	if _, _, inLane, known, _ := s.claimInLane(context.Background(), "alice", "reviewer", goneTestRepo, goneTestSettledPR); inLane || !known {
 		t.Fatal("fixture: the settled head should not be claimable")
 	}
 	goneTestEnumerate(s, goneTestPRs())
@@ -423,7 +423,7 @@ func TestGoneReleaseKeepsClaimWhenLaneUnreadable(t *testing.T) {
 	s2.stageTrackerCacheMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, inLane, known := s2.claimInLane(ctx, "alice", "scanner", goneTestRepo, 4242); known || inLane {
+	if _, _, inLane, known, _ := s2.claimInLane(ctx, "alice", "scanner", goneTestRepo, 4242); known || inLane {
 		t.Fatalf("a cancelled tracker read = in lane %v known %v, want false/false", inLane, known)
 	}
 	// The same read with a live context is a positive answer: the tracker was
@@ -435,7 +435,7 @@ func TestGoneReleaseKeepsClaimWhenLaneUnreadable(t *testing.T) {
 	s2.stageTrackerBuildFn = func(_ *StatusPayload, _ *stagelabels.Store, at time.Time) StageTrackerResponse {
 		return StageTrackerResponse{GeneratedAt: at}
 	}
-	if _, _, inLane, known := s2.claimInLane(context.Background(), "alice", "scanner", goneTestRepo, 4242); !known || inLane {
+	if _, _, inLane, known, _ := s2.claimInLane(context.Background(), "alice", "scanner", goneTestRepo, 4242); !known || inLane {
 		t.Fatalf("a readable tracker = in lane %v known %v, want false/true", inLane, known)
 	}
 
