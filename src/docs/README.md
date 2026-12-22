@@ -158,7 +158,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Deprecated knowledge entries](knowledge-deprecations.md) — stale knowledge-store entries and the page that now owns each claim.
 - [Documentation map](documentation-map.md)
 
-Current docs target branch `v5`; use the [documentation map](documentation-map.md) for v2 → v4 and v4 → v5 migration pointers.
+Current docs target branch `v6` — the default branch and, since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut, the release line that owns `stable`; the published site ([docs.hivecommons.dev](https://docs.hivecommons.dev)) syncs its `src/docs/` from that line ([#26042](https://github.com/hivecommons/hive/issues/26042)). Use the [documentation map](documentation-map.md) for v2 → v4 and v4 → v5 migration pointers.
 
 ## Contributor reference: maintaining security documentation
 
