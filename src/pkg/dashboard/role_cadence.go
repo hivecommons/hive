@@ -691,6 +691,25 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	return out
 }
 
+// roleCadenceSignature identifies what the roster DRAWS of the per-role
+// cadence list, for the agent-status frame's change detection. It leaves out
+// the last-asked time, which moves on every scheduler tick and changes
+// nothing a row shows.
+func roleCadenceSignature(list []roleCadenceInfo) string {
+	var b strings.Builder
+	for _, c := range list {
+		turn := ""
+		if c.LastTurn != nil {
+			turn = c.LastTurn.TurnID + "/" + c.LastTurn.Status + "/" + c.LastTurn.FinishedAt
+		}
+		b.WriteString(strings.Join([]string{c.Role, c.Mode, c.Cadence, c.Source, c.Refusal, c.NextAllowedAt, turn}, ",") + ";")
+		if c.Enforced {
+			b.WriteString("e;")
+		}
+	}
+	return b.String()
+}
+
 // roleTurnReportRequest is POST /api/contribute/role-turn.
 type roleTurnReportRequest struct {
 	Role           string `json:"role"`

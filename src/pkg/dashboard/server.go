@@ -4577,7 +4577,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles)
+	return fmt.Sprintf("%v|%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles, roleCadenceSignature(p.ClankerRoleCadences))
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is

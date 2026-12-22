@@ -89,6 +89,86 @@
       return `<span class="oc-nav-drain-pause" data-pause-source="drain" title="${esc(label)}"><span class="oc-nav-drain-pause-glyph" aria-hidden="true">⏸</span><span class="oc-nav-drain-pause-text">${esc(label)}</span></span>`;
     }
 
+    // ── Governor cadence of a Clanker-run role (hivecommons/hive#26195) ────
+    // The server decides, per role, the cadence the governor gives it in the
+    // current mode, when its last turn ran and when the next is due
+    // (status.clankerRoleCadences). The roster only words that decision, so
+    // a Clanker row shows its cadence the way a hive agent row does and is
+    // never drawn as waiting from a guess.
+    function roleCadenceFor(list, role) {
+      const want = String(role || '').toLowerCase();
+      if (!want || !Array.isArray(list)) return null;
+      for (const c of list) {
+        if (c && String(c.role || '').toLowerCase() === want) return c;
+      }
+      return null;
+    }
+
+    function roleCadenceTimeText(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, iso);
+    }
+
+    // The state of the decision: 'paused', 'waiting', 'invalid', 'due',
+    // 'info' (shown, not enforced) or '' (nothing to show).
+    function roleCadenceState(c) {
+      if (!c || !c.mode) return '';
+      if (c.enforced !== true) return c.cadence ? 'info' : '';
+      if (c.refusal === 'governor_paused') return 'paused';
+      if (c.refusal === 'governor_cadence') return 'waiting';
+      if (c.refusal === 'governor_cadence_invalid') return 'invalid';
+      return c.cadence ? 'due' : '';
+    }
+
+    // The short sentence a row shows: "30m in busy · next 15:30".
+    function roleCadenceLabel(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      if (state === 'paused') return 'paused by governor in ' + c.mode;
+      if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
+      const base = c.cadence + ' in ' + c.mode;
+      if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
+      if (state === 'due') return base + ' · due now';
+      return base + ' · not enforced';
+    }
+
+    // The hover: mode, cadence and where it came from, the last turn, the
+    // next allowed time and the server's own reason for waiting.
+    function roleCadenceTip(c) {
+      if (!c || !c.mode) return '';
+      const lines = ['Governor mode: ' + c.mode];
+      lines.push('Cadence: ' + (c.cadence || 'none set') + (c.source ? ' (' + c.source + ')' : '') +
+        (c.enforced === true ? '' : ' - not enforced for this class'));
+      const t = c.last_turn;
+      if (t && t.started_at) {
+        let turn = 'Last turn: started ' + roleCadenceTimeText(t.started_at);
+        if (t.finished_at) turn += ', finished ' + roleCadenceTimeText(t.finished_at);
+        if (t.status) turn += ', ' + t.status;
+        if (t.finished_at) turn += ', ' + Number(t.issues_filed || 0) + ' issues filed';
+        if (t.by) turn += ', by ' + t.by;
+        if (t.reported === false) turn += ' (allowed by the hive; the worker did not report it)';
+        lines.push(turn);
+      } else {
+        lines.push('Last turn: none recorded');
+      }
+      if (c.next_allowed_at) lines.push('Next allowed: ' + roleCadenceTimeText(c.next_allowed_at));
+      if (c.reason) lines.push((c.refusal ? 'Waiting: ' : '') + c.reason);
+      return lines.join('\n');
+    }
+
+    // The cadence marker of a Clanker row, or '' when there is nothing to say.
+    function roleCadenceMarkerHTML(c) {
+      const state = roleCadenceState(c);
+      if (!state) return '';
+      const glyph = state === 'paused' ? '⏸' : (state === 'waiting' ? '⏳' : (state === 'invalid' ? '⚠' : '⏱'));
+      return `<span class="oc-nav-role-cadence rc-${state}" data-role-cadence="${state}"` +
+        (c.refusal ? ` data-cadence-wait="${esc(c.refusal)}"` : '') +
+        ` title="${esc(roleCadenceTip(c))}"><span class="oc-nav-role-cadence-glyph" aria-hidden="true">${glyph}</span>` +
+        `<span class="oc-nav-role-cadence-text">${esc(roleCadenceLabel(c))}</span></span>`;
+    }
+
     // One badge per agent row in the left menu: the glyph is the badge, the
     // word is in the tooltip and the accessible name.
     function queueEffectBadgeHTML(a) {

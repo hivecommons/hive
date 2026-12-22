@@ -428,6 +428,30 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    /* The governor's cadence of a Clanker-run role (hivecommons/hive#26195):
+       its own line under the row, like the Drain mode marker. */
+    .oc-nav-item.has-role-cadence {
+      flex-wrap: wrap;
+    }
+    .oc-nav-role-cadence {
+      order: 98;
+      flex-basis: 100%;
+      display: flex;
+      align-items: center;
+      gap: var(--sp-1);
+      min-width: 0;
+      color: var(--muted);
+      font-size: var(--fs-2xs);
+    }
+    .oc-nav-role-cadence.rc-paused,
+    .oc-nav-role-cadence.rc-invalid {
+      color: var(--yellow);
+    }
+    .oc-nav-role-cadence-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .oc-qe-chip-drain {
       color: var(--yellow);
     }
