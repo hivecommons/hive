@@ -337,3 +337,30 @@ func TestIssueChurnPRsQualifyBareRepoLinks(t *testing.T) {
 		t.Errorf("compact PR = %+v, want qualified repo without expanded URL", compact[3])
 	}
 }
+
+func TestCardChurnRef(t *testing.T) {
+	cases := []struct {
+		ref, issueRepo, wantRepo string
+		wantN                    int
+		wantOK                   bool
+	}{
+		{"#7", "projectbluefin/utah", "projectbluefin/utah", 7, true},
+		{" #7 ", "utah", "utah", 7, true},
+		{"#7", "", "", 7, false},
+		{"utah#7", "projectbluefin/utah", "projectbluefin/utah", 7, true},
+		{"other#7", "projectbluefin/utah", "projectbluefin/other", 7, true},
+		{"utah#7", "utah", "utah", 7, true},
+		{"utah#7", "", "utah", 7, true},
+		{"other/elsewhere#9", "projectbluefin/utah", "other/elsewhere", 9, true},
+		{"7", "projectbluefin/utah", "", 0, false},
+		{"#0", "projectbluefin/utah", "", 0, false},
+		{"#x", "projectbluefin/utah", "", 0, false},
+	}
+	for _, c := range cases {
+		repo, n, ok := cardChurnRef(c.ref, c.issueRepo)
+		if repo != c.wantRepo || n != c.wantN || ok != c.wantOK {
+			t.Errorf("cardChurnRef(%q, %q) = (%q, %d, %v), want (%q, %d, %v)",
+				c.ref, c.issueRepo, repo, n, ok, c.wantRepo, c.wantN, c.wantOK)
+		}
+	}
+}
