@@ -65,6 +65,10 @@ type bootConfigDeps struct {
 	runHub func(logger *slog.Logger, configPath string)
 	// loadConfig is config.LoadWithDashboardOverlay.
 	loadConfig func(path string) (*config.Config, error)
+	// loadHubConfig is config.LoadWithDashboardOverlayForHub: the hub variant
+	// of loadConfig (agents not required), used by the hub runtime
+	// observability wiring (hivecommons/hive#26087).
+	loadHubConfig func(path string) (*config.Config, error)
 	// gateRegressions compares the loaded config against the previous
 	// runtime overlays on the PVC (#16438); nil-returning in tests.
 	gateRegressions func(cfg *config.Config) []config.GateRegression
@@ -112,6 +116,7 @@ func defaultBootConfigDeps() bootConfigDeps {
 		clearUpgradeMarker: func() error { return os.Remove(upgradeMarkerPath) },
 		runHub:             runHub,
 		loadConfig:         config.LoadWithDashboardOverlay,
+		loadHubConfig:      config.LoadWithDashboardOverlayForHub,
 		gateRegressions: func(cfg *config.Config) []config.GateRegression {
 			return config.DetectPriorOverlayGateRegressions(cfg, config.PriorOverlayPaths())
 		},
