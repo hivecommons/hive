@@ -1,0 +1,622 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/governor"
+)
+
+// Drain mode for Clanker producers (hivecommons/hive#26131). The invariant:
+// while Drain mode is active every producer is held and says why, every
+// drainer and checker keeps working, and the hold ends by its own deadline.
+
+const drainTestReason = "backlog at 400"
+
+// setDrain puts the hive in Drain mode with the given deadline (nil: until
+// released), as governor.producer_hold would read after an engage.
+func setDrain(cfg *config.Config, until *time.Time) {
+	cfg.Governor.ProducerHold = config.ProducerHoldConfig{Engaged: true, Until: until, Reason: drainTestReason, SetBy: "owner"}
+}
+
+func drainDeadline(d time.Duration) *time.Time {
+	t := time.Now().UTC().Add(d).Truncate(time.Second)
+	return &t
+}
+
+func drainRelay(role string) *ContributorConnection {
+	return &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         role,
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+}
+
+// drainRelayHub has one producer lane (quality) and one drainer lane
+// (scanner), each with an issue it would be handed.
+func drainRelayHub(t *testing.T) (*ContributeWSHub, *Server) {
+	t.Helper()
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["quality"] = config.AgentConfig{Role: "quality", Enabled: true, LaneKeywords: []string{"test-coverage"}}
+	cfg.Agents["scanner"] = config.AgentConfig{Role: "scanner", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"quality", "scanner"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "quality"}, {Login: "alice", Role: "scanner"}}
+	setStatusIssues(s,
+		map[string]any{"number": float64(3), "title": "test-coverage gap in the parser", "author": "bob", "lane": "quality",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(4), "title": "ordinary bug", "author": "bob",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	return hub, s
+}
+
+func TestDrainHandsProducerRelayNoTaskAndNamesDrain(t *testing.T) {
+	hub, s := drainRelayHub(t)
+	until := drainDeadline(2 * time.Hour)
+	setDrain(s.deps.Config, until)
+
+	msg := hub.selectTask(drainRelay("quality"))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableProducerDrain {
+		t.Fatalf("producer relay during drain = %+v, want task_unavailable %q", msg, taskUnavailableProducerDrain)
+	}
+	for _, want := range []string{"Drain mode", "quality", until.Format(time.RFC3339), drainTestReason} {
+		if !strings.Contains(msg.Message, want) {
+			t.Errorf("refusal %q does not name %q", msg.Message, want)
+		}
+	}
+	// A fix-only ask and a review ask are new work too.
+	if got := hub.selectFixOnlyTask(drainRelay("quality")); got == nil || got.Reason != taskUnavailableProducerDrain {
+		t.Errorf("fix-only ask during drain = %+v, want %q", got, taskUnavailableProducerDrain)
+	}
+}
+
+func TestDrainLeavesDrainerRelayWorking(t *testing.T) {
+	hub, s := drainRelayHub(t)
+	setDrain(s.deps.Config, drainDeadline(2*time.Hour))
+
+	msg := hub.selectTask(drainRelay("scanner"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("drainer relay during drain = %+v, want a task: draining is the point of Drain mode", msg)
+	}
+	if hub.producerDrainGate(drainRelay("scanner")) != nil {
+		t.Error("the drain gate refused a drainer")
+	}
+	if hub.producerDrainGate(drainRelay("reviewer")) != nil {
+		t.Error("the drain gate refused a checker")
+	}
+	if hub.producerDrainGate(nil) != nil {
+		t.Error("the drain gate refused a nil connection")
+	}
+}
+
+// The gate is the hold, not an empty lane: the same relay is handed the same
+// issue before the hold, and again the moment the deadline passes, with no
+// status reconcile in between to release it.
+func TestDrainExpiryResumesProducerRelayByItself(t *testing.T) {
+	hub, s := drainRelayHub(t)
+	cfg := s.deps.Config
+
+	setDrain(cfg, drainDeadline(time.Hour))
+	if msg := hub.selectTask(drainRelay("quality")); msg == nil || msg.Reason != taskUnavailableProducerDrain {
+		t.Fatalf("held producer = %+v", msg)
+	}
+
+	// The deadline passes. governor.producer_hold is still engaged on disk
+	// until the next reconcile; the gate must not wait for it.
+	setDrain(cfg, drainDeadline(-time.Second))
+	if !cfg.Governor.ProducerHold.Engaged {
+		t.Fatal("test setup: the hold must still read engaged")
+	}
+	msg := hub.selectTask(drainRelay("quality"))
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 3 {
+		t.Fatalf("producer relay after the deadline = %+v, want issue #3", msg)
+	}
+}
+
+func TestDrainWithNoDeadlineHoldsUntilReleased(t *testing.T) {
+	hub, s := drainRelayHub(t)
+	setDrain(s.deps.Config, nil)
+	msg := hub.selectTask(drainRelay("quality"))
+	if msg == nil || msg.Reason != taskUnavailableProducerDrain || !strings.Contains(msg.Message, producerDrainUntilReleased) {
+		t.Fatalf("unbounded hold = %+v, want a refusal saying %q", msg, producerDrainUntilReleased)
+	}
+	s.deps.Config.Governor.ProducerHold = config.ProducerHoldConfig{}
+	if msg := hub.selectTask(drainRelay("quality")); msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("after release = %+v, want a task", msg)
+	}
+}
+
+// A queue_effect override decides the class, as it does for the hive's own
+// agents: the built-in table is not a second, hidden list.
+func TestDrainFollowsConfiguredQueueEffect(t *testing.T) {
+	_, s := drainRelayHub(t)
+	cfg := s.deps.Config
+	now := time.Now().UTC()
+	setDrain(cfg, drainDeadline(time.Hour))
+
+	if _, held := producerDrainHoldsRole(cfg, "scanner", now); held {
+		t.Fatal("scanner (resolves) held by default")
+	}
+	sc := cfg.Agents["scanner"]
+	sc.QueueEffect = config.QueueEffectProduces
+	cfg.Agents["scanner"] = sc
+	if _, held := producerDrainHoldsRole(cfg, "scanner", now); !held {
+		t.Fatal("an agent configured queue_effect: produces is not held")
+	}
+	q := cfg.Agents["quality"]
+	q.QueueEffect = config.QueueEffectResolves
+	cfg.Agents["quality"] = q
+	if _, held := producerDrainHoldsRole(cfg, "quality", now); held {
+		t.Fatal("an agent configured queue_effect: resolves is held")
+	}
+	if _, held := producerDrainHoldsRole(cfg, "", now); held {
+		t.Fatal("an empty role is held")
+	}
+	if _, held := producerDrainHoldsRole(nil, "quality", now); held {
+		t.Fatal("a nil config is held")
+	}
+}
+
+func drainRoleWorkServer(t *testing.T) *Server {
+	t.Helper()
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}},
+		map[string]any{"number": float64(3), "title": "test-coverage gap", "author": "bob", "lane": "quality",
+			"labels": []any{"stage/010-actionable"}},
+	)
+	cfg := s.deps.Config
+	cfg.Agents["quality"] = config.AgentConfig{Role: "quality", Enabled: true, LaneKeywords: []string{"test-coverage"}}
+	cfg.Agents["dedupe"] = config.AgentConfig{Role: "dedupe", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = append(cfg.Hub.ClankerAgentRoles, "quality", "dedupe")
+	cfg.Hub.ClankerAgentGrants = append(cfg.Hub.ClankerAgentGrants,
+		config.ClankerAgentGrant{Login: "alice", Role: "quality"},
+		config.ClankerAgentGrant{Login: "alice", Role: "dedupe"})
+	return s
+}
+
+func TestDrainRoleWorkOffersProducerNothingAndStillServesDrainer(t *testing.T) {
+	s := drainRoleWorkServer(t)
+	until := drainDeadline(2 * time.Hour)
+
+	// Control: without the hold the producer lane offers its issue.
+	var before clankerRoleWorkResponse
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=quality", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &before); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("control listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if before.OfferableTotal != 1 || before.Refusal != "" || before.Drain != nil {
+		t.Fatalf("control listing = %+v, want one offerable item and no drain block", before)
+	}
+
+	setDrain(s.deps.Config, until)
+	var held clankerRoleWorkResponse
+	rec = roleWorkGet(t, s, "/api/contribute/role-work?role=quality", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &held); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("held listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(held.Items) != 0 || held.OfferableTotal != 0 {
+		t.Fatalf("held producer lane offered work: %+v", held)
+	}
+	if held.Refusal != taskUnavailableProducerDrain || !strings.Contains(held.Reason, "Drain mode") {
+		t.Fatalf("held listing does not name drain: refusal=%q reason=%q", held.Refusal, held.Reason)
+	}
+	if held.Drain == nil || !held.Drain.Engaged || held.Drain.Until != until.Format(time.RFC3339) || held.Drain.Reason != drainTestReason {
+		t.Fatalf("drain block = %+v, want engaged until %s with the reason", held.Drain, until.Format(time.RFC3339))
+	}
+
+	// A new claim is refused with the same named reason.
+	claim := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "quality", "repo": "myorg/repo1", "number": 3})
+	var claimBody map[string]any
+	if err := json.Unmarshal(claim.Body.Bytes(), &claimBody); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if claim.Code != http.StatusConflict || claimBody["ok"] != false || claimBody["status"] != claimStatusDrained ||
+		claimBody["refusal"] != taskUnavailableProducerDrain {
+		t.Fatalf("producer claim during drain = %d %v", claim.Code, claimBody)
+	}
+
+	// The drainer lane is untouched: listed and claimable.
+	var drainer clankerRoleWorkResponse
+	rec = roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if err := json.Unmarshal(rec.Body.Bytes(), &drainer); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("drainer listing: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(drainer.Items) == 0 || drainer.Refusal != "" || drainer.Drain != nil {
+		t.Fatalf("drainer lane during drain = %+v, want its items and no drain block", drainer)
+	}
+	claim = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": drainer.Items[0].Number})
+	if claim.Code != http.StatusOK {
+		t.Fatalf("drainer claim during drain = %d %s", claim.Code, claim.Body.String())
+	}
+}
+
+func producerAllowed(t *testing.T, s *Server, query, user string) producerAllowedResponse {
+	t.Helper()
+	rec := roleWorkGet(t, s, "/api/contribute/producer-allowed?"+query, user)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("producer-allowed %s: status %d, want 200 so the caller reads allowed", query, rec.Code)
+	}
+	var out producerAllowedResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out
+}
+
+func TestProducerAllowedAnswersNotAllowedWithUntilAndReasonDuringDrain(t *testing.T) {
+	s := drainRoleWorkServer(t)
+	until := drainDeadline(2 * time.Hour)
+
+	if got := producerAllowed(t, s, "role=quality", "alice"); !got.Allowed || got.Drain != nil || got.Refusal != "" {
+		t.Fatalf("without drain = %+v, want allowed and no drain block", got)
+	}
+
+	setDrain(s.deps.Config, until)
+	got := producerAllowed(t, s, "role=quality", "alice")
+	if got.Allowed || got.Refusal != taskUnavailableProducerDrain {
+		t.Fatalf("during drain = %+v, want not allowed with refusal %q", got, taskUnavailableProducerDrain)
+	}
+	if got.Drain == nil || got.Drain.Until != until.Format(time.RFC3339) || got.Drain.Reason != drainTestReason {
+		t.Fatalf("drain block = %+v, want until %s and the reason", got.Drain, until.Format(time.RFC3339))
+	}
+	if !strings.Contains(got.Reason, "Drain mode") || !strings.Contains(got.Reason, until.Format(time.RFC3339)) {
+		t.Fatalf("reason %q does not name Drain mode and its deadline", got.Reason)
+	}
+	if got.Kind != producerTurnProduce || got.QueueEffect != config.QueueEffectProduces || got.GitHubUsername != "alice" {
+		t.Fatalf("answer = %+v, want kind produce, queue_effect produces, the caller's login", got)
+	}
+
+	// A producing turn files new work whatever the role's class is: a role
+	// classified resolves is refused too unless the turn says it drains.
+	if got := producerAllowed(t, s, "role=dedupe", "alice"); got.Allowed || got.Refusal != taskUnavailableProducerDrain {
+		t.Fatalf("producing turn of a resolves role during drain = %+v, want refused", got)
+	}
+	if got := producerAllowed(t, s, "role=dedupe&kind=drain", "alice"); !got.Allowed || got.Drain == nil {
+		t.Fatalf("draining turn of a resolves role during drain = %+v, want allowed with the drain block", got)
+	}
+	// The caller cannot talk a producer past the hold by naming the kind.
+	if got := producerAllowed(t, s, "role=quality&kind=drain", "alice"); got.Allowed {
+		t.Fatalf("a produces role claiming a draining turn was allowed: %+v", got)
+	}
+	// An unknown kind is a producing turn, never permission.
+	if got := producerAllowed(t, s, "role=dedupe&kind=whatever", "alice"); got.Allowed || got.Kind != producerTurnProduce {
+		t.Fatalf("unknown kind = %+v, want treated as produce and refused", got)
+	}
+
+	// The deadline passes: allowed again with no reconcile.
+	setDrain(s.deps.Config, drainDeadline(-time.Second))
+	if got := producerAllowed(t, s, "role=quality", "alice"); !got.Allowed || got.Drain != nil {
+		t.Fatalf("after the deadline = %+v, want allowed", got)
+	}
+}
+
+func TestProducerAllowedKeepsTheIdentityAndGrantGate(t *testing.T) {
+	s := drainRoleWorkServer(t)
+	setDrain(s.deps.Config, drainDeadline(time.Hour))
+
+	anon := producerAllowed(t, s, "role=quality", "")
+	if anon.Allowed || anon.Refusal != "identity_unknown" || anon.Drain != nil {
+		t.Fatalf("anonymous caller = %+v, want refused with no drain state disclosed", anon)
+	}
+	writeContributorProfileForTest(t, &ContributorProfile{GitHubUsername: "mallory", ContributorID: "c-mallory", TrustTier: "trusted"})
+	ungranted := producerAllowed(t, s, "role=quality", "mallory")
+	if ungranted.Allowed || ungranted.Refusal != taskUnavailableRoleNotPermitted || ungranted.Drain != nil {
+		t.Fatalf("ungranted caller = %+v, want the grant refusal and no drain state", ungranted)
+	}
+	junk := producerAllowed(t, s, "role=no-such-role", "alice")
+	if junk.Allowed || junk.Refusal != taskUnavailableRoleNotPermitted {
+		t.Fatalf("unknown role = %+v, want refused", junk)
+	}
+	if empty := producerAllowed(t, s, "", "alice"); empty.Allowed {
+		t.Fatalf("no role = %+v, want refused", empty)
+	}
+}
+
+// drainAgentRow is a running producer row as the builder leaves it.
+func drainAgentRow(name, effect string) FrontendAgent {
+	return FrontendAgent{Name: name, Effect: effect, Enabled: true}
+}
+
+func TestStatusMarksOnlyProducersTheHoldPaused(t *testing.T) {
+	until := drainDeadline(time.Hour)
+	cfg := &config.Config{}
+	cfg.Governor.ProducerHold = config.ProducerHoldConfig{
+		Engaged: true, Until: until,
+		Saved: map[string]map[string]config.Cadence{
+			"busy":  {"strategist": "1h", "outreach": "pause"},
+			"quiet": {"strategist": "4h", "outreach": "2h"},
+		},
+	}
+	now := time.Now().UTC()
+
+	held := drainAgentRow("strategist", config.QueueEffectProduces)
+	stampProducerDrain(&held, cfg, "busy", now)
+	if held.PauseSource != pauseSourceDrain || held.PauseUntil != until.Format(time.RFC3339) {
+		t.Fatalf("held producer = %q until %q, want drain until %s", held.PauseSource, held.PauseUntil, until.Format(time.RFC3339))
+	}
+
+	// outreach was already paused in busy before the hold: that pause is
+	// not Drain mode's, and release will leave it paused.
+	prior := drainAgentRow("outreach", config.QueueEffectProduces)
+	stampProducerDrain(&prior, cfg, "busy", now)
+	if prior.PauseSource != "" {
+		t.Errorf("a cadence already paused before the hold is marked %q", prior.PauseSource)
+	}
+	// ...but in quiet the hold is what pauses it.
+	stampProducerDrain(&prior, cfg, "quiet", now)
+	if prior.PauseSource != pauseSourceDrain {
+		t.Errorf("outreach in quiet = %q, want drain", prior.PauseSource)
+	}
+	// With no mode known, any mode's running cadence counts.
+	anyMode := drainAgentRow("outreach", config.QueueEffectProduces)
+	stampProducerDrain(&anyMode, cfg, "", now)
+	if anyMode.PauseSource != pauseSourceDrain {
+		t.Errorf("outreach with no mode = %q, want drain", anyMode.PauseSource)
+	}
+
+	for name, row := range map[string]FrontendAgent{
+		"manual pause":      {Name: "strategist", Effect: config.QueueEffectProduces, Enabled: true, Paused: true},
+		"on demand":         {Name: "strategist", Effect: config.QueueEffectProduces, Enabled: true, OnDemand: true},
+		"disabled":          {Name: "strategist", Effect: config.QueueEffectProduces},
+		"drainer":           drainAgentRow("scanner", config.QueueEffectResolves),
+		"checker":           drainAgentRow("reviewer", config.QueueEffectGates),
+		"no saved cadence":  drainAgentRow("quality", config.QueueEffectProduces),
+		"unknown this mode": drainAgentRow("telemetry", config.QueueEffectProduces),
+	} {
+		stampProducerDrain(&row, cfg, "busy", now)
+		if row.PauseSource != "" || row.PauseUntil != "" {
+			t.Errorf("%s: marked %q until %q, want no drain mark", name, row.PauseSource, row.PauseUntil)
+		}
+	}
+
+	// The mark is cleared, not left over, once the hold is past its deadline
+	// or released.
+	stale := drainAgentRow("strategist", config.QueueEffectProduces)
+	stale.PauseSource, stale.PauseUntil = pauseSourceDrain, "x"
+	stampProducerDrain(&stale, cfg, "busy", until.Add(time.Second))
+	if stale.PauseSource != "" || stale.PauseUntil != "" {
+		t.Errorf("after the deadline the row still reads %q until %q", stale.PauseSource, stale.PauseUntil)
+	}
+	stampProducerDrain(nil, cfg, "busy", now) // must not panic
+
+	// An unbounded hold marks the row with no deadline.
+	cfg.Governor.ProducerHold.Until = nil
+	open := drainAgentRow("strategist", config.QueueEffectProduces)
+	stampProducerDrain(&open, cfg, "busy", now)
+	if open.PauseSource != pauseSourceDrain || open.PauseUntil != "" {
+		t.Errorf("unbounded hold = %q until %q, want drain with no deadline", open.PauseSource, open.PauseUntil)
+	}
+}
+
+// End to end through the real engage and release: the builder marks the
+// producer, a manual pause that predates the hold is never marked, and both
+// come back exactly as they were when Drain mode ends.
+func TestDrainMarksBuiltAgentsAndManualPauseSurvivesRelease(t *testing.T) {
+	s, g := drainTestServer(t)
+	cfg := s.deps.Config
+	for _, name := range []string{"strategist", "outreach", "scanner"} {
+		cfg.Agents[name] = config.AgentConfig{Role: name, Enabled: true}
+	}
+	// outreach is a producer the operator had already paused in every mode.
+	for modeName, mode := range g.Modes {
+		mode.Cadences["outreach"] = "pause"
+		g.Modes[modeName] = mode
+	}
+	state := governor.State{Mode: "busy"}
+	rows := func() map[string]FrontendAgent {
+		out := map[string]FrontendAgent{}
+		for _, a := range buildAgents(nil, cfg, state) {
+			out[a.Name] = a
+		}
+		return out
+	}
+
+	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": drainTestReason})
+	during := rows()
+	if during["strategist"].PauseSource != pauseSourceDrain || during["strategist"].PauseUntil == "" {
+		t.Fatalf("strategist during drain = %+v, want pauseSource drain with a deadline", during["strategist"].PauseSource)
+	}
+	if during["outreach"].PauseSource != "" {
+		t.Errorf("manually paused outreach is marked %q during drain", during["outreach"].PauseSource)
+	}
+	if during["scanner"].PauseSource != "" {
+		t.Errorf("drainer scanner is marked %q during drain", during["scanner"].PauseSource)
+	}
+
+	if rec := doPost(s, "/api/producers/hold", map[string]any{"action": "release"}); rec.Code != http.StatusOK {
+		t.Fatalf("release: %d %s", rec.Code, rec.Body.String())
+	}
+	after := rows()
+	for name, row := range after {
+		if row.PauseSource != "" || row.PauseUntil != "" {
+			t.Errorf("%s still marked %q after release", name, row.PauseSource)
+		}
+	}
+	if got := g.Modes["busy"].Cadences["outreach"]; !got.IsPaused() {
+		t.Errorf("the manual pause on outreach did not survive release: cadence %q", got)
+	}
+	if got := g.Modes["busy"].Cadences["strategist"]; got != "1h" {
+		t.Errorf("strategist busy cadence after release = %q, want the saved 1h", got)
+	}
+}
+
+func TestClankerRowsMarkedOnlyForHeldProducerRoles(t *testing.T) {
+	cfg := &config.Config{Agents: map[string]config.AgentConfig{}}
+	until := drainDeadline(time.Hour)
+	now := time.Now().UTC()
+	fresh := func() []FrontendClankerAgent {
+		return []FrontendClankerAgent{
+			{Login: "alice", Role: "quality", Transport: "relay"},
+			{Login: "alice", Role: "Sec-Check", Transport: "external"},
+			{Login: "alice", Role: "scanner", Transport: "relay"},
+			{Login: "alice", Role: "reviewer", Transport: "relay"},
+		}
+	}
+
+	rows := fresh()
+	stampClankerProducerDrain(rows, cfg, now)
+	for _, r := range rows {
+		if r.PauseSource != "" {
+			t.Fatalf("%s marked %q with Drain mode off", r.Role, r.PauseSource)
+		}
+	}
+
+	setDrain(cfg, until)
+	rows = fresh()
+	stampClankerProducerDrain(rows, cfg, now)
+	want := map[string]string{"quality": pauseSourceDrain, "Sec-Check": pauseSourceDrain, "scanner": "", "reviewer": ""}
+	for _, r := range rows {
+		if r.PauseSource != want[r.Role] {
+			t.Errorf("%s pauseSource = %q, want %q", r.Role, r.PauseSource, want[r.Role])
+		}
+		if (r.PauseUntil != "") != (want[r.Role] != "") {
+			t.Errorf("%s pauseUntil = %q", r.Role, r.PauseUntil)
+		}
+	}
+
+	rows = fresh()
+	stampClankerProducerDrain(rows, cfg, until.Add(time.Second))
+	for _, r := range rows {
+		if r.PauseSource != "" {
+			t.Errorf("%s still marked %q after the deadline", r.Role, r.PauseSource)
+		}
+	}
+
+	setDrain(cfg, nil)
+	rows = fresh()
+	stampClankerProducerDrain(rows, cfg, now)
+	if rows[0].PauseSource != pauseSourceDrain || rows[0].PauseUntil != "" {
+		t.Errorf("unbounded hold: quality = %q until %q, want drain with no deadline", rows[0].PauseSource, rows[0].PauseUntil)
+	}
+}
+
+// A restart must neither lose the window nor extend it: the deadline is an
+// absolute time in hive.yaml, so the reloaded config holds producers until
+// exactly the same instant.
+func TestDrainWindowSurvivesRestartUnchanged(t *testing.T) {
+	s, _ := drainTestServer(t)
+	st := engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": drainTestReason})
+	want, err := time.Parse(time.RFC3339, st.Until)
+	if err != nil {
+		t.Fatalf("until %q: %v", st.Until, err)
+	}
+
+	reloaded, err := config.Load(s.deps.Config.SourcePath)
+	if err != nil {
+		t.Fatalf("reload %s: %v", filepath.Base(s.deps.Config.SourcePath), err)
+	}
+	hold := reloaded.Governor.ProducerHold
+	if !hold.Engaged || hold.Until == nil || hold.Reason != drainTestReason {
+		t.Fatalf("reloaded hold = %+v, want engaged with its deadline and reason", hold)
+	}
+	if got := hold.Until.UTC().Truncate(time.Second); !got.Equal(want) {
+		t.Fatalf("deadline after restart = %s, want the original %s", got.Format(time.RFC3339), want.Format(time.RFC3339))
+	}
+	if !reloaded.Governor.ProducerDrainActive(want.Add(-time.Second)) {
+		t.Error("the reloaded hold is not active just before its deadline")
+	}
+	if reloaded.Governor.ProducerDrainActive(want.Add(time.Second)) {
+		t.Error("the reloaded hold is still active after its original deadline: a restart extended it")
+	}
+	if got := reloaded.Governor.Modes["busy"].Cadences["strategist"]; !got.IsPaused() {
+		t.Errorf("reloaded strategist busy cadence = %q, want still paused", got)
+	}
+	if got := reloaded.Governor.ProducerHold.Saved["busy"]["strategist"]; got != "1h" {
+		t.Errorf("reloaded saved cadence = %q, want 1h so release restores it", got)
+	}
+}
+
+func TestStatusProducerHoldCarriesReasonAndSetterForOwnerOnly(t *testing.T) {
+	s, _ := drainTestServer(t)
+	if s.producerHoldStatusFor(httptest.NewRequest(http.MethodGet, "/api/status", nil)) != nil {
+		t.Fatal("producer_hold present with Drain mode off")
+	}
+	engageDrain(t, s, map[string]any{"action": "hold", "for_s": 7200, "reason": drainTestReason})
+
+	viewer := s.producerHoldStatusFor(httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if viewer == nil || !viewer.Engaged || viewer.Until == "" {
+		t.Fatalf("non-owner block = %+v, want engaged with its deadline", viewer)
+	}
+	if viewer.Reason != "" || viewer.SetBy != "" {
+		t.Fatalf("non-owner saw owner-only fields: %+v", viewer)
+	}
+
+	ownerReq := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	ownerReq.Header.Set("X-Hive-Role", config.RoleOwner)
+	ownerReq.Header.Set(ownerRoleVerifiedHeader, "true")
+	owner := s.producerHoldStatusFor(ownerReq)
+	if owner == nil || owner.Reason != drainTestReason || owner.SetBy == "" || owner.Until != viewer.Until {
+		t.Fatalf("owner block = %+v, want the reason, who set it and the same deadline", owner)
+	}
+	if s.producerHoldStatusFor(nil) == nil {
+		t.Fatal("a nil request dropped the block")
+	}
+}
+
+func TestProducerDrainMessageShape(t *testing.T) {
+	until := time.Date(2026, 12, 22, 16, 30, 0, 0, time.UTC)
+	got := producerDrainMessage("producer role quality", config.ProducerHoldConfig{Engaged: true, Until: &until, Reason: "  " + drainTestReason + " "})
+	want := "Drain mode is on until 2026-12-22T16:30:00Z (" + drainTestReason + "): producer role quality is paused so the backlog can empty. It resumes by itself when Drain mode ends."
+	if got != want {
+		t.Fatalf("message = %q\nwant      %q", got, want)
+	}
+	bare := producerDrainMessage("x", config.ProducerHoldConfig{Engaged: true})
+	if !strings.HasPrefix(bare, "Drain mode is on "+producerDrainUntilReleased+": x is paused") {
+		t.Fatalf("unbounded, reasonless message = %q", bare)
+	}
+	if info := producerDrainInfoOf(config.ProducerHoldConfig{Engaged: true}); info.Until != "" || info.Reason != "" || !info.Engaged {
+		t.Fatalf("info for an unbounded hold = %+v", info)
+	}
+}
+
+// A fix pushed to a relay (a nudge, a completion refill) is new work too. A
+// held producer relay is skipped as a target; a drainer relay of the same
+// contributor still gets the fix, and the producer gets it once the hold ends.
+func TestDrainSkipsProducerRelayForPushedFixes(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	producer := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	producer.role = "quality"
+	setDrain(s.deps.Config, drainDeadline(time.Hour))
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
+
+	hub.dispatchFixes([]*ContributorConnection{producer}, false)
+	if len(*got) != 0 {
+		t.Fatalf("a producer relay held by Drain mode was pushed a fix: %d dispatches", len(*got))
+	}
+
+	// The deadline passes: the same relay is a target again.
+	setDrain(s.deps.Config, drainDeadline(-time.Second))
+	hub.dispatchFixes([]*ContributorConnection{producer}, false)
+	if len(*got) != 1 {
+		t.Fatalf("after the deadline the fix must be dispatched to the producer relay, got %d", len(*got))
+	}
+}
+
+func TestDrainStillPushesFixesToDrainerRelay(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	drainer := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	drainer.role = "scanner"
+	setDrain(s.deps.Config, drainDeadline(time.Hour))
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 21, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
+
+	hub.dispatchFixes([]*ContributorConnection{drainer}, false)
+	if len(*got) != 1 {
+		t.Fatalf("a drainer relay must still be pushed fixes during drain, got %d", len(*got))
+	}
+}

@@ -51,10 +51,16 @@ type producerHoldState struct {
 // engaged. Owner-only metadata (reason, set_by, set_at, producers) stays behind
 // GET /api/producers/hold (requireOwnerRole) and settings_read section
 // producer_hold.
+//
+// GET /api/status additionally carries Reason and SetBy for a verified owner
+// (producerHoldStatusFor), so the owner's roster can say why producers are
+// paused without a second request (hivecommons/hive#26131).
 type producerHoldStatus struct {
 	Engaged    bool   `json:"engaged"`
 	Until      string `json:"until,omitempty"`
 	SavedCount int    `json:"saved_count"`
+	Reason     string `json:"reason,omitempty"`
+	SetBy      string `json:"set_by,omitempty"`
 }
 
 // producerHoldRequest is the POST body. Exactly one of for_s, until or neither

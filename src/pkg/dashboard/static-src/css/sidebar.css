@@ -407,6 +407,28 @@
     .oc-nav-item.drain-paused .oc-nav-text {
       opacity: 0.55;
     }
+    /* The marker and its sentence ("paused by drain until 14:30") take their
+       own line under the row, so the name is never truncated to fit them. */
+    .oc-nav-item.drain-paused {
+      flex-wrap: wrap;
+    }
+    .oc-nav-drain-pause {
+      flex-basis: 100%;
+      display: flex;
+      align-items: center;
+      gap: var(--sp-1);
+      min-width: 0;
+      color: var(--yellow);
+      font-size: var(--fs-2xs);
+    }
+    .oc-nav-drain-pause-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .oc-qe-chip-drain {
+      color: var(--yellow);
+    }
     .oc-effect-badge {
       flex-shrink: 0;
       display: inline-flex;

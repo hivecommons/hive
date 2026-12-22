@@ -26034,6 +26034,109 @@
         }
       }
     },
+    "/api/contribute/producer-allowed": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ask whether a one-shot producer turn may start",
+        "description": "The question a Clanker producer turn (bin/producer-entrypoint.sh) asks before it starts. Resolves the caller using a dashboard session or a validated GitHub token and re-applies the role-trust gate. While Drain mode is engaged and not past its deadline, a producing turn is refused for every role with refusal producer_drain; a turn of kind drain is admitted only for a role whose queue effect is resolves. Always answers 200: the caller must not start a turn unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role the turn runs as, for example quality or sec-check."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "produce",
+                "drain"
+              ],
+              "default": "produce"
+            },
+            "description": "What the turn does: produce files new work, drain only removes work. Any other value is treated as produce."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Producer turn decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "kind",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "produce",
+                        "drain"
+                      ]
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "description": "Machine-readable code when allowed is false: producer_drain, agent_role_not_permitted or identity_unknown."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Sentence for the refusal when allowed is false."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "queue_effect": {
+                      "type": "string",
+                      "description": "The role's queue effect on this hive: produces, resolves, gates or unknown."
+                    },
+                    "drain": {
+                      "type": "object",
+                      "description": "Present for an admitted caller whenever Drain mode is engaged, whether or not this turn is allowed.",
+                      "required": [
+                        "engaged"
+                      ],
+                      "properties": {
+                        "engaged": {
+                          "type": "boolean"
+                        },
+                        "until": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When Drain mode ends by itself. Absent when it has no deadline."
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "The operator's reason, when one was given."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/review-queue": {
       "get": {
         "tags": [

@@ -610,6 +610,11 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) *WSMessage 
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed nothing, issue or rework, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the

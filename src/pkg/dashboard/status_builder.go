@@ -1551,6 +1551,12 @@ func buildAgentsWithHidden(statuses map[string]*crux.Process, cfg *config.Config
 
 		agents = append(agents, a)
 	}
+	// Drain mode (hivecommons/hive#26131): mark the producers the hold is
+	// what pauses, so the roster tells them apart from a manual pause.
+	drainNow := time.Now().UTC()
+	for i := range agents {
+		stampProducerDrain(&agents[i], cfg, currentMode, drainNow)
+	}
 	return agents, hidden
 }
 

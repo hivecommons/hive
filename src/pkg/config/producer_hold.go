@@ -44,6 +44,15 @@ func (g GovernorConfig) ProducerHoldExpired(now time.Time) bool {
 	return !now.Before(*g.ProducerHold.Until)
 }
 
+// ProducerDrainActive reports whether Drain mode is holding producers at now:
+// engaged and not past its Until. Every gate that refuses producer work reads
+// this rather than Engaged, so a timed hold stops refusing the moment it
+// lapses instead of waiting for the next status reconcile to release it
+// (hivecommons/hive#26131).
+func (g GovernorConfig) ProducerDrainActive(now time.Time) bool {
+	return g.ProducerHold.Engaged && !g.ProducerHoldExpired(now)
+}
+
 // ProducerHoldSavedCount is the number of (mode, agent) cadences saved by an
 // engaged hold, reported to the dashboard so the toggle can show its span.
 func (g GovernorConfig) ProducerHoldSavedCount() int {

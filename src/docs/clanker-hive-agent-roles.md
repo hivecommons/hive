@@ -373,6 +373,14 @@ More on the relay itself, including every environment variable it reads, is in
 
 ## Work lanes: what a role may take
 
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on, the
+lane of a role whose queue effect is `produces` offers nothing: the listing
+answers `200` with no `items`, `offerable_total: 0`, `refusal:
+"producer_drain"`, a `reason` naming the deadline and a `drain` block, and a
+new claim is refused with status `drained` (`409`). Renew and release are
+unaffected, so a worker finishes what it holds. Lanes of roles that resolve or
+gate work are not touched.
+
 `GET /api/contribute/role-work?role=<role>&limit=<n>` returns the items the
 role's lane currently offers, each with its claim state.
 
@@ -2007,6 +2015,83 @@ contribute websocket with `role: ci-maintainer` is refused issue work with
 handed CI-labelled issues by keyword. Operator guidance on how many CI
 Clankers to run at once is in [Pointing a ClankeR at CI
 work](contributor-relay.md#pointing-a-clanker-at-ci-work).
+
+## Producer turns and Drain mode
+
+Some roles are run as a one-shot **producer turn** instead of a relay: a
+scheduler (for example one Kubernetes CronJob per role) starts
+`bin/producer-entrypoint.sh`, which runs one bounded agent turn that files
+issues and exits. The turn files on GitHub with the contributor's own token,
+so the hive never sees the write and cannot stop the scheduler. The entry
+point is the control point, and it asks the hive two questions before it
+stages a credential or starts a turn:
+
+1. `GET /api/contribute/role-trust?role=<role>`: may this identity run the
+   role at all.
+2. `GET /api/contribute/producer-allowed?role=<role>&kind=<produce|drain>`:
+   may a producer turn start now.
+
+```bash
+curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  "$HIVE_URL/api/contribute/producer-allowed?role=quality"
+```
+
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on:
+
+```json
+{
+  "role": "quality",
+  "kind": "produce",
+  "allowed": false,
+  "refusal": "producer_drain",
+  "reason": "Drain mode is on until 2026-12-22T16:30:00Z (backlog at 400): the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "drain": { "engaged": true, "until": "2026-12-22T16:30:00Z", "reason": "backlog at 400" }
+}
+```
+
+Like `role-trust`, the route answers `200` with `allowed:false` rather than a
+`403`. Anything other than `allowed:true` means do not start a turn.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` | Runs the turn. |
+| `allowed: false`, `refusal: "producer_drain"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=drained kind=<kind> until=<deadline> reason=<reason>` and exits `0`, so the scheduler records a clean run and does not retry. The next scheduled run asks again, so producers resume by themselves when Drain mode ends. |
+| `allowed: false`, any other refusal | Logs `status=refused` with the hive's reason and exits `2`. |
+| `404` | The hive predates the check and has no Drain answer to give: the turn runs, with a log line saying Drain mode cannot be honoured. |
+| Any other failure | Exits `2` without a turn. A hive that cannot answer may be the stalled hive Drain mode is for, so the turn is not started blind. |
+
+`kind` is what the turn does, set with `HIVE_PRODUCER_TURN_KIND`. `produce`
+(the default) files new work and is refused for **every** role while Drain
+mode is on, whatever the role's queue effect: filing is producing. `drain` is
+for a turn that only removes work, such as a duplicate consolidation sweep;
+the hive lets it through during Drain mode only for a role it classifies
+`resolves`, so naming the kind cannot talk a producing role past the hold.
+Any other value is sent, and treated, as `produce`.
+
+The entry point reads its settings from the environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_PRODUCER_ROLE` | The role to run. Required. |
+| `HIVE_PRODUCER_TURN_KIND` | `produce` (default) or `drain`. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
+| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt. Default `2`. |
+| `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
+| `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
+| `HIVE_PRODUCER_SECRETS_DIR` | Directory holding `contributor.env`, `litellm.env` and `reviewer-token`. Default `/opt/clanker-secrets`. |
+| `HIVE_PRODUCER_WORK_DIR` | Working directory. Default `/work`. |
+
+A deployment that mounts its own copy of the script (a ConfigMap, for
+example) honours Drain mode only once that copy is replaced with this one:
+the check is in the script, not in the image. A job already running when the
+copy is replaced finishes on the old script; every run started afterwards
+reads the new one.
+
+A relay holding a producer role is held by the hive directly and needs no
+change: its request for work is answered `task_unavailable` with reason
+`producer_drain`, which every relay prints with its message.
 
 ## Run a hive doctor
 

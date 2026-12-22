@@ -45,8 +45,48 @@
 
     function agentQueueEffectMatches(a, filter) {
       if (!filter) return true;
-      if (filter === 'paused') return agentQueueEffectPaused(a);
+      if (filter === 'paused') return agentQueueEffectPaused(a) || agentDrainPaused(a);
       return agentQueueEffect(a) === filter;
+    }
+
+    // ── Drain mode pause (hivecommons/hive#26131) ──────────────────────────
+    // The server marks every producer Drain mode is holding, hive agent or
+    // Clanker, with pauseSource 'drain' (and pauseUntil, the deadline). The
+    // roster reads only that mark, so a row is never drawn as drained from a
+    // guess, and the mark clears with the next status frame once Drain mode
+    // ends. A manual pause carries no mark and is counted apart.
+    function agentDrainPaused(a) {
+      return !!a && a.pauseSource === 'drain';
+    }
+
+    // The operator's reason is owner-only: it arrives on the owner's status
+    // payload, or on the Drain control's own state. Anyone else sees no reason.
+    function drainPauseReason() {
+      const status = window._lastStatus || {};
+      const hold = (status.governor && status.governor.producer_hold) || {};
+      const st = window._drainState || {};
+      return String(hold.reason || (st.engaged === true ? st.reason : '') || '').trim();
+    }
+
+    function drainPauseUntilText(until) {
+      if (!until) return 'until turned off';
+      const d = new Date(until);
+      if (isNaN(d.getTime())) return 'until ' + until;
+      return 'until ' + formatDashboardDateTime(d, { hour: '2-digit', minute: '2-digit', hour12: false }, until);
+    }
+
+    // "paused by drain until 14:30 (reason)": the sentence a held row shows.
+    function drainPauseLabel(row) {
+      const reason = drainPauseReason();
+      return 'paused by drain ' + drainPauseUntilText(row && row.pauseUntil) + (reason ? ' (' + reason + ')' : '');
+    }
+
+    // The pause marker and its sentence, or '' for a row Drain mode is not
+    // holding. Hive agent rows and Clanker rows share it.
+    function drainPauseMarkerHTML(row) {
+      if (!agentDrainPaused(row)) return '';
+      const label = drainPauseLabel(row);
+      return `<span class="oc-nav-drain-pause" data-pause-source="drain" title="${esc(label)}"><span class="oc-nav-drain-pause-glyph" aria-hidden="true">⏸</span><span class="oc-nav-drain-pause-text">${esc(label)}</span></span>`;
     }
 
     // One badge per agent row in the left menu: the glyph is the badge, the
@@ -66,15 +106,39 @@
       return `<span class="gov-agent-qe qe-${effect}" data-queue-effect="${effect}" title="${esc(q.tip)}">${q.glyph} ${effect}</span>`;
     }
 
-    function agentQueueEffectChipsHTML(agents) {
+    // clankerAgents are the Clanker-run rows of the same roster. They are not
+    // filtered by the chips, but a Clanker producer Drain mode is holding is
+    // counted in the drain figures, so "by drain" is every held producer.
+    function agentQueueEffectChipsHTML(agents, clankerAgents) {
       const list = Array.isArray(agents) ? agents : [];
+      const clankers = Array.isArray(clankerAgents) ? clankerAgents : [];
+      const drained = list.filter(agentDrainPaused).length + clankers.filter(agentDrainPaused).length;
       return QUEUE_EFFECT_FILTERS.map(key => {
-        const n = list.filter(a => agentQueueEffectMatches(a, key)).length;
         const on = _agentQueueEffectFilter === key;
         const label = key === 'paused' ? 'Paused' : QUEUE_EFFECTS[key].chip;
         const glyph = key === 'paused' ? '⏸' : QUEUE_EFFECTS[key].glyph;
-        const tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
-        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}" aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${n}</span></button>`;
+        let tip = key === 'paused' ? 'Show agents paused by the operator or held by the governor cadence' : 'Show agents that ' + QUEUE_EFFECTS[key].tip;
+        let count;
+        let drainAttr = '';
+        let drainMark = '';
+        if (key === 'paused') {
+          // Manual and cadence pauses first, Drain mode's held producers
+          // apart: "6 + 9 by drain" (hivecommons/hive#26131).
+          const manual = list.filter(a => agentQueueEffectPaused(a) && !agentDrainPaused(a)).length;
+          count = drained > 0 ? manual + ' + ' + drained + ' by drain' : String(manual);
+          if (drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}" data-manual-paused="${manual}"`;
+            tip += '. ' + drained + ' more are producers Drain mode is holding; they resume when it ends';
+          }
+        } else {
+          count = String(list.filter(a => agentQueueEffectMatches(a, key)).length);
+          if (key === 'produces' && drained > 0) {
+            drainAttr = ` data-drain-paused="${drained}"`;
+            drainMark = ` <span class="oc-qe-chip-drain">⏸ ${drained} paused</span>`;
+            tip += '. Drain mode is holding ' + drained + ' of them (hive agents and Clankers)';
+          }
+        }
+        return `<button type="button" class="oc-qe-chip qe-${key}${on ? ' active' : ''}${drainAttr ? ' drain-paused' : ''}" data-action="ocSetAgentQueueEffectFilter" data-arg0="${key}" data-queue-effect-chip="${key}"${drainAttr} aria-pressed="${on}" title="${esc(tip)}">${glyph} ${label} <span class="oc-qe-chip-count">${count}</span>${drainMark}</button>`;
       }).join('');
     }
 
@@ -91,9 +155,9 @@
       return shown;
     }
 
-    function agentQueueEffectRenderChips(agents) {
+    function agentQueueEffectRenderChips(agents, clankerAgents) {
       const row = document.getElementById('oc-agent-qe-chips');
-      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents);
+      if (row) row.innerHTML = agentQueueEffectChipsHTML(agents, clankerAgents);
     }
 
     // Chip click: select a filter, or clear it when the active chip is clicked.

@@ -108,10 +108,12 @@
       const label = a.displayName || a.name;
       const emojiHtml = a.emoji ? `<span class="oc-nav-emoji">${a.emoji}</span>` : '';
       const modeHtml = (a.modeEmoji || a.mode) ? `<span class="oc-nav-mode" title="${esc(a.mode || '')}">${a.modeEmoji || modeEmoji(a.mode)}</span>` : '';
-      // #22459: while Drain mode is engaged, producers are dimmed so the
-      // paused set is obvious. The badge itself is agent-queue-effect.js.
-      const drainPaused = !!(window._drainState && window._drainState.engaged && agentQueueEffect(a) === 'produces');
-      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span></a>`;
+      // #22459 / #26131: a producer Drain mode is holding is dimmed and
+      // carries a pause marker saying so and until when. The server's
+      // pauseSource mark decides it (agent-queue-effect.js), so a producer
+      // the operator paused by hand is not drawn as drained.
+      const drainPaused = agentDrainPaused(a);
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}</a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -942,6 +944,9 @@
               if (unauthorizedReasons.indexOf(reason) === -1) unauthorizedReasons.push(reason);
             });
             const instance = n === 1 ? String((first && first.instance) || '') : '';
+            // Drain mode holds a producer role, so it holds every instance
+            // of the group; the first marked one carries the deadline.
+            const drainHeld = group.filter(agentDrainPaused)[0] || null;
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -974,6 +979,7 @@
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
             if (itemsText) tip += '\n' + itemsText;
+            if (drainHeld) tip += '\n' + drainPauseLabel(drainHeld) + ' - the hive hands this role no new work until Drain mode ends';
             if (unauthorizedCount > 0) {
               tip += '\n' + (unauthorizedCount === n ? 'not authorized' : unauthorizedCount + ' of ' + n + ' instances are not authorized') +
                 ' - the hub would refuse this role claim today:' +
@@ -1027,7 +1033,7 @@
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
-              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + '"' +
               ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
@@ -1043,7 +1049,7 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + unauthPill + '</button>' +
+              badge + unauthPill + drainPauseMarkerHTML(drainHeld) + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
@@ -1072,7 +1078,7 @@
       tree.innerHTML = html;
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
-      agentQueueEffectRenderChips(agents);
+      agentQueueEffectRenderChips(agents, clankerAgents);
       agentQueueEffectApplyFilter(tree, agentMap);
       const collapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       tree.querySelectorAll('.oc-sidebar-group[data-group-name]').forEach(g => {
@@ -1086,8 +1092,15 @@
       });
       _sidebarAttachDragHandlers();
       // Refresh Drain mode state (throttled) so an automatic expiry release is
-      // reflected here without its own poller.
-      ocRefreshDrainState(false);
+      // reflected here without its own poller. When the rows' own drain marks
+      // appear or disappear (engaged elsewhere, released, or the timer ran
+      // out) the control is re-read at once, so the checkbox and the reason
+      // follow the rows without a reload (hivecommons/hive#26131). It is
+      // forced once per change, never per render.
+      const rowsDrained = agents.some(agentDrainPaused) || clankerAgents.some(agentDrainPaused);
+      const drainRowsChanged = rowsDrained !== _drainRowsDrained;
+      _drainRowsDrained = rowsDrained;
+      ocRefreshDrainState(drainRowsChanged);
       ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
@@ -1203,6 +1216,8 @@
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
+    // Whether the last roster render carried any row marked paused by drain.
+    let _drainRowsDrained = false;
 
     // Every .oc-drain root (left menu and Settings → Agents header) is painted
     // from the server state in window._drainState, never from the click.

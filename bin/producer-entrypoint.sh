@@ -1,0 +1,300 @@
+#!/bin/bash
+# producer-entrypoint.sh - one-shot producer turn for a hive agent role.
+#
+# The entry point of a Clanker producer run from a scheduler (a Kubernetes
+# CronJob per role, for example). It runs INSTEAD of the contributor relay: no
+# WebSocket, no lane polling. One bounded agent turn with the role's producer
+# mandate, then exit with a status code:
+#   0  turn completed (issues filed, or a clean nothing-to-file), OR the hive
+#      is in Drain mode and no turn was run (status=drained)
+#   2  the hive refused the role for this identity (role-trust gate), or its
+#      producer check could not be read
+#   3  the agent turn failed or hit the turn deadline
+#   4  setup failure
+#
+# Every run ends with one line: PRODUCER_RESULT role=<role> status=<status> ...
+#
+# DRAIN MODE (hivecommons/hive#26131). A producer turn files issues on GitHub
+# with the contributor's own token, so no hive route sees the write and the
+# hive cannot stop a scheduled run. This script is therefore the control
+# point: before it stages a credential or starts a turn it asks the hive
+#   GET /api/contribute/producer-allowed?role=<role>&kind=<produce|drain>
+# and starts nothing unless the answer is allowed=true. While Drain mode is on
+# the answer is allowed=false with refusal=producer_drain, and the run exits 0
+# with status=drained: a skipped run is the intended outcome, not a failure,
+# so the scheduler does not retry it. The next scheduled run asks again, so
+# producers resume by themselves when Drain mode ends.
+#
+# HIVE_PRODUCER_TURN_KIND says what the turn does: "produce" (default) files
+# new work; "drain" only removes work (a duplicate consolidation sweep). The
+# hive admits a "drain" turn during Drain mode only for a role it classifies
+# as resolving work; anything else is treated as a producing turn.
+#
+# GitHub writes go through the image's gh wrapper with
+# HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
+# under the contributor identity. The agent turn is launched exactly the
+# way the reviewer farm launches its turns in this namespace:
+# /work/hive/bin/agent-launch.sh --backend litellm -p "<prompt>".
+set -euo pipefail
+
+ROLE="${HIVE_PRODUCER_ROLE:?HIVE_PRODUCER_ROLE is not set}"
+CFG="$HOME/.config/hive"
+SECRETS_DIR="${HIVE_PRODUCER_SECRETS_DIR:-/opt/clanker-secrets}"
+PROMPTS_DIR="${HIVE_PRODUCER_PROMPTS_DIR:-/opt/clanker-prompts}"
+WORK="${HIVE_PRODUCER_WORK_DIR:-/work}"
+TURN_TIMEOUT_S="${HIVE_PRODUCER_TURN_TIMEOUT_S:-2400}"
+MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
+TURN_KIND="${HIVE_PRODUCER_TURN_KIND:-produce}"
+case "$TURN_KIND" in
+  produce|drain) ;;
+  *) TURN_KIND="produce" ;;
+esac
+TURN_LOG="$CFG/producer-turn.log"
+
+result() { # result <status> <exit-code> [extra]
+  echo "PRODUCER_RESULT role=$ROLE status=$1 ${3:-}"
+  exit "$2"
+}
+
+mkdir -p "$CFG" "$WORK"
+
+# Match the relay's agent environment so the image's gh wrapper loads the
+# contributor restrictions file and the repo's test-suite guards hold.
+export HIVE_AGENT_ID="contributor"
+export HIVE_AGENT_SESSION="clanker-producer-${ROLE}"
+export HIVE_CONTRIBUTOR_MODE="true"
+
+# ── Contributor config, same staging as scanner-entrypoint.sh ──
+cp "$SECRETS_DIR/contributor.env" "$CFG/contributor.env"
+cp "$SECRETS_DIR/litellm.env" "$CFG/litellm.env"
+chmod 600 "$CFG/contributor.env" "$CFG/litellm.env"
+_ENV_BACKEND="${AGENT_BACKEND:-}"
+_ENV_MODEL="${AGENT_MODEL:-}"
+# shellcheck source=/dev/null
+source "$CFG/contributor.env"   # HIVE_HUB, HIVE_REGISTRATION_TOKEN, CONTRIBUTOR_USERNAME
+# The container env (clanker-config) owns backend/model; contributor.env
+# only supplies hub registration and identity.
+[ -n "$_ENV_BACKEND" ] && export AGENT_BACKEND="$_ENV_BACKEND"
+[ -n "$_ENV_MODEL" ] && export AGENT_MODEL="$_ENV_MODEL"
+
+# HIVE_URL comes from the clanker-config ConfigMap; derive a fallback from
+# HIVE_HUB (wss://host/contribute -> https://host) if it is unset.
+if [ -z "${HIVE_URL:-}" ]; then
+  HIVE_URL="$(printf '%s' "$HIVE_HUB" | sed -e 's|^wss://|https://|' -e 's|^ws://|http://|' -e 's|/api/contribute/ws$||' -e 's|/contribute$||')"
+  export HIVE_URL
+fi
+
+# ── Hive knowledge export (best-effort, same contract as the relay) ──
+if [ -f /usr/local/bin/lib/knowledge-export.sh ]; then
+  # shellcheck source=/dev/null
+  source /usr/local/bin/lib/knowledge-export.sh
+  AGENT_MD="$HOME/agent.md"
+  KNOWLEDGE_EXPORT_URL="$(hub_knowledge_export_urls "$HIVE_HUB" 2>/dev/null | head -1 || true)"
+  KNOWLEDGE_EXPORT_TOKEN="$(hub_registration_tokens "$HIVE_REGISTRATION_TOKEN" 2>/dev/null | head -1 || true)"
+  if [ -n "$KNOWLEDGE_EXPORT_URL" ] && [ -n "$KNOWLEDGE_EXPORT_TOKEN" ] \
+     && fetch_knowledge_export "$KNOWLEDGE_EXPORT_URL" "$AGENT_MD" "$KNOWLEDGE_EXPORT_TOKEN"; then
+    link_backend_knowledge "${AGENT_BACKEND:-litellm}" "$AGENT_MD" "$HOME"
+    echo "[producer] knowledge export installed (${HIVE_URL})"
+  else
+    echo "[producer] knowledge export unavailable - continuing without it"
+  fi
+fi
+
+# ── Role gate: the hive's own admission for this identity + role ──
+GATE_TOKEN_FILE="$SECRETS_DIR/reviewer-token"
+if [ ! -s "$GATE_TOKEN_FILE" ]; then
+  result setup_failed 4 "reason=no-reviewer-token-for-gate"
+fi
+HDR="$CFG/role-trust-header.txt"
+printf 'Authorization: Bearer %s\n' "$(cat "$GATE_TOKEN_FILE")" > "$HDR"
+chmod 600 "$HDR"
+GATE_CODE="$(curl -sS -o "$CFG/role-trust.json" -w '%{http_code}' \
+  -H @"$HDR" "$HIVE_URL/api/contribute/role-trust?role=$ROLE" 2>/dev/null || echo 000)"
+if [ "$GATE_CODE" != "200" ]; then
+  rm -f "$HDR"
+  result refused 2 "reason=role-trust-http-$GATE_CODE"
+fi
+GATE_VERDICT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("allowed"))' "$CFG/role-trust.json" 2>/dev/null || echo parse-error)"
+if [ "$GATE_VERDICT" != "True" ]; then
+  GATE_REASON="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("reason") or "no reason given")' "$CFG/role-trust.json" 2>/dev/null || echo "unparseable gate answer")"
+  rm -f "$HDR"
+  echo "[producer] hive refused role $ROLE: $GATE_REASON"
+  result refused 2 "reason=$GATE_REASON"
+fi
+echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("github_username"))' "$CFG/role-trust.json" 2>/dev/null || echo unknown))"
+
+# ── Drain gate: may a producer turn start now? (hivecommons/hive#26131) ──
+# Asked before any GitHub credential is staged, so a drained run holds none.
+#   allowed=true                      -> run the turn
+#   allowed=false, producer_drain     -> exit 0, status=drained, no turn
+#   allowed=false, anything else      -> exit 2, the hive's own reason
+#   404                               -> a hive older than the check: it has
+#                                        no Drain answer to give, so the turn
+#                                        runs as it did before the check
+#   any other failure                 -> exit 2: a hive that cannot answer
+#                                        may be the stalled hive Drain mode is
+#                                        for, so the turn is not started blind
+DRAIN_JSON="$CFG/producer-allowed.json"
+DRAIN_CODE="$(curl -sS -o "$DRAIN_JSON" -w '%{http_code}' \
+  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE&kind=$TURN_KIND" 2>/dev/null || echo 000)"
+rm -f "$HDR"
+drain_field() { # drain_field <dotted.key> ; one line, "" when absent or unreadable
+  python3 -c 'import json,sys
+v=json.load(open(sys.argv[1]))
+for key in sys.argv[2].split("."):
+    v=v.get(key) if isinstance(v,dict) else None
+print("" if v is None else " ".join(str(v).split()))' "$DRAIN_JSON" "$1" 2>/dev/null || true
+}
+if [ "$DRAIN_CODE" = "404" ]; then
+  echo "[producer] this hive has no producer-allowed check (older hive): Drain mode cannot be honoured, starting the turn"
+elif [ "$DRAIN_CODE" != "200" ]; then
+  result refused 2 "reason=producer-allowed-http-$DRAIN_CODE"
+else
+  DRAIN_ALLOWED="$(drain_field allowed)"
+  if [ "$DRAIN_ALLOWED" != "True" ]; then
+    DRAIN_REFUSAL="$(drain_field refusal)"
+    DRAIN_REASON="$(drain_field reason)"
+    if [ "$DRAIN_REFUSAL" = "producer_drain" ]; then
+      DRAIN_UNTIL="$(drain_field drain.until)"
+      DRAIN_WHY="$(drain_field drain.reason)"
+      echo "[producer] Drain mode is on: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
+      result drained 0 "kind=$TURN_KIND until=${DRAIN_UNTIL:-none} reason=${DRAIN_WHY:-none}"
+    fi
+    echo "[producer] hive refused a $ROLE producer turn: ${DRAIN_REASON:-unparseable producer-allowed answer}"
+    result refused 2 "reason=${DRAIN_REASON:-unparseable-producer-allowed-answer}"
+  fi
+  echo "[producer] producer check passed: $ROLE ($TURN_KIND turn)"
+fi
+
+# ── GitHub credential: the gh wrapper's own token-cache mechanism ──
+GH_CACHE="$CFG/producer-gh-token.cache"
+cp "$GATE_TOKEN_FILE" "$GH_CACHE"
+chmod 600 "$GH_CACHE"
+export HIVE_AGENT_TOKEN_CACHE="$GH_CACHE"
+unset GH_TOKEN GITHUB_TOKEN || true
+
+# ── Git identity + credential helper (push only redteam corpus PRs) ──
+GIT_USER="${CONTRIBUTOR_USERNAME:-${HIVE_CONTRIBUTOR_USERNAME:-}}"
+if [ -z "$GIT_USER" ]; then
+  result setup_failed 4 "reason=no-contributor-username"
+fi
+git config --global user.name "$GIT_USER"
+git config --global user.email "${GIT_USER}@users.noreply.github.com"
+CRED="$CFG/git-credential-producer.sh"
+cat > "$CRED" <<CREDEOF
+#!/bin/bash
+echo "username=${GIT_USER}"
+echo "password=\$(cat '${GH_CACHE}')"
+CREDEOF
+chmod 700 "$CRED"
+git config --global credential.helper "$CRED"
+
+# ── Seed the claude CLI config exactly as the container entrypoint does ──
+python3 - <<'SEEDCLAUDE' 2>/dev/null || true
+import json, os
+home = os.path.expanduser('~')
+cj = os.path.join(home, '.claude.json')
+d = {}
+if os.path.exists(cj):
+    try:
+        with open(cj) as f: d = json.load(f)
+    except Exception: d = {}
+d['hasCompletedOnboarding'] = True
+d['autoUpdates'] = False
+d['installMethod'] = 'npm'
+key = os.environ.get('ANTHROPIC_API_KEY', '')
+if key:
+    resp = d.setdefault('customApiKeyResponses', {'approved': [], 'rejected': []})
+    approved = resp.setdefault('approved', [])
+    for k in (key, key[-20:]):
+        if k and k not in approved: approved.append(k)
+with open(cj, 'w') as f: json.dump(d, f, indent=2)
+os.chmod(cj, 0o600)
+cd = os.path.join(home, '.claude')
+sp = os.path.join(cd, 'settings.json')
+settings = {}
+if os.path.exists(sp):
+    try:
+        with open(sp) as f: settings = json.load(f)
+    except Exception: raise SystemExit(0)
+    if not isinstance(settings, dict): raise SystemExit(0)
+settings['skipDangerousModePermissionPrompt'] = True
+os.makedirs(cd, exist_ok=True)
+tmp = sp + '.tmp'
+with open(tmp, 'w') as f: json.dump(settings, f, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, sp)
+SEEDCLAUDE
+
+# ── Clone the hive repo for bin/agent-launch.sh (same as the reviewer farm) ──
+REPO_URL="${CLANKER_REPO_URL:-https://github.com/hivecommons/hive.git}"
+REPO_REF="${CLANKER_REPO_REF:-v6}"
+if [ ! -d "$WORK/hive/.git" ]; then
+  echo "[producer] cloning $REPO_URL (@$REPO_REF)"
+  git clone --depth 1 --branch "$REPO_REF" "$REPO_URL" "$WORK/hive"
+fi
+
+# ── Rotation: one repository per run, even coverage across runs ──
+# Indexed by epoch minute so each scheduled run (roles fire at different
+# minutes) lands on a different repository and the pattern shifts each run.
+HIVE_PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:?HIVE_PRODUCER_REPOS not set}"
+IFS=',' read -r -a REPOS <<< "$HIVE_PRODUCER_REPOS"
+REPO_OF_RUN="${REPOS[$(( $(date -u +%s) / 60 % ${#REPOS[@]} ))]}"
+
+# ── Render the role's producer prompt ──
+PROMPT_FILE="$PROMPTS_DIR/$ROLE.md"
+if [ ! -f "$PROMPT_FILE" ]; then
+  result setup_failed 4 "reason=no-producer-prompt-for-$ROLE"
+fi
+PROMPT_OUT="$CFG/producer-prompt.md"
+sed -e "s|@@ROLE@@|$ROLE|g" \
+    -e "s|@@REPOS@@|$HIVE_PRODUCER_REPOS|g" \
+    -e "s|@@REPO_OF_RUN@@|$REPO_OF_RUN|g" \
+    -e "s|@@MAX_ISSUES@@|$MAX_ISSUES|g" \
+    -e "s|@@USERNAME@@|$GIT_USER|g" \
+    -e "s|@@HIVE_URL@@|$HIVE_URL|g" \
+    "$PROMPT_FILE" > "$PROMPT_OUT"
+
+# ── One agent turn, the same launch the reviewer farm uses ──
+# shellcheck source=/dev/null
+. "$CFG/litellm.env"
+cd "$WORK"
+echo "[producer] starting one $ROLE turn (focus=$REPO_OF_RUN cap=$MAX_ISSUES timeout=${TURN_TIMEOUT_S}s model=${AGENT_MODEL:-auto})"
+set +e
+if command -v timeout >/dev/null 2>&1; then
+  timeout --kill-after=30 "$TURN_TIMEOUT_S" \
+    "$WORK/hive/bin/agent-launch.sh" --backend litellm -p "$(cat "$PROMPT_OUT")" 2>&1 | tee "$TURN_LOG"
+  TURN_RC="${PIPESTATUS[0]}"
+else
+  # No inner timeout available: the Job's activeDeadlineSeconds is the bound.
+  "$WORK/hive/bin/agent-launch.sh" --backend litellm -p "$(cat "$PROMPT_OUT")" 2>&1 | tee "$TURN_LOG"
+  TURN_RC="${PIPESTATUS[0]}"
+fi
+set -e
+
+# ── Account for what was filed (the prompt's FILED: contract) ──
+# The gh wrapper does not inject the cache token in contributor mode, so
+# the verification call uses the same inline GH_TOKEN form the relay uses
+# when it spawns a task CLI (contributor-relay.js task env).
+FILED_COUNT=0
+VERIFIED_COUNT=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  ref="${line#FILED: }"
+  [ "$ref" = "none" ] && continue
+  FILED_COUNT=$((FILED_COUNT + 1))
+  repo="${ref%#*}"; num="${ref#*#}"
+  if GH_TOKEN="$(cat "$GH_CACHE")" gh issue view "$num" --repo "$repo" --json url >/dev/null 2>&1; then
+    VERIFIED_COUNT=$((VERIFIED_COUNT + 1))
+    echo "[producer] verified $ref"
+  else
+    echo "[producer] UNVERIFIED $ref (gh issue view failed)"
+  fi
+done < <(grep '^FILED: ' "$TURN_LOG" || true)
+
+if [ "$TURN_RC" -eq 124 ] || [ "$TURN_RC" -eq 137 ]; then
+  result turn_timeout 3 "filed=$FILED_COUNT verified=$VERIFIED_COUNT"
+elif [ "$TURN_RC" -ne 0 ]; then
+  result turn_failed 3 "agent_rc=$TURN_RC filed=$FILED_COUNT verified=$VERIFIED_COUNT"
+fi
+result ok 0 "filed=$FILED_COUNT verified=$VERIFIED_COUNT focus=$REPO_OF_RUN"
