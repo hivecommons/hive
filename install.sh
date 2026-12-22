@@ -10,23 +10,16 @@
 # units (hive@<name>.service) and /etc/hive/<name>.env.
 # You can mix both on the same host — each call installs what it needs.
 #
-# The kick-governor is always installed alongside the agent supervisor.
-# It replaces the old per-agent kick timers (kick-scanner, kick-ci-maintainer,
-# kick-architect, kick-outreach) with a single adaptive timer that adjusts
-# cadences based on the live issue/PR queue depth across all 5 repos.
+# HIVE_INSTALL_ROOT (default empty) prefixes every system path this script
+# reads or writes (/etc/hive, /usr/local/bin, /etc/systemd/system), like a
+# DESTDIR. bin/install-scripts.test.sh uses it to run the installer against a
+# scratch tree; leave it unset on a real host.
 set -euo pipefail
 
-# Per-agent timers superseded by kick-governor. Disabled on install.
-LEGACY_KICK_TIMERS=(
-  kick-scanner.timer
-  kick-ci-maintainer.timer
-  kick-architect.timer
-  kick-outreach.timer
-)
-
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
-BIN_DIR="/usr/local/bin"
-SYSTEMD_DIR="/etc/systemd/system"
+INSTALL_ROOT="${HIVE_INSTALL_ROOT:-}"
+BIN_DIR="$INSTALL_ROOT/usr/local/bin"
+SYSTEMD_DIR="$INSTALL_ROOT/etc/systemd/system"
 
 INSTANCE=""
 while [ $# -gt 0 ]; do
@@ -48,11 +41,11 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -n "$INSTANCE" ]; then
-  ENV_FILE="/etc/hive/${INSTANCE}.env"
+  ENV_FILE="$INSTALL_ROOT/etc/hive/${INSTANCE}.env"
   UNIT_SUPERVISOR="hive@${INSTANCE}.service"
   TEMPLATED=1
 else
-  ENV_FILE="/etc/hive/agent.env"
+  ENV_FILE="$INSTALL_ROOT/etc/hive/agent.env"
   UNIT_SUPERVISOR="hive.service"
   TEMPLATED=0
 fi
@@ -71,8 +64,10 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-# shellcheck disable=SC1090
-set -a; . "$ENV_FILE"; set +a
+set -a
+# shellcheck disable=SC1090 # operator-supplied env file
+. "$ENV_FILE"
+set +a
 
 for var in AGENT_USER AGENT_WORKDIR AGENT_LAUNCH_CMD AGENT_LOOP_PROMPT AGENT_LOG_FILE; do
   if [ -z "${!var:-}" ]; then
