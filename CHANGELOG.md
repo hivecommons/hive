@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.6)
+
+### Fixed
+
+- Fix-queue slots are now counted per relay connection instead of once for the whole queue, so one relay holding a fix no longer refuses every other relay of the same contributor with `fix_pr_in_flight`, and dispatch passes are serialized hub-wide so a connection's slot count is atomic with booking. The count is correct at any `HIVE_MAX_PARALLEL_FIXES` value, including the default of 1 ([#25905](https://github.com/hivecommons/hive/issues/25905)).
+- A failed check on a draft pull request the hive App opened no longer kicks an agent to repair it through the CI-failure webhook. Drafts stay out of the repair lane until they are ready, as the sweep already does, so a contributor relay's red test-first draft is not handed to the scanner as its own while the relay is still working ([hive#25941](https://github.com/hivecommons/hive/issues/25941)).
+- A pull request returned to its author is no longer held as "in flight" after the head they pushed has already been evaluated and returned on that same head. The Activity monitor row kept reading *pushed, re-review pending*, said the hive reviewer owed the next move whenever the CI reading was `unknown` (required checks not yet seen), and the shared clanker lane, Adopt now, Reroute and Release all refused it with "its lane holds the rework", so nobody was offered the fix for as long as nobody pushed again. The row's `rework` field now carries `reasked: true` in that case, `owed_by` names the author, and the hold lifts; a pushed head still in CI or awaiting its re-review stays held as before ([#25960](https://github.com/hivecommons/hive/issues/25960)).
+
 ## 2026-12-22 (v6.361.5)
 
 ### Fixed
