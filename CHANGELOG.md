@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.10)
+
+### Fixed
+
+- The `github.requests` metric's `endpoint` label and the REST accounting rows keyed by the same string are now bounded: free-form GitHub REST path suffixes — file paths under `contents`, branch and tag names under `git/ref`, `branches` and `releases/tags`, compare ranges, logins — collapse to single templated placeholders, a segment-count backstop degrades anything untemplated to `{truncated}`, and the in-memory event log is capped, so metric series and accounting rows no longer grow per file, branch or org touched (#26021). The forgestate metrics' `repo` label is documented as the configured watched-repo enum it draws from.
+
 ## 2026-12-22 (v6.365.9)
 
 ### Fixed
