@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // The adjudication lane for ClankeR farm workers (hivecommons/hive#26216).
@@ -309,13 +310,17 @@ func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest) (adjud
 		adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate, adjudicationOutcomeRecommendClose, adjudicationOutcomeHandOff)
 }
 
+// adjudicationDeliverFunc replaces the forge writes of an adjudication
+// verdict in tests; nil in production.
+var adjudicationDeliverFunc func(ctx context.Context, repo string, number int, v adjudicationVerdict) error
+
 // deliverAdjudicationVerdict writes the verdict to the pull request with the
 // hive's own identity: the comment first (the audit record), then the labels.
 // A failed comment leaves the labels untouched, so a verdict is never visible
 // to the hive without its record; the contract's rule.
 func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, number int, v adjudicationVerdict) error {
-	if s.adjudicationDeliver != nil {
-		return s.adjudicationDeliver(ctx, repo, number, v)
+	if adjudicationDeliverFunc != nil {
+		return adjudicationDeliverFunc(ctx, repo, number, v)
 	}
 	if s == nil || s.deps == nil || s.deps.GHClient == nil {
 		return fmt.Errorf("the hive has no forge client to record the verdict with")
@@ -323,6 +328,16 @@ func (s *Server) deliverAdjudicationVerdict(ctx context.Context, repo string, nu
 	ctx, cancel := context.WithTimeout(ctx, adjudicationDeliveryTimeout)
 	defer cancel()
 	gh := s.deps.GHClient
+	// The write-back gate decides whether the hive may write to this pull
+	// request at all (the repository's write-back mode). One decision covers
+	// the verdict: its comment and its labels are one record.
+	item, err := gh.WritebackItemForNumber(ctx, repo, number)
+	if err != nil {
+		return fmt.Errorf("reading the pull request for the write-back gate: %w", err)
+	}
+	if d := gh.WritebackAllowed(repo, item, writeback.KindVerdictLabel, "adjudication verdict: "+v.Outcome); !d.Allowed {
+		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+	}
 	if err := gh.CreateIssueComment(ctx, repo, number, v.Comment); err != nil {
 		return fmt.Errorf("recording the verdict comment: %w", err)
 	}

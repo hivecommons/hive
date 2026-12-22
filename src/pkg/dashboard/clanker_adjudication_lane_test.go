@@ -45,7 +45,9 @@ func adjudicationTestServer(t *testing.T, rows ...scheduler.ReviewerLaneRow) (*S
 	t.Cleanup(func() { adjudicationRowsFunc = orig })
 	adjudicationRowsFunc = func() ([]scheduler.ReviewerLaneRow, bool) { return rows, true }
 	delivered := &[]adjDelivery{}
-	s.adjudicationDeliver = func(_ context.Context, repo string, number int, v adjudicationVerdict) error {
+	origDeliver := adjudicationDeliverFunc
+	t.Cleanup(func() { adjudicationDeliverFunc = origDeliver })
+	adjudicationDeliverFunc = func(_ context.Context, repo string, number int, v adjudicationVerdict) error {
 		*delivered = append(*delivered, adjDelivery{repo, number, v})
 		return nil
 	}
@@ -352,7 +354,7 @@ func TestAdjudicationOutcomeRefusals(t *testing.T) {
 		t.Fatal("a refused verdict freed the claim")
 	}
 	// The forge write fails: 502, claim kept.
-	s.adjudicationDeliver = func(context.Context, string, int, adjudicationVerdict) error { return errors.New("forge said no") }
+	adjudicationDeliverFunc = func(context.Context, string, int, adjudicationVerdict) error { return errors.New("forge said no") }
 	rec := adjPost(t, s, "release", "alice", 30, verdict)
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "forge said no") {
 		t.Fatalf("failed delivery = %d %s, want 502 naming the cause", rec.Code, rec.Body.String())
@@ -362,7 +364,7 @@ func TestAdjudicationOutcomeRefusals(t *testing.T) {
 	}
 	// A plain release (the turn reached no verdict) frees it and writes nothing.
 	calls := 0
-	s.adjudicationDeliver = func(context.Context, string, int, adjudicationVerdict) error { calls++; return nil }
+	adjudicationDeliverFunc = func(context.Context, string, int, adjudicationVerdict) error { calls++; return nil }
 	if rec := adjPost(t, s, "release", "alice", 30, map[string]any{"outcome": "completed"}); rec.Code != http.StatusOK {
 		t.Fatalf("plain release = %d %s", rec.Code, rec.Body.String())
 	}
@@ -370,7 +372,7 @@ func TestAdjudicationOutcomeRefusals(t *testing.T) {
 		t.Fatal("a release with no verdict wrote to the pull request")
 	}
 	// No forge client and no seam: the verdict cannot be recorded.
-	s.adjudicationDeliver = nil
+	adjudicationDeliverFunc = nil
 	s.deps.GHClient = nil
 	if err := s.deliverAdjudicationVerdict(context.Background(), adjTestRepo, 31, adjudicationVerdict{}); err == nil {
 		t.Fatal("delivery with no forge client reported success")

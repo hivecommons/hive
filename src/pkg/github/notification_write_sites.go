@@ -47,6 +47,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*ContributeWSHub).releaseGateParkLabel":       {Class: NotificationClassStatus},
 	"dashboard.(*ContributeWSHub).releaseToolingBlockedLabel": {Class: NotificationClassStatus},
 	"dashboard.(*Server).armRebaseThenMerge":                  {Class: NotificationClassStatus},
+	"dashboard.(*Server).deliverAdjudicationVerdict":          {Class: NotificationClassStatus},
 	"dashboard.(*Server).executeDelegatedDecision":            {Class: NotificationClassStatus},
 	"dashboard.(*Server).handlePullRequestMergeDecision":      {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleRepoItemAdoptNow":              {Class: NotificationClassStatus},
