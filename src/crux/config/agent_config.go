@@ -365,7 +365,7 @@ type AgentConfig struct {
 	// existing hive byte-for-byte unchanged through a load/save cycle. The
 	// block is parsed, defaulted and validated at load (its type,
 	// StandbyConfig, is this package's standby.go; the hub-side lists and
-	// the defaults/validation pass live in pkg/config/standby.go), and it
+	// the defaults/validation pass live in src/pkg/config/standby.go), and it
 	// IS read where dispatch happens: manual and automatic dispatch (S8,
 	// opt-in per lane) and the qualified-count tile, in
 	// src/pkg/dashboard/contribute_standby_dispatch.go and
