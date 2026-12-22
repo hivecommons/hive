@@ -3945,6 +3945,21 @@ func recordReviewDeltaRestamps(ctx context.Context, plan review.DispatchPlan, po
 			continue
 		}
 		logger.Info("review carry: posted the carried-verdict note", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead)
+		// The aggregate was recorded before the note was posted (a record
+		// failure must be retried, a posted note must not be duplicated), so
+		// it still says no note is on the PR. Record the posting now: the
+		// stage tracker claims the note only when this flag is true, and a
+		// reader must never be told a note is there when posting failed. A
+		// failure here only costs the tracker its sentence, not the verdict.
+		posted := r
+		if posted.Aggregate.Delta != nil {
+			delta := *posted.Aggregate.Delta
+			delta.NotePosted = true
+			posted.Aggregate.Delta = &delta
+		}
+		if _, err := review.RecordDeltaRestamps("", []review.DeltaRestamp{posted}, time.Now().UTC()); err != nil {
+			logger.Warn("review carry: could not record that the carried-verdict note was posted", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "error", err)
+		}
 	}
 }
 

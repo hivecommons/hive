@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
@@ -181,5 +183,39 @@ func TestBaseDeltaRestrictedPath(t *testing.T) {
 		if got := baseDeltaRestrictedPath(tc.path); got != tc.want {
 			t.Errorf("baseDeltaRestrictedPath(%q) = %v, want %v", tc.path, got, tc.want)
 		}
+	}
+}
+
+// refreshOnlyHeadScript is the refresh-only head contract whose SENSITIVE path
+// list the carry's restricted-path policy must not drift from. Same repository
+// layout as v2TestsWorkflowPath: the tests run from src/pkg/github inside a
+// full checkout.
+const refreshOnlyHeadScript = "../../../.github/scripts/refresh-only-head.sh"
+
+// TestBaseDeltaRestrictedMatchesRefreshOnlyScript pins the two copies of the
+// SENSITIVE list together: baseDeltaRestrictedRE here and the refresh-only
+// head contract's SENSITIVE regex in .github/scripts/refresh-only-head.sh.
+// The list is the same on purpose — a carry must refuse exactly the base
+// paths the refresh-only contract refuses, no weaker and no stronger — and a
+// silent edit to either side is precisely the drift this test refuses. Edit
+// them together.
+func TestBaseDeltaRestrictedMatchesRefreshOnlyScript(t *testing.T) {
+	raw, err := os.ReadFile(refreshOnlyHeadScript)
+	if err != nil {
+		t.Fatalf("read %s: %v", refreshOnlyHeadScript, err)
+	}
+	script := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "SENSITIVE="); ok {
+			script = strings.Trim(rest, "'\"")
+			break
+		}
+	}
+	if script == "" {
+		t.Fatalf("%s defines no SENSITIVE= regex; carry the edit into baseDeltaRestrictedRE", refreshOnlyHeadScript)
+	}
+	if script != baseDeltaRestrictedRE.String() {
+		t.Fatalf("the carry's restricted-path policy drifted from the refresh-only script:\n carry:  %s\n script: %s\nedit them together: the carry must refuse exactly the base paths the refresh-only contract refuses", baseDeltaRestrictedRE.String(), script)
 	}
 }

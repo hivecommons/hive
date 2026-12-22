@@ -466,12 +466,22 @@ type DeltaReviewInfo struct {
 	BaseDelta []string `json:"base_delta,omitempty"`
 	// CarriedAt is when this verdict was carried onto the head; the
 	// aggregate's RecordedAt is the same instant. Named here so a reader of
-	// the carry record does not have to infer it.
-	CarriedAt time.Time `json:"carried_at,omitempty"`
+	// the carry record does not have to infer it. omitzero, not omitempty:
+	// omitempty never drops a zero time.Time, so it would write
+	// 0001-01-01T00:00:00Z into every record the field does not apply to
+	// (the clean-base-merge carry, every ordinary re-stamp).
+	CarriedAt time.Time `json:"carried_at,omitzero"`
 	// PreviousRecordedAt is when the source verdict was recorded at
 	// PreviousHead, so the board and any person can see how old the judgement
-	// being carried is.
-	PreviousRecordedAt time.Time `json:"previous_recorded_at,omitempty"`
+	// being carried is. omitzero for the same reason as CarriedAt.
+	PreviousRecordedAt time.Time `json:"previous_recorded_at,omitzero"`
+	// NotePosted is true when the PR note a SamePatch carry owes
+	// (CarriedReviewNotice) was posted on the PR. Recording writes the
+	// aggregate before the note is posted, so the flag starts false and is
+	// set by a second record only after the post succeeded: a reader (the
+	// stage tracker) must never be told a note is on the PR when posting
+	// failed.
+	NotePosted bool `json:"note_posted,omitempty"`
 	// CleanBaseMerge is true when the re-stamp crossed one or more clean
 	// merges of the base branch into the PR: the only commits between the two
 	// heads are merge commits whose base side is not a PR commit, and the PR's

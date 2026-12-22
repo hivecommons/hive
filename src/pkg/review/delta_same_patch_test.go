@@ -1,6 +1,8 @@
 package review
 
 import (
+	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,7 +142,10 @@ func TestPlanDeltaSamePatchCarrySafety(t *testing.T) {
 
 // TestRecordDeltaRestampsMarksHeadReviewed proves the record the queue reads:
 // a same-patch carry is a settled aggregate for the new head, so the reviewer
-// lane's reviewed=true, review_incomplete=false predicate withholds it.
+// lane's reviewed=true, review_incomplete=false predicate withholds it. It
+// also pins the note-posted round trip (the aggregate is recorded before the
+// PR note is posted, then re-recorded with NotePosted once it landed) and the
+// carry times' omitzero encoding.
 func TestRecordDeltaRestampsMarksHeadReviewed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "review-verdicts.json")
 	prior := priorAggregate("sha1", VerdictApprove, deltaNow.Add(-time.Hour))
@@ -163,5 +168,40 @@ func TestRecordDeltaRestampsMarksHeadReviewed(t *testing.T) {
 	}
 	if got.Delta == nil || got.Delta.PreviousHead != "sha1" || !got.Delta.SamePatch {
 		t.Fatalf("record lost its carry metadata: %+v", got.Delta)
+	}
+	if got.Delta.NotePosted {
+		t.Fatal("record claims the carry note was posted before anything posted it")
+	}
+	// The re-record after a successful post sets NotePosted on the same
+	// entry, so a reader (the stage tracker) can claim the note only once it
+	// is on the PR.
+	posted := got
+	posted.Delta.NotePosted = true
+	if _, err := RecordDeltaRestamps(path, []DeltaRestamp{{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, PreviousHead: "sha1", Aggregate: posted}}, deltaNow.Add(time.Minute)); err != nil {
+		t.Fatalf("RecordDeltaRestamps (posted): %v", err)
+	}
+	if artifact, err = LoadArtifact(path); err != nil {
+		t.Fatalf("LoadArtifact (posted): %v", err)
+	}
+	if got, ok = artifact.AggregateFor(prior.Repo, pr.Number, pr.HeadSHA); !ok || !got.Delta.NotePosted {
+		t.Fatalf("posted carry record = %+v", got.Delta)
+	}
+	// A record with no carry times (a carry built outside restampAggregate,
+	// such as the scoped delta carry, where CarriedAt and PreviousRecordedAt
+	// are zero) must not serialize a zero time: omitempty on time.Time never
+	// drops one, which is why the carry times use omitzero.
+	plain := prior
+	plain.HeadSHA = pr.HeadSHA
+	plain.Delta = &DeltaReviewInfo{PreviousHead: "sha1", Trivial: true, ChangedLines: 3, Note: "re-stamped from sha1: identical tree"}
+	plainPath := filepath.Join(t.TempDir(), "plain-restamp.json")
+	if _, err := RecordDeltaRestamps(plainPath, []DeltaRestamp{{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, PreviousHead: "sha1", Aggregate: plain}}, deltaNow); err != nil {
+		t.Fatalf("RecordDeltaRestamps (plain): %v", err)
+	}
+	raw, err := os.ReadFile(plainPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if bytes.Contains(raw, []byte("0001-01-01")) {
+		t.Fatalf("a restamp without carry times serializes a zero time:\n%s", raw)
 	}
 }

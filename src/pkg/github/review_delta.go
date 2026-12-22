@@ -225,7 +225,10 @@ func compareHasCommits(comparison *gh.CommitsComparison, shas []string) bool {
 // manifest or lock file, a Dockerfile or .dockerignore, FOSSA config, the
 // deploy tree, CI workflows, actions and the refresh-only script itself - so
 // it is never carried across. It is the same list on purpose: a carry must
-// not have a second, weaker notion of which base changes are safe.
+// not have a second, weaker notion of which base changes are safe. The two
+// copies are pinned together by
+// TestBaseDeltaRestrictedMatchesRefreshOnlyScript, so an edit to the script's
+// SENSITIVE regex fails CI until this one carries it.
 var baseDeltaRestrictedRE = regexp.MustCompile(`(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum|package[^/]*\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*|pyproject\.toml|poetry\.lock|Cargo\.[^/]*|\.fossa\.ya?ml|\.dockerignore)$|(^|/)[^/]*[Dd]ockerfile[^/]*$|^src/deploy/|^\.github/workflows/|^\.github/actions/|^\.github/scripts/refresh-only-head\.sh$`)
 
 // baseDeltaRestrictedPath reports whether path is one the refresh-only head
