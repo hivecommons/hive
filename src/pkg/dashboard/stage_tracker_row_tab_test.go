@@ -175,4 +175,38 @@ func TestStageTrackerRowTabDecorationOnly(t *testing.T) {
 			t.Errorf("the phone card must reserve the tab channel (%q)", want)
 		}
 	}
+
+	// Every element that shares the rows' left edge reserves the same
+	// channel, so the tab cannot knock anything out of alignment with the
+	// rows: the sticky stage-column header and the group headers (their
+	// labels and content must sit over/with the rows'), and the train and
+	// native-queue rails (their rail lines must stay one continuous line
+	// with the member rows' rails, not jog at the header).
+	for _, want := range []string{
+		// .ham-cols renders the same strip grid as the rows.
+		"padding: 0 var(--sp-2) var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2));",
+		// .ham-group heads the rows it groups.
+		"padding: var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2));",
+		// The train header's chip aligns with member-row content and its
+		// rail half butt-joins the first member row's rail.
+		"padding: var(--sp-2) var(--sp-2) 0 calc(var(--ham-tab-w) + var(--sp-5));",
+		".ham-train-head::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px);",
+		// The forge-owned merge-queues rail sits in the same panel.
+		"padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5));",
+		".ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px);",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("a left-edge sibling of .ham-row does not reserve the tab channel, missing %q", want)
+		}
+	}
+	// The pre-tab offsets must not survive anywhere the rows share an edge
+	// with: an unshifted rail or header is a 30px jog at the seam.
+	for _, stale := range []string{
+		".ham-train-head::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px);",
+		".ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px);",
+	} {
+		if strings.Contains(html, stale) {
+			t.Errorf("an unshifted pre-tab rail offset survives: %q", stale)
+		}
+	}
 }
