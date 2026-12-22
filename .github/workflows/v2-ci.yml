@@ -645,6 +645,21 @@ jobs:
       - name: Quadlet published-port boundary (#4375)
         run: bash deploy/test_quadlet_port_boundary.sh
 
+      # #26078: the two guards above read the TRACKED compose and Quadlet
+      # assets. bin/hive-setup.sh writes its own docker-compose from a heredoc
+      # on every fresh install, and that template published 7681 — the raw
+      # writable ttyd terminal of the credential-holding container — for as
+      # long as the tracked files did not, regressing the SECURITY decision in
+      # src/docker-compose.yaml on every host it set up. Invisible when it
+      # breaks: the stack still serves the dashboard, and the published port
+      # only goes live once an operator sets HIVE_TTYD_BIND, a switch the
+      # entrypoint itself documents. This reads the heredoc, not the tracked
+      # files, and also holds the install's Terminal: hint to the
+      # authenticated :3001/terminal path. Pure text analysis: Docker is not
+      # required.
+      - name: Setup-script published-port boundary (#26078)
+        run: bash deploy/test_setup_script_port_boundary.sh
+
       # #4367: the Quadlet unit's HealthCmd= probes a port that lives in the
       # OPERATOR's hive.yaml, and nothing at install time notices when the two
       # disagree — the config parses, the generator exits 0, the container
@@ -1037,6 +1052,10 @@ jobs:
       - name: multi-role local Clanker launcher tests
         working-directory: .
         run: bash bin/clanker-run.test.sh
+
+      - name: hive-setup secret-ingestion tests (#26058)
+        working-directory: .
+        run: bash bin/hive-setup.test.sh
 
       - name: hive-topic helper tests
         working-directory: .
