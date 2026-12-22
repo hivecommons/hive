@@ -636,6 +636,31 @@ Candidate themes, deliberately not committed — see the
 - Kubernetes-native, policy-isolated agent sandboxes where that
   complexity is justified.
 
+## Documentation publication
+
+[docs.hivecommons.dev](https://docs.hivecommons.dev) is published by syncing
+`src/docs/` out of this repository at site build time
+([hivecommons/docs](https://github.com/hivecommons/docs),
+`scripts/sync-hive-docs.ts`). Publication policy
+([#26042](https://github.com/hivecommons/hive/issues/26042)):
+
+- **The sync ref follows the release line that owns `stable`.** The
+  published site exists to document what an operator pulling `stable`
+  actually runs, so the sync default moves with every stable cutover rather
+  than by a fresh decision each time: `v4` → `v5` at the 2026-09-21
+  cutover ([#7814](https://github.com/hivecommons/hive/issues/7814),
+  hivecommons/docs#13), and `v5` → `v6` now that the
+  [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut has `v6`
+  publishing `candidate` and owning the `stable`/`latest` promotion. The
+  move itself is a one-line default change in the docs repository plus a
+  pass over pages that exist only on the old line.
+- **One unversioned site.** There is deliberately no `/v5/` + `/v6/` path
+  split: each additionally synced line doubles the drift surface the
+  single-ref sync already fights, and this repo carries no site generator
+  of its own (see Non-goals below). Versioned paths are a deferred option,
+  to be built only if operators pinned to the v5 line ask for matching
+  docs.
+
 ## Non-goals (current)
 
 - **Replacing human judgment.** Agent and reviewer-lane output is
