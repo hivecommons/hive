@@ -344,14 +344,17 @@ It counts under **Needs attention**. Before the merge gate only the held-workflo
 carries `head_overlap` once its head has been compared with the other open
 heads (`auto_merge.pr_overlap.*`,
 [#26250](https://github.com/hivecommons/hive/issues/26250)): the pull
-requests it overlaps with, its position in the merge train those relations
-form, and which merge will force it to rebase. A PR short of the merge queue
-wears a muted chip for it — **head train · 2nd of 3**, or **overlaps #12,
-#15** when no relation groups it into a train yet — whose hover is the
-server's one line ("overlaps #12, #15; position 2 of 3 in merge train
-v6#12; merging #12 will require this PR to rebase"). A PR that already rides
-a merge train, or carries the planner's overlap hint, keeps the queue's own
-words for the same collision
+requests it overlaps with and at which level — `conflict` where a trial
+merge on the hive's local mirror measured it, each relation carrying
+`measured` to say which levels are git's answer and which are estimates
+([#26264](https://github.com/hivecommons/hive/issues/26264)) — its position
+in the merge train those relations form, and which merge will force it to
+rebase. A PR short of the merge queue wears a muted chip for it — **head
+train · 2nd of 3**, or **overlaps #12, #15** when no relation groups it into
+a train yet — whose hover is the server's one line ("overlaps #12, #15;
+position 2 of 3 in merge train v6#12; merging #12 will require this PR to
+rebase"). A PR that already rides a merge train, or carries the planner's
+overlap hint, keeps the queue's own words for the same collision
 ([#26260](https://github.com/hivecommons/hive/issues/26260)). A train
 member's row also carries `head_overlap.handout`
 ([#26263](https://github.com/hivecommons/hive/issues/26263)): whether it is

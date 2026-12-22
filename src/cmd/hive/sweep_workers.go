@@ -243,9 +243,6 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"dedupe_action", fixed(dedupeActionSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runDedupeActionSweepIfDue(ctx, gh, cfg, b.dashSrv, b.logger)
 		}},
-		{"overlap_label", fixed(overlapLabelSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
-			runOverlapLabelSweepIfDue(ctx, gh, b.dashSrv, nil, b.logger)
-		}},
 		// Trial merges for the early head comparison (#26264): local git on
 		// a read-only mirror, no REST calls.
 		{"pr_overlap_trials", fixed(prOverlapTrialsInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
