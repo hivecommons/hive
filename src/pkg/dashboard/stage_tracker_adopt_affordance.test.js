@@ -155,4 +155,8 @@ test('one code path: the label is defined once and the old variants are gone', (
   // decide:adopt-now on a row that renders the hand-built takeover entry.
   assert.ok(actions.includes("o.action === 'decide:adopt' && adoptTakenOver"), 'the policy server option is skipped when the takeover offer is live');
   assert.ok(actions.includes("o.action === 'decide:adopt-now' && rowHasTakeover"), 'the takeover server option is skipped on a row that renders the hand-built entry');
+  // ...and on the hand-built takeover path when the offer is NOT live: the
+  // policy ask rendered above is the one entry, so the takeover's disabled
+  // duplicate yields to it instead of drawing a second "Adopt now".
+  assert.ok(actions.includes("a.id === 'decide:adopt-now' && out.some(x => x.id === 'decide:adopt')"), 'the hand-built takeover entry yields to the policy ask when the takeover offer is not live');
 });

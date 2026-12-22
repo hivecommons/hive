@@ -775,7 +775,15 @@
       if (typeof stageTrackerReleaseOffered === 'function' && stageTrackerReleaseOffered(item) && !out.some(a => a.id === 'decide:release-queue')) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'] + '…', hint: 'unclaimed fix queue', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // A PR waiting on a contributor's clanker offers Adopt now and Reroute
       // (hivecommons/hive#15038); each disabled with the server's reason.
-      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) out.push(a);
+      // One adopt entry per row, on this path too: when the row renders the
+      // policy ask (decide:adopt above — the takeover's offer not live), the
+      // takeover's disabled decide:adopt-now duplicate is skipped, so the
+      // menu never shows two "Adopt now" entries; the live path already
+      // keeps only the takeover's (the policy entry is suppressed above).
+      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) {
+        if (a.id === 'decide:adopt-now' && out.some(x => x.id === 'decide:adopt')) continue;
+        out.push(a);
+      }
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });

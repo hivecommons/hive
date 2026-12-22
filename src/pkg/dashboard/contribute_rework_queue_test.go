@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -585,5 +586,27 @@ func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
 	}
 	if want := []string{"Adopt now", "Release to queue", "Reroute", "Hold"}; !slices.Equal(row.DecisionOptions, want) {
 		t.Errorf("row decision_options = %v, want %v", row.DecisionOptions, want)
+	}
+}
+
+// TestReworkDecisionOptionLabelReadsTheOneAdoptWord pins the rework row's
+// short label for the adopt offer (#25866): both decision ids read the one
+// "Adopt now" every tracker surface shows, while the rebase-exhaustion
+// "Adopt into fresh branch" — a distinct affordance sharing the decide:adopt
+// id — keeps its own words instead of summarising as the takeover offer.
+func TestReworkDecisionOptionLabelReadsTheOneAdoptWord(t *testing.T) {
+	cases := []struct {
+		opt  StageTrackerDecisionOption
+		want string
+	}{
+		{StageTrackerDecisionOption{Action: decisionActionAdopt, Label: decisionLabelAdoptNow, Enabled: true}, "Adopt now"},
+		{StageTrackerDecisionOption{Action: decisionActionAdoptNow, Label: decisionLabelAdoptNow, Enabled: true}, "Adopt now"},
+		{StageTrackerDecisionOption{Action: decisionActionAdopt, Label: rebasemerge.OptionAdoptFreshLabel, Enabled: true}, rebasemerge.OptionAdoptFreshLabel},
+		{StageTrackerDecisionOption{Action: decisionActionReroute, Label: "Reroute to another clanker", Enabled: true}, "Reroute"},
+	}
+	for _, c := range cases {
+		if got := reworkDecisionOptionLabel(c.opt); got != c.want {
+			t.Errorf("reworkDecisionOptionLabel(%+v) = %q, want %q", c.opt, got, c.want)
+		}
 	}
 }

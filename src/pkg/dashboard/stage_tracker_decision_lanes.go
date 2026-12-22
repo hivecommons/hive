@@ -202,16 +202,24 @@ func decisionForAdoption(it StageTrackerItem, held bool, now time.Time) *StageTr
 	if it.Takeover != nil && it.Takeover.AdoptNowReason == takeoverAdoptNowDisabledWorkflowPath {
 		adoptOK, adoptWhy = false, takeoverAdoptNowDisabledWorkflowPath
 	}
-	// One adopt offer per row. When the takeover payload also offers
-	// adoption (adopt_now, not yet spent), takeoverDecisionOptions lists
-	// decide:adopt-now below — the same word on the force path — so the
-	// policy duplicate is not listed beside it; two identically worded
-	// options would post different payloads ({"decision":"adopt"} waits for
-	// the sweep, the takeover's adds force:true).
-	if it.Takeover == nil || !it.Takeover.AdoptNow || it.Takeover.ForcedBy != "" {
+	// One adopt offer per row, in every takeover state. The takeover's
+	// decide:adopt-now is the one entry when its offer is live (adopt_now,
+	// not yet spent); in every other state — no takeover payload, an offer
+	// switched off by its disabled reason, or spent (forced_by) — the policy
+	// decide:adopt is the one entry and the takeover's disabled duplicate is
+	// skipped. Two identically worded options would post different payloads
+	// ({"decision":"adopt"} waits for the sweep, the takeover's adds
+	// force:true), indistinguishable once both read "Adopt now".
+	takeoverLive := it.Takeover != nil && it.Takeover.AdoptNow && it.Takeover.ForcedBy == ""
+	if !takeoverLive {
 		d.Options = append(d.Options, decisionOption(decisionActionAdopt, decisionLabelAdoptNow, adoptOK, adoptWhy))
 	}
-	d.Options = append(d.Options, takeoverDecisionOptions(it.Takeover, held)...)
+	for _, o := range takeoverDecisionOptions(it.Takeover, held) {
+		if o.Action == decisionActionAdoptNow && !takeoverLive {
+			continue
+		}
+		d.Options = append(d.Options, o)
+	}
 	d.Options = append(d.Options, decisionHoldOption(held))
 	return d
 }

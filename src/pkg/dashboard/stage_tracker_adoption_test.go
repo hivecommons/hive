@@ -594,6 +594,19 @@ both.decision_needed = { question: '@hanthor maintains this repository and has b
 ] };
 const adoptIds = (item, ctx) => ids(item, ctx).filter(id => id === 'decide:adopt' || id === 'decide:adopt-now');
 assert.deepEqual(adoptIds(both, w), ['decide:adopt-now'], 'both payload spellings offer adoption once, via the takeover entry: ' + ids(both, w));
+// The takeover offer not live (a disabled reason, nothing spent): the one
+// Adopt now is the policy ask's — the takeover's disabled duplicate is
+// skipped on the hand-built path too, so the menu shows one entry, not an
+// enabled and a disabled "Adopt now" side by side.
+const notLive = JSON.parse(JSON.stringify(ask));
+notLive.takeover = { author: 'hanthor', adopt_now: false, adopt_now_reason: 'adoption is switched off', reroute: true, grace_elapsed: true };
+notLive.decision_needed = { question: '@hanthor maintains this repository and has been offline for 26h; adopt the PR?', options: [
+  { action: 'decide:adopt', label: 'Adopt now', enabled: true },
+  { action: 'decide:adopt-now', label: 'Adopt now', enabled: false, reason_if_disabled: 'adoption is switched off' },
+  { action: 'decide:reroute', label: 'Reroute to another clanker', enabled: true },
+] };
+assert.deepEqual(adoptIds(notLive, w), ['decide:adopt'], 'a not-live takeover keeps the policy ask as the one entry: ' + ids(notLive, w));
+assert.ok(ids(notLive, w).includes('decide:reroute'), 'the takeover\'s reroute survives the adopt skip: ' + ids(notLive, w));
 assert.strictEqual(STAGE_TRACKER_ACTION_LABELS['decide:adopt'], 'Adopt now');
 `,
 	}, "\n")

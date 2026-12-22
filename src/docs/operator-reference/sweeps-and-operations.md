@@ -165,7 +165,8 @@ hive's to stand in for when that hive disconnects, maintainer or not).
 "waiting on @author (maintainer, offline 26h) — adopt?" and offers **Adopt now**
 (decision API `adopt`, which sets `adoption/supersede` for the next sweep; on a
 row whose takeover clock has also run out, the one **Adopt now** offered is the
-takeover's below, `adopt` + `force: true`);
+takeover's below, `adopt` + `force: true`, when that offer is live — switched
+off or already spent, the ask's own `adopt` entry is the one that survives);
 `never` keeps the earlier hands-off rule and releases any existing adoption
 of a maintainer's head. Human-authored PRs stay unadopted under all three.
 Dashboard: Settings → Labels → "When the PR author maintains the

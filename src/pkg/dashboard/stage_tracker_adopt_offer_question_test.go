@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -98,11 +99,18 @@ func TestDecisionForAdoptionOneAdoptOfferWithLiveTakeover(t *testing.T) {
 
 	// Not live (a disabled reason, no forced press): the policy ask is the
 	// one offer; the takeover's disabled duplicate is not listed either.
+	// The skip is that entry alone: the takeover's other options (reroute)
+	// still list, so suppressing the adopt duplicate does not lose the
+	// takeover's remaining answers.
 	off := base
-	off.Takeover = &StageTrackerTakeover{Author: "hanthor", AdoptNowReason: takeoverAdoptNowDisabledOff, GraceElapsed: true}
-	actions, _ = adoptOptions(decisionForAdoption(off, false, now))
+	off.Takeover = &StageTrackerTakeover{Author: "hanthor", AdoptNowReason: takeoverAdoptNowDisabledOff, Reroute: true, GraceElapsed: true}
+	offD := decisionForAdoption(off, false, now)
+	actions, _ = adoptOptions(offD)
 	if len(actions) != 1 || actions[0] != decisionActionAdopt {
 		t.Fatalf("takeover off: adopt options = %v, want exactly [%s]", actions, decisionActionAdopt)
+	}
+	if !slices.ContainsFunc(offD.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReroute }) {
+		t.Fatalf("takeover off: the takeover's reroute option was lost with the adopt duplicate: %+v", offD.Options)
 	}
 
 	// No takeover at all: the ask keeps its own entry (the #14524 shape).
