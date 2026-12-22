@@ -80,6 +80,7 @@ type clankerStatusRows struct {
 	// rotation is the contributor round-robin block. It is read here, before
 	// statusMu, like the rows: its lock is held across a state-file write.
 	rotation *FrontendContributorRotation
+	cadences     []roleCadenceInfo
 }
 
 // clankerStatusRows reads the live Clanker rows for statusForDashboard. Call
@@ -94,6 +95,7 @@ func (s *Server) clankerStatusRows(now time.Time) clankerStatusRows {
 		unregistered: s.unregisteredClankerRoles(now),
 		doctors:      s.contributeHub.ClankerDoctors(now),
 		rotation:     s.contributorRotationStatus(now, agents),
+		cadences:     s.clankerRoleCadences(agents, now),
 	}
 }
 
@@ -113,6 +115,7 @@ func (s *Server) statusForDashboard(status *StatusPayload, now time.Time, rows c
 	served.ClankerAgents = rows.agents
 	served.ContributorRotation = rows.rotation
 	served.UnregisteredClankerRoles = rows.unregistered
+	served.ClankerRoleCadences = rows.cadences
 	served.Doctors = rows.doctors
 	return statusWithWriteback{
 		StatusPayload: served,

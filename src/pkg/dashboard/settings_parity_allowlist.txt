@@ -1098,6 +1098,7 @@ intake.discord.operators[] # TODO #25186 (inbound issue intake; edited in hive.y
 intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.drain_exempt_roles[] # TODO #26131 (roles Drain mode never holds, brainstorm by default; edited in hive.yaml and shown by GET /api/producers/hold as exempt, Settings control pending)
+governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)

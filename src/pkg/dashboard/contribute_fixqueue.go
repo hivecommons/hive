@@ -695,6 +695,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if _, _, drained := h.producerDrainHoldsConnection(c, time.Now().UTC()); drained {
 			continue
 		}
+		// hivecommons/hive#26195: nor to a relay whose role the governor's
+		// cadence is holding.
+		if _, waiting := h.roleCadenceHoldsConnection(c, time.Now().UTC()); waiting {
+			continue
+		}
 		if target == nil || pong.After(targetPong) {
 			target, targetPong = c, pong
 		}
@@ -1346,11 +1351,17 @@ func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSM
 	if msg := h.producerDrainGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26195: a fix-only ask is paced by the role's cadence
+	// like any other, and a fix that goes out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
 	// The gates this path has let the connection through, and it asks for
 	// rework only: that is what makes its contributor wait on rework in the
 	// round-robin.
 	h.rotationRelayAskFixOnly(c, time.Now())
 	if msg := h.selectFixTask(c); msg != nil {
+		h.noteRoleTurnHandedOut(c, msg)
 		return msg
 	}
 	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)

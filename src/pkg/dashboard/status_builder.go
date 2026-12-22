@@ -344,6 +344,10 @@ type AgentStatusPayload struct {
 	// no fresh presence heartbeat covers (see Server.unregisteredClankerRoles).
 	// Server-derived like ClankerAgents; display only.
 	UnregisteredClankerRoles []FrontendUnregisteredClankerRole `json:"unregisteredClankerRoles,omitempty"`
+	// ClankerRoleCadences is the governor's cadence decision per Clanker-run
+	// role (see Server.clankerRoleCadences). Server-derived like
+	// ClankerAgents.
+	ClankerRoleCadences []roleCadenceInfo `json:"clankerRoleCadences,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected. It is
 	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
 	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
