@@ -9,15 +9,16 @@ import (
 )
 
 // ============================================================
-// A release-channel follower rolls once per upgrade (#17978)
+// A release-channel follower rolls once per upgrade (#17978, #26212)
 // ============================================================
 //
 // The spoke pinned every channel upgrade to the target's SHA tag (#10719) and
 // the next beat's tracked-channel re-arm switched it straight back: two rolls
-// per upgrade. Now the hub tells the spoke when its channel tag already carries
-// the target (UpgradeChannelTag, one roll on the channel tag), and leaves a pin
-// to the SHA it just sent alone (the channel lagged; the next upgrade returns
-// the spoke to the channel in the same roll).
+// per upgrade. Now the hub leaves a pin to the SHA it just sent alone, and
+// still tells the spoke when its channel tag already carries the target
+// (UpgradeChannelTag) — older spokes roll once on the channel tag, current
+// spokes pin the roll to the per-SHA image either way (#26212). Either way
+// the hub's side of the contract is the same: one roll per upgrade.
 
 const (
 	singleRollOld  = "aaa1111"

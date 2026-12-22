@@ -289,9 +289,9 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 		// hive record, so later channel moves still target this spoke as a channel
 		// follower even while the Deployment is temporarily on a SHA tag. When
 		// the channel already carries the target the hub says so
-		// (UpgradeChannelTag) and upgradeSelfOnChannelTag above rolls once on
-		// the channel tag instead; reaching here means the channel lags, or the
-		// hub is too old to say (#17978).
+		// (UpgradeChannelTag) and upgradeSelfOnChannelTag above pins to the same
+		// per-SHA image; reaching here means the hub is too old to say anything
+		// about the channel (#17978, #26212).
 		if ImageReleaseChannel(current) != "" && imageTagSHAPattern.MatchString(targetSHA) {
 			idx := strings.LastIndex(current, ":")
 			if idx >= 0 {
@@ -336,17 +336,29 @@ func UpgradeSelfToSHA(logger *slog.Logger, targetSHA string) (needsRestart bool,
 	return false, nil
 }
 
-// upgradeSelfOnChannelTag is the single-roll path for a release-channel
-// follower whose channel tag the hub says already carries targetSHA (#17978).
-// Pinning to the SHA tag there (the #10719 path) bought nothing — the channel
-// tag pulls the same build or newer — and cost a second roll, because the hub
-// reads a SHA tag on a channel follower as drift and switches it back.
+// upgradeSelfOnChannelTag lands a release-channel follower's upgrade on the
+// target's immutable per-SHA image (#26212).
 //
-//   - On the channel tag: annotate the pod template (upgradeSelfMutableToSHA),
-//     one roll, image unchanged.
-//   - On a SHA tag left by an earlier upgrade the channel lagged: switch the
-//     image back to the channel tag. That one roll both lands the target and
-//     restores tracking, so returning to the channel never costs its own roll.
+// #17978 rolled once ON the channel tag when the hub's UpgradeChannelTag said
+// the tag already carried the target, so a follower never paid a second roll
+// returning to its channel. That roll is not deterministic: the Deployment
+// keeps referencing the moving tag, so every kubelet retry re-resolves it. On
+// a cluster whose image pull takes minutes (7.9 GB, 5m44s observed) while CI
+// republishes :candidate roughly every 10 minutes, a container-start timeout
+// sent the pod back to a pull that fetched a DIFFERENT digest each time — the
+// rollout never converged while main kept merging, both replicas cycled in
+// CreateContainerError, and the spoke was down 50-70 minutes twice in one day
+// (#26212). Pinning the roll to the per-SHA image keeps every retry on the
+// same manifest: layers already on the node are reused, start retries are
+// cheap, and the rollout converges no matter how fast the tag moves behind it.
+//
+// The pin is the shape the #10719 path already uses when the channel lags the
+// target, so both followers land here: one on its channel tag (channel → SHA)
+// and one left on a SHA tag by an earlier upgrade (SHA → SHA). The hub leaves
+// a pin matching the target it sent alone (heartbeatChannelPinSent, #17978)
+// and keeps classifying the follower by its tracked channel
+// (spokeReleaseChannel's SHA-tag fallback), so the next upgrade is the same
+// one-roll SHA → SHA patch — one roll per upgrade, now a deterministic one.
 //
 // Anything else (another channel mid-switch, a branch tag, a digest) is not
 // handled here and falls through to the existing logic.
@@ -359,18 +371,23 @@ func upgradeSelfOnChannelTag(logger *slog.Logger, current, channel, targetSHA st
 		return false, false, nil
 	}
 	tag := current[idx+1:]
-	switch {
-	case tag == channel:
-		needsRestart, err = upgradeSelfMutableToSHA(logger, current, targetSHA)
-		return true, needsRestart, err
-	case imageTagSHAPattern.MatchString(tag):
-		newImage := current[:idx+1] + channel
-		logger.Info("returning a release-channel follower to its channel tag, which carries the upgrade target",
-			"from", current, "to", newImage, "target", targetSHA)
+	if tag != channel && !imageTagSHAPattern.MatchString(tag) {
+		return false, false, nil
+	}
+	if imageTagSHAPattern.MatchString(targetSHA) {
+		newImage := current[:idx+1] + targetSHA
+		logger.Info("pinning a release-channel upgrade to the target's immutable image",
+			"from", current, "to", newImage, "channel", channel, "target", targetSHA)
 		if err := SwitchImageSelf(logger, newImage); err != nil {
-			return true, false, fmt.Errorf("patching image back to release channel %s: %w", newImage, err)
+			return true, false, fmt.Errorf("pinning release-channel image to %s: %w", newImage, err)
 		}
 		return true, false, nil
+	}
+	// A target that is not a per-SHA tag cannot be pinned. Keep the historical
+	// single roll on the channel tag for it.
+	if tag == channel {
+		needsRestart, err = upgradeSelfMutableToSHA(logger, current, targetSHA)
+		return true, needsRestart, err
 	}
 	return false, false, nil
 }

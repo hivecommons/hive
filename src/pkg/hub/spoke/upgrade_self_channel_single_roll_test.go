@@ -11,13 +11,15 @@ import (
 )
 
 // ============================================================
-// UpgradeSelfToSHA on a release-channel follower rolls once (#17978)
+// UpgradeSelfToSHA on a release-channel follower pins the roll (#26212)
 //
 // The hub says, via UpgradeChannelTag, when the spoke's channel tag already
-// carries the upgrade target. Then the spoke must roll once ON the channel tag
-// (pod-template annotation, image unchanged) — pinning to the SHA tag made the
-// hub switch it straight back, a second roll. Without the hint (channel lags,
-// or an old hub) the #10719 pin stays.
+// carries the upgrade target. The spoke still lands the upgrade on the
+// target's immutable per-SHA image, never on the moving channel tag: a roll
+// on the tag re-resolves it on every kubelet retry, so tag churn faster than
+// a pull cycle livelocked rollouts (#26212). The hub leaves a pin matching
+// the target it sent alone (#17978), so the pin stays until the next upgrade
+// patches SHA → SHA in the same single roll.
 // ============================================================
 
 // fakeSelfDeployment serves GETs of a Deployment running image and records
@@ -51,26 +53,30 @@ func withUpgradeChannelHint(t *testing.T, target, channel string) {
 	t.Cleanup(func() { upgradeChannel.Store(nil) })
 }
 
-func TestUpgradeSelfToSHA_ChannelCarriesTarget_AnnotatesChannelTag(t *testing.T) {
-	patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:edge")
-	withUpgradeChannelHint(t, "bf3c61a", "edge")
+// #26212: even when the hub vouches that the channel tag already carries the
+// target, the roll must not reference the moving tag — every kubelet retry
+// would re-resolve it, and churn faster than a pull cycle livelocks the
+// rollout. The image is pinned to the target's per-SHA tag instead.
+func TestUpgradeSelfToSHA_ChannelCarriesTarget_PinsToImmutableSHA(t *testing.T) {
+	patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:candidate")
+	withUpgradeChannelHint(t, "bf3c61a", "candidate")
 
 	needsRestart, err := UpgradeSelfToSHA(slog.Default(), "bf3c61a")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if needsRestart {
-		t.Fatal("the annotation patch rolls the deployment itself; needsRestart = true")
+		t.Fatal("the image patch rolls the deployment itself; needsRestart = true")
 	}
 	if len(*patches) != 1 {
 		t.Fatalf("got %d patches, want exactly one (one roll): %v", len(*patches), *patches)
 	}
 	p := (*patches)[0]
-	if !strings.Contains(p, selfUpgradeTargetAnnotation) || !strings.Contains(p, "bf3c61a") {
-		t.Errorf("patch = %s, want the upgrade-target annotation for bf3c61a", p)
+	if !strings.Contains(p, "ghcr.io/hivecommons/hive:bf3c61a") {
+		t.Errorf("patch = %s, want the image pinned to the target's immutable SHA tag", p)
 	}
-	if strings.Contains(p, `"image"`) {
-		t.Errorf("patch = %s, must not change the image when the channel carries the target", p)
+	if strings.Contains(p, `"image":"ghcr.io/hivecommons/hive:candidate"`) {
+		t.Errorf("patch = %s, must not leave the deployment referencing the moving channel tag", p)
 	}
 }
 
@@ -104,9 +110,10 @@ func TestUpgradeSelfToSHA_ChannelHintForOtherTarget_Ignored(t *testing.T) {
 	}
 }
 
-// A follower left on a SHA tag by an earlier lagging upgrade returns to its
-// channel tag in the same roll that lands the next target.
-func TestUpgradeSelfToSHA_PinnedFollower_ReturnsToChannelTag(t *testing.T) {
+// A follower left on a SHA tag by an earlier upgrade patches SHA → SHA to the
+// next target: returning to the channel tag would roll the pod onto a moving
+// tag again (#26212). Still one roll per upgrade.
+func TestUpgradeSelfToSHA_PinnedFollower_PinsToNextSHA(t *testing.T) {
 	patches := fakeSelfDeployment(t, "ghcr.io/hivecommons/hive:bf3c61a")
 	withUpgradeChannelHint(t, "e242050", "edge")
 
@@ -118,11 +125,11 @@ func TestUpgradeSelfToSHA_PinnedFollower_ReturnsToChannelTag(t *testing.T) {
 		t.Fatal("the image patch rolls the deployment itself; needsRestart = true")
 	}
 	joined := strings.Join(*patches, "\n")
-	if !strings.Contains(joined, "ghcr.io/hivecommons/hive:edge") {
-		t.Errorf("patches = %s, want the image switched back to the channel tag", joined)
+	if !strings.Contains(joined, "ghcr.io/hivecommons/hive:e242050") {
+		t.Errorf("patches = %s, want the SHA-to-SHA pin to the new target", joined)
 	}
-	if strings.Contains(joined, "ghcr.io/hivecommons/hive:e242050") {
-		t.Errorf("patches = %s, must not pin again when the channel carries the target", joined)
+	if strings.Contains(joined, "ghcr.io/hivecommons/hive:edge") {
+		t.Errorf("patches = %s, must not roll onto the moving channel tag", joined)
 	}
 }
 

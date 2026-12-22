@@ -410,8 +410,9 @@ func (s *HubServer) reachableUpgradeTarget(branch, imageRef, trackedChannel stri
 // channelTagCarryingTarget returns the release channel to put in
 // HeartbeatResponse.UpgradeChannelTag when instructing target: the spoke's
 // channel when its tag already carries target or a newer build, "" when the
-// channel lags (or its order against target is not known yet), which keeps
-// the #10719 pin to the SHA tag (#17978).
+// channel lags (or its order against target is not known yet). Spokes pin
+// the roll to the target's per-SHA image in both cases (#26212); the hint is
+// advisory, kept for older spokes that roll on the channel tag (#17978).
 func channelTagCarryingTarget(reach upgradeReachability, target string, logger *slog.Logger) string {
 	if reach.Channel == "" || reach.ChannelSHA == "" || target == "" {
 		return ""

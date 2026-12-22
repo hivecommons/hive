@@ -191,9 +191,13 @@ normal path is:
      `schedule_hour`, `schedule_timezone`, and, for weekly,
      `schedule_weekday`).
    - **Spoke-managed Kubernetes spokes** learn the `upgrade_to` target in their
-     heartbeat response and patch their own Deployment. A Deployment that tracks
-     `:stable` rolls by changing a pod-template annotation; with
-     `imagePullPolicy: Always`, the replacement pod re-pulls the moving tag.
+     heartbeat response and patch their own Deployment onto that build's
+     immutable per-SHA image tag (for example `:4f58cd8`). Pinning the roll
+     keeps every kubelet retry on the same manifest, so a channel tag that
+     moves again mid-rollout (`:candidate` can be republished every few
+     minutes) cannot invalidate an in-flight pull; the hub still treats the
+     spoke as a follower of its tracked channel and the next upgrade is
+     another one-roll pin.
    - **Self-hosted Podman Quadlet spokes** follow the registry only when you opt
      in to Podman's auto-update drop-in. That enables `podman-auto-update.timer`;
      Podman's timer is daily by default.
