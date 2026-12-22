@@ -649,6 +649,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	if deps.getenv("HIVE_MODE") == "hub" {
+		// The hub gets the spoke's runtime signals and tracing too (#26087):
+		// this branch returns before the wiring at the bottom of the phase.
+		b.wireHubRuntimeObservability(deps)
 		deps.runHub(b.logger, b.configPath)
 		return false
 	}
