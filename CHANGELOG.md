@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.1)
+
+### Fixed
+
+- The "Adopt now" offer on an Activity Monitor row now draws one word, one color and one `.ham-adopt` class whether it appears as the row badge, the inline row button, the ⋯ menu entry, the phone card or the confirmation dialog; previously the same offer read "Adopt now — hive takes it over", "Adopt (hive takes over)", "Adopt as hive PR" and "adopt?" with two different tints and no shared class. A row whose adoption comes due now swaps its amber "waiting on @x" chip for the red offer pill, and a row carrying both payload spellings of the offer (the maintainer-policy ask and the takeover clock) lists one **Adopt now** entry — the takeover's force path when that offer is live, the policy ask's sweep path when it is switched off or spent — instead of two or three identically worded entries posting different payloads (hivecommons/hive#25866).
+
 ## 2026-12-22 (v6.365.0)
 
 ### Added
