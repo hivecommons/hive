@@ -690,6 +690,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if pending {
 			continue
 		}
+		// hivecommons/hive#26207: a pushed fix is consumer work too; a
+		// producer role with no work lane is not a target for it.
+		if h.producerWithoutLane(c) {
+			continue
+		}
 		if target == nil || pong.After(targetPong) {
 			target, targetPong = c, pong
 		}
@@ -1174,6 +1179,13 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	if c == nil || c.profile == nil || !relaySupportsFixPR(c) {
 		return nil
 	}
+	// hivecommons/hive#26207: no fix for a socket whose read loop has exited,
+	// nor for a producer role with no work lane (selectTask and
+	// selectFixOnlyTask answer that relay before they get here; this keeps
+	// every other caller to the same rule).
+	if c.selectionCancelled.Load() || h.producerWithoutLane(c) {
+		return nil
+	}
 	user := c.profile.GitHubUsername
 	sched := h.fixQueue()
 	// hivecommons/hive#22181: a completion refill handed this relay a fix as
@@ -1295,6 +1307,11 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 		return h.taskUnavailable(reason)
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26207: a producer role with no work lane takes no
+	// fix work either.
+	if msg := h.producerNothingDueGate(c); msg != nil {
 		return msg
 	}
 	if msg := h.selectFixTask(c); msg != nil {

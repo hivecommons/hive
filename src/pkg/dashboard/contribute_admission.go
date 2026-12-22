@@ -2,7 +2,9 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -594,16 +596,88 @@ func claimDisproved(discard func(ghpkg.IssueClaim) bool, claim ghpkg.IssueClaim)
 // read with a bounded timeout on the dashboard's dependency context. It is
 // only consulted for a candidate carrying hive/verified-open.
 func (h *ContributeWSHub) recordedVerdictDisproved(repoFull string, number int, claim ghpkg.IssueClaim) bool {
-	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+	if h == nil {
 		return false
 	}
+	read := h.verdictDisproofRead
+	if read == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+			return false
+		}
+		read = h.readVerdictDisproof
+	}
+	// hivecommons/hive#26207: this is a forge read made from inside the
+	// candidate scan, under the selection lock, once per verified-open
+	// candidate and once per relay asking. The answer is the same for every
+	// relay, so one read serves them all for verdictDisproofMemoTTL.
+	key := verdictDisproofKey(repoFull, number, claim)
+	now := time.Now()
+	if disproved, ok := h.verdictDisproofs.get(key, now); ok {
+		return disproved
+	}
+	disproved := read(repoFull, number, claim)
+	h.verdictDisproofs.put(key, disproved, now)
+	return disproved
+}
+
+// readVerdictDisproof is the forge read behind recordedVerdictDisproved,
+// bounded by verdictDisproofReadTimeout on the dashboard's dependency context.
+func (h *ContributeWSHub) readVerdictDisproof(repoFull string, number int, claim ghpkg.IssueClaim) bool {
 	ctx := context.Background()
 	if h.server.deps.Ctx != nil {
 		ctx = h.server.deps.Ctx
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, verdictDisproofReadTimeout)
 	defer cancel()
 	return h.server.deps.GHClient.VerdictClaimVerifiedOpen(ctx, repoFull, number, claim)
+}
+
+const (
+	// verdictDisproofReadTimeout bounds one disproof read.
+	verdictDisproofReadTimeout = 2 * time.Second
+	// verdictDisproofMemoTTL is how long one disproof answer is reused. A new
+	// verification note therefore takes effect within this long; an
+	// unreadable timeline is remembered for the same time as "the claim
+	// stands", which is what a failed read already meant.
+	verdictDisproofMemoTTL = time.Minute
+	// verdictDisproofMemoMax bounds the memo; past it the memo is emptied
+	// rather than grown, since every entry can be read again.
+	verdictDisproofMemoMax = 4096
+)
+
+// verdictDisproofKey names one (issue, claiming pull request) pair.
+func verdictDisproofKey(repoFull string, number int, claim ghpkg.IssueClaim) string {
+	return fmt.Sprintf("%s#%d|%s#%d", strings.ToLower(repoFull), number, strings.ToLower(claim.PRRepo), claim.PRNumber)
+}
+
+// verdictDisproofMemo is the short-lived memo of disproof reads.
+type verdictDisproofMemo struct {
+	mu      sync.Mutex
+	entries map[string]verdictDisproofEntry
+}
+
+type verdictDisproofEntry struct {
+	disproved bool
+	at        time.Time
+}
+
+func (m *verdictDisproofMemo) get(key string, now time.Time) (disproved, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, found := m.entries[key]
+	if !found || now.Sub(entry.at) >= verdictDisproofMemoTTL {
+		return false, false
+	}
+	return entry.disproved, true
+}
+
+func (m *verdictDisproofMemo) put(key string, disproved bool, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries == nil || len(m.entries) >= verdictDisproofMemoMax {
+		m.entries = map[string]verdictDisproofEntry{}
+	}
+	m.entries[key] = verdictDisproofEntry{disproved: disproved, at: now}
 }
 
 // mergedReferenceClaim reports whether a claim comes from a merged PR that

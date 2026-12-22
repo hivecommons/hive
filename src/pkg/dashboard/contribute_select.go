@@ -601,6 +601,15 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26207: a producer role with no work lane has nothing
+	// due from either queue. It is answered here, before the selection lock
+	// and the board scan, and is never offered issue or fix work.
+	if msg := h.producerNothingDueGate(c); msg != nil {
+		return msg
+	}
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary. The one exception is the
@@ -873,6 +882,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 	}
 	defer unlock()
+
+	// hivecommons/hive#26207: this connection closed while its request waited
+	// for the lock. Give the lock straight back instead of scanning the board
+	// for a socket nobody reads; nothing has been claimed yet.
+	if c != nil && c.selectionCancelled.Load() {
+		return nil
+	}
 
 	if h.server == nil {
 		// No server reference — the hub cannot read status or config, so there is
