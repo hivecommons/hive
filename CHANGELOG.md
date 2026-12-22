@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.362.1)
+
+### Fixed
+
+- Include repository owners in pull request links on the Check if finished issue card and its exports ([hive#25933](https://github.com/hivecommons/hive/issues/25933)).
+- The external verdict rate limit now scales with the reviewer fleet a login is granted to run: a login whose `hub.clanker_agent_grants` reviewer entry sets `max_runners` may submit `max_runners` x perspectives x `review.external_verdicts.reviews_per_runner_per_hour` (default 6) verdicts an hour instead of sharing one flat 30, while a login with no runner cap keeps `reviewer_limit_per_hour`. The per-PR limit is now perspectives x `review.external_verdicts.pr_reviews_per_hour` (default 3) when that exceeds `pr_limit_per_hour`. A submission is admitted whole or not at all, and a `rate_limited` 429 carries a `Retry-After` header and `retry_after_s` naming when the same payload can be redelivered; the shipped delivery client does not act on it yet ([#25951](https://github.com/hivecommons/hive/issues/25951)).
+- A returned pull request is offered for rework once its pushed head is settled against the author, in two more cases the earlier fix ([#25960](https://github.com/hivecommons/hive/issues/25960)) missed. A head the Activity monitor row already says the author owes (`owed_by: author`: review findings, red CI or an unrebased conflict) no longer holds the shared lane even when the stage record never re-entered on it, and a rebase loop that gave up ("Rebase failed · 2/2 — needs a person") no longer counts as the hive still rebasing. Rows in that state read "any free clanker may also take it" while the lane withheld them as in flight ([#25969](https://github.com/hivecommons/hive/issues/25969)).
+- An Activity Monitor row whose item is held by a live worker (a role-work claim or a worker-presence heartbeat) now reads `Remediating` instead of `Waiting for…` / `Deferred` / an author-owned caption, drops the "waiting on @author" chip, and no longer offers "Adopt now" over that worker (hivecommons/hive#25460, #25820, #25866, #25896, #25842, #25815). The author-owned wording returns when the holder's presence expires or the claim is released.
+
 ## 2026-12-22 (v6.362.0)
 
 ### Added
