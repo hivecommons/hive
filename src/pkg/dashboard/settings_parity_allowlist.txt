@@ -264,6 +264,12 @@ code_scanning.repos.<key>.min_severity # per-repository override: set through PU
 compliance.frameworks[] # TODO #11854
 data.nous_dir # TODO #11854
 contribute.external_agent_join # opt-in external agent enrollment; yaml-only, see contributor-mcp-join.md (#25285)
+contribute.relay_lane_rework # TODO #26249 (idle relays take lane rework; yaml-only until a Settings control exists)
+contribute.relay_rework_max_handouts # TODO #26249
+contribute.rework_author_first_window # TODO #26249
+contribute.rework_requeue_interval # TODO #26249
+contribute.rework_requeue_max # TODO #26249
+contribute.rework_takeover # TODO #26249
 contribute.token_idle_max # TODO #11854
 contribute.token_max_age # TODO #11854
 convergence.mutation.max_writers_per_target # boundary capacity tuning; yaml-only (#14645)

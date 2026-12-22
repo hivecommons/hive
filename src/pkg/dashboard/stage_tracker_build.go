@@ -714,6 +714,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.Claimant = stageTrackerPRClaimant(stageTrackerClaimInputs{Ledger: s.stageTrackerLedgerClaim(repoName, pr.Number), HiveID: status.HiveID,
 				Worker: worker, Since: it.StageSince, Labels: pr.Labels, Author: it.Author, AuthorKind: it.AuthorKind, HiveAgent: pr.HiveAgent})
 		}
+		// The relay working the row's rework holds it, whoever opened the PR
+		// (hivecommons/hive#26249).
+		stageTrackerReworkWorkerClaimant(&it)
 		add(it)
 	}
 	for _, repo := range status.Repos {

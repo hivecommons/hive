@@ -2648,6 +2648,8 @@ For a CI failure pinned to a head, the hub uses a live PR read rather than the c
 - `left-stage-072`: the stage engine moved the PR out of 072.
 - `pr-closed`: the dispatch check read the PR merged or closed. The `fix queue: dropped a PR that is no longer open` line follows.
 - `relay-gave-up`: the relay failed the fix three times.
+
+**Requeue and hand-out limits are settings.** A PR head that lost its delivery is put back at most `contribute.rework_requeue_max` (3) times, and any two hand-outs of one head are at least `contribute.rework_requeue_interval` (15m) apart; both were constants ([#26249](https://github.com/hivecommons/hive/issues/26249)). An idle relay with a role lane is also handed the lane's `rework_author_owned` rows, up to `contribute.relay_rework_max_handouts` (6) hand-outs per head in all; see [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md). When none of that rework can be handed to the relay, its `task_unavailable` answer counts it in `filtered` under the `rework_*` names, which the relay prints in plain words.
 - `reroute-cancelled`: an operator's reroute lapsed or went elsewhere.
 - `fleet-card-not-open:<check>`: building the Operations card found the PR no longer open for the contributor. `<check>` is `adopted-by-hive` (074), `not-in-open-listing` (the status snapshot's complete open-PR list does not carry it), `forge-cache-closed`, `superseded` or `stage-record-unseen` (no stage pass saw it within the 072 dwell).
 - `relay-failed`, `relay-not-free`, `relay-never-reported`, `fix-finished` and `overflow-grace-elapsed` are the scheduler's own reasons for putting a fix back or settling it.

@@ -647,7 +647,10 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 			return msg
 		}
 	}
-	return result
+	// Neither a queued fix nor an admissible issue: the PR rework this
+	// relay's lane offers is the last source, and when none of it can be
+	// handed over the answer names why (hivecommons/hive#26249).
+	return h.withLaneRework(c, result)
 }
 
 // fixBeforeIssue reports whether the next queued fix is preferred to the best
