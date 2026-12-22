@@ -314,3 +314,41 @@ func TestCloseOnMergeOptionsWantsPR(t *testing.T) {
 		t.Fatal("another PR admitted")
 	}
 }
+
+// A never-merge (draft / do-not-merge) PR is not a cover: the backfill must
+// leave the record at 010 whether the ledger already knows the PR is a draft
+// or only the live re-read reveals it, else the sweep (which derives 010)
+// and the backfill would oscillate 010<->040 (hivecommons/hive#25907).
+func TestBackfillCoveredByLedger_SkipsNeverMergePR(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		neverLedg bool
+		liveDraft bool
+		wantReads int
+	}{
+		{"ledger claim never merges", true, false, 0},
+		{"live PR turned draft", false, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newStageFactsServer(t, "help wanted", stagelabels.Actionable.Label())
+			srv.prDraft = tc.liveDraft
+			c := testClient(t, srv.srv.URL)
+			c.coveredByPRLabel.mark("o/r")
+			c.SetIssueStageLabels(func() IssueStagePolicy { return IssueStagePolicy{Enabled: true} })
+			store := stagelabels.Shared()
+			issue := c.IssueStageRef("o/r", 7)
+			store.Forget(issue.Key())
+			store.Observe(issue.Key(), stagelabels.Actionable, "actionable")
+			t.Cleanup(func() { store.Forget(issue.Key()) })
+			ledger := backfillLedger(t, IssueClaim{Repo: "r", Issue: 7, PRNumber: 8, PRRepo: "r", Closing: true, NeverMerges: tc.neverLedg})
+
+			res := c.BackfillCoveredByLedger(context.Background(), ledger, nil)
+			if res.Covered != 0 || srv.prReads != tc.wantReads {
+				t.Fatalf("backfill = %+v prReads=%d, want covered=0 prReads=%d", res, srv.prReads, tc.wantReads)
+			}
+			if rec, _ := store.Get(issue.Key()); rec.Stage != stagelabels.Actionable {
+				t.Fatalf("record = %+v, want untouched 010", rec)
+			}
+		})
+	}
+}

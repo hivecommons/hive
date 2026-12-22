@@ -35,6 +35,8 @@ type stageFactsServer struct {
 	// prReads counts those reads.
 	prState  string
 	prMerged bool
+	// prDraft makes the covering-PR re-read answer a draft.
+	prDraft bool
 	prReads  int
 }
 
@@ -54,7 +56,7 @@ func newStageFactsServer(t *testing.T, labels ...string) *stageFactsServer {
 			if state == "" {
 				state = "open"
 			}
-			body := map[string]any{"number": 8, "state": state, "merged": s.prMerged}
+			body := map[string]any{"number": 8, "state": state, "merged": s.prMerged, "draft": s.prDraft}
 			if s.prMerged {
 				body["merged_at"] = "2026-10-22T12:00:00Z"
 			}

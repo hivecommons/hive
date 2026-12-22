@@ -276,7 +276,9 @@ tracks, as `owner/repo#N` or `https://github.com/owner/repo/pull/N` in the PR
 title or body:
 
 - the issue moves to `stage/040-covered-by-pr` and is not offered to a
-  contributor or dispatched to an agent;
+  contributor or dispatched to an agent, unless the PR is a draft or carries a
+  `do-not-merge` label: such a PR can never deliver the work, so the claim
+  stays visible but does not cover and the issue remains offered;
 - the stage comment names the PR and the upstream ref;
 - no closing keyword or closing link is added, so merging the PR does not
   close the issue: close it by hand or add `Closes #N` to the PR;

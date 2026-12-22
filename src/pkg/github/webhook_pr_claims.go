@@ -75,7 +75,8 @@ var relayFooterPattern = regexp.MustCompile("(?m)^(?:🐝 )?\\*\\*Hive Agent\\*\
 // CoveringClaims lists the strong (closing-keyword or branch-name) claims an
 // OPEN delivery makes on issues in the PR's own repository: the issues a
 // contributor already dispatched on should stop working, because this PR
-// now covers them. Non-closing references ("Refs #N") are not covers, and
+// now covers them. Non-closing references ("Refs #N") and never-merge claims
+// (a draft or do-not-merge PR can never deliver the work) are not covers, and
 // a closed or merged PR covers nothing here. A relay's own app-token PR covers
 // nothing either: it belongs to the task it would preempt. One claim per
 // issue, ascending.
@@ -86,7 +87,7 @@ func (d PRClaimDelivery) CoveringClaims() []IssueClaim {
 	seen := map[int]bool{}
 	var out []IssueClaim
 	for _, c := range d.Claims {
-		if c.Repo != d.Repo || c.Issue <= 0 || c.Reference || seen[c.Issue] {
+		if c.Repo != d.Repo || c.Issue <= 0 || c.Reference || c.NeverMerges || seen[c.Issue] {
 			continue
 		}
 		seen[c.Issue] = true
