@@ -33,6 +33,8 @@ func (f *fakeAdmit) AddLabels(_ context.Context, _ string, n int, labels []strin
 	return nil
 }
 
+func (f *fakeAdmit) CreateIssueComment(context.Context, string, int, string) error { return nil }
+
 func (f *fakeAdmit) Self(context.Context) (string, error) { return f.self, f.selfErr }
 
 // admitAPI is one change request (#7, head "abc") whose review verdict

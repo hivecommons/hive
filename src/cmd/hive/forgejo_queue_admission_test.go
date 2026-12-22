@@ -30,7 +30,7 @@ func TestForgejoQueueAdmissionWiring(t *testing.T) {
 	cfg := forgejoSweepTestConfig()
 	s := forgejoSweeperFor(cfg, forgejoSweepDeps{})
 	if s.AdmitAPI != nil || s.ApprovedVerdict != nil || s.DCOLabel != "" {
-		t.Fatalf("without queue_audience: AdmitAPI=%v ApprovedVerdict=%v DCOLabel=%q, want the pass off", s.AdmitAPI, s.ApprovedVerdict, s.DCOLabel)
+		t.Fatalf("without queue_audience: AdmitAPI set=%t ApprovedVerdict set=%t DCOLabel=%q, want the pass off", s.AdmitAPI != nil, s.ApprovedVerdict != nil, s.DCOLabel)
 	}
 
 	keyFile := filepath.Join(t.TempDir(), "forgejo-jwt.pem")
