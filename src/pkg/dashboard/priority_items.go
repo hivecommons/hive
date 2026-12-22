@@ -5,7 +5,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/priorityitems"
 )
 
 // Priority items (hivecommons/hive#26224).
@@ -31,7 +30,7 @@ import (
 // priorityClassifier resolves hub.priority_items against the live config,
 // the label-to-priority mapping and the star store. It is cheap (no I/O
 // beyond the star store's one-time load) and is built per lane build.
-func (s *Server) priorityClassifier() *priorityitems.Classifier {
+func (s *Server) priorityClassifier() *ghpkg.PriorityItemClassifier {
 	if s == nil {
 		return nil
 	}
@@ -40,7 +39,7 @@ func (s *Server) priorityClassifier() *priorityitems.Classifier {
 		return nil
 	}
 	hub := cfg.Hub
-	policy := priorityitems.Policy{
+	policy := ghpkg.PriorityItemPolicy{
 		Enabled:       hub.PriorityItemsEnabled(),
 		Stars:         hub.PriorityItemsStars(),
 		EndUserIssues: hub.PriorityItemsEndUserIssues(),
@@ -59,12 +58,12 @@ func (s *Server) priorityClassifier() *priorityitems.Classifier {
 			return ok && hub.PriorityItemsStarRoleCounts(role)
 		})
 	}
-	return priorityitems.New(policy, starred)
+	return ghpkg.NewPriorityItemClassifier(policy, starred)
 }
 
 // priorityItemLabels is the set of labels that count as high priority:
-// hub.priority_items.labels plus every label governor.labels.priority maps
-// at or above hub.priority_items.min_label_priority.
+// the labels setting plus every label governor.labels.priority maps
+// at or above the min_label_priority setting.
 func priorityItemLabels(hub config.HubConfig) []string {
 	labels := hub.PriorityItemsLabels()
 	level := hub.PriorityItemsMinLabelPriority()
@@ -85,7 +84,7 @@ func priorityItemLabels(hub config.HubConfig) []string {
 // arrangeLanePriority stamps priority / priority_reasons on a lane's
 // offerable items and moves the priority items ahead, keeping each class in
 // the order it arrived in and leaving one slot for an ordinary item after
-// every hub.priority_items.ordinary_after priority items so a long list of
+// every the ordinary_after setting priority items so a long list of
 // stars cannot starve the rest. With the rule off, or nothing marked, the
 // list is returned as it came.
 func (s *Server) arrangeLanePriority(items []clankerRoleWorkItem) []clankerRoleWorkItem {
@@ -104,7 +103,7 @@ func (s *Server) arrangeLanePriority(items []clankerRoleWorkItem) []clankerRoleW
 		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].priorityLabels, items[i].EndUser, repo, full)
 		items[i].Priority = len(items[i].PriorityReasons) > 0
 	}
-	return priorityitems.Arrange(items, func(it clankerRoleWorkItem) bool { return it.Priority }, classifier.OrdinaryAfter())
+	return ghpkg.ArrangePriorityItems(items, func(it clankerRoleWorkItem) bool { return it.Priority }, classifier.OrdinaryAfter())
 }
 
 // trackerPRLabels indexes the tracker's pull requests by the lane's item key

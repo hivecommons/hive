@@ -1,17 +1,19 @@
-// Package priorityitems is the hive's one definition of a priority item
-// (hivecommons/hive#26224): an item an owner or merger starred, an issue an
-// end-user customer opened, or an item carrying a high-priority label.
+package github
+
+// Priority items (hivecommons/hive#26224): the hive's one definition of an
+// item that is handed out first - an item an owner or merger starred, an
+// issue an end-user customer opened, or an item carrying a high-priority
+// label.
 //
 // It decides ORDER only. Nothing here admits, withholds or releases work: a
 // hand-out path first applies its own grants, holds, claims and gates, and
-// then asks this package which of the items it may already offer come first.
+// then asks which of the items it may already offer come first.
 //
-// The package imports nothing from the hive so every ordering surface can
-// read the same answer: the role-work lanes and the stage tracker
-// (pkg/dashboard) today, and any other orderer (the relay selector, the
-// merge and branch-update order in pkg/github/automerge) through the same
-// Classifier.
-package priorityitems
+// It lives in this package, beside RankActionableIssues, so every ordering
+// surface can read the same answer without a new dependency: the role-work
+// lanes and the stage tracker (pkg/dashboard) today, and the issue ranking
+// here and the merge and branch-update order (pkg/github/automerge) through
+// the same PriorityItemClassifier.
 
 import (
 	"strconv"
@@ -21,18 +23,18 @@ import (
 // The reasons an item is a priority item, as they appear on the wire
 // (priority_reasons). An item may carry several, in this order.
 const (
-	// ReasonStarred: a dashboard user whose role counts starred the item.
-	ReasonStarred = "starred"
-	// ReasonEndUser: the issue was opened by a person the customers store
+	// PriorityReasonStarred: a dashboard user whose role counts starred the item.
+	PriorityReasonStarred = "starred"
+	// PriorityReasonEndUser: the issue was opened by a person the customers store
 	// tags as an end user.
-	ReasonEndUser = "end_user"
-	// ReasonHighPriority: the item carries a label that counts as high
+	PriorityReasonEndUser = "end_user"
+	// PriorityReasonHighPriority: the item carries a label that counts as high
 	// priority.
-	ReasonHighPriority = "high_priority"
+	PriorityReasonHighPriority = "high_priority"
 )
 
-// Policy is the resolved hub.priority_items setting.
-type Policy struct {
+// PriorityItemPolicy is the resolved hub.priority_items setting.
+type PriorityItemPolicy struct {
 	// Enabled turns the whole notion on. Off, no item is a priority item
 	// and every surface keeps the order it had.
 	Enabled bool
@@ -48,26 +50,26 @@ type Policy struct {
 	OrdinaryAfter int
 }
 
-// Classifier answers "is this item a priority item, and why" for one
-// resolved policy and one set of counted stars. A nil Classifier answers
+// PriorityItemClassifier answers "is this item a priority item, and why" for one
+// resolved policy and one set of counted stars. A nil PriorityItemClassifier answers
 // "no" for everything, so a caller without one needs no guard.
-type Classifier struct {
-	policy  Policy
+type PriorityItemClassifier struct {
+	policy  PriorityItemPolicy
 	starred map[string]struct{}
 	labels  map[string]struct{}
 }
 
-// Key is the identity a star is stored under: the lower-cased
+// PriorityItemKey is the identity a star is stored under: the lower-cased
 // "owner/repo#number".
-func Key(repo string, number int) string {
+func PriorityItemKey(repo string, number int) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
 }
 
-// New builds a Classifier. starred holds the star keys that count (the
+// NewPriorityItemClassifier builds a PriorityItemClassifier. starred holds the star keys that count (the
 // caller has already dropped the stars of users whose role does not count);
 // it is ignored when the policy turns stars off.
-func New(policy Policy, starred []string) *Classifier {
-	c := &Classifier{policy: policy, starred: map[string]struct{}{}, labels: map[string]struct{}{}}
+func NewPriorityItemClassifier(policy PriorityItemPolicy, starred []string) *PriorityItemClassifier {
+	c := &PriorityItemClassifier{policy: policy, starred: map[string]struct{}{}, labels: map[string]struct{}{}}
 	if !policy.Enabled {
 		return c
 	}
@@ -87,12 +89,12 @@ func New(policy Policy, starred []string) *Classifier {
 }
 
 // Active reports whether the classifier can mark anything at all.
-func (c *Classifier) Active() bool {
+func (c *PriorityItemClassifier) Active() bool {
 	return c != nil && c.policy.Enabled
 }
 
 // OrdinaryAfter is the policy's starvation guard (see Arrange).
-func (c *Classifier) OrdinaryAfter() int {
+func (c *PriorityItemClassifier) OrdinaryAfter() int {
 	if c == nil {
 		return 0
 	}
@@ -103,26 +105,26 @@ func (c *Classifier) OrdinaryAfter() int {
 // repo may be given in more than one spelling (the short and the qualified
 // name): a star on any of them counts. endUserIssue is the enumeration's
 // end-user mark, which only an issue carries.
-func (c *Classifier) Reasons(number int, labels []string, endUserIssue bool, repo ...string) []string {
+func (c *PriorityItemClassifier) Reasons(number int, labels []string, endUserIssue bool, repo ...string) []string {
 	if !c.Active() {
 		return nil
 	}
 	var reasons []string
 	if len(c.starred) > 0 {
 		for _, name := range repo {
-			if _, ok := c.starred[Key(name, number)]; ok {
-				reasons = append(reasons, ReasonStarred)
+			if _, ok := c.starred[PriorityItemKey(name, number)]; ok {
+				reasons = append(reasons, PriorityReasonStarred)
 				break
 			}
 		}
 	}
 	if endUserIssue && c.policy.EndUserIssues {
-		reasons = append(reasons, ReasonEndUser)
+		reasons = append(reasons, PriorityReasonEndUser)
 	}
 	if len(c.labels) > 0 {
 		for _, label := range labels {
 			if _, ok := c.labels[strings.ToLower(strings.TrimSpace(label))]; ok {
-				reasons = append(reasons, ReasonHighPriority)
+				reasons = append(reasons, PriorityReasonHighPriority)
 				break
 			}
 		}
@@ -130,14 +132,14 @@ func (c *Classifier) Reasons(number int, labels []string, endUserIssue bool, rep
 	return reasons
 }
 
-// Arrange puts the priority items of an already ordered list first without
+// ArrangePriorityItems puts the priority items of an already ordered list first without
 // letting them starve the rest. Both classes keep the relative order they
 // came in. With ordinaryAfter > 0, one ordinary item follows every run of
 // ordinaryAfter priority items, so a list of P priority and O ordinary items
 // places ordinary item k no later than position k*(ordinaryAfter+1); with
 // ordinaryAfter <= 0 every priority item precedes every ordinary one. The
 // result always holds exactly the input's items.
-func Arrange[T any](items []T, isPriority func(T) bool, ordinaryAfter int) []T {
+func ArrangePriorityItems[T any](items []T, isPriority func(T) bool, ordinaryAfter int) []T {
 	var priority, ordinary []T
 	for _, item := range items {
 		if isPriority(item) {

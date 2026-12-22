@@ -11,7 +11,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/priorityitems"
 )
 
 // hivecommons/hive#26224, measured on a live hive: starred pull requests sat
@@ -117,7 +116,7 @@ func TestPriorityLaneOwnerStarredPRLeadsTheScannerLane(t *testing.T) {
 				t.Fatalf("order = %v, want the starred PR first then the rest as before %v", got, want)
 			}
 			starred := laneItem(t, resp.Items, 21)
-			if !starred.Priority || !slices.Equal(starred.PriorityReasons, []string{priorityitems.ReasonStarred}) {
+			if !starred.Priority || !slices.Equal(starred.PriorityReasons, []string{ghpkg.PriorityReasonStarred}) {
 				t.Fatalf("the starred PR must say why it leads: %+v", starred)
 			}
 			if other := laneItem(t, resp.Items, 20); other.Priority || other.PriorityReasons != nil {
@@ -203,11 +202,11 @@ func TestPriorityLaneEndUserIssueAndHighPriorityLabelLead(t *testing.T) {
 		if got, want := laneNumbers(resp.Items), []int{3, 4, 2, 1}; !slices.Equal(got, want) {
 			t.Fatalf("order = %v, want %v", got, want)
 		}
-		if it := laneItem(t, resp.Items, 3); !slices.Equal(it.PriorityReasons, []string{priorityitems.ReasonEndUser}) {
+		if it := laneItem(t, resp.Items, 3); !slices.Equal(it.PriorityReasons, []string{ghpkg.PriorityReasonEndUser}) {
 			t.Fatalf("#3 reasons = %v, want end_user", it.PriorityReasons)
 		}
 		for _, n := range []int{2, 4} {
-			if it := laneItem(t, resp.Items, n); !it.Priority || !slices.Equal(it.PriorityReasons, []string{priorityitems.ReasonHighPriority}) {
+			if it := laneItem(t, resp.Items, n); !it.Priority || !slices.Equal(it.PriorityReasons, []string{ghpkg.PriorityReasonHighPriority}) {
 				t.Fatalf("#%d reasons = %v, want high_priority", n, it.PriorityReasons)
 			}
 		}
@@ -298,7 +297,7 @@ func TestPriorityLaneOrdinaryItemsAreNotStarved(t *testing.T) {
 			n := 30 + i
 			// #30 is the oldest PR, #34 the youngest.
 			enqueueFixForTest(t, s, fixqueue.Item{Repo: "myorg/repo1", Number: n, Title: "starred PR", OpenedAt: now.Add(-time.Duration(100-i) * time.Minute)})
-			keys = append(keys, priorityitems.Key("myorg/repo1", n))
+			keys = append(keys, ghpkg.PriorityItemKey("myorg/repo1", n))
 		}
 		starAs(t, s, "olive", config.RoleOwner, keys...)
 		return s
@@ -371,14 +370,14 @@ func TestPriorityReviewerLaneStarredHeadLeadsAndSurvivesThePageCut(t *testing.T)
 
 	// The owner stars the head listed last, and two heads the lane withholds.
 	starAs(t, s, "olive", config.RoleOwner,
-		priorityitems.Key("myorg/repo1", admissionPRPendingNoStage),
-		priorityitems.Key("myorg/repo1", admissionPRReturned072),
-		priorityitems.Key("myorg/repo1", admissionPROwn))
+		ghpkg.PriorityItemKey("myorg/repo1", admissionPRPendingNoStage),
+		ghpkg.PriorityItemKey("myorg/repo1", admissionPRReturned072),
+		ghpkg.PriorityItemKey("myorg/repo1", admissionPROwn))
 	resp := admissionRoleWork(t, s)
 	if got, want := laneNumbers(resp.Items), []int{admissionPRPendingNoStage, admissionPRGreen050}; !slices.Equal(got, want) {
 		t.Fatalf("reviewer lane = %v, want the starred head first %v", got, want)
 	}
-	if it := resp.Items[0]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{priorityitems.ReasonStarred}) {
+	if it := resp.Items[0]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{ghpkg.PriorityReasonStarred}) {
 		t.Fatalf("the starred head must say why it leads: %+v", it)
 	}
 	if resp.OfferableTotal != base.OfferableTotal || len(resp.Withheld) != len(base.Withheld) || resp.LaneTotal != base.LaneTotal {
@@ -426,10 +425,10 @@ func TestStageTrackerRowsNamePriorityReasons(t *testing.T) {
 		{Kind: "pr", Repo: "myorg/other", Number: 21},
 	}
 	s.stageTrackerApplyPriority(items)
-	if !slices.Equal(items[0].PriorityReasons, []string{priorityitems.ReasonStarred}) {
+	if !slices.Equal(items[0].PriorityReasons, []string{ghpkg.PriorityReasonStarred}) {
 		t.Fatalf("starred PR reasons = %v", items[0].PriorityReasons)
 	}
-	want := []string{priorityitems.ReasonStarred, priorityitems.ReasonEndUser, priorityitems.ReasonHighPriority}
+	want := []string{ghpkg.PriorityReasonStarred, ghpkg.PriorityReasonEndUser, ghpkg.PriorityReasonHighPriority}
 	if !slices.Equal(items[1].PriorityReasons, want) {
 		t.Fatalf("issue with every signal: reasons = %v, want %v", items[1].PriorityReasons, want)
 	}
@@ -529,10 +528,10 @@ func TestArrangeLanePriorityReadsLabelsAndBothRepoSpellings(t *testing.T) {
 	if order, want := laneNumbers(got), []int{2, 4, 1, 3}; !slices.Equal(order, want) {
 		t.Fatalf("order = %v, want %v", order, want)
 	}
-	if it := got[0]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{priorityitems.ReasonHighPriority}) {
+	if it := got[0]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{ghpkg.PriorityReasonHighPriority}) {
 		t.Fatalf("#2 = %+v, want high_priority", it)
 	}
-	if it := got[1]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{priorityitems.ReasonStarred}) {
+	if it := got[1]; !it.Priority || !slices.Equal(it.PriorityReasons, []string{ghpkg.PriorityReasonStarred}) {
 		t.Fatalf("#4 = %+v, want starred", it)
 	}
 	if got[2].Priority || got[3].Priority {

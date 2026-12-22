@@ -313,7 +313,7 @@ ever.
 The owner's rule (hivecommons/hive#26224): an item with a star, an issue an
 end-user customer opened, or an item marked high priority is worked on before
 the rest. The hive has one definition of such a **priority item**
-(`pkg/priorityitems`), and an item is one when any of these holds:
+(`pkg/github/priority_items.go`), and an item is one when any of these holds:
 
 | Reason (`priority_reasons`) | What makes it true |
 | --- | --- |
