@@ -46,3 +46,84 @@ spec:
               {{ $labels.kind }} stage transition(s) from {{ $labels.from }} to
               {{ $labels.to }} in the last 30 minutes.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivestagetransitionanomalies
+
+    # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
+    # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in
+    # hive-hub) and the break-glass surgery watchdog
+    # (src/deploy/k8s/surgery-watchdog-cronjob.yaml, every 5m in hive) are
+    # designed to exit non-zero so the failed Job IS the alert — nothing in
+    # the binaries can page when the process that would notice is the one
+    # that died. These rules are the missing other half: they read
+    # kube-state-metrics series (bundled with kube-prometheus-stack; without
+    # kube-state-metrics these rules simply never fire), pinned to the two
+    # named workloads only.
+    #
+    # The failed-Job rules are edge-based (increase over 1h) on purpose: a
+    # failed Job object lingers for failedJobsHistoryLimit further failures,
+    # so a state-based `kube_job_status_failed > 0` would keep paging long
+    # after the next run succeeds. The freshness rules below are the
+    # persistent signal — they stay firing until the CronJob succeeds again.
+    - name: hive-unattended-jobs
+      rules:
+        - alert: HiveBackupJobFailed
+          expr: increase(kube_job_status_failed{namespace="hive-hub", job_name=~"hive-hub-backup-[0-9]+"}[1h]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: A hive hub disaster-recovery backup Job failed
+            description: >-
+              Backup Job {{ $labels.job_name }} exited non-zero within the
+              last hour — the backup binary fails the Job on purpose so this
+              alert can fire. The newest stored archive is unchanged. Check
+              the Job's pod logs (image pull, spoke exec and OCI upload are
+              the usual causes) and confirm the next scheduled run succeeds.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupjobfailed
+        - alert: HiveBackupStale
+          # Daily schedule plus grace for the run itself
+          # (activeDeadlineSeconds: 3600, backoffLimit: 2): 26h.
+          expr: time() - kube_cronjob_status_last_successful_time{namespace="hive-hub", cronjob="hive-hub-backup"} > 26 * 60 * 60
+          labels:
+            severity: critical
+          annotations:
+            summary: Hive hub backups have not succeeded in over 26 hours
+            description: >-
+              The disaster-recovery backup CronJob hive-hub-backup has not
+              completed successfully in over 26 hours (schedule 17 3 * * *,
+              so at least one daily run has been missed or has failed).
+              Backups are the only recovery path for the hub PVC and every
+              spoke's credentials, so the newest archive is silently aging.
+              Check whether the CronJob is suspended, its Jobs are failing,
+              or the backup key, RBAC or Secret references have drifted.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupstale
+        - alert: HiveSurgeryWatchdogJobFailed
+          expr: increase(kube_job_status_failed{namespace="hive", job_name=~"hive-surgery-watchdog-[0-9]+"}[1h]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: The hive surgery watchdog Job failed
+            description: >-
+              Watchdog Job {{ $labels.job_name }} exited non-zero within the
+              last hour. By design that means a Deployment sits at 0 replicas
+              with no recorded surgery target — a hive serving 503 — or the
+              watchdog itself is broken. Either way nothing is left to
+              restore the replica count automatically; scale the Deployment
+              back by hand and check the Job's pod logs.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogjobfailed
+        - alert: HiveSurgeryWatchdogStale
+          # Every 5 minutes; 30m is six missed runs, far beyond one hung
+          # pass (activeDeadlineSeconds: 300 under concurrencyPolicy:
+          # Forbid).
+          expr: time() - kube_cronjob_status_last_successful_time{namespace="hive", cronjob="hive-surgery-watchdog"} > 30 * 60
+          labels:
+            severity: warning
+          annotations:
+            summary: The hive surgery watchdog has not succeeded in over 30 minutes
+            description: >-
+              The break-glass surgery watchdog CronJob hive-surgery-watchdog
+              has not completed successfully in over 30 minutes (schedule
+              */5 * * * *, so the last six scheduled passes have not
+              succeeded). While it is not completing, a config-surgery window
+              that outlives its pod leaves the hive at 0 replicas with
+              nothing to restore it. Check whether the CronJob is suspended
+              or its Jobs are failing.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogstale

@@ -104,3 +104,121 @@ tests:
                 Hive h1 rejected 1 pr stage transition(s) from a to
                 b in the last 30 minutes.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivestagetransitionanomalies
+
+  # A failed backup Job (#26069): kube-state-metrics flips
+  # kube_job_status_failed 0 -> 1. The lookalike series (same job-name
+  # shape, wrong namespace) proves the rule is pinned to the real backup.
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-hub-backup-27123456"}'
+        values: '0x10 1x90'
+      - series: 'kube_job_status_failed{namespace="default", job_name="hive-hub-backup-27123499"}'
+        values: '0x10 1x90'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveBackupJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveBackupJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-hub
+              job_name: hive-hub-backup-27123456
+            exp_annotations:
+              summary: A hive hub disaster-recovery backup Job failed
+              description: >-
+                Backup Job hive-hub-backup-27123456 exited non-zero within the
+                last hour — the backup binary fails the Job on purpose so this
+                alert can fire. The newest stored archive is unchanged. Check
+                the Job's pod logs (image pull, spoke exec and OCI upload are
+                the usual causes) and confirm the next scheduled run succeeds.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupjobfailed
+
+  # The backup freshness rule. time() in promtool counts from the Unix
+  # epoch, so a constant-0 series models "last success at t=0" and the age
+  # grows with eval_time: 25h stays under the 26h threshold, 27h fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive-hub", cronjob="hive-hub-backup"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HiveBackupStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: HiveBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive-hub
+              cronjob: hive-hub-backup
+            exp_annotations:
+              summary: Hive hub backups have not succeeded in over 26 hours
+              description: >-
+                The disaster-recovery backup CronJob hive-hub-backup has not
+                completed successfully in over 26 hours (schedule 17 3 * * *,
+                so at least one daily run has been missed or has failed).
+                Backups are the only recovery path for the hub PVC and every
+                spoke's credentials, so the newest archive is silently aging.
+                Check whether the CronJob is suspended, its Jobs are failing,
+                or the backup key, RBAC or Secret references have drifted.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupstale
+
+  # A failed watchdog Job: the same series shape, watched in namespace hive.
+  # The lookalike in hive-hub must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive", job_name="hive-surgery-watchdog-27123460"}'
+        values: '0x10 1x90'
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-surgery-watchdog-27123461"}'
+        values: '0x10 1x90'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HiveSurgeryWatchdogJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveSurgeryWatchdogJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive
+              job_name: hive-surgery-watchdog-27123460
+            exp_annotations:
+              summary: The hive surgery watchdog Job failed
+              description: >-
+                Watchdog Job hive-surgery-watchdog-27123460 exited non-zero
+                within the last hour. By design that means a Deployment sits
+                at 0 replicas with no recorded surgery target — a hive serving
+                503 — or the watchdog itself is broken. Either way nothing is
+                left to restore the replica count automatically; scale the
+                Deployment back by hand and check the Job's pod logs.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogjobfailed
+
+  # Watchdog freshness: 25m stays under the 30m threshold, 35m fires.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive", cronjob="hive-surgery-watchdog"}'
+        values: '0x45'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HiveSurgeryWatchdogStale
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: HiveSurgeryWatchdogStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive
+              cronjob: hive-surgery-watchdog
+            exp_annotations:
+              summary: The hive surgery watchdog has not succeeded in over 30 minutes
+              description: >-
+                The break-glass surgery watchdog CronJob hive-surgery-watchdog
+                has not completed successfully in over 30 minutes (schedule
+                */5 * * * *, so the last six scheduled passes have not
+                succeeded). While it is not completing, a config-surgery window
+                that outlives its pod leaves the hive at 0 replicas with
+                nothing to restore it. Check whether the CronJob is suspended
+                or its Jobs are failing.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesurgerywatchdogstale
