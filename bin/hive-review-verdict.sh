@@ -47,9 +47,11 @@
 #                   in one comment, and the response names both sets.
 #                   "perspectives" lists what was recorded and "skipped" lists
 #                   what a prior verdict already covered. An array whose
-#                   perspectives are ALL already recorded is still refused as
-#                   "duplicate": retrying identical work posts nothing, so it
-#                   must not read as success.
+#                   perspectives are ALL already recorded is answered
+#                   "duplicate" and exits 0: the verdict is already on the
+#                   hive, so the repeat is a delivered set, not a failure, and
+#                   re-sending it would only spend another rate-limit slot to
+#                   be told the same thing.
 #   --progressive   with --verdicts-file: deliver the perspectives one at a
 #                   time instead of in one combined call, so the hive's
 #                   "Review n/5" chevrons advance after each judgement rather
@@ -91,7 +93,9 @@
 #
 # Exit status, so no caller can mistake one outcome for another:
 #   0  delivered (recorded now, or already recorded: 409 duplicate)
-#   1  not delivered: refused for a reason a retry cannot fix, or unreachable
+#   1  not delivered: refused for a reason a retry cannot fix (a stale_head
+#      refusal says the PR moved: re-review the current head), an answer that
+#      is not the hive's JSON, or an unreachable hive
 #   3  not delivered: red_ci. The head's gating check is red and the review
 #      swarm leaves red heads to the fix lane. Re-review a green head; do not
 #      retry this head.
@@ -269,7 +273,10 @@ fi
 CLAIM_ROLE="${HIVE_WORKER_ROLE:-reviewer}"
 CLAIM_INSTANCE="${HIVE_LANE_CLAIM_INSTANCE:-}"
 
-# post_verdict submits one verdict payload and prints the hive's response.
+# post_verdict submits one verdict payload. It prints nothing: the answer is
+# the HTTP_CODE / POST_RESPONSE globals, the single channel every classifier
+# below reads (a caller that wanted stdout would see a response that diverges
+# from the globals after the 422 repair's second POST).
 #   $1  the verdict report: one JSON object, or an array of them
 #   $2  post_comment: "true", "false", or "" to omit the field entirely (the
 #       historic payload shape, which every hive accepts)
@@ -304,7 +311,6 @@ post_verdict() {
   HTTP_CODE="$code"
   POST_RESPONSE="$(cat "$out" 2>/dev/null || true)"
   rm -f "$out"
-  printf '%s' "$POST_RESPONSE"
   return 0
 }
 
@@ -333,6 +339,7 @@ truncate_reports() {
 # produces, so only THAT malformed reason earns the truncating repair; any
 # other shape refusal is reported as is and never retried.
 summary_refused() {
+  json_body "$1" || return 1
   printf '%s' "$1" | jq -e '
     ((.status // "") == "malformed")
     and ((.reason // "") | test("summary"; "i"))
@@ -393,24 +400,44 @@ if [ "$DEFER_COMMENT" = "1" ] && [ "${probe_rc:-0}" -ne 0 ]; then
   die "this hive does not support post_comment, so a deferred perspective would post its own comment; collect the perspectives and submit them once with --verdicts-file instead"
 fi
 
+# json_body <text> — succeeds only when the text is one non-empty JSON value.
+# jq -e over EMPTY input exits 0, so every `jq -e` predicate below would
+# otherwise read a body that never arrived (curl failed; HTTP_CODE 000) as
+# the predicate's success: an unreachable hive counted as a recorded verdict
+# and the run exited 0 (found in review rework on #25928). The guard lives
+# here once instead of in every caller.
+json_body() {
+  [ -n "$1" ] || return 1
+  printf '%s' "$1" | jq -e 'type != null' >/dev/null 2>&1
+}
+
 # response_ok is true when the hive answered ok:true.
 response_ok() {
+  json_body "$1" || return 1
   printf '%s' "$1" | jq -e '.ok == true' >/dev/null 2>&1
 }
 
-# response_status prints the hive's status field, empty when absent.
+# response_status prints the hive's status field, empty when absent. A body
+# that is not the hive's JSON (a proxy's HTML 502 page, an empty reply) must
+# print empty, never kill the script: jq's parse error would otherwise end the
+# run under set -e with jq's own exit 4 — the code documented as "malformed
+# after the summary repair" — and no message, so a transport failure read as a
+# bad report (found in review of #25928).
 response_status() {
-  printf '%s' "$1" | jq -r '.status // ""' 2>/dev/null
+  printf '%s' "$1" | jq -r '.status // ""' 2>/dev/null || printf ''
 }
 
 # delivered is the completion contract: the hive answered 2xx, or answered
 # ok:true. Most callers see the two coincide; checking both means a future
 # success status that adds no `ok` field still counts as delivered, and a
-# body-less 2xx can never be read as a lost verdict.
+# body-less 2xx can never be read as a lost verdict. A body-less FAILURE is
+# never delivered: json_body refuses the empty string, because jq -e over no
+# input exits 0 and would read an unreachable hive as a recorded verdict.
 delivered() {
   case "$HTTP_CODE" in
     2??) return 0 ;;
   esac
+  json_body "$RESPONSE" || return 1
   printf '%s' "$RESPONSE" | jq -e '.ok == true' >/dev/null 2>&1
 }
 
@@ -429,7 +456,9 @@ unreachable() {
 # is_duplicate reports the API's duplicate guard: this verdict is ALREADY
 # recorded for this head, so the submission succeeded. Treating it as a
 # failure is what made a worker retry a review that had already landed.
+# An empty body is no duplicate (jq -e over no input exits 0; see json_body).
 is_duplicate() {
+  json_body "$1" || return 1
   printf '%s' "$1" | jq -e '((.status // "") == "duplicate")' >/dev/null 2>&1
 }
 
@@ -451,12 +480,24 @@ refuse_or_exit() {
       echo "hive-review-verdict: the head's gating check is red, so this verdict was refused rather than lost. Retrying this head cannot succeed: the fix lane owns red heads. Re-review once a green head exists." >&2
       exit "$EXIT_RED_CI"
       ;;
-    malformed|stale_head)
-      echo "hive-review-verdict: NOT DELIVERED ($status; HTTP $HTTP_CODE): $(response_reason "$response")" >&2
+    stale_head)
+      # A head-mismatch refusal: the verdict judged a head the PR has left.
+      # Nothing about the report is wrong, so it is not EXIT_MALFORMED — the
+      # remedy is to re-review the current head, not to repair the report.
+      echo "hive-review-verdict: NOT DELIVERED (stale_head; HTTP $HTTP_CODE): $(response_reason "$response")" >&2
+      echo "hive-review-verdict: the PR has moved past the head this verdict judged; re-review the current head and submit that verdict instead" >&2
+      exit "$EXIT_NOT_DELIVERED"
+      ;;
+    malformed)
+      echo "hive-review-verdict: NOT DELIVERED (malformed; HTTP $HTTP_CODE): $(response_reason "$response")" >&2
       exit "$EXIT_MALFORMED"
       ;;
     *)
-      echo "hive-review-verdict: NOT DELIVERED ($status; HTTP $HTTP_CODE): $(response_reason "$response")" >&2
+      if [ -n "$status" ]; then
+        echo "hive-review-verdict: NOT DELIVERED ($status; HTTP $HTTP_CODE): $(response_reason "$response")" >&2
+      else
+        echo "hive-review-verdict: NOT DELIVERED (HTTP $HTTP_CODE): the hive answered with a body that is not its JSON refusal shape (a proxy or gateway error page); the verdict was not recorded" >&2
+      fi
       exit "$EXIT_NOT_DELIVERED"
       ;;
   esac
@@ -535,7 +576,7 @@ fi
 # complete the head's perspective coverage, so the aggregated comment is still
 # owed and nothing was posted. That is the normal answer to a --defer-comment
 # step; it is a warning only when this call was expected to publish.
-if printf '%s' "$RESPONSE" | jq -e '.comment_deferred == true' >/dev/null 2>&1; then
+if json_body "$RESPONSE" && printf '%s' "$RESPONSE" | jq -e '.comment_deferred == true' >/dev/null 2>&1; then
   echo "hive-review-verdict: verdict recorded, no comment posted: the head's perspective coverage is not complete, so the aggregated comment is still owed. The submission that completes coverage posts it." >&2
 fi
 # A review just happened: refresh presence. Display only, so a failure here

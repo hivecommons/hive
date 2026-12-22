@@ -551,13 +551,23 @@ or the record failed). The stale-holder check runs after the verdict grant and
 never names another contributor's holder; a claim held by a different login
 does not refuse a verdict.
 
-`bin/hive-review-verdict.sh` wraps the route and exits non-zero unless the
-hive answers `ok:true`:
+`bin/hive-review-verdict.sh` wraps the route; the HTTP answer IS the delivery
+result, and the script's exit status is the completion signal a caller checks:
 
 ```bash
 bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
+
+Exit 0 means the verdict is recorded — including a `409 duplicate` at the same
+head, which means it was already recorded and counts as success, never as a
+retry. Exit 3 is `red_ci`, a deliberate refusal on a head whose gating check
+is red: surface it and do not retry that head. Exit 4 is a `422 malformed`
+that survived the script's one repair (a summary over the schema's
+2000-character cap is truncated and resubmitted once). Exit 1 is any other
+refusal — a `stale_head` refusal means the PR moved past the judged head and
+the remedy is re-reviewing the current head — an answer that is not the
+hive's JSON, or an unreachable hive.
 
 It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
 A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,

@@ -946,6 +946,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def reply_raw(self, code, content_type, data):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         # The capability probe for --defer-comment / --progressive.
         if self.path.startswith("/api/contribute/review-verdict"):
@@ -971,6 +978,23 @@ class Handler(BaseHTTPRequestHandler):
         elif mode == "summary422" and any(len(s) > CAP for s in summaries(body)):
             self.reply(422, {"ok": False, "status": "malformed",
                              "reason": "malformed verdict: summary must be at most 2000 characters"})
+        elif mode == "still422":
+            # The repair cannot help: the same summary refusal comes back for
+            # the truncated report too, so the run must report exit 4 after
+            # exactly one retry, never loop.
+            self.reply(422, {"ok": False, "status": "malformed",
+                             "reason": "malformed verdict: summary must be at most 2000 characters"})
+        elif mode == "shape422":
+            # A malformed refusal whose reason is NOT the summary cap: the
+            # truncating repair must not fire (summary_refused discrimination).
+            self.reply(422, {"ok": False, "status": "malformed",
+                             "reason": "malformed verdict: perspective must be one of the configured names"})
+        elif mode == "stalehead":
+            self.reply(422, {"ok": False, "status": "stale_head",
+                             "reason": "stale head: the verdict judged abc but the PR is at def; re-review the current head"})
+        elif mode == "html502":
+            # A proxy answer: not the hive's JSON, so no status field exists.
+            self.reply_raw(502, "text/html", b"<html><body>502 Bad Gateway</body></html>\n")
         else:
             self.reply(200, {"ok": True, "status": "recorded", "perspective": "correctness",
                              "head_sha": "abc", "recorded": True})
@@ -1116,6 +1140,109 @@ if verdict_stub red_ci; then
     bad "the red_ci refusal was not reported distinctly"
   fi
   no_spool_file "a red_ci refusal"
+  verdict_stub_stop
+fi
+
+# 9e. An unreachable hive is exit 1 with the reason on stderr: a transport
+#     failure must never read as a delivered verdict (and never as exit 4).
+rm -rf "$spool"; mkdir -p "$spool"
+set +e
+env HIVE_URL="http://127.0.0.1:1" \
+  HIVE_REVIEWER_TOKEN=verdict-token \
+  HIVE_WORKER_PRESENCE=0 \
+  HIVE_REVIEW_REQUEST_DIR="$spool" \
+  "$VERDICT_SH" --repo acme/widget --number 9 --head abc \
+  --verdict-file "$vfd" >"$tmp/vstdout" 2>"$tmp/vstderr"
+unreach_rc=$?
+set -e
+if [[ "$unreach_rc" == "1" ]]; then
+  ok "an unreachable hive exits 1"
+else
+  bad "an unreachable hive exited $unreach_rc (want 1)"
+fi
+if grep -q 'could not reach' "$tmp/vstderr"; then
+  ok "the unreachable hive is reported on stderr"
+else
+  bad "the unreachable hive was not reported: $(cat "$tmp/vstderr")"
+fi
+no_spool_file "an unreachable hive"
+
+# 9f. A 422 that survives the one truncating repair is exit 4 after exactly
+#     two POSTs: reported distinctly, never looped.
+if verdict_stub still422; then
+  run_verdict "$tmp/verdict-long.json"
+  posts="$(wc -l <"$tmp/vlog.jsonl" | tr -d ' ')"
+  if [[ "$vrc" == "4" ]] && [[ "$posts" == "2" ]]; then
+    ok "a 422 that survives the repair exits 4 after one retry"
+  else
+    bad "still-malformed handling: rc=$vrc posts=$posts (want 4 and 2)"
+  fi
+  if grep -q 'NOT DELIVERED (malformed' "$tmp/vstderr"; then
+    ok "the surviving 422 is reported as malformed"
+  else
+    bad "the surviving 422 was not reported distinctly: $(cat "$tmp/vstderr")"
+  fi
+  no_spool_file "a still-malformed verdict"
+  verdict_stub_stop
+fi
+
+# 9g. A 422 whose reason is NOT the summary cap must NOT trigger the
+#     truncating retry: exactly one POST, exit 4. The summary_refused
+#     discrimination is load-bearing.
+if verdict_stub shape422; then
+  run_verdict "$vfd"
+  posts="$(wc -l <"$tmp/vlog.jsonl" | tr -d ' ')"
+  if [[ "$vrc" == "4" ]] && [[ "$posts" == "1" ]]; then
+    ok "a non-summary 422 is reported, never retried"
+  else
+    bad "non-summary 422 handling: rc=$vrc posts=$posts (want 4 and 1)"
+  fi
+  if grep -q 'NOT DELIVERED (malformed' "$tmp/vstderr"; then
+    ok "the non-summary 422 is reported as malformed"
+  else
+    bad "the non-summary 422 was not reported distinctly: $(cat "$tmp/vstderr")"
+  fi
+  no_spool_file "a non-summary 422 refusal"
+  verdict_stub_stop
+fi
+
+# 9g2. A stale_head refusal is a head mismatch, not a malformed report: exit 1
+#      with its own message naming the remedy.
+if verdict_stub stalehead; then
+  run_verdict "$vfd"
+  posts="$(wc -l <"$tmp/vlog.jsonl" | tr -d ' ')"
+  if [[ "$vrc" == "1" ]] && [[ "$posts" == "1" ]]; then
+    ok "a stale_head refusal exits 1 and is not retried"
+  else
+    bad "stale_head handling: rc=$vrc posts=$posts (want 1 and 1)"
+  fi
+  if grep -q 're-review the current head' "$tmp/vstderr"; then
+    ok "the stale_head refusal names the remedy"
+  else
+    bad "the stale_head remedy was not named: $(cat "$tmp/vstderr")"
+  fi
+  no_spool_file "a stale_head refusal"
+  verdict_stub_stop
+fi
+
+# 9h. A non-JSON error body (a proxy's HTML 502 page) is exit 1 with a message
+#     on stderr. Regression: response_status' jq parse error used to kill the
+#     script under set -e with exit 4 and an EMPTY stderr, so a transport
+#     failure read as a malformed report.
+if verdict_stub html502; then
+  run_verdict "$vfd"
+  posts="$(wc -l <"$tmp/vlog.jsonl" | tr -d ' ')"
+  if [[ "$vrc" == "1" ]] && [[ "$posts" == "1" ]]; then
+    ok "a non-JSON error body exits 1"
+  else
+    bad "non-JSON body handling: rc=$vrc posts=$posts (want 1 and 1)"
+  fi
+  if grep -q 'NOT DELIVERED' "$tmp/vstderr" && [[ -s "$tmp/vstderr" ]]; then
+    ok "a non-JSON error body is reported on stderr"
+  else
+    bad "a non-JSON error body produced no diagnosis (rc=$vrc): $(cat "$tmp/vstderr")"
+  fi
+  no_spool_file "a non-JSON error body"
   verdict_stub_stop
 fi
 
