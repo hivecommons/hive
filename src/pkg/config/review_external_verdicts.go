@@ -370,12 +370,13 @@ func externalVerdictGrantMissReason(login, repo string, patterns, managedRepos [
 	reason := fmt.Sprintf("grant for %q does not name repository %q; the grant carries repos [%s], none of which matches (accepted scopes: owner/name, owner/*, %q, %q)",
 		login, repo, strings.Join(quoted, ", "), ExternalVerdictScopeManagedRepos, ExternalVerdictScopeAllRepos)
 	carriesManaged := externalVerdictGrantCarries(patterns, ExternalVerdictScopeManagedRepos)
-	switch {
-	case carriesManaged && len(managedRepos) == 0:
-		reason += fmt.Sprintf("; %q resolved against an empty managed set: project.repos is empty or no entry could be qualified by project.org", ExternalVerdictScopeManagedRepos)
-	case carriesManaged:
-		reason += fmt.Sprintf("; %q covers only the repositories this hive manages (project.repos), and %q is not one of them", ExternalVerdictScopeManagedRepos, repo)
-	case externalVerdictRepoInList(managedRepos, repo):
+	if carriesManaged {
+		if len(managedRepos) == 0 {
+			return reason + fmt.Sprintf("; %q resolved against an empty managed set: project.repos is empty or no entry could be qualified by project.org", ExternalVerdictScopeManagedRepos)
+		}
+		return reason + fmt.Sprintf("; %q covers only the repositories this hive manages (project.repos), and %q is not one of them", ExternalVerdictScopeManagedRepos, repo)
+	}
+	if externalVerdictRepoInList(managedRepos, repo) {
 		// Grant drift: the hive manages this repository but the grant
 		// enumerates others. Say how to fix it, and how to stop it recurring.
 		reason += fmt.Sprintf("; this hive manages %q: add it to the grant's repos, or set repos to [%q] (or omit repos) so the grant follows every repository the hive manages", repo, ExternalVerdictScopeManagedRepos)
