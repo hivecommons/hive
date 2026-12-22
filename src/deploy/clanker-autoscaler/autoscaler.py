@@ -249,6 +249,11 @@ ADJUDICATOR_TEMPLATE_DEPLOYMENT = os.environ.get(
     "ADJUDICATOR_TEMPLATE_DEPLOYMENT", "clanker-reviewer")
 ADJUDICATOR_FARM_ROLE = os.environ.get("ADJUDICATOR_FARM_ROLE", "adjudicator")
 ADJUDICATOR_FARM_ROLE_ENV = "HIVE_REVIEWER_FARM_ROLE"
+# The lane kind the hive reports for the adjudicator's own lane. A hive that
+# predates that lane answers role-work for the adjudicator with the review
+# queue (the agent's role is reviewer): that depth is the reviewer pool's work,
+# so it must never size the adjudicator pool.
+ADJUDICATION_LANE_KIND = "adjudication_queue"
 
 # Board vocabulary.
 STAGE_ACTIONABLE = "stage/010-actionable"
@@ -630,6 +635,14 @@ def sense(now=None):
             continue
         try:
             lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            if role == ROLE_ADJUDICATOR and lane.get("lane") != ADJUDICATION_LANE_KIND:
+                # Not the adjudication lane: its depth is another pool's work.
+                # No measurable demand, so the pool sits at its floor.
+                log("lane %s is %r, not %s: this hive has no adjudication lane; no measurable demand, role sits at its floor"
+                    % (role, lane.get("lane"), ADJUDICATION_LANE_KIND))
+                offerable[role] = 0
+                refused.add(role)
+                continue
             offerable[role] = lane_depth(lane, board_total, now)
             # A lane that is real but idle says why (a dormant adjudication
             # lane names the hive's level); the decision line repeats it.

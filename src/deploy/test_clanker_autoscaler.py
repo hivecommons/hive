@@ -122,7 +122,10 @@ class FakeHive:
             answer = self.status
         else:
             role = re.search(r"role=([a-z-]+)", path).group(1)
-            answer = self.lanes.get(role, {"offerable_total": 0, "total": 0, "generated_at": FRESH})
+            default = {"offerable_total": 0, "total": 0, "generated_at": FRESH}
+            if role == "adjudicator":
+                default["lane"] = "adjudication_queue"
+            answer = self.lanes.get(role, default)
         if isinstance(answer, BaseException):
             raise answer
         return answer
@@ -793,6 +796,23 @@ class AdjudicatorLane(Harness):
         self.assertIn("DECISION adjudicator: scale UP 1 -> 3", line)
         self.assertEqual(kube.replicas["clanker-adjudicator"], 3)
 
+    def test_review_queue_depth_never_sizes_the_pool(self):
+        # A hive without the adjudication lane answers the adjudicator's
+        # role-work with the review queue. Forty reviews are the reviewer
+        # pool's work: the adjudicator pool stays at its floor.
+        for kind in ("review_queue", None):
+            answer = {"offerable_total": 40, "generated_at": FRESH}
+            if kind:
+                answer["lane"] = kind
+            hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": answer})
+            sig, _ = self.sense(hive)
+            want, reason, mode = self.mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, self.mod.MODE_LANE), "lane kind %r" % kind)
+            self.assertIn("lane refused: no measurable demand", reason)
+            kube = FakeKube({"clanker-adjudicator": 1})
+            self.round(kube, hive)
+            self.assertEqual(kube.replicas["clanker-adjudicator"], 1)
+
     def test_items_per_replica_divides_the_lane(self):
         mod = load({"ROLES": "adjudicator", "ADJUDICATOR_ITEMS_PER_REPLICA": "3", "ADJUDICATOR_MAX": "6"})
         mod.hive_get = FakeHive(lanes=self.lane(7))
@@ -825,8 +845,8 @@ class AdjudicatorLane(Harness):
                 self.assertEqual(kube.patched, [])
 
     def test_stale_or_implausible_lane_holds(self):
-        for lane in ({"offerable_total": 2, "generated_at": STALE}, {"offerable_total": 50000, "generated_at": FRESH}):
-            sig, _ = self.sense(FakeHive(lanes={"adjudicator": lane}))
+        for lane in (self.lane(2, generated_at=STALE), self.lane(50000)):
+            sig, _ = self.sense(FakeHive(lanes=lane))
             self.assertIn("adjudicator", sig["hold"])
             self.assertEqual(self.mod.want_for("adjudicator", sig)[2], self.mod.MODE_HOLD)
 

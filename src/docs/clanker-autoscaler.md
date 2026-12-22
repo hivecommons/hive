@@ -104,7 +104,11 @@ counts pull requests already handed to a person or already ruled on, which no
 worker can claim. A lane that is dormant (the hive runs below the level the
 adjudication lane requires) answers with nothing on offer and a reason; the
 pool sits at its floor and the line repeats the hive's reason after
-`hive says:`. `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX` bound the pool exactly as
+`hive says:`. A hive that predates the adjudication lane answers the same
+request with its review queue (the listing's `lane` is not
+`adjudication_queue`); that depth is the reviewer pool's work, so the
+autoscaler says so, treats it as no measurable demand and leaves the pool at
+its floor. `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX` bound the pool exactly as
 the scanner and reviewer bands do.
 
 ### 2. Hold on a bad read
