@@ -550,6 +550,7 @@ func TestStageTrackerMotionPreviewSample(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
 		jsConstBlock(t, html, "STAGE_TRACKER_ICONS"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_CHIP_LIMIT"),
+		jsConstLine(t, html, "STAGE_TRACKER_MS_PER_HOUR"),
 		jsConstLine(t, html, "STAGE_TRACKER_AGE_MS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ATTENTION_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_FAMILIES"),

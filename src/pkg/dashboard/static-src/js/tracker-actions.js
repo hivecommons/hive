@@ -509,7 +509,11 @@
         // A server-marked lead (`lead`) heads the menu even when the
         // Decide… submenu lists the same verb generically: the row's
         // answer is this one, with its consequence.
-        if (!o || !o.action || STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        // The generic Close issue… every issue row has is not repeated, but a
+        // server-marked lead Close (a churn-withheld or verified-complete
+        // issue, hivecommons/hive#25797) is the row's answer and leads inline.
+        const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
+        if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -773,7 +777,7 @@
       const claimRelease = stageTrackerClaimReleaseAction(item, ctx);
       if (claimRelease) out.push(claimRelease);
       if (!has('needs-human')) out.push({ id: 'needs-human', label: 'Mark needs-human…', enabled: !!ctx.canHuman, why: ctx.canHuman ? '' : STAGE_TRACKER_WHY_ROLE });
-      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed') out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
+      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed' && !out.some(a => a.id === 'decide:close-issue')) out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
       // A row waiting on a filed-for-help marker links the hive-wide
       // alternative to releasing it by hand (hivecommons/hive#24141).
       if ((typeof stageTrackerServerOption === 'function' && stageTrackerServerOption(item, 'decide:release-filed-for-help')) || (item.needs_human_why && item.needs_human_why.source === 'filed-for-help')) out.push({ id: 'open:filed-for-help-setting', label: STAGE_TRACKER_ACTION_LABELS['open:filed-for-help-setting'], hint: 'Settings → Labels · every such issue', enabled: true, why: '' });
@@ -2273,8 +2277,8 @@
     // and rationale are the rule that decided and its whole reason. All three
     // sit under Details, so the visible budget is unchanged.
     // The finding is the row's sentinel preface, or, when the row predates
-    // the alert, the plan's own sentinel_finding: the chip and the danger
-    // primary follow the server's sentinel label either way.
+    // the alert, the plan's own sentinel_finding: the danger
+    // primary follows the server's sentinel label either way.
     // Pure: the contributors the server could prove touched this item, in the
     // order it sent them (newest first). A malformed entry is dropped rather
     // than drawn as an empty face.
@@ -2441,7 +2445,7 @@
         .concat(view.ruledOut.length ? ['<div class="ham-plan-label">Why not the others</div><ul class="ham-plan-ruled-out">' + view.ruledOut.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>'] : [])
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
-        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
@@ -2595,7 +2599,7 @@
       const esc = hiveDialogEscape;
       const lines = Array.from({ length: STAGE_TRACKER_PLAN_SKELETON_LINES }, () => '<span class="ham-plan-skeleton-line" aria-hidden="true"></span>').join('');
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(copy.title || STAGE_TRACKER_PLAN_TITLE) + '</div>'
-        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + (sentinel ? ' ' + stageTrackerSentinelAlertChipHtml(sentinel) : '') + '</div>'
+        + '<div class="ham-plan-subject" title="' + esc(subject) + '">' + esc(subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body ham-plan-skeleton" role="status" aria-live="polite">'
         + '<div class="ham-plan-eyebrow">' + esc(STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
         + '<p class="ham-plan-loading"><span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + esc(caption || 'Asking the hive…') + '</p>'

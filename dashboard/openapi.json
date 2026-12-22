@@ -14681,7 +14681,7 @@
           "Governor"
         ],
         "summary": "Update trajectory-review lane settings",
-        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, and on-divergence action (pause/alert). Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
+        "description": "Updates the trajectory-drift review lane: enabled, eval interval, reviewer model/endpoint, transcript line count, reasoning effort, completion token cap, and on-divergence action (pause/alert). An unknown reasoningEffort or a negative maxTokens is rejected with 400 and changes nothing. Takes effect on the next hive restart. Clears the legacy \"not configured\" system alert. Requires owner role.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -14702,6 +14702,25 @@
                   },
                   "transcriptLines": {
                     "type": "integer"
+                  },
+                  "reasoningEffort": {
+                    "type": "string",
+                    "description": "Sent as reasoning_effort on every review; empty omits it.",
+                    "enum": [
+                      "",
+                      "none",
+                      "minimal",
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ]
+                  },
+                  "maxTokens": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Completion cap per review, reasoning included. 0 uses 200 when reasoningEffort is none, else 1024."
                   },
                   "onDivergence": {
                     "type": "string",
@@ -27099,6 +27118,21 @@
       }
     },
     "/api/contribute/review-verdict": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Review verdict route capabilities",
+        "description": "Read-only capability probe for the external review verdict route. It records nothing, posts nothing and reads no state; it names only the protocol options the route honours, so an off-pod reviewer client (bin/hive-review-verdict.sh) can decide how to deliver a perspective set before it submits anything. post_comment true means POST on this path accepts post_comment:false, recording a perspective verdict without posting and posting the ONE aggregated comment when the head's coverage completes. A client that does not get this answer falls back to the single combined array submission. It requires the same server-verified GitHub identity the POST does (a dashboard session, or a GitHub bearer token validated against the API); it reads no state, but an open route on the verdict path would look like an unguarded write surface on a directly exposed spoke.",
+        "responses": {
+          "200": {
+            "description": "{ok: true, post_comment: true}: the route honours post_comment:false and posts the aggregated comment when coverage completes"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          }
+        }
+      },
       "post": {
         "tags": [
           "Contribute"
@@ -27126,6 +27160,10 @@
                   "body": {
                     "type": "string",
                     "description": "Review comment text; neutralised before posting"
+                  },
+                  "post_comment": {
+                    "type": "boolean",
+                    "description": "Omitted or true posts the comment-only review, the historic behaviour. false records the perspective verdict exactly as a posting call does (same head binding, validator, duplicate guard and receipts) and posts nothing, so a reviewer that judges one perspective at a time advances the Activity Monitor's perspective counter step by step; the submission that completes the head's coverage posts the ONE aggregated comment. A suppressed submission may omit body but still needs a complete verdict object."
                   },
                   "report": {
                     "oneOf": [
@@ -27163,7 +27201,7 @@
             "description": "No reviewer grant, or the caller authored the PR"
           },
           "409": {
-            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is"
+            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is. A suppressed (post_comment:false) repeat is also the recovery path for an aggregated comment whose post failed after the verdicts that complete coverage were recorded: it posts that still-owed comment and answers 200 with status comment_recovered and recorded false, posting nothing once the comment is on the PR"
           },
           "422": {
             "description": "Malformed verdict, stale head or invalid request"

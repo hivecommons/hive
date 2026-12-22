@@ -160,6 +160,13 @@ type Dispatch struct {
 	ID    string
 	Mode  Mode
 	Items []Item
+	// Holder is the contributor the dispatch was booked for (the relay's
+	// login, lower-cased by the caller that booked it), empty for a
+	// holder-less dispatch. Callers deciding whether somebody is actually
+	// working the dispatch read it together with LiveInFlight: raw InFlight
+	// entries outlive the relay that never leased them
+	// (hivecommons/hive#25724).
+	Holder string
 	// At is when the dispatch was handed out (the contributor's relay took
 	// the fix task); the stage tracker reads it as when the rework began.
 	At time.Time
@@ -847,7 +854,7 @@ func (d *dispatch) public() Dispatch {
 		items = append(items, it)
 	}
 	sortQueue(items)
-	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at, Lease: d.lease}
+	return Dispatch{ID: d.id, Mode: d.mode, Items: items, Holder: d.holder, At: d.at, Lease: d.lease}
 }
 
 // Overflow removes and returns queued items that have waited longer

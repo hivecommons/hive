@@ -116,6 +116,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Ioscan.Classifier.ValidateCLI(); err != nil {
 		return err
 	}
+	if err := ValidateTrajectoryReviewer(c.Governor.Trajectory); err != nil {
+		return err
+	}
 	if d := c.Ioscan.SourceMemoryDays; d != nil && *d < 0 {
 		return fmt.Errorf("ioscan.source_memory_days: %d is negative", *d)
 	}
