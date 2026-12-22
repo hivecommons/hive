@@ -1632,6 +1632,30 @@ owner per canonical repository and destination branch**, across App,
 trusted-author and contributor lanes. Repository names are case-insensitive;
 branch names remain case-sensitive. Unrelated destinations progress independently.
 
+The same holds for a repository whose base branch **GitHub** requires
+up-to-date branches for, without listing it
+(`auto_merge.branch_updates.merge_ready_only_on_strict_base`, default on,
+[#26219](https://github.com/hivecommons/hive/issues/26219)). GitHub reports a
+pull request `behind` only for such a base, so the first `behind` answer a
+lane reads puts the repository under this section's rules for an hour, and
+every later one renews it. Only one pull request can merge per tip of such a
+base: each merge leaves every other open pull request behind again, so an
+update for anything but the next pull request to merge buys a CI run that is
+thrown away. Before, the lanes updated every behind pull request they listed,
+newest first and reviewed or not, and approved pull requests at the back of
+the list waited behind a spent budget. Now a behind pull request there is
+updated only once it is approved and green, one per base at a time, and the
+others wait in the order they became ready (the sweep evaluates the pull
+requests already waiting for an update first, longest-open first). Three
+details differ from a listed repository, all because GitHub itself refuses
+the stale head: a head the App cannot update parks instead of merging as
+tested, a changelog-only base move still refreshes, and a ready successor
+never passes the preparing head.
+
+Each lane's updates are also bounded per repository and sweep by
+`auto_merge.branch_updates.max_per_repo_per_sweep` (default 5); a pull
+request past it waits as `behind-update-budget-exhausted`.
+
 A behind head enters final preparation only after its existing CI, review
 and lane admission gates pass, **without first requiring an up-to-date base**.
 The owner refreshes with an expected-head SHA and then waits for CI and review

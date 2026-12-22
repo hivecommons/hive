@@ -419,7 +419,7 @@ func newCurrentBaseLaneServer(t *testing.T, a *currentBaseLaneAPI) *httptest.Ser
 // never rebased under them, and a stale green head is updated instead of
 // merged. It also pins the budget handshake with the sweep loop: the update
 // comes back as a BranchUpdated event (counted against
-// selfAuthoredSweepMaxBranchUpdates) and an exhausted budget holds the PR
+// DefaultBranchUpdatesMaxPerRepoPerSweep) and an exhausted budget holds the PR
 // with autoMergeReasonBehindBudgetExhausted rather than updating it.
 func TestTrySweepSelfAuthoredPRCurrentBaseGateAfterGreen(t *testing.T) {
 	cases := []struct {

@@ -471,6 +471,8 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.info("contributor-lane automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		repoCtx := c.contextWithBranchUpdateBudget(ctx)
+		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)
 		})
@@ -518,7 +520,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			}
 			result.Candidates++
 			c.sweepClock.evaluating(displayRepo, number)
-			event, reason, err := c.trySweepContributorLanePR(c.mergeTrainEvalContext(mergeDecisionPriority(ctx), train, number), displayRepo, owner, repoName, number, policy)
+			event, reason, err := c.trySweepContributorLanePR(c.mergeTrainEvalContext(mergeDecisionPriority(repoCtx), train, number), displayRepo, owner, repoName, number, policy)
 			c.sweepClock.evaluated()
 			if err == nil {
 				c.noteMergeTrainOutcome(stageLaneContributor, owner, repoName, number, pr.GetHead().GetSHA(), reason)
@@ -1746,9 +1748,14 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	queueSkipsBase := sync.OnceValue(func() bool {
 		return !serialized && !relay && c.nativeQueueSkipsCurrentBase(ctx, owner+"/"+repo, pr)
 	})
-	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && (!serialized || relay) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) {
+	// See trySweepSelfAuthoredPR: on a base GitHub requires up-to-date
+	// branches for, the current-base gate below owns the update.
+	if (mergeableState == "behind" || c.nativeQueueRejectedHeadBehind(ctx, owner+"/"+repo, pr)) && (!serialized || relay) && !queueSkipsBase() && !c.requireCurrentBaseFor(owner+"/"+repo) && !integrationCombinedBaseProvided(ctx) && !c.strictBaseBehind(owner, repo, pr) {
 		if relay {
 			return eval, "behind", nil
+		}
+		if !branchUpdateBudgetFrom(ctx).allows() {
+			return eval, autoMergeReasonBehindBudgetExhausted, nil
 		}
 		_, reason, err := c.updateBranchAndSkip(ctx, displayRepo, owner, repo, number, headSHA, pr.GetBase().GetSHA(), "behind", pr)
 		return eval, reason, err

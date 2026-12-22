@@ -137,18 +137,33 @@ func (c *Engine) behindOnlyByChangelog(ctx context.Context, owner, repo, baseBra
 	return true
 }
 
+// requireCurrentBaseFor reports whether repo's merges wait for a head that
+// contains the current base tip: auto_merge.require_current_base (or its
+// default) says so, or GitHub itself requires up-to-date branches there and
+// auto_merge.branch_updates.merge_ready_only_on_strict_base is on
+// (strictBaseObserved).
 func (c *Engine) requireCurrentBaseFor(repo string) bool {
-	if c == nil || c.requireCurrentBase == nil {
+	if c == nil {
 		return false
 	}
-	return c.requireCurrentBase(repo)
+	if c.requireCurrentBase != nil && c.requireCurrentBase(repo) {
+		return true
+	}
+	return c.strictBaseObserved(repo)
 }
 
+// requireCurrentBaseStrictFor reports whether a head the App cannot update
+// parks instead of merging as tested: the repo is explicitly listed in
+// auto_merge.require_current_base, or GitHub requires up-to-date branches
+// there and would refuse the stale head anyway (strictBaseObserved).
 func (c *Engine) requireCurrentBaseStrictFor(repo string) bool {
-	if c == nil || c.requireCurrentBaseStrict == nil {
+	if c == nil {
 		return false
 	}
-	return c.requireCurrentBaseStrict(repo)
+	if c.requireCurrentBaseStrict != nil && c.requireCurrentBaseStrict(repo) {
+		return true
+	}
+	return c.strictBaseObserved(repo)
 }
 
 // currentBaseUpdateUnavailable reports whether an update-branch attempt
@@ -243,7 +258,10 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		c.debug("automerge head is behind a merge-queue-only base; not updating", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy())
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
-	if c.behindOnlyByChangelog(ctx, owner, repo, baseBranch, cmp) {
+	// GitHub refuses a behind head on a base that requires up-to-date
+	// branches whatever the base move touched, so a changelog-only move
+	// still needs the refresh there.
+	if !c.githubRequiresCurrentBase(owner, repo, pr) && c.behindOnlyByChangelog(ctx, owner, repo, baseBranch, cmp) {
 		// The release gate's CHANGELOG-only merges move the base without
 		// changing anything CI tests. Refreshing for them re-runs every
 		// workflow on the head and starves the preparation front, so the
@@ -253,6 +271,11 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 	}
 	if !branchUpdateAllowed {
 		return AutoMergeSweepEvent{}, holdReason, true, nil
+	}
+	if !branchUpdateBudgetFrom(ctx).allows() {
+		// Asked before admission, so a head the lane cannot update this
+		// sweep does not take the base's preparation slot.
+		return AutoMergeSweepEvent{}, autoMergeReasonBehindBudgetExhausted, true, nil
 	}
 	if c.leaveBaseSyncToDependencyBot(displayRepo, owner, repo, pr, "current-base") {
 		// The bot keeps its own branch current, and a hive merge commit

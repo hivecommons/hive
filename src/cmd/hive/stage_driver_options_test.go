@@ -448,3 +448,25 @@ func TestRepoAutoMergeSwitchReadsBothConfigsWhenTheyDiffer(t *testing.T) {
 		t.Error("below L6: RepoLanesEvaluate is nil or true, want false")
 	}
 }
+
+// auto_merge.branch_updates reaches both stage drivers through the shared
+// helper, with the config's defaults, and is read live
+// (hivecommons/hive#26219).
+func TestStageDriverOptionsWireBranchUpdates(t *testing.T) {
+	cfg := &config.Config{}
+	var opts automerge.Options
+	applyStageDriverOptions(&opts, cfg, cfg, sweepTestLogger(nil))
+	if opts.BranchUpdates == nil {
+		t.Fatal("BranchUpdates not wired")
+	}
+	want := automerge.BranchUpdatePolicy{MaxPerRepoPerSweep: config.DefaultBranchUpdatesMaxPerRepoPerSweep, MergeReadyOnlyOnStrictBase: true}
+	if got := opts.BranchUpdates(); got != want {
+		t.Fatalf("default policy = %+v, want %+v", got, want)
+	}
+	off := false
+	cfg.AutoMerge.BranchUpdates = config.BranchUpdatesAutoMergeConfig{MaxPerRepoPerSweep: 2, MergeReadyOnlyOnStrictBase: &off}
+	want = automerge.BranchUpdatePolicy{MaxPerRepoPerSweep: 2}
+	if got := opts.BranchUpdates(); got != want {
+		t.Fatalf("policy after a config change = %+v, want %+v", got, want)
+	}
+}

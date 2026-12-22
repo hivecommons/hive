@@ -43,6 +43,12 @@ type sweepMemory struct {
 	// mergeTrainVerdicts remembers, per lane and PR, the last head whose
 	// verdict keeps it from fronting (or riding) a train.
 	mergeTrainVerdicts map[string]mergeTrainVerdict
+	// strictBasesMu guards strictBases (automerge_branch_updates.go):
+	// owner/repo -> when GitHub last reported one of its pull requests
+	// behind, which it does only for a base that requires up-to-date
+	// branches.
+	strictBasesMu sync.Mutex
+	strictBases   map[string]time.Time
 }
 
 // sweepMemoryStateName is the name the memory is kept under on the client
