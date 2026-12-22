@@ -5,6 +5,20 @@
 set +e
 unset GITHUB_TOKEN
 
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+# ── Public snapshot freshness (#26070) ───────────────────────────────────────
+# hive-snapshot.timer publishes the read-only /live/hive pages every 15
+# minutes; before #26070 a failed publish ended in journald and the pages
+# silently served the last successful build. This probe reads the build
+# timestamp baked into the published page and compares it to now (1 = fresh,
+# 0 = stale or unverifiable). It runs BEFORE the token gate on purpose: a
+# missing App token is one of the publisher's silent early-exit failures, and
+# in exactly that state every check below falls back — the freshness dot
+# must not fall back with them.
+snapshot_ok="$(bash "${SCRIPT_DIR}/dashboard/snapshot-freshness.sh")"
+[ "$snapshot_ok" = "1" ] || snapshot_ok=0
+
 # Use hive GitHub App token — never fall back to personal gh auth
 GH_APP_TOKEN_CACHE="/var/run/hive-metrics/gh-app-token.cache"
 if [[ -f "$GH_APP_TOKEN_CACHE" ]]; then
@@ -13,12 +27,11 @@ elif [[ -n "${HIVE_GITHUB_TOKEN:-}" ]]; then
   export GH_TOKEN="$HIVE_GITHUB_TOKEN"
 else
   echo '{"error":"no hive app token available"}' >&2
-  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1}'
+  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":'$snapshot_ok'}'
   exit 0
 fi
 
 # Load project config
-SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -f /usr/local/bin/hive-config.sh ]; then
   source /usr/local/bin/hive-config.sh
 elif [ -f "$SCRIPT_DIR/bin/hive-config.sh" ]; then
@@ -181,5 +194,5 @@ workflow_json="${workflow_json%,}"
 deploy_json="${deploy_json%,}"
 
 cat <<EOF
-{"ci":${ci:-0},"brew":$brew_ok,"helm":$helm_ok,${workflow_json:+${workflow_json},}"nightlyRel":$nightly_rel_ok,"weekly":$weekly_ok,"weeklyRel":$weekly_rel_ok,"hourly":$hourly_ok${deploy_json:+,${deploy_json}}}
+{"ci":${ci:-0},"brew":$brew_ok,"helm":$helm_ok,${workflow_json:+${workflow_json},}"nightlyRel":$nightly_rel_ok,"weekly":$weekly_ok,"weeklyRel":$weekly_rel_ok,"hourly":$hourly_ok,"snapshot":$snapshot_ok${deploy_json:+,${deploy_json}}}
 EOF

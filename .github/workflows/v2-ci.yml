@@ -1362,6 +1362,19 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_hive_snapshot_unit_contract.sh
 
+      # #26070: the snapshot publisher's failure signal ended in journald —
+      # early exits (missing App token, unreachable dashboard API, clone or PR
+      # failure) alerted nothing, and TimeoutStartSec=120 killed the script's
+      # own Netlify-wait alert path. This EXECUTES the real freshness probe
+      # against synthesized pages over file:// URLs (no network) and pins the
+      # unit-timeout > script-wait ordering plus the single-EXIT-trap alert
+      # path, because a grep would pass against a probe that always answers
+      # fresh. Registered individually, like every deploy test above: an
+      # unregistered test silently never runs.
+      - name: Snapshot publisher failure signal reaches the health surface (#26070)
+        working-directory: .
+        run: bash src/deploy/test_hive_snapshot_failure_signal.sh
+
       # #5936: hive-deploy.service must use the verified-snapshot copy path so
       # root-installed files never come straight from the mutable /tmp/hive
       # worktree.
