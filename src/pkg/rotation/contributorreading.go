@@ -337,6 +337,22 @@ func writeContributorPublisherMarker(path string, health contributorPublishHealt
 	return publishContributorFileAtomic(path, data)
 }
 
+// refreshContributorPublisherMarker writes one pool's presence marker, counting
+// the marker's own write in the body it lands (hivecommons/hive#26033): a
+// marker body is only ever observable when its write landed, so counting that
+// write in the serialized snapshot up front can never over-report. On success
+// recordPublishOutcome advances the stored count to match the body exactly; on
+// failure the optimistic body never reaches disk, the stored count stays put
+// and the failure is counted instead. Everything else in the snapshot is the
+// health as of the last write that did land.
+func (m *Manager) refreshContributorPublisherMarker(backend, path string) error {
+	snap := m.contributorHealth()
+	snap.Writes++ // this marker's own write, observable only if it lands
+	err := writeContributorPublisherMarker(path, snap)
+	m.recordPublishOutcome(backend, "marker", err)
+	return err
+}
+
 // announceContributorPublisher writes a presence marker for every pool this
 // manager's guard-supported providers feed. Called once when the probe loop
 // starts, BEFORE the first probe completes, so the relay holds through the
@@ -361,7 +377,7 @@ func (m *Manager) announceContributorPublisher() {
 			if strings.TrimSpace(backend) == "" || strings.EqualFold(strings.TrimSpace(backend), "pi") {
 				continue
 			}
-			m.recordPublishOutcome(backend, "marker", writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account), m.contributorHealth()))
+			m.refreshContributorPublisherMarker(backend, ContributorPublisherMarkerPath(dir, backend, account))
 		}
 	}
 }
@@ -491,8 +507,9 @@ func (m *Manager) publishContributorReading(h Headroom) {
 		// condition (b)); a dead publisher's marker goes stale and the relay
 		// falls back to the non-stranding unprovisioned admit. The marker body
 		// carries this cycle's health, so the reading write's outcome above is
-		// already counted in what lands here.
-		m.recordPublishOutcome(backend, "marker", writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account), m.contributorHealth()))
+		// already counted in what lands here — as is the marker's own write
+		// (see refreshContributorPublisherMarker).
+		m.refreshContributorPublisherMarker(backend, ContributorPublisherMarkerPath(dir, backend, account))
 	}
 }
 
