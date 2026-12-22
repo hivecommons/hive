@@ -39,7 +39,7 @@ What changes most operators must care about:
 | Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` was repointed to v5 at the cut-over; it now advances by digest after soak from the v6 candidate |
 | Candidate channel | v4 | v5 at the cut-over; v6 since the #23260 re-cut |
 | Edge channel | v5 before the cut-over | v6 active-development builds (the newest line) |
-| Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 may briefly write it, #25245); prefer `stable` or a digest for production |
+| Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 stopped writing it with #25615); prefer `stable` or a digest for production |
 | v4 tags | `v4-latest`, short SHA, and release channels before the cut-over | `v4-latest` and short SHA only; no release channel |
 | v4 PR intake | normal stable-line intake before freeze | only `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` passes `freeze-gate` |
 | `/data` | persistent state volume | same volume; no v5.0.0 `/data` schema migration is recorded |
