@@ -124,7 +124,8 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   is already current), and `v5` still writes `latest` (it may still retag
   `candidate` until #23194 merges) until a v5-side change lands; `v4` is
   retired. Remaining work is digest-verifiable deployment, so
-  what a spoke runs is provable rather than inferred from a tag. See
+  what a spoke runs is provable rather than inferred from a tag
+  ([#26127](https://github.com/hivecommons/hive/issues/26127)). See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
