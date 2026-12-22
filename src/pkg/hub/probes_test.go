@@ -145,8 +145,17 @@ func TestHubReadyzBlockers(t *testing.T) {
 			wantIn: probeBlockSaveFailing + ": permission",
 		},
 		{
-			name:   "registry save loop stalled",
-			setup:  func(t *testing.T, s *HubServer) { forceSaveLoopTick(s, time.Now().Add(-2*probeSaveLoopStallMax)) },
+			name: "registry save loop stalled",
+			setup: func(t *testing.T, s *HubServer) {
+				// newHubServerForTest starts a live save loop whose goroutine
+				// stamps saveLoopTickedAt once on entry (and on every tick);
+				// a stamp scheduled after the forced stale value would read
+				// as "loop alive" and flip readyz back to 200. StopSaveLoop
+				// joins the goroutine, so nothing can re-stamp afterwards —
+				// the stalled state under test.
+				s.StopSaveLoop()
+				forceSaveLoopTick(s, time.Now().Add(-2*probeSaveLoopStallMax))
+			},
 			wantIn: probeBlockSaveStalled,
 		},
 		{
