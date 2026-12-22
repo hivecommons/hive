@@ -874,6 +874,10 @@ type Server struct {
 	hotspotMu     sync.RWMutex
 	hotspotSource HotspotSource
 
+	// headOverlapSource is the early head comparison (stage_tracker_head_overlap.go).
+	headOverlapMu     sync.RWMutex
+	headOverlapSource HeadOverlapSource
+
 	// forgeAppInventoryFn supplies the Forge App tab's key inventory from
 	// cmd/hive (resolved active key path + per-app-id PVC keys, fingerprints
 	// only). Set once at startup via SetForgeAppInventoryFn; nil in tests and
