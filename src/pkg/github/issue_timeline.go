@@ -46,23 +46,12 @@ func (c *Client) IssueTimelineSince(ctx context.Context, repo string, number int
 		return nil, ErrNoGitHubClient
 	}
 	owner, repoName := c.splitRepo(repo)
-	opts := &gh.ListOptions{PerPage: 100}
-	var out []IssueEvent
-	for {
-		page, resp, err := c.client.Issues.ListIssueTimeline(ctx, owner, repoName, number, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, t := range page {
-			if ev, ok := issueEventFrom(t, since); ok {
-				out = append(out, ev)
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return out, nil
-		}
-		opts.Page = resp.NextPage
-	}
+	return collectPages(
+		func(opts *gh.ListOptions) ([]*gh.Timeline, *gh.Response, error) {
+			return c.client.Issues.ListIssueTimeline(ctx, owner, repoName, number, opts)
+		},
+		func(t *gh.Timeline) (IssueEvent, bool) { return issueEventFrom(t, since) },
+	)
 }
 
 func issueEventFrom(t *gh.Timeline, since time.Time) (IssueEvent, bool) {

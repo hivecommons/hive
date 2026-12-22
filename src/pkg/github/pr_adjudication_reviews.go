@@ -25,23 +25,12 @@ func (c *Client) AdjudicationReviewsSince(ctx context.Context, repo string, numb
 		return nil, ErrNoGitHubClient
 	}
 	owner, name := c.splitRepo(repo)
-	opts := &gh.ListOptions{PerPage: 100}
-	var out []AdjudicationReview
-	for {
-		page, resp, err := c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, rv := range page {
-			if r, ok := adjudicationReviewFrom(rv, since); ok {
-				out = append(out, r)
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			return out, nil
-		}
-		opts.Page = resp.NextPage
-	}
+	return collectPages(
+		func(opts *gh.ListOptions) ([]*gh.PullRequestReview, *gh.Response, error) {
+			return c.client.PullRequests.ListReviews(ctx, owner, name, number, opts)
+		},
+		func(rv *gh.PullRequestReview) (AdjudicationReview, bool) { return adjudicationReviewFrom(rv, since) },
+	)
 }
 
 func adjudicationReviewFrom(rv *gh.PullRequestReview, since time.Time) (AdjudicationReview, bool) {
