@@ -442,7 +442,8 @@ func (p *GitHubProxy) logTimeout(msg string, err error, attrs ...any) {
 // allowTimeoutWarn reports whether key may log at WARN now, and if so starts
 // its timeoutWarnWindow. Inserting a new key first drops entries whose window
 // has elapsed; if fresh entries still fill the map, the oldest is evicted, so
-// a caller-supplied key (the CONNECT host) cannot grow it without bound.
+// the map stays bounded even if a future caller derives keys from request
+// input (every current key is a fixed string; see timeoutWarnMaxKeys).
 func (p *GitHubProxy) allowTimeoutWarn(key string) bool {
 	now := time.Now()
 	p.timeoutWarnMu.Lock()
@@ -550,6 +551,12 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 	return upstream, true
 }
 
+// connectDialTimeoutWarnKey is the single throttle key shared by every CONNECT
+// dial timeout. Keying by host let a spoke whose outbound path was down emit
+// one WARN per host per window, so an agent CLI that dials several hosts
+// reached the self-report threshold anyway (#26274).
+const connectDialTimeoutWarnKey = "proxy: CONNECT dial failed (timeout)"
+
 // logConnectDialFailed logs a failed CONNECT dial. A name that does not
 // resolve is operator configuration (a placeholder or unreachable host), not a
 // proxy defect, so it logs at Debug rather than tripping WARN consumers such as
@@ -559,12 +566,6 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 // is broken, and a burst against one unreachable upstream (#22772) or against
 // the several hosts one agent CLI dials (#26274: chatgpt.com and its siblings)
 // must not trip the self-reporter on its own.
-// connectDialTimeoutWarnKey is the single throttle key shared by every CONNECT
-// dial timeout. Keying by host let a spoke whose outbound path was down emit
-// one WARN per host per window, so an agent CLI that dials several hosts
-// reached the self-report threshold anyway (#26274).
-const connectDialTimeoutWarnKey = "proxy: CONNECT dial failed (timeout)"
-
 func (p *GitHubProxy) logConnectDialFailed(host string, err error) {
 	class := classifyDialError(err)
 	level := slog.LevelWarn
