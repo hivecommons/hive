@@ -36,6 +36,11 @@ export HIVE_URL="${HIVE_URL:-http://127.0.0.1:1}"
 export HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1
 # No start jitter unless a case asks for it: every worker here starts alone.
 export HIVE_REVIEWER_FARM_START_JITTER_SEC=0
+# The cases below pin WHICH row a worker takes, so they walk the lane exactly
+# as it is listed. The DEFAULT (each worker walks a priority tier in its own
+# order, so a fleet does not all ask for the first row) is exercised by
+# section 12g onward, which turns this back on.
+export HIVE_LANE_CLAIM_SPREAD=0
 
 pass=0
 fail=0
@@ -930,6 +935,7 @@ fi
 # HIVE_REVIEWER_FARM_INSTANCE_HOST values (two pods reusing worker id 41).
 cat >"$tmp/stub-hub.py" <<'PY'
 import json
+import os
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -946,6 +952,18 @@ ttl = float(sys.argv[4]) if len(sys.argv) > 4 else 1800.0
 # enough to serve the lane but cannot take a claim, as during a restart): the
 # first N claim POSTs fail, or every one when N is negative. Default 0.
 fail_claims = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+# Per-item claim answers, each a comma-separated list of PR numbers from the
+# environment: STUB_FAIL_NUMBERS answer the claim HTTP 500, STUB_DROP_NUMBERS
+# close the connection without answering (the worker's curl reports HTTP 000,
+# an unreachable endpoint), STUB_HELD_NUMBERS answer 409 held by another
+# worker. STUB_LANE_FILE, when set, is the role-work listing served instead of
+# the two-row default.
+def numbers(name):
+    return {int(n) for n in os.environ.get(name, "").split(",") if n.strip()}
+fail_numbers = numbers("STUB_FAIL_NUMBERS")
+drop_numbers = numbers("STUB_DROP_NUMBERS")
+held_numbers = numbers("STUB_HELD_NUMBERS")
+lane_file = os.environ.get("STUB_LANE_FILE", "")
 # mode "hang": the claim works, then the release and the presence sign-off
 # hold the connection open for this long without answering.
 HANG_S = 20
@@ -977,7 +995,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/contribute/role-trust"):
             self._json(200, {"allowed": True, "role": "reviewer", "github_username": LOGIN})
+        elif self.path.startswith("/api/contribute/role-work") and lane_file:
+            self._event("lane", {})
+            with open(lane_file, encoding="utf-8") as fh:
+                self._json(200, json.load(fh))
         elif self.path.startswith("/api/contribute/role-work"):
+            self._event("lane", {})
             self._json(200, {"items": [
                 {"position": 1, "repo": "acme/widget", "number": 7,
                  "head_sha": "aaa", "reviewed": False},
@@ -1010,6 +1033,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         global claim_posts
         if self.path.endswith("/claim"):
+            asked = int(body.get("number") or 0)
+            if asked in drop_numbers:
+                self._event("claim_dropped", body)
+                self.close_connection = True
+                return
+            if asked in fail_numbers:
+                self._event("claim_failed", body)
+                self._json(500, {"error": "claim store unavailable"})
+                return
+            if asked in held_numbers:
+                self._event("conflict", body)
+                self._json(409, {"ok": False, "status": "held",
+                                 "held_by": LOGIN + "#pod-other-worker-1",
+                                 "reason": "already claimed"})
+                return
             claim_posts += 1
             if fail_claims < 0 or claim_posts <= fail_claims:
                 self._event("claim_failed", body)
@@ -2207,10 +2245,23 @@ if hub_stub "$c_events" 1800 -1; then
   else
     bad "an unconfirmed hub claim kept the local claim"
   fi
-  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "1" ]]; then
-    ok "an unconfirmed claim ends the cycle instead of trying every other row"
+  # Both rows are tried (one unconfirmed row is no reason to wait on it), the
+  # pass then reports that it confirmed nothing, and with the per-pass limit
+  # at 1 the pass stops after the first row.
+  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "2" ]] &&
+    grep -q 'could not claim acme/widget#7: .*trying the next candidate' "$tmp/c-500.log" &&
+    grep -q 'confirmed no hub claim this pass (2 unconfirmed)' "$tmp/c-500.log"; then
+    ok "an unconfirmed claim moves on to the next row, and a pass that confirmed none says so"
   else
-    bad "the worker tried $(grep -c '"kind": "claim_failed"' "$c_events") claims in one cycle (want 1)"
+    bad "the worker tried $(grep -c '"kind": "claim_failed"' "$c_events") claims in one pass (want 2): $(cat "$tmp/c-500.log")"
+  fi
+  rm -f "$c_events"; rm -rf "$c_state"
+  hub_worker 61 "$c_state" "$lane_agent" "$tmp/c-500-one.log" HIVE_LANE_CLAIM_PASS_TRIES=1
+  if [[ "$(grep -c '"kind": "claim_failed"' "$c_events")" == "1" ]] &&
+    grep -q 'not asking for another row this pass' "$tmp/c-500-one.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a pass spends no more unconfirmed claims than HIVE_LANE_CLAIM_PASS_TRIES"
+  else
+    bad "the per-pass claim limit was not kept ($(grep -c '"kind": "claim_failed"' "$c_events") claims, want 1): $(cat "$tmp/c-500-one.log")"
   fi
 
   # 12b. The single-machine opt-in still runs the turn on the local claim.
@@ -2271,10 +2322,11 @@ else
   bad "an unreachable claim endpoint still ran a turn: $(cat "$tmp/c-unreach.log")"
 fi
 
-# 12e. The claim fails twice, then the hive is back: the worker backs off
-#      (1s, then 2s: doubling, no jitter here), claims, and the turn for that
-#      PR starts exactly once.
-if hub_stub "$c_events" 1800 2; then
+# 12e. Two whole passes fail (both rows each, so four claims), then the hive
+#      is back: the worker backs off once per failed PASS (1s, then 2s:
+#      doubling, no jitter here), claims, and the turn for that PR starts
+#      exactly once.
+if hub_stub "$c_events" 1800 4; then
   : >"$INVOCATIONS"
   rm -rf "$c_state"; mkdir -p "$c_state/claims"
   env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
@@ -2297,7 +2349,7 @@ if hub_stub "$c_events" 1800 2; then
   recover_waits="$(sed -n 's/.*retrying the claim in \([0-9]*\)s .*/\1/p' "$tmp/c-recover.log" | tr '\n' ' ')"
   if [[ "$(grep -c 'acme/widget#7' "$INVOCATIONS" || true)" == "1" ]] && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] &&
     grep -q 'finished acme/widget#7' "$tmp/c-recover.log"; then
-    ok "a claim that succeeds after two failures starts the turn exactly once"
+    ok "a claim that succeeds after two failed passes starts the turn exactly once"
   else
     bad "claim recovery ran $(wc -l <"$INVOCATIONS" | tr -d ' ') turn(s): $(cat "$tmp/c-recover.log")"
   fi
@@ -2305,6 +2357,12 @@ if hub_stub "$c_events" 1800 2; then
     ok "the claim retry backs off 1s then 2s before the hive answers"
   else
     bad "claim retry waits were '$recover_waits' (want '1 2 ')"
+  fi
+  # The lane is read again before every pass: three passes, three reads.
+  if [[ "$(grep -c '"kind": "lane"' "$c_events")" -ge 3 ]]; then
+    ok "every pass after a backoff reads the lane again"
+  else
+    bad "the lane was read $(grep -c '"kind": "lane"' "$c_events") time(s) over three passes (want at least 3)"
   fi
   hub_stub_stop
 fi
@@ -2331,6 +2389,273 @@ if ! grep -q 'before its first poll' "$tmp/c-nostart.log"; then
   ok "start jitter 0 waits for nothing"
 else
   bad "a worker waited with the start jitter off"
+fi
+
+# ── 12g. a fleet does not all ask for the same row (hivecommons/hive#26024) ─
+# 15 workers read one listing, walked it top-down and all claimed the first
+# row: 82 refused claims and 42 unanswered ones in 30 minutes, 9 workers idle
+# beside 9 unclaimed heads. These cases run with the DEFAULT order (each
+# worker's own walk inside a priority tier) against the stub hub, and read the
+# claim calls the hub actually received.
+h_events="$tmp/herd-events.jsonl"
+h_state="$tmp/herd-state"
+LANE_LIB="$TEST_DIR/lib/lane-claims.sh"
+# claimed_numbers <events file>: the PR numbers of every claim call the hub
+# received, in order, whatever it answered.
+claimed_numbers() {
+  jq -r 'select(.kind == "claim" or .kind == "claim_failed" or .kind == "claim_dropped" or .kind == "conflict")
+         | .body.number' "$1" 2>/dev/null | tr '\n' ' '
+}
+
+# 12g. The first listed row is held live by another worker: no claim call is
+#      spent on it, and the second row is claimed and reviewed.
+cat >"$tmp/herd-held.json" <<'JSON'
+{"role":"reviewer","items":[
+  {"repo":"acme/widget","number":71,"head_sha":"h71","author":"bob",
+   "claimed_by":"reviewer-login#pod-busy-worker-1","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":72,"head_sha":"h72","author":"bob"}
+]}
+JSON
+if STUB_LANE_FILE="$tmp/herd-held.json" hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 71 "$h_state" "$lane_agent" "$tmp/h-held.log" HIVE_LANE_CLAIM_SPREAD=1
+  if [[ "$(claimed_numbers "$h_events")" == "72 " ]] && grep -qx 'acme/widget#72' "$INVOCATIONS"; then
+    ok "a row the listing shows held by another worker gets no claim call, and the next row is claimed"
+  else
+    bad "held first row: claim calls for '$(claimed_numbers "$h_events")' (want '72 '), reviewed '$(tr '\n' ' ' <"$INVOCATIONS")'"
+  fi
+  hub_stub_stop
+fi
+
+# 12h. Two workers with different instance ids start on different rows, and
+#      one worker starts on the same row every time. Eight free rows in one
+#      tier; each worker runs alone against a fresh hub, so the first claim
+#      call it sends is its own first candidate, not the loser's second pick.
+{
+  printf '{"role":"reviewer","items":['
+  for n in 81 82 83 84 85 86 87 88; do
+    printf '{"repo":"acme/widget","number":%s,"head_sha":"h%s","author":"bob"}' "$n" "$n"
+    [[ "$n" == "88" ]] || printf ','
+  done
+  printf ']}\n'
+} >"$tmp/herd-free.json"
+first_claim() { # $1=instance host, $2=log tag
+  local first=""
+  if STUB_LANE_FILE="$tmp/herd-free.json" hub_stub "$h_events"; then
+    rm -rf "$h_state"
+    hub_worker 81 "$h_state" "$lane_agent" "$tmp/h-first-$2.log" \
+      HIVE_LANE_CLAIM_SPREAD=1 HIVE_REVIEWER_FARM_INSTANCE_HOST="$1"
+    first="$(claimed_numbers "$h_events" | cut -d' ' -f1)"
+    hub_stub_stop
+  fi
+  printf '%s' "$first"
+}
+first_a="$(first_claim pod-a a)"
+first_b="$(first_claim pod-b b)"
+first_a_again="$(first_claim pod-a a2)"
+if [[ -n "$first_a" && -n "$first_b" && "$first_a" != "$first_b" ]]; then
+  ok "two workers with different instance ids start on different rows"
+else
+  bad "workers pod-a and pod-b both started on row '${first_a:-none}' / '${first_b:-none}'"
+fi
+if [[ -n "$first_a" && "$first_a" == "$first_a_again" ]]; then
+  ok "one worker walks the same lane in the same order every pass"
+else
+  bad "worker pod-a started on '${first_a:-none}' then '${first_a_again:-none}'"
+fi
+# With the spread off both walk the listing as it is: the first listed row.
+first_listed="$(HIVE_LANE_CLAIM_SPREAD=0 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE=pod-b-worker-81 lane_claims_order <"$2" | jq -r ".items[0].number"' _ "$LANE_LIB" "$tmp/herd-free.json")"
+if [[ "$first_listed" == "81" ]]; then
+  ok "HIVE_LANE_CLAIM_SPREAD=0 walks the lane exactly as the hive listed it"
+else
+  bad "the spread-off order started on '$first_listed' (want 81)"
+fi
+
+# 12i. The order keeps the hive's priority tiers and loses no row: an
+#      end-user tier, then tier 1, then tier 2, each shuffled only inside
+#      itself, for a spread of worker instances.
+cat >"$tmp/herd-tiers.json" <<'JSON'
+{"role":"scanner","total":9,"items":[
+  {"repo":"acme/widget","number":1,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":2,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":3,"end_user":true,"priority_tier":2},
+  {"repo":"acme/widget","number":4,"priority_tier":1},
+  {"repo":"acme/widget","number":5,"priority_tier":1},
+  {"repo":"acme/widget","number":6,"priority_tier":1},
+  {"repo":"acme/widget","number":7,"priority_tier":2},
+  {"repo":"acme/widget","number":8,"priority_tier":2},
+  {"repo":"acme/widget","number":9,"priority_tier":2}
+]}
+JSON
+tier_bad=""
+tier_orders=""
+for inst in pod-a-worker-1 pod-b-worker-1 pod-c-worker-1 pod-d-worker-2 pod-e-worker-3 pod-f-worker-1; do
+  order="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE="$3" lane_claims_order <"$2" | jq -r "[.items[].number] | join(\" \")"' _ "$LANE_LIB" "$tmp/herd-tiers.json" "$inst")"
+  tier_orders+="$order"$'\n'
+  # shellcheck disable=SC2086
+  set -- $order
+  [[ "$#" == "9" ]] || tier_bad+=" $inst:count=$#"
+  [[ "$(printf '%s\n' "$1" "$2" "$3" | sort -n | tr '\n' ' ')" == "1 2 3 " ]] || tier_bad+=" $inst:tier1=$1,$2,$3"
+  [[ "$(printf '%s\n' "$4" "$5" "$6" | sort -n | tr '\n' ' ')" == "4 5 6 " ]] || tier_bad+=" $inst:tier2=$4,$5,$6"
+  [[ "$(printf '%s\n' "$7" "$8" "$9" | sort -n | tr '\n' ' ')" == "7 8 9 " ]] || tier_bad+=" $inst:tier3=$7,$8,$9"
+done
+if [[ -z "$tier_bad" ]]; then
+  ok "the per-worker order keeps every priority tier in the hive's order and drops no row"
+else
+  bad "the per-worker order crossed a priority tier:$tier_bad"
+fi
+if [[ "$(printf '%s' "$tier_orders" | sort -u | grep -c .)" -ge 3 ]]; then
+  ok "different workers get different orders inside a tier"
+else
+  bad "six workers produced fewer than three distinct orders: $(printf '%s' "$tier_orders" | tr '\n' '|')"
+fi
+# A listing the filter cannot read passes through untouched, so the caller's
+# own error handling still sees it.
+garbled="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; printf "not json" | LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order' _ "$LANE_LIB")"
+no_items="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; printf "{\"error\":\"nope\"}" | LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order' _ "$LANE_LIB" | jq -c .)"
+if [[ "$garbled" == "not json" && "$no_items" == '{"error":"nope"}' ]]; then
+  ok "a listing with no readable items passes through the order untouched"
+else
+  bad "the order rewrote an unreadable listing: '$garbled' / '$no_items'"
+fi
+
+# 12j. A row this worker's own instance still holds (unexpired) is asked for
+#      FIRST and renewed, not skipped and not left behind seven free rows.
+#      Worker 82 on host pod-d composes the instance pod-d-worker-82.
+jq -c '.items += [{"repo":"acme/widget","number":89,"head_sha":"h89","author":"bob",
+  "claimed_by":"reviewer-login#pod-d-worker-82","claim_expires_at":"2099-01-01T00:00:00Z"}]' \
+  "$tmp/herd-free.json" >"$tmp/herd-own.json"
+if STUB_LANE_FILE="$tmp/herd-own.json" hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 82 "$h_state" "$lane_agent" "$tmp/h-own.log" HIVE_LANE_CLAIM_SPREAD=1
+  if [[ "$(claimed_numbers "$h_events")" == "89 " ]] && grep -qx 'acme/widget#89' "$INVOCATIONS"; then
+    ok "a worker's own unexpired claim is asked for first and renewed, not skipped"
+  else
+    bad "own live claim: claim calls for '$(claimed_numbers "$h_events")' (want '89 '), reviewed '$(tr '\n' ' ' <"$INVOCATIONS")'"
+  fi
+  hub_stub_stop
+fi
+
+# 12k. The claim for row A is unreachable (the hub closes the connection: the
+#      worker's curl reports HTTP 000) and row B's claim succeeds IN THE SAME
+#      PASS: B is reviewed, A never is, the local claim on A is given back,
+#      and the worker does not back off.
+if STUB_DROP_NUMBERS=7 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 83 >"$tmp/h-next.log" 2>&1 &
+  next_pid=$!
+  for _ in $(seq 1 200); do
+    grep -q 'finished acme/widget#8' "$tmp/h-next.log" 2>/dev/null && break
+    sleep 0.1
+  done
+  kill "$next_pid" 2>/dev/null || true
+  wait "$next_pid" 2>/dev/null || true
+  if grep -q 'could not claim acme/widget#7: the claim endpoint was unreachable (HTTP 000); not starting the review without a confirmed hub claim, trying the next candidate' "$tmp/h-next.log" &&
+    [[ "$(cat "$INVOCATIONS")" == "acme/widget#8" ]] && [[ "$(claimed_numbers "$h_events")" == "7 8 " ]]; then
+    ok "an unreachable claim on one row is followed by a confirmed claim on the next row in the same pass"
+  else
+    bad "unreachable-then-next: claim calls '$(claimed_numbers "$h_events")', reviewed '$(tr '\n' ' ' <"$INVOCATIONS")': $(cat "$tmp/h-next.log")"
+  fi
+  if ! grep -q 'retrying the claim in' "$tmp/h-next.log" && ! grep -q 'confirmed no hub claim this pass' "$tmp/h-next.log"; then
+    ok "a pass that confirmed a claim does not back off"
+  else
+    bad "the worker backed off although a claim was confirmed: $(cat "$tmp/h-next.log")"
+  fi
+  if ! HIVE_REVIEWER_FARM_STATE="$h_state" "$CLAIM" list | grep -q 'acme_widget_7'; then
+    ok "the row whose claim went unanswered keeps no local claim"
+  else
+    bad "the unanswered row kept its local claim"
+  fi
+  hub_stub_stop
+fi
+
+# 12l. A whole pass with no confirmed claim backs off: row A unreachable, row
+#      B answers 500. No turn, both rows asked once per pass, and the wait is
+#      the claim backoff, not the poll interval.
+if STUB_DROP_NUMBERS=7 STUB_FAIL_NUMBERS=8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC=1 \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC=0 \
+    HIVE_REVIEWER_FARM_POLL_SEC=30 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 84 >"$tmp/h-pass.log" 2>&1 &
+  pass_pid=$!
+  for _ in $(seq 1 200); do
+    [[ "$(grep -c 'retrying the claim in' "$tmp/h-pass.log" 2>/dev/null || true)" -ge 2 ]] && break
+    sleep 0.1
+  done
+  kill "$pass_pid" 2>/dev/null || true
+  wait "$pass_pid" 2>/dev/null || true
+  pass_waits="$(sed -n 's/.*retrying the claim in \([0-9]*\)s .*/\1/p' "$tmp/h-pass.log" | head -2 | tr '\n' ' ')"
+  if [[ "$pass_waits" == "1 2 " ]] && [[ ! -s "$INVOCATIONS" ]] &&
+    grep -q 'confirmed no hub claim this pass (2 unconfirmed)' "$tmp/h-pass.log" &&
+    [[ "$(claimed_numbers "$h_events" | cut -d' ' -f1-4)" == "7 8 7 8" ]]; then
+    ok "a whole pass with no confirmed claim backs off with a growing wait and starts no turn"
+  else
+    bad "whole-pass failure: waits '$pass_waits' (want '1 2 '), claim calls '$(claimed_numbers "$h_events")': $(cat "$tmp/h-pass.log")"
+  fi
+  hub_stub_stop
+fi
+
+# 12m. "Held by another" is an answer, not a failure: a pass whose every claim
+#      is refused 409 never enters the claim backoff, and a 409 beside one
+#      unconfirmed claim is not counted with it.
+if STUB_HELD_NUMBERS=7,8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"; mkdir -p "$h_state/claims"
+  env -u HIVE_REVIEWER_FARM_GATE_FILE -u HIVE_REVIEWER_FARM_QUEUE_FILE \
+    -u HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST=pod-d \
+    HIVE_REVIEWER_FARM_STATE="$h_state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$lane_agent" \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC=1 \
+    HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC=0 \
+    HIVE_REVIEWER_FARM_POLL_SEC=1 \
+    HIVE_URL="http://127.0.0.1:$hub_port" \
+    "$FARM" worker 85 >"$tmp/h-409.log" 2>&1 &
+  held_pid=$!
+  for _ in $(seq 1 200); do
+    [[ "$(grep -c 'found no reviewable' "$tmp/h-409.log" 2>/dev/null || true)" -ge 2 ]] && break
+    sleep 0.1
+  done
+  kill "$held_pid" 2>/dev/null || true
+  wait "$held_pid" 2>/dev/null || true
+  if [[ "$(grep -c 'found no reviewable' "$tmp/h-409.log")" -ge 2 ]] &&
+    grep -q 'skipped acme/widget#7: another holder has it in the hive' "$tmp/h-409.log" &&
+    ! grep -q 'retrying the claim in' "$tmp/h-409.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a pass refused 409 on every row polls again and never enters the claim backoff"
+  else
+    bad "409-only passes were treated as failures: $(cat "$tmp/h-409.log")"
+  fi
+  hub_stub_stop
+fi
+if STUB_DROP_NUMBERS=7 STUB_HELD_NUMBERS=8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 86 "$h_state" "$lane_agent" "$tmp/h-mixed.log"
+  if grep -q 'confirmed no hub claim this pass (1 unconfirmed)' "$tmp/h-mixed.log" &&
+    grep -q 'skipped acme/widget#8: another holder has it in the hive' "$tmp/h-mixed.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a 409 is not counted with the unconfirmed claims of its pass"
+  else
+    bad "a 409 was counted as an unconfirmed claim: $(cat "$tmp/h-mixed.log")"
+  fi
+  hub_stub_stop
 fi
 
 # ── 13. a stopped worker signs off ─────────────────────────────────────────
