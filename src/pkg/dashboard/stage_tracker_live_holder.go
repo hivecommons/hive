@@ -34,7 +34,7 @@ import (
 const stageTrackerRemediatingWord = "Remediating"
 
 // Sources of a live holder, in the order the presentation prefers them: an
-// explicit claim beats a heartbeat beat the display roster.
+// explicit claim beats a heartbeat, and a heartbeat beats the display roster.
 const (
 	stageTrackerLiveHolderClaimSource    = "role-work-claim"
 	stageTrackerLiveHolderPresenceSource = "worker-presence"
@@ -55,7 +55,7 @@ type StageTrackerLiveHolder struct {
 }
 
 // Name is the holder in the words the left menu groups by:
-// "@alice's scanner clanker". A login-only holder keeps just the login.
+// "@alice's scanner clanker". A login-only holder reads "@alice's clanker".
 func (h *StageTrackerLiveHolder) Name() string {
 	if h == nil || strings.TrimSpace(h.Login) == "" {
 		return ""
@@ -177,7 +177,10 @@ func splitLaneClaimHolder(holder string) (login, instance string) {
 // stageTrackerApplyLiveHolderPresentation is the one presentation pass for
 // the live-holder rule. It runs after the activity/remediation and reauthor
 // passes (so their author-owned words cannot win) and before the human
-// counts (so a held row is not counted as waiting on a person).
+// counts, so a held clanker-authored row is not counted as waiting on a
+// person; a held human-authored row keeps its Needs-human count (the pass
+// clears Adoption and Presence but not AuthorKind), which is the
+// conservative direction — the ask stays visible.
 //
 // For every 070/072 PR with a live holder it:
 //   - sets the chevron/caption state word to Remediating, naming the holder
@@ -226,9 +229,10 @@ func (s *Server) stageTrackerApplyLiveHolderPresentation(items []StageTrackerIte
 		it.WaitingOnYou = false
 		it.WaitKind = ""
 		// No takeover while a live worker holds it. Clearing the payload
-		// facts is what makes the SPA's adopt predicate
-		// (stageTrackerAdoptNowOffered / stageTrackerAdoptOffered) return
-		// false, so no second predicate is added here.
+		// facts is what makes the SPA's own predicates return false —
+		// stageTrackerAdoptOffered reads item.adoption, and
+		// stageTrackerTakeoverActions returns nothing without item.takeover
+		// (both tracker-words.js) — so no second predicate is added here.
 		it.Adoption = nil
 		it.Takeover = nil
 		it.Adoptable = false
