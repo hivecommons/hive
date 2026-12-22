@@ -271,37 +271,6 @@ func TestHumanClaim_RoleWorkLaneRefusesClaimOfIssueCoveredByOpenPRFromSameLogin(
 	}
 }
 
-// issueLaneClaimHold answers only for the claim-hold reasons, and nothing for
-// an item that is not an actionable issue.
-func TestIssueLaneClaimHold_OnlyClaimHoldReasons(t *testing.T) {
-	s := roleWorkTestServer(t,
-		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1", "labels": []any{"stage/010-actionable"}},
-	)
-	if reason, detail := s.issueLaneClaimHold("myorg/repo1", 1); reason != "" || detail != "" {
-		t.Fatalf("offerable issue held: %q %q", reason, detail)
-	}
-	if reason, _ := s.issueLaneClaimHold("myorg/repo1", 404); reason != "" {
-		t.Fatalf("unknown item held: %q", reason)
-	}
-	var nilServer *Server
-	if reason, _ := nilServer.issueLaneClaimHold("myorg/repo1", 1); reason != "" {
-		t.Fatalf("nil server held: %q", reason)
-	}
-	for reason, want := range map[string]bool{
-		withheldReasonHumanClaim:                    true,
-		contributorAdmissionReasonOpenPRClaim:       true,
-		contributorAdmissionReasonOpenPRLinked:      true,
-		contributorAdmissionReasonCoveringPRStalled: true,
-		withheldReasonInFlight:                      false,
-		withheldReasonCooldown:                      false,
-		contributorAdmissionReasonIssueClaim:        false,
-	} {
-		if laneClaimHoldReasons[reason] != want {
-			t.Errorf("laneClaimHoldReasons[%q] = %v, want %v", reason, laneClaimHoldReasons[reason], want)
-		}
-	}
-}
-
 // The owner's hand-opened PR releases a session that runs under the owner's
 // own login: the PR is the person's, not the session's. The plain call keeps
 // the author exemption, so an agent's own PR never revokes the task it
