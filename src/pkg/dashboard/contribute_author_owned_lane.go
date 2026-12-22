@@ -197,6 +197,14 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 	if !stageTrackerAuthorOwnedLaneOfferable(it, presence) {
 		return authorOwnedLaneVerdict{skip: true}
 	}
+	if rec, exhausted, _ := claims.noProgressAt(role, it.Repo, it.Number, it.Head); exhausted {
+		// The lane already spent its turns on this head and none of them
+		// pushed (or a worker said it cannot push here at all). Offering it
+		// again only buys the same turn, and the same comment on the pull
+		// request, once more (hivecommons/hive#25999): it stays lane work,
+		// withheld under its own reason until the head moves.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
+	}
 	return authorOwnedLaneVerdict{admitted: true}
 }
 
@@ -211,7 +219,13 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 	if it.FromFork && !it.MaintainerCanModify || stageTrackerAuthorOwnedLaneHold(it) != "" {
 		return false
 	}
-	if claims := s.clankerLaneClaims(); claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+	claims := s.clankerLaneClaims()
+	if claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+		return false
+	}
+	if _, exhausted := claims.noProgressExhaustedAnyRole(it.Repo, it.Number, it.Head); exhausted {
+		// The lane gave up on this head: the caption must not promise a
+		// pickup that no claim would be granted (hivecommons/hive#25999).
 		return false
 	}
 	return stageTrackerAuthorOwnedLaneOfferable(it, s.stageTrackerPresence())

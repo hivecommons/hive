@@ -1,0 +1,558 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// Lane turns that end without a new head (hivecommons/hive#25999).
+//
+// The fixture is the row measured on the hive's own hive on 2026-12-22: one
+// author-owned rework pull request at stage 072, conflicting, with review
+// findings on its head, that three scanner farm workers claimed at the same
+// head within 22 minutes. Each released "completed" with no head and the lane
+// offered the head to the next worker at once.
+
+const (
+	noProgressFixtureRepo   = "hivecommons/pluk"
+	noProgressFixtureNumber = 642
+	noProgressFixtureHead   = "88fe6f5b3437e3809c64d7a211993afe72bf00c2"
+	noProgressFixtureAuthor = "hanthor"
+)
+
+// noProgressFixtureRow is the measured tracker row. rebaseExhausted false is
+// the row as it was read (the rebase loop still "waiting for scanner");
+// true is the row once that loop gives up, which is when the lane offers the
+// head again.
+func noProgressFixtureRow(rebaseExhausted bool) StageTrackerItem {
+	rebase := &StageTrackerRebase{Attempt: 2, Max: 2, Head: "88fe6f5", Text: "Rebasing · attempt 2/2 · waiting for scanner 65m"}
+	if rebaseExhausted {
+		rebase.Exhausted = true
+		rebase.Text = "Rebase failed · 2/2 — needs a person"
+	}
+	return StageTrackerItem{
+		Kind: "pr", Repo: noProgressFixtureRepo, Number: noProgressFixtureNumber,
+		Title:  "feat: drive libghostty sessions as well as tmux ones",
+		Author: noProgressFixtureAuthor, AuthorKind: authorKindClanker,
+		Head:       noProgressFixtureHead,
+		Stage:      stagelabels.ReturnedToContributor.Number(),
+		StageLabel: "stage/072-returned-to-contributor",
+		Reason:     "label:needs-rebase",
+		Labels:     []string{"size/XXL", "needs-rebase", "dco", "stage/072-returned-to-contributor"},
+		Modifiers:  []string{"needs-rebase"},
+		CIActivity: &StageTrackerActivity{Head: noProgressFixtureHead, State: "passing"},
+		ReviewActivity: &StageTrackerActivity{
+			Head: noProgressFixtureHead, State: "changes_requested",
+		},
+		Rework: &StageTrackerRework{
+			State: reworkStatePushed, Actor: noProgressFixtureAuthor, Evidence: reworkEvidenceCommit,
+			Head: noProgressFixtureHead, OwedBy: reworkOwedByAuthor, Reasked: true,
+		},
+		Rebase: rebase,
+	}
+}
+
+// noProgressFixtureServer is a hive where the fixture's author is an owner
+// identity with a registered relay that is offline, as measured.
+func noProgressFixtureServer(t *testing.T) *Server {
+	t.Helper()
+	s := localClankerTestServer(t)
+	s.deps.OwnerLogin = func(login string) bool { return login == noProgressFixtureAuthor }
+	s.presenceLookup = func(string) (automerge.ContributorPresence, bool) {
+		return automerge.ContributorPresence{Registered: true, Online: false}, true
+	}
+	return s
+}
+
+// noProgressTurn is one worker turn as the farm ran it: claim, the head the
+// claim was taken at, then a release with the given outcome and reason and no
+// pushed head.
+func noProgressTurn(t *testing.T, st *clankerLaneClaimStore, holder, head, outcome, reason string) {
+	t.Helper()
+	if _, status, _ := st.Claim("scanner", noProgressFixtureRepo, noProgressFixtureNumber, string(clankerLaneIssues), holder); status != "claimed" {
+		t.Fatalf("claim by %s = %q, want claimed", holder, status)
+	}
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, holder, head)
+	if status, _, settled := st.ReleaseWithOutcome("scanner", noProgressFixtureRepo, noProgressFixtureNumber, holder, outcome, reason, ""); status != "released" || settled {
+		t.Fatalf("release by %s = %q settled=%v, want released and not settled", holder, status, settled)
+	}
+}
+
+// The measured loop, replayed against the lane's one admission verdict: the
+// head is offered for the first turns, then withheld under its own reason,
+// refused at claim time, and offered again only when the head moves.
+func TestNoProgressBoundsReofferOfTheMeasuredRow(t *testing.T) {
+	s := noProgressFixtureServer(t)
+	claims := s.clankerLaneClaims()
+	presence := s.stageTrackerPresence()
+	row := noProgressFixtureRow(true)
+	verdict := func() authorOwnedLaneVerdict {
+		return s.authorOwnedReworkLaneVerdict(row, "scanner", presence, claims)
+	}
+
+	if v := verdict(); !v.admitted {
+		t.Fatalf("before any turn the row must be offered: %+v", v)
+	}
+	if !s.stageTrackerPoolOffered(row) {
+		t.Fatal("before any turn the board must say the lane offers the row")
+	}
+
+	// 05:32Z: the first worker finishes without a push.
+	noProgressTurn(t, claims, "clubanderson#farm-1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	if v := verdict(); !v.admitted {
+		t.Fatalf("one turn without a push is below the default cap of %d: %+v", config.DefaultClankerLaneNoProgressCap, v)
+	}
+	if rec, exhausted, ok := claims.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); !ok || exhausted || rec.Turns != 1 {
+		t.Fatalf("after one turn: rec=%+v exhausted=%v ok=%v, want 1 turn, not exhausted", rec, exhausted, ok)
+	}
+
+	// 05:48Z: the second worker does the same. The 05:54Z claim must not happen.
+	noProgressTurn(t, claims, "clubanderson#farm-2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	v := verdict()
+	if v.admitted || v.skip || v.withheldReason != withheldReasonNoProgress {
+		t.Fatalf("after %d turns without a push the head must be withheld as %q, got %+v", config.DefaultClankerLaneNoProgressCap, withheldReasonNoProgress, v)
+	}
+	if !strings.Contains(v.detail, "2 clanker turns") || !strings.Contains(v.detail, "88fe6f5") {
+		t.Fatalf("detail = %q, want the turn count and the short head", v.detail)
+	}
+	if s.stageTrackerPoolOffered(row) {
+		t.Fatal("the board still says the lane offers a head the lane withholds")
+	}
+	// A different role's lane has its own count.
+	if v := s.authorOwnedReworkLaneVerdict(row, "strategist", presence, claims); !v.admitted {
+		t.Fatalf("another role's lane must not inherit the scanner lane's count: %+v", v)
+	}
+
+	// A new head is new work: the count does not carry over.
+	moved := row
+	moved.Head = "0123456789abcdef0123456789abcdef01234567"
+	moved.Rework, moved.Rebase = nil, nil
+	if v := s.authorOwnedReworkLaneVerdict(moved, "scanner", presence, claims); !v.admitted {
+		t.Fatalf("a new head must be offered again: %+v", v)
+	}
+	if !s.stageTrackerPoolOffered(moved) {
+		t.Fatal("the board must say the lane offers the new head")
+	}
+}
+
+// The row exactly as measured is held by the rebase loop the hive still
+// counts as in hand; the no-progress reason must not replace that hold.
+func TestNoProgressDoesNotReplaceAnInHandHold(t *testing.T) {
+	s := noProgressFixtureServer(t)
+	claims := s.clankerLaneClaims()
+	noProgressTurn(t, claims, "clubanderson#farm-1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, claims, "clubanderson#farm-2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	v := s.authorOwnedReworkLaneVerdict(noProgressFixtureRow(false), "scanner", s.stageTrackerPresence(), claims)
+	if v.withheldReason != withheldReasonInFlight {
+		t.Fatalf("a row its rebase loop holds reads in_flight first, got %+v", v)
+	}
+}
+
+// What counts as a turn that ended without a head, and what does not.
+func TestNoProgressCountsOnlyFinishedTurnsOnTheClaimedHead(t *testing.T) {
+	const otherHead = "ffffffffffffffffffffffffffffffffffffffff"
+	cases := []struct {
+		name          string
+		run           func(t *testing.T, st *clankerLaneClaimStore)
+		wantTurns     int
+		wantExhausted bool
+		wantOK        bool
+	}{
+		{
+			name: "a completed turn with no head counts",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+			},
+			wantTurns: 1, wantOK: true,
+		},
+		{
+			name: "a failed turn counts",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeFailed, "")
+			},
+			wantTurns: 1, wantOK: true,
+		},
+		{
+			name: "the relay's explicit no_head counts whatever the outcome says",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, "", clankerLaneReleaseNoHead)
+			},
+			wantTurns: 1, wantOK: true,
+		},
+		{
+			name: "an abandoned turn is not a finished turn",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, "abandoned", "")
+				noProgressTurn(t, st, "w2", noProgressFixtureHead, "abandoned", "")
+				noProgressTurn(t, st, "w3", noProgressFixtureHead, "", "")
+			},
+		},
+		{
+			name: "a claim with no recorded head (an issue) is never counted",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", "", clankerLaneOutcomeCompleted, "")
+				noProgressTurn(t, st, "w2", "", clankerLaneOutcomeCompleted, "")
+			},
+		},
+		{
+			name: "not_writable withholds the head in one release",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, clankerLaneReleaseNotWritable)
+			},
+			wantTurns: 1, wantExhausted: true, wantOK: true,
+		},
+		{
+			name: "two finished turns reach the default cap",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+				noProgressTurn(t, st, "w2", noProgressFixtureHead, clankerLaneOutcomeFailed, "")
+			},
+			wantTurns: 2, wantExhausted: true, wantOK: true,
+		},
+		{
+			name: "a release that reports a pushed head clears the count",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+				st.Claim("scanner", noProgressFixtureRepo, noProgressFixtureNumber, string(clankerLaneIssues), "w2")
+				st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w2", noProgressFixtureHead)
+				if _, _, settled := st.ReleaseWithOutcome("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w2", clankerLaneOutcomeCompleted, clankerLaneReleaseHeadPushed, otherHead); !settled {
+					t.Fatal("a head_pushed release must settle")
+				}
+			},
+		},
+		{
+			name: "a turn on a new head starts from one",
+			run: func(t *testing.T, st *clankerLaneClaimStore) {
+				noProgressTurn(t, st, "w1", otherHead, clankerLaneOutcomeCompleted, "")
+				noProgressTurn(t, st, "w2", otherHead, clankerLaneOutcomeCompleted, "")
+				noProgressTurn(t, st, "w3", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+			},
+			wantTurns: 1, wantOK: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newClankerLaneClaimStore()
+			tc.run(t, st)
+			rec, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead)
+			if ok != tc.wantOK || exhausted != tc.wantExhausted || rec.Turns != tc.wantTurns {
+				t.Fatalf("noProgressAt = %+v exhausted=%v ok=%v, want turns=%d exhausted=%v ok=%v", rec, exhausted, ok, tc.wantTurns, tc.wantExhausted, tc.wantOK)
+			}
+			if _, any := st.noProgressExhaustedAnyRole(noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); any != tc.wantExhausted {
+				t.Fatalf("any-role exhausted = %v, want %v", any, tc.wantExhausted)
+			}
+		})
+	}
+}
+
+// The record speaks only for the head it names, an unknown head keeps it, and
+// it lapses after the retention window.
+func TestNoProgressRecordScope(t *testing.T) {
+	st := newClankerLaneClaimStore()
+	now := time.Date(2026, 12, 22, 5, 32, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, st, "w2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+
+	if _, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "aaaa"); ok || exhausted {
+		t.Fatal("a record for another head must not withhold the current one")
+	}
+	if _, any := st.noProgressExhaustedAnyRole(noProgressFixtureRepo, noProgressFixtureNumber, "aaaa"); any {
+		t.Fatal("any-role: a record for another head must not withhold the current one")
+	}
+	if _, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, ""); !ok || !exhausted {
+		t.Fatal("an unknown current head keeps the record: silence is not new work")
+	}
+	if _, exhausted, ok := st.noProgressAt("scanner", "HiveCommons/Pluk", noProgressFixtureNumber, strings.ToUpper(noProgressFixtureHead)); !ok || !exhausted {
+		t.Fatal("repo and head spelling must not open a second count")
+	}
+	if _, any := st.noProgressExhaustedAnyRole(noProgressFixtureRepo, noProgressFixtureNumber+1, noProgressFixtureHead); any {
+		t.Fatal("another item must not be withheld")
+	}
+	if _, any := st.noProgressExhaustedAnyRole("hivecommons/other", noProgressFixtureNumber, noProgressFixtureHead); any {
+		t.Fatal("the same number in another repository must not be withheld")
+	}
+
+	now = now.Add(clankerLaneNoProgressRetention - time.Second)
+	if _, exhausted, _ := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); !exhausted {
+		t.Fatal("inside the retention window the head stays withheld")
+	}
+	now = now.Add(time.Second)
+	if _, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); ok || exhausted {
+		t.Fatal("at the retention window the record lapses")
+	}
+	if _, any := st.noProgressExhaustedAnyRole(noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); any {
+		t.Fatal("any-role: at the retention window the record lapses")
+	}
+	if got := st.livingNoProgressLocked(now); len(got) != 0 {
+		t.Fatalf("a lapsed record must not be persisted: %+v", got)
+	}
+}
+
+// The cap is the operator's knob: the live source wins, then the fixed value,
+// then the default; a non-positive value never disables the bound.
+func TestNoProgressCapIsConfigurable(t *testing.T) {
+	if got := clankerLaneNoProgressCapFromConfig(nil); got != config.DefaultClankerLaneNoProgressCap {
+		t.Fatalf("nil config cap = %d, want the default %d", got, config.DefaultClankerLaneNoProgressCap)
+	}
+	cfg := &config.Config{}
+	if got := clankerLaneNoProgressCapFromConfig(cfg); got != config.DefaultClankerLaneNoProgressCap {
+		t.Fatalf("unset cap = %d, want the default", got)
+	}
+	cfg.Hub.ClankerLaneNoProgressCap = -3
+	if got := clankerLaneNoProgressCapFromConfig(cfg); got != config.DefaultClankerLaneNoProgressCap {
+		t.Fatalf("negative cap = %d, want the default", got)
+	}
+	cfg.Hub.ClankerLaneNoProgressCap = 5
+	if got := clankerLaneNoProgressCapFromConfig(cfg); got != 5 {
+		t.Fatalf("configured cap = %d, want 5", got)
+	}
+
+	var nilStore *clankerLaneClaimStore
+	if got := nilStore.noProgressCapValue(); got != config.DefaultClankerLaneNoProgressCap {
+		t.Fatalf("nil store cap = %d", got)
+	}
+	st := newClankerLaneClaimStore()
+	st.noProgressCap = 3
+	if got := st.noProgressCapValue(); got != 3 {
+		t.Fatalf("fixed cap = %d, want 3", got)
+	}
+	live := 1
+	st.noProgressCapSource = func() int { return live }
+	noProgressTurn(t, st, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	if _, exhausted, _ := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); !exhausted {
+		t.Fatal("cap 1: one turn withholds the head")
+	}
+	// Hot reload: a raised cap applies to the next read, no restart.
+	live = 3
+	if _, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); !ok || exhausted {
+		t.Fatal("cap 3: one turn is still offered")
+	}
+	// A source that answers zero falls back to the fixed value.
+	live = 0
+	if got := st.noProgressCapValue(); got != 3 {
+		t.Fatalf("zero source cap = %d, want the fixed 3", got)
+	}
+}
+
+// bindClaimHead records the head once, for the claim's own holder only.
+func TestBindClaimHeadIsHolderOwnedAndSticky(t *testing.T) {
+	st := newClankerLaneClaimStore()
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", noProgressFixtureHead) // no claim: nothing to bind
+	if _, ok := st.claimRecord("scanner", noProgressFixtureRepo, noProgressFixtureNumber); ok {
+		t.Fatal("binding a head must not create a claim")
+	}
+	st.Claim("scanner", noProgressFixtureRepo, noProgressFixtureNumber, string(clankerLaneIssues), "w1")
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "intruder", "ffff")
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", "  ")
+	if rec, _ := st.claimRecord("scanner", noProgressFixtureRepo, noProgressFixtureNumber); rec.HeadSHA != "" {
+		t.Fatalf("another holder or a blank head bound %q", rec.HeadSHA)
+	}
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", noProgressFixtureHead)
+	// A renewal after the worker's own push must not move the head the turn
+	// started from.
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", "ffff")
+	if rec, _ := st.claimRecord("scanner", noProgressFixtureRepo, noProgressFixtureNumber); rec.HeadSHA != noProgressFixtureHead {
+		t.Fatalf("bound head = %q, want the first one %q", rec.HeadSHA, noProgressFixtureHead)
+	}
+	var nilStore *clankerLaneClaimStore
+	nilStore.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", noProgressFixtureHead) // must not panic
+}
+
+// The count lives in the durable ledger: a restart must not hand the head out
+// again, and the bound head survives with its claim.
+func TestNoProgressSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), clankerLaneClaimsFileName)
+	first := newClankerLaneClaimStore()
+	first.setLedgerPath(path)
+	noProgressTurn(t, first, "w1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, first, "w2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	first.Claim("scanner", noProgressFixtureRepo, noProgressFixtureNumber+1, string(clankerLaneIssues), "w3")
+	first.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber+1, "w3", "abc123")
+
+	second := newClankerLaneClaimStore()
+	second.setLedgerPath(path)
+	rec, exhausted, ok := second.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead)
+	if !ok || !exhausted || rec.Turns != 2 || rec.Holder != "w2" {
+		t.Fatalf("after restart: rec=%+v exhausted=%v ok=%v, want 2 turns, exhausted, last holder w2", rec, exhausted, ok)
+	}
+	if claim, ok := second.claimRecord("scanner", noProgressFixtureRepo, noProgressFixtureNumber+1); !ok || claim.HeadSHA != "abc123" {
+		t.Fatalf("bound head after restart = %+v ok=%v", claim, ok)
+	}
+}
+
+// The withheld row and the board speak the lane's vocabulary.
+func TestNoProgressWithheldVocabulary(t *testing.T) {
+	if got := withheldFilteredKey(withheldReasonNoProgress); got != filterExcluded {
+		t.Fatalf("filtered key = %q, want %q", got, filterExcluded)
+	}
+	if got := withheldShortPhrase(AdmissionWithheldItem{Reason: withheldReasonNoProgress}); got != "no progress on this head" {
+		t.Fatalf("short phrase = %q", got)
+	}
+	if withheldReasonLabels[withheldReasonNoProgress] == "" || withheldReasonTags[withheldReasonNoProgress] == "" {
+		t.Fatal("no_progress needs a label and a tag")
+	}
+	turns := clankerLaneNoProgressDetail(clankerLaneNoProgress{HeadSHA: noProgressFixtureHead, Turns: 2})
+	cannot := clankerLaneNoProgressDetail(clankerLaneNoProgress{HeadSHA: noProgressFixtureHead, Turns: 1, CannotAct: true})
+	if !strings.Contains(turns, "2 clanker turns") || strings.Contains(turns, "cannot push") {
+		t.Fatalf("turns detail = %q", turns)
+	}
+	if !strings.Contains(cannot, "cannot push") || !strings.Contains(cannot, "88fe6f5") {
+		t.Fatalf("cannot-act detail = %q", cannot)
+	}
+	if a, b := stageTrackerLaneNoProgressText(clankerLaneNoProgress{Turns: 2}), stageTrackerLaneNoProgressText(clankerLaneNoProgress{Turns: 1, CannotAct: true}); !strings.Contains(a, "2 clanker turns") || !strings.Contains(b, "cannot push") {
+		t.Fatalf("row text = %q / %q", a, b)
+	}
+}
+
+// The board row says the lane gave up, and only on the row it applies to.
+func TestNoProgressIsVisibleOnTheTrackerRow(t *testing.T) {
+	s := noProgressFixtureServer(t)
+	claims := s.clankerLaneClaims()
+	row := noProgressFixtureRow(true)
+	row.Adoption = &StageTrackerAdoption{Author: noProgressFixtureAuthor, BlockedBy: stagelabels.AdoptBlockedAuthorPerson, Text: "author-owned"}
+
+	s.stageTrackerApplyLaneNoProgress(&row)
+	if row.Adoption.LaneNoProgress != "" || row.Adoption.Text != "author-owned" {
+		t.Fatalf("a head the lane still offers must not be marked: %+v", row.Adoption)
+	}
+
+	noProgressTurn(t, claims, "clubanderson#farm-1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, claims, "clubanderson#farm-2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	s.stageTrackerApplyLaneNoProgress(&row)
+	if !strings.Contains(row.Adoption.LaneNoProgress, "2 clanker turns ended on this head without a push") {
+		t.Fatalf("lane_no_progress = %q", row.Adoption.LaneNoProgress)
+	}
+	if !strings.HasPrefix(row.Adoption.Text, "author-owned; ") || !strings.Contains(row.Adoption.Text, "a person decides") {
+		t.Fatalf("text = %q, want the pill to keep its words and add the give-up", row.Adoption.Text)
+	}
+
+	bare := noProgressFixtureRow(true)
+	bare.Adoption = &StageTrackerAdoption{}
+	s.stageTrackerApplyLaneNoProgress(&bare)
+	if bare.Adoption.Text != bare.Adoption.LaneNoProgress || bare.Adoption.Text == "" {
+		t.Fatalf("an empty pill takes the sentence as it is: %+v", bare.Adoption)
+	}
+
+	// Rows the rule does not cover are left alone.
+	stranger := noProgressFixtureRow(true)
+	stranger.Author = "stranger"
+	stranger.Adoption = &StageTrackerAdoption{Text: "x"}
+	issue := noProgressFixtureRow(true)
+	issue.Kind = "issue"
+	issue.Adoption = &StageTrackerAdoption{Text: "x"}
+	otherStage := noProgressFixtureRow(true)
+	otherStage.Stage = stagelabels.NeedsAuthor.Number()
+	otherStage.Adoption = &StageTrackerAdoption{Text: "x"}
+	for name, it := range map[string]*StageTrackerItem{"not author-owned": &stranger, "an issue": &issue, "another stage": &otherStage} {
+		s.stageTrackerApplyLaneNoProgress(it)
+		if it.Adoption.LaneNoProgress != "" || it.Adoption.Text != "x" {
+			t.Fatalf("%s: marked %+v", name, it.Adoption)
+		}
+	}
+	noAdoption := noProgressFixtureRow(true)
+	s.stageTrackerApplyLaneNoProgress(&noAdoption) // must not panic
+	s.stageTrackerApplyLaneNoProgress(nil)
+}
+
+// End to end over the HTTP surface a farm worker uses: two claim / release
+// rounds with no head on an author-owned rework row, then the lane withholds
+// it by name and the claim endpoint refuses it.
+func TestRoleWorkNoProgressOverHTTP(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	writeContributorProfileForTest(t, &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"})
+	const repo, number = "hivecommons/hive", 25724
+	if got := s.lanePRHead(context.Background(), repo, number); got != "aaa" {
+		t.Fatalf("lanePRHead = %q, want the tracker's head aaa", got)
+	}
+	if got := s.lanePRHead(context.Background(), repo, 4242); got != "" {
+		t.Fatalf("lanePRHead of an unknown item = %q, want empty", got)
+	}
+
+	turn := func(instance string, wantTurns int, wantWithheld bool) {
+		t.Helper()
+		body := map[string]any{"role": "scanner", "repo": repo, "number": number, "instance": instance}
+		if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", body); rec.Code != http.StatusOK {
+			t.Fatalf("claim by %s: %d %s", instance, rec.Code, rec.Body.String())
+		}
+		if claim, ok := s.clankerLaneClaims().claimRecord("scanner", repo, number); !ok || claim.HeadSHA != "aaa" {
+			t.Fatalf("claim by %s did not record the head it was taken at: %+v ok=%v", instance, claim, ok)
+		}
+		body["outcome"] = clankerLaneOutcomeCompleted
+		rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice", body)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("release by %s: %d %s (%v)", instance, rec.Code, rec.Body.String(), err)
+		}
+		if out["no_progress_turns"] != float64(wantTurns) || out["no_progress_withheld"] != wantWithheld || out["no_progress_head"] != "aaa" {
+			t.Fatalf("release answer by %s = %v, want %d turn(s), withheld=%v at head aaa", instance, out, wantTurns, wantWithheld)
+		}
+	}
+	turn("farm-1", 1, false)
+	if resp := readLane(t, s, "alice"); !laneOffers(resp, number) {
+		t.Fatalf("one turn without a push must leave the head on offer: %+v", resp.Items)
+	}
+	turn("farm-2", 2, true)
+
+	resp := readLane(t, s, "alice")
+	if laneOffers(resp, number) {
+		t.Fatalf("the head was offered a third time: %+v", resp.Items)
+	}
+	var row *clankerRoleWorkWithheld
+	for i := range resp.Withheld {
+		if resp.Withheld[i].Number == number {
+			row = &resp.Withheld[i]
+		}
+	}
+	if row == nil || row.Reason != withheldReasonNoProgress || row.Filtered != filterExcluded {
+		t.Fatalf("withheld row = %+v, want reason %q filtered %q", row, withheldReasonNoProgress, filterExcluded)
+	}
+	// The other offerable row is untouched.
+	if !laneOffers(resp, 25813) {
+		t.Fatalf("an unrelated row left the lane: %+v", resp.Items)
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "scanner", "repo": repo, "number": number, "instance": "farm-3"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") {
+		t.Fatalf("third claim = %d %s, want 409 not_in_lane", rec.Code, rec.Body.String())
+	}
+}
+
+// A release that pushed a head answers with no no-progress fields.
+func TestRoleWorkReleaseAfterPushHasNoNoProgressFields(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	writeContributorProfileForTest(t, &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"})
+	body := map[string]any{"role": "scanner", "repo": "hivecommons/hive", "number": 25724}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", body); rec.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
+	}
+	body["outcome"], body["reason"], body["head_sha"] = clankerLaneOutcomeCompleted, clankerLaneReleaseHeadPushed, "newhead"
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/release", "alice", body)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out["settled"] != true {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if _, has := out["no_progress_turns"]; has {
+		t.Fatalf("a pushed head is progress: %v", out)
+	}
+}
+
+func laneOffers(resp clankerRoleWorkResponse, number int) bool {
+	for _, it := range resp.Items {
+		if it.Number == number {
+			return true
+		}
+	}
+	return false
+}

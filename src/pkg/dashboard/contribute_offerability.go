@@ -338,6 +338,9 @@ func withheldFilteredKey(reason string) string {
 		// Not offered at all: the aggregate verdict already answered this
 		// head. "excluded" is the relay's existing key for that class.
 		return filterExcluded
+	case withheldReasonNoProgress:
+		// Not offered at all on this head: the lane's turns on it are spent.
+		return filterExcluded
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
@@ -387,6 +390,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "already in flight"
 	case withheldReasonOwnerWorking:
 		return "owner is working it"
+	case withheldReasonNoProgress:
+		return "no progress on this head"
 	case filterOperatorHold:
 		return "operator hold"
 	case withheldReasonCooldown:

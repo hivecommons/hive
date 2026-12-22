@@ -35,7 +35,13 @@ const (
 	// MinClankerLaneClaimTTLS is the floor the loader accepts. Below it a
 	// single slow renewal round trip would lose a claim that is still being
 	// worked, which reads as duplicate work rather than as recovery.
-	MinClankerLaneClaimTTLS           = 15
+	MinClankerLaneClaimTTLS = 15
+	// DefaultClankerLaneNoProgressCap is how many lane turns may end on one
+	// head of a pull request without a push before the lane stops offering
+	// that head, when hub.clanker_lane_no_progress_cap is unset. Two leaves
+	// room for one turn lost to a transient failure and still stops the
+	// third identical turn.
+	DefaultClankerLaneNoProgressCap   = 2
 	DefaultEvalIntervalMaxS           = 1800
 	DefaultEvalIntervalWebhookS       = 900
 	DefaultWebhookWakeDebounceS       = 10

@@ -45,6 +45,9 @@ type clankerLaneClaimLedgerFile struct {
 	Claims   []clankerLaneClaim               `json:"claims,omitempty"`
 	Settled  map[string]clankerLaneSettlement `json:"settled,omitempty"`
 	Releases []clankerLaneReleaseRecord       `json:"releases,omitempty"`
+	// NoProgress is additive (hivecommons/hive#25999): a ledger written
+	// before it simply has none.
+	NoProgress map[string]clankerLaneNoProgress `json:"no_progress,omitempty"`
 }
 
 // setLedgerPath points the store at its durable ledger file and loads
@@ -122,6 +125,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.claims = claims
 	st.settled = settled
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
+	st.noProgress = file.NoProgress
 }
 
 // rememberStatLocked records the ledger file's stat after a read. fi nil
@@ -224,6 +228,8 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		Claims:   claims,
 		Settled:  settled,
 		Releases: st.releaseLog,
+		// Records past retention are dropped on write.
+		NoProgress: st.livingNoProgressLocked(st.now()),
 	}, "", "  ")
 	if err != nil {
 		slog.Error("lane claim ledger marshal failed", "error", err)

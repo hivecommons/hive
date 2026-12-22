@@ -71,6 +71,12 @@ const (
 	// (measured live, 2026-12-21). The value stays in the snake_case wire
 	// vocabulary the other reason codes use.
 	withheldReasonOwnerWorking = "owner_working"
+	// withheldReasonNoProgress: a pull request on a fixing lane whose current
+	// head already had its share of clanker turns and none of them pushed, or
+	// whose branch a worker reported it cannot push to
+	// (clanker_lane_no_progress.go, hivecommons/hive#25999). The head is not
+	// offered again until it moves.
+	withheldReasonNoProgress = "no_progress"
 	// withheldReasonContributorFilter: the hub's title / author / label
 	// contributor filters rejected the candidate.
 	withheldReasonContributorFilter = "contributor_filter"
@@ -146,6 +152,7 @@ var withheldReasonLabels = map[string]string{
 	withheldReasonFailureCooldown:               "Failure cooldown",
 	withheldReasonInFlight:                      "Already in flight",
 	withheldReasonOwnerWorking:                  "The owner's live clanker is working it",
+	withheldReasonNoProgress:                    "Clanker turns ended on this head without a push; waiting for a new head or a person",
 	withheldReasonContributorFilter:             "Rejected by a contributor filter",
 	withheldReasonAssignedToOther:               "Assigned to another contributor",
 	withheldReasonLiveGate:                      "Live check refused this issue moments ago",
@@ -204,6 +211,7 @@ var withheldReasonTags = map[string]string{
 	withheldReasonFailureCooldown:               "Failed recently",
 	withheldReasonInFlight:                      "Agent working",
 	withheldReasonOwnerWorking:                  "Owner's clanker working",
+	withheldReasonNoProgress:                    "No progress on this head",
 	withheldReasonContributorFilter:             "Filtered out",
 	withheldReasonAssignedToOther:               "Assigned to someone",
 	withheldReasonLiveGate:                      "Live check refused",

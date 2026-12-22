@@ -485,6 +485,14 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
+	// ClankerLaneNoProgressCap is how many lane turns may end on one head of
+	// a pull request without a new head before the lane stops offering that
+	// head (withheld reason no_progress, hivecommons/hive#25999). It bounds
+	// the loop in which worker after worker claims the same head, pushes
+	// nothing and leaves another comment. A new head starts from zero. Zero
+	// or unset means DefaultClankerLaneNoProgressCap; hot reload applies a
+	// new value to the next lane read.
+	ClankerLaneNoProgressCap int `yaml:"clanker_lane_no_progress_cap,omitempty" json:"clanker_lane_no_progress_cap,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

@@ -157,6 +157,10 @@ type clankerLaneClaim struct {
 	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 	RenewedAt time.Time `json:"renewed_at,omitempty"`
+	// HeadSHA is the head a pull request carried when the claim was taken
+	// (bindClaimHead). A turn released without a head is counted against it
+	// (clanker_lane_no_progress.go). Empty for an issue.
+	HeadSHA string `json:"head_sha,omitempty"`
 }
 
 // clankerRoleWorkItem is one offerable item on a role's lane, carrying the
@@ -349,6 +353,13 @@ type clankerLaneClaimStore struct {
 	settleWindow  time.Duration
 	releaseLog    []clankerLaneReleaseRecord
 	releaseLogMax int
+	// noProgress counts, per lane item, the turns that ended without a new
+	// head on the head they were claimed at; at noProgressCap the lane stops
+	// offering that head (clanker_lane_no_progress.go). noProgressCapSource,
+	// when set, is the live hub.clanker_lane_no_progress_cap.
+	noProgress          map[string]clankerLaneNoProgress
+	noProgressCap       int
+	noProgressCapSource func() int
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
@@ -639,6 +650,7 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 		}
 		st.settled[key] = clankerLaneSettlement{HeadSHA: headSHA, Holder: holder, Until: now.Add(window)}
 	}
+	st.noteReleaseLocked(key, existing, outcome, reason, settled, now)
 	st.recordReleaseLocked(clankerLaneReleaseRecord{
 		Role: normalizeAgentRole(role), Repo: normalizeClankerLaneRepo(repo), Number: number,
 		Holder: holder, Outcome: strings.TrimSpace(outcome), Reason: reason, HeadSHA: headSHA, At: now,
@@ -900,6 +912,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// hot-reloaded in place, and a TTL frozen at first use would make the
 		// lane answer advertise a value claim/renew no longer apply.
 		st.ttlSource = func() time.Duration { return clankerLaneClaimTTLFromConfig(s.laneConfig()) }
+		st.noProgressCapSource = func() int { return clankerLaneNoProgressCapFromConfig(s.laneConfig()) }
 		st.setLedgerPath(clankerLaneClaimsLedgerPath())
 		s.clankerLaneStore = st
 	})
@@ -1777,6 +1790,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this worker instance (the relay's advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", holder, running, role, limit)
 		}
 	}
+	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneIssues {
+		// A pull request on an issue role's lane is fixing work: remember
+		// the head this turn starts from, so a release without a head is
+		// counted against it (hivecommons/hive#25999). The reviewer and CI
+		// lanes record their results elsewhere and are not counted.
+		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
+	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
 
@@ -1837,6 +1857,14 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"reason":   strings.TrimSpace(req.Reason),
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
+	}
+	if rec, exhausted, ok := claims.noProgressAt(role, repo, req.Number, ""); ok && status == "released" && !settled {
+		// The turn ended without a head: say how many such turns this head
+		// has had and whether the lane has now stopped offering it, so the
+		// worker's log names the reason the item does not come back.
+		extra["no_progress_turns"] = rec.Turns
+		extra["no_progress_head"] = rec.HeadSHA
+		extra["no_progress_withheld"] = exhausted
 	}
 	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
 	case clankerLaneReviewQueue:
