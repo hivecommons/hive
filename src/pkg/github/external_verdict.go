@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -679,6 +680,10 @@ func externalVerdictPerspectiveList(reports []review.PerspectiveReport) string {
 	return strings.Join(names, ", ")
 }
 
+// reviewerAdjudicationMarker matches the reviewer lane's "REVIEWER
+// ADJUDICATION:" verdict prefix in any case.
+var reviewerAdjudicationMarker = regexp.MustCompile(`(?i)reviewer\s+adjudication\s*:`)
+
 // sanitizeExternalReviewText neutralises everything a submitted body must not
 // be able to do when the hive posts it as a review under its own App
 // identity: a slash command (Prow, /hive, the dashboard approval parser), the
@@ -694,6 +699,10 @@ func (c *Client) sanitizeExternalReviewText(login, body string) string {
 	// comment. Escaping the opener neutralises all of them at once and is
 	// what makes the text render as prose rather than a hidden directive.
 	body = strings.ReplaceAll(body, "<!--", "&lt;!--")
+	// The reviewer adjudication marker (reviewer-lane policy) is what the
+	// stall fallback's needs-human lift reads as the adjudicator's clearance
+	// on an App-authored review; a submitted body must not be able to carry it.
+	body = reviewerAdjudicationMarker.ReplaceAllString(body, "reviewer adjudication (quoted):")
 	// Break the dashboard-approval shape even if a command line slipped
 	// past the slash escaper: ParsePRApprovalCommandComment requires this
 	// exact attribution suffix.
