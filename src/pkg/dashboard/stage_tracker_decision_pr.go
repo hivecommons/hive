@@ -368,7 +368,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	// (hivecommons/hive#25040): the operator's takeover-free alternative,
 	// never offered where Adopt is not.
 	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow }) {
-		adopt := decisionOption(decisionActionAdoptNow, "Adopt (hive takes over)", true, "")
+		adopt := decisionOption(decisionActionAdoptNow, decisionLabelAdoptNow, true, "")
 		adopt.Consequence = "the hive takes the PR over, records the adoption, and opens its own PR carrying the author's commits and sign-off; the original closes as superseded"
 		d.Options = slices.Insert(d.Options, 2, adopt)
 	}
@@ -617,7 +617,7 @@ func decisionLeadFixerExhausted(opts []StageTrackerDecisionOption, it StageTrack
 	out := make([]StageTrackerDecisionOption, 0, len(opts)+2)
 	out = append(out, lead)
 	if it.AuthorKind != authorKindHive && it.AuthorKind != authorKindHuman {
-		adopt := decisionOption(decisionActionAdopt, "Adopt as hive PR", true, "")
+		adopt := decisionOption(decisionActionAdopt, decisionLabelAdoptNow, true, "")
 		adopt.Consequence = "The hive opens a fresh PR for the same issue from the current base and closes this one as superseded."
 		out = append(out, adopt)
 	}

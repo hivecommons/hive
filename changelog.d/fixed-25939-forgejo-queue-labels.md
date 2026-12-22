@@ -1,1 +1,0 @@
-- Forgejo: the hive now applies the `dco` and automerge queue labels itself when a change request's recorded review verdict approves its current head and CI is green there, re-reading the head just before the write, so an approved change request enters the merge queue instead of waiting for a label nothing on a forge applied (hivecommons/hive#25939).
