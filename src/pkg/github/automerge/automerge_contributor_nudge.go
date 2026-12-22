@@ -197,7 +197,7 @@ func nudgeDiagnosis(reason string, d stageDetail) (checks, asks []string, human 
 	case r == contributorLaneReasonChangesRequested, r == stagelabels.LaneReasonChangesRequested:
 		asks = append(asks, swarmChangesAsks(d)...)
 	case r == "conflicting" || r == "not-mergeable" || r == "label:needs-rebase":
-		asks = append(asks, "the branch conflicts with the base and needs a rebase")
+		asks = append(asks, baseConflictAsk)
 	case r == autoMergeReasonForkNotEditable:
 		asks = append(asks, "the branch is behind the base and Hive cannot update it; enable \"allow edits by maintainers\" or rebase")
 	case r == prstage.ContributorLaneReasonNoDCO:
@@ -369,7 +369,7 @@ func nudgeDiagnosisRouted(reason string, d stageDetail, route *stagelabels.Route
 				asks = append(asks, a)
 			}
 		case strings.HasPrefix(r, "merge conflict"):
-			if a := "the branch conflicts with the base and needs a rebase"; !seenAsk[a] {
+			if a := baseConflictAsk; !seenAsk[a] {
 				seenAsk[a] = true
 				asks = append(asks, a)
 			}
@@ -619,6 +619,15 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 			return 0, nil
 		}
 	}
+	if c.withholdsTrainMemberRework(rec, obs, checks, asks, human) {
+		// A merge-train member waiting its turn whose only problem is its
+		// base (hivecommons/hive#26263): the train rebases it when it
+		// reaches the front, so no nudge, no fix task, no queue entry — a
+		// worker's rebase would only go stale on the next sibling merge.
+		// A member with a problem of its own fell through above: its
+		// checks or asks are non-empty and it is nudged as today.
+		return 0, nil
+	}
 	ciFailure := isCIFailureNudgeReason(obs.Reason)
 	var ordinal int
 	var due bool
@@ -733,6 +742,70 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	}
 	c.info("stage labels: contributor nudged", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "nudge", ordinal, "posted", posted == 1, "withheld", bound && posted == 0, "mode", nonEmpty(out.Mode, "comment"), "online", out.Online, "queue_depth", out.QueueDepth, "relay_failed", out.RelayFailed, "push_held", out.PushHeld, "reason", obs.Reason)
 	return posted, nil
+}
+
+// baseConflictAsk is the one review ask a base-only reason carries: the
+// rebase itself. It is not a problem of the member's own head, so the
+// merge-train withhold reads past it (hivecommons/hive#26263).
+const baseConflictAsk = "the branch conflicts with the base and needs a rebase"
+
+// withholdsTrainMemberRework reports whether this nudge is base-only rework
+// of a merge-train member waiting its turn (hivecommons/hive#26263) and the
+// policy keeps such rework out of the hand-outs. The member is read from the
+// stage record: a seat behind a front (queued-behind, admitted), or an
+// ejection on this head for a conflict with the base — the member's problem
+// is its base, not its own head, and the train rebases it when it reaches
+// the front. checks / asks / human are the nudge's diagnosis: anything
+// beyond the base-conflict ask means the member has a problem of its own
+// and is nudged as today (the issue's rule 2).
+func (c *Engine) withholdsTrainMemberRework(rec stagelabels.Record, obs stageObservation, checks, asks []string, human bool) bool {
+	if c == nil || !c.mergeTrainPolicyNow().WithholdRework {
+		return false
+	}
+	if !prstage.BaseOnlyReworkReason(obs.Reason) {
+		return false
+	}
+	if len(checks) > 0 || human {
+		return false
+	}
+	for _, a := range asks {
+		if a != baseConflictAsk {
+			return false
+		}
+	}
+	ejectedWhy, ejectedHead, _, ejected := rec.TrainEjected()
+	if !ejected {
+		ejectedWhy, ejectedHead = "", ""
+	}
+	wait, waiting := prstage.WaitingTrainMember(rec.Reason, obs.HeadSHA, ejectedWhy, ejectedHead)
+	if !waiting {
+		return false
+	}
+	sig := fmt.Sprintf("withhold-train-rework:%s:%d:%s:%v", obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA, wait)
+	if !c.mergeTrainLoggedOnce("nudge/"+obs.Owner+"/"+obs.Repo, sig) {
+		c.info("stage labels: contributor nudge withheld, a merge-train member waiting its turn is rebased when it reaches the front",
+			"repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", obs.Reason,
+			"front", wait.Front, "position", wait.Position, "size", wait.Size, "ejected", wait.Ejected)
+	}
+	return true
+}
+
+// mergeTrainLoggedOnce records sig under key in the engine's once-log and
+// reports whether it was already recorded: true means "already logged, stay
+// quiet". It shares the train's log map so the withhold line prints once per
+// PR, head and standing instead of once per pass.
+func (c *Engine) mergeTrainLoggedOnce(key, sig string) bool {
+	if c == nil {
+		return false
+	}
+	c.mergeTrainMu.Lock()
+	defer c.mergeTrainMu.Unlock()
+	if c.mergeTrainLogged == nil {
+		c.mergeTrainLogged = map[string]string{}
+	}
+	prev := c.mergeTrainLogged[key]
+	c.mergeTrainLogged[key] = sig
+	return prev == sig
 }
 
 // nudgeParkedIssueReason reports an open linked issue's hold or park so the

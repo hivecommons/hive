@@ -168,6 +168,14 @@ const (
 	// candidate (an undecodable shape a future gate introduced). Counted, not
 	// dropped, so the totals still add up.
 	withheldReasonUnclassified = "unclassified"
+	// withheldReasonMergeTrain: the pull request is a merge-train member
+	// waiting its turn behind a front, and its only problem is its base
+	// (behind, or in conflict with the members ahead of it): the train
+	// rebases it when it reaches the front, so no rework hand-out offers
+	// it until then (hivecommons/hive#26263). A member with a problem of
+	// its own (a failing check, reviewer changes requested) is offered as
+	// today.
+	withheldReasonMergeTrain = "merge_train"
 )
 
 // withheldReasonLabels renders each code as the one-line English an operator
@@ -217,6 +225,7 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
 	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
 	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
+	withheldReasonMergeTrain:                    "Waiting in a merge train: the train rebases this pull request when it reaches the front, so its base-only rework is not offered until then",
 }, func(r laneWithheldReason) string { return r.label })
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -280,6 +289,7 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
 	withheldReasonAdjudicated:                   "Already adjudicated",
 	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
+	withheldReasonMergeTrain:                    "Merge train waiting",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",

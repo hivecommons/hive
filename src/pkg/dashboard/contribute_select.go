@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -714,7 +715,23 @@ func (h *ContributeWSHub) headQueuedFixRank(c *ContributorConnection) (unclaimed
 	if len(items) == 0 {
 		return unclaimedRank{}, false
 	}
-	return prUnclaimedRank(items[0], time.Now()), true
+	rank := prUnclaimedRank(items[0], time.Now())
+	// The same in-flight-files demotion the lane endpoint applies
+	// (hivecommons/hive#26263, rule 3), so the selector and the lane agree
+	// on the head of the queue.
+	rank.OverlapsOpenPR = h.fixItemOverlapsOpenPR(items[0])
+	return rank, true
+}
+
+// fixItemOverlapsOpenPR reports whether a queued fix item's pull request
+// shares its files with one already in flight, reading the same tracker rows
+// the lane endpoint reads.
+func (h *ContributeWSHub) fixItemOverlapsOpenPR(it fixqueue.Item) bool {
+	if h == nil || h.server == nil {
+		return false
+	}
+	row := h.server.clankerLaneTrackerRows(context.Background())[authorOwnedLaneItemKey(h.server.canonicalLaneRepo(it.Repo), it.Number)]
+	return stageTrackerRowOverlapsOpenPR(row)
 }
 
 // bestIssueRank is the rank of the head of the issue lane's own unclaimed

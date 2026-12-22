@@ -19,6 +19,7 @@ func mergeTrainPolicyFrom(cfg *config.Config) automerge.MergeTrainPolicy {
 		RefreshedSeatWindow:    train.EffectiveRefreshedSeatWindow(),
 		SkipDisjointRefresh:    train.SkipDisjointRefreshEnabled(),
 		FrontMaxPasses:         train.EffectiveFrontMaxPasses(),
+		WithholdRework:         train.WithholdsRework(),
 		Stack:                  &mergeTrainStackSource{cfg: train.Stack},
 	}
 }

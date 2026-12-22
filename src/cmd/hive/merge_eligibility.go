@@ -1702,6 +1702,33 @@ func conflictMergeState(pr github.PullRequest) bool {
 	return state == "dirty" || state == "conflicting"
 }
 
+// withholdTrainMemberRebaseEnabled reads auto_merge.merge_train.withhold_rework
+// (hivecommons/hive#26263). A nil config keeps the default: on.
+func withholdTrainMemberRebaseEnabled(cfg *config.Config) bool {
+	return cfg == nil || cfg.AutoMerge.MergeTrain.WithholdsRework()
+}
+
+// waitingTrainMemberRebase reports whether repo#number at head is a
+// merge-train member waiting its turn behind a front: seated as
+// queued-behind (or admitted to join at the back), or ejected on this head
+// because it conflicted with the base. The front the train is rebasing does
+// not wait, and neither does a pull request no train ever seated.
+func waitingTrainMemberRebase(store *stagelabels.Store, repo string, number int, head string) bool {
+	if store == nil {
+		return false
+	}
+	rec, ok := store.Get(stagelabels.Key(repo, number))
+	if !ok {
+		return false
+	}
+	ejectedWhy, ejectedHead, _, ejected := rec.TrainEjected()
+	if !ejected {
+		ejectedWhy, ejectedHead = "", ""
+	}
+	_, waiting := prstage.WaitingTrainMember(rec.Reason, head, ejectedWhy, ejectedHead)
+	return waiting
+}
+
 func prFixAgent(pr github.PullRequest, audited string) string {
 	if agent := strings.TrimSpace(audited); agent != "" {
 		return agent
@@ -2227,6 +2254,22 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 				requested = !hiveAuthoredPR(pr) && !adopted && !trustedRebase
 			}
 			if !hiveAuthoredPR(pr) && !adopted && !trustedRebase && !requested {
+				continue
+			}
+			// A merge-train member waiting its turn is not the fixer's to
+			// rebase (hivecommons/hive#26263): its base rework is the
+			// train's, which rebases the member when it reaches the front,
+			// so an independent dispatch would only go stale on the next
+			// sibling merge. The train's own request (a sibling or front it
+			// asked the fixer to rebase through the shared attempts
+			// ledger, or an operator's) is `requested` above and still
+			// dispatches; so does a conflicting PR in no train.
+			if !requested && withholdTrainMemberRebaseEnabled(cfg) &&
+				waitingTrainMemberRebase(stagelabels.Shared(), fullRepo, pr.Number, pr.HeadSHA) {
+				if noPusherConflictLog.first(fmt.Sprintf("train-withhold:%s#%d@%s", fullRepo, pr.Number, pr.HeadSHA)) {
+					logger.Info("conflict is a waiting merge-train member's base; the train rebases it when it reaches the front",
+						"repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "mergeable_state", pr.MergeableState)
+				}
 				continue
 			}
 			// Loop guard: attempt n of MaxRebaseAttempts per conflict

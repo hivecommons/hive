@@ -958,7 +958,10 @@ const (
 	mergeTrainEjectCIPending   = "ci-pending"
 	mergeTrainEjectCIRed       = "ci-red"
 	mergeTrainEjectVerdictOwed = "verdict-owed"
-	mergeTrainEjectConflicting = "conflicting"
+	// mergeTrainEjectConflicting is prstage.TrainEjectConflicting: the one
+	// ejection whose member still waits for the train (its problem is the
+	// base, not its own head).
+	mergeTrainEjectConflicting = prstage.TrainEjectConflicting
 	mergeTrainEjectUnderRepair = "under-repair"
 	mergeTrainEjectHumanMerge  = "human-merge"
 	mergeTrainEjectHeld        = "held"

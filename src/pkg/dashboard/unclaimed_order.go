@@ -61,6 +61,12 @@ type unclaimedRank struct {
 	// undoes (contribute.rework_base_only_last, hivecommons/hive#26253). No
 	// issue carries it.
 	BaseOnly bool
+	// OverlapsOpenPR demotes a rework item whose pull request shares its
+	// files with one already in flight below independent work of the same
+	// priority (hivecommons/hive#26263, rule 3): while file-disjoint work
+	// exists, a worker is not handed rework that edits a train member's
+	// files. Priority still leads — the demotion never crosses a tier.
+	OverlapsOpenPR bool
 	// AgeMinutes is how long the work has been outstanding.
 	AgeMinutes int
 }
@@ -83,7 +89,8 @@ func prUnclaimedRank(it fixqueue.Item, now time.Time) unclaimedRank {
 
 // unclaimedLess reports whether a is offered before b: end-user first, then
 // priority tier, then the priority label, then rework with a defect of its own
-// before base-only rework, then the older item.
+// before base-only rework, then independent work over rework whose files a
+// pull request already in flight carries, then the older item.
 func unclaimedLess(a, b unclaimedRank) bool {
 	if a.EndUser != b.EndUser {
 		return a.EndUser
@@ -96,6 +103,9 @@ func unclaimedLess(a, b unclaimedRank) bool {
 	}
 	if a.BaseOnly != b.BaseOnly {
 		return !a.BaseOnly
+	}
+	if a.OverlapsOpenPR != b.OverlapsOpenPR {
+		return !a.OverlapsOpenPR
 	}
 	return a.AgeMinutes > b.AgeMinutes
 }
@@ -122,8 +132,8 @@ func prAgeMinutes(it fixqueue.Item, now time.Time) int {
 func sortUnclaimedItems(items []clankerRoleWorkItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityRank: a.PriorityRank, BaseOnly: a.BaseOnly, AgeMinutes: a.AgeMinutes}
-		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityRank: b.PriorityRank, BaseOnly: b.BaseOnly, AgeMinutes: b.AgeMinutes}
+		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityRank: a.PriorityRank, BaseOnly: a.BaseOnly, OverlapsOpenPR: a.OverlapsOpenPR, AgeMinutes: a.AgeMinutes}
+		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityRank: b.PriorityRank, BaseOnly: b.BaseOnly, OverlapsOpenPR: b.OverlapsOpenPR, AgeMinutes: b.AgeMinutes}
 		if unclaimedLess(ra, rb) {
 			return true
 		}

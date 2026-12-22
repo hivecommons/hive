@@ -357,9 +357,10 @@ func withheldFilteredKey(reason string) string {
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
 		return filterExcluded
-	case withheldReasonMergeTrainWaits:
+	case withheldReasonMergeTrainWaits, withheldReasonMergeTrain:
 		// A train member waiting for its front is not offered to any worker
-		// until its turn: the same class as the other exclusions.
+		// until its turn (hivecommons/hive#26263): the train owns its base
+		// rework. Same class as the other exclusions.
 		return filterExcluded
 	}
 	if filteredMapKeys[reason] {
@@ -448,6 +449,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "already adjudicated"
 	case withheldReasonInPodAdjudicator:
 		return "in-pod adjudicator"
+	case withheldReasonMergeTrain:
+		return "waiting in a merge train"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

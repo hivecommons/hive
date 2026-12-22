@@ -99,6 +99,10 @@ type MergeTrainPolicy struct {
 	// Stack resolves auto_merge.merge_train.stack for a repository
 	// (owner/repo); nil means off everywhere.
 	Stack MergeTrainStackSource
+	// WithholdRework keeps base-only rework of a waiting member out of the
+	// contributor nudge (and so out of the fix queue): the train rebases
+	// the member when it reaches the front (hivecommons/hive#26263).
+	WithholdRework bool
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
@@ -111,6 +115,7 @@ var DefaultMergeTrainPolicy = MergeTrainPolicy{
 	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
 	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
 	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
+	WithholdRework:         true,
 }
 
 // Why a front gave up the refresh slot, or a waiting member was passed over.
