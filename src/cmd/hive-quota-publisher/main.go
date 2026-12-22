@@ -24,12 +24,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
 
@@ -88,7 +90,17 @@ type plan struct {
 }
 
 func main() {
+	slog.SetDefault(newLogger(os.Stderr))
 	os.Exit(run(os.Getenv, os.Stdout, os.Stderr, signalContext, startPublisher))
+}
+
+// newLogger builds the leveled JSON handler that pkg/rotation's probe and
+// publish warnings go through, with secrets scrubbed (hivecommons/hive#26033).
+// The startup and shutdown lines in run stay plain text: they are written for
+// the person at the launch terminal.
+func newLogger(w io.Writer) *slog.Logger {
+	return slog.New(logscrub.NewHandler(
+		slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})))
 }
 
 // signalContext ends on SIGINT or SIGTERM, so the publisher stops with the
