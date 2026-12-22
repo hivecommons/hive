@@ -71,8 +71,10 @@ type ContributeConfig struct {
 	TokenIdleMax string               `yaml:"token_idle_max,omitempty" json:"token_idle_max,omitempty"`
 	HelpLinks    []ContributeHelpLink `yaml:"help_links,omitempty" json:"help_links,omitempty"`
 	// MaxParallelFixes caps how many red-PR fix sessions the hive dispatches
-	// to one contributor at a time, regardless of what their relay advertises
-	// (hivecommons/hive#12436). 0/unset = DefaultMaxParallelFixes. A relay
+	// to one relay connection at a time, regardless of what the relay
+	// advertises (hivecommons/hive#12436). The cap is per connection
+	// (hivecommons/hive#25905): a contributor running several relays can hold
+	// that many fixes on each. 0/unset = DefaultMaxParallelFixes. A relay
 	// that advertises no parallel capability always gets capacity 1.
 	MaxParallelFixes int `yaml:"max_parallel_fixes,omitempty" json:"max_parallel_fixes,omitempty"`
 	// MinFocusWindow is the minimum uninterrupted time a preempted primary
@@ -117,8 +119,8 @@ const DefaultMaxParallelFixes = 2
 // DefaultMinFocusWindow is contribute.min_focus_window's default.
 const DefaultMinFocusWindow = 30 * time.Minute
 
-// EffectiveMaxParallelFixes returns the server-side ceiling on per-contributor
-// fix sessions.
+// EffectiveMaxParallelFixes returns the server-side ceiling on per-relay-
+// connection fix sessions (hivecommons/hive#25905).
 func (c ContributeConfig) EffectiveMaxParallelFixes() int {
 	if c.MaxParallelFixes <= 0 {
 		return DefaultMaxParallelFixes

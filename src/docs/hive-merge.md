@@ -2905,7 +2905,7 @@ place; one re-nudge after `auto_merge.nudge_repeat_after` (default 72h) if
 the condition persists, then no more — and hands the diagnosis to the
 contribute hub, which — when the author's relay heartbeat is fresh — pushes a `fix-pr`
 interrupt task into their relay session (parallel sub-session or preempt,
-per the relay's declared capability) under a per-contributor fix budget;
+per the relay's declared capability) under a per-relay-connection fix budget;
 queued fixes are served before new work ("contributors should clean up their
 mess before taking on new stuff"). Code:
 `src/pkg/github/automerge/automerge_contributor_nudge.go`, `src/pkg/fixqueue`

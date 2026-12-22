@@ -164,7 +164,7 @@ assert.ok(!row.includes('ham-claim-stale'), 'a live claim is not tinted stale: '
 // menu with its reason, plus Select multiple rows.
 const gate = { repo: 'hivecommons/hive', number: 22813, kind: 'pr', title: 'Add planning engine selector to Governor Settings', url: 'https://x/22813', stage: 85, stage_since: new Date(now - 3 * 3600000).toISOString(), head: 'h1', author: 'alice', author_kind: 'human', review_activity: { state: 'human_decision', head: 'h1', blocker: 'Is this the right default?' }, decision_needed: { question: 'Which default should ship?', options: [{ action: 'decide:delegate', enabled: true }, { action: 'decide:approve', enabled: true }] } };
 row = stageTrackerRowHtml(gate, stages, ctx);
-assert.ok(row.includes('aria-label="needs a person"'), 'a gated row carries the person pill: ' + row);
+assert.ok(row.includes('aria-label="Needs human"'), 'a gated row carries the one needs-human marker: ' + row);
 assert.ok(row.includes('data-ham-act="decide:approve"') && row.includes('data-ham-act="decide:delegate"'), 'the action row pairs the primary verb with Let hive decide: ' + row);
 assert.ok(!row.includes('data-ham-act="gate:request-changes"'), 'the third verb stays out of the two-button action row: ' + row);
 const extras = stageTrackerPhoneMenuExtras(gate, { user: false, canHold: false }, [{ id: 'hold', label: 'Hold', enabled: false, why: 'Sign in with write access to this repo' }]);

@@ -37,8 +37,9 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// behind the read-only GET /api/evidence/summary aggregate
 	// (hivecommons/hive#12063), plus pkg/hivestate for the state-snapshot time
 	// series behind the nous self-report and fleet report (hivecommons/hive#12339),
-	// plus pkg/fixqueue for the per-contributor red-PR fix budget the contribute
-	// hub schedules stage-072 fix-pr interrupts through (hivecommons/hive#12436),
+	// plus pkg/fixqueue for the red-PR fix budget (per relay connection,
+	// hivecommons/hive#25905) the contribute hub schedules stage-072 fix-pr
+	// interrupts through (hivecommons/hive#12436),
 	// plus pkg/stagelabels so the Operations fleet payload can derive
 	// new-vs-rework from the persisted stage-label store (hivecommons/hive#12502),
 	// plus pkg/nous for the per-campaign experiment store that scopes the

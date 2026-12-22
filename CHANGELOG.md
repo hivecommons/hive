@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.5)
+
+### Fixed
+
+- Reviewer verdicts can no longer be written to a spool nothing drains and then reported as submitted. A reviewer farm turn delivers through `bin/hive-review-verdict.sh`, which POSTs to `/api/contribute/review-verdict` and treats the HTTP answer as the completion signal: `2xx` is recorded, a `409 duplicate` at the same head is already recorded and counts as success instead of a retry, a `409 red_ci` is a deliberate refusal on a head with a red gating check that is reported distinctly (exit 3) and never retried, and a `422` for a summary over the 2000-character schema cap is truncated and resubmitted once with the full text still in the comment (exit 4 if it still fails). Anything else — a `stale_head` refusal (the PR moved; re-review the current head), an answer that is not the hive's JSON such as a proxy error page, or an unreachable hive — is reported on stderr and exits 1, never misread as recorded or malformed. The farm hard-disables the spool shim for its turns and fails a turn that leaves a request file behind, so a review that was produced is either recorded or reported as not delivered, never silently lost ([#25925](https://github.com/hivecommons/hive/issues/25925)).
+- Stage stall fallback: a pull request whose checks are still running on its current commit no longer gets `needs-human` for "check pending"; the fallback waits for the run, and still escalates when the checks are missing, red, stuck or older than the stuck window ([#25926](https://github.com/hivecommons/hive/issues/25926)).
+- The local reviewer farm (`bin/reviewer-farm.sh`) now takes its work from the reviewer role-work lane (`GET /api/contribute/role-work?role=reviewer`) instead of the first 50 rows of the ranked review queue. The queue ranks reviewed heads above unreviewed ones within a class, so a first page of settled heads hid every claimable head behind it and workers idled beside PRs waiting for review (measured: 16 of 33 reviewer instances idle with 12 PRs unreviewed). The lane and the farm now also agree on a head the review swarm is already reviewing: the hive withholds it from the lane with reason `in_flight`, leaves it out of `offerable_total` and refuses its claim `not_in_lane`, so the autoscaler's demand signal counts only heads a worker will take. Lane rows carry `author` for the farm's self-authorship skip, a row whose `claim_expires_at` has passed is taken rather than skipped, and `HIVE_REVIEWER_FARM_QUEUE_LIMIT` now defaults to the lane's 200-row page cap and is clamped to it ([#25953](https://github.com/hivecommons/hive/issues/25953)).
+
+## 2026-12-22 (v6.361.4)
+
+### Fixed
+
+- The contributor queue no longer treats an old completion verdict as a reason to close an issue that Hive verified still needs work. Live claims and other queue checks still apply ([#25929](https://github.com/hivecommons/hive/issues/25929)).
+
 ## 2026-12-22 (v6.361.3)
 
 ### Fixed
