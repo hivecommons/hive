@@ -358,6 +358,9 @@ jobs:
     - name: Vet
       if: steps.select.outputs.run == 'true'
       run: go vet ./... ./crux/...
+    - name: Compile integration-tagged e2e suite (compile-only)
+      if: steps.select.outputs.run == 'true'
+      run: go test -tags integration -run '^$' ./test
     - name: Price table staleness guard
       if: steps.select.outputs.run == 'true'
       run: go run ./internal/tools/pricetable --check-age 60
