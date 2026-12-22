@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.367.1)
+
+### Changed
+
+- Measure JavaScript test coverage in CI for proxy, dashboard and helper suites (#26136)
+
+## 2026-12-22 (v6.367.0)
+
+### Added
+
+- A contributor relay started with `HIVE_AGENT_ROLE=reviewer` now joins the review queue when its login holds a ClankeR `reviewer` grant, so one login can run a scanner relay and a reviewer relay side by side ([#26278](https://github.com/hivecommons/hive/issues/26278)).
+
+### Fixed
+
+- The PR gate's backstop sweep no longer logs one warning per open PR when its own time budget runs out: once the sweep's context expires, the remaining heads are deferred to the next sweep instead of each status read failing instantly with `context deadline exceeded`, which a busy hive filed as a repeated unclassified runtime error ([#26184](https://github.com/hivecommons/hive/issues/26184)).
+
 ## 2026-12-22 (v6.366.1)
 
 ### Fixed

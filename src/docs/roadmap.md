@@ -26,7 +26,8 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Prompt-injection controls | Foundations available; hardening continues | Check untrusted agent input and limit unsafe output. | [Security threat model](security-threat-model.md) |
 | Intent verification | Partial | Check change authority; extend review of whether work matches the requested intent. | [Intent verification](intent-verification.md) |
 | Review evidence and fan-out | Foundations available; follow-on work | Make reviews structured and combine perspectives into a usable verdict. | [Review swarm](review-swarm.md) |
-| Credential-free execution | Direction / follow-on work | Keep credentials and network effects outside agent sandboxes. | [#2804](https://github.com/hivecommons/hive/issues/2804) |
+| Credential-free execution | Foundations shipped opt-in on v6; graduation tracked | Keep credentials and network effects outside agent sandboxes: Substrate actors run with no credential in them and hive brokers every GitHub write. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [sandbox isolation](sandbox-isolation.md) |
+| Kubernetes-native sandboxes | Phases 1–3 shipped opt-in on v6; graduation tracked | Run agent kicks as Substrate actors — gVisor or microVM isolation, `EgressPolicy`-governed egress, credential-free with an opt-in actor-JWT write broker — where cluster policy is justified. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [ADR-0026](adr/0026-sandbox-runtime-selection.md) |
 | Long-running work | Foundations available; integration work | Track stages and verified results, including work that never opens a PR. | [#8290](https://github.com/hivecommons/hive/issues/8290) |
 | Multi-spoke operation | Accepted direction; foundations available | See overlapping repository claims, shared capacity, and provider limits. | [#5691](https://github.com/hivecommons/hive/issues/5691) |
 | Backend capacity and placement | Accepted direction | Make scheduling respect model availability, quota, and policy. | [#5698](https://github.com/hivecommons/hive/issues/5698) |
@@ -48,11 +49,9 @@ the historical item dates below are not a fresh audit of every linked issue.
 |---|---|---|---|
 | Cross-forge orchestration | Direction | Coordinate tasks, proposed changes, policy, and evidence across code hosts. | [ADR-0005](adr/0005-forge-abstraction.md) |
 | Memory and learning | Direction | Keep reusable knowledge durable, testable, and auditable. | [Knowledge design](design/knowledge-system.md) |
-| Kubernetes-native sandboxes | Direction | Isolate agent workloads with cluster policy where the complexity is justified. | [Security threat model](security-threat-model.md) |
 | v6 dashboard-optional operation | Development branch available; stable promotion gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
-| v7 containment guardrails | RFC held for discussion | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815) |
-| Workflow models | RFC held for discussion | Ingest a GitHub Actions or Tekton pipeline, store and edit it as a model, and drive the stage engine and Activity Monitor columns from it; built-in v5/v6 lifecycle unchanged. | [#17620](https://github.com/hivecommons/hive/issues/17620) |
+| v7 containment guardrails | RFC closed 2026-10-17; not pursued for now | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815) |
 
 ## Recently completed and available foundations
 
@@ -65,6 +64,7 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Stable promotion gate | Available; originally introduced on v4 | Current v5 stable promotion waits for age, evidence, blocker, smoke, and generation gates. | [Stable policy](stable-soak-policy.md) |
 | Repo-scoped controls | Pause/custom-agent decisions recorded 2026-09-09; current code also supports narrower ACMM overrides | A repository override cannot raise authority above the hive-wide ACMM ceiling. | [Per-repo agents](per-repo-agents.md) |
 | Lite enrollment | Available entry path | `hivectl enroll OWNER/REPO` enrolls with a spoke; the hub tracks spokes, not a second repo registry. | [Lite enrollment](lite-enrollment.md) |
+| Workflow models | Implemented on v5 and v6; RFC closed 2026-11-16, follow-ups [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357) merged by 2026-11-17 | A repository can bind an ingested lifecycle model — from GitHub Actions or Tekton pipelines, issue templates, branch rules, or a written spec — that drives the stage engine and Activity Monitor columns behind `workflow.enabled` (default off); repositories with no binding keep the built-in lifecycle. Signed bundles and the hub marketplace catalogue shipped with it, and the reserved adoption/ratings/benchmarks metadata remains future work without a separate tracker. | [#17620](https://github.com/hivecommons/hive/issues/17620), [design record](design/workflow-models.md) |
 
 ## Detailed decision record and historical evidence
 

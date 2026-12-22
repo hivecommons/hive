@@ -453,6 +453,13 @@ type StageTrackerItem struct {
 	// shows a chip for it and the payload orders it ahead of ordinary work
 	// within the same stage and attention tier. It is never set on a PR.
 	EndUserIssue bool `json:"end_user_issue,omitempty"`
+	// PriorityReasons says why the hive hands this item out before others
+	// (hub.priority_items, hivecommons/hive#26224): "starred" (a user whose
+	// role counts starred it - not necessarily the viewer), "end_user" (an
+	// end-user customer's issue) and/or "high_priority" (a label that counts
+	// as high priority). Absent on an ordinary item. It describes the offer
+	// order only: a held, withheld or gated row keeps its hold.
+	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
 	// adoptable only when its author allowed maintainer edits. Adoptable is
 	// true for a red contributor PR parked at 085 that the stage-074 adoption
