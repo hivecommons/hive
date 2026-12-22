@@ -351,6 +351,20 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: go vet ./... ./crux/...
 
+      # The inception e2e suite under test/ is behind //go:build integration
+      # (#4402), so the Vet step above and every plain `go test ./...` lane
+      # skip it entirely; until #26082 nothing in CI compiled it, so a helper
+      # refactor or dependency bump could rot the suite while all checks
+      # stayed green. Compile it with the tag but run nothing: -run '^$'
+      # matches no test function and TestMain skips without HIVE_URL, so the
+      # step is hermetic (no live hive, no network, no credentials). The
+      # extwork subpackage is excluded on purpose: its files need the extra
+      # extwork_flue/extwork_omp tags and are compiled by their own smoke
+      # lanes (flue-smoke.yml, omp-smoke.yml).
+      - name: Compile integration-tagged e2e suite (compile-only)
+        if: steps.select.outputs.run == 'true'
+        run: go test -tags integration -run '^$' ./test
+
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
       # If that stops happening the Cost panel silently drifts from reality,
