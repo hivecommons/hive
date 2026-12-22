@@ -1096,9 +1096,11 @@
        PR under an issue is selected and acted on by itself (two PRs under
        one issue, one decision each — the owner's 2026-10-28 report). The
        row's horizontal padding is what the sub-row's gutter reaches back
-       over to sit in the same column as its parent's. */
+       over to sit in the same column as its parent's — including the tab
+       channel every row reserves (--ham-tab-w, .ham-row above), so the
+       sub-row's tools never land inside the parent's tab band. */
     .ham-sub.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
-    .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
+    .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--ham-tab-w) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }

@@ -209,4 +209,18 @@ func TestStageTrackerRowTabDecorationOnly(t *testing.T) {
 			t.Errorf("an unshifted pre-tab rail offset survives: %q", stale)
 		}
 	}
+
+	// A nested PR sub-row (.ham-sub) lives in the parent row's content box,
+	// past the tab channel the parent reserves, so its own tool gutter must
+	// reach back over that channel too: unshifted, the sub-row's checkbox
+	// and kebab sit 30px right of the parent's tools column, inside the
+	// parent's tab band, where their panel background punches holes in the
+	// coloured tab and the amber star renders amber-on-amber. The gutter
+	// must keep sitting in the same column as the parent row's.
+	if !strings.Contains(html, ".ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--ham-tab-w) - var(--sp-2)); }") {
+		t.Error("the sub-row tool gutter must reach back over the tab channel to stay in the parent's tools column")
+	}
+	if strings.Contains(html, ".ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }") {
+		t.Error("an unshifted pre-tab sub-row gutter offset survives: sub-row tools land inside the parent's tab channel")
+	}
 }
