@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.359.4)
+
+### Fixed
+
+- The activity board's PR-in-progress chevron no longer implies a worker on a red PR that no live runner holds: recorded claim or kick evidence with nothing in the left menu's worker roster now reads *Needs remediation · unclaimed · next: …*, and a live holder is named in the panel's own words (*Remediating · @alice's guide clanker*). The holder lookup prefers the roster row that reports the fix (kind *fix-pr* or state *remediating*), so a reviewer row on the same PR — which the role-ascending roster sorts ahead of the fixer — no longer masks a live fixer into *unclaimed*; a relay carrying both a primary task and a fix task on one target lists the fix. A relay's fix-pr item also carries the state word *remediating*, so the board chip and the left-menu row agree for the same claim ([#25813](https://github.com/hivecommons/hive/pull/25813)).
+- The scanner worker's REST poll now claims only the lane sources the contribution websocket cannot serve (`rework_author_owned`, the author-owned PRs returned at `stage/072-returned-to-contributor`), so a scanner fleet that is otherwise idle on its relay picks up returned rework instead of reporting zero work while the lane offers nine items, and issue and fix work stays on the websocket rather than being double-pulled. The worker also registers through `POST /api/contribute/worker-presence` for its whole life, so an idle scanner now appears in All agents with a heartbeating row instead of zero presence rows, and every exit path (completed, failed, abandoned on stop, or a turn that ends without pushing) releases both the hub claim and its reported item; `HIVE_SCANNER_REST_SOURCES=*` restores all-lane behaviour for a pod with no relay.
+
+### Security
+
+- ioscan now withholds comments that forge GitHub-native and pipeline-native trust artifacts — typeset CI check-run reports, approval commit trailers, CODEOWNERS authority claims, platform verified badges and imitation audit-log lines — none of which any rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#25901](https://github.com/hivecommons/hive/issues/25901)).
+
+## 2026-12-22 (v6.359.3)
+
+### Fixed
+
+- The Activity monitor no longer says the scanner will pick up an issue that the contributor queue holds back because several pull requests already merged or closed on it. The row now names the maintainer and the two ways forward: close it, or add `hive: churn-triaged` ([#25797](https://github.com/hivecommons/hive/issues/25797)).
+
+## 2026-12-21 (v6.359.2)
+
+### Fixed
+
+- Delegated PR decisions now tell administrators to verify branch protection when that is what the reviewer asked, instead of asking them to rotate a secret. The owner decision is still required.
+
+## 2026-12-21 (v6.359.1)
+
+### Changed
+
+- Activity-monitor rows in `stage/005-excluded` now read as ordinary open work: `Open · <reason>` (held, blocked, umbrella, tracker, filtered, held for a person, or open for discussion) through the same qualifier helper as every other open row, instead of "Out of the pipeline". The classification, the bucket's membership and the stage ladder are unchanged, the reason stays visible in the row word and detail, and the row keeps its stage number so it sorts and pages among open rows rather than sinking below a blank stage. Held items keep their existing `Open · hold` treatment.
+- The Activity Monitor now says a merge-train member's state in plain words on its row, beside the train rail — "merge train · front", "merge train · rebase possible", "merge train · rebasing" and "merge train · rebase failed · needs a person" — instead of leaving the operator to read a rail accent and a bare position ([#15117](https://github.com/hivecommons/hive/issues/15117)). The phrases come from one table keyed by the merge-train state the hive already records, so a new state cannot reach the board as a slug; rows the lane holds out of the train (a duplicate, a claim conflict, an admitted candidate) keep their own existing words — the gate pill and the overlap badge — and only presentation changed: admission order, rebase attempts and governor settings are untouched.
+
 ## 2026-12-21 (v6.359.0)
 
 ### Added

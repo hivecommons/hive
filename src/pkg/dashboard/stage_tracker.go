@@ -583,6 +583,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
+	// issue the contributor queue withholds for issue_churn.
+	issueChurnReason string
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>
@@ -698,6 +701,11 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
+	// reviewAnswered is true when a person's recorded decision stands on this
+	// head after the review verdict that asked it (the same ledger ownership
+	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// an answered question is not asked again.
+	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the

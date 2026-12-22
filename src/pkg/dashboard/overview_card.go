@@ -137,7 +137,7 @@ var cardBandDefs = map[string]cardBandDef{
 	cardBandCoveredByPR: {label: "Covered by a PR", group: cardGroupWaiting,
 		rule: "A PR is doing the work, or a fix has merged and the issue waits to be closed. Follow the PR."},
 	cardBandWaitingOnItem: {label: "Waiting on another item", group: cardGroupWaiting,
-		rule: "Another issue or PR must finish first, or someone who was asked must answer. Check that the blocker is still real and moving."},
+		rule: "Another issue or PR must finish first, someone who was asked must answer, or a review hold waits on a second trusted account's approval nobody was asked for yet. Check that the blocker is still real and moving."},
 	cardBandHumanHold: {label: "Human placed on hold", group: cardGroupWaiting,
 		rule: "A person put a hold on it or paused it from the dashboard."},
 	cardBandReporterConfirm: {label: "Reporter to confirm the fix", group: cardGroupWaiting,
@@ -1262,6 +1262,16 @@ func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
 		// conflict, a failing required check): the author updates it
 		// first (ownership_hand_merge_blocked.go).
 		return cardBand(cardBandAuthorUpdate, "wait:"+o.ReasonCode, o.Reason)
+	}
+	if o.ReasonCode == OwnershipReasonReviewSecondApprover {
+		// GitHub refuses the author's own approval, so a recorded answer
+		// waits on another trusted account, not on the author pushing
+		// (ownership_review_holds.go).
+		return cardBand(cardBandWaitingOnItem, "wait:"+o.ReasonCode, o.Reason)
+	}
+	if o.ReasonCode == OwnershipReasonForkRehomeTakeover {
+		// The hive's own supersede carries the fork PR; no person is asked.
+		return cardBand(cardBandWorking, "wait:"+o.ReasonCode, o.Reason)
 	}
 	if kind, ok := hivePRFixDeferredWaiting(o); ok {
 		// A stalled 070 hive PR whose red is deferred to an open shared-CI
