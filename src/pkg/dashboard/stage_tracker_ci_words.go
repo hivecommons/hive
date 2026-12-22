@@ -1,6 +1,10 @@
 package dashboard
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/stageengine"
+)
 
 // stageTrackerCIStateWords renders a commit-CI reason token
 // (github.CommitCIState.Reason: "check-pending", "status-pending",
@@ -11,6 +15,13 @@ import "strings"
 func stageTrackerCIStateWords(reason string) (words string, ok bool) {
 	r := strings.TrimSpace(reason)
 	lower := strings.ToLower(r)
+	// A cancelled or stale required check the hub re-run is pending, not
+	// red: the PR progresses at 060 while the re-run is in flight
+	// (hivecommons/forager#145). Without this the generic check- branch
+	// below captions it "CI failed (cancelled:rerun)".
+	if lower == stageengine.StageReasonCheckCancelledRerun {
+		return "CI re-run (cancelled check)", true
+	}
 	var kind, rest string
 	switch {
 	case strings.HasPrefix(lower, "check-"):

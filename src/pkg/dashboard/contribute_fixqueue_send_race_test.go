@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -127,5 +128,77 @@ func TestFixDispatchBeingSentIsNotReleasedAsOrphaned(t *testing.T) {
 	mu.Unlock()
 	if len(gotReleased) != 1 || gotReleased[0] != id {
 		t.Fatalf("released = %v, want lane A's orphaned dispatch %s once", gotReleased, id)
+	}
+}
+
+// orphanReleaseLevels records the level of every "fix-pr dispatch orphaned by
+// a dropped connection" log line.
+type orphanReleaseLevels struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (r *orphanReleaseLevels) Enabled(context.Context, slog.Level) bool { return true }
+func (r *orphanReleaseLevels) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *orphanReleaseLevels) WithGroup(string) slog.Handler            { return r }
+func (r *orphanReleaseLevels) Handle(_ context.Context, rec slog.Record) error {
+	if rec.Message == "[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued" {
+		r.mu.Lock()
+		r.levels = append(r.levels, rec.Level)
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+// An orphaned fix-pr dispatch is its holder's socket dropping, not a hub
+// fault (#4260), and the requeue is the designed recovery: no attempt
+// counted, no backoff, the next `ready` takes the PR over, and the release
+// is booked at Info by the scheduler's own event log. It must log below
+// Warn: at Warn the fleet self-report feed filed it as
+// unclassified_error_repeated whenever one relay flapped (6 requeues in
+// 10m, #25984). The requeue itself is unchanged.
+func TestFixOrphanReleaseLogsBelowWarn(t *testing.T) {
+	hub, srv, _ := reworkHub(t)
+	srv.deps.Config.Contribute.MaxParallelFixes = 4
+	fixPRStates(hub, nil)
+	sched := hub.fixQueue()
+	hub.fixPRReadHook = func(context.Context, string, int) (*gh.PullRequest, error) {
+		return &gh.PullRequest{
+			Title: gh.Ptr("fix: thing"), HTMLURL: gh.Ptr("https://github.com/org/r/pull/1903"),
+			Head: &gh.PullRequestBranch{SHA: gh.Ptr("abc123")},
+		}, nil
+	}
+
+	now := time.Now()
+	caps := &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 4}
+	laneA, laneB := fixConn(hub, "alice", caps, now), fixConn(hub, "alice", caps, now.Add(-time.Second))
+	sched.Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 1903, Cause: fixqueue.Cause{Signature: "fork-workflow-update"}})
+
+	msgA := hub.selectFixTask(laneA)
+	if msgA == nil || msgA.Kind != taskKindFixPR || len(msgA.FixPRs) != 1 || msgA.FixPRs[0].Number != 1903 {
+		t.Fatalf("lane A got %+v, want a fix-pr task for org/r#1903", msgA)
+	}
+
+	// Lane A's socket drops: the dispatch stays booked in flight with no
+	// live holder, so lane B's next `ready` releases it as orphaned.
+	hub.mu.Lock()
+	delete(hub.connections, laneA.connID)
+	hub.mu.Unlock()
+
+	levels := &orphanReleaseLevels{}
+	hub.logger = slog.New(levels)
+	msgB := hub.selectFixTask(laneB)
+	if msgB == nil || msgB.Kind != taskKindFixPR || msgB.TaskID == msgA.TaskID || len(msgB.FixPRs) != 1 || msgB.FixPRs[0].Number != 1903 {
+		t.Fatalf("lane B after lane A dropped got %+v, want a new fix-pr dispatch for org/r#1903", msgB)
+	}
+
+	levels.mu.Lock()
+	got := append([]slog.Level(nil), levels.levels...)
+	levels.mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("orphan release logged %d time(s) at %v, want exactly once", len(got), got)
+	}
+	if got[0] >= slog.LevelWarn {
+		t.Fatalf("orphan release logged at %v, want below Warn so the self-report feed does not file it", got[0])
 	}
 }

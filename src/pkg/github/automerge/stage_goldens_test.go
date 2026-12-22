@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -79,6 +80,23 @@ func (o stageGoldenObservation) toObservation() stageObservation {
 	return obs
 }
 
+// entryRungEligibleObservations mirrors stageengine.entryRungPRDecision's
+// refusals over the gathered observations, so the parity check knows whether
+// a no-opinion PR is one the pass places on the entry rung or one it still
+// leaves alone: a stage/* label, a hold, a merged PR, and a lane that did not
+// evaluate the head this pass all exclude it.
+func entryRungEligibleObservations(list []stageObservation) bool {
+	for _, o := range list {
+		if o.Merged || stagelabels.Current(o.Labels) != stagelabels.None || len(stagelabels.Holds(o.Labels)) > 0 {
+			return false
+		}
+		if o.Reason == prstage.StageReasonMergeableUnknown || o.Reason == prstage.StageReasonBaseRefreshMergeGuard || o.Reason == approveUnholdReasonDraft {
+			return false
+		}
+	}
+	return true
+}
+
 func TestStageGoldensEngineParity(t *testing.T) {
 	files, err := filepath.Glob("../../stageengine/testdata/stage_goldens/*.json")
 	if err != nil {
@@ -109,8 +127,19 @@ func TestStageGoldensEngineParity(t *testing.T) {
 			verdict, role, obs := resolveStage(list)
 			got := stageengine.DerivePR(factsFrom(list))
 			if verdict.Rank == stageRankNone {
-				if !got.Abstain {
-					t.Errorf("%s: wanted abstain: %+v", c.Name, got)
+				// No lane has an opinion. A PR nothing has staged yet is
+				// placed on the ladder's entry rung from the facts the pass
+				// holds; anything the observations rule out (a stage/* label,
+				// a hold, a merged PR, a lane that did not evaluate the
+				// head) still abstains (hivecommons/hive#25848).
+				if !entryRungEligibleObservations(list) {
+					if !got.Abstain {
+						t.Errorf("%s: wanted abstain: %+v", c.Name, got)
+					}
+					continue
+				}
+				if got.Abstain || got.Stage != stagelabels.ReviewPending || got.Reason != prstage.CauseEntryRung {
+					t.Errorf("%s: wanted the entry rung 050 (%s): %+v", c.Name, prstage.CauseEntryRung, got)
 				}
 				continue
 			}

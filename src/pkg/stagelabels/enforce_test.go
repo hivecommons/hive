@@ -99,6 +99,61 @@ func TestEnforce_RemoveFailureContinues(t *testing.T) {
 	}
 }
 
+// If the stray stage label cannot be removed, the derived stage is not added
+// on top of it: the item must never wear two stages. Non-stage labels still
+// land and the next pass retries the removal.
+func TestEnforce_StageAddHeldWhenStrayRemovalFails(t *testing.T) {
+	f := &fakeLabeler{truth: []string{Actionable.Label(), Claimed.Label(), RoleContributor.Label()}, failRm: Actionable.Label()}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 1, f.truth,
+		Desired{Stage: PRInProgress, Role: RoleTrusted})
+	if err == nil {
+		t.Fatal("the failed stage removal must surface")
+	}
+	if got := StageLabels(f.truth); len(got) > 1 {
+		t.Fatalf("item carries %v, want at most one stage after a failed removal", got)
+	}
+	for _, l := range f.truth {
+		if l == PRInProgress.Label() {
+			t.Fatal("the derived stage landed over an unremoved stage label, want it held back")
+		}
+	}
+	if !contains(f.truth, RoleTrusted.Label()) {
+		t.Fatalf("labels = %v, want the non-stage role label to land", f.truth)
+	}
+	if len(out.Added) != 1 || out.Added[0] != RoleTrusted.Label() {
+		t.Fatalf("added = %v, want only the role label", out.Added)
+	}
+}
+
+// A mis-cased stray stage label (a person re-cased it on GitHub) whose
+// removal fails must hold the derived stage back exactly like a canonical
+// one: IsStageLabel's prefix cut is case-sensitive, so the guard lowercases
+// before asking. Without it the derived stage lands over the stray and the
+// two-stage wedge is back.
+func TestEnforce_StageAddHeldWhenMisCasedStrayRemovalFails(t *testing.T) {
+	stray := "Stage/" + Actionable.Label()[len("stage/"):] // Stage/010-…
+	f := &fakeLabeler{truth: []string{stray, RoleContributor.Label()}, failRm: stray}
+	out, err := Enforce(context.Background(), f, IssueItem, "acme", "widgets", 1, f.truth,
+		Desired{Stage: PRInProgress, Role: RoleTrusted})
+	if err == nil {
+		t.Fatal("the failed stage removal must surface")
+	}
+	if got := StageLabels(f.truth); len(got) > 1 {
+		t.Fatalf("item carries %v, want at most one stage after a failed removal", got)
+	}
+	for _, l := range f.truth {
+		if l == PRInProgress.Label() {
+			t.Fatal("the derived stage landed over an unremoved mis-cased stage label, want it held back")
+		}
+	}
+	if !contains(f.truth, RoleTrusted.Label()) {
+		t.Fatalf("labels = %v, want the non-stage role label to land", f.truth)
+	}
+	if len(out.Added) != 1 || out.Added[0] != RoleTrusted.Label() {
+		t.Fatalf("added = %v, want only the role label", out.Added)
+	}
+}
+
 // The claim hooks know only the stage: author tier, health and the human's
 // labels survive; every other stage and the retired labels come off.
 func TestEnforceStage_KeepsAuthorAndHealth(t *testing.T) {

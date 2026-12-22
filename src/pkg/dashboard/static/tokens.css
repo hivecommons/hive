@@ -153,6 +153,10 @@
   /* A tracker row leaving the list (merged/closed) or arriving in it. */
   --ham-move-exit-ms: 300ms;
   --ham-move-enter-ms: 220ms;
+  /* A row whose set membership changed: one soft arrival flash, and the
+     hold a departing row keeps before it collapses out. */
+  --ham-row-flash-ms: 900ms;
+  --ham-row-hold-ms: 600ms;
   /* Hive activity monitor: per-repo chip palette (slot = repo string hash). */
   --ham-repo-tint-0: var(--blue);
   --ham-repo-tint-1: var(--purple);

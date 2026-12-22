@@ -26,6 +26,7 @@ const src = [
   'function agentNowClockTime(ms) { return new Date(ms).toISOString().slice(11, 16); }',
   'function stageTrackerDecisionTarget(item) { return item && item.parked ? item : null; }',
   pick(/function stageTrackerStageWord\(n\) \{[\s\S]*?\n    \}\n/, 'stageTrackerStageWord'),
+  pick(/const STAGE_TRACKER_ADOPT_LABEL = [^\n]*\n/, 'STAGE_TRACKER_ADOPT_LABEL'),
   pick(/const STAGE_TRACKER_ACTED_LABELS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ACTED_LABELS'),
   pick(/const STAGE_TRACKER_ACTED_STATES = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STATES'),
   pick(/const STAGE_TRACKER_ACTED_FILTERS = [^\n]*\n/, 'STAGE_TRACKER_ACTED_FILTERS'),

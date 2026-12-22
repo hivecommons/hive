@@ -16,6 +16,18 @@
     // attempt that found the conflict) or a planner-ordered merge_train
     // still rides on the record — hive's own #15574 read "Fixing" under
     // Merge queue after "fell back to Fixing — conflicting".
+    // An item with NO stage at all (stage 0, the payload's "None": the
+    // 000-new row before the stage-label pass has placed it) is the newest
+    // thing on the board, not the furthest behind. It lights the Open column
+    // here like any other unplaced row, but only a genuinely New one leads
+    // the 'furthest' sort (stageTrackerSortKey also requires the payload
+    // `new` block, so held, blocked, draft and filtered stage-0 rows keep
+    // their tier): with the Open anchor (0) as its only ordering key it
+    // sorted below every row that was already moving, several pages in
+    // (hivecommons/hive#25848 — see stageTrackerSortKey's `unplaced`).
+    function stageTrackerUnplacedStage(stage) {
+      return (Number(stage) || 0) === 0;
+    }
     function stageTrackerAnchor(stage, stages, kind, item, presentation) {
       const cur = Number(stage) || 0;
       if (cur >= STAGE_TRACKER_TERMINAL) return STAGE_TRACKER_TERMINAL;

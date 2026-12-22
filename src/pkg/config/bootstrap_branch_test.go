@@ -37,3 +37,37 @@ func TestInstallScriptsNeverCloneRetiredV2(t *testing.T) {
 		}
 	}
 }
+
+// bootstrapInstructionScripts are the scripts whose documented usage, or whose
+// printed next-steps, pipes a fetched copy of a bootstrap script into a root
+// bash shell. create-lxc.sh is included even though it runs on the Proxmox
+// host, because its output tells the operator what to run as root inside the
+// LXC.
+var bootstrapInstructionScripts = []string{
+	filepath.Join("..", "..", "..", "bin", "hive-setup.sh"),
+	filepath.Join("..", "..", "deploy", "create-lxc.sh"),
+	filepath.Join("..", "..", "deploy", "bootstrap-lxc.sh"),
+}
+
+// mutableRawRef matches a raw.githubusercontent.com URL for this repository
+// fetched at a ref that moves — HEAD or a default-branch name. Bootstrap
+// instructions that pipe such a fetch into bash execute whatever is on the
+// ref at fetch time, as root, with no pin and no record of the revision that
+// ran (#26007); bin/hive.sh rejects the same curl|bash shape as a
+// supply-chain risk for third-party scripts (#3945).
+var mutableRawRef = regexp.MustCompile(`raw\.githubusercontent\.com/hivecommons/hive/(HEAD|main|master)\b`)
+
+func TestBootstrapInstructionsPinRawFetchesToImmutableRefs(t *testing.T) {
+	for _, script := range bootstrapInstructionScripts {
+		body, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatalf("read %s: %v", script, err)
+		}
+		if loc := mutableRawRef.Find(body); loc != nil {
+			t.Errorf("%s documents fetching this repository at mutable ref %q — "+
+				"root-context bootstrap instructions must point at an immutable "+
+				"release tag or commit SHA so the executed revision is auditable (#26007)",
+				script, loc)
+		}
+	}
+}

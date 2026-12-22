@@ -25,6 +25,7 @@ const src = [
   'let decidingKeys = [];',
   'function stageTrackerItemKey(it) { return it.repo + "/" + it.kind + "#" + it.number; }',
   'function stageTrackerRowDeciding(key) { return decidingKeys.indexOf(key) >= 0; }',
+  pick(/const STAGE_TRACKER_ADOPT_LABEL = [^\n]*\n/, 'STAGE_TRACKER_ADOPT_LABEL'),
   pick(/const STAGE_TRACKER_ACTED_LABELS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ACTED_LABELS'),
   pick(/const STAGE_TRACKER_ACTED_STATES = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STATES'),
   pick(/const STAGE_TRACKER_ACTED_STUCK_DEFAULT_S = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STUCK_DEFAULT_S'),
@@ -113,8 +114,8 @@ test('row result: failed and blocked name the reason, without a check mark', () 
 });
 
 test('row result: executing and pending say what the hive is doing', () => {
-  assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'adopt', outcome: 'executing', state: 'executing', progress: 'adopted as #15123' }) }), NOW)), '✓ Adopt · adopted as #15123');
-  assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'adopt', outcome: 'executing', state: 'executing' }) }), NOW)), '✓ Adopt · the hive is carrying it out…');
+  assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'adopt', outcome: 'executing', state: 'executing', progress: 'adopted as #15123' }) }), NOW)), '✓ Adopt now · adopted as #15123');
+  assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'adopt', outcome: 'executing', state: 'executing' }) }), NOW)), '✓ Adopt now · the hive is carrying it out…');
   assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'let-hive-decide', outcome: 'pending', state: 'pending' }) }), NOW)), '✓ Let hive decide · the hive is deciding…');
   assert.strictEqual(textOf(api.result(row({ last_operator_action: act({ action: 'merge-now', outcome: 'pending', state: 'pending' }) }), NOW)), '✓ Merge PR · rebasing, then merging…');
 });

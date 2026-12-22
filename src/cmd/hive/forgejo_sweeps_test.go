@@ -125,6 +125,12 @@ func TestForgejoSweeperFor(t *testing.T) {
 	if s.AutoMergeLabel != "lgtm" || s.MaxMerges != 3 || !s.AutoMergeEnabled("widgets") {
 		t.Errorf("sweeper = %+v", s)
 	}
+	// The queue pass needs the recorded-verdict resolver to admit an
+	// approved change request itself (#25939); the GitLab sweeper
+	// deliberately installs none.
+	if s.Verdict == nil {
+		t.Error("no verdict resolver: the queue pass would be off")
+	}
 	joined := strings.Join(s.BlockingLabels, ",")
 	for _, want := range []string{forgejoHoldLabel, cfg.Sentinel.LabelOrDefault(), cfg.Governor.Labels.DecisionNeededLabelOrDefault(), "meta-tracker",
 		github.ReadyForReviewLabelName(), github.DecisionNeededLabelName(), github.DefaultReadyForReviewLabel, github.DefaultDecisionNeededLabel} {

@@ -79,6 +79,20 @@ type DeltaDiff struct {
 	// prompt (scopeDeltaMergedBaseContent); it never carries a verdict.
 	MergeOwnFilesKnown bool
 	MergeOwnFiles      []string
+	// SamePRPatch is set when the PR's own three-dot diff against its base is
+	// identical at the reviewed head and the current head (same paths, same
+	// status, same hunks modulo moved line numbers) while the base moved
+	// underneath: a rebase, or a re-push, that leaves the effective change
+	// unchanged. BaseDeltaFiles names the paths the base changed between the
+	// two merge-bases; the value is only set when none of them is a dependency,
+	// Docker, deploy or CI path (SamePRPatch is false otherwise). This is the
+	// diff-based carry of hivecommons/hive#25873: a verdict on that change
+	// answers the new head, whatever commit topology moved it there.
+	SamePRPatch bool
+	// BaseDeltaFiles are the base's own changed paths between the reviewed
+	// head's merge-base and the current head's, recorded with SamePRPatch so
+	// the carry note can say what moved under the PR.
+	BaseDeltaFiles []string
 }
 
 // ChangedLines is the delta size the trivial threshold is judged against.
@@ -190,6 +204,14 @@ type DeltaContext struct {
 	// kept out of Files and named in the prompt as the base's
 	// (hivecommons/hive#25781).
 	BaseContent []string `json:"base_content,omitempty"`
+	// SamePatch is set when the head was re-stamped because its three-dot
+	// diff against the base is identical to the reviewed head's
+	// (DeltaDiff.SamePRPatch): a rebase or re-push that moved the head without
+	// changing the PR's effective change. No reviewer read the new head.
+	SamePatch bool `json:"same_patch,omitempty"`
+	// BaseDelta lists the base's own changed paths that moved under the PR
+	// while its diff stayed identical (DeltaDiff.BaseDeltaFiles).
+	BaseDelta []string `json:"base_delta,omitempty"`
 }
 
 // DeltaDocsOnlyFocusPerspectives are the perspectives a docs-only delta can
@@ -433,6 +455,33 @@ type DeltaReviewInfo struct {
 	// into the PR whose changes miss every PR file (projectbluefin/fsdk-containers#482),
 	// at any delta size.
 	BaseSync bool `json:"base_sync,omitempty"`
+	// SamePatch is true when the re-stamp crossed a head move that left the
+	// PR's three-dot diff against its base identical (a rebase or a re-push):
+	// the verdict answers the same effective change, so it was carried rather
+	// than re-earned. No reviewer read the new head (hivecommons/hive#25873).
+	SamePatch bool `json:"same_patch,omitempty"`
+	// BaseDelta names the base's own changed paths between the two
+	// merge-bases for a SamePatch carry, so a reader sees what moved under
+	// the PR while its change did not.
+	BaseDelta []string `json:"base_delta,omitempty"`
+	// CarriedAt is when this verdict was carried onto the head; the
+	// aggregate's RecordedAt is the same instant. Named here so a reader of
+	// the carry record does not have to infer it. omitzero, not omitempty:
+	// omitempty never drops a zero time.Time, so it would write
+	// 0001-01-01T00:00:00Z into every record the field does not apply to
+	// (the clean-base-merge carry, every ordinary re-stamp).
+	CarriedAt time.Time `json:"carried_at,omitzero"`
+	// PreviousRecordedAt is when the source verdict was recorded at
+	// PreviousHead, so the board and any person can see how old the judgement
+	// being carried is. omitzero for the same reason as CarriedAt.
+	PreviousRecordedAt time.Time `json:"previous_recorded_at,omitzero"`
+	// NotePosted is true when the PR note a SamePatch carry owes
+	// (CarriedReviewNotice) was posted on the PR. Recording writes the
+	// aggregate before the note is posted, so the flag starts false and is
+	// set by a second record only after the post succeeded: a reader (the
+	// stage tracker) must never be told a note is on the PR when posting
+	// failed.
+	NotePosted bool `json:"note_posted,omitempty"`
 	// CleanBaseMerge is true when the re-stamp crossed one or more clean
 	// merges of the base branch into the PR: the only commits between the two
 	// heads are merge commits whose base side is not a PR commit, and the PR's
@@ -630,6 +679,19 @@ func planDelta(pr PullRequest, artifact Artifact, state DispatchState, opts Disp
 		return deltaModeDelta, ctx, prior
 	}
 	ctx.DiffKnown = true
+	// The head moved by a rebase or re-push that left the PR's own three-dot
+	// diff against the base identical: the effective change is the one the
+	// prior verdict judged, so carry it even though the compare from the
+	// previous head is large (a rebase rewrites every commit). The verdict is
+	// copied unchanged - a changes_requested stays changes_requested - so a
+	// re-push can never turn a negative into an approval. This is checked
+	// before the delta's file list, which describes the rewritten commits,
+	// not the PR's change.
+	if carry && diff.SamePRPatch {
+		ctx.SamePatch = true
+		ctx.BaseDelta = append([]string(nil), diff.BaseDeltaFiles...)
+		return deltaModeTrivial, ctx, prior
+	}
 	ctx.ChangedLines = diff.ChangedLines()
 	for _, f := range diff.Files {
 		ctx.Files = append(ctx.Files, f.Path)
@@ -860,10 +922,11 @@ func aggregateHasReadableAsk(a Aggregate) bool {
 // changes_requested carried with nothing the author can read. LoadArtifact
 // drops these, so every reader (the review planner, the stage lanes, the
 // dashboard) sees the head as not yet judged and the planner reviews it.
-// An identical-tree, empty-base-diff or base-sync re-stamp is kept.
+// An identical-tree, empty-base-diff, base-sync or same-patch re-stamp is
+// kept: each proves the PR's effective change did not move.
 func (a Aggregate) CarriedWithoutReading() bool {
 	d := a.Delta
-	if d == nil || !d.Trivial || d.BaseSync {
+	if d == nil || !d.Trivial || d.BaseSync || d.SamePatch {
 		return false
 	}
 	switch a.Verdict {
@@ -898,6 +961,11 @@ func restampAggregate(prior Aggregate, pr PullRequest, ctx DeltaContext, now tim
 	agg.ReportReceipts = nil
 	note := fmt.Sprintf("re-stamped from %s: delta touches %d file(s), %d line(s), none previously flagged", shortSHA(ctx.PreviousHead), len(ctx.Files), ctx.ChangedLines)
 	switch {
+	case ctx.SamePatch:
+		note = fmt.Sprintf("carried from %s: the PR's three-dot diff against its base is identical at both heads, so this verdict answers the same change; no reviewer read %s", shortSHA(ctx.PreviousHead), shortSHA(pr.HeadSHA))
+		if len(ctx.BaseDelta) > 0 {
+			note += fmt.Sprintf(" (the base moved under the PR: %d file(s) changed, none a dependency, Docker, deploy or CI path)", len(ctx.BaseDelta))
+		}
 	case ctx.BaseSync:
 		note = fmt.Sprintf("re-stamped from %s: hive base-sync; the base's changes (%d file(s), %d line(s)) are disjoint from the PR's files", shortSHA(ctx.PreviousHead), len(ctx.Files), ctx.ChangedLines)
 	case ctx.DiffKnown && len(ctx.Files) == 0:
@@ -906,7 +974,17 @@ func restampAggregate(prior Aggregate, pr PullRequest, ctx DeltaContext, now tim
 	if ctx.BaseDiffEmpty {
 		note = fmt.Sprintf("re-stamped from %s: PR has no diff against its base", shortSHA(ctx.PreviousHead))
 	}
-	agg.Delta = &DeltaReviewInfo{PreviousHead: ctx.PreviousHead, Trivial: true, BaseSync: ctx.BaseSync, ChangedLines: ctx.ChangedLines, Note: note}
+	agg.Delta = &DeltaReviewInfo{
+		PreviousHead:       ctx.PreviousHead,
+		Trivial:            true,
+		BaseSync:           ctx.BaseSync,
+		SamePatch:          ctx.SamePatch,
+		BaseDelta:          append([]string(nil), ctx.BaseDelta...),
+		CarriedAt:          now,
+		PreviousRecordedAt: prior.RecordedAt,
+		ChangedLines:       ctx.ChangedLines,
+		Note:               note,
+	}
 	agg.Reasons = append(append([]string(nil), prior.Reasons...), "delta re-review: "+note)
 	return agg
 }
@@ -917,6 +995,39 @@ func shortSHA(sha string) string {
 		return sha[:12]
 	}
 	return sha
+}
+
+// CarriedReviewNotice is the PR comment posted when a verdict is carried onto
+// a new head because the PR's three-dot diff against its base did not change
+// (DeltaReviewInfo.SamePatch). The carry is a decision about the new head made
+// without a review session, so it is posted rather than kept silent: a reader
+// must be able to see that the verdict was carried, which head it came from
+// and when it was recorded. ok is false for every other re-stamp, so the
+// caller posts nothing for an ordinary trivial delta.
+func CarriedReviewNotice(r DeltaRestamp) (string, bool) {
+	d := r.Aggregate.Delta
+	if d == nil || !d.Trivial || !d.SamePatch {
+		return "", false
+	}
+	fromHead := strings.TrimSpace(r.PreviousHead)
+	if fromHead == "" {
+		fromHead = strings.TrimSpace(d.PreviousHead)
+	}
+	toHead := strings.TrimSpace(r.HeadSHA)
+	verdict := strings.TrimSpace(string(r.Aggregate.Verdict))
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- hive:review-carried same-patch head=%s from=%s -->\n", toHead, fromHead)
+	fmt.Fprintf(&b, "The review verdict `%s` recorded on `%s` was carried to this head (`%s`).\n\n", verdict, shortSHA(fromHead), shortSHA(toHead))
+	b.WriteString("This PR's changes against its base are identical at both heads: only the base moved (`rebase` or re-push), so the earlier review still answers this exact change. No reviewer read this head.\n")
+	if len(d.BaseDelta) > 0 {
+		paths := append([]string(nil), d.BaseDelta...)
+		sort.Strings(paths)
+		fmt.Fprintf(&b, "\nThe base changed %d file(s) under the PR, none of them a dependency, Docker, deploy or CI path: %s.\n", len(paths), strings.Join(paths, ", "))
+	}
+	if !d.PreviousRecordedAt.IsZero() {
+		fmt.Fprintf(&b, "\nThe source verdict was recorded %s; it was carried %s.\n", d.PreviousRecordedAt.UTC().Format("2006-01-02 15:04 UTC"), d.CarriedAt.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	return b.String(), true
 }
 
 // deltaSection is the prompt block for a delta re-review. It names the

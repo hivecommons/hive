@@ -115,6 +115,30 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`,
 `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
 worker holds a live claim, `claimed_by` and `claim_expires_at`.
 
+An issue lane page (the scanner's and every other issue role's) is cut from a
+shared snapshot of the role's lane, not built for each caller. The hive
+builds a role's lane at most once every 5 seconds, and every worker that
+lists it meanwhile is served that one build, so a pool polling together costs
+one pass over the board instead of one per worker
+([#26060](https://github.com/hivecommons/hive/issues/26060)). `lane_snapshot_at`
+says when that build started: `items`, `withheld`, `offerable_total` and
+`lane_total` are as old as it. Normally that is under 5 seconds. While a
+rebuild is running the previous snapshot is still served, up to 30 seconds
+old; past that a listing waits for the rebuild, and a listing that has no
+snapshot to be served (the caller gave up first, or the build failed) answers
+`503` with `Retry-After` rather than an empty lane. Three things are never
+taken from the snapshot:
+
+- `claimed_by` / `claim_expires_at` are read from the claim ledger for every
+  response, so a holder shows on the next listing and a release frees the row
+  on the next listing.
+- `capacity`, the page `limit` and the grant check are the caller's own.
+- A claim is decided against the hive's current state for that one item, not
+  against the listing: an item that left the lane after `lane_snapshot_at` is
+  refused `not_in_lane` even though a page still showed it. A release that
+  pushed a head, or that reported nothing to push, also drops the snapshot, so
+  the releasing worker's next listing does not offer the item back.
+
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
 websocket selector applies — a claim on
@@ -149,8 +173,10 @@ while nothing in it is offerable. The one item that appears in neither list
 is one released after a push and still settling: CI/review own it until its
 head moves or the settle window lapses.
 
-`limit` defaults to 50 and is capped at 200. A caller with no verified identity
-gets `401`; a role the caller may not run gets `403`.
+`limit` defaults to 50 and is capped at 200. A caller with no credential, or
+one GitHub rejected, gets `401`; a role the caller may not run gets `403`. A
+token GitHub cannot confirm right now is not a `401`: see
+[When a worker route fails](#when-a-worker-route-fails).
 
 An issue lane is the whole **unclaimed set**, not only issues: actionable
 issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`), PRs
@@ -173,7 +199,16 @@ path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
 item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. The relay's websocket selector applies the same order to the
+own creation age. An issue the owner gave a standing direction on carries the text
+as `owner_direction`: follow it. Such an issue is offered even when it is a
+tracker, when a merged pull request or a `no_work_needed` verdict older than
+the direction would otherwise withhold it, or when it churned through
+several pull requests before the direction; it is withheld again (`tracker`, `merged_pr_claim`,
+`no_work_needed`, `issue_churn`) once a pull request opened after the
+direction, or a verdict recorded after it, covers the issue, or once it
+churns again through pull requests opened after the direction
+([#25980](https://github.com/hivecommons/hive/issues/25980); see
+[A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work)). The relay's websocket selector applies the same order to the
 issues and the fix queue, so a lane worker and a relay never disagree about
 what is next there. Author-owned rework is the exception: the websocket
 selector never serves a row the fix queue does not carry, so those items are
@@ -192,6 +227,46 @@ A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`) and the
 that head is now CI/review's until it moves or the settle window lapses, so the
 item is not offered straight back to the relay that pushed it. A `no_head`
 release is recorded and the item returns to the queue.
+
+Two release outcomes say that no push is coming for a pull request, and the
+hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
+`rework_author_owned`) ([#25979](https://github.com/hivecommons/hive/issues/25979)):
+
+- `outcome: "superseded"` with `superseded_by` naming the merged pull request
+  that carries the change (`owner/repo#123`, `#123` or its URL). Agents never
+  close a pull request, and the hive does not close on this report alone. It
+  checks, on the forge, that the named pull request is merged in the same
+  repository into the same base branch, and that the reported branch's change
+  is contained in the base: the compare `base...head` lists no files, or every
+  file it lists is byte-identical on the base tip (the already-landed closer's
+  test, at most 25 files). When both hold and the hive opened the pull request,
+  it is closed as `hive/superseded` with a comment naming the superseding pull
+  request, through the same closer, write-back gate and autonomy level
+  (`governor.auto_close_superseded`, ACMM L6) as every other supersession
+  close. Otherwise the hive asks the owner once (one
+  `<!-- hive:fixer-superseded-claim -->` comment that says why it did not
+  close and gives the one-comment close, then `needs-human` and the stage/085
+  park), including when a person authored the pull request. A pull request that
+  carries a hold, `hive/keep-open` or a person's `needs-human`, or is a draft,
+  is left as it is.
+- `outcome: "no_work_needed"` with a one-line `reason`: the pull request needs
+  no change at its current head.
+
+Either one is recorded against the head it was reported on, in the claim
+ledger, for every role. Until that head moves the pull request is withheld from
+the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
+`no_work_verdict` key) instead of being offered to the next worker, the claim
+endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
+websocket fix dispatcher skips it too (a person's reroute still goes out). The
+release answer reports what happened under `no_work`: `outcome`, `withheld`,
+`withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
+`resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
+`not-open`, or `unverified` on a hive with no forge client), `resolution_reason`
+and `verified`. If the forge could not be read the answer carries `error` and
+`withheld: false`: nothing is recorded and the pull request stays on offer, so
+the next report is checked again. Every checked report is on the audit log as
+`fixer-superseded-<resolution>`. A head the lanes do not know as a pull request
+is never recorded, because a record with no head could not lift.
 
 The lane table decides what work exists. It does not decide who may take it;
 the grant check above still applies.
@@ -341,7 +416,10 @@ status is one of:
   under `withheld` (`review_settled`, `in_flight`, `review_stage`,
   `review_red_ci`, `review_own_pr`, `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
-  own when its head or stage changes.
+  own when its head or stage changes. On an issue lane, a pull request a fixer
+  already released as `superseded` or `no_work_needed` answers the same way,
+  with `withheld_reason` `pr_superseded` or `pr_no_work_needed`, until its
+  head moves.
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
@@ -353,6 +431,63 @@ lock on every claim, renew and release), so a
 claim survives a hive restart and every process sharing that directory refuses
 the same holders — a lane GET can no longer report `claimed_by` `-` while the
 claim POST answers `held` (hivecommons/hive#25906).
+
+## When a worker route fails
+
+The worker routes are `POST` and `GET /api/contribute/worker-presence`,
+`GET /api/contribute/role-work` and `POST /api/contribute/role-work/claim`,
+`/renew` and `/release`. A fleet calls them from one GitHub login, often in
+the same second, so how they fail matters more than for a route one person
+calls.
+
+What the hive itself answers:
+
+| Status | `reason_code` | Meaning | What a worker does |
+|---|---|---|---|
+| `429` | `identity_rate_limited` | GitHub is rate limiting the hive's check of the caller's token. The credential was not rejected. | Wait `Retry-After` seconds (also in `retry_after_s`), then ask again. |
+| `503` | `identity_unavailable` | GitHub could not be reached, or answered something that is neither a login nor a rejection. The credential was not rejected. | Same. |
+| `500` | `review_state_unreadable` | The review verdicts or dispatch state could not be read, so the reviewer lane cannot be computed. A claim answers this instead of `not_in_lane`: the item was neither taken nor refused, and the cause is in the hive's log, not the answer. | Back off; an operator has to repair the file named in the hive's log. |
+| `500` | `internal_error` | The handler hit a bug. | Back off and report it; the hive's log has the detail. |
+| `401` | (none) | No credential, or GitHub rejected it. | Do not retry with the same token. |
+
+Every one of these is JSON with `ok: false`, a sentence in `error` and the
+code in `reason_code`. The claim answers keep `reason` for their sentence, so
+the code has its own field. A claim's own `429` is still `status: "at_cap"`:
+read `status` or `reason_code`, not the status code alone, to tell the two
+apart.
+
+The hive checks a token against GitHub once and trusts the answer for 15
+minutes (a rejected token is remembered for 5 minutes, a check GitHub could
+not answer for 60 seconds). Workers that present the same token while that
+one check is running wait for its answer instead of each making their own, so
+a fleet that starts together costs one `GET /user`. A revoked token is
+refused within the same 15 minutes as before.
+
+### Telling the hive's answer from the proxy's
+
+On a hosted hive every `/api/contribute` request first passes the hosted
+Ingress, which asks the hub who is calling before it forwards anything. If
+the hub does not answer that question with a plain yes or no (it is
+restarting, slow or unreachable), the Ingress fails the worker's request with
+its own `500` and the request never reaches the hive. That answer is an HTML
+page naming the proxy, not JSON, and carries no `reason_code`.
+
+The hive logs every 5xx it answers on a worker route, once, at error level:
+
+```
+worker route answered 5xx route="POST /api/contribute/role-work/claim" status=503 reason=identity_unavailable detail="..." instance=pod-7-worker-2 login=alice duration_ms=10012.4
+```
+
+So a `500` in a worker's log is the hive's when the body is JSON with a
+`reason_code` and the hive's log has a matching `worker route answered 5xx`
+line, and the proxy's when the body is HTML and the hive's log (and its
+request log, which records every request it served) has nothing for that
+second. Look at the hub and the ingress controller for the second kind.
+
+A `503` the hive answers on these routes reaches a worker on a hosted hive
+with its status but not its body: the hosted Ingress replaces the body of a
+502 or 503 with the "hive unavailable" page. A worker backs off on the status
+alone there; the reason is in the hive's log.
 
 ## Record the result
 
@@ -411,9 +546,13 @@ next row.
 
 The hub claim fails closed. If it cannot be confirmed (the endpoint is
 unreachable, answers 5xx, or answers anything that is not a held claim), the
-worker releases its local lock, starts no turn, logs `could not claim
-owner/name#N: <why>; not starting the review without a confirmed hub claim`,
-and asks again after a backoff. The local ledger is per machine, so a turn
+worker releases its local lock, starts no turn on that row, logs `could not
+claim owner/name#N: <why>; not starting the review without a confirmed hub
+claim`, and tries the next candidate in the same pass. One pass spends at most
+`HIVE_LANE_CLAIM_PASS_TRIES` (default 3) unconfirmed claims; only a pass that
+confirmed no claim at all backs off, and the next pass reads the lane again.
+A `409 held` is an answer, not a failure, and never counts toward the
+backoff. The local ledger is per machine, so a turn
 started on it alone is a turn every other pod may be running too: when 20
 pods restarted while the hive answered 500 for a minute, 11 of 22 claims were
 local-only and 7 pods reviewed one head at once (hivecommons/hive#25963). The
@@ -423,6 +562,19 @@ backoff doubles from `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` to
 a random 0..`HIVE_REVIEWER_FARM_START_JITTER_SEC` seconds before its first
 poll, so workers that start or back off together do not all poll and claim in
 the same second.
+
+Workers do not walk the lane in the same order. Every worker reads the same
+listing, so walking it top-down made a whole fleet ask for the first row at
+once: 15 workers logged 82 refused claims and 42 unanswered ones in 30
+minutes, and 9 of them sat idle beside 9 unclaimed heads, waiting up to 130
+seconds on one held row (hivecommons/hive#26024). `bin/lib/lane-claims.sh`
+(`lane_claims_order`) now gives each worker its own walk: the hive's priority
+tiers (`end_user`, `priority_tier`) stay in the hive's order, and inside a
+tier the rows are ranked by a hash of the worker's instance id and the row, so
+the order is stable for one worker and different between workers. A row the
+worker's own instance still holds comes first and is renewed.
+`HIVE_LANE_CLAIM_SPREAD=0` walks the listing exactly as the hive returned it.
+`bin/scanner-worker.sh` uses the same order and the same per-pass rule.
 
 Two cases still run a turn on the local lock alone, each with a logged
 warning. A hive old enough to ignore the worker instance answered the claim
@@ -512,6 +664,8 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
 | `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
 | `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
+| `HIVE_LANE_CLAIM_SPREAD` | `1` | `0` walks the lane exactly as the hive listed it instead of in the worker's own order inside each priority tier; shared with `bin/scanner-worker.sh` |
+| `HIVE_LANE_CLAIM_PASS_TRIES` | `3` | unconfirmed hub claims (unreachable, 5xx) one pass may spend on different rows before the worker backs off and reads the lane again; at least 1; shared with `bin/scanner-worker.sh` |
 | `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` runs a turn on the local claim alone when the hub claim cannot be confirmed; single-machine farms only |
 | `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
 | `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
@@ -527,6 +681,55 @@ far shorter than the local TTL.
 
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
+
+## One pull request, one fixer
+
+Pull request fix work reaches a scanner through two channels that keep
+separate books: this REST lane (the claim ledger) and the websocket fix queue
+a relay is dispatched from. Before
+[#25978](https://github.com/hivecommons/hive/issues/25978) neither read the
+other, so a farm worker could claim a PR through the lane while a relay was
+dispatched the same PR from the fix queue, and both pushed to one head
+(measured: two PRs double-held while 17 of 20 relay instances sat idle). The
+hub now checks each channel against the other's live state at the moment it
+decides, not against the Activity Monitor's cached payload:
+
+- **A lane claim is refused while a relay is fixing the PR.** The claim
+  answers `409` `held` in the usual shape: `held_by` names the relay
+  (`login#connection` when a connection records the task, the bare login
+  otherwise), `expires_at` is the dispatch's lease expiry (or the end of the
+  acceptance window, `hub.rework_accept_window_s`, for a dispatch not leased
+  yet), and `reason` says it is the fix queue. A `rework_author_owned` row the
+  listing still offers carries the same relay in `claimed_by` /
+  `claim_expires_at`, so a worker skips it without attempting the claim.
+- **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
+  stays queued, the relay is handed the next queued fix it can take (or
+  ordinary work when there is none), and the hub logs `fix queue: skipped a PR
+  a lane worker is fixing` with the holder at debug level. It is dispatchable
+  again as soon as the lane claim is released or lapses.
+- **Fixing lanes exclude each other on a pull request.** Claims are keyed per
+  role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
+  queue and a `scanner` on the issue lane). The second role's claim is now
+  `held`, naming the first. Two roles claiming one *issue* behave as before.
+- **A review is not a fix.** A claim taken from the review queue never blocks
+  a fix and is never blocked by one: a reviewer reads the head, it does not
+  push to it.
+
+Live means what each side already means by it. A lane claim is live while it
+is unexpired; a worker that died stops renewing and stops blocking the fix
+queue when `claim_ttl_s` runs out. A fix dispatch is live while its lease is
+live (or it is still inside the acceptance window) and its holder has a relay
+heartbeat inside the presence window; a dispatch whose lease expired or was
+released, that nobody leased in time, or whose holder has no relay left does
+not refuse a lane claim. Neither side can be blocked forever by a holder that
+is gone.
+
+A claim and a dispatch of the same PR at the same instant cannot both be
+granted: the lane's check-and-claim and the fix queue's check-and-book run
+under one lock inside the hub. That lock is per hub process. The claim ledger
+is shared by every process that mounts the contributors data directory, so a
+second process's lane claim is still seen by the fix queue on its next
+dispatch pass, but the fix queue itself lives in one process's memory.
 
 ## Run a scanner worker
 
@@ -554,7 +757,18 @@ claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
 `rework_author_owned`; issue and fix work stays on the websocket. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
-another live worker holds (`claimed_by`) is skipped and logged once.
+another live worker holds (`claimed_by`) is skipped and logged once; a claim
+record whose `claim_expires_at` has passed, or one the worker's own instance
+left behind, is claimed (the hub prunes the first and renews the second).
+Priority tiers are taken in the hive's order, and inside a tier each worker
+walks in its own order (`HIVE_LANE_CLAIM_SPREAD`, see the reviewer farm
+above). A claim the hub did not confirm starts no turn; the worker tries the
+next candidate, and after `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims the
+cycle ends and is retried on the next poll. The
+source split is a courtesy, not the guard: the hub itself refuses a lane
+claim on a PR a relay is fixing from the fix queue and never dispatches a PR
+a lane worker holds
+([One pull request, one fixer](#one-pull-request-one-fixer)).
 
 The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life

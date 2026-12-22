@@ -463,11 +463,16 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 // runner was turned away. It returns the authenticated login and the
 // sanitized role.
 func (s *Server) resolvePresenceWorker(w http.ResponseWriter, r *http.Request, rawRole string) (string, string, bool) {
-	username := s.resolveVerifiedContributorIdentity(r)
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
-		jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		// A check GitHub could not answer says nothing about the credential:
+		// 429 or 503 with Retry-After, never the 401 that reads as "rejected".
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to announce a Clanker worker") {
+			jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		}
 		return "", "", false
 	}
+	noteWorkerRouteLogin(r, username)
 	role := normalizeAgentRole(rawRole)
 	safeRole := s.sanitizeClankerRole(role)
 	if role == "" || role == config.ClankerRoleSupervisor || safeRole != role {
@@ -491,11 +496,12 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		jsonError(w, "invalid worker-presence JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	instance := strings.TrimSpace(req.Instance)
+	noteWorkerRouteInstance(r, instance)
 	login, role, ok := s.resolvePresenceWorker(w, r, req.Role)
 	if !ok {
 		return
 	}
-	instance := strings.TrimSpace(req.Instance)
 	if !externalWorkerInstanceRE.MatchString(instance) {
 		jsonError(w, "worker presence needs a plain instance name (letters, digits, . _ : -; at most "+
 			strconv.Itoa(externalWorkerPresenceMaxFieldLen)+" characters)", http.StatusBadRequest)
@@ -630,8 +636,10 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 // they hold, so it uses the same server-verified identity the POST requires
 // rather than being readable anonymously.
 func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http.Request) {
-	if s.resolveVerifiedContributorIdentity(r) == "" {
-		jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+	if username, failure := s.resolveVerifiedContributorIdentityDetail(r); username == "" {
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to list Clanker worker presence") {
+			jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+		}
 		return
 	}
 	now := time.Now()
