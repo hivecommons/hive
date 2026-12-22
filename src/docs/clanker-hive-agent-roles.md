@@ -253,10 +253,10 @@ registry. The contract that client implements, for every role's lane
    double-post (see [Deliver an outside review verdict](#deliver-an-outside-review-verdict));
    the other lanes have no result-submission route to refuse.
 
-The library is mechanics only. The policy around a classification — the
-reviewer farm falls back to its local ledger when the hub claim cannot be
-relied on, the scanner worker retries the cycle — belongs to each
-entrypoint.
+The library is mechanics only. The policy around a classification belongs
+to each entrypoint. Both shipped entrypoints fail closed: when the hub claim
+cannot be confirmed, the reviewer farm and the scanner worker start no turn
+and ask again later.
 
 ## Claim an item
 
@@ -398,11 +398,54 @@ claim (`POST /api/contribute/role-work/claim`, carrying the worker's instance
 id, see [Claim an item](#claim-an-item)) serializes the whole fleet. The
 worker takes the local lock first, then the hub's: a `409 held` means a worker
 on another machine owns the PR, so it releases the local lock and takes the
-next row. If the hub claim endpoint is unreachable, or the hive is old enough
-to ignore the worker instance, the worker falls back to the local-only
-behaviour with one logged warning rather than failing the turn — which is
-also why the fallback is loud: while it lasts, workers on other machines may
-still pick the same PR.
+next row.
+
+The hub claim fails closed. If it cannot be confirmed (the endpoint is
+unreachable, answers 5xx, or answers anything that is not a held claim), the
+worker releases its local lock, starts no turn, logs `could not claim
+owner/name#N: <why>; not starting the review without a confirmed hub claim`,
+and asks again after a backoff. The local ledger is per machine, so a turn
+started on it alone is a turn every other pod may be running too: when 20
+pods restarted while the hive answered 500 for a minute, 11 of 22 claims were
+local-only and 7 pods reviewed one head at once (hivecommons/hive#25963). The
+backoff doubles from `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` to
+`HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC`, each wait adds a random
+0..`HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` seconds, and every worker waits
+a random 0..`HIVE_REVIEWER_FARM_START_JITTER_SEC` seconds before its first
+poll, so workers that start or back off together do not all poll and claim in
+the same second.
+
+Two cases still run a turn on the local lock alone, each with a logged
+warning. A hive old enough to ignore the worker instance answered the claim
+but cannot serialize one login's workers whatever the farm does; upgrade it.
+And `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` is the explicit
+single-machine mode, off by default: set it only when every worker of the
+login runs on one machine and shares one state directory, never on a pod
+fleet.
+
+After the turn the farm checks delivery for itself. The verdict client's exit
+status is seen only by the agent, so the farm gives each turn a delivery log
+(`HIVE_REVIEW_DELIVERY_LOG`, under the state directory) that
+`bin/hive-review-verdict.sh` appends one line to per outcome. A turn is
+`finished`, and its hub claim released as `completed`, only when that log
+holds a delivered (or duplicate) verdict for the turn's PR and no perspective
+was left undelivered. An agent that exits 0 after a refused or unreachable
+POST, or without running the client at all, is logged as `NOT DELIVERED`, its
+claims are released, and the hub release carries the outcome `not_delivered`.
+An agent that itself failed is released as `failed`.
+
+A worker that is stopped signs off. On SIGTERM or SIGINT it stops its
+heartbeat and claim-renewal loops, ends the agent turn it is running
+(SIGTERM, then SIGKILL after `HIVE_REVIEWER_FARM_AGENT_STOP_GRACE_SEC`),
+releases its hub claim with the outcome `stopped`, and tells the hive it is
+leaving so its presence row is removed at once. The hive-facing part is
+bounded by `HIVE_REVIEWER_FARM_SIGNOFF_TIMEOUT_SEC` whether or not the hive
+answers; what could not be confirmed lapses on the hive's own clocks. A pod's
+`terminationGracePeriodSeconds` must be at least the two bounds together (13
+seconds at the defaults), and the pod's entrypoint must `exec` the farm so the
+signal reaches it. The presence lifetime is the backstop for a worker that
+could not sign off (an OOM kill, a lost node): three missed heartbeats, 90
+seconds at the default 30 second interval.
 
 The hive decides which heads are reviewer work, once, for the listing, the
 count and the claim. A head is on the lane when it is unreviewed (`reviewed`
@@ -451,6 +494,16 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |
 | `HIVE_REVIEWER_FARM_AGENT_CMD` | `agent-launch.sh --exec claude -p` | executable that receives the prompt as `$1` |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_SEC` | `10` | first wait after a hub claim that could not be confirmed; doubles per consecutive failure |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_MAX_SEC` | `120` | longest claim retry wait before jitter |
+| `HIVE_REVIEWER_FARM_CLAIM_RETRY_JITTER_SEC` | `10` | random 0..N seconds added to every claim retry wait |
+| `HIVE_REVIEWER_FARM_START_JITTER_SEC` | `15` | random 0..N seconds a worker waits before its first poll |
+| `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK` | `0` | `1` runs a turn on the local claim alone when the hub claim cannot be confirmed; single-machine farms only |
+| `HIVE_REVIEWER_FARM_PRESENCE_SEC` | `30` | presence heartbeat interval, at least 5 |
+| `HIVE_REVIEWER_FARM_PRESENCE_MISSED_BEATS` | `3` | missed heartbeats before the hive drops the row; the lifetime sent is this times the interval (90 seconds) |
+| `HIVE_REVIEWER_FARM_PRESENCE_TTL` | unset | explicit presence lifetime in seconds, overriding the product above |
+| `HIVE_REVIEWER_FARM_SIGNOFF_TIMEOUT_SEC` | `10` | bound on a stopping worker's claim release and presence sign-off together |
+| `HIVE_REVIEWER_FARM_AGENT_STOP_GRACE_SEC` | `3` | how long a stopping worker's agent turn gets to exit before it is killed |
 
 The local claim is renewed at a third of its TTL while a reviewer turn runs,
 never faster than every 30 seconds, so a long turn is not pruned and claimed
@@ -603,15 +656,39 @@ bin/hive-review-verdict.sh --repo owner/name --number 42 \
   --verdict-file verdict.json [--body-file comment.md]
 ```
 
-Exit 0 means the verdict is recorded — including a `409 duplicate` at the same
-head, which means it was already recorded and counts as success, never as a
-retry. Exit 3 is `red_ci`, a deliberate refusal on a head whose gating check
+Exit 0 means the verdict is recorded: the hive answered 2xx with its own JSON
+success answer (`ok:true` with `recorded:true`, or `status:"comment_recovered"`),
+or answered a `409 duplicate` at the same head, which means it was already
+recorded and counts as success, never as a retry. A 2xx with any other body,
+such as a proxy's HTML page, is not a delivery and exits 1. Exit 3 is `red_ci`, a deliberate refusal on a head whose gating check
 is red: surface it and do not retry that head. Exit 4 is a `422 malformed`
 that survived the script's one repair (a summary over the schema's
 2000-character cap is truncated and resubmitted once). Exit 1 is any other
 refusal — a `stale_head` refusal means the PR moved past the judged head and
-the remedy is re-reviewing the current head — an answer that is not the
-hive's JSON, or an unreachable hive.
+the remedy is re-reviewing the current head, and a `stale_holder` refusal
+means a coworker took the PR over — an answer that is not the hive's JSON, or
+a hive that stayed unreachable, kept answering 5xx or kept answering 429 until
+the retry bounds ran out.
+
+A finished verdict is held, not discarded, while the hive is away. No answer
+at all (connection refused, timeout) and any 5xx are retried with a doubling
+backoff, and a `429` waits for the `Retry-After` header (or the body's
+`retry_after_s`, or the backoff when the hive sends neither) and redelivers.
+The duplicate guard makes a repeated POST safe. The hive's own decisions
+(`duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, 401, 403)
+are never retried.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_REVIEW_VERDICT_MAX_ATTEMPTS` | `9` | POSTs per call before giving up on an unreachable, 5xx or 429 answer |
+| `HIVE_REVIEW_VERDICT_RETRY_BASE_S` | `5` | first backoff wait; doubles per attempt |
+| `HIVE_REVIEW_VERDICT_RETRY_CAP_S` | `60` | longest single backoff wait |
+| `HIVE_REVIEW_VERDICT_RETRY_BUDGET_S` | `540` | most seconds one call spends waiting, backoff and `Retry-After` together; a wait that would pass it ends the call at once |
+| `HIVE_REVIEW_DELIVERY_LOG` | unset | file the client appends one JSON line to per delivery outcome (`delivered`, `duplicate`, `red_ci`, `stale_head`, `stale_holder`, `malformed`, `rate_limited`, `unreachable`, `refused`); the reviewer farm sets it per turn |
+
+The defaults wait 315 seconds across nine attempts, which covers a hive
+restart of several minutes, and keep one call under ten minutes. A caller
+that wraps the command in its own timeout must allow that long.
 
 It reads `HIVE_URL`, `HIVE_REVIEWER_TOKEN` and `HIVE_REVIEWER_TOKEN_FILE`.
 A farm worker also exports `HIVE_WORKER_ROLE` (the role on its lane claim,
