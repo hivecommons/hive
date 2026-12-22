@@ -1795,6 +1795,9 @@
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
+    .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
@@ -26545,12 +26548,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const a = item && item.adoption;
       return a && a.text ? String(a.text) : '';
     }
-    // Whether the row offers the owner's Adopt: the engine found adoption
-    // due and held it for a reason the owner settles (maintainer_policy:
-    // ask names `action: "decide:adopt"`).
+    // One adopt offer, one word: "Adopt now" is the label every surface
+    // shows (the badge cluster, the inline lead button, the ⋯ menu, the
+    // phone card and the confirm dialog). The takeover and adoption payloads
+    // are two spellings of the same offer; "hive takes it over" lives in the
+    // tooltip instead of a second label.
+    const STAGE_TRACKER_ADOPT_LABEL = 'Adopt now';
+    // Whether the row offers the maintainer-policy Adopt: the engine found
+    // adoption due and held it for a reason the owner settles
+    // (maintainer_policy: ask names `action: "decide:adopt"`).
     function stageTrackerAdoptOffered(item) {
       const a = item && item.kind === 'pr' ? item.adoption : null;
       return !!(a && a.due && a.action === 'decide:adopt');
+    }
+    // Whether the takeover payload offers the forced adoption
+    // (`takeover.adopt_now`, spent once `forced_by` records the operator's
+    // press). This is the same offer the adoption payload spells
+    // `decide:adopt`; both render through the helpers below.
+    function stageTrackerTakeoverAdoptNowOffered(item) {
+      const tk = item && item.kind === 'pr' ? item.takeover : null;
+      return !!(tk && tk.adopt_now && !tk.forced_by);
+    }
+    // Pure: does any payload fact offer adoption now? The one presence
+    // predicate every adopt surface reads, so the chip, the row action and
+    // the menu can never disagree about whether the offer exists.
+    function stageTrackerAdoptNowOffered(item) {
+      return stageTrackerTakeoverAdoptNowOffered(item) || stageTrackerAdoptOffered(item);
+    }
+    // Pure: is this action object the adopt offer? Both decision ids share
+    // the one label and the one look.
+    function stageTrackerAdoptAction(a) {
+      const id = String((a && (a.id || a.action)) || '');
+      return id === 'decide:adopt' || id === 'decide:adopt-now';
+    }
+    // Pure: the shared class family for the offer. Every adopt action wears
+    // ham-menu-danger and ham-adopt whatever its per-row `danger` flag, so
+    // the chip, the inline button, the menu item and the dialog read as the
+    // same signal (one CSS family, one colour token).
+    function stageTrackerActionToneClass(a) {
+      const adopt = stageTrackerAdoptAction(a);
+      return ((adopt || (a && a.danger)) ? ' ham-menu-danger' : '') + (adopt ? ' ham-adopt' : '');
     }
     // Whether the row offers the unclaimed-queue release, Adopt's
     // takeover-free alternative (hivecommons/hive#25040): the server sets
@@ -26569,14 +26606,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tk = item && item.kind === 'pr' ? item.takeover : null;
       return !!((a && a.queued_by) || (tk && tk.forced_by));
     }
-    // The chip text: "adopt?" when the owner is asked, "adopting… (queued)"
-    // once Adopt now was pressed, else "waiting on @x".
+    // The chip text: the one Adopt label when the row offers it, "adopting…
+    // (queued)" once Adopt now was pressed, else "waiting on @x".
     function stageTrackerAdoptionChipText(item) {
       const a = item && item.adoption;
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
-      if (stageTrackerAdoptOffered(item)) return 'adopt?';
+      if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
           case 'author-is-person': return 'author-owned';
@@ -26593,21 +26630,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const text = 'waiting on ' + (a.author ? '@' + a.author : 'author');
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
     }
+    // The one adopt pill: drawn in the row's badge cluster, from the one
+    // presence predicate and the one word. It opens the Needs-human popover
+    // (whose option carries the same label) when there is one, otherwise it
+    // is a plain chip. Its hover keeps the offer's reason and consequence.
+    function stageTrackerAdoptPillHtml(item) {
+      if (!stageTrackerAdoptNowOffered(item)) return '';
+      // The server's adoption sentence ends "— adopt?"; the pill is already
+      // the offer, so the hover drops that second wording and keeps the why.
+      const what = stageTrackerAdoptionTip(item).replace(/\s*—\s*adopt\?$/, '');
+      const tip = [what, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE].filter(Boolean).join(' · ');
+      const cls = 'ham-badge ham-adopt';
+      const inner = typeof stageTrackerPresenceInPillHtml === 'function' ? stageTrackerPresenceInPillHtml(item, STAGE_TRACKER_ADOPT_LABEL) : esc(STAGE_TRACKER_ADOPT_LABEL);
+      const decisionNow = typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
+      if (decisionNow && typeof stageTrackerDecisionTriggerHtml === 'function') return stageTrackerDecisionTriggerHtml(decisionNow, inner, tip, cls);
+      return `<span class="${cls}" title="${esc(tip)}" aria-label="${esc(STAGE_TRACKER_ADOPT_LABEL + ' — ' + tip)}">${inner}</span>`;
+    }
     function stageTrackerAdoptionChipHtml(item) {
+      // The offer is the one adopt pill; the words below describe a
+      // different fact (why the row waits) and keep the warn tint.
+      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
-      const offered = stageTrackerAdoptOffered(item);
-      const cls = 'ham-badge ham-badge-adoption' + (offered ? ' ham-badge-adoption-ask' : '');
+      const cls = 'ham-badge ham-badge-adoption';
       // The presence indicator rides inside the pill, before the @login
       // (hivecommons/hive#15051); its line joins the tooltip.
       const ptip = stageTrackerPresenceTip(item, Date.now());
       const inner = stageTrackerPresenceInPillHtml(item, stageTrackerAdoptionChipText(item));
       const joined = ptip ? tip + ' · ' + ptip : tip;
       const full = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(joined, item, Date.now()) : joined;
-      // "adopt?" opens the Needs-human popover (its decision_needed carries
-      // the Adopt option) when the popover helpers are present.
-      const decision = offered && typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
-      if (decision) return stageTrackerDecisionTriggerHtml(decision, inner, full, cls);
       return `<span class="${cls}" title="${esc(full)}" aria-label="${esc('Adoption — ' + full)}">${inner}</span>`;
     }
 
@@ -28821,7 +28872,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerTrainLines === 'function') lines.push(...stageTrackerTrainLines(item));
       // Guarded: the test harnesses load helpers by name, and this one is additive.
       const adoption = typeof stageTrackerAdoptionTip === 'function' ? stageTrackerAdoptionTip(item) : '';
-      if (adoption) lines.push('Adoption: ' + adoption + (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) ? ' (row menu → Adopt)' : ''));
+      if (adoption) lines.push('Adoption: ' + adoption + (typeof stageTrackerAdoptNowOffered === 'function' && stageTrackerAdoptNowOffered(item) ? ' (row menu → ' + STAGE_TRACKER_ADOPT_LABEL + ')' : ''));
       const presence = typeof stageTrackerPresenceTip === 'function' ? stageTrackerPresenceTip(item, nowMs) : '';
       if (presence) lines.push('Presence: ' + presence);
       const rework = typeof stageTrackerReworkTip === 'function' ? stageTrackerReworkTip(item, nowMs) : '';
@@ -29056,7 +29107,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
       'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…',
-      adopt: 'Adopt', 'adopt-now': 'Adopt now', reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
+      adopt: STAGE_TRACKER_ADOPT_LABEL, 'adopt-now': STAGE_TRACKER_ADOPT_LABEL, reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
       // Historical ledger entries only: the hive now re-authors its own
       // exhausted PRs itself and a person's rewrite of a contributor PR is adopt.
       're-author': 'Re-author (now: adopt)',
@@ -34811,7 +34862,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const it = rows[0];
       const total = Number(it.dco_total) || 0;
       const of = total > 0 ? ' of ' + total + ' commit' + (total === 1 ? '' : 's') : ' commit' + (Number(it.dco_unsigned) === 1 ? '' : 's');
-      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt as hive PR" is the separate choice for that; approving does not adopt.';
+      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt now" is the separate choice for that; approving does not adopt.';
     }
     const STAGE_TRACKER_ACTION_LABELS = {
       'decide:delegate': 'Let hive decide', 'decide:delegate-all': 'Let hive decide — all PRs', 'decide:delegate:rerun': 'Re-run decision', 'decide:approve': 'Approve', 'decide:direction': 'Give direction',
@@ -34824,9 +34875,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'decide:release-filed-for-help': 'Let the filer work on it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
-      'decide:adopt': 'Adopt (hive takes over)',
+      // Both decision ids are the one adopt offer; they share the one word
+      // (tracker-words.js) so the button, menu and chip never disagree.
+      'decide:adopt': STAGE_TRACKER_ADOPT_LABEL,
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
-      'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
+      'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       // This operator's own PR notices (#25219); the entry's label flips
@@ -35286,6 +35339,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
       const d = dec && dec.item && dec.item.decision_needed;
       const server = d && Array.isArray(d.options) ? d.options : [];
+      // The item whose payloads say what this row offers: the decision's
+      // own item (an ask may belong to a nested PR drawn on its issue
+      // row), else the row itself.
+      const src = (dec && dec.item) || item;
+      // One adopt entry per row, on the server-option path too. The ask
+      // lane lists the policy decide:adopt and, when the takeover payload
+      // also offers adoption, the takeover's decide:adopt-now among the
+      // decision options, while the row menu renders the takeover
+      // affordance itself below (stageTrackerTakeoverActions). So the
+      // policy decide:adopt is skipped when the takeover offer is live
+      // (the takeover entry is the one that renders), and a server
+      // decide:adopt-now is skipped on any row that carries a takeover
+      // payload (the hand-built entry below, with its consequence note,
+      // is the one that renders). Before, a row carrying both payload
+      // spellings drew two or three "Adopt now" entries posting different
+      // payloads.
+      const adoptTakenOver = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(src);
+      const rowHasTakeover = typeof stageTrackerTakeoverOf === 'function' && !!stageTrackerTakeoverOf(item);
       const out = [];
       for (const o of server) {
         // A server-marked lead (`lead`) heads the menu even when the
@@ -35296,6 +35367,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // issue, hivecommons/hive#25797) is the row's answer and leads inline.
         const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
         if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        if (o.action === 'decide:adopt' && adoptTakenOver) continue;
+        if (o.action === 'decide:adopt-now' && rowHasTakeover) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -35526,16 +35599,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         out.push({ id: 'decide', label: 'Decide' + on + '…', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, submenu, target, sep: lead.length > 0 || triage });
       }
       // A nudged contributor PR the engine would adopt but for the owner's
-      // say-so (maintainer_policy: ask) offers Adopt (hivecommons/hive#14524).
+      // say-so (maintainer_policy: ask) offers the adopt action
+      // (hivecommons/hive#14524). The same offer also arrives as
+      // takeover.adopt_now; when it does, the takeover entry below is the
+      // one that renders, so the menu never shows two "Adopt now" rows.
       if (typeof stageTrackerBlockerActions === 'function') for (const a of stageTrackerBlockerActions(item, ctx)) out.push(a);
-      if (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
+      const adoptsNow = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(item);
+      if (!adoptsNow && typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // The unclaimed-queue release, Adopt's takeover-free alternative
       // (hivecommons/hive#25040): offered wherever Adopt is, under the same
       // gate, so the two are never both hidden or both shown.
       if (typeof stageTrackerReleaseOffered === 'function' && stageTrackerReleaseOffered(item) && !out.some(a => a.id === 'decide:release-queue')) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'] + '…', hint: 'unclaimed fix queue', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // A PR waiting on a contributor's clanker offers Adopt now and Reroute
       // (hivecommons/hive#15038); each disabled with the server's reason.
-      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) out.push(a);
+      // One adopt entry per row, on this path too: when the row renders the
+      // policy ask (decide:adopt above — the takeover's offer not live), the
+      // takeover's disabled decide:adopt-now duplicate is skipped, so the
+      // menu never shows two "Adopt now" entries; the live path already
+      // keeps only the takeover's (the policy entry is suppressed above).
+      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) {
+        if (a.id === 'decide:adopt-now' && out.some(x => x.id === 'decide:adopt')) continue;
+        out.push(a);
+      }
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });
@@ -35746,7 +35831,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
       const state = a.enabled ? (tip ? ` title="${esc(tip)}"` : '') : ` aria-disabled="true" title="${esc(tip)}"`;
-      const tone = a.danger ? ' ham-menu-danger' : (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
+      const tone = (typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '')) || (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
       // A pill that opens GitHub carries ↗ in place of the in-Hive ▸.
       const github = typeof stageTrackerActionOpensGitHub === 'function' && stageTrackerActionOpensGitHub(a);
       const where = github ? ' ham-act-github' : '';
@@ -35856,7 +35941,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       // A hint stacks under the label (ham-menu-item-hinted) and wraps, so
       // the consequence line never overflows the menu (#15165).
-      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${a.danger ? ' ham-menu-danger' : ''}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
+      const tone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '');
+      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${tone}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
     }
     // Pure: true when any action (or submenu action) carries a hint.
     function stageTrackerMenuHasHints(actions) {
@@ -36320,7 +36406,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
       const primary = options && options.length ? (options.find(o => o.enabled) || options[0]) : null;
       const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
-      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
+      const primaryTone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(primary) : (primary && primary.danger ? ' ham-menu-danger' : '');
+      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primaryTone}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
       // Where the person leaves Hive: a 090 PR reviews its diff, every other
       // row opens on GitHub. Skipped when the primary already is that link.
       const mergeStage = item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE;
@@ -37679,7 +37766,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: STAGE_TRACKER_ADOPT_LABEL + (items.length > 1 ? ' — ' + items.length + ' pull requests' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: STAGE_TRACKER_ADOPT_LABEL })) ? {} : null;
         }
         case 'claim:release': {
           // The reason is required and recorded in the claim ledger comment
@@ -37730,7 +37817,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // login is interpolated into the wording.
     function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
@@ -96768,9 +96855,9 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageAdoptionOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_adoption_enabled"></div><span class="config-toggle-label">Adopt red contributor PRs after the grace ${yamlHint('governor.labels.stage.adoption.enabled')} ${settingHelpMark('settings', 'labels', 'Adopt red contributor PRs', `When a nudged contributor PR is still red after its grace (online 2h / offline 1h, below) the hive moves it to stage/074-adopted-by-hive: it pushes hive/adopt-N at the contributor's head (commits and sign-off preserved), opens a superseding App PR carrying the original Closes lines, comments once on the original, and the scanner's red-PR fix-first kick rebases and fixes CI on that branch. The original closes automatically when the superseding PR merges. Off: the PR stays in 072 and just stalls. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
+          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
           <select id="cfg-stage-adoption-maintainer-policy" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_adoption_maintainer_policy" data-arg-types="s,s,v">${stageAdoptionMaintainerOptions}</select>
-          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt action. never: hands-off and release.</div>
+          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt now action. never: hands-off and release.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-grace-online">Online contributor grace ${yamlHint('governor.labels.stage.contributor_grace_online')}</label>

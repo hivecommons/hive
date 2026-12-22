@@ -7,7 +7,7 @@ import (
 
 // Adopt now / Reroute (hivecommons/hive#15038): a PR waiting on a
 // contributor's clanker offers, in its ⋯ menu and in the Needs-human
-// popover, "Adopt now — hive takes it over" with its consequence line and
+// popover, the one "Adopt now" affordance with its consequence line and
 // "Reroute to another clanker" with the online clankers as a submenu (plus
 // "any available"); each is disabled with the server's reason; the confirms
 // honour the don't-ask-again key; the requests hit the decision API
@@ -33,7 +33,7 @@ const ids = acts => acts.map(a => a.id);
 func TestStageTrackerTakeoverMenu(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',`,
+		`'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',`,
 		`.ham-badge-reroute {`, `.ham-badge-reroute .ham-presence-dot {`, `.ham-badge-reroute.ham-reroute-online .ham-presence-dot {`,
 		`.ham-menu-text {`, `.ham-menu-note {`,
 		`stageTrackerReroutePillHtml(item)`,
@@ -50,7 +50,8 @@ function agentNowAgo(ms) { return Math.round(ms / 60000) + 'm ago'; }
 let acts = stageTrackerRowActions(waiting, ctx);
 assert.deepStrictEqual(ids(acts), ['decide:adopt-now', 'decide:reroute', 'hold', 'retry', 'needs-human', 'open', 'copy']);
 const adoptNow = acts[0];
-assert.strictEqual(adoptNow.label, 'Adopt now — hive takes it over…');
+assert.strictEqual(adoptNow.label, STAGE_TRACKER_ADOPT_LABEL + '…');
+assert.strictEqual(adoptNow.label, 'Adopt now…');
 assert.strictEqual(adoptNow.note, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE);
 assert.ok(adoptNow.note.indexOf("closes the contributor's PR after hive opens its copy") === 0, adoptNow.note);
 assert.ok(adoptNow.note.indexOf('their commits + sign-off are preserved') > 0, adoptNow.note);
@@ -65,7 +66,7 @@ assert.strictEqual(reroute.submenu[2].label, 'any available (2 online)');
 assert.ok(reroute.submenu.every(o => o.enabled));
 // The menu markup: the consequence line under the label, the submenu nested.
 const menu = stageTrackerMenuHtml(acts, 'hivecommons/hive#15038');
-assert.ok(menu.indexOf('<span class="ham-menu-text"><span>Adopt now — hive takes it over…</span><span class="ham-menu-note">closes the contributor') >= 0, menu);
+assert.ok(menu.indexOf('<span class="ham-menu-text"><span>Adopt now…</span><span class="ham-menu-note">closes the contributor') >= 0, menu);
 assert.ok(menu.indexOf('data-ham-act="decide:reroute" aria-haspopup="menu"') >= 0, menu);
 assert.ok(menu.indexOf('data-ham-act="decide:reroute:bee2"') >= 0, menu);
 assert.ok(menu.indexOf('data-ham-act="decide:reroute:any"') >= 0, menu);
@@ -138,7 +139,7 @@ assert.ok(stageTrackerRowActions(rerouted, ctx).find(a => a.id === 'decide:rerou
 // Toasts: the server's result, the operator's own action (not "Hive decided").
 const adoptedResult = { action: 'adopted', target: { repo: 'hivecommons/hive', kind: 'pr', number: 15038, url: 'u15038' }, outcome: "Adopted → #15050 (hive's copy), contributor PR will close when #15050 merges.", next: "The hive rebases and fixes CI on #15050; the author's commits and sign-off are preserved." };
 let text = stageTrackerResultText(adoptedResult, waiting, { id: 'decide:adopt-now' });
-assert.strictEqual(text.head, 'Adopt now — hive takes it over on hivecommons/hive#15038: adopted');
+assert.strictEqual(text.head, 'Adopt now on hivecommons/hive#15038: adopted');
 assert.strictEqual(text.outcome, "Adopted → #15050 (hive's copy), contributor PR will close when #15050 merges.");
 assert.strictEqual(text.type, 'success');
 text = stageTrackerResultText({ action: 'rerouted', target: adoptedResult.target, outcome: 'Rerouted → @bee2 (dispatched now, interrupt).', next: "@bee2's hive fixes the PR or opens a replacement carrying the author's commits and sign-off. If it has not picked the work up within 30m the hive falls back to Adopt now." }, waiting, { id: 'decide:reroute:bee2' });
@@ -221,7 +222,7 @@ func TestStageTrackerTakeoverConfirmsAndPopover(t *testing.T) {
   // The Needs-human popover: the server's waiting-on-contributor options resolve against the row's takeover.
   const decision = { question: 'Waiting on @Danathar — adopt now, reroute, or wait?', asked_by: 'the hive', since: '2026-10-29T09:00:00Z', blocker: 'Returned to contributor; the offline grace has elapsed.',
     options: [
-      { action: 'decide:adopt-now', label: 'Adopt now — hive takes it over', enabled: true },
+      { action: 'decide:adopt-now', label: 'Adopt now', enabled: true },
       { action: 'decide:reroute', label: 'Reroute to another clanker', enabled: true },
       { action: 'decide:delegate', label: 'Let hive decide', enabled: true },
       { action: 'hold', label: 'Hold', enabled: true },
