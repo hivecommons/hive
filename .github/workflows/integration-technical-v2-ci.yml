@@ -268,9 +268,6 @@ jobs:
       run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
-    # #26048: create-lxc.sh must not echo the root SSH password or suggest a
-    # `sshpass -p` command line; pinned statically (the script needs a real
-    # Proxmox host to execute).
     - name: create-lxc.sh does not echo the root password (#26048)
       run: bash deploy/test_create_lxc_secret_hygiene.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
