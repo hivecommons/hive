@@ -401,13 +401,23 @@ gate_check() {
   [[ "$allowed" == "true" ]]
 }
 
+# lane_json [ask] reads the lane. With `ask` (the worker's own idle poll, never
+# the `lane` command) the request also names this worker's instance and the
+# lane sources it takes: that is what tells the hive an idle worker of this
+# login is waiting, so the login gets its turn when new work is shared
+# round-robin across contributors (hivecommons/hive#26265). A hive that does
+# not know the two parameters ignores them.
 lane_json() {
   if [[ -n "${HIVE_SCANNER_LANE_FILE:-}" ]]; then
     set_http_code 200
     cat "$HIVE_SCANNER_LANE_FILE"
     return
   fi
-  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT"
+  local ask=""
+  if [[ "${1:-}" == "ask" && -n "${LANE_CLAIMS_INSTANCE:-}" ]]; then
+    ask="&instance=$LANE_CLAIMS_INSTANCE&sources=$(printf '%s' "$REST_SOURCES" | tr -cd 'A-Za-z0-9_,*')"
+  fi
+  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT$ask"
 }
 
 # rest_source_allowed filters .items to the lane-only sources this poll owns.
@@ -751,7 +761,7 @@ one_cycle() {
   fi
 
   local lane total candidates rows
-  if ! lane="$(lane_json 2>/dev/null)"; then
+  if ! lane="$(lane_json ask 2>/dev/null)"; then
     log "could not read the scanner lane (HTTP $(http_code))"
     return 1
   fi

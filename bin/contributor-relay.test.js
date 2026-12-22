@@ -24845,6 +24845,11 @@ test('#19049 no-work wording selection (table)', () => {
     assert.strictEqual(relay.describeNoWork('something_new', target, 30000, true), null,
       'an unknown reason keeps the raw-reason line');
     assert.deepStrictEqual([1, 2, 3, 4, 5, 9].map(relay.noWorkRetryDelayMs), [30000, 60000, 120000, 240000, 300000, 300000]);
+    // hivecommons/hive#26265: the hive's retry_after_s replaces the backoff,
+    // bounded both ways; absent or malformed, the relay keeps its own cadence.
+    assert.deepStrictEqual(
+      [{ retry_after_s: 30 }, { retry_after_s: 1 }, { retry_after_s: 9999 }, {}, { retry_after_s: 'soon' }, { retry_after_s: -5 }, null].map(relay.hubRetryHintMs),
+      [30000, 5000, 300000, 0, 0, 0, 0]);
   } finally { teardown(relay); }
 });
 
