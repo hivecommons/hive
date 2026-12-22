@@ -63,18 +63,9 @@ func externalVerdictReporterList(reports []review.PerspectiveReport) string {
 // body is stable and no report is silently dropped.
 func externalVerdictHeadReports(repo string, number int, head string, order []review.Perspective) []review.PerspectiveReport {
 	dir := review.ReportDir("")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	prefix := strings.ToLower(review.ReportFilePrefix(repo, number))
 	latest := map[review.Perspective]review.PerspectiveReport{}
 	arrived := map[review.Perspective]time.Time{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(strings.ToLower(name), prefix) || !strings.HasSuffix(name, review.ReviewReportFileSuffix) {
-			continue
-		}
+	for _, name := range externalVerdictReportFiles(dir, repo, number) {
 		prior, at, ok := review.ReadReportFile(filepath.Join(dir, name))
 		if !ok || !review.SameHeadSHA(prior.HeadSHA, head) {
 			continue
