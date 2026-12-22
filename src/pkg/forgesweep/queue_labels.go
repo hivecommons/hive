@@ -38,9 +38,10 @@ import (
 // verdict the swarm recorded is what authorises the labels, exactly as it
 // authorises Prow's `lgtm` and `approved` there.
 
-// signedOffByRE matches one Signed-off-by trailer line, the same pattern the
-// GitHub DCO stage pass reads (pkg/github/automerge's stage DCO check).
-var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by: .+`)
+// signedOffByRE matches one Signed-off-by trailer line. It mirrors the
+// trailer pattern in pkg/github/merge_signoff.go (signedOffByRE there): keep
+// the two in step, a tightened one must be tightened in the other.
+var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by:\s*\S`)
 
 // QueueVerdict is the recorded review verdict for one change request head,
 // as the queue pass reads it from the artifact the review swarm writes
@@ -323,7 +324,9 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 		}
 		if !strings.EqualFold(strings.TrimSpace(cur.HeadSHA), strings.TrimSpace(pr.HeadSHA)) {
 			headMoved = true
-			return effects.Result{}, errQueueHeadMoved
+			// Definite refusal: nothing was written, so journal NotApplied
+			// and let the next pass retry at once instead of fencing it.
+			return effects.Result{}, effects.NotApplied(errQueueHeadMoved)
 		}
 		return effects.Result{Provenance: pr.HeadSHA}, api.AddLabels(ctx, repo, number, want) // writeback:gated
 	})
