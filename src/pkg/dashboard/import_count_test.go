@@ -151,8 +151,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
 	// last required-check drift sweep whose Findings() the /api/health/deep
 	// and health summary rows render so the board reads the same
-	// required/published pair the sweep recorded (hivecommons/pluk).
-	const maxDashboardInternalImports = 98
+	// required/published pair the sweep recorded (hivecommons/pluk), plus
+	// pkg/tracing, the one span seam, so withRequestLog starts the
+	// dashboard.request span and the request-log record carries its trace and
+	// span IDs (hivecommons/hive#26076).
+	const maxDashboardInternalImports = 99
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
