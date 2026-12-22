@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.1)
+
+### Fixed
+
+- Contributor completion checks no longer treat a merged pull request that explicitly leaves an issue open, or that pull request's commit, as proof the issue is finished ([hive#25856](https://github.com/hivecommons/hive/issues/25856)).
+
 ## 2026-12-22 (v6.361.0)
 
 ### Added
