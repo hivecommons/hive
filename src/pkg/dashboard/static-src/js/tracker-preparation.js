@@ -108,6 +108,12 @@
             if (entry) out.waiting.push(entry);
           }
         }
+        // One term on the board (hivecommons/hive#26259): every confirmed
+        // member of the destination reads as its place in one merge train
+        // ("merge train · 2nd of 4"), so each entry carries the train's
+        // confirmed size next to its own position.
+        const total = out.members.filter(m => m.state === 'current').length;
+        out.members.forEach(m => { m.total = total; });
         return out;
       });
     }
@@ -115,10 +121,13 @@
     // "unverified"/"preparation" vocabulary stays in the data, not the row
     // (hivecommons/hive#17335: "Recorded preparation owner · unverified ·
     // Head changed; current preparation unverified" read as jargon).
+    // One term only — merge train (hivecommons/hive#26259): the front is a
+    // train member in its first place with the refresh as its step, a
+    // waiter reads "merge train · k of n", never a second queue's name.
     function stageTrackerPreparationPlace(entry) {
       if (entry.state === 'unverified') return entry.role === 'owner' ? 'Recorded first for the base refresh' : 'Recorded base-refresh ticket';
-      if (entry.role === 'owner') return 'Preparing';
-      return entry.position > 0 ? 'Waiting ' + stageTrackerOrdinal(entry.position) + ' for preparation' : 'Waiting for preparation · position not yet confirmed';
+      if (entry.role === 'owner') return 'merge train · 1st' + (entry.total >= 2 ? ' of ' + entry.total : '') + ' · refreshing on the new base';
+      return entry.position > 0 ? 'merge train · ' + stageTrackerOrdinal(entry.position + 1) + (entry.total >= 2 ? ' of ' + entry.total : '') : 'merge train · position not yet confirmed';
     }
     // Why a recorded ticket is not (yet) confirmed, in plain language. The
     // server's Detail strings are the signal; this is their wording.
@@ -187,8 +196,8 @@
       const q = group.queue;
       const details = [`${q.repo || 'Repository unknown'} → ${q.base_ref || 'base unknown'}`,
         q.message || 'FIFO follows first qualifying admission, not PR age or guaranteed merge order.',
-        'The recorded front is first, then waiting tickets in preparation FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
-        'Preparation is not CI, review approval, a ready train seat, or native queue membership.'];
+        'The recorded front is first, then waiting tickets in merge-train FIFO. Complete issue/PR row units stay together; ticket positions remain explicit when related PRs share one issue.',
+        'The base refresh is the front\'s step on the merge train, not CI, review approval, readiness, or native queue membership.'];
       if (q.observed_at) details.push('Snapshot ' + q.observed_at);
       for (const e of group.members) {
         details.push('#' + e.ticket.number + ' · ' + stageTrackerPreparationPlace(e)
@@ -211,10 +220,10 @@
         : shown.length === current.length ? current.length + ' PRs' : shown.length + ' of ' + current.length + ' PRs here';
       const front = q.owner && q.owner.state !== 'inactive'
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number : '';
-      const text = 'Preparation train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
+      const text = 'Merge train · ' + (q.state !== 'observed' ? 'unavailable' : count + front)
         + (continuation ? ' · continuation' : '');
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Preparation train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon', 'Merge train')} ${esc(text)}</span>${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
@@ -284,7 +293,7 @@
       if (!caption) parts.push('Current pipeline blocker unknown');
       const preparation = e.state === 'unverified'
         ? stageTrackerPreparationPlace(e) + ' · ' + stageTrackerPreparationPlainDetail(e)
-        : e.role === 'owner' ? 'preparing base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
+        : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : ' · owner unknown');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
