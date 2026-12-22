@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.360.0)
+
+### Added
+
+- Clanker reviewers now show real-time progress on the Review chevron: `POST /api/contribute/review-verdict` accepts `post_comment:false` to record one perspective verdict per call (same head binding, validator, duplicate guard and receipts), so the Activity Monitor advances one perspective at a time, 0/5 to 5/5, while the reviewer works; the submission that completes the head's coverage posts the one aggregated comment, and its response reports `comment_deferred` until then. `GET /api/contribute/review-verdict` answers the read-only capability probe `{ok, post_comment}` so a client can detect the option before delivering a set, and a suppressed repeat whose aggregated comment failed to post recovers it (`status:"comment_recovered"`). `bin/hive-review-verdict.sh --progressive` delivers a perspective set that way and falls back to the single combined call on a hive that predates the option ([#25848](https://github.com/hivecommons/hive/pull/25848)).
+
 ## 2026-12-22 (v6.359.4)
 
 ### Fixed
