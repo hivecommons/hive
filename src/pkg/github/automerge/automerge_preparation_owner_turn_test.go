@@ -235,11 +235,11 @@ func TestPreparationOwnerWaitsForBusyDestinationGuard(t *testing.T) {
 		c.preparationOwnerLeaseWait, c.preparationOwnerLeasePoll = testWait, testPoll
 		release := hold(t)
 		released := make(chan struct{})
-		go func() {
+		// The other lane finishes its evaluation a few polls into the wait.
+		time.AfterFunc(10*testPoll, func() {
 			defer close(released)
-			time.Sleep(10 * testPoll)
 			release()
-		}()
+		})
 		_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 1, true)
 		<-released
 		if err != nil || reason != "" {
