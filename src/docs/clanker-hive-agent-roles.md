@@ -641,13 +641,43 @@ The hive applies the same admission a resident verdict gets:
 - a reviewer may not review its own PR;
 - one verdict per PR, head and perspective. A repeat is refused rather than
   overwriting the first;
-- rate limits apply: `review.external_verdicts.reviewer_limit_per_hour`
-  verdicts per reviewer per hour (default 30), and
-  `review.external_verdicts.pr_limit_per_hour` external verdicts per PR per
-  hour across all reviewers (default 10). Each perspective verdict costs one
-  admission, so an owner running a Clanker fleet raises the reviewer limit to
-  reach its throughput; the defaults are a backstop against a runaway client,
-  and a `429` names the field to raise.
+- rate limits apply, per reviewer login and per PR, each over one hour. Each
+  perspective verdict costs one admission, and a submission is admitted whole
+  or not at all, so a refused one consumes nothing.
+
+The reviewer limit scales with the fleet a login is granted to run. A reviewer
+farm runs many workers behind one login, so the limit is sized from that
+login's `reviewer` entry in `hub.clanker_agent_grants`:
+
+| Login | Verdicts per hour |
+| --- | --- |
+| Holds a `reviewer` grant with `max_runners: N` (and `reviewer` is in `hub.clanker_agent_roles`) | `N` x configured perspectives x `review.external_verdicts.reviews_per_runner_per_hour` (default 6), or `reviewer_limit_per_hour` when that is larger |
+| No `reviewer` runner grant, or a grant with no `max_runners` | `review.external_verdicts.reviewer_limit_per_hour` (default 30) |
+
+With the built-in five perspectives a login granted 10 runners may submit
+10 x 5 x 6 = 300 verdicts an hour, which is 60 complete reviews; one runner
+comes to the base 30. The limit is keyed on the server-verified login only.
+The `instance` a verdict names is asserted by the client, so it never sizes or
+keys the limit: the budget is bounded by what an operator wrote on the grant.
+A grant with no `max_runners` names no fleet size and keeps the base limit, so
+set `max_runners` to size the budget.
+
+The per-PR limit, across all reviewers, is configured perspectives x
+`review.external_verdicts.pr_reviews_per_hour` (default 3: one full
+perspective set plus two re-reviews of newer heads), or
+`review.external_verdicts.pr_limit_per_hour` (default 10) when that is larger.
+Both review rates accept 1 to 60.
+
+A `429` answers `status:"rate_limited"` with a `reason` naming the limit and
+the settings that size it, a `Retry-After` header and the same whole seconds
+in `retry_after_s`: the wait until the window has room for the whole
+submission, so a client can hold the finished verdict and redeliver the same
+payload after that wait; a refused submission consumed nothing. No wait is
+named when the submission carries more verdicts than a limit admits in a
+whole hour, because redelivering it unchanged cannot succeed. The shipped
+`bin/hive-review-verdict.sh` does not act on the retry-after yet: it exits
+non-zero on a `429` like any other refusal, and the caller decides what to do
+with the verdict file.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
 `403` (unauthorized or author self-review), `409` (duplicate - except the
