@@ -385,29 +385,43 @@ func (s *Store) Merged(repo string, number int, mergedAt time.Time, opts Options
 	if s == nil || number <= 0 {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	key := recordKey(repo, number)
+
+	s.mu.Lock()
 	rec, ok := s.state.PRs[key]
 	if !ok {
+		s.mu.Unlock()
 		return
 	}
-	for _, o := range s.state.Outcomes {
-		if o.Repo == normRepo(repo) && o.Number == number {
-			// Listed once more after its merge was recorded: one outcome
-			// per pull request.
-			delete(s.state.PRs, key)
-			s.saveLocked()
-			return
-		}
+	if s.outcomeRecordedLocked(repo, number) {
+		// Listed once more after its merge was recorded: one outcome
+		// per pull request.
+		delete(s.state.PRs, key)
+		s.saveLocked()
+		s.mu.Unlock()
+		return
 	}
 	if mergedAt.IsZero() {
 		mergedAt = s.now()
 	}
-	out := Outcome{Repo: normRepo(repo), Number: number, Heads: rec.Heads, SiblingRebases: rec.SiblingRebases, FirstHeadAt: rec.FirstHeadAt, MergedAt: mergedAt}
 	heads := s.currentHeadsLocked(repo)
+	s.mu.Unlock()
+
+	// Analyze runs without the store lock: opts.TrialMerge and
+	// opts.TrainTrial read the store (BaseTip, PairTrial, TrainTrial), and
+	// those take the lock themselves.
 	opts.Standing = nil
-	if pr := Analyze(heads, opts).PRs[number]; pr != nil {
+	pr := Analyze(heads, opts).PRs[number]
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The lock was released: another caller may have closed this pull
+	// request in the meantime.
+	if _, ok := s.state.PRs[key]; !ok || s.outcomeRecordedLocked(repo, number) {
+		return
+	}
+	out := Outcome{Repo: normRepo(repo), Number: number, Heads: rec.Heads, SiblingRebases: rec.SiblingRebases, FirstHeadAt: rec.FirstHeadAt, MergedAt: mergedAt}
+	if pr != nil {
 		if pr.Train != nil {
 			out.TrainID, out.TrainSize = pr.Train.ID, pr.Train.Size
 		}
@@ -424,6 +438,15 @@ func (s *Store) Merged(repo string, number int, mergedAt time.Time, opts Options
 	s.state.Outcomes = append(s.state.Outcomes, out)
 	s.pruneLocked()
 	s.saveLocked()
+}
+
+func (s *Store) outcomeRecordedLocked(repo string, number int) bool {
+	for _, o := range s.state.Outcomes {
+		if o.Repo == normRepo(repo) && o.Number == number {
+			return true
+		}
+	}
+	return false
 }
 
 // Outcomes returns the merged pull requests of repo within the retention
