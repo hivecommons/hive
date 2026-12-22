@@ -412,7 +412,18 @@ func classifyAdvisoryPostError(err error) advisoryPostFailure {
 	if strings.Contains(text, "403") && strings.Contains(text, githubRepoArchivedText) {
 		return advisoryPostRepoArchived
 	}
-	if isGitHubRateLimitText(err) {
+	// A transport pacing refusal — the rate-limit caution window shedding the
+	// call (ErrPacingShed), the critical reserve refusing it
+	// (ErrAPIBudgetReserve matches ErrPacingShed) or the discretionary-read
+	// budget standing down (ErrAPIBudgetCritical) — is the same verdict as a
+	// GitHub rate limit: the hive is short of budget, not broken (#26304).
+	// Neither the text of a reserve refusal nor a shed carries "rate limit",
+	// so without this check both fell through to the auth probe, which fired
+	// extra classification round-trips while the budget was already spent.
+	if isGitHubRateLimitText(err) ||
+		errors.Is(err, github.ErrPacingShed) ||
+		errors.Is(err, github.ErrAPIBudgetReserve) ||
+		errors.Is(err, github.ErrAPIBudgetCritical) {
 		return advisoryPostRateLimited
 	}
 	return advisoryPostAuthProbe
