@@ -27846,7 +27846,7 @@
             "description": "Role is unknown or not permitted for this caller."
           },
           "409": {
-            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work."
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane. On the reviewer lane an item that is in the review queue but withheld from the caller answers status not_in_lane with withheld_reason (review_settled, in_flight, review_stage, review_red_ci, review_own_pr or review_not_granted), the same code its row carries under withheld in GET /api/contribute/role-work. On an issue role's lane an author-owned rework row the lane withholds (owner_working, in_flight, no_progress) answers the same way."
           },
           "503": {
             "description": "Claim store unavailable."

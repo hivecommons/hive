@@ -152,6 +152,29 @@ func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo st
 	return "", false
 }
 
+// authorOwnedReworkWithheldReason is the claim answer's withheld_reason for an
+// author-owned rework row the lane lists as withheld (owner_working, in_flight,
+// no_progress): the same verdict, so the refusal names the code the listing's
+// withheld row carries. Empty when the item is not such a row.
+func (s *Server) authorOwnedReworkWithheldReason(ctx context.Context, role, repo string, number int) string {
+	trackerItems, ok := s.contributeTrackerItems(ctx)
+	if !ok {
+		return ""
+	}
+	want := normalizeClankerLaneRepo(repo)
+	presence := s.stageTrackerPresence()
+	claims := s.clankerLaneClaims()
+	for _, it := range trackerItems {
+		if it.Number != number || it.Kind != "pr" || !laneRepoMatches(it.Repo, want) {
+			continue
+		}
+		if reason := s.authorOwnedReworkLaneVerdict(it, role, presence, claims).withheldReason; reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // authorOwnedLaneVerdict is the ONE admission decision the listing and the
 // claim-time re-check share, so the two cannot drift: stage 072 only, this
 // hive's owners only, a pushable head, outside the settlement window, not held

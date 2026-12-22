@@ -639,7 +639,9 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	delete(st.claims, key)
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
-	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown)
+	// not_writable says the worker pushed nothing, whatever head_sha a client
+	// sends beside it: it never settles (hivecommons/hive#25999 review).
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown && reason != clankerLaneReleaseNotWritable)
 	if settled {
 		if st.settled == nil {
 			st.settled = map[string]clankerLaneSettlement{}
@@ -1494,7 +1496,13 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		return canonicalRepo, "", inLane
 	}
 	canonicalRepo, inLane = s.claimInIssueLane(ctx, role, repo, number)
-	return canonicalRepo, "", inLane
+	if !inLane {
+		// An author-owned rework row the lane withholds answers with the
+		// code its withheld row carries, as the reviewer lane does, so a
+		// worker skips it instead of retrying the claim.
+		withheld = s.authorOwnedReworkWithheldReason(ctx, role, repo, number)
+	}
+	return canonicalRepo, withheld, inLane
 }
 
 // laneRepoMatches reports whether a lane item's repo spelling names the
@@ -1858,13 +1866,8 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
-	if rec, exhausted, ok := claims.noProgressAt(role, repo, req.Number, ""); ok && status == "released" && !settled && clankerLaneReleaseEndedTurn(req.Outcome, req.Reason) {
-		// The turn ended without a head: say how many such turns this head
-		// has had and whether the lane has now stopped offering it, so the
-		// worker's log names the reason the item does not come back.
-		extra["no_progress_turns"] = rec.Turns
-		extra["no_progress_head"] = rec.HeadSHA
-		extra["no_progress_withheld"] = exhausted
+	if status == "released" && !settled && clankerLaneReleaseEndedTurn(req.Outcome, req.Reason) {
+		s.addNoProgressToReleaseAnswer(r.Context(), extra, claims, role, repo, req.Number)
 	}
 	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
 	case clankerLaneReviewQueue:

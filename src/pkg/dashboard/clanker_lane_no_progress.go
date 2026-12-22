@@ -299,3 +299,19 @@ func (s *Server) stageTrackerApplyLaneNoProgress(it *StageTrackerItem) {
 	}
 	it.Adoption.Text += "; " + text
 }
+
+// addNoProgressToReleaseAnswer adds the no-progress reading to a release
+// answer for a turn that ended without a head: how many such turns the head
+// has had and whether the lane has now stopped offering it, so the worker's
+// log names the reason the item does not come back. It reads the record
+// against the head the tracker holds now, so a head that moved during the turn
+// is not reported as withheld (the lane offers the new head).
+func (s *Server) addNoProgressToReleaseAnswer(ctx context.Context, extra map[string]any, claims *clankerLaneClaimStore, role, repo string, number int) {
+	rec, exhausted, ok := claims.noProgressAt(role, repo, number, s.lanePRHead(ctx, repo, number))
+	if !ok {
+		return
+	}
+	extra["no_progress_turns"] = rec.Turns
+	extra["no_progress_head"] = rec.HeadSHA
+	extra["no_progress_withheld"] = exhausted
+}

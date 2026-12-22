@@ -524,8 +524,87 @@ func TestRoleWorkNoProgressOverHTTP(t *testing.T) {
 	}
 	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
 		map[string]any{"role": "scanner", "repo": repo, "number": number, "instance": "farm-3"})
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") {
-		t.Fatalf("third claim = %d %s, want 409 not_in_lane", rec.Code, rec.Body.String())
+	var refused map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil || rec.Code != http.StatusConflict {
+		t.Fatalf("third claim = %d %s (%v), want 409", rec.Code, rec.Body.String(), err)
+	}
+	if refused["status"] != "not_in_lane" || refused["withheld_reason"] != withheldReasonNoProgress {
+		t.Fatalf("third claim = %v, want not_in_lane with withheld_reason %q", refused, withheldReasonNoProgress)
+	}
+}
+
+// The claim refusal names the code the listing's withheld row carries for
+// every withheld rework row, and nothing for an item that is not one.
+func TestAuthorOwnedReworkWithheldReasonOnClaim(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	cases := []struct {
+		name   string
+		repo   string
+		number int
+		want   string
+	}{
+		{"offerable row", "hivecommons/hive", 25724, ""},
+		{"live owner is working it", "hivecommons/hive", 25460, withheldReasonOwnerWorking},
+		{"pushed head still settling", "hivecommons/hive", 25600, withheldReasonInFlight},
+		{"external contributor", "hivecommons/hive", 25500, ""},
+		{"unknown item", "hivecommons/hive", 99999, ""},
+		{"same number in another repository", "hivecommons/other", 25460, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := s.authorOwnedReworkWithheldReason(context.Background(), "scanner", tc.repo, tc.number); got != tc.want {
+				t.Fatalf("withheld reason = %q, want %q", got, tc.want)
+			}
+			if _, withheld, inLane := s.claimInLane(context.Background(), "alice", "scanner", tc.repo, tc.number); withheld != tc.want || (inLane && withheld != "") {
+				t.Fatalf("claimInLane withheld=%q inLane=%v, want %q", withheld, inLane, tc.want)
+			}
+		})
+	}
+}
+
+// A release that says not_writable never settles, whatever head it carries:
+// the worker pushed nothing, so the head is withheld at once instead of being
+// handed to CI and re-offered when the settle window lapses.
+func TestNotWritableReleaseWithAHeadDoesNotSettle(t *testing.T) {
+	st := newClankerLaneClaimStore()
+	st.Claim("scanner", noProgressFixtureRepo, noProgressFixtureNumber, string(clankerLaneIssues), "w1")
+	st.bindClaimHead("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", noProgressFixtureHead)
+	status, _, settled := st.ReleaseWithOutcome("scanner", noProgressFixtureRepo, noProgressFixtureNumber, "w1", clankerLaneOutcomeCompleted, clankerLaneReleaseNotWritable, noProgressFixtureHead)
+	if status != "released" || settled {
+		t.Fatalf("release = %q settled=%v, want released and not settled", status, settled)
+	}
+	if st.settledFor("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead) {
+		t.Fatal("a not_writable release settled the item")
+	}
+	if rec, exhausted, ok := st.noProgressAt("scanner", noProgressFixtureRepo, noProgressFixtureNumber, noProgressFixtureHead); !ok || !exhausted || !rec.CannotAct {
+		t.Fatalf("rec=%+v exhausted=%v ok=%v, want the head withheld at once", rec, exhausted, ok)
+	}
+}
+
+// The release answer reads the record against the head the tracker holds now:
+// a head that moved during the turn is not reported as withheld.
+func TestReleaseAnswerNoProgressFollowsTheCurrentHead(t *testing.T) {
+	s := authorOwnedLaneTestServer(t)
+	claims := s.clankerLaneClaims()
+	const repo, number = "hivecommons/hive", 25724 // tracker head: aaa
+	turn := func(holder, head string) {
+		claims.Claim("scanner", repo, number, string(clankerLaneIssues), holder)
+		claims.bindClaimHead("scanner", repo, number, holder, head)
+		claims.ReleaseWithOutcome("scanner", repo, number, holder, clankerLaneOutcomeCompleted, "", "")
+	}
+	turn("w1", "aaa")
+	extra := map[string]any{}
+	s.addNoProgressToReleaseAnswer(context.Background(), extra, claims, "scanner", repo, number)
+	if extra["no_progress_turns"] != 1 || extra["no_progress_head"] != "aaa" || extra["no_progress_withheld"] != false {
+		t.Fatalf("answer on the current head = %v", extra)
+	}
+	// The turn was claimed at a head the PR no longer carries.
+	turn("w2", "older")
+	turn("w3", "older")
+	moved := map[string]any{}
+	s.addNoProgressToReleaseAnswer(context.Background(), moved, claims, "scanner", repo, number)
+	if len(moved) != 0 {
+		t.Fatalf("a record for a head the PR no longer carries was reported: %v", moved)
 	}
 }
 
