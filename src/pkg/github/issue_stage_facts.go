@@ -83,6 +83,10 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 		}
 		prOwner, prName, _ := strings.Cut(strings.TrimSpace(prRepo), "/")
 		f.Issue.CoveringPR = &stageengine.Ref{Source: ref.Source, Owner: prOwner, Repo: prName, Number: in.Claim.PRNumber, Kind: stagelabels.PRItem}
+		// A draft or never-merge PR is named exactly so the engine can
+		// refuse it as a cover (hivecommons/hive#25907): the issue derives
+		// its unclaimed stage under it.
+		f.Issue.CoveringPRNeverMerges = in.Claim.NeverMerges
 		// The Store read is only spent when the deriver can reach 040: a
 		// done, held, blocked or parked issue never consults the PR
 		// (the goldens pin that the lookup does not happen).

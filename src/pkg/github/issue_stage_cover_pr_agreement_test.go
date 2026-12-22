@@ -131,3 +131,53 @@ func TestIssueStageCoverAgreement_ReleasedClaimStaysActionable(t *testing.T) {
 		})
 	}
 }
+
+// TestIssueStageCoverAgreement_NeverMergeDraftStaysActionable pins
+// hivecommons/hive#25907 (the quorum#197 shape): an issue whose referencing
+// PR is a draft that never merges — or carries a never-merge marker — stays
+// at 010 and keeps no memory of the PR as its cover, so the row is work the
+// board can hand out. An open non-draft PR still covers it at 040 (pinned
+// above), and the cover returns the moment the PR is marked ready and the
+// marker comes off: the next scan re-records the claim without NeverMerges.
+func TestIssueStageCoverAgreement_NeverMergeDraftStaysActionable(t *testing.T) {
+	issue := Issue{Repo: "acme/widgets", Number: coverAgreeIssue, Title: "spike C placement cost comparison", Author: "hive[bot]", AuthorTrusted: true}
+
+	t.Run("never-merge draft reference PR leaves the issue actionable", func(t *testing.T) {
+		claim := coverAgreeClaim(true)
+		claim.NeverMerges = true
+		added, rec := coverAgreeSweep(t, nil, issue, claim)
+		if !slices.Contains(added, stagelabels.Actionable.Label()) {
+			t.Fatalf("labels added = %v, want %s", added, stagelabels.Actionable.Label())
+		}
+		if rec.Stage != stagelabels.Actionable {
+			t.Fatalf("record = %+v, want 010 under a never-merge PR", rec)
+		}
+		if rec.CoveringPR != "" {
+			t.Fatalf("record remembers covering PR %q; a never-merge PR is not a cover", rec.CoveringPR)
+		}
+	})
+
+	t.Run("never-merge draft closing PR leaves the issue actionable", func(t *testing.T) {
+		claim := coverAgreeClaim(false)
+		claim.NeverMerges = true
+		added, rec := coverAgreeSweep(t, nil, issue, claim)
+		if !slices.Contains(added, stagelabels.Actionable.Label()) {
+			t.Fatalf("labels added = %v, want %s", added, stagelabels.Actionable.Label())
+		}
+		if rec.Stage != stagelabels.Actionable {
+			t.Fatalf("record = %+v, want 010 under a never-merge PR", rec)
+		}
+	})
+
+	t.Run("a stale 040 label under a never-merge PR is replaced", func(t *testing.T) {
+		claim := coverAgreeClaim(true)
+		claim.NeverMerges = true
+		added, rec := coverAgreeSweep(t, []string{stagelabels.CoveredByPR.Label()}, issue, claim)
+		if !slices.Contains(added, stagelabels.Actionable.Label()) {
+			t.Fatalf("labels added = %v, want %s to replace the stale 040", added, stagelabels.Actionable.Label())
+		}
+		if rec.Stage != stagelabels.Actionable {
+			t.Fatalf("record = %+v, want 010 under a never-merge PR", rec)
+		}
+	})
+}

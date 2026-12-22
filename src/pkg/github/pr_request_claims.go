@@ -767,7 +767,9 @@ func (c *Client) prRequestTargetBlock(ctx context.Context, agent, owner, repo st
 	}
 	issueRef := c.IssueStageRef(owner+"/"+repo, number)
 	cover, ok := c.ledgerClaim(issueRef)
-	if !ok || !cover.CoversOpenIssue() || !cover.ExternalAuthor {
+	// A never-merge PR (a draft, or a do-not-merge marker) is not a cover
+	// (hivecommons/hive#25907), so it blocks no target either.
+	if !ok || !cover.CoversOpenIssue() || !cover.ExternalAuthor || cover.NeverMerges {
 		return refusal, false, nil
 	}
 	pr, ok := c.claimPRRef(cover, issueRef)

@@ -28,6 +28,12 @@ const (
 	// reasonIssueOpenPRPartial is 040 under a PR that references the issue
 	// without closing it (ClaimFact.Partial); ReasonIsPartialCover reads it.
 	reasonIssueOpenPRPartial = "open PR addresses part of it (references it without a closing keyword)"
+	// reasonIssueNeverMergePR prefixes the unclaimed reason of an issue
+	// whose covering candidate can never merge — a draft PR, or one
+	// carrying a never-merge marker (hivecommons/hive#25907). The PR
+	// number follows; the reason deliberately does not open with
+	// "open PR #" so ReasonCoveringPR does not read it as a cover.
+	reasonIssueNeverMergePR = "never-merge PR #"
 	// reasonIssueRemainderCovered is 040 for an issue whose workable
 	// remainder is empty: every item it tracks is delivered by an open or
 	// merged PR, so the issue waits on its items rather than offering work
@@ -386,10 +392,27 @@ func directionMakesWork(is *IssueFacts) bool {
 // not a cover). covered reports that the covering PR is itself staged at 040
 // or later, so the issue's health belongs to the PR and the reason can name
 // its stage.
+//
+// A PR that can never merge — a draft, or one carrying a never-merge marker
+// (hivecommons/hive#25907) — is not a cover however strongly it references
+// the issue: it can never deliver the work, so parking the issue at 040 under
+// it strands the row forever (no scanner is ever offered it). The issue is
+// routed back to its unclaimed stage — 010, or 015/018 where those signals
+// stand — with the PR named in the reason, and the cover returns the moment
+// the PR is marked ready and its never-merge marker comes off.
 func coveringPRStage(is *IssueFacts) (stage stagelabels.Stage, covered bool, reason string, ok bool) {
 	pr := is.CoveringPR
 	if pr == nil || pr.Number <= 0 {
 		return stagelabels.None, false, "", false
+	}
+	if is.CoveringPRNeverMerges {
+		// A live claim keeps its own stage (020/030): the never-merge PR
+		// settles the cover question, not whether someone holds the issue.
+		if is.Bucket == BucketClaimed || is.Bucket == BucketInProgress {
+			return stagelabels.None, false, "", false
+		}
+		stage, reason := unclaimedIssueStage(is, reasonIssueNeverMergePR+strconv.Itoa(pr.Number)+" references it (a draft or a never-merge marker); the issue is still workable")
+		return stage, false, reason, true
 	}
 	partial := is.Claim != nil && is.Claim.Partial
 	if s := is.CoveringPRStage; s != stagelabels.None && !s.Before(stagelabels.CoveredByPR) {

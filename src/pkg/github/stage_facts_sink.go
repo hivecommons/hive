@@ -287,6 +287,10 @@ func (c *Client) enrichCoveringPR(ctx context.Context, store *stagelabels.Store,
 	}
 	f.Issue.Bucket = stageengine.BucketCoveredByPR
 	f.Issue.CoveringPR = &pr
+	// The same fresh read says whether the PR can never merge — a draft, or
+	// a never-merge marker (hivecommons/hive#25907): the engine then refuses
+	// it as a cover and the issue derives its unclaimed stage.
+	f.Issue.CoveringPRNeverMerges = prNeverMerges(live)
 	if prRec, ok := store.Get(pr.Key()); ok {
 		f.Issue.CoveringPRStage = prRec.Stage
 	}

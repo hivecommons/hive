@@ -170,6 +170,10 @@ type forgePRClaim struct {
 	number int
 	author string
 	url    string
+	// neverMerges says the change request is a draft and can never deliver
+	// the work (hivecommons/hive#25907): it is linked as context, not as a
+	// cover.
+	neverMerges bool
 }
 
 func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, gate forgeIssueGate, now time.Time, logger *slog.Logger) (forgeRepoEnumeration, error) {
@@ -265,7 +269,7 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 				enum.claimedByPR = map[int]forgePRClaim{}
 			}
 			if _, seen := enum.claimedByPR[num]; !seen {
-				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL}
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: cr.Draft}
 			}
 		}
 		// A draft is someone's work in progress and is not offered, as on
@@ -331,18 +335,24 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		// copy; the stage sweep owns the forge label) and the decision is
 		// the covered-by-open-PR key the stage engine's bucket reads
 		// (pkg/github/issue_stage_facts.go), so the issue walks past
-		// actionable exactly as its GitHub twin does.
+		// actionable exactly as its GitHub twin does. A draft change request
+		// never merges (hivecommons/hive#25907), so it earns no covered
+		// label: the engine reads NeverMerges and keeps the issue at its
+		// unclaimed stage, the claim linked as context only.
 		link := github.IssueLinkedPR{Number: c.number, Repo: repo, URL: c.url, State: "open", Closing: true}
 		enum.issues[i].LinkedPRs = append(enum.issues[i].LinkedPRs, link)
-		enum.issues[i].Labels = addForgeCoveredByPRLabel(enum.issues[i].Labels)
+		if !c.neverMerges {
+			enum.issues[i].Labels = addForgeCoveredByPRLabel(enum.issues[i].Labels)
+		}
 		enum.issues[i].ClaimContext = &github.IssueClaimContext{
 			PRNumber:                c.number,
 			PRRepo:                  repo,
 			PRURL:                   c.url,
 			PRAuthor:                c.author,
 			Closing:                 true,
+			NeverMerges:             c.neverMerges,
 			Decision:                github.ClaimDecisionCoveredByOpenPR,
-			CoveredLabelSynthesized: true,
+			CoveredLabelSynthesized: !c.neverMerges,
 		}
 	}
 	return enum, nil
