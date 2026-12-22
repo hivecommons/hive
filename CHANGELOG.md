@@ -11,6 +11,104 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.362.1)
+
+### Fixed
+
+- Include repository owners in pull request links on the Check if finished issue card and its exports ([hive#25933](https://github.com/hivecommons/hive/issues/25933)).
+- The external verdict rate limit now scales with the reviewer fleet a login is granted to run: a login whose `hub.clanker_agent_grants` reviewer entry sets `max_runners` may submit `max_runners` x perspectives x `review.external_verdicts.reviews_per_runner_per_hour` (default 6) verdicts an hour instead of sharing one flat 30, while a login with no runner cap keeps `reviewer_limit_per_hour`. The per-PR limit is now perspectives x `review.external_verdicts.pr_reviews_per_hour` (default 3) when that exceeds `pr_limit_per_hour`. A submission is admitted whole or not at all, and a `rate_limited` 429 carries a `Retry-After` header and `retry_after_s` naming when the same payload can be redelivered; the shipped delivery client does not act on it yet ([#25951](https://github.com/hivecommons/hive/issues/25951)).
+- A returned pull request is offered for rework once its pushed head is settled against the author, in two more cases the earlier fix ([#25960](https://github.com/hivecommons/hive/issues/25960)) missed. A head the Activity monitor row already says the author owes (`owed_by: author`: review findings, red CI or an unrebased conflict) no longer holds the shared lane even when the stage record never re-entered on it, and a rebase loop that gave up ("Rebase failed · 2/2 — needs a person") no longer counts as the hive still rebasing. Rows in that state read "any free clanker may also take it" while the lane withheld them as in flight ([#25969](https://github.com/hivecommons/hive/issues/25969)).
+- An Activity Monitor row whose item is held by a live worker (a role-work claim or a worker-presence heartbeat) now reads `Remediating` instead of `Waiting for…` / `Deferred` / an author-owned caption, drops the "waiting on @author" chip, and no longer offers "Adopt now" over that worker (hivecommons/hive#25460, #25820, #25866, #25896, #25842, #25815). The author-owned wording returns when the holder's presence expires or the claim is released.
+
+## 2026-12-22 (v6.362.0)
+
+### Added
+
+- Agent and dashboard sessions can run on libghostty instead of tmux: set `CRUX_SESSION_BACKEND=libghostty` on an image built with `--build-arg CRUX_TMUX_REF=<hivecommons/crux commit or tag>`, and the manager and the web terminal use `crux-tmux`, which takes tmux's command line and sockets. tmux stays the default and images built without the argument are unchanged ([crux-tmux.md](https://github.com/hivecommons/crux/blob/main/docs/crux-tmux.md)).
+
+### Fixed
+
+- The Activity Monitor row now carries exactly one "Needs human" pill: the former "🧑 needs a person" chip, lowercase "needs human" modifier pill and "Needs human · <reason>" wording are gone, and why the row is parked rides the pill's hover, decision popover and the row's single "Needs human: …" detail line, so a gated item no longer shows the same fact several ways in several positions. ([#25850](https://github.com/hivecommons/hive/pull/25850), adopts [#25823](https://github.com/hivecommons/hive/issues/25823))
+- Remember completed stall actions for each reason on a pull request's current commit so alternating reasons cannot repeat a finished handoff.
+- The reviewer lane no longer offers heads no verdict can be recorded for ([#25950](https://github.com/hivecommons/hive/issues/25950)). `GET /api/contribute/role-work?role=reviewer` offered every head without a complete verdict, whatever its stage or CI state, so reviewer workers claimed PRs already returned to their author or being fixed, and reviewed red heads in full only for the verdict route to refuse the result (`red_ci`), record nothing and leave the head to be offered again on the next poll. The lane now lists, counts (`offerable_total`) and claims by one predicate: a PR at stage 070 fixing, 071 needs-author, 072 returned-to-contributor or 085 needs-decision is withheld as `review_stage`, a head with a failed gating check as `review_red_ci`, and, for the calling reviewer only, its own PR as `review_own_pr` and a repository outside its `review.external_verdicts` grant as `review_not_granted`. The last three are decided by the same code the verdict route refuses with, so the two cannot drift. A head whose CI is still running and a PR with no stage yet are still offered. A claim on a withheld head answers `not_in_lane` with the new `withheld_reason` field. Operators scaling reviewer replicas on `offerable_total` will see it drop to the heads that can actually be reviewed.
+- A reviewer farm no longer loses a finished review, reports one as delivered when it was not, or reviews one head on several pods at once. `bin/hive-review-verdict.sh` holds a finished verdict while the hive is away: no answer and any 5xx are retried with a bounded doubling backoff (`HIVE_REVIEW_VERDICT_MAX_ATTEMPTS`, default 9, about five minutes), and a `429` waits for its `Retry-After` header or `retry_after_s` and redelivers, inside `HIVE_REVIEW_VERDICT_RETRY_BUDGET_S`; a `2xx` counts as delivered only when the body is the route's JSON success answer, so a proxy's 200 page is no longer read as recorded; `duplicate` stays success and `red_ci`, `stale_head`, `stale_holder` and `malformed` stay distinct and are never retried. The farm checks delivery itself from a per-turn delivery log the client writes, so a turn whose agent exited 0 without a delivered verdict is logged `NOT DELIVERED` and its hub claim released as `not_delivered`, never `completed`. The hub claim now fails closed: a claim the hive did not confirm (unreachable, 5xx) starts no turn and is retried after a jittered backoff, with a random start delay per worker, instead of falling back to the pod-local ledger; the local-only fallback remains only behind `HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1` for single-machine farms. A stopped worker (SIGTERM or SIGINT) ends its agent turn, releases its hub claim as `stopped` and signs off through `POST /api/contribute/worker-presence` with the new `leaving:true`, which removes its presence row at once, all inside `HIVE_REVIEWER_FARM_SIGNOFF_TIMEOUT_SEC` (default 10 s) plus the agent stop grace (3 s); a pod's `terminationGracePeriodSeconds` must be at least their sum. The presence lifetime the farm asks for drops from 120 s to three missed 30 s heartbeats (90 s) as the backstop for a hard-killed worker ([#25963](https://github.com/hivecommons/hive/issues/25963)).
+
+## 2026-12-22 (v6.361.6)
+
+### Fixed
+
+- Fix-queue slots are now counted per relay connection instead of once for the whole queue, so one relay holding a fix no longer refuses every other relay of the same contributor with `fix_pr_in_flight`, and dispatch passes are serialized hub-wide so a connection's slot count is atomic with booking. The count is correct at any `HIVE_MAX_PARALLEL_FIXES` value, including the default of 1 ([#25905](https://github.com/hivecommons/hive/issues/25905)).
+- A failed check on a draft pull request the hive App opened no longer kicks an agent to repair it through the CI-failure webhook. Drafts stay out of the repair lane until they are ready, as the sweep already does, so a contributor relay's red test-first draft is not handed to the scanner as its own while the relay is still working ([hive#25941](https://github.com/hivecommons/hive/issues/25941)).
+- A pull request returned to its author is no longer held as "in flight" after the head they pushed has already been evaluated and returned on that same head. The Activity monitor row kept reading *pushed, re-review pending*, said the hive reviewer owed the next move whenever the CI reading was `unknown` (required checks not yet seen), and the shared clanker lane, Adopt now, Reroute and Release all refused it with "its lane holds the rework", so nobody was offered the fix for as long as nobody pushed again. The row's `rework` field now carries `reasked: true` in that case, `owed_by` names the author, and the hold lifts; a pushed head still in CI or awaiting its re-review stays held as before ([#25960](https://github.com/hivecommons/hive/issues/25960)).
+
+## 2026-12-22 (v6.361.5)
+
+### Fixed
+
+- Reviewer verdicts can no longer be written to a spool nothing drains and then reported as submitted. A reviewer farm turn delivers through `bin/hive-review-verdict.sh`, which POSTs to `/api/contribute/review-verdict` and treats the HTTP answer as the completion signal: `2xx` is recorded, a `409 duplicate` at the same head is already recorded and counts as success instead of a retry, a `409 red_ci` is a deliberate refusal on a head with a red gating check that is reported distinctly (exit 3) and never retried, and a `422` for a summary over the 2000-character schema cap is truncated and resubmitted once with the full text still in the comment (exit 4 if it still fails). Anything else — a `stale_head` refusal (the PR moved; re-review the current head), an answer that is not the hive's JSON such as a proxy error page, or an unreachable hive — is reported on stderr and exits 1, never misread as recorded or malformed. The farm hard-disables the spool shim for its turns and fails a turn that leaves a request file behind, so a review that was produced is either recorded or reported as not delivered, never silently lost ([#25925](https://github.com/hivecommons/hive/issues/25925)).
+- Stage stall fallback: a pull request whose checks are still running on its current commit no longer gets `needs-human` for "check pending"; the fallback waits for the run, and still escalates when the checks are missing, red, stuck or older than the stuck window ([#25926](https://github.com/hivecommons/hive/issues/25926)).
+- The local reviewer farm (`bin/reviewer-farm.sh`) now takes its work from the reviewer role-work lane (`GET /api/contribute/role-work?role=reviewer`) instead of the first 50 rows of the ranked review queue. The queue ranks reviewed heads above unreviewed ones within a class, so a first page of settled heads hid every claimable head behind it and workers idled beside PRs waiting for review (measured: 16 of 33 reviewer instances idle with 12 PRs unreviewed). The lane and the farm now also agree on a head the review swarm is already reviewing: the hive withholds it from the lane with reason `in_flight`, leaves it out of `offerable_total` and refuses its claim `not_in_lane`, so the autoscaler's demand signal counts only heads a worker will take. Lane rows carry `author` for the farm's self-authorship skip, a row whose `claim_expires_at` has passed is taken rather than skipped, and `HIVE_REVIEWER_FARM_QUEUE_LIMIT` now defaults to the lane's 200-row page cap and is clamped to it ([#25953](https://github.com/hivecommons/hive/issues/25953)).
+
+## 2026-12-22 (v6.361.4)
+
+### Fixed
+
+- The contributor queue no longer treats an old completion verdict as a reason to close an issue that Hive verified still needs work. Live claims and other queue checks still apply ([#25929](https://github.com/hivecommons/hive/issues/25929)).
+
+## 2026-12-22 (v6.361.3)
+
+### Fixed
+
+- The issue stage sweep now recomputes `stage/040-covered-by-pr` from the pull requests that are open now: an issue whose covering PRs have all merged or closed no longer parks at 040 rendering as "PR in progress" for work that finished, and is restaged per its remaining ask (045-needs-decision for a person's call, 010-actionable for agent work, never closed). An issue with one open and one merged covering PR keeps its 040; an issue carrying `hive/keep-open` — and a hive setting the new `governor.labels.stage.covered_keep_open` — is left exactly where it is ([#25910](https://github.com/hivecommons/hive/issues/25910)).
+
+## 2026-12-22 (v6.361.2)
+
+### Fixed
+
+- The Clanker role-work claim registry is now a durable ledger (`clanker-lane-claims.json` in the contributors data directory) instead of a process-local map, so a claim survives a hive restart and processes sharing the directory refuse the same holders, and a lane row reports `claimed_by`/`claim_expires_at` whenever a record exists — a past expiry marks a stale, takeable record that the next claim, renew or release of any item prunes, so a worker no longer sees `claimed_by` `-` while the claim POST answers `held` (hivecommons/hive#25906).
+
+## 2026-12-22 (v6.361.1)
+
+### Fixed
+
+- Contributor completion checks no longer treat a merged pull request that explicitly leaves an issue open, or that pull request's commit, as proof the issue is finished ([hive#25856](https://github.com/hivecommons/hive/issues/25856)).
+
+## 2026-12-22 (v6.361.0)
+
+### Added
+
+- Contributor relays now report when their process started, and the hub records it as `relay_started_at` on every `relay_connected` audit row, so an operator can tell a relay that restarted (and lost its task) from one that only lost its socket ([#25839](https://github.com/hivecommons/hive/issues/25839)).
+
+## 2026-12-22 (v6.360.1)
+
+### Fixed
+
+- The Needs human list excludes author-stage PRs whose only blocker is CI, editable fork PRs the hive can supersede, and review questions whose recorded answer leaves the next action with the hive or another account. Owner-authored `requires_human` holds with the author's own recorded approval now read "Waiting on a second trusted account", returning to the operator's turn after three days if none approves (nothing notifies that account), and the opt-in delegate can default-approve verified heads — ones with no open question, or whose question is answered by the recorded approval of a person other than the PR's author — never on a PR the owner authored, question or no question, where the second trusted account's approval stays a person's ([#25370](https://github.com/hivecommons/hive/issues/25370), [#25366](https://github.com/hivecommons/hive/issues/25366)).
+- Hive activity monitor: the **Since** filter now names and honours its basis. Bare choices (`Opened over 1 hour` / `1 day` / `1 week`) measure the item's own age from when it was opened — the default, and stable when the stage label is rewritten; new `In stage over 1 hour` / `1 day` choices measure time in the current stage for operators who want that view. Rows with no readable timestamp for the chosen basis are left out rather than guessed, and the count badge and section line now come from the same filtered rows as the list under a Since choice. Old `am.age=1h` links and saved filters keep working and now mean item age, and a hub Fleet activity board link keeps the same `am.age` keys — the hub normalises them so the link survives, but does not filter by age (the digest carries no timestamps; the key stays in the URL for the spoke) ([#25843](https://github.com/hivecommons/hive/pull/25843)).
+
+## 2026-12-22 (v6.360.0)
+
+### Added
+
+- Clanker reviewers now show real-time progress on the Review chevron: `POST /api/contribute/review-verdict` accepts `post_comment:false` to record one perspective verdict per call (same head binding, validator, duplicate guard and receipts), so the Activity Monitor advances one perspective at a time, 0/5 to 5/5, while the reviewer works; the submission that completes the head's coverage posts the one aggregated comment, and its response reports `comment_deferred` until then. `GET /api/contribute/review-verdict` answers the read-only capability probe `{ok, post_comment}` so a client can detect the option before delivering a set, and a suppressed repeat whose aggregated comment failed to post recovers it (`status:"comment_recovered"`). `bin/hive-review-verdict.sh --progressive` delivers a perspective set that way and falls back to the single combined call on a hive that predates the option ([#25848](https://github.com/hivecommons/hive/pull/25848)).
+
+## 2026-12-22 (v6.359.4)
+
+### Fixed
+
+- The activity board's PR-in-progress chevron no longer implies a worker on a red PR that no live runner holds: recorded claim or kick evidence with nothing in the left menu's worker roster now reads *Needs remediation · unclaimed · next: …*, and a live holder is named in the panel's own words (*Remediating · @alice's guide clanker*). The holder lookup prefers the roster row that reports the fix (kind *fix-pr* or state *remediating*), so a reviewer row on the same PR — which the role-ascending roster sorts ahead of the fixer — no longer masks a live fixer into *unclaimed*; a relay carrying both a primary task and a fix task on one target lists the fix. A relay's fix-pr item also carries the state word *remediating*, so the board chip and the left-menu row agree for the same claim ([#25813](https://github.com/hivecommons/hive/pull/25813)).
+- The scanner worker's REST poll now claims only the lane sources the contribution websocket cannot serve (`rework_author_owned`, the author-owned PRs returned at `stage/072-returned-to-contributor`), so a scanner fleet that is otherwise idle on its relay picks up returned rework instead of reporting zero work while the lane offers nine items, and issue and fix work stays on the websocket rather than being double-pulled. The worker also registers through `POST /api/contribute/worker-presence` for its whole life, so an idle scanner now appears in All agents with a heartbeating row instead of zero presence rows, and every exit path (completed, failed, abandoned on stop, or a turn that ends without pushing) releases both the hub claim and its reported item; `HIVE_SCANNER_REST_SOURCES=*` restores all-lane behaviour for a pod with no relay.
+
+### Security
+
+- ioscan now withholds comments that forge GitHub-native and pipeline-native trust artifacts — typeset CI check-run reports, approval commit trailers, CODEOWNERS authority claims, platform verified badges and imitation audit-log lines — none of which any rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#25901](https://github.com/hivecommons/hive/issues/25901)).
+
+## 2026-12-22 (v6.359.3)
+
+### Fixed
+
+- The Activity monitor no longer says the scanner will pick up an issue that the contributor queue holds back because several pull requests already merged or closed on it. The row now names the maintainer and the two ways forward: close it, or add `hive: churn-triaged` ([#25797](https://github.com/hivecommons/hive/issues/25797)).
+
 ## 2026-12-21 (v6.359.2)
 
 ### Fixed

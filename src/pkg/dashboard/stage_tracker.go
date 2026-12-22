@@ -465,6 +465,11 @@ type StageTrackerItem struct {
 	// leaves the "waiting on you" count immediately.
 	AdoptionQueued bool `json:"adoption_queued,omitempty"`
 	Adopted        bool `json:"adopted,omitempty"`
+	// LiveHolder names the worker the role-work lane or the worker-presence
+	// registry reports holding this item right now (hivecommons/hive#25460).
+	// While it is set the row reads Remediating, carries no author-owned
+	// wait, and offers no takeover (stage_tracker_live_holder.go).
+	LiveHolder *StageTrackerLiveHolder `json:"live_holder,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -701,6 +706,11 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
+	// reviewAnswered is true when a person's recorded decision stands on this
+	// head after the review verdict that asked it (the same ledger ownership
+	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// an answered question is not asked again.
+	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the
@@ -1427,7 +1437,7 @@ func stageTrackerShort(s stagelabels.Stage) string {
 	case stagelabels.Reviewed:
 		return "Review passed"
 	case stagelabels.Fixing:
-		return "Remediating"
+		return stageTrackerRemediatingWord
 	case stagelabels.NeedsAuthor:
 		return "Needs author"
 	case stagelabels.ReturnedToContributor:

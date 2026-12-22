@@ -321,9 +321,9 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
-	// clankerLaneStore is the in-memory claim registry behind the generic
-	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
-	// built lazily by clankerLaneClaims.
+	// clankerLaneStore is the claim registry behind the generic role-work
+	// surface (api_clanker_role_work.go, hivecommons/hive#25060), backed by
+	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
@@ -3208,16 +3208,8 @@ func (s *Server) isOwnerLogin(login string) bool {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return false
 	}
-	want := fleetreport.NormalizeLogin(login)
-	if want == "" {
-		return false
-	}
-	for _, owner := range fleetreport.NormalizeLogins(s.deps.Config.Dashboard.OwnerLogins()) {
-		if owner == want {
-			return true
-		}
-	}
-	return false
+	check := ownerLoginCheck(s.deps.Config)
+	return check != nil && check(login)
 }
 
 // AuthorizedUserEntry splits a dashboard.authorized_users entry

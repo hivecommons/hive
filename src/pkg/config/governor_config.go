@@ -582,9 +582,26 @@ type StageLabelsConfig struct {
 	// "missing sign-off returns the PR to its author" rule
 	// (hivecommons/hive#12542).
 	DCO StageDCOConfig `yaml:"dco"`
+	// CoveredKeepOpen opts this hive into keeping an open issue at
+	// stage/040-covered-by-pr after every covering PR merged, instead of
+	// restaging it per its remaining ask (hivecommons/hive#25910). A hive
+	// that deliberately parks finished RFCs at 040 sets this; the per-issue
+	// `hive/keep-open` label is the same opt-out one issue at a time. nil
+	// (the default) restages: an issue whose covering PRs are all merged
+	// leaves 040 on the next pass, to 045-needs-decision when its remainder
+	// is a person's decision or 010-actionable when it is agent work. The
+	// restage never closes an issue.
+	CoveredKeepOpen *bool `yaml:"covered_keep_open,omitempty"`
 	// Engine configures the central stage engine (ADR-0025,
 	// hivecommons/hive#12999) every stage write goes through.
 	Engine StageEngineConfig `yaml:"engine"`
+}
+
+// KeepsCoveredOpen reports whether governor.labels.stage.covered_keep_open
+// is set: this hive keeps merged-cover issues resting at 040 instead of
+// restaging them (hivecommons/hive#25910).
+func (s StageLabelsConfig) KeepsCoveredOpen() bool {
+	return s.CoveredKeepOpen != nil && *s.CoveredKeepOpen
 }
 
 // StageEngineConfig is governor.labels.stage.engine (ADR-0025).

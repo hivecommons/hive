@@ -444,7 +444,7 @@ func forkRehomeSupersedeInReach(it StageTrackerItem, held bool) bool {
 	if held || it.Kind != "pr" || it.Adopted || !it.FromFork || !it.MaintainerCanModify {
 		return false
 	}
-	if it.WorkflowPath || it.SentinelAlert || it.UnauthorizedStep != "" {
+	if it.WorkflowPath || it.SentinelAlert || it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel) {
 		return false
 	}
 	return true
@@ -466,7 +466,7 @@ func forkRehomeStillHumanBlocker(it StageTrackerItem, held bool) string {
 		return "The change edits .github/workflows/, which the hive's App cannot publish upstream, so it cannot supersede this head."
 	case it.SentinelAlert:
 		return "A sentinel alert is open on this head: resolve it and have a maintainer clear its label first."
-	case it.UnauthorizedStep != "":
+	case it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel):
 		return "A step the hive's App is not permitted to take is needed here, so a person does it on GitHub."
 	}
 	return ""
