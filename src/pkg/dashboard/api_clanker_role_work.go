@@ -337,6 +337,14 @@ type clankerRoleClaimRequest struct {
 // lane answer never advertises a number the store no longer applies. ttl is a
 // fixed lifetime for a store built directly (newClankerLaneClaimStoreWithTTL).
 type clankerLaneClaimStore struct {
+	// fixerExclusionMu makes "one PR, one fixer" atomic across the two
+	// channels that hand out PR fix work: a role-work lane claim and a fix
+	// queue dispatch each decide under it, so neither can be granted while
+	// the other is being written. It is taken BEFORE mu, never under it
+	// (fixer_exclusivity.go carries the whole lock order,
+	// hivecommons/hive#25978).
+	fixerExclusionMu sync.Mutex
+
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
 	now       func() time.Time
@@ -1201,6 +1209,9 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// has no live relay here (measured live, 2026-12-21). Items already queued
 	// above are not listed twice.
 	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(ctx, role, queued, now)
+	// A rework row a relay is already fixing from the fix queue names that
+	// relay as its holder, read live (hivecommons/hive#25978).
+	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
 	return items, withheld
@@ -1748,6 +1759,27 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "settling", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": canonicalRepo, "number": req.Number,
 		})
+		return
+	}
+	// One PR, one fixer, whichever channel it came through
+	// (hivecommons/hive#25978). A fixing claim is refused as held, by name,
+	// while a relay is working the same pull request from the fix queue or
+	// another role's lane holds a fixing claim on it. The check and the take
+	// below are one step under the fixer exclusion lock, which the fix
+	// queue's booking takes too, so a claim and a dispatch of one PR at the
+	// same instant cannot both be granted. A review-lane claim is a
+	// different kind of work and is not checked. The lock is released when
+	// the handler returns: the answer it writes last is a small buffered
+	// JSON body, not a wait on the client.
+	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance))
+	defer unlockFixers()
+	if fixer != nil {
+		unlockFixers()
+		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
+		if viaFixQueue {
+			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		writeClaimResult(w, "held", clankerLaneClaim{}, fixer, heldExtra)
 		return
 	}
 	// Capacity is the relay's fan-out when it advertised one, still bounded

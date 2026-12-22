@@ -528,6 +528,55 @@ far shorter than the local TTL.
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
 
+## One pull request, one fixer
+
+Pull request fix work reaches a scanner through two channels that keep
+separate books: this REST lane (the claim ledger) and the websocket fix queue
+a relay is dispatched from. Before
+[#25978](https://github.com/hivecommons/hive/issues/25978) neither read the
+other, so a farm worker could claim a PR through the lane while a relay was
+dispatched the same PR from the fix queue, and both pushed to one head
+(measured: two PRs double-held while 17 of 20 relay instances sat idle). The
+hub now checks each channel against the other's live state at the moment it
+decides, not against the Activity Monitor's cached payload:
+
+- **A lane claim is refused while a relay is fixing the PR.** The claim
+  answers `409` `held` in the usual shape: `held_by` names the relay
+  (`login#connection` when a connection records the task, the bare login
+  otherwise), `expires_at` is the dispatch's lease expiry (or the end of the
+  acceptance window, `hub.rework_accept_window_s`, for a dispatch not leased
+  yet), and `reason` says it is the fix queue. A `rework_author_owned` row the
+  listing still offers carries the same relay in `claimed_by` /
+  `claim_expires_at`, so a worker skips it without attempting the claim.
+- **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
+  stays queued, the relay is handed the next queued fix it can take (or
+  ordinary work when there is none), and the hub logs `fix queue: skipped a PR
+  a lane worker is fixing` with the holder at debug level. It is dispatchable
+  again as soon as the lane claim is released or lapses.
+- **Fixing lanes exclude each other on a pull request.** Claims are keyed per
+  role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
+  queue and a `scanner` on the issue lane). The second role's claim is now
+  `held`, naming the first. Two roles claiming one *issue* behave as before.
+- **A review is not a fix.** A claim taken from the review queue never blocks
+  a fix and is never blocked by one: a reviewer reads the head, it does not
+  push to it.
+
+Live means what each side already means by it. A lane claim is live while it
+is unexpired; a worker that died stops renewing and stops blocking the fix
+queue when `claim_ttl_s` runs out. A fix dispatch is live while its lease is
+live (or it is still inside the acceptance window) and its holder has a relay
+heartbeat inside the presence window; a dispatch whose lease expired or was
+released, that nobody leased in time, or whose holder has no relay left does
+not refuse a lane claim. Neither side can be blocked forever by a holder that
+is gone.
+
+A claim and a dispatch of the same PR at the same instant cannot both be
+granted: the lane's check-and-claim and the fix queue's check-and-book run
+under one lock inside the hub. That lock is per hub process. The claim ledger
+is shared by every process that mounts the contributors data directory, so a
+second process's lane claim is still seen by the fix queue on its next
+dispatch pass, but the fix queue itself lives in one process's memory.
+
 ## Run a scanner worker
 
 A scanner that is connected only over the relay websocket never sees
@@ -554,7 +603,11 @@ claims only `HIVE_SCANNER_REST_SOURCES`, which defaults to
 `rework_author_owned`; issue and fix work stays on the websocket. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
 everything. The lane's own `withheld` rows are never in `items`, and an item
-another live worker holds (`claimed_by`) is skipped and logged once.
+another live worker holds (`claimed_by`) is skipped and logged once. The
+source split is a courtesy, not the guard: the hub itself refuses a lane
+claim on a PR a relay is fixing from the fix queue and never dispatches a PR
+a lane worker holds
+([One pull request, one fixer](#one-pull-request-one-fixer)).
 
 The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life
