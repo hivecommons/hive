@@ -28,7 +28,7 @@ func (q *companionStubQuorum) CompanionAudio(_ context.Context, _, _ string, seq
 	return meetings.CompanionChunk{Seq: seq}, nil
 }
 
-func (q *companionStubQuorum) CompanionSegment(_ context.Context, _ string, seq int, _ meetings.CompanionTextSegment) (meetings.CompanionChunk, error) {
+func (q *companionStubQuorum) CompanionSegment(_ context.Context, _, _ string, seq int, _ meetings.CompanionTextSegment) (meetings.CompanionChunk, error) {
 	if q.gap {
 		return meetings.CompanionChunk{}, &meetings.ChunkGapError{Expected: 2}
 	}
