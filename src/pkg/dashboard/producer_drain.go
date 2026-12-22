@@ -39,14 +39,6 @@ const (
 	// not handed it until Drain mode ends.
 	taskUnavailableProducerDrain = "producer_drain"
 
-	// producerTurnProduce is a one-shot turn that files new work. It is the
-	// default: a turn that does not say what it is is assumed to produce.
-	producerTurnProduce = "produce"
-	// producerTurnDrain is a one-shot turn that only removes work (a
-	// duplicate consolidation sweep). The hive honours the claim only for a
-	// role whose queue effect is `resolves`.
-	producerTurnDrain = "drain"
-
 	// producerDrainUntilReleased is what the refusal says when the hold has
 	// no deadline.
 	producerDrainUntilReleased = "until it is turned off"
@@ -68,7 +60,6 @@ type producerDrainInfo struct {
 // producerAllowedResponse is GET /api/contribute/producer-allowed.
 type producerAllowedResponse struct {
 	Role    string `json:"role"`
-	Kind    string `json:"kind"`
 	Allowed bool   `json:"allowed"`
 	// Refusal is the machine-readable code for allowed=false:
 	// "producer_drain", "agent_role_not_permitted" or "identity_unknown".
@@ -264,36 +255,14 @@ func (s *Server) producerHoldStatusFor(r *http.Request) *producerHoldStatus {
 	return st
 }
 
-// normalizeProducerTurnKind maps the kind query to a known turn kind. Anything
-// but an explicit "drain" is a producing turn: an unrecognised value must not
-// read as permission to run while draining.
-func normalizeProducerTurnKind(raw string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), producerTurnDrain) {
-		return producerTurnDrain
-	}
-	return producerTurnProduce
-}
-
-// producerTurnHeld reports whether Drain mode refuses a one-shot turn of kind
-// for role. An exempt role is never refused. Otherwise a producing turn files
-// new work whatever the role's class is, so it is refused for every role, and
-// a draining turn is admitted only for a role the hive itself classifies
-// `resolves`: the caller names the kind, the hive decides whether that role
-// can be believed.
-func producerTurnHeld(cfg *config.Config, role, kind string, now time.Time) (config.ProducerHoldConfig, bool) {
-	hold, active := activeProducerDrain(cfg, now)
-	if !active || cfg.DrainExempt(role) {
-		return config.ProducerHoldConfig{}, false
-	}
-	if kind == producerTurnDrain && agentQueueEffect(cfg, role) == autobalance.Resolves {
-		return config.ProducerHoldConfig{}, false
-	}
-	return hold, true
-}
-
 // handleContributeProducerAllowed serves
-// GET /api/contribute/producer-allowed?role=<role>&kind=<produce|drain>: the
-// question a one-shot producer turn asks before it starts. A producer turn
+// GET /api/contribute/producer-allowed?role=<role>: the question a one-shot
+// scheduled turn asks before it starts. The answer comes from the role's
+// class, never from which script or job launched the turn: a turn of a
+// `produces` role that is not exempt is refused while Drain mode is on, and a
+// turn of a role that resolves or gates work (dedupe, adjudicator, scanner)
+// or of an exempt role is allowed. That is the same rule every other Drain
+// path applies (drainHoldsAgent), so a role is held everywhere or nowhere. A producer turn
 // files on GitHub with the contributor's own token, so no hive route sees the
 // write; this answer is the control point, and the entrypoint must not start
 // a turn unless allowed is true.
@@ -308,7 +277,7 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 	if role != "" {
 		role = s.sanitizeClankerRole(rawRole)
 	}
-	resp := producerAllowedResponse{Role: role, Kind: normalizeProducerTurnKind(r.URL.Query().Get("kind"))}
+	resp := producerAllowedResponse{Role: role}
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
 		resp.Refusal = "identity_unknown"
@@ -335,7 +304,7 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 	if hold, active := activeProducerDrain(cfg, now); active {
 		resp.Drain = producerDrainInfoOf(hold)
 	}
-	if hold, held := producerTurnHeld(cfg, role, resp.Kind, now); held {
+	if hold, held := producerDrainHoldsRole(cfg, role, now); held {
 		resp.Refusal = taskUnavailableProducerDrain
 		resp.Reason = producerDrainMessage("the "+role+" producer turn", hold)
 		jsonResponse(w, resp)

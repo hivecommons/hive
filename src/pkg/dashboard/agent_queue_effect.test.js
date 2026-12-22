@@ -294,3 +294,40 @@ test('drain: guide and operations default to producers; brainstorm has no class'
   // when the server classes it a producer.
   assert.equal(ctx.drainPauseMarkerHTML({ name: 'brainstorm', effect: 'produces' }), '');
 });
+
+// dedupe and adjudicator are drain class (hivecommons/hive#26131): they count
+// under Drainers, and Drain mode never marks them.
+test('drain: dedupe and adjudicator are Drainers and carry no drain marker', () => {
+  const { ctx } = load();
+  assert.equal(ctx.agentQueueEffect({ name: 'dedupe' }), 'resolves');
+  assert.equal(ctx.agentQueueEffect({ name: 'adjudicator' }), 'resolves');
+  // The packs run the adjudicator with role reviewer; its name still decides.
+  assert.equal(ctx.agentQueueEffect({ name: 'adjudicator', role: 'reviewer', effect: 'resolves' }), 'resolves');
+  const agents = [
+    { name: 'dedupe', state: 'running', busy: 'idle', effect: 'resolves' },
+    { name: 'adjudicator', state: 'running', busy: 'idle', effect: 'resolves' },
+    { name: 'quality', state: 'running', busy: 'idle', effect: 'produces', offByCadence: true, pauseSource: 'drain' },
+  ];
+  const html = ctx.agentQueueEffectChipsHTML(agents, [{ login: 'octocat', role: 'dedupe' }]);
+  assert.match(chipHTML(html, 'resolves'), /<span class="oc-qe-chip-count">2<\/span>/);
+  assert.doesNotMatch(chipHTML(html, 'resolves'), /drain-paused|oc-qe-chip-drain/);
+  assert.match(chipHTML(html, 'paused'), /<span class="oc-qe-chip-count">0 \+ 1 by drain<\/span>/);
+  assert.equal(ctx.drainPauseMarkerHTML(agents[0]), '');
+  assert.equal(ctx.drainPauseMarkerHTML(agents[1]), '');
+  ctx.ocSetAgentQueueEffectFilter('resolves');
+  assert.deepEqual(visible(ctx, agents), ['dedupe', 'adjudicator']);
+});
+
+// redteam is a producer, not a consumer: it counts under Producers and never
+// under Drainers, by the fallback table and by the server's field alike.
+test('drain: redteam is a Producer and never a Drainer', () => {
+  const { ctx } = load();
+  assert.equal(ctx.agentQueueEffect({ name: 'redteam' }), 'produces');
+  assert.equal(ctx.agentQueueEffect({ name: 'x', role: 'redteam' }), 'produces');
+  const agents = [{ name: 'redteam', state: 'running', busy: 'idle' }, { name: 'scanner', state: 'running', busy: 'idle' }];
+  const html = ctx.agentQueueEffectChipsHTML(agents, []);
+  assert.match(chipHTML(html, 'produces'), /<span class="oc-qe-chip-count">1<\/span>/);
+  assert.match(chipHTML(html, 'resolves'), /<span class="oc-qe-chip-count">1<\/span>/);
+  ctx.ocSetAgentQueueEffectFilter('resolves');
+  assert.deepEqual(visible(ctx, agents), ['scanner']);
+});

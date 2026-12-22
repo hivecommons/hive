@@ -274,25 +274,27 @@ func TestProducerAllowedAnswersNotAllowedWithUntilAndReasonDuringDrain(t *testin
 	if !strings.Contains(got.Reason, "Drain mode") || !strings.Contains(got.Reason, until.Format(time.RFC3339)) {
 		t.Fatalf("reason %q does not name Drain mode and its deadline", got.Reason)
 	}
-	if got.Kind != producerTurnProduce || got.QueueEffect != config.QueueEffectProduces || got.GitHubUsername != "alice" {
-		t.Fatalf("answer = %+v, want kind produce, queue_effect produces, the caller's login", got)
+	if got.QueueEffect != config.QueueEffectProduces || got.GitHubUsername != "alice" {
+		t.Fatalf("answer = %+v, want queue_effect produces and the caller's login", got)
 	}
 
-	// A producing turn files new work whatever the role's class is: a role
-	// classified resolves is refused too unless the turn says it drains.
-	if got := producerAllowed(t, s, "role=dedupe", "alice"); got.Allowed || got.Refusal != taskUnavailableProducerDrain {
-		t.Fatalf("producing turn of a resolves role during drain = %+v, want refused", got)
+	// The answer comes from the role's class, not from the fact that a
+	// "producer" job asked: dedupe resolves work, so its scheduled turn runs
+	// during Drain mode with nothing extra to configure.
+	dedupe := producerAllowed(t, s, "role=dedupe", "alice")
+	if !dedupe.Allowed || dedupe.Refusal != "" || dedupe.Exemption != "" || dedupe.QueueEffect != config.QueueEffectResolves {
+		t.Fatalf("dedupe turn during drain = %+v, want allowed as a resolves role (not as an exemption)", dedupe)
 	}
-	if got := producerAllowed(t, s, "role=dedupe&kind=drain", "alice"); !got.Allowed || got.Drain == nil {
-		t.Fatalf("draining turn of a resolves role during drain = %+v, want allowed with the drain block", got)
+	if dedupe.Drain == nil || !dedupe.Drain.Engaged {
+		t.Fatalf("dedupe turn during drain: drain block = %+v, want it present so the caller can see Drain mode is on", dedupe.Drain)
 	}
-	// The caller cannot talk a producer past the hold by naming the kind.
+	// A leftover kind parameter from an older entry point changes nothing,
+	// in either direction.
 	if got := producerAllowed(t, s, "role=quality&kind=drain", "alice"); got.Allowed {
-		t.Fatalf("a produces role claiming a draining turn was allowed: %+v", got)
+		t.Fatalf("a produces role was let through by a kind parameter: %+v", got)
 	}
-	// An unknown kind is a producing turn, never permission.
-	if got := producerAllowed(t, s, "role=dedupe&kind=whatever", "alice"); got.Allowed || got.Kind != producerTurnProduce {
-		t.Fatalf("unknown kind = %+v, want treated as produce and refused", got)
+	if got := producerAllowed(t, s, "role=dedupe&kind=produce", "alice"); !got.Allowed {
+		t.Fatalf("a resolves role was refused because of a kind parameter: %+v", got)
 	}
 
 	// The deadline passes: allowed again with no reconcile.
@@ -733,11 +735,8 @@ func TestDrainNeverHoldsExemptBrainstormOnAnyPath(t *testing.T) {
 		}
 	}
 	// One-shot turn: never refused.
-	if _, held := producerTurnHeld(cfg, "brainstorm", producerTurnProduce, now); held {
-		t.Error("a brainstorm producing turn is refused during Drain mode")
-	}
-	if _, held := producerTurnHeld(cfg, "guide", producerTurnProduce, now); !held {
-		t.Error("a guide producing turn is not refused during Drain mode")
+	if _, held := producerDrainHoldsRole(cfg, "guide", now); !held {
+		t.Error("guide is not held during Drain mode")
 	}
 }
 
@@ -774,8 +773,16 @@ func TestProducerAllowedAnswersDrainExemptForBrainstorm(t *testing.T) {
 	if got := producerAllowed(t, s, "role=guide", "alice"); !got.Allowed || got.Exemption != producerDrainExempt {
 		t.Fatalf("guide on the configured exempt list = %+v, want allowed as exempt", got)
 	}
-	if got := producerAllowed(t, s, "role=brainstorm", "alice"); got.Allowed {
-		t.Fatalf("brainstorm off the configured exempt list = %+v, want its producing turn refused", got)
+	// Off the list brainstorm is decided by its class like any other role:
+	// unclassified is not held, classed a producer is.
+	if got := producerAllowed(t, s, "role=brainstorm", "alice"); !got.Allowed || got.Exemption != "" {
+		t.Fatalf("unclassified brainstorm off the exempt list = %+v, want allowed with no exemption", got)
+	}
+	b := cfg.Agents["brainstorm"]
+	b.QueueEffect = config.QueueEffectProduces
+	cfg.Agents["brainstorm"] = b
+	if got := producerAllowed(t, s, "role=brainstorm", "alice"); got.Allowed || got.Refusal != taskUnavailableProducerDrain {
+		t.Fatalf("brainstorm classed produces and off the exempt list = %+v, want refused", got)
 	}
 	cfg.Governor.DrainExemptRoles = &[]string{}
 	if got := producerAllowed(t, s, "role=guide", "alice"); got.Allowed {
@@ -812,5 +819,134 @@ func TestDrainArchitectRelayDoesNoFixPRWork(t *testing.T) {
 	hub.dispatchFixes([]*ContributorConnection{architect, scanner}, false)
 	if len(*got) != 1 {
 		t.Fatalf("the contributor's drainer relay must take the fix during drain, got %d dispatches", len(*got))
+	}
+}
+
+// dedupe and adjudicator are drain class (owner's decision on
+// hivecommons/hive#26131): Drain mode never holds them, on any path. Their
+// relays keep getting work, their lanes stay open, their scheduled turns are
+// allowed, their in-pod cadences are untouched and their rows are never
+// marked. They are drainers by class, not by exemption.
+func TestDrainNeverHoldsDedupeOrAdjudicatorOnAnyPath(t *testing.T) {
+	now := time.Now().UTC()
+
+	// Class, in the built-in table and through a config that names them.
+	for _, role := range []string{"dedupe", "adjudicator"} {
+		if got := string(agentQueueEffect(&config.Config{}, role)); got != config.QueueEffectResolves {
+			t.Fatalf("%s class = %q, want resolves", role, got)
+		}
+		if (&config.Config{}).DrainExempt(role) {
+			t.Fatalf("%s must be a drainer by class, not by the exempt list", role)
+		}
+	}
+
+	// Relay: an adjudicator relay and a dedupe relay are still handed work.
+	hub, s := drainRelayHub(t)
+	cfg := s.deps.Config
+	// The packs run the adjudicator with role reviewer; it is still classed
+	// by its name.
+	cfg.Agents["adjudicator"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	cfg.Agents["dedupe"] = config.AgentConfig{Role: "dedupe", Enabled: true}
+	setDrain(cfg, drainDeadline(time.Hour))
+	for _, role := range []string{"dedupe", "adjudicator"} {
+		if msg := hub.producerDrainGate(drainRelay(role)); msg != nil {
+			t.Errorf("the drain gate refused a %s relay: %+v", role, msg)
+		}
+		if _, held := producerDrainHoldsRole(cfg, role, now); held {
+			t.Errorf("%s is held by Drain mode", role)
+		}
+	}
+	// A drainer relay gets real work through the selector during drain (the
+	// gate is the only drain check on that path); scanner stands in for the
+	// lane, since dedupe and adjudicator have no issue lane of their own.
+	if msg := hub.selectTask(drainRelay("scanner")); msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("a drainer relay got no work during drain: %+v", msg)
+	}
+	// A pushed fix still goes to an adjudicator relay and a dedupe relay.
+	for i, role := range []string{"adjudicator", "dedupe"} {
+		fhub, fs := covK2Hub(t)
+		fixPRStates(fhub, nil)
+		got := captureFixDispatch(fhub)
+		conn := fixConn(fhub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+		conn.role = role
+		setDrain(fs.deps.Config, drainDeadline(time.Hour))
+		fhub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 40 + i, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
+		fhub.dispatchFixes([]*ContributorConnection{conn}, false)
+		if len(*got) != 1 {
+			t.Errorf("a %s relay must still be given fix work during drain, got %d dispatches", role, len(*got))
+		}
+	}
+
+	// Scheduled turn: allowed for both, as resolves roles.
+	rs := drainRoleWorkServer(t)
+	rcfg := rs.deps.Config
+	rcfg.Agents["adjudicator"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	rcfg.Hub.ClankerAgentRoles = append(rcfg.Hub.ClankerAgentRoles, "adjudicator")
+	rcfg.Hub.ClankerAgentGrants = append(rcfg.Hub.ClankerAgentGrants, config.ClankerAgentGrant{Login: "alice", Role: "adjudicator"})
+	setDrain(rcfg, drainDeadline(time.Hour))
+	for _, role := range []string{"dedupe", "adjudicator"} {
+		got := producerAllowed(t, rs, "role="+role, "alice")
+		if !got.Allowed || got.Refusal != "" || got.QueueEffect != config.QueueEffectResolves {
+			t.Errorf("%s turn during drain = %+v, want allowed as a resolves role", role, got)
+		}
+	}
+
+	// In-pod agents and status rows: cadence untouched, never marked.
+	ds, g := drainTestServer(t)
+	dcfg := ds.deps.Config
+	dcfg.Agents["adjudicator"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	dcfg.Agents["dedupe"] = config.AgentConfig{Role: "dedupe", Enabled: true}
+	for modeName, mode := range g.Modes {
+		mode.Cadences["dedupe"] = "24h"
+		g.Modes[modeName] = mode
+	}
+	engageDrain(t, ds, map[string]any{"action": "hold", "for_s": 7200})
+	for modeName, mode := range g.Modes {
+		if got := mode.Cadences["dedupe"]; got != "24h" {
+			t.Errorf("mode %s: dedupe cadence = %q during drain, want its 24h untouched", modeName, got)
+		}
+		if got := mode.Cadences["adjudicator"]; got.IsPaused() {
+			t.Errorf("mode %s: adjudicator was paused by drain", modeName)
+		}
+	}
+	for _, a := range buildAgents(nil, dcfg, governor.State{Mode: "busy"}) {
+		if a.Name != "dedupe" && a.Name != "adjudicator" {
+			continue
+		}
+		if a.Effect != config.QueueEffectResolves || a.PauseSource != "" {
+			t.Errorf("%s row = effect %q pauseSource %q, want a drainer with no drain marker", a.Name, a.Effect, a.PauseSource)
+		}
+	}
+	rows := []FrontendClankerAgent{{Login: "alice", Role: "dedupe"}, {Login: "alice", Role: "adjudicator"}}
+	stampClankerProducerDrain(rows, dcfg, now)
+	for _, r := range rows {
+		if r.PauseSource != "" {
+			t.Errorf("Clanker row %s is marked %q", r.Role, r.PauseSource)
+		}
+	}
+}
+
+// Every held role is a producer and only a producer: classed produces, never
+// resolves, and a relay of it is refused all work during Drain mode, rework
+// included. redteam is named on purpose (owner: "redteam is a producer, not a
+// consumer").
+func TestDrainHeldRolesAreProducersNotDrainers(t *testing.T) {
+	hub, s := drainRelayHub(t)
+	cfg := s.deps.Config
+	setDrain(cfg, drainDeadline(time.Hour))
+	for _, role := range drainHeldRoles {
+		if got := string(agentQueueEffect(cfg, role)); got != config.QueueEffectProduces {
+			t.Errorf("%s class = %q, want produces", role, got)
+		}
+		msg := hub.producerDrainGate(drainRelay(role))
+		if msg == nil || msg.Reason != taskUnavailableProducerDrain {
+			t.Errorf("a %s relay was not refused during drain: %+v", role, msg)
+		}
+		if got := hub.selectFixOnlyTask(drainRelay(role)); got == nil || got.Reason != taskUnavailableProducerDrain {
+			t.Errorf("a %s relay asking for fix-PR rework during drain = %+v, want %q", role, got, taskUnavailableProducerDrain)
+		}
+	}
+	if got := string(agentQueueEffect(cfg, "redteam")); got == config.QueueEffectResolves || got == config.QueueEffectGates {
+		t.Fatalf("redteam is classed %q; it is a producer", got)
 	}
 }

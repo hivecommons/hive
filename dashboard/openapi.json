@@ -26039,8 +26039,8 @@
         "tags": [
           "Contribute"
         ],
-        "summary": "Ask whether a one-shot producer turn may start",
-        "description": "The question a Clanker producer turn (bin/producer-entrypoint.sh) asks before it starts. Resolves the caller using a dashboard session or a validated GitHub token and re-applies the role-trust gate. While Drain mode is engaged and not past its deadline, a producing turn is refused for every role with refusal producer_drain, except a role on governor.drain_exempt_roles (brainstorm by default), which is allowed with exemption drain_exempt; a turn of kind drain is admitted only for a role whose queue effect is resolves. Always answers 200: the caller must not start a turn unless allowed is true.",
+        "summary": "Ask whether a one-shot scheduled turn of a role may start",
+        "description": "The question a one-shot Clanker turn (bin/producer-entrypoint.sh) asks before it starts. Resolves the caller using a dashboard session or a validated GitHub token and re-applies the role-trust gate. The answer comes from the role's queue effect, not from the launcher: while Drain mode is engaged and not past its deadline, a turn of a role classed produces is refused with refusal producer_drain; a turn of a role that resolves or gates work (dedupe, adjudicator) is allowed; and a role on governor.drain_exempt_roles (brainstorm by default) is allowed with exemption drain_exempt. Always answers 200: the caller must not start a turn unless allowed is true.",
         "parameters": [
           {
             "name": "role",
@@ -26050,20 +26050,6 @@
               "type": "string"
             },
             "description": "Hive agent role the turn runs as, for example quality or sec-check."
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "produce",
-                "drain"
-              ],
-              "default": "produce"
-            },
-            "description": "What the turn does: produce files new work, drain only removes work. Any other value is treated as produce."
           }
         ],
         "responses": {
@@ -26075,19 +26061,11 @@
                   "type": "object",
                   "required": [
                     "role",
-                    "kind",
                     "allowed"
                   ],
                   "properties": {
                     "role": {
                       "type": "string"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "produce",
-                        "drain"
-                      ]
                     },
                     "allowed": {
                       "type": "boolean"

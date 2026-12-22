@@ -221,6 +221,7 @@ printf 'HIVE_HUB=ws://unused/contribute\nHIVE_REGISTRATION_TOKEN=unused\nCONTRIB
 : >"$psecrets/litellm.env"
 printf 'not-a-real-token' >"$psecrets/reviewer-token"
 printf 'role @@ROLE@@ repo @@REPO_OF_RUN@@ cap @@MAX_ISSUES@@\n' >"$pprompts/quality.md"
+cp "$pprompts/quality.md" "$pprompts/dedupe.md"
 cat >"$pwork/hive/bin/agent-launch.sh" <<STUB
 #!/bin/bash
 echo ran >> "$tmp/producer-turn-ran"
@@ -261,14 +262,14 @@ pids+=("$!")
 for _ in $(seq 1 50); do [[ -s "$pport_file" ]] && break; sleep 0.1; done
 pport="$(cat "$pport_file")"
 
-# run_producer <turn-kind>: one entry-point run against the fake hive. Sets
-# prc (exit code) and pout (combined output).
+# run_producer <role>: one entry-point run against the fake hive. Sets prc
+# (exit code) and pout (combined output).
 run_producer() {
   rm -f "$tmp/producer-turn-ran" "$pseen"
   rm -rf "$phome/.config"
   prc=0
   pout="$(env -i PATH="$PATH" HOME="$phome" \
-    HIVE_PRODUCER_ROLE=quality HIVE_PRODUCER_TURN_KIND="$1" \
+    HIVE_PRODUCER_ROLE="$1" \
     HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
     HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" \
     HIVE_PRODUCER_TURN_TIMEOUT_S=30 HIVE_URL="http://127.0.0.1:$pport" \
@@ -278,44 +279,49 @@ run_producer() {
 # Drain mode on: the hive's own answer shape (producerAllowedResponse).
 rm -f "$panswer.code"
 cat >"$panswer" <<'JSON'
-{"role":"quality","kind":"produce","allowed":false,"refusal":"producer_drain",
+{"role":"quality","allowed":false,"refusal":"producer_drain",
  "reason":"Drain mode is on until 2026-12-22T16:30:00Z (backlog at 400): the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
  "queue_effect":"produces","drain":{"engaged":true,"until":"2026-12-22T16:30:00Z","reason":"backlog at 400"}}
 JSON
-run_producer produce
+run_producer quality
 if [[ "$prc" == "0" ]]; then ok "drain: the entry point exits 0 so the scheduler does not retry a skipped run"; else bad "drain: exit $prc, want 0: $pout"; fi
 if grep -q '^PRODUCER_RESULT role=quality status=drained ' <<<"$pout"; then ok "drain: logs PRODUCER_RESULT role=quality status=drained"; else bad "drain: no status=drained result line: $pout"; fi
 if grep -q '^PRODUCER_RESULT .*until=2026-12-22T16:30:00Z reason=backlog at 400$' <<<"$pout"; then ok "drain: the result line carries the hive's until and reason"; else bad "drain: result line lacks until/reason: $pout"; fi
 if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "drain: the agent turn is not started"; else bad "drain: the agent turn ran while the hive was draining"; fi
 if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "drain: no GitHub credential is staged for a skipped run"; else bad "drain: a GitHub token cache was staged before the drain answer"; fi
 if [[ ! -e "$phome/.config/hive/role-trust-header.txt" ]]; then ok "drain: the bearer header file is removed"; else bad "drain: the bearer header file was left behind"; fi
-if grep -q '^/api/contribute/producer-allowed?role=quality&kind=produce auth=yes$' "$pseen"; then ok "drain: asks producer-allowed for its role and kind with the bearer token"; else bad "drain: producer-allowed request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
+if grep -q '^/api/contribute/producer-allowed?role=quality auth=yes$' "$pseen"; then ok "drain: asks producer-allowed for its role, and nothing else, with the bearer token"; else bad "drain: producer-allowed request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
 
-# An unrecognised turn kind is sent as a producing turn, never as permission.
-run_producer consolidate-everything
-if grep -q 'producer-allowed?role=quality&kind=produce ' "$pseen"; then ok "drain: an unknown turn kind is asked as produce"; else bad "drain: unknown turn kind was sent as: $(cat "$pseen" 2>/dev/null)"; fi
-run_producer drain
-if grep -q 'producer-allowed?role=quality&kind=drain ' "$pseen"; then ok "drain: a drain turn names its kind to the hive"; else bad "drain: drain kind not sent: $(cat "$pseen" 2>/dev/null)"; fi
-
+# dedupe runs through this same entry point (its job is a "producer" job by
+# name only). It resolves work, so the hive allows its turn during Drain mode
+# and the entry point runs it, with nothing set on the job to say so.
+cat >"$panswer" <<'JSON'
+{"role":"dedupe","allowed":true,"queue_effect":"resolves",
+ "drain":{"engaged":true,"until":"2026-12-22T16:30:00Z","reason":"backlog at 400"}}
+JSON
+run_producer dedupe
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=dedupe status=ok ' <<<"$pout"; then ok "drain: a dedupe turn the hive allows runs during Drain mode"; else bad "drain: dedupe exit $prc, turn marker $([[ -e "$tmp/producer-turn-ran" ]] && echo present || echo absent): $pout"; fi
+if grep -q '^/api/contribute/producer-allowed?role=dedupe auth=yes$' "$pseen"; then ok "drain: the dedupe turn asks for its own role with no kind"; else bad "drain: dedupe request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
+if grep -q 'Drain mode is on, and the hive allows this dedupe turn (class=resolves)' <<<"$pout"; then ok "drain: the log says the turn ran during Drain mode and why"; else bad "drain: no allowed-during-drain line: $pout"; fi
 # Drain mode off: the turn runs and the run ends status=ok. This is the
 # control that proves the skip above is the drain answer, not a broken run.
-printf '{"role":"quality","kind":"produce","allowed":true}\n' >"$panswer"
-run_producer produce
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout"; then ok "allowed: the turn runs and reports status=ok"; else bad "allowed: exit $prc, turn marker $([[ -e "$tmp/producer-turn-ran" ]] && echo present || echo absent): $pout"; fi
 
 # A refusal that is not Drain mode is a refusal (exit 2), not a quiet skip.
 printf '{"allowed":false,"refusal":"agent_role_not_permitted","reason":"no grant for quality"}\n' >"$panswer"
-run_producer produce
+run_producer quality
 if [[ "$prc" == "2" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=refused reason=no grant for quality$' <<<"$pout"; then ok "refused: a non-drain refusal exits 2 with the hive's reason and runs no turn"; else bad "refused: exit $prc: $pout"; fi
 
 # A hive that cannot answer the check is not a reason to file blind.
 printf '500' >"$panswer.code"
-run_producer produce
+run_producer quality
 if [[ "$prc" == "2" && ! -e "$tmp/producer-turn-ran" ]] && grep -q 'status=refused reason=producer-allowed-http-500' <<<"$pout"; then ok "unanswered: a failing producer check exits 2 and runs no turn"; else bad "unanswered: exit $prc: $pout"; fi
 
 # A hive older than the check (404) has no Drain answer: the turn runs as before.
 printf '404' >"$panswer.code"
-run_producer produce
+run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'has no producer-allowed check' <<<"$pout"; then ok "older hive: a 404 on the check runs the turn and says Drain mode cannot be honoured"; else bad "older hive: exit $prc: $pout"; fi
 rm -f "$panswer.code"
 
