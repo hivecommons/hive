@@ -262,14 +262,17 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 		// that issue covered-by-open-PR context, so the stage engine can
 		// walk it past actionable while the change is open. Collected from
 		// every open change request including drafts, the same input the
-		// GitHub claim scan reads (pkg/github/prclaims.go has no draft
-		// filter); the PR row's own offer path keeps skipping drafts below.
+		// GitHub claim scan reads (drafts are marked NeverMerges there, not
+		// dropped); the PR row's own offer path keeps skipping drafts below.
 		for _, num := range forgesweep.ClosingRefs(cr.Title + "\n" + cr.Body) {
 			if enum.claimedByPR == nil {
 				enum.claimedByPR = map[int]forgePRClaim{}
 			}
-			if _, seen := enum.claimedByPR[num]; !seen {
-				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: cr.Draft || forgeNeverMergeLabel(cr.Labels)}
+			// A ready change request wins the slot over a never-merge one,
+			// matching the GitHub ledger (#25907).
+			nm := cr.Draft || forgeNeverMergeLabel(cr.Labels)
+			if prev, seen := enum.claimedByPR[num]; !seen || (prev.neverMerges && !nm) {
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: nm}
 			}
 		}
 		// A draft is someone's work in progress and is not offered, as on

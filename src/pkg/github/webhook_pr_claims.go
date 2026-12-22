@@ -154,6 +154,12 @@ func (c *Client) webhookPRClaimDelivery(event, configured string, p webhookEvent
 		Merged:  gh.Ptr(wp.Merged),
 		Head:    &gh.PullRequestBranch{Ref: gh.Ptr(wp.Head.Ref), SHA: gh.Ptr(wp.Head.SHA)},
 	}
+	// The draft flag and labels decide NeverMerges on the recorded claims
+	// (hivecommons/hive#25907); without them a draft delivery would cover.
+	pr.Draft = gh.Ptr(wp.Draft)
+	for _, l := range wp.Labels {
+		pr.Labels = append(pr.Labels, &gh.Label{Name: gh.Ptr(l.Name)})
+	}
 	if wp.User != nil {
 		pr.User = &gh.User{Login: gh.Ptr(wp.User.Login)}
 	}
@@ -294,7 +300,7 @@ func webhookPRCoverIssues(d PRClaimDelivery) []int {
 	seen := map[int]bool{}
 	var out []int
 	for _, c := range d.Claims {
-		if c.Repo != d.Repo || c.Issue <= 0 || c.ExternalAuthor || c.Reference || seen[c.Issue] {
+		if c.Repo != d.Repo || c.Issue <= 0 || c.ExternalAuthor || c.Reference || c.NeverMerges || seen[c.Issue] {
 			continue
 		}
 		seen[c.Issue] = true
