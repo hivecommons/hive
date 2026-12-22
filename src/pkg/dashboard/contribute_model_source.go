@@ -103,7 +103,7 @@ func resolvedModelStatusPhrase(status string) string {
 		return "the lookup to their LiteLLM proxy failed"
 	case "alias_missing":
 		return "their proxy doesn't list this alias"
-	case "alias_ambiguous":
+	case resolvedModelStatusAliasAmbiguous:
 		return "this alias spreads requests over several models"
 	case "alias_invalid_upstream":
 		return "their proxy lists no usable model for this alias"
