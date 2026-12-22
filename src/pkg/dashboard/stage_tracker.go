@@ -583,6 +583,9 @@ type StageTrackerItem struct {
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
+	// issueChurnReason is set by stageTrackerApplyIssueChurn on an actionable
+	// issue the contributor queue withholds for issue_churn.
+	issueChurnReason string
 	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
 	// the issue it works on for outside help, that issue's number (same
 	// repository); FiledForHelp then names the filer. The row's "Let <filer>

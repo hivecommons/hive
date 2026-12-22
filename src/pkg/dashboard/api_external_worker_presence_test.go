@@ -112,12 +112,40 @@ func TestRelayClankerAgentCarriesActiveItems(t *testing.T) {
 		t.Fatalf("relay items = %+v, want the primary task and both fix tasks", items)
 	}
 	for _, item := range items {
-		if item.State != "working" {
-			t.Fatalf("item %+v state = %q, want working", item, item.State)
+		// A fix task is remediation: the board's chip for the same pickup
+		// says "Remediating", and the panel row must use the same word.
+		want := "working"
+		if item.Kind == taskKindFixPR {
+			want = codeStateRemediating
+		}
+		if item.State != want {
+			t.Fatalf("item %+v state = %q, want %q", item, item.State, want)
 		}
 	}
 	if items[2].Kind != "fix-pr" {
 		t.Fatalf("empty kind fallback = %q, want fix-pr", items[2].Kind)
+	}
+}
+
+// When the primary task and a fix task share a target, the fix-pr row wins
+// the per-target dedupe: the roster is the board chip's input, and a
+// primary-task row (a review, say) would report the runner as anything but
+// the fixer, so a PR this relay is actively fixing would read unclaimed.
+func TestRelayClankerItemPrefersFixTaskOnSharedTarget(t *testing.T) {
+	conn := &ContributorConnection{
+		currentTask: &WSTaskAssign{Kind: "review", Repo: "o/r", Number: 7},
+		fixTasks: map[string]*WSTaskAssign{
+			"fix-a": {Kind: taskKindFixPR, Repo: "o/r", Number: 7},
+		},
+	}
+	conn.mu.Lock()
+	items := relayClankerItemsLocked(conn)
+	conn.mu.Unlock()
+	if len(items) != 1 {
+		t.Fatalf("relay items = %+v, want the shared target deduped to one item", items)
+	}
+	if items[0].Kind != taskKindFixPR || items[0].State != codeStateRemediating {
+		t.Fatalf("shared target item = %+v, want the fix-pr row reading remediating", items[0])
 	}
 }
 

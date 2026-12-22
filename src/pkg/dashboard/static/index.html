@@ -1717,6 +1717,8 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
+    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
+    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
@@ -25022,6 +25024,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // 3", "· 2nd of 3") is what tells them apart — the owner could not
     // parse "queued-behind".
     const STAGE_TRACKER_TRAIN_STATE_WORD = { front: 'Queued for merge', 'queued-behind': 'Queued for merge', rebasing: 'Rebasing', 'rebase-exhausted': 'Needs human decision', 'duplicate-of': 'Duplicate of' };
+    // The plain-language merge-train state the row's stage area shows beside
+    // its rail (#15117's states, carried as merge_train.state from the
+    // prstage.MergeTrainState* constants). One phrase per state, so the words
+    // cannot drift. Only the states of a row that RIDES a train are keyed:
+    // duplicate-of, claim-conflict and admitted hold a PR OUT of the train
+    // (the server nils merge_train and carries the state on merge_gate or the
+    // overlap hint instead — stageTrackerApplyMergeTrain), so those rows wear
+    // no rail and no state chip; the gate pill, the claim-conflict caption
+    // and the overlap badge already say those states in words. The Go test
+    // TestMergeTrainStatePhraseTableIsComplete walks the prstage constants
+    // against both halves of that rule.
+    const STAGE_TRACKER_TRAIN_STATE_PHRASE = {
+      'front': 'merge train · front',
+      'queued-behind': 'merge train · rebase possible',
+      'rebasing': 'merge train · rebasing',
+      'rebase-exhausted': 'merge train · rebase failed · needs a person',
+    };
+    // States a person must resolve: the chip draws in the error colour so it
+    // reads as an ask, not a status.
+    const STAGE_TRACKER_TRAIN_STATE_PERSON = { 'rebase-exhausted': true };
     // merge_gate.state of a PR the queue holds because another open PR
     // fixes the same issue: "duplicate-of:15402" (merge_gate.duplicate_of
     // / duplicate_issue carry the numbers).
@@ -25250,6 +25272,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const word = STAGE_TRACKER_TRAIN_STATE_WORD[mt.state] || stageTrackerMergeGateStateWord(mt.state) || STAGE_TRACKER_TRAIN_STATE_WORD[STAGE_TRACKER_TRAIN_STATE_QUEUED];
       return p.pos > 0 ? word + ' · ' + stageTrackerOrdinal(p.pos) : word;
+    }
+    // Pure: the state's plain phrase ("merge train · rebase possible"), ''
+    // for a row that rides no train. Reads STAGE_TRACKER_TRAIN_STATE_PHRASE
+    // and nothing else, so every surface that shows the state shows one set
+    // of words.
+    function stageTrackerTrainStatePhrase(mt) {
+      if (!mt || !mt.state) return '';
+      return STAGE_TRACKER_TRAIN_STATE_PHRASE[String(mt.state)] || '';
+    }
+    // The row's stage-area chip: the plain state as visible text, so
+    // assistive tech reads it without a tooltip (the row's queue pill and
+    // strip hover already carry the train's lines — a chip adds no second
+    // hover), tinted by the rail accent and, for a state a person must
+    // resolve, by the error colour. '' for a row not in a train.
+    function stageTrackerTrainStateChipHtml(item) {
+      const mt = stageTrackerTrain(item);
+      const phrase = stageTrackerTrainStatePhrase(mt);
+      if (!phrase) return '';
+      const person = !!STAGE_TRACKER_TRAIN_STATE_PERSON[String(mt.state)];
+      return `<span class="ham-badge ham-train-state${person ? ' ham-train-state-person' : ''}" data-ham-train-state="${esc(String(mt.state))}">${esc(phrase)}</span>`;
     }
     // Pure: the member's countdown target in ms (eta_at, else now+eta_s);
     // 0 with no estimate.
@@ -30528,6 +30570,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
           <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(shown, stages, range, nowMs, sharedUnder ? Object.assign({}, ctx, { gateElsewhere: true }) : ctx)}</ol>
+          ${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}
           ${stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
         </div>${rowTail}
       </div>`;
@@ -30796,7 +30839,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         <div class="ham-phone-state">
           ${person}${endUser}
-          <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
+          <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
           ${age}${claim}
         </div>
         <div class="ham-phone-actions">${actionHtml}${tools}</div>
@@ -35101,7 +35144,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // A server-marked lead (`lead`) heads the menu even when the
         // Decide… submenu lists the same verb generically: the row's
         // answer is this one, with its consequence.
-        if (!o || !o.action || STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        // The generic Close issue… every issue row has is not repeated, but a
+        // server-marked lead Close (a churn-withheld or verified-complete
+        // issue, hivecommons/hive#25797) is the row's answer and leads inline.
+        const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
+        if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -35365,7 +35412,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const claimRelease = stageTrackerClaimReleaseAction(item, ctx);
       if (claimRelease) out.push(claimRelease);
       if (!has('needs-human')) out.push({ id: 'needs-human', label: 'Mark needs-human…', enabled: !!ctx.canHuman, why: ctx.canHuman ? '' : STAGE_TRACKER_WHY_ROLE });
-      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed') out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
+      if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed' && !out.some(a => a.id === 'decide:close-issue')) out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
       // A row waiting on a filed-for-help marker links the hive-wide
       // alternative to releasing it by hand (hivecommons/hive#24141).
       if ((typeof stageTrackerServerOption === 'function' && stageTrackerServerOption(item, 'decide:release-filed-for-help')) || (item.needs_human_why && item.needs_human_why.source === 'filed-for-help')) out.push({ id: 'open:filed-for-help-setting', label: STAGE_TRACKER_ACTION_LABELS['open:filed-for-help-setting'], hint: 'Settings → Labels · every such issue', enabled: true, why: '' });
