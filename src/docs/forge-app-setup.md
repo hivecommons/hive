@@ -422,6 +422,23 @@ refused author naming the access requirement. To honour other authors'
 closing keywords, give the hive's Forgejo user repository admin (or site
 admin), which lets the sweep read every author's permission.
 
+Before each automerge pass the queue pass runs
+([#25939](https://github.com/hivecommons/hive/issues/25939)): when a change
+request's recorded review verdict approves exactly its current head and
+every commit status there succeeded, the hive applies the queue labels
+itself — `dco`, derived from the change request's own commit trailers, and
+`governor.labels.automerge` — through its own service identity (the token's
+user), the non-author writer the automerge sweep's admission checks demand.
+On GitHub the DCO bot and the verdict flow do this; on a forge nothing did,
+so an approved, green, mergeable change request never entered the merge
+queue. The write-back gate decides each write under the
+`self_satisfy_approval` kind (ACMM L6 by default), the hive never queues its
+own change requests (the sweep refuses a label the author added, so those
+keep waiting for a person), and an unsigned commit or the `no-dco` label
+keeps the change request out of the queue. GitLab repos get no queue pass:
+their wiring installs no verdict resolver, so their queue stays
+human-driven.
+
 To move the REST calls to a short-lived token as well, create one more
 authorized integration for the hive's own identity and put its audience under
 `rest_audience`:

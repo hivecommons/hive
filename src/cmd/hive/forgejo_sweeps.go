@@ -99,6 +99,12 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 		MaxMerges:         cfg.AutoMerge.MaxMerges,
 		Mutation:          deps.Mutation,
 		Logger:            deps.Logger,
+		// The recorded review verdict is the queue pass's approval
+		// evidence: an approving aggregate the swarm wrote releases the
+		// automerge label on a forge where no DCO bot or queue action
+		// applies it (#25939). GitLab's sweeper installs no resolver, so
+		// its queue stays human-driven.
+		Verdict: forgeQueueVerdictFunc(),
 	}
 	s.Gate = forgeSweepGate(cfg, deps.Gate)
 	return s
@@ -133,19 +139,45 @@ func forgeSweepGate(cfg *config.Config, gate *writeback.Gate) func(repo string, 
 }
 
 // runForgejoSweepPass runs one automerge pass and, when issues.close_on_merge
-// is on, one close-on-merge pass over the Forgejo repos.
+// is on, one close-on-merge pass over the Forgejo repos. The queue pass
+// (QueueApproved) runs first, so a change request whose recorded verdict
+// approves its head is labelled for the automerge sweep of the same pass.
 func runForgejoSweepPass(ctx context.Context, cfg *config.Config, deps forgejoSweepDeps) (merges []forgesweep.MergeOutcome, closes []forgesweep.CloseOutcome) {
 	s := forgejoSweeperFor(cfg, deps)
 	if s == nil {
 		return nil, nil
 	}
 	if config.ForgeSweepsFor(config.ForgeForgejo).AutoMerge {
+		s.QueueApproved(ctx)
 		merges = s.AutoMerge(ctx)
 	}
 	if config.ForgeSweepsFor(config.ForgeForgejo).CloseOnMerge && cfg.Issues.CloseOnMergeEnabled() {
 		closes = s.CloseOnMerge(ctx)
 	}
 	return merges, closes
+}
+
+// forgeQueueVerdictFunc is the forge queue pass's view of the recorded
+// review verdict: the same durable review-verdicts.json every merge gate
+// reads, resolved through the self-satisfy resolver's selection rules (the
+// newest aggregate for the head, an approve never winning over a withholding
+// one), so a verdict that arrived through the external route reaches this
+// decision exactly as a resident verdict does. The body digest is
+// deliberately empty — the sweep's list payload carries no reliable body,
+// and the resolver then refuses rather than trust an unidentified same-head
+// aggregate, which is the safe direction for a label that releases a merge.
+func forgeQueueVerdictFunc() func(string, int, string) (forgesweep.QueueVerdict, bool) {
+	return func(repo string, number int, head string) (forgesweep.QueueVerdict, bool) {
+		artifact, err := loadSelfSatisfyVerdictArtifact(time.Now())
+		if err != nil {
+			return forgesweep.QueueVerdict{}, false
+		}
+		v, ok := selfSatisfyVerdictFor(artifact, repo, number, head, "")
+		if !ok {
+			return forgesweep.QueueVerdict{}, false
+		}
+		return forgesweep.QueueVerdict{Approved: v.Approved, Verdict: v.Verdict, HeadSHA: v.HeadSHA}, true
+	}
 }
 
 // startForgejoSweeps runs the Forgejo sweeps, then the GitLab ones
