@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 func backdateTTLFlight[V any](c *ttlFlight[V], key string, age time.Duration) {
@@ -74,11 +76,9 @@ func TestStablePromotionRunsSingleFlight(t *testing.T) {
 		}()
 	}
 	// Let the leader reach the fetch before releasing it.
-	deadline := time.Now().Add(5 * time.Second)
-	for atomic.LoadInt32(calls) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond)
+	testutil.Eventually(t, 5*time.Second, func() bool { return atomic.LoadInt32(calls) != 0 },
+		"the single-flight leader never reached the gated fetch")
+	time.Sleep(20 * time.Millisecond) // deliberate: let the other callers pile onto the in-flight entry
 	close(gate)
 	wg.Wait()
 	close(results)

@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // ============================================================
@@ -132,10 +134,8 @@ func TestVanityRepairKickDedupesInFlightAttempts(t *testing.T) {
 
 	s.kickVanityURLRepairAsync(id)
 	// Wait for the first attempt to reach the blocking seam.
-	deadline := time.Now().Add(waitTimeout)
-	for entered.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.Eventually(t, waitTimeout, func() bool { return entered.Load() != 0 },
+		"first kick: the vanity seam was never entered")
 	if entered.Load() != 1 {
 		t.Fatalf("first kick: seam entered %d times, want 1", entered.Load())
 	}

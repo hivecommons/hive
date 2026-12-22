@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // ============================================================
@@ -106,27 +108,20 @@ func dibsFeed(t *testing.T, s *HubServer) []dibsRepoEntry {
 // way production does, across successive polls.
 func waitForFeed(t *testing.T, s *HubServer, want []string) []dibsRepoEntry {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
 	var got []dibsRepoEntry
-	for {
+	testutil.EventuallyEveryFunc(t, 3*time.Second, 20*time.Millisecond, func() bool {
 		got = dibsFeed(t, s)
-		if len(got) == len(want) {
-			match := true
-			for i := range want {
-				if got[i].RepoID != want[i] {
-					match = false
-					break
-				}
-			}
-			if match {
-				return got
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range want {
+			if got[i].RepoID != want[i] {
+				return false
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("feed never converged: got %v, want repo IDs %v", got, want)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return true
+	}, func() string { return fmt.Sprintf("feed never converged: got %v, want repo IDs %v", got, want) })
+	return got
 }
 
 // TestDibsReposVerifiesPublicOnGitHub pins the verification path: hives

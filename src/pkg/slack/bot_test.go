@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -670,17 +671,11 @@ func TestListenBackoffResetsAfterConnectedSession(t *testing.T) {
 		b.Listen(ctx, func(chat.Message) {})
 		close(done)
 	}()
-	deadline := time.After(2 * time.Second)
 	// Call 4 is the refresh handoff dial (fails); call 5 follows the
 	// post-session sleep, so all three asserted delays are recorded by then.
-	for calls.Load() < 5 {
-		select {
-		case <-deadline:
-			t.Fatalf("timed out waiting for reconnects; calls=%d", calls.Load())
-		default:
-			time.Sleep(5 * time.Millisecond)
-		}
-	}
+	testutil.EventuallyEveryFunc(t, 2*time.Second, 5*time.Millisecond,
+		func() bool { return calls.Load() >= 5 },
+		func() string { return fmt.Sprintf("timed out waiting for reconnects; calls=%d", calls.Load()) })
 	cancel()
 	select {
 	case <-done:
