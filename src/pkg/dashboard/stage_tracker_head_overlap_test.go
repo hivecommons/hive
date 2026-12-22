@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -45,7 +46,7 @@ func TestStageTrackerApplyHeadOverlap(t *testing.T) {
 		Items: []StageTrackerItem{
 			{Repo: "widget", Number: 1, Kind: "pr", Head: "h1", BaseRef: "v6", Stage: stagelabels.AwaitingMergeAdmission.Number(), CreatedAt: &created,
 				AuthorKind: authorKindClanker, LinkedIssues: []StageTrackerLinkedIssue{{Number: 7}, {Number: 9}}},
-			{Repo: "widget", Number: 2, Kind: "pr", Head: "h2", BaseRef: "v6", Stage: stagelabels.ReviewPending.Number()},
+			{Repo: "widget", Number: 2, Kind: "pr", Head: "h2", BaseRef: "v6", Stage: stagelabels.ReviewPending.Number(), PriorityReasons: []string{github.PriorityReasonStarred}},
 			{Repo: "widget", Number: 3, Kind: "pr", Head: "h3-new", BaseRef: "v6", Stage: stagelabels.AwaitingMergeAdmission.Number(), Reason: "required-check-failing:build"},
 			{Repo: "widget", Number: 4, Kind: "issue"},
 			{Repo: "widget", Number: 5, Kind: "pr", Head: " "},
@@ -72,7 +73,7 @@ func TestStageTrackerApplyHeadOverlap(t *testing.T) {
 
 	wantAsked := []HeadOverlapPR{
 		{Number: 1, Head: "h1", Base: "v6", Ready: true, CreatedAt: created, Issues: []int{7, 9}, AuthorKind: authorKindClanker},
-		{Number: 2, Head: "h2", Base: "v6"},
+		{Number: 2, Head: "h2", Base: "v6", Priority: 1},
 		{Number: 3, Head: "h3-new", Base: "v6"},
 	}
 	if !reflect.DeepEqual(src.asked["acme/widget"], wantAsked) {
@@ -140,7 +141,12 @@ func TestStageTrackerHeadOverlapReady(t *testing.T) {
 		}
 	}
 	if got := stageTrackerHeadOverlapPriority(&StageTrackerItem{}); got != 0 {
-		t.Fatalf("priority without the shared classifier = %d, want 0", got)
+		t.Fatalf("priority of an ordinary row = %d, want 0", got)
+	}
+	for _, reason := range []string{github.PriorityReasonStarred, github.PriorityReasonEndUser, github.PriorityReasonHighPriority} {
+		if got := stageTrackerHeadOverlapPriority(&StageTrackerItem{PriorityReasons: []string{reason}}); got != 1 {
+			t.Fatalf("priority of a %s row = %d, want 1: the three reasons are one class", reason, got)
+		}
 	}
 }
 

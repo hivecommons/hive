@@ -2059,8 +2059,8 @@ fronts, are ordered by one rule:
 (`github.PriorityItemClassifier`,
 [#26224](https://github.com/hivecommons/hive/issues/26224): starred by a user
 whose stars count, opened by a listed end user, or carrying a high-priority
-label). Until that classifier's reasons are on the tracker row, step 2 ranks
-every member alike and age decides. The order is recomputed on every
+label). The three reasons are one class: a starred item and an end-user item
+rank the same and the older goes first. The order is recomputed on every
 stage-tracker build, so a new star, a label change, a merge or a close is
 reflected on the next one.
 
@@ -2100,8 +2100,8 @@ lane lists them. A file list longer than 300 files is cut there and the row
 says `truncated`. Nothing yet acts on the order: which member is reworked,
 rebased or updated first is unchanged
 ([#26258](https://github.com/hivecommons/hive/issues/26258),
-[#26263](https://github.com/hivecommons/hive/issues/26263)). The priority step
-and the board's drawing of these fields are
+[#26263](https://github.com/hivecommons/hive/issues/26263)). The board's
+drawing of these fields is
 [#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
 [#26264](https://github.com/hivecommons/hive/issues/26264).
 
