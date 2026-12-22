@@ -86,6 +86,26 @@ type reviewQueueSnapshotResult struct {
 	Dispatch   review.DispatchState
 }
 
+// reviewQueueOptions is the option set every review queue build of this
+// server uses, for the whole queue (reviewQueueSnapshot) or for one entry
+// (reviewQueueEntryFor), so the two cannot rank or stage a head differently.
+func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dispatch review.DispatchState) ghpkg.ReviewQueueOptions {
+	opts := ghpkg.ReviewQueueOptions{
+		Verdicts:     artifact,
+		Dispatch:     dispatch,
+		ChangedPaths: ghpkg.CachedPRChangedPaths,
+		StageStore:   s.stageStoreOrShared(),
+		Now:          now,
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		opts.Org = s.deps.Config.Project.Org
+		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
+		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
+		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
+	}
+	return opts
+}
+
 func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {
 	var out reviewQueueSnapshotResult
 	artifact, err := review.LoadArtifact("")
@@ -102,19 +122,7 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 		}
 		dispatch = review.DispatchState{}
 	}
-	opts := ghpkg.ReviewQueueOptions{
-		Verdicts:     artifact,
-		Dispatch:     dispatch,
-		ChangedPaths: ghpkg.CachedPRChangedPaths,
-		StageStore:   s.stageStoreOrShared(),
-		Now:          now,
-	}
-	if s != nil && s.deps != nil && s.deps.Config != nil {
-		opts.Org = s.deps.Config.Project.Org
-		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
-		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
-		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
-	}
+	opts := s.reviewQueueOptions(now, artifact, dispatch)
 	actionable := s.lastActionableForPRModels()
 	out.Queue = ghpkg.ReviewQueueFromActionable(actionable, opts)
 	s.annotateSupersededReviewQueue(out.Queue, opts.Org, opts.Now)

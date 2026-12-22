@@ -102,6 +102,8 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		jsonError(w, "GitHub identity required to submit a review verdict", http.StatusUnauthorized)
 		return
 	}
+	noteWorkerRouteLogin(r, login)
+	noteWorkerRouteInstance(r, strings.TrimSpace(req.Instance))
 	if s.deps == nil || s.deps.GHClient == nil {
 		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
 		return
@@ -166,6 +168,11 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 			status = http.StatusUnprocessableEntity
 		case ghpkg.ExternalVerdictFailedPost, ghpkg.ExternalVerdictFailedRecord:
 			status = http.StatusBadGateway
+		case ghpkg.ExternalVerdictOverloaded:
+			// Another verdict for the same head is still being posted and
+			// recorded. 503 with Retry-After is an answer the shipped client
+			// already holds the verdict across and sends again.
+			status = http.StatusServiceUnavailable
 		default:
 			status = http.StatusBadRequest
 		}
@@ -197,11 +204,20 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// A rate_limited refusal says when the window has room for the whole
 	// submission, as a Retry-After header and the same seconds in the body,
 	// so a worker holds its finished verdict and redelivers it instead of
-	// discarding the review. No wait is named when none can help.
-	if out.Status == ghpkg.ExternalVerdictRefusedRateLimit && out.RetryAfter > 0 {
+	// discarding the review. No wait is named when none can help. An
+	// overloaded answer names its wait the same way.
+	if (out.Status == ghpkg.ExternalVerdictRefusedRateLimit || out.Status == ghpkg.ExternalVerdictOverloaded) && out.RetryAfter > 0 {
 		secs := int(math.Ceil(out.RetryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		resp[externalVerdictRetryAfterField] = secs
+	}
+	// The route runs under the worker-route guard, which logs every 5xx once
+	// with the route, the worker and how long it took
+	// (hivecommons/hive#25994): name the outcome for that line, so a delivery
+	// that failed on the hive is findable in the hive's log, not only in the
+	// worker's.
+	if status >= http.StatusInternalServerError {
+		noteWorkerRouteReason(r, string(out.Status), out.Reason)
 	}
 	writeJSONStatus(w, status, resp)
 }
