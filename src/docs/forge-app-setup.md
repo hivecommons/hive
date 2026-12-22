@@ -447,7 +447,40 @@ REST keeps using the access token, so existing configs are unchanged
 for example an unreadable key file, builds no REST client and names
 `rest_audience` in the error; it does not fall back to the access token.
 
-### The queue identity: merge queue admission after an approve
+- The REST integration needs the same scopes as the access token above, and
+  it must cover every repository the hive works on, as each tier's
+  integration does.
+- Forgejo acts on a JWT as the user that owns the integration. The
+  close-on-merge sweep reads that user through `GET /user`, or takes it from
+  `forgejo.login`, and trusts closing keywords from it, and the hive's
+  issues, comments and merges are made as it. Pass the hive's own Forgejo
+  user, the same user the access token belonged to, as `--username`, and
+  keep `read:user` in the scope unless `forgejo.login` is set.
+- `rest_audience` is set beside at least one tier audience, and it must
+  differ from every tier audience; `hive validate` refuses a repeated one.
+- The REST token is reused until shortly before it expires, but a change to
+  the key file's size or modification time drops it, so the rotation below
+  applies to REST as well.
+- The Forgejo automerge sweep reads the collaborator permission endpoint,
+  the sweeps read the issue timeline, and the close-on-merge sweep reads
+  `GET /user` ([#19914](https://github.com/hivecommons/hive/issues/19914)).
+  The nightly Forgejo JWT lane (`.github/workflows/forgejo-jwt.yml`) calls
+  each of them on Forgejo 17 with a JWT for a `sub=hive:rest` integration
+  created as above, logs the status, and fails on an answer the hive does
+  not handle ([#19920](https://github.com/hivecommons/hive/issues/19920)):
+  - The issue timeline must answer 200; the sweeps have no fallback for it.
+  - A 403 from the collaborator permission endpoint makes the automerge
+    sweep read the repo's assignee list instead, as it does for an access
+    token with write but not admin access. The lane checks that list
+    answers 200. The close-on-merge sweep never uses the list: it refuses
+    assignee-list authors and honours only the hive's own user's closing
+    keywords on such a credential ([#22075](https://github.com/hivecommons/hive/issues/22075)).
+  - A 403 from `GET /user` makes the close-on-merge sweep use
+    `forgejo.login`. Without `forgejo.login` the sweep skips the repo with
+    an error that names `forgejo.login`. If Forgejo refuses `read:user` on
+    an integration limited to repositories, set `forgejo.login`.
+
+#### The queue identity: merge queue admission after an approve
 
 The automerge sweep releases a merge only on a change request that carries
 the automerge label, added by someone other than its author with write
@@ -486,7 +519,9 @@ checks stay exactly as they are and keep judging the release: the label
 adder (the queue identity) is not the author, a push after the label still
 refuses the merge, and the label write goes through the mutation boundary
 and the write-back gate. The verdict is head-pinned, so a push after
-admission leaves the new head unadmitted until it is reviewed again.
+admission leaves the new head unadmitted until it is reviewed again, and
+the pass re-reads the head immediately before it writes the labels, so a
+push that lands while the pass is running is not labelled either.
 
 - The queue integration must be created for a different Forgejo user than
   the hive's own (`--username` above): a queue identity that authors a
@@ -509,39 +544,6 @@ admission leaves the new head unadmitted until it is reviewed again.
   [#25939](https://github.com/hivecommons/hive/issues/25939).
 - Without `queue_audience` the pass is off and an approved pull request
   waits for a person to add the labels, as before.
-
-- The REST integration needs the same scopes as the access token above, and
-  it must cover every repository the hive works on, as each tier's
-  integration does.
-- Forgejo acts on a JWT as the user that owns the integration. The
-  close-on-merge sweep reads that user through `GET /user`, or takes it from
-  `forgejo.login`, and trusts closing keywords from it, and the hive's
-  issues, comments and merges are made as it. Pass the hive's own Forgejo
-  user, the same user the access token belonged to, as `--username`, and
-  keep `read:user` in the scope unless `forgejo.login` is set.
-- `rest_audience` is set beside at least one tier audience, and it must
-  differ from every tier audience; `hive validate` refuses a repeated one.
-- The REST token is reused until shortly before it expires, but a change to
-  the key file's size or modification time drops it, so the rotation below
-  applies to REST as well.
-- The Forgejo automerge sweep reads the collaborator permission endpoint,
-  the sweeps read the issue timeline, and the close-on-merge sweep reads
-  `GET /user` ([#19914](https://github.com/hivecommons/hive/issues/19914)).
-  The nightly Forgejo JWT lane (`.github/workflows/forgejo-jwt.yml`) calls
-  each of them on Forgejo 17 with a JWT for a `sub=hive:rest` integration
-  created as above, logs the status, and fails on an answer the hive does
-  not handle ([#19920](https://github.com/hivecommons/hive/issues/19920)):
-  - The issue timeline must answer 200; the sweeps have no fallback for it.
-  - A 403 from the collaborator permission endpoint makes the automerge
-    sweep read the repo's assignee list instead, as it does for an access
-    token with write but not admin access. The lane checks that list
-    answers 200. The close-on-merge sweep never uses the list: it refuses
-    assignee-list authors and honours only the hive's own user's closing
-    keywords on such a credential ([#22075](https://github.com/hivecommons/hive/issues/22075)).
-  - A 403 from `GET /user` makes the close-on-merge sweep use
-    `forgejo.login`. Without `forgejo.login` the sweep skips the repo with
-    an error that names `forgejo.login`. If Forgejo refuses `read:user` on
-    an integration limited to repositories, set `forgejo.login`.
 
 #### Contributor task credentials
 
