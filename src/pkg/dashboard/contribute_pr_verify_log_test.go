@@ -17,8 +17,8 @@ import (
 // its logger writes to.
 func prVerifyLogHub(t *testing.T, author, appBotLogin string) (*ContributeWSHub, *bytes.Buffer) {
 	t.Helper()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	logs := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(logs, nil))
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/myorg/repo1/pulls/7", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
