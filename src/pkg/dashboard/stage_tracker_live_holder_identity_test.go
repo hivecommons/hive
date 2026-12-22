@@ -233,7 +233,11 @@ func TestStageTrackerLiveHolderIdentityReachesTheCoveringIssue(t *testing.T) {
 				[]externalWorkerPresenceItem{{Repo: "hivecommons/pluk", Number: 642, Kind: "fix-pr", State: "working"}}, true, time.Hour)
 			items := []StageTrackerItem{
 				{Kind: "issue", Repo: "hivecommons/pluk", Number: 640, Stage: tc.stage, Actor: tc.actor, LinkedPR: 642, StageActor: authorActor(),
-					LinkedPRs: []StageTrackerLinkedPR{{Number: 642, StageActor: authorActor()}}},
+					// The issue independently needs a person (here: a hive
+					// hold) while its covering PR is remediated, the shape
+					// the #25989 review asked about.
+					NeedsHumanWhy: &StageTrackerNeedsHumanWhy{Source: needsHumanSourceHiveHold, Reason: needsHumanReasonHiveHold},
+					LinkedPRs:     []StageTrackerLinkedPR{{Number: 642, StageActor: authorActor()}}},
 				{Kind: "pr", Repo: "hivecommons/pluk", Number: 642, Stage: trackerNumberReturned, Author: liveHolderOtherAuthor, StageActor: authorActor()},
 			}
 			s.stageTrackerApplyLiveHolderPresentation(items, nil, now)
@@ -247,6 +251,26 @@ func TestStageTrackerLiveHolderIdentityReachesTheCoveringIssue(t *testing.T) {
 			}
 			if lp := items[0].LinkedPRs[0].StageActor; lp == nil || lp.Login != liveHolderWorkerLogin {
 				t.Fatalf("nested PR's stage_actor = %+v, want the holder @%s", lp, liveHolderWorkerLogin)
+			}
+			// The ask outlives the face here too: the stash rides the actor
+			// copy, so the issue's human_attention keeps the person the PR's
+			// actor named as its owner instead of degrading to an ownerless
+			// ask while the chevron names the holder.
+			stageTrackerResolveHumanAttention(items)
+			a := items[0].HumanAttention
+			if a == nil {
+				t.Fatal("covering issue lost its human_attention")
+			}
+			if a.Owner != liveHolderOtherAuthor {
+				t.Fatalf("covering issue's human_attention owner = %q, want the author @%s", a.Owner, liveHolderOtherAuthor)
+			}
+			if want := needsHumanReasonHiveHold; a.Reason != want {
+				t.Fatalf("covering issue's human_attention reason = %q, want %q", a.Reason, want)
+			}
+			for _, text := range []string{a.Owner, a.Reason} {
+				if strings.Contains(text, liveHolderWorkerLogin) {
+					t.Fatalf("the covering issue's ask names the holder instead of the person it needs: %+v", a)
+				}
 			}
 		})
 	}
