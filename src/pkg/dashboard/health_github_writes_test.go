@@ -50,14 +50,14 @@ func TestHealthReportsGitHubPacingAndMutationLedger(t *testing.T) {
 	}
 
 	// A func that has nothing to report omits the block as well.
-	s.SetMutationLedgerStats(func() any { return nil })
+	s.deps = &Dependencies{MutationLedgerStats: func() any { return nil }}
 	if body = readGitHubWriteHealth(t, s); body.Ledger != nil {
 		t.Fatalf("a nil ledger report must be omitted, got %+v", body.Ledger)
 	}
 
-	s.SetMutationLedgerStats(func() any {
+	s.deps.MutationLedgerStats = func() any {
 		return map[string]any{"entries": 4096, "waiters": 95, "last_call_ms": 7200, "slow": true}
-	})
+	}
 	t.Cleanup(github.EngageRateLimitCautionForTest(4*time.Second, time.Millisecond))
 	body = readGitHubWriteHealth(t, s)
 	if body.Ledger == nil || body.Ledger.Entries != 4096 || body.Ledger.Waiters != 95 || body.Ledger.LastCallMs != 7200 || !body.Ledger.Slow {
@@ -68,7 +68,6 @@ func TestHealthReportsGitHubPacingAndMutationLedger(t *testing.T) {
 	}
 
 	var nilServer *Server
-	nilServer.SetMutationLedgerStats(func() any { return 1 })
 	nilBody := map[string]any{}
 	nilServer.addGitHubWriteHealth(nilBody)
 	if _, ok := nilBody[healthKeyMutationLedger]; ok {

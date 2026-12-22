@@ -14,23 +14,15 @@ const (
 	healthKeyMutationLedger = "mutation_ledger"
 )
 
-// SetMutationLedgerStats wires the mutation claim ledger's load into
-// /api/health. Nil, or a func that returns nil, omits the block.
-func (s *Server) SetMutationLedgerStats(stats func() any) {
-	if s == nil {
-		return
-	}
-	s.mutationLedgerStats = stats
-}
-
-// addGitHubWriteHealth adds the pacer and ledger blocks to a health body.
-// Both are counts and durations only: /api/health is a public path.
+// addGitHubWriteHealth adds the pacer block, and the ledger block when the
+// ledger is wired (Deps.MutationLedgerStats), to a health body. Both are
+// counts and durations only: /api/health is a public path.
 func (s *Server) addGitHubWriteHealth(body map[string]any) {
 	body[healthKeyGitHubPacing] = github.PacingHealthSnapshot()
-	if s == nil || s.mutationLedgerStats == nil {
+	if s == nil || s.deps == nil || s.deps.MutationLedgerStats == nil {
 		return
 	}
-	if stats := s.mutationLedgerStats(); stats != nil {
+	if stats := s.deps.MutationLedgerStats(); stats != nil {
 		body[healthKeyMutationLedger] = stats
 	}
 }

@@ -1201,6 +1201,12 @@ func (b *boot) wireBootClosures() {
 			AgentMgr:                 b.agentMgr,
 			Sessions:                 b.userSessionRuntime(),
 			CruxRuntimeHealth:        cruxRuntimeHealthFunc(b.cruxSupervision),
+			MutationLedgerStats: func() any {
+				if b.mutationLedgerStats == nil {
+					return nil
+				}
+				return b.mutationLedgerStats()
+			},
 			// Provider gateways (#5565 slice 3): concrete openrouter/watsonx/
 			// linearagent adapters behind the dashboard's consumer-defined
 			// interfaces — this composition root is the only non-test place that
@@ -2977,12 +2983,6 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 			return nil
 		}
 		return b.mutationStats.Snapshot()
-	})
-	b.dashSrv.SetMutationLedgerStats(func() any {
-		if b.mutationLedgerStats == nil {
-			return nil
-		}
-		return b.mutationLedgerStats()
 	})
 	b.dashSrv.SetSessionTaintView(b.sessionTaintView)
 	// SIGTERM (pod roll, hive self-upgrade) kills the process and every

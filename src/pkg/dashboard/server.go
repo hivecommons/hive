@@ -480,9 +480,6 @@ type Server struct {
 	convergenceSoakOnce sync.Once
 	convergenceSoakTrk  *convergenceSoakTracker
 	mutationStats       func() interface{}
-	// mutationLedgerStats reports the mutation claim ledger's load for
-	// /api/health (SetMutationLedgerStats).
-	mutationLedgerStats func() any
 
 	// lastFullBroadcast is guarded by statusMu (set/read alongside s.status).
 	lastFullBroadcast time.Time
