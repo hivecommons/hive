@@ -17,6 +17,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/chat"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 )
@@ -632,7 +633,13 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 				nextAttempt = time.Now().Add(delay)
 
 				var apiErr *discordAPIError
-				if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+				authRejected := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
+				// Recorded on every failure, unlike the log below: the
+				// counter and the auth-rejected state keep /metrics and
+				// /api/health honest after the log drops to Debug
+				// (hivecommons/hive#26056).
+				deliveryhealth.RecordPoll(deliveryhealth.PathChat, b.Name(), err, authRejected)
+				if authRejected {
 					// A bad token or missing permissions will not clear on its
 					// own; logging every 5s forever (~17k lines/day) drowns
 					// out everything else, so only the first occurrence is an
@@ -651,6 +658,7 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 			}
 			consecutiveFailures = 0
 			authErrorLogged = false
+			deliveryhealth.RecordPoll(deliveryhealth.PathChat, b.Name(), nil, false)
 
 			for i := len(messages) - 1; i >= 0; i-- {
 				msg := messages[i]

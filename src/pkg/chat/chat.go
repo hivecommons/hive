@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/persona"
 )
 
@@ -363,6 +364,9 @@ func (s *Service) enqueue(content string) {
 	case s.msgQueue <- msgItem{content: content}:
 	default:
 		s.logger.Warn("chat: message queue full, dropping message")
+		if s.backend != nil {
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeQueueFull, "outbound queue full")
+		}
 	}
 }
 
