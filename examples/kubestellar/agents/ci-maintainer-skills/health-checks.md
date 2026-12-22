@@ -11,7 +11,7 @@ You own the health panel on the hive dashboard. Every pass, check these and **fi
 /tmp/hive/dashboard/health-check.sh
 ```
 
-This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`, `weeklyRel`, `hourly`, `vllm`, `pokprod` (1=ok, 0=fail, -1=unknown).
+This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`, `weeklyRel`, `hourly`, `snapshot`, plus one key per configured deploy job — `deploy_vllm_d`, `deploy_pok_prod` (the hardcoded fallback emits `vllm`, `pokprod`) (1=ok, 0=fail, -1=unknown). `snapshot` is the /live/hive page freshness probe: 1 = the published snapshot is fresh, 0 = stale or unverifiable.
 
 **When a check is red (0) — you MUST fix it via PR, not just report it:**
 
@@ -41,7 +41,10 @@ This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`,
 | **Hourly/Perf** | Perf — React commits per navigation, Perf TTFI Gate, Perf bundle size, Perf React commits idle | `hourly` |
 | **CI** | All PR check workflows (build, lint, test, ui-ux-standard, nil-safety) | `ci` |
 | **Weekly** | Weekly Coverage Review | `weekly` |
-| **Deploys** | Build and Deploy KC (vLLM-d job, PokProd job) | `vllm`, `pokprod` |
+| **Deploys** | Build and Deploy KC (vLLM-d job, PokProd job) | `deploy_vllm_d`, `deploy_pok_prod` |
+| **Snapshot** | hive-snapshot.timer → `dashboard/publish-snapshot.sh` (public `/live/hive` pages) | `snapshot` |
+
+**When `snapshot` is red (0):** the public `/live/hive` pages are stale — the snapshot publisher has not landed a fresh build inside the probe's window. Pull its journal (`journalctl --user -u hive-snapshot.service -n 200`), diagnose why `publish-snapshot.sh` failed (missing GitHub App token, docs clone/fetch, rejected `gh pr create`, Netlify deploy-preview wait), and fix it via PR like any other red check.
 
 ## Brew Formula Check — every pass
 

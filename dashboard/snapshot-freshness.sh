@@ -18,7 +18,7 @@
 #   HEALTH_SNAPSHOT_URL             — page to probe (default: the public
 #                                     kubestellar.io snapshot). file:// URLs
 #                                     work, which is how the contract test in
-#                                     src/deploy/test_hive_snapshot_unit_contract.sh
+#                                     src/deploy/test_hive_snapshot_failure_signal.sh
 #                                     drives this probe without network.
 #   HEALTH_SNAPSHOT_MAX_AGE_SECONDS — freshness window (default: 2700, three
 #                                     15-minute timer runs, so one skipped or
