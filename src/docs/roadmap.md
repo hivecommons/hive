@@ -26,7 +26,8 @@ the historical item dates below are not a fresh audit of every linked issue.
 | Prompt-injection controls | Foundations available; hardening continues | Check untrusted agent input and limit unsafe output. | [Security threat model](security-threat-model.md) |
 | Intent verification | Partial | Check change authority; extend review of whether work matches the requested intent. | [Intent verification](intent-verification.md) |
 | Review evidence and fan-out | Foundations available; follow-on work | Make reviews structured and combine perspectives into a usable verdict. | [Review swarm](review-swarm.md) |
-| Credential-free execution | Direction / follow-on work | Keep credentials and network effects outside agent sandboxes. | [#2804](https://github.com/hivecommons/hive/issues/2804) |
+| Credential-free execution | Foundations shipped opt-in on v6; graduation tracked | Keep credentials and network effects outside agent sandboxes: Substrate actors run with no credential in them and hive brokers every GitHub write. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [sandbox isolation](sandbox-isolation.md) |
+| Kubernetes-native sandboxes | Phases 1–3 shipped opt-in on v6; graduation tracked | Run agent kicks as Substrate actors — gVisor or microVM isolation, `EgressPolicy`-governed egress, credential-free with an opt-in actor-JWT write broker — where cluster policy is justified. | [Substrate epic #26155](https://github.com/hivecommons/hive/issues/26155), [ADR-0026](adr/0026-sandbox-runtime-selection.md) |
 | Long-running work | Foundations available; integration work | Track stages and verified results, including work that never opens a PR. | [#8290](https://github.com/hivecommons/hive/issues/8290) |
 | Multi-spoke operation | Accepted direction; foundations available | See overlapping repository claims, shared capacity, and provider limits. | [#5691](https://github.com/hivecommons/hive/issues/5691) |
 | Backend capacity and placement | Accepted direction | Make scheduling respect model availability, quota, and policy. | [#5698](https://github.com/hivecommons/hive/issues/5698) |
@@ -48,7 +49,6 @@ the historical item dates below are not a fresh audit of every linked issue.
 |---|---|---|---|
 | Cross-forge orchestration | Direction | Coordinate tasks, proposed changes, policy, and evidence across code hosts. | [ADR-0005](adr/0005-forge-abstraction.md) |
 | Memory and learning | Direction | Keep reusable knowledge durable, testable, and auditable. | [Knowledge design](design/knowledge-system.md) |
-| Kubernetes-native sandboxes | Direction | Isolate agent workloads with cluster policy where the complexity is justified. | [Security threat model](security-threat-model.md) |
 | v6 dashboard-optional operation | Development branch available; stable promotion gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
 | v7 containment guardrails | RFC held for discussion | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815) |
