@@ -349,6 +349,8 @@ final, and maps each row ([#12436](https://github.com/hivecommons/hive/issues/12
 | reporter triage (human-filed, held by the #9665 gate until the triage label lands) | `015-triage-needed`, or `040-covered-by-pr` while the duplicate-PR claim ledger holds an open PR that covers it (the claim that buckets an admitted issue `claimed_by_pr`, red and stale PRs excepted); the gate still withholds it from agents either way |
 | exempt / filtered / advisory / dependency dashboard | `005-excluded` — the stage reason names which (`held: <label>`, `outside the pipeline: filtered`, `standing meta issue, not work: <bucket>`) |
 | filtered by `project.issue_filter.require_labels` (reason `Project issue filter`) | `005-excluded`, reason `outside the pipeline: filtered` — the filter is the admission gate, and the issue stays out of the actionable queue, governor counts and kick prompts until a required label lands. An out-of-cycle fact that reports the issue actionable (`/hive approve`, a claim release, a covering PR closed) is checked against the filter too, so it writes no 010/015 for the sweep to strip. An accepted `/hive approve` / `/hive decision` still takes `stage/045-needs-decision` off such an issue: the decision ends the park whether or not the filter admits the issue. The un-park reply reports a stage label as removed only when a re-read after the stage engine ran no longer finds it, and says the issue is still outside the agent queue and names the required label(s) that would admit it. The blocked sweep's unblocked notes say "re-triaging", never "actionable again" |
+| a tracker (`roadmap` / tracker label, title or task list) every listed item of which is delivered by an open or merged PR, with no claim and no PR of its own | `040-covered-by-pr`, reason `every listed item is covered by an open or merged PR`: it waits on its items and offers no work ([#22571](https://github.com/hivecommons/hive/issues/22571)) |
+| the same tracker, or an issue carrying `hive/likely-done`, with a **standing owner direction** — a recorded `/hive approve` / `/hive decision` (the `approved-direction` label plus Hive's "Decision:" reply, no maintainer comment after it) that nothing newer has covered | `010-actionable` (`015-triage-needed` while untriaged), reason `owner direction given: offered with the direction until a pull request opened after it covers the issue`. The direction outranks only those two rests: a hold, a block, a park, a live claim and an open covering PR are staged as in the rows above. It is spent once a pull request opened after it (open or merged), or a `no_work_needed` verdict recorded after it, covers the issue; the stage record remembers that (`direction_at` / `direction_answered_at`), so the issue rests again and stays rested after the PR leaves the claim ledger, until a newer direction. The scanner lane and the contributor queue read the same record, so they offer exactly the issues this row stages ([#25980](https://github.com/hivecommons/hive/issues/25980); see [A direction makes the issue work](../maintainer-commands.md#a-direction-makes-the-issue-work)) |
 | **decomposed parent** — an issue with tracked child issues (GitHub sub-issues the relay linked with `parent: N`; see below) | keeps the stage the rows above give it while any child is open, **never `stage/stalled`**; once every child is closed the parent is **closed as completed** by the sweep unless it is an epic/hold, was reopened by a person, or the repo disables it ([#12857](https://github.com/hivecommons/hive/issues/12857)) |
 
 **An issue the hive answered without a PR.** An agent that answers an issue
@@ -444,13 +446,31 @@ and until something places it the row reads `000-new` in the **Open** column
 with a caption naming the next mover — a maintainer (the triage gate is the
 next hop; the caption says which label to add) or the hive (the stage-label
 pass marks it `010-actionable`, then the scanner claims it, `020`) — and the
-governor's next-pass countdown. The gates ahead are always the same three,
+next-pass countdown. The gates ahead are always the same three,
 in order: **triage** (reporter gate, skipped for admitted reporters and the
 hive's own filings) → **actionable** (`010`, written by the stage-label pass)
 → **claimed** (`020`, the scanner). `triage/accepted` plus `help wanted` on
 a human-filed issue is actionable work at every level: once the label lands
 the next pass writes `010` and the scanner may claim it. The dashboard
 legend is in [dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor).
+
+`000-new` lasts one pass for an ordinary pull request, not several: when no
+lane has an opinion about a PR that has never been staged (the hive's own
+adoption and supersede PRs get `app-authored` from both the trusted-author
+and the contributor lane, which is a hand-off, not an opinion), the pass
+places it on the ladder's entry rung, `050-review-pending`, from the facts it
+already holds — open, no `stage/*` label, no store record, no hold, not a
+draft, and no lane sat the head out this pass (a mergeable state still
+unknown, or a merge to the destination in flight, says nothing about the PR,
+so the rung waits for a pass that actually looked)
+(`stageengine.entryRungPRDecision`). When any of those refuse, `000-new`
+lasts until one of them changes — a held or draft PR keeps its stage-0 row
+for as long as it is held or a draft. The rung is a weak opinion: any lane's
+real opinion on a later pass replaces it. A PR the store remembers is never
+re-placed, so a pass that lost its lane opinions cannot churn it, and a held
+PR is never forced into a stage — the hold is why it is not staged, and the
+row says so. Before [#25848](https://github.com/hivecommons/hive/issues/25848)
+a PR no lane judged was skipped outright and sat at stage 0 indefinitely.
 
 ### How a PR's stage is decided
 
@@ -597,6 +617,9 @@ not configurable.
 
 One per PR, written by the stage pass from the PR's **commits** — not copied
 from any CI context or bot label ([#12542](https://github.com/hivecommons/hive/issues/12542)).
+On Forgejo the stage pass does not read commits; there the Forgejo queue pass
+is the only writer of `dco`, applying it with the automerge label after an
+approving verdict (see [forge-app-setup](../forge-app-setup.md)).
 On each new head the pass reads the PR's commits once (cached per head in
 the stage store) and counts the non-merge commits without a `Signed-off-by:`
 trailer:
@@ -1276,7 +1299,7 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    maintainer's PR for an owner's decision instead — the stage record
    notes `author-is-maintainer`, the activity monitor row reads
    "waiting on @author (maintainer, offline 26h) — adopt?" and its menu
-   offers **Adopt**, which sets `adoption/supersede` (the owner-delegate's
+   offers **Adopt now**, which sets `adoption/supersede` (the owner-delegate's
    own request label) so the next sweep adopts as `contributor-offline`;
    `never` is the earlier hands-off rule (projectbluefin/utah-packages#619):
    never adopt, and release an existing adoption of a maintainer's head.

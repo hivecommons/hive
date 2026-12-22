@@ -196,6 +196,7 @@ func stageTrackerRepoGroupingHarness(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerLeadStage"),
 		jsFunc(t, html, "stageTrackerLead"),
 		jsFunc(t, html, "stageTrackerSortKey"),
+		jsFunc(t, html, "stageTrackerUnplacedStage"),
 		jsFunc(t, html, "esc"),
 		jsFunc(t, html, "agentNowAgo"),
 		jsFunc(t, html, "agentNowClockTime"),

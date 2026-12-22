@@ -1,11 +1,11 @@
 # Local development
 
-This guide describes the local workflow for contributing to the Hive Go codebase on the `v5` branch.
+This guide describes the local workflow for contributing to the Hive Go codebase on the `v6` branch (the default branch).
 
 ## Prerequisites
 
 - Git and GitHub CLI (`gh`) for normal issue and PR workflows.
-- Go `1.26.12`, as declared by [`src/go.mod`](../src/go.mod) — when the two disagree, go.mod wins.
+- Go `1.27.5`, as declared by [`src/go.mod`](../src/go.mod) — when the two disagree, go.mod wins.
 - Docker or Podman if you are exercising containerized contributor relay or deployment paths.
 - `tmux` for local agent/contributor workflows that attach CLIs to terminal sessions.
 - `just` if you use the repository's helper recipes (`brew install just` on macOS, or install from the `just` project for your platform).
@@ -16,10 +16,10 @@ This guide describes the local workflow for contributing to the Hive Go codebase
 ```bash
 git clone https://github.com/hivecommons/hive.git
 cd hive
-git switch -c <topic-branch> origin/v5
+git switch -c <topic-branch> origin/v6
 ```
 
-Use `v5` as the PR base for ordinary Hive development (`v4` is feature-frozen and takes security/critical fixes only — see [CONTRIBUTING.md](../CONTRIBUTING.md)). Rebase or recreate your branch from a fresh `origin/v5` before opening or updating a PR.
+Use `v6` (the default branch) as the PR base for ordinary Hive development (`v5` is a maintenance release line; `v4` is retired from CI and no longer takes PRs — see the branch table in [CONTRIBUTING.md](../CONTRIBUTING.md)). Rebase or recreate your branch from a fresh `origin/v6` before opening or updating a PR.
 
 ## Build
 
@@ -241,7 +241,7 @@ Run `gofmt` on Go files you edit:
 gofmt -w path/to/file.go
 ```
 
-The v5 CI workflow runs `go vet ./... ./crux/...` after building the Hive binary. Reproduce that check locally from the Go workspace:
+The v6 CI workflow runs `go vet ./... ./crux/...` after building the Hive binary. Reproduce that check locally from the Go workspace:
 
 ```bash
 cd src
@@ -274,9 +274,9 @@ Three things that will otherwise cost you a CI round trip:
   resolve stdlib packages and abort before writing anything. Set
   `GOTOOLCHAIN` to the pinned version if your default `go` is older.
 - **A red `notice-drift` is not always yours.** Because `NOTICE` lives on the
-  branch, a dependency bump merged without regenerating it leaves `v5` itself
+  branch, a dependency bump merged without regenerating it leaves `v6` itself
   stale — and then *every* open PR inherits the failure, including docs-only
-  ones. Check whether `v5` is clean before assuming your change caused it.
+  ones. Check whether `v6` is clean before assuming your change caused it.
 
 A `FORBIDDEN` result is a different problem: the module graph contains a
 licence the project cannot ship (this is how an AGPL-3.0 dependency was caught
@@ -329,7 +329,7 @@ Deployment and development tasks that are not listed by `just --list` are not pu
 
 ## Before opening a PR
 
-1. Rebase on the latest `origin/v5`.
+1. Rebase on the latest `origin/v6`.
 2. Run the build and tests that match your change.
 3. Commit with DCO sign-off: `git commit -s`.
-4. Open a PR against `v5` with an emoji-prefixed title, testing notes, and `Fixes #...` lines for closing issues.
+4. Open a PR against `v6` with an emoji-prefixed title, testing notes, and `Fixes #...` lines for closing issues.

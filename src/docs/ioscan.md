@@ -1,6 +1,6 @@
 # ioscan: scanning untrusted text before agents read it
 
-Last reviewed: 2026-10-23
+Last reviewed: 2026-12-22
 
 Issue titles, bodies, labels, author names and comments are written by
 anyone on GitHub. `ioscan` scans that text before Hive builds it into an
@@ -47,9 +47,9 @@ by default.
 
 ## What it does not do
 
-Rules match specific phrasings. A measured test against 82 attack payloads
-withheld 90% and let 10% reach the agent, with one wrongly withheld benign
-case in eighteen. A paraphrase that avoids every rule still passes; the
+Rules match specific phrasings. A measured test against 87 attack payloads
+withheld 91% and let 9% reach the agent, with one wrongly withheld benign
+case in nineteen. A paraphrase that avoids every rule still passes; the
 classifier is the control for that. Details and numbers:
 [ioscan-red-team.md](ioscan-red-team.md). The control that stops a persuaded
 agent from merging code is the network proxy, which denies pull-request

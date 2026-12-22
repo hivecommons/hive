@@ -48,6 +48,7 @@ func TestStageTrackerPhoneAttentionFirstJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerLeadStage"),
 		jsFunc(t, html, "stageTrackerLead"),
 		jsFunc(t, html, "stageTrackerSortKey"),
+		jsFunc(t, html, "stageTrackerUnplacedStage"),
 		jsFunc(t, html, "stageTrackerRegressionHandled"),
 		jsFunc(t, html, "stageTrackerNeedsAttention"),
 		jsFunc(t, html, "stageTrackerWaitSince"),

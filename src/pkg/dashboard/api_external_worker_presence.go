@@ -463,11 +463,16 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 // runner was turned away. It returns the authenticated login and the
 // sanitized role.
 func (s *Server) resolvePresenceWorker(w http.ResponseWriter, r *http.Request, rawRole string) (string, string, bool) {
-	username := s.resolveVerifiedContributorIdentity(r)
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
-		jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		// A check GitHub could not answer says nothing about the credential:
+		// 429 or 503 with Retry-After, never the 401 that reads as "rejected".
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to announce a Clanker worker") {
+			jsonError(w, "GitHub identity required to announce a Clanker worker", http.StatusUnauthorized)
+		}
 		return "", "", false
 	}
+	noteWorkerRouteLogin(r, username)
 	role := normalizeAgentRole(rawRole)
 	safeRole := s.sanitizeClankerRole(role)
 	if role == "" || role == config.ClankerRoleSupervisor || safeRole != role {
@@ -491,11 +496,12 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		jsonError(w, "invalid worker-presence JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	instance := strings.TrimSpace(req.Instance)
+	noteWorkerRouteInstance(r, instance)
 	login, role, ok := s.resolvePresenceWorker(w, r, req.Role)
 	if !ok {
 		return
 	}
-	instance := strings.TrimSpace(req.Instance)
 	if !externalWorkerInstanceRE.MatchString(instance) {
 		jsonError(w, "worker presence needs a plain instance name (letters, digits, . _ : -; at most "+
 			strconv.Itoa(externalWorkerPresenceMaxFieldLen)+" characters)", http.StatusBadRequest)
@@ -543,7 +549,38 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 		"expires_at":   rec.ExpiresAt.UTC().Format(time.RFC3339),
 		"ttl_s":        int(ttl / time.Second),
 		"items":        rec.Items,
+		// The lane claims this heartbeat kept alive (see
+		// renewClaimsFromHeartbeat). Presence still grants nothing.
+		"claims_renewed": s.renewClaimsFromHeartbeat(role, login, instance, items),
 	})
+}
+
+// renewClaimsFromHeartbeat renews the lane claims the heartbeating worker
+// instance already holds on the items it reports working, and returns how
+// many it renewed. A heartbeat is proof the worker is alive on that item, so
+// a claim must not lapse under it because the renew call itself was lost: on
+// a loaded hive a lost renewal handed the head to a second worker and the
+// first worker's finished review was refused as a stale holder
+// (hivecommons/hive#26188). Only a claim whose holder is this exact
+// login#instance is touched, which is the renewal that instance could ask
+// for itself; a heartbeat takes no claim, and one that names an item held by
+// anyone else, or by nobody, changes nothing.
+func (s *Server) renewClaimsFromHeartbeat(role, login, instance string, items []externalWorkerPresenceItem) int {
+	claims := s.clankerLaneClaims()
+	if claims == nil || len(items) == 0 {
+		return 0
+	}
+	holder := laneClaimHolder(login, instance)
+	renewed := 0
+	for _, item := range items {
+		if item.Number <= 0 || strings.TrimSpace(item.Repo) == "" {
+			continue
+		}
+		if _, status, _ := claims.Renew(role, s.canonicalLaneRepo(item.Repo), item.Number, holder); status == "renewed" {
+			renewed++
+		}
+	}
+	return renewed
 }
 
 // unregisteredClankerRoles lists every role some contributor holds a Clanker
@@ -630,8 +667,10 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 // they hold, so it uses the same server-verified identity the POST requires
 // rather than being readable anonymously.
 func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http.Request) {
-	if s.resolveVerifiedContributorIdentity(r) == "" {
-		jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+	if username, failure := s.resolveVerifiedContributorIdentityDetail(r); username == "" {
+		if !refuseWorkerRouteIdentity(w, r, failure, "GitHub identity required to list Clanker worker presence") {
+			jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+		}
 		return
 	}
 	now := time.Now()

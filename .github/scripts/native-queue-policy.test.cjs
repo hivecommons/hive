@@ -17,6 +17,8 @@ const {
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
   HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT,
   hiveGateConfigPath, hiveCreatorLoginFromConfig, hiveCreatorLogin, assertHiveStatus, assertEvidence,
+  HIVE_UNRECORDED_PREFIX, hiveRecordingFailure, EvidenceTimeout, EVIDENCE_TIMEOUT_PREFIX,
+  EVIDENCE_WAIT_MINUTES, EVIDENCE_POLL_SECONDS, waitForEvidence,
 } = require('./native-queue-policy.cjs');
 
 // Hermetic: the workflow sets the variable from a repository variable and, on
@@ -1285,4 +1287,156 @@ test('a red sign-off provider names the multi-author rule; other providers do no
   assert.ok(!new ProviderVerdict('changelog-fragment-guard', 'failure', sha(11)).message.includes(SIGNOFF_RULE_HINT));
   // The verdict stays a hard failure: a legitimate multi-author PR is only blocked by a genuinely red provider.
   assert.equal(new ProviderVerdict('DCO', 'action_required', sha(11)).conclusion, 'action_required');
+});
+
+// --- a late or unrecorded hive status must not strand the check (#26079) ----
+
+// What the gate posts when it could not record PR Type or PR Issue.
+const UNRECORDED = 'The hive could not record PR Issue on this head; add or remove a label to retry. Not a verdict on the PR.';
+
+test('the recording-failure wording is the one the hive gate posts', () => {
+  const gate = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'pkg', 'prgate', 'gate.go'), 'utf8');
+  assert.ok(gate.includes(`StatusDescription("${HIVE_UNRECORDED_PREFIX}"`),
+    'unrecordedWrapper in src/pkg/prgate/gate.go no longer starts with HIVE_UNRECORDED_PREFIX');
+  assert.ok(UNRECORDED.startsWith(HIVE_UNRECORDED_PREFIX));
+});
+
+test('hive status: the gate recording failure is pending evidence, every other red status stays a verdict', async () => {
+  const run = statuses => assertHiveStatus(statusGithub(statuses), repo, sha(11), VERIFY, HIVE_LOGIN);
+  await assert.rejects(run([status(1, 'failure', { description: UNRECORDED })]), error => {
+    assert.ok(error instanceof PendingEvidence);
+    assert.ok(!(error instanceof ProviderVerdict));
+    assert.equal(error.hiveRecordingFailure, true);
+    assert.match(error.message, /recording failure, not a verdict/);
+    assert.match(error.message, new RegExp(sha(11)));
+    return true;
+  });
+  // It never supplies evidence: a later success is still what passes.
+  await run([status(1, 'failure', { description: UNRECORDED }), status(2, 'success')]);
+  // Only that wording, only as a failure, only from the configured creator.
+  for (const red of [
+    status(1, 'failure'),
+    status(1, 'failure', { description: null }),
+    status(1, 'failure', { description: 'PR title has no type prefix' }),
+    status(1, 'failure', { description: `x ${UNRECORDED}` }),
+    status(1, 'error', { description: UNRECORDED }),
+  ]) {
+    await assert.rejects(run([red]), error => error instanceof ProviderVerdict && !(error instanceof PendingEvidence));
+  }
+  await assert.rejects(
+    run([status(9, 'failure', { description: UNRECORDED, creator: { login: 'github-actions[bot]', id: 41898282 } })]),
+    error => error instanceof PendingEvidence && !error.hiveRecordingFailure && /Missing hive verify PR contents/.test(error.message));
+  assert.equal(hiveRecordingFailure(undefined), false);
+  assert.equal(hiveRecordingFailure({ state: 'success', description: UNRECORDED }), false);
+});
+
+test('gate: a recording failure waits and is named; it does not hide a legacy verdict', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    for (const prEvent of PR_EVENTS) {
+      const unrecorded = fixture(prEvent);
+      removeRun(unrecorded, VERIFY);
+      unrecorded.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+      await assert.rejects(evaluate(unrecorded),
+        error => error instanceof PendingEvidence && /recording failure, not a verdict/.test(error.message));
+
+      // The same head passes once the gate posts the real status.
+      unrecorded.state.statuses.push(status(2, 'success'));
+      assert.match(await evaluate(unrecorded), /hive status accepted for verify PR contents/);
+
+      const legacyRed = fixture(prEvent);
+      legacyRed.state.runs.get(sha(11)).find(r => r.name === VERIFY).conclusion = 'failure';
+      legacyRed.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+      await assert.rejects(evaluate(legacyRed), error => error instanceof ProviderVerdict && error.provider === VERIFY);
+    }
+  });
+});
+
+// A clock the injected sleep advances, so the wait runs without real time.
+function fakeClock(perEvaluateMs = 0) {
+  const clock = { at: 1_000_000, slept: [], pending: [] };
+  clock.now = () => clock.at;
+  clock.sleep = async ms => { clock.slept.push(ms); clock.at += ms; };
+  clock.onPending = message => { clock.pending.push(message); clock.at += perEvaluateMs; };
+  return clock;
+}
+
+test('the evidence wait returns the verdict as soon as the hive status lands', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    const clock = fakeClock();
+    const polls = 3;
+    clock.sleep = async ms => {
+      clock.slept.push(ms);
+      clock.at += ms;
+      if (clock.slept.length === polls) f.state.statuses = [status(1, 'success')];
+    };
+    const verdict = await waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep });
+    assert.match(verdict, /hive status accepted for verify PR contents/);
+    assert.deepEqual(clock.slept, Array(polls).fill(EVIDENCE_POLL_SECONDS * 1000));
+    assert.equal(clock.pending.length, polls);
+    assert.ok(clock.pending.every(m => /Missing verify PR contents/.test(m)));
+  });
+});
+
+test('the evidence wait ends as a named timeout inside its wall-clock budget, however slow each poll is', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const budgetMs = EVIDENCE_WAIT_MINUTES * 60 * 1000;
+    // 3s of API reads per poll is what made 90 polls outlast the job timeout.
+    for (const perEvaluateMs of [0, 3000, 45000]) {
+      const f = fixture('pull_request');
+      removeRun(f, VERIFY);
+      const clock = fakeClock(perEvaluateMs);
+      const started = clock.at;
+      await assert.rejects(
+        waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+        error => {
+          assert.ok(error instanceof EvidenceTimeout);
+          assert.ok(!(error instanceof PendingEvidence) && !(error instanceof ProviderVerdict));
+          assert.ok(error.message.startsWith(`${EVIDENCE_TIMEOUT_PREFIX} after ${EVIDENCE_WAIT_MINUTES} min: `));
+          assert.match(error.message, new RegExp(`Missing verify PR contents on ${sha(11)}`));
+          assert.match(error.message, /not a verdict on the PR and no source change is requested/);
+          assert.equal(error.pending, `Missing verify PR contents on ${sha(11)}`);
+          assert.ok(error.cause instanceof PendingEvidence);
+          return true;
+        });
+      assert.ok(clock.at - started <= budgetMs, `waited ${clock.at - started}ms of a ${budgetMs}ms budget`);
+      assert.ok(clock.slept.length > 0);
+    }
+    // With instant polls the whole budget is used: one poll per interval.
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }), EvidenceTimeout);
+    assert.equal(clock.slept.length, budgetMs / (EVIDENCE_POLL_SECONDS * 1000));
+  });
+});
+
+test('the evidence wait never waits on a verdict or a plain error', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const red = fixture('pull_request');
+    removeRun(red, VERIFY);
+    red.state.statuses = [status(1, 'failure', { description: 'PR title has no type prefix' })];
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...red, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => error instanceof ProviderVerdict && !(error instanceof EvidenceTimeout));
+    assert.deepEqual(clock.slept, []);
+
+    const draft = fixture('pull_request');
+    draft.state.prs[0].draft = true;
+    await assert.rejects(waitForEvidence({ ...draft, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => !(error instanceof EvidenceTimeout) && /is a draft/.test(error.message));
+    assert.deepEqual(clock.slept, []);
+  });
+});
+
+test('a recording failure that never clears ends as the named timeout, not as a PR verdict', async () => {
+  await withCreator(HIVE_LOGIN, async () => {
+    const f = fixture('pull_request');
+    removeRun(f, VERIFY);
+    f.state.statuses = [status(1, 'failure', { description: UNRECORDED })];
+    const clock = fakeClock();
+    await assert.rejects(waitForEvidence({ ...f, onPending: clock.onPending, now: clock.now, sleep: clock.sleep }),
+      error => error instanceof EvidenceTimeout && /recording failure, not a verdict/.test(error.message));
+  });
 });

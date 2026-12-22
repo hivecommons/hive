@@ -93,6 +93,13 @@ type Sweeper struct {
 	// AutoMergeLabel is the label that releases a pull request
 	// (governor.labels.automerge). Empty merges nothing.
 	AutoMergeLabel string
+	// Verdict resolves the recorded review verdict for a change request head
+	// (review-verdicts.json through cmd/hive's resolver). It is the evidence
+	// the queue pass (QueueApproved) needs to apply the automerge label
+	// itself on a forge where no DCO bot or queue action does; nil keeps the
+	// pass off, so a forge whose wiring reads no verdicts (GitLab) admits
+	// nothing and keeps its human-driven queue.
+	Verdict func(repo string, number int, head string) (QueueVerdict, bool)
 	// BlockingLabels keep a pull request from merging (hold, the sentinel
 	// label, the exempt labels).
 	BlockingLabels []string
@@ -533,7 +540,7 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 		CreatedAt:    facts.CreatedAt,
 		HiveAuthored: self != "" && strings.EqualFold(facts.Author, self),
 	}
-	if d := s.allowed(repo, item, fmt.Sprintf("close issue named by merged #%d", pr)); !d.Allowed {
+	if d := s.allowed(repo, item, writeback.KindIssueClose, fmt.Sprintf("close issue named by merged #%d", pr)); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
 	}
 	marker := fmt.Sprintf(closeMarkerFormat, pr)
@@ -572,11 +579,11 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 	return s.close(ctx, api, o)
 }
 
-func (s *Sweeper) allowed(repo string, item writeback.Item, preview string) writeback.Decision {
+func (s *Sweeper) allowed(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
 	if s.Gate == nil {
 		return writeback.Decision{Allowed: true, Reason: writeback.ReasonNoGate}
 	}
-	return s.Gate(repo, item, writeback.KindIssueClose, preview)
+	return s.Gate(repo, item, kind, preview)
 }
 
 func (s *Sweeper) close(ctx context.Context, api forge.SweepAPI, o CloseOutcome) CloseOutcome {
