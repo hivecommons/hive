@@ -336,11 +336,22 @@ auth_curl() {
     curl -sS --fail-with-body --max-time 30 --config - "$url"
 }
 
-# presence_body <instance> <repo> <number> <kind> — the heartbeat JSON. An empty
-# repo means "no active items", which is how a worker clears its row's work
-# when the turn ends or the claim is released.
+# presence_body <instance> <repo> <number> <kind> [phase] [head] — the heartbeat
+# JSON. An empty repo means "no active items", which is how a worker clears
+# its row's work when the turn ends or the claim is released.
+#
+# The hive pairs a row with the lane claim ledger, so the heartbeat also says
+# what the ledger cannot: the phase the worker is in (idle, claiming,
+# reviewing, delivering), the head it is reviewing, and claim_instance, the
+# instance this worker sends on its lane claims (LANE_CLAIMS_INSTANCE), which
+# is NOT the presence instance: the claim holder is login#<host>-worker-<id>
+# and the presence row is worker-<id>. All three are optional to the hive and
+# ignored by one that predates them. A head that is not a hex object name
+# ("unknown-head", empty) is left out rather than refused by the hive.
 presence_body() {
-  local instance="$1" repo="${2:-}" number="${3:-0}" kind="${4:-}"
+  local instance="$1" repo="${2:-}" number="${3:-0}" kind="${4:-}" phase="${5:-}" head="${6:-}"
+  [[ "$phase" =~ ^[a-z0-9:_-]{1,64}$ ]] || phase=""
+  [[ "$head" =~ ^[0-9a-f]{7,64}$ ]] || head=""
   jq -cn \
     --arg role "$ROLE" \
     --arg instance "$instance" \
@@ -348,10 +359,16 @@ presence_body() {
     --arg repo "$repo" \
     --argjson number "$number" \
     --arg kind "$kind" \
+    --arg phase "$phase" \
+    --arg head "$head" \
+    --arg claim_instance "${LANE_CLAIMS_INSTANCE:-}" \
     '{role: $role, instance: $instance, ttl_s: $ttl,
       items: (if $repo == "" then []
-              else [{repo: $repo, number: $number, kind: $kind, state: "working"}]
-              end)}'
+              else [({repo: $repo, number: $number, kind: $kind, state: "working"}
+                     + (if $head == "" then {} else {head_sha: $head} end))]
+              end)}
+     + (if $phase == "" then {} else {phase: $phase} end)
+     + (if $claim_instance == "" then {} else {claim_instance: $claim_instance} end)'
 }
 
 # presence_post <instance> <body> — best-effort heartbeat. The token goes to
@@ -376,37 +393,57 @@ presence_post() {
   return 0
 }
 
-# presence_item_file <instance> — the per-worker file holding "repo number" for
-# the item the worker holds right now. Empty (or absent) means idle. The
-# presence loop re-reads it on every beat, so the worker only writes it when
-# its work changes and a beat always reports the current item.
+# presence_item_file <instance> — the per-worker file holding "repo number
+# [head]" for the item the worker holds right now. Empty (or absent) means
+# idle. The presence loop re-reads it on every beat, so the worker only writes
+# it when its work changes and a beat always reports the current item.
 presence_item_file() { printf '%s/presence-%s.item' "$STATE" "$1"; }
 
-# presence_set_item <instance> <repo> <number> — record the claimed PR. The
-# write is tmp-plus-mv so a concurrent beat never reads a half-written row.
+# presence_phase_file <instance> — the per-worker file holding the one word
+# for where the worker is in its turn (idle, claiming, reviewing, delivering).
+# hive-review-verdict.sh writes "delivering" here while it posts a verdict
+# (HIVE_WORKER_PRESENCE_PHASE_FILE), which is the only part of a turn the farm
+# itself cannot see.
+presence_phase_file() { printf '%s/presence-%s.phase' "$STATE" "$1"; }
+
+# presence_set_phase <instance> <phase> — record the phase for the next beat.
+# It never posts: the callers that must be seen at once beat themselves, and a
+# phase that changes every poll cycle (claiming) must not add a hive call to
+# every cycle.
+presence_set_phase() {
+  local f
+  f="$(presence_phase_file "$1")"
+  { printf '%s\n' "$2" >"$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null || true
+}
+
+# presence_set_item <instance> <repo> <number> [head] — record the claimed PR
+# and the head under review. The write is tmp-plus-mv so a concurrent beat
+# never reads a half-written row.
 presence_set_item() {
   local f
   f="$(presence_item_file "$1")"
-  printf '%s %s\n' "$2" "$3" >"$f.tmp" && mv "$f.tmp" "$f"
+  printf '%s %s %s\n' "$2" "$3" "${4:-}" >"$f.tmp" && mv "$f.tmp" "$f"
 }
 
 # presence_clear_item <instance> — the turn ended or never started: report
 # idle from the next beat on.
 presence_clear_item() {
   : >"$(presence_item_file "$1")" 2>/dev/null || true
+  presence_set_phase "$1" idle
 }
 
 # presence_beat <instance> — one heartbeat for the worker's current state: the
-# claimed PR while a turn runs, "no active items" while idle. The item's kind
-# is PRESENCE_KIND, set per role above.
+# claimed PR, its head and the phase while a turn runs, "no active items"
+# while idle. The item's kind is PRESENCE_KIND, set per role above.
 presence_beat() {
-  local instance="$1" line repo="" number=0
+  local instance="$1" line repo="" number=0 head="" phase=""
   line="$(cat "$(presence_item_file "$instance")" 2>/dev/null || true)"
   if [[ -n "$line" ]]; then
-    repo="${line%% *}"
-    number="${line##* }"
+    read -r repo number head <<<"$line" || true
+    [[ "$number" =~ ^[0-9]+$ ]] || { repo=""; number=0; head=""; }
   fi
-  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" "$PRESENCE_KIND")"
+  phase="$(head -n 1 "$(presence_phase_file "$instance")" 2>/dev/null || true)"
+  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" "$PRESENCE_KIND" "$phase" "$head")"
 }
 
 # start_presence_loop <instance> — announce the worker for its whole life, not
@@ -1323,6 +1360,10 @@ worker_once() {
   [[ "$ROLE" == "scanner" ]] && unconfirmed_noun="scanner turn"
   local repo number sha item_title item_url item_source
   local chosen_repo="" chosen_number="" chosen_sha="" chosen_title="" chosen_url="" chosen_source="" hub_claimed=0
+  # The claim pass can take a while (every claim is a hive call), and until it
+  # ends the worker holds nothing: the row says "claiming", not "idle". No
+  # beat is sent for it; the presence loop's next one carries the word.
+  presence_set_phase "$wid" claiming
   while IFS=$'\x1f' read -r repo number sha item_title item_url item_source; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if "$BIN_DIR/reviewer-claim.sh" held "$repo" "$number"; then
@@ -1350,6 +1391,7 @@ worker_once() {
         # capping the shared login). Nothing this cycle; retry after the poll.
         "$BIN_DIR/reviewer-claim.sh" release "$repo" "$number" "$wid" || true
         hub_warn_once "$wid" at_cap "the hive answered at_cap (this worker or the shared login already holds its claim capacity)"
+        presence_set_phase "$wid" idle
         return 0
         ;;
       unavailable)
@@ -1388,6 +1430,8 @@ worker_once() {
   done < <(printf '%s' "$queue" | lane_claims_order | farm_source_rows | reviewable_rows)
 
   if [[ -z "$chosen_repo" ]]; then
+    # The pass took nothing: the worker is idle until its next poll.
+    presence_set_phase "$wid" idle
     if (( pass_unconfirmed > 0 )); then
       # The whole pass confirmed no claim. A row another holder has (409) is
       # an answer and never counts here; only unconfirmed claims do.
@@ -1419,7 +1463,15 @@ worker_once() {
   # Announce the claimed PR at once; the presence loop keeps it fresh and
   # clears it when the turn ends. The hive lists this worker in "All agents"
   # with its active item; presence is display-only and never a claim.
-  presence_set_item "$wid" "$chosen_repo" "$chosen_number"
+  presence_set_item "$wid" "$chosen_repo" "$chosen_number" "$chosen_sha"
+  # A reviewer turn sits "reviewing" (the verdict client later says
+  # "delivering"); a scanner turn delivers no verdict, so its word is
+  # "working" for the whole turn.
+  if [[ "$ROLE" == "scanner" ]]; then
+    presence_set_phase "$wid" working
+  else
+    presence_set_phase "$wid" reviewing
+  fi
   presence_beat "$wid"
 
   # Keep the claim fresh for the whole turn. Without this a review longer than
@@ -1704,6 +1756,10 @@ run_worker() {
   # The verdict client refreshes this same row after a verdict; it must ask
   # for the farm's lifetime, not a longer one of its own.
   export HIVE_WORKER_PRESENCE_TTL="$PRESENCE_TTL"
+  # Where the verdict client records that it is delivering, so the row can
+  # say so while a verdict is being posted (or held through a hive outage).
+  export HIVE_WORKER_PRESENCE_PHASE_FILE
+  HIVE_WORKER_PRESENCE_PHASE_FILE="$(presence_phase_file "worker-$id")"
   # The hub-side claim holder's instance for this worker (composed by
   # lane_claims_instance). hive-review-verdict.sh sends it with the verdict so
   # the hub can refuse a STALE holder's late verdict after another worker of

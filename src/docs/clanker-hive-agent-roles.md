@@ -1722,6 +1722,15 @@ and the next ask about an item reserves it again.
 The reviewer lane is not rotated; see
 [#26271](https://github.com/hivecommons/hive/issues/26271).
 
+What a worker's row in All agents holds is decided by the lane claim
+ledger, not by its last heartbeat: `GET /api/clankers/roster` pairs each
+presence row with the live claims of its instance, shows the ledger's item
+with the claim's expiry, and flags the row when the heartbeat and the ledger
+disagree ([The live roster and what a row shows](contributor-relay.md#the-live-roster-and-what-a-row-shows)).
+A reviewer farm worker sends its phase, the head under review and the
+instance it claims as (`claim_instance`) with every beat, so the pairing is
+exact; a worker that predates those fields is paired by its instance name.
+
 ## Deliver an outside review verdict
 
 A reviewer outside the hive can post a GitHub comment, but the Activity

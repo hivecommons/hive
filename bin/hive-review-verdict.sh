@@ -761,6 +761,24 @@ refuse_or_exit() {
   esac
 }
 
+# presence_phase <word> — tell the reviewer farm's heartbeat where this turn
+# is. The farm names a per-worker file in HIVE_WORKER_PRESENCE_PHASE_FILE and
+# sends its one word with every presence beat; the delivery below is the one
+# part of a turn the farm cannot see, and it can last minutes when the hive is
+# away and the verdict is held. Display only and best-effort: it never changes
+# what is delivered or this command's exit status, and without the variable
+# (any caller but the farm) it does nothing.
+presence_phase() {
+  [ -n "${HIVE_WORKER_PRESENCE_PHASE_FILE:-}" ] || return 0
+  { printf '%s\n' "$1" >"$HIVE_WORKER_PRESENCE_PHASE_FILE.tmp.$$" &&
+    mv "$HIVE_WORKER_PRESENCE_PHASE_FILE.tmp.$$" "$HIVE_WORKER_PRESENCE_PHASE_FILE"; } 2>/dev/null || true
+  return 0
+}
+# Whatever way this command ends (delivered, refused, given up), the turn is
+# back to reviewing: the farm clears the row itself when the turn finishes.
+trap 'presence_phase reviewing' EXIT
+presence_phase delivering
+
 RESPONSE=""
 if [ "$PROGRESSIVE" = "1" ]; then
   COUNT="$(printf '%s' "$REPORT" | jq 'length')"
