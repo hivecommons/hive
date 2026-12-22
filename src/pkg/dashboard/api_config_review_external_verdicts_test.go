@@ -276,9 +276,9 @@ func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
 			want: "no grants are listed",
 		},
 		{
-			name: "empty repo list",
-			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, nil),
-			want: "repos is required",
+			name: "blank-only repo list",
+			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{""}),
+			want: "holds only blank entries",
 		},
 		{
 			name: "wrong role",

@@ -95,7 +95,8 @@ assert.equal(externalVerdictLimitNumber('  30 '), 30);
 
 // The security copy is exact about what enabling does and refuses.
 for (const line of [
-  'A granted login may record a review verdict for the named repositories only.',
+  'A granted login may record a review verdict only for the repositories its grant covers.',
+  'A grant with no repositories covers every repository this hive manages, including one added later, and nothing outside that set.',
   'The hive posts the review as a comment under its own App identity, with a footer naming that contributor.',
   'It never approves and never merges.',
   'The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head.',
@@ -138,6 +139,41 @@ withRepo = externalVerdictsWithRepo(withRepo, 0, 'ACME/Widgets');
 assert.deepEqual(withRepo.grants[0].repos, ['acme/widgets'], 'a repo differing only by case is the same repo');
 assert.equal(externalVerdictsWithRepo(ev, 0, 'not-a-repo'), null);
 assert.equal(externalVerdictsWithRepo(ev, 9, 'acme/widgets'), null);
+
+// hivecommons/hive#26099: a grant with no repositories covers every managed
+// repository, and the row says so instead of rendering an empty cell.
+const noRepos = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [{ login: 'octocat', role: 'reviewer', repos: [] }] } }, true);
+assert(noRepos.includes('Every repository this hive manages'), noRepos);
+assert(!html.includes('ev-grant-all-managed'), 'a grant that names repositories must not claim the managed default');
+// The @managed sentinel can be added from the editor, in any case.
+assert.equal(externalVerdictRepoName(' @Managed '), '@managed');
+assert.deepEqual(externalVerdictsWithRepo(ev, 0, '@managed').grants[0].repos, ['@managed']);
+assert.equal(externalVerdictRepoName('@all'), '');
+assert.equal(externalVerdictRepoName('*'), '');
+
+// Drift is visible: the server reports the managed repositories a saved grant
+// does not reach, and the row names them with how to close the gap.
+const drifted = { external_verdicts: { enabled: true,
+  grants: [{ login: 'OctoCat', role: 'reviewer', repos: ['acme/widgets'] }, { login: 'bob', role: 'reviewer', repos: ['@managed'] }],
+  grant_coverage: [
+    { login: 'octocat', effective_repos: ['acme/widgets'], covers_all_managed: false, uncovered_managed_repos: ['acme/gadgets', 'acme/<b>x</b>'] },
+    { login: 'bob', effective_repos: ['@managed'], covers_all_managed: true, uncovered_managed_repos: [] }
+  ] } };
+const driftHtml = renderExternalVerdictsSection(drifted, true);
+assert.equal((driftHtml.match(/class="config-help ev-grant-drift"/g) || []).length, 1, driftHtml);
+assert(driftHtml.includes('Not covered: <code>acme/gadgets</code>, <code>acme/&lt;b&gt;x&lt;/b&gt;</code>.'), driftHtml);
+assert(driftHtml.includes('<code>@managed</code>'), driftHtml);
+assert(!driftHtml.includes('<b>x</b>'), driftHtml);
+assert.deepEqual(externalVerdictUncoveredByLogin(drifted.external_verdicts), { octocat: ['acme/gadgets', 'acme/<b>x</b>'] });
+assert.deepEqual(externalVerdictUncoveredByLogin({}), {});
+assert.deepEqual(externalVerdictUncoveredByLogin(null), {});
+// One uncovered repository reads in the singular.
+const oneMissing = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [{ login: 'a', role: 'reviewer', repos: ['o/r'] }], grant_coverage: [{ login: 'a', uncovered_managed_repos: ['o/s'] }] } }, true);
+assert(oneMissing.includes('This hive manages this repository, but the grant does not name it'), oneMissing);
+// A staged edit hides the report: it describes the saved grants, not the edit.
+markDirty('review', 'external_verdicts', externalVerdictsNormalized(drifted.external_verdicts));
+assert(!renderExternalVerdictsSection(drifted, true).includes('ev-grant-drift'), 'a staged edit must hide the saved coverage report');
+_configState.dirty = {};
 withRepo = externalVerdictsWithoutRepo(withRepo, 0, 'acme/widgets');
 assert.deepEqual(withRepo.grants[0].repos, []);
 `
@@ -156,6 +192,7 @@ func TestExternalVerdictsSettingsSectionOwnerOnlyAndComplete(t *testing.T) {
 		"externalVerdictsNormalized",
 		"externalVerdictLimitNumber",
 		"externalVerdictRepoName",
+		"externalVerdictUncoveredByLogin",
 		"externalVerdictsWithGrant",
 		"externalVerdictsWithoutGrant",
 		"externalVerdictsWithRepo",

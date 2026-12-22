@@ -436,11 +436,27 @@
       };
     }
 
-    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
-    // when the value is not exactly one slash with a segment on each side.
+    // externalVerdictRepoName returns the trimmed grant scope: an owner/name
+    // repository, or the @managed sentinel for every repository this hive
+    // manages. Anything else returns ''.
     function externalVerdictRepoName(value) {
       const repo = String(value || '').trim();
+      if (repo.toLowerCase() === '@managed') return '@managed';
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    // externalVerdictUncoveredByLogin maps each saved grant's login to the
+    // managed repositories the server reports it does not reach
+    // (external_verdicts.grant_coverage[].uncovered_managed_repos).
+    function externalVerdictUncoveredByLogin(saved) {
+      const out = {};
+      const coverage = (saved && Array.isArray(saved.grant_coverage)) ? saved.grant_coverage : [];
+      coverage.forEach(c => {
+        const login = String((c && c.login) || '').trim().toLowerCase();
+        const repos = (c && Array.isArray(c.uncovered_managed_repos)) ? c.uncovered_managed_repos.map(r => String(r == null ? '' : r).trim()).filter(Boolean) : [];
+        if (login && repos.length) out[login] = repos;
+      });
+      return out;
     }
 
     function externalVerdictsWithGrant(value, login, repos) {
@@ -519,14 +535,21 @@
       return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
     }
 
-    function externalVerdictGrantRowHtml(grant, index) {
+    // A grant with no repositories covers every repository the hive manages,
+    // so the empty cell says so. uncovered is the managed repositories the
+    // saved grant does not reach: an explicit list is never widened by the
+    // hive, so the gap is shown with the two ways to close it.
+    function externalVerdictGrantRowHtml(grant, index, uncovered) {
       const g = grant || {};
       const repos = Array.isArray(g.repos) ? g.repos : [];
+      const missing = Array.isArray(uncovered) ? uncovered : [];
+      const allManaged = repos.length ? '' : '<span class="text-muted ev-grant-all-managed">Every repository this hive manages</span>';
+      const drift = missing.length ? `<p class="config-help ev-grant-drift" role="note">Not covered: ${missing.map(r => `<code>${esc(r)}</code>`).join(', ')}. This hive manages ${missing.length === 1 ? 'this repository' : 'these repositories'}, but the grant does not name ${missing.length === 1 ? 'it' : 'them'}, so reviews there are withheld. Add ${missing.length === 1 ? 'it' : 'them'}, or add <code>@managed</code> to follow every repository this hive manages.</p>` : '';
       return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
               <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
-              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}${allManaged}</div>${drift}
                 <div class="ev-repo-add">
-                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name or @managed" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name, or @managed for every repository this hive manages" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
                   <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
                 </div></td>
               <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
@@ -542,9 +565,12 @@
       const saved = (rv && rv.external_verdicts) || {};
       const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
       const ev = externalVerdictsNormalized(staged || saved);
-      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      // The coverage report describes the saved grants, so it is shown only
+      // while nothing is staged: a staged edit may already have closed the gap.
+      const uncovered = staged ? {} : externalVerdictUncoveredByLogin(saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i, uncovered[String(g.login || '').trim().toLowerCase()])).join('');
       return `<div class="settings-subsection" id="rv-external-verdicts">
-          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages.`)}</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
@@ -565,7 +591,7 @@
             <label for="rv-external-verdicts-pr-reviews">Reviews per PR per hour ${yamlHint('review.external_verdicts.pr_reviews_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviews per PR per hour', `How many complete reviews (one verdict per perspective) one PR may receive in an hour: the first full perspective set plus re-reviews of newer heads. Default 3. The per-PR limit is the perspective count times this, or the per-PR limit above when that is larger. Between 1 and 60.`)}</label>
             <input id="rv-external-verdicts-pr-reviews" type="number" min="1" max="60" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_reviews_per_hour == null ? '' : ev.pr_reviews_per_hour))}" placeholder="3" data-change-action="gh112">
           </div>
-          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict only for the repositories its grant covers. A grant with no repositories covers every repository this hive manages, including one added later, and nothing outside that set. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
             <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
             <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
