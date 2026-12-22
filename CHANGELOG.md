@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.363.1)
+
+### Fixed
+
+- The duplicate-fix escalation's `needs-human` park now clears with its cause: when the keeper PR it asked the owner to pick against closes or merges, the supersession release recognises the duplicate-fix notice and lifts the hive-applied label (with `hive/supersession-pending`), so a green PR no longer waits on a person to strip the label by hand (#25966).
+- The contributor-hub "fix-pr dispatch orphaned by a dropped connection; requeued" line now logs at Info instead of Warn, so a relay socket that drops mid-dispatch no longer files a fleet-wide `unclassified_error_repeated` self-report against the hive when it flaps; the requeue itself (no attempt counted, no backoff) and the scheduler's own Info-level "fix queue release" event are unchanged ([#25984](https://github.com/hivecommons/hive/issues/25984)).
+- Stage labels are now mutually exclusive by construction: the label plan removes every `stage/NNN-*` label other than the stage it derived in the same write that lands the correct one, so an item can no longer wear two stages at once (hivecommons/crux#210 wedged a PR at 085 and 070 for 40 hours). An approved, otherwise-ready PR whose only red is a required check GitHub concluded `cancelled` or `stale` is now re-run once per head through the Actions API and recorded as `check-cancelled:rerun`, so the board shows it progressing at review instead of waiting on a fixer that has nothing to fix (hivecommons/forager#145).
+
 ## 2026-12-22 (v6.363.0)
 
 ### Added
