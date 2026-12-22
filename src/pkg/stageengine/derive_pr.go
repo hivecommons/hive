@@ -234,6 +234,11 @@ func derivePR(f Facts) Decision {
 	if f.PR.Pass != nil && verdict.Rank != stageRankNone {
 		return passDecision(verdict, role, obs, f)
 	}
+	if verdict.Rank == stageRankNone {
+		if d, ok := entryRungPRDecision(f); ok {
+			return d
+		}
+	}
 	return decisionFrom(verdict, role, obs, f)
 }
 
@@ -492,6 +497,55 @@ func adoptedPRDecision(f Facts) (Decision, bool) {
 		Role:   stagelabels.RoleOf(f.Labels),
 		Kind:   f.Author.Kind,
 		Reason: reason,
+	}, true
+}
+
+// entryRungPRDecision is the opinion for an OPEN pull request no lane has an
+// opinion about that has never been staged: it is placed on the ladder's
+// entry rung, 050 review pending, from facts the pass already holds
+// (hivecommons/hive#25848). It is the stage the board's "New · waiting for
+// the stage-label pass (→ 050 review pending)" caption already promises, so
+// the promise becomes true on the first pass that sees the PR.
+//
+// The lanes hand such a PR off rather than judge it — the hive's own
+// adoption and supersede PRs get "app-authored" from both the trusted-author
+// and the contributor lane, which classify as no opinion (RankNone) — and
+// the pass used to skip a RankNone item outright, leaving the PR with no
+// stage and no board column. The rung moves nothing else about the ladder: a
+// later pass's real lane opinion (RankRole and up) replaces it, and
+// everything that is not an ordinary new PR is excluded here.
+//
+// It refuses a PR that is already staged (a stage/* label), already
+// remembered (Pass.Prior: the store has a record, so a pass that lost its
+// lane opinions must not re-place it), deliberately held (a hold label is
+// the reason it is not staged), parked, a draft, or not open.
+func entryRungPRDecision(f Facts) (Decision, bool) {
+	if !f.Open || f.Merged || f.Draft {
+		return Decision{}, false
+	}
+	if stagelabels.Current(f.Labels) != stagelabels.None {
+		return Decision{}, false
+	}
+	if len(f.Park.Holds) > 0 {
+		return Decision{}, false
+	}
+	// A lane that did not evaluate the head this pass ("mergeable_state
+	// still unknown", "a merge to the destination was in flight") has said
+	// nothing about the PR, not that it has no opinion to give: placing a
+	// rung on that would stage a PR nobody looked at.
+	for _, o := range ObservationsFromPRFacts(f) {
+		if o.Reason == prstage.StageReasonMergeableUnknown || o.Reason == prstage.StageReasonBaseRefreshMergeGuard {
+			return Decision{}, false
+		}
+	}
+	if f.PR != nil && f.PR.Pass != nil && f.PR.Pass.Prior != nil {
+		return Decision{}, false
+	}
+	return Decision{
+		Stage:  stagelabels.ReviewPending,
+		Role:   stagelabels.RoleOf(f.Labels),
+		Kind:   f.Author.Kind,
+		Reason: prstage.CauseEntryRung,
 	}, true
 }
 

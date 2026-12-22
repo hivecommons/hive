@@ -1443,6 +1443,39 @@ func resolveStage(list []stageObservation) (stageVerdict, stagelabels.Role, stag
 	return stageengine.ResolveStage(list)
 }
 
+// stageEntryRungEligible reports whether a pull request no lane has an
+// opinion about is a never-staged item the pass may place on the ladder's
+// entry rung (stageengine.entryRungPRDecision is the rule; this is the cheap
+// precondition that keeps an ineligible PR out of the batch, so the pass
+// does not pay the reconciler's fresh read for it).
+//
+// It refuses an item that is already staged (a stage/* label, or a record in
+// the store: the pass must never churn a stage a lane set), deliberately held
+// (the hold is the reason it is not staged, and the board narrates the hold
+// rather than the stage pass), a draft (a draft has no stage of its own and
+// the deriver abstains on it), and one already merged.
+//
+// It is deliberately cheaper than the deriver, not equivalent to it: the
+// deriver also refuses a PR whose lane did not evaluate the head this pass
+// (mergeable-unknown, base-refresh merge guard) and reads the wider
+// stagelabels.Holds park set. Such a PR passes here, reaches the reconciler
+// batch and abstains there — no write, just the fresh read — so the two
+// refusal sets disagree only in the safe, abstain direction.
+func stageEntryRungEligible(obs stageObservation, store *stagelabels.Store, key string) bool {
+	if obs.Merged || obs.Reason == approveUnholdReasonDraft {
+		return false
+	}
+	if stagelabels.Current(obs.Labels) != stagelabels.None {
+		return false
+	}
+	if store != nil {
+		if _, ok := store.Get(key); ok {
+			return false
+		}
+	}
+	return wornHoldLabel(obs.Labels) == ""
+}
+
 // stageAuthorKind decides who wrote the PR from the observation and the
 // engine's own identity. Labels the same pass is about to strip as strays
 // (agent/<lane> on a PR the App did not author, #12545) are excluded first,
@@ -1653,8 +1686,20 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			verdict = stageVerdict{Stage: stagelabels.None, Rank: stageRankOwned}
 		}
 		if verdict.Rank == stageRankNone {
-			result.Skipped++
-			continue
+			if !stageEntryRungEligible(obs, store, key) {
+				result.Skipped++
+				continue
+			}
+			// No lane has an opinion about a pull request that has never
+			// been staged. The pass still holds the facts that place it on
+			// the ladder's entry rung, so it goes to the reconciler with no
+			// built-in stage (as the workflow-model and draft paths do) and
+			// the deriver places it from those facts
+			// (stageengine.entryRungPRDecision). Skipping it here left a
+			// newly opened PR with no stage and no board column until a
+			// later pass happened to form a lane opinion
+			// (hivecommons/hive#25848).
+			verdict = stageVerdict{Stage: stagelabels.None, Rank: stageRankOwned}
 		}
 		if verdict.Rank < stageRankOwned && !verdict.Terminal {
 			if missing := c.missingStageLanes(obs.Display, list); len(missing) > 0 {
