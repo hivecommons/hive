@@ -48,6 +48,12 @@ type Store struct {
 	compaction      *JournalCompaction
 	compactErr      error
 	compactFailedAt time.Time
+	// journalPin keeps the file `journal` describes open, so its inode
+	// number cannot be given to another file; see pinJournal.
+	journalPin *os.File
+	// journalUnpinned is set when the folded file could not be pinned: its
+	// identity is then unknown and the next catch-up replays from the start.
+	journalUnpinned bool
 	// heldLock is the journal's lock file while this store holds its writer
 	// lock, so a write can confirm the lock file was not replaced under it.
 	heldLock *os.File
@@ -85,7 +91,8 @@ func (s *Store) reset() {
 	s.seen, s.intents, s.evidence, s.jobs = map[string]seenEvent{}, map[string]Intent{}, map[string]Evidence{}, map[string]Job{}
 	s.coverage, s.reservations, s.memberChanges, s.groupChanges = map[string]Coverage{}, map[string]Reservation{}, map[string]Event{}, map[string]Event{}
 	s.integrated, s.drifts, s.policies, s.execution = map[string]IntegrationReceipt{}, map[string]Drift{}, nil, nil
-	s.offset, s.records, s.checkpointBytes, s.journal, s.compaction = 0, 0, 0, nil, nil
+	s.unpinJournal()
+	s.offset, s.records, s.checkpointBytes, s.compaction = 0, 0, 0, nil
 	s.headGen, s.base, s.supersededHead, s.supersededRecords, s.tornTail = 0, "", false, 0, 0
 }
 
@@ -656,7 +663,10 @@ func (s *Store) appendLocked(e Event) error {
 		writeErr = journalFS.sync(f)
 	}
 	if writeErr == nil {
-		s.journal, writeErr = f.Stat()
+		var written os.FileInfo
+		if written, writeErr = f.Stat(); writeErr == nil {
+			s.pinJournal(written)
+		}
 	}
 	closeErr := f.Close()
 	if writeErr != nil {

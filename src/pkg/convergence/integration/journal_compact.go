@@ -232,9 +232,7 @@ func (s *Store) compactLocked() error {
 	s.base, s.headGen, s.supersededRecords = e.ID, generation, skipped
 	s.offset, s.records = int64(len(b)+1), 1
 	s.checkpointBytes = s.offset
-	if stat, err := os.Stat(s.path); err == nil {
-		s.journal = stat
-	}
+	s.pinJournalAtPath()
 	// A writer whose lock was replaced before the rename has put a stale
 	// checkpoint on the journal path. It reports that; the journal the new
 	// holder wrote is still there under its live link.

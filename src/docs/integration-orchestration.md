@@ -574,6 +574,10 @@ The journal is built so that such a writer cannot damage it:
   record only where it sits, so a complete record from a writer that had not
   replayed the journal to that point is counted and skipped, not folded, even
   if it does reach the journal.
+- A store keeps the journal file it has folded open. It recognizes the file by
+  inode number, and a filesystem gives a deleted file's number to the next
+  file created; holding the file open keeps the number from being reused, so
+  a journal replaced twice cannot pass for the one the store remembers.
 - A store that finds a lock generation other than the one it last held drops
   what it folded and replays from the start, so the replaced writer converges
   on the journal instead of carrying its own view forward.

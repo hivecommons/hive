@@ -237,10 +237,61 @@ func (s *Store) replaceUnfoldedJournalLocked() error {
 	skipped := s.supersededRecords
 	s.reset()
 	s.supersededRecords = skipped
-	if stat, err := os.Stat(s.path); err == nil {
-		s.journal = stat
-	}
+	s.pinJournalAtPath()
 	return s.writerLockStillOurs()
+}
+
+// pinJournal records stat as the journal file this store has folded and
+// keeps that file open. The open descriptor is what makes the identity
+// usable: a file is recognized by its inode number, and a filesystem gives
+// the number of a deleted file to the next file created. Without the
+// descriptor, a journal that was replaced twice could come back under the
+// number this store remembers, and the store would read the new file from
+// its old offset. With it the remembered inode cannot be freed, so no other
+// file can take its number. The caller has stat from a file it holds open.
+func (s *Store) pinJournal(stat os.FileInfo) {
+	if s.journalPin != nil && s.journal != nil && os.SameFile(s.journal, stat) {
+		s.journal = stat
+		return
+	}
+	s.unpinJournal()
+	s.journal = stat
+	pin, err := os.Open(s.path)
+	if err != nil {
+		s.journal, s.journalUnpinned = nil, true
+		return
+	}
+	if pinned, err := pin.Stat(); err != nil || !os.SameFile(pinned, stat) {
+		// The path changed hands between the caller's stat and this open.
+		// The identity cannot be vouched for, so the next catch-up replays.
+		_ = pin.Close()
+		s.journal, s.journalUnpinned = nil, true
+		return
+	}
+	s.journalPin = pin
+}
+
+// pinJournalAtPath pins whatever file is at the journal path now, for a
+// writer that has just installed it.
+func (s *Store) pinJournalAtPath() {
+	f, err := os.Open(s.path)
+	if err != nil {
+		s.unpinJournal()
+		s.journalUnpinned = true
+		return
+	}
+	defer f.Close()
+	if stat, err := f.Stat(); err == nil {
+		s.pinJournal(stat)
+	}
+}
+
+func (s *Store) unpinJournal() {
+	if s.journalPin != nil {
+		_ = s.journalPin.Close()
+		s.journalPin = nil
+	}
+	s.journal, s.journalUnpinned = nil, false
 }
 
 // catchUp folds whatever the journal holds beyond what this store has folded.
@@ -260,7 +311,7 @@ func (s *Store) catchUp() error {
 	}
 	// Another writer compacted: the journal was replaced by a file that
 	// starts with a checkpoint, so replay it from its start.
-	if s.journal != nil && !os.SameFile(s.journal, stat) {
+	if s.journalUnpinned || s.journal != nil && !os.SameFile(s.journal, stat) {
 		s.reset()
 	}
 	if stat.Size() < s.offset {
@@ -277,12 +328,14 @@ func (s *Store) catchUp() error {
 		if superseded {
 			s.supersededHead, s.base = true, supersededBase
 			s.supersededRecords += countLines(f)
-			s.offset, s.journal = stat.Size(), stat
+			s.offset = stat.Size()
+			s.pinJournal(stat)
 			return nil
 		}
 	}
 	if stat.Size() == s.offset {
-		s.journal, s.tornTail = stat, 0
+		s.tornTail = 0
+		s.pinJournal(stat)
 		return nil
 	}
 	complete, err := completeLength(f, stat.Size())
@@ -303,7 +356,7 @@ func (s *Store) catchUp() error {
 	// It is left out of the replay and removed by the next append.
 	s.tornTail = stat.Size() - complete
 	if complete == s.offset {
-		s.journal = stat
+		s.pinJournal(stat)
 		return nil
 	}
 	if _, err := f.Seek(s.offset, 0); err != nil {
@@ -319,7 +372,7 @@ func (s *Store) catchUp() error {
 	if err != nil {
 		return err
 	}
-	s.journal = stat
+	s.pinJournal(stat)
 	return nil
 }
 

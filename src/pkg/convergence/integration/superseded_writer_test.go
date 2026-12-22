@@ -856,3 +856,104 @@ func TestCompactionTempFilesAreUniqueAndAbandonedOnesAreRemoved(t *testing.T) {
 		t.Fatalf("temp files after a compaction = %v, want only the recent one and the directory kept", left)
 	}
 }
+
+// The store keeps the journal file it has folded open. A file is recognized
+// by its inode number, and a filesystem reuses the number of a deleted file,
+// so without the open descriptor a journal replaced twice could come back
+// under the remembered number and be read from an offset that belongs to
+// another file. (Found on Linux by the interleaving test; the filesystem on
+// macOS does not reuse numbers.) When the file cannot be pinned, the next
+// lock replays from the start.
+func TestStoreKeepsItsFoldedJournalFileOpen(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	s, path := journalWithIntent(t)
+	pinned := func() os.FileInfo {
+		t.Helper()
+		if s.journalPin == nil {
+			t.Fatal("the folded journal must be held open")
+		}
+		info, err := s.journalPin.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	current := func() os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	if !os.SameFile(pinned(), current()) || !os.SameFile(pinned(), s.journal) {
+		t.Fatal("the open descriptor must be the journal at the path")
+	}
+	first := s.journalPin
+	if err := s.EnsureIntent(testIntent(2)); err != nil {
+		t.Fatal(err)
+	}
+	if s.journalPin != first {
+		t.Fatal("an append to the same file must keep the same descriptor")
+	}
+	// A compaction installs a new file: the pin follows it and the old
+	// descriptor is closed.
+	s.mu.Lock()
+	unlock, err := s.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactErr := s.compactLocked()
+	unlock()
+	s.mu.Unlock()
+	if compactErr != nil {
+		t.Fatal(compactErr)
+	}
+	if !os.SameFile(pinned(), current()) || s.journalPin == first {
+		t.Fatal("after a compaction the pin must be the new journal file")
+	}
+	if _, err := first.Stat(); err == nil {
+		t.Fatal("the descriptor of the replaced journal must be closed")
+	}
+	// Another writer replaces the journal; this store notices and replays.
+	other := replayFromDisk(t, path)
+	other.mu.Lock()
+	unlock, err = other.writerLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.compactLocked(); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	other.mu.Unlock()
+	if err := s.EnsureIntent(testIntent(3)); err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(pinned(), current()) {
+		t.Fatal("after another writer's compaction the pin must follow the journal")
+	}
+	wantIntents(t, "store", s, 1, 2, 3)
+	// A pin that cannot be vouched for makes the next lock replay.
+	s.mu.Lock()
+	s.unpinJournal()
+	s.journalUnpinned = true
+	s.offset = 7 // an offset that belongs to nothing
+	s.mu.Unlock()
+	if err := s.EnsureIntent(testIntent(4)); err != nil {
+		t.Fatalf("a store whose pin was lost must replay and carry on: %v", err)
+	}
+	wantIntents(t, "store after a lost pin", s, 1, 2, 3, 4)
+	if s.journalUnpinned || !os.SameFile(pinned(), current()) {
+		t.Fatal("the replay must pin the journal again")
+	}
+	// reset drops the pin.
+	s.mu.Lock()
+	held := s.journalPin
+	s.reset()
+	dropped := s.journalPin == nil && s.journal == nil
+	s.mu.Unlock()
+	if _, err := held.Stat(); !dropped || err == nil {
+		t.Fatal("reset must close and forget the pinned journal")
+	}
+}
