@@ -294,7 +294,7 @@ func TestGoneReleaseKeepsItemStillEnumerated(t *testing.T) {
 	if _, status, _ := claims.Claim("reviewer", goneTestRepo, goneTestSettledPR, string(clankerLaneReviewQueue), "alice#w1"); status != "claimed" {
 		t.Fatalf("store claim = %q", status)
 	}
-	if _, inLane := s.claimInLane(context.Background(), "reviewer", goneTestRepo, goneTestSettledPR); inLane {
+	if _, _, inLane := s.claimInLane(context.Background(), "alice", "reviewer", goneTestRepo, goneTestSettledPR); inLane {
 		t.Fatal("fixture: the settled head should not be claimable")
 	}
 	goneTestEnumerate(s, goneTestPRs())
@@ -437,6 +437,15 @@ func TestGoneReleaseNilReceivers(t *testing.T) {
 	view := clankerLaneOpenItems{authoritative: true, generatedAt: time.Now()}
 	if s.laneClaimItemGone(context.Background(), view, clankerLaneClaim{Repo: goneTestRepo, Number: 1}) {
 		t.Fatal("a nil server decided an item is gone")
+	}
+}
+
+// TestLaneClaimHolderLogin pins the login the lane is asked as.
+func TestLaneClaimHolderLogin(t *testing.T) {
+	for holder, want := range map[string]string{"alice": "alice", "alice#w1": "alice", "": ""} {
+		if got := laneClaimHolderLogin(holder); got != want {
+			t.Errorf("laneClaimHolderLogin(%q) = %q, want %q", holder, got, want)
+		}
 	}
 }
 

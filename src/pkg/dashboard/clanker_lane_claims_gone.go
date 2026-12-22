@@ -174,8 +174,20 @@ func (s *Server) laneClaimItemGone(ctx context.Context, view clankerLaneOpenItem
 	if s == nil || !view.positivelyLacks(claim) {
 		return false
 	}
-	_, inLane := s.claimInLane(ctx, claim.Role, claim.Repo, claim.Number)
+	// The lane is asked as the claim's own holder: the reviewer lane's
+	// admission depends on the caller, and the question is whether THIS
+	// holder's item is still there.
+	_, _, inLane := s.claimInLane(ctx, laneClaimHolderLogin(claim.Holder), claim.Role, claim.Repo, claim.Number)
 	return !inLane
+}
+
+// laneClaimHolderLogin is the verified login behind a claim holder: the
+// holder itself, or the part before the worker instance ("login#instance").
+func laneClaimHolderLogin(holder string) string {
+	if i := strings.Index(holder, "#"); i >= 0 {
+		return holder[:i]
+	}
+	return holder
 }
 
 // releaseGoneClaimOnRenew releases holder's claim when its item is gone, and
