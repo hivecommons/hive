@@ -123,6 +123,12 @@ type openPRLinkIndex struct {
 	// byIssue maps claimKey(issueRepo, issue) to every open PR closing it,
 	// sorted by creation time (earliest first).
 	byIssue map[string][]OpenPRLink
+	// byIssueAny maps the same key to every open PR covering the issue with
+	// the full claim grammar — a closing keyword OR a non-closing reference
+	// ("Refs #N", a branch-name heuristic) — the grammar that stages an issue
+	// stage/040-covered-by-pr. The issue-stage recompute reads it
+	// (hivecommons/hive#25910); the guard keeps reading byIssue.
+	byIssueAny map[string][]OpenPRLink
 	// prs is the raw listing, kept for the duplicate-fix resolver so it does
 	// not list the repo a second time in the same sweep.
 	prs []*gh.PullRequest
@@ -291,21 +297,20 @@ func openPRListingQuotaRefused(err error) bool {
 	return limited
 }
 
-// buildOpenPRLinkIndex indexes prs by the issues their title/body close.
-// Only closing-keyword claims count: a `Refs #N` reference or a branch-name
-// heuristic is work-in-the-area, not "this PR is the fix".
+// buildOpenPRLinkIndex indexes prs by the issues their title/body cover.
+// byIssue counts only closing-keyword claims — a `Refs #N` reference or a
+// branch-name heuristic is work-in-the-area, not "this PR is the fix" —
+// which is the guard's question; byIssueAny counts every claim, the grammar
+// that stages an issue stage/040-covered-by-pr, which is the recompute's
+// (hivecommons/hive#25910).
 func buildOpenPRLinkIndex(prs []*gh.PullRequest, repo string, identity HiveIdentity, now time.Time) *openPRLinkIndex {
-	idx := &openPRLinkIndex{fetchedAt: now, byIssue: map[string][]OpenPRLink{}, prs: prs}
+	idx := &openPRLinkIndex{fetchedAt: now, byIssue: map[string][]OpenPRLink{}, byIssueAny: map[string][]OpenPRLink{}, prs: prs}
 	for _, pr := range prs {
 		if pr == nil || pr.GetNumber() <= 0 || (pr.GetState() != "" && !strings.EqualFold(pr.GetState(), PRStateOpen)) {
 			continue
 		}
 		for _, claim := range claimsFromPR(pr, repo, identity, now) {
-			if !claim.Closing {
-				continue
-			}
-			key := claimKey(claim.Repo, claim.Issue)
-			idx.byIssue[key] = append(idx.byIssue[key], OpenPRLink{
+			link := OpenPRLink{
 				Repo:      claim.Repo,
 				Issue:     claim.Issue,
 				PRRepo:    repo,
@@ -313,17 +318,27 @@ func buildOpenPRLinkIndex(prs []*gh.PullRequest, repo string, identity HiveIdent
 				PRURL:     pr.GetHTMLURL(),
 				PRAuthor:  claim.PRAuthor,
 				CreatedAt: pr.GetCreatedAt().Time,
-			})
+			}
+			key := claimKey(claim.Repo, claim.Issue)
+			idx.byIssueAny[key] = append(idx.byIssueAny[key], link)
+			if !claim.Closing {
+				continue
+			}
+			idx.byIssue[key] = append(idx.byIssue[key], link)
 		}
 	}
-	for key := range idx.byIssue {
-		links := idx.byIssue[key]
+	byCreation := func(links []OpenPRLink) {
 		sort.SliceStable(links, func(i, j int) bool {
 			if !links[i].CreatedAt.Equal(links[j].CreatedAt) {
 				return links[i].CreatedAt.Before(links[j].CreatedAt)
 			}
 			return links[i].PRNumber < links[j].PRNumber
 		})
+	}
+	for _, m := range []map[string][]OpenPRLink{idx.byIssue, idx.byIssueAny} {
+		for key := range m {
+			byCreation(m[key])
+		}
 	}
 	return idx
 }
@@ -340,6 +355,27 @@ func (c *Client) OpenPRLinkingIssue(ctx context.Context, repo string, number int
 		return OpenPRLink{}, false, fmt.Errorf("listing open PRs linking %s#%d: %w", repo, number, err)
 	}
 	links := idx.byIssue[claimKey(c.canonicalRepo(repo), number)]
+	if len(links) == 0 {
+		return OpenPRLink{}, false, nil
+	}
+	return links[0], true, nil
+}
+
+// OpenPRCoveringIssue reports the earliest open pull request in repo that
+// covers issue number with the full claim grammar that stages
+// stage/040-covered-by-pr: a closing keyword or a non-closing reference
+// ("Refs #N"), from the same cached listing the guard reads. ok is false
+// when none does. A listing failure is returned so the caller decides how
+// to fail (hivecommons/hive#25910).
+func (c *Client) OpenPRCoveringIssue(ctx context.Context, repo string, number int) (OpenPRLink, bool, error) {
+	if c == nil || c.client == nil {
+		return OpenPRLink{}, false, ErrNoGitHubClient
+	}
+	idx, err := c.openPRIndexFor(ctx, repo)
+	if err != nil {
+		return OpenPRLink{}, false, fmt.Errorf("listing open PRs covering %s#%d: %w", repo, number, err)
+	}
+	links := idx.byIssueAny[claimKey(c.canonicalRepo(repo), number)]
 	if len(links) == 0 {
 		return OpenPRLink{}, false, nil
 	}

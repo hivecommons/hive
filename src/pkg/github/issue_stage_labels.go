@@ -174,6 +174,12 @@ type IssueStageResult struct {
 	// issue, on the write that lands the label; the steady state adds
 	// nothing, so the counter is the backfill's own progress meter.
 	StageBackfilled int
+	// StaleCoversRestaged counts issues wearing stage/040-covered-by-pr
+	// whose cover the pass recomputed from currently-open PRs and found
+	// stale — every covering PR merged or closed — restaging them per the
+	// remaining ask (010-actionable, or 045 where a person owns the next
+	// move). The recompute never closes an issue (hivecommons/hive#25910).
+	StaleCoversRestaged int
 }
 
 // issueStageRESTCaller tags the writes for /api/gh-rate-limits.
@@ -821,7 +827,25 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 		in = client.withLedgerCover(in)
 		d := issueStageDecision(in, prStage)
+		// 040 is "an open PR covers this issue" (hivecommons/hive#25910):
+		// recompute it from the PRs that are open NOW, every pass, before
+		// the label is written or kept on the ledger's word alone. A row
+		// whose every covering PR merged or closed is restaged per its
+		// remaining ask; a row with an open cover, an unreadable answer or
+		// an exemption (hive/keep-open, the tracker rest) is left as
+		// derived.
+		if client.recomputeStaleCover(ctx, &in, d, logger) {
+			res.StaleCoversRestaged++
+			d = issueStageDecision(in, prStage)
+		}
 		stage, covered, reason := d.Stage, d.Covered, d.Reason
+		// hive/keep-open pins a covered issue where the operator put it
+		// (#25910): whatever the derivation says, the 040 stays until a
+		// person removes the label. A hold (005) and the stageless
+		// terminal states outrank the pin.
+		if keepOpenPinsCover(in.Labels, stage) {
+			stage, covered, reason = stagelabels.CoveredByPR, false, reasonCoverKeptOpen
+		}
 		var want stagelabels.Desired
 		var tr stagelabels.Transition
 		var triageYielded bool

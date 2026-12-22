@@ -77,6 +77,10 @@ type issueStageServer struct {
 	openPRs     []map[string]any
 	openPRsFail bool
 	pullsCalls  int
+	// pullTruth is what a cross-repository GET /repos/<other>/pulls/N
+	// answers (the 040 recompute's fresh read of a covering PR in another
+	// repository, hivecommons/hive#25910); an unseeded number is a 404.
+	pullTruth map[int]map[string]any
 	// timelines is what GET /issues/N/timeline reports per issue (empty by
 	// default); timelineGets counts the reads.
 	timelines    map[int][]map[string]any
@@ -91,7 +95,7 @@ type issueStageServer struct {
 
 func newIssueStageServer(t *testing.T) *issueStageServer {
 	t.Helper()
-	s := &issueStageServer{added: map[int][]string{}, removed: map[int][]string{}, comments: map[int]int{}, truth: map[int][]string{}, gets: map[int]int{}, prs: map[int]bool{}, subIssues: map[int][]subIssueRef{}, closers: map[int]int{}, closed: map[int]string{}, bodies: map[int]string{}, prBodies: map[int]string{}, prBases: map[int]string{}, prAuthors: map[int]string{}, prPatches: map[int]string{}, commentBodies: map[int][]string{}, closeFails: map[int]bool{}}
+	s := &issueStageServer{added: map[int][]string{}, removed: map[int][]string{}, comments: map[int]int{}, truth: map[int][]string{}, gets: map[int]int{}, prs: map[int]bool{}, subIssues: map[int][]subIssueRef{}, closers: map[int]int{}, closed: map[int]string{}, bodies: map[int]string{}, prBodies: map[int]string{}, prBases: map[int]string{}, prAuthors: map[int]string{}, prPatches: map[int]string{}, commentBodies: map[int][]string{}, closeFails: map[int]bool{}, pullTruth: map[int]map[string]any{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		path, _ := url.PathUnescape(r.URL.Path)
@@ -159,6 +163,25 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 		}
 		const prefix = "/repos/acme/widgets/"
 		if !strings.HasPrefix(path, prefix) {
+			// A cross-repository covering-PR read (the 040 recompute,
+			// hivecommons/hive#25910): serve /repos/<other>/pulls/N from
+			// pullTruth, or 404 an unseeded number (the PR is not there to
+			// be read; the caller fails closed on it). Anything else from
+			// another repo stays unexpected.
+			if r.Method == http.MethodGet && strings.Contains(path, "/pulls/") {
+				if num, err := strconv.Atoi(path[strings.LastIndex(path, "/pulls/")+len("/pulls/"):]); err == nil {
+					s.mu.Lock()
+					truth := s.pullTruth[num]
+					s.mu.Unlock()
+					if truth != nil {
+						_ = json.NewEncoder(w).Encode(truth)
+					} else {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+					}
+					return
+				}
+			}
 			t.Errorf("unexpected request %s %s", r.Method, path)
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -168,9 +191,14 @@ func newIssueStageServer(t *testing.T) *issueStageServer {
 		defer s.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(rest, "pulls/") && !strings.Contains(strings.TrimPrefix(rest, "pulls/"), "/"):
-			// The claim-ledger backfill's liveness read of a covering PR:
-			// every PR this fake knows is open and unmerged.
+			// The claim-ledger backfill's and the 040 recompute's liveness
+			// read of a covering PR: open and unmerged unless pullTruth
+			// seeded another state for the number.
 			pr, _ := strconv.Atoi(strings.TrimPrefix(rest, "pulls/"))
+			if truth := s.pullTruth[pr]; truth != nil {
+				_ = json.NewEncoder(w).Encode(truth)
+				break
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": pr, "state": "open", "merged": false})
 		case r.Method == http.MethodPatch && strings.HasPrefix(rest, "pulls/"):
 			pr, _ := strconv.Atoi(strings.TrimPrefix(rest, "pulls/"))
