@@ -270,8 +270,12 @@ services:
     container_name: hive-${TARGET_REPO_NAME}
     restart: unless-stopped
     ports:
+      # SECURITY: only the authenticating dashboard port is published, matching
+      # src/docker-compose.yaml. :7681 (the raw writable ttyd terminal) is
+      # intentionally NOT published — the terminal is reached through
+      # :3001/terminal, which authenticates first. Publishing 7681 exposed an
+      # unauthenticated shell into the credential-holding container (#26078).
       - "3001:3001"
-      - "7681:7681"
     volumes:
       - ./hive-${TARGET_REPO_NAME}.yaml:/etc/hive/hive.yaml:ro
       - hive-data:/data
@@ -339,7 +343,9 @@ if $HEALTH_OK; then
   log "Hive is running!"
   log ""
   log "  Dashboard:  http://${LXC_IP}:3001"
-  log "  Terminal:   http://${LXC_IP}:7681"
+  # :3001/terminal is the authenticated proxy path to the ttyd terminal
+  # (src/proxy/README.md); the raw :7681 port is deliberately not published.
+  log "  Terminal:   http://${LXC_IP}:3001/terminal"
   log "  Container:  docker logs -f hive-${TARGET_REPO_NAME}"
   log ""
   log "  Target:     ${TARGET_REPO}"

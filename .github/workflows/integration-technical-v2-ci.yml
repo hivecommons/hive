@@ -308,6 +308,8 @@ jobs:
       run: bash deploy/test_standalone_service_contract.sh
     - name: Quadlet published-port boundary (#4375)
       run: bash deploy/test_quadlet_port_boundary.sh
+    - name: Setup-script published-port boundary (#26078)
+      run: bash deploy/test_setup_script_port_boundary.sh
     - name: Quadlet config-coupling contract (#4367)
       run: bash deploy/test_quadlet_config_contract.sh
     - name: Documented Compose quick start contract (#4477)
