@@ -73,3 +73,39 @@ func TestIntegrationPinnedPolicyValidationAndIdentity(t *testing.T) {
 		t.Fatal("duplicate policies accepted")
 	}
 }
+
+// The journal lock settings default to the values the lock had as constants,
+// are filled by Effective, and are bounded: the stale threshold may not go
+// below the minimum the takeover reasoning needs.
+func TestIntegrationLockTimingDefaultsAndBounds(t *testing.T) {
+	effective := (IntegrationOrchestrationConfig{}).Effective()
+	if effective.LockWait != DefaultIntegrationLockWait || effective.LockStaleAfter != DefaultIntegrationLockStaleAfter {
+		t.Fatalf("defaults = %s %s", effective.LockWait, effective.LockStaleAfter)
+	}
+	if DefaultIntegrationLockWait != 2*time.Second || DefaultIntegrationLockStaleAfter != 2*time.Minute {
+		t.Fatal("the defaults must stay the values the lock shipped with")
+	}
+	kept := IntegrationOrchestrationConfig{LockWait: 5 * time.Second, LockStaleAfter: 10 * time.Minute}.Effective()
+	if kept.LockWait != 5*time.Second || kept.LockStaleAfter != 10*time.Minute {
+		t.Fatalf("configured values must be kept: %s %s", kept.LockWait, kept.LockStaleAfter)
+	}
+	for _, good := range []IntegrationOrchestrationConfig{
+		{LockWait: MinIntegrationLockWait, LockStaleAfter: MinIntegrationLockStaleAfter},
+		{LockWait: MaxIntegrationLockWait, LockStaleAfter: MaxIntegrationLockStaleAfter},
+	} {
+		if err := good.Validate(); err != nil {
+			t.Fatalf("%+v at the edge of its range refused: %v", good, err)
+		}
+	}
+	for _, bad := range []IntegrationOrchestrationConfig{
+		{LockWait: MinIntegrationLockWait - 1},
+		{LockWait: MaxIntegrationLockWait + 1},
+		{LockStaleAfter: MinIntegrationLockStaleAfter - 1},
+		{LockStaleAfter: MaxIntegrationLockStaleAfter + 1},
+		{LockWait: -time.Second},
+	} {
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "lock bounds invalid") {
+			t.Fatalf("%+v admitted: %v", bad, err)
+		}
+	}
+}
