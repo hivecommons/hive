@@ -1,0 +1,1 @@
+- Contributor completion checks no longer treat a merged pull request that explicitly leaves an issue open, or that pull request's commit, as proof the issue is finished ([hive#25856](https://github.com/hivecommons/hive/issues/25856)).

@@ -11,6 +11,55 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.0)
+
+### Added
+
+- Contributor relays now report when their process started, and the hub records it as `relay_started_at` on every `relay_connected` audit row, so an operator can tell a relay that restarted (and lost its task) from one that only lost its socket ([#25839](https://github.com/hivecommons/hive/issues/25839)).
+
+## 2026-12-22 (v6.360.1)
+
+### Fixed
+
+- The Needs human list excludes author-stage PRs whose only blocker is CI, editable fork PRs the hive can supersede, and review questions whose recorded answer leaves the next action with the hive or another account. Owner-authored `requires_human` holds with the author's own recorded approval now read "Waiting on a second trusted account", returning to the operator's turn after three days if none approves (nothing notifies that account), and the opt-in delegate can default-approve verified heads — ones with no open question, or whose question is answered by the recorded approval of a person other than the PR's author — never on a PR the owner authored, question or no question, where the second trusted account's approval stays a person's ([#25370](https://github.com/hivecommons/hive/issues/25370), [#25366](https://github.com/hivecommons/hive/issues/25366)).
+- Hive activity monitor: the **Since** filter now names and honours its basis. Bare choices (`Opened over 1 hour` / `1 day` / `1 week`) measure the item's own age from when it was opened — the default, and stable when the stage label is rewritten; new `In stage over 1 hour` / `1 day` choices measure time in the current stage for operators who want that view. Rows with no readable timestamp for the chosen basis are left out rather than guessed, and the count badge and section line now come from the same filtered rows as the list under a Since choice. Old `am.age=1h` links and saved filters keep working and now mean item age, and a hub Fleet activity board link keeps the same `am.age` keys — the hub normalises them so the link survives, but does not filter by age (the digest carries no timestamps; the key stays in the URL for the spoke) ([#25843](https://github.com/hivecommons/hive/pull/25843)).
+
+## 2026-12-22 (v6.360.0)
+
+### Added
+
+- Clanker reviewers now show real-time progress on the Review chevron: `POST /api/contribute/review-verdict` accepts `post_comment:false` to record one perspective verdict per call (same head binding, validator, duplicate guard and receipts), so the Activity Monitor advances one perspective at a time, 0/5 to 5/5, while the reviewer works; the submission that completes the head's coverage posts the one aggregated comment, and its response reports `comment_deferred` until then. `GET /api/contribute/review-verdict` answers the read-only capability probe `{ok, post_comment}` so a client can detect the option before delivering a set, and a suppressed repeat whose aggregated comment failed to post recovers it (`status:"comment_recovered"`). `bin/hive-review-verdict.sh --progressive` delivers a perspective set that way and falls back to the single combined call on a hive that predates the option ([#25848](https://github.com/hivecommons/hive/pull/25848)).
+
+## 2026-12-22 (v6.359.4)
+
+### Fixed
+
+- The activity board's PR-in-progress chevron no longer implies a worker on a red PR that no live runner holds: recorded claim or kick evidence with nothing in the left menu's worker roster now reads *Needs remediation · unclaimed · next: …*, and a live holder is named in the panel's own words (*Remediating · @alice's guide clanker*). The holder lookup prefers the roster row that reports the fix (kind *fix-pr* or state *remediating*), so a reviewer row on the same PR — which the role-ascending roster sorts ahead of the fixer — no longer masks a live fixer into *unclaimed*; a relay carrying both a primary task and a fix task on one target lists the fix. A relay's fix-pr item also carries the state word *remediating*, so the board chip and the left-menu row agree for the same claim ([#25813](https://github.com/hivecommons/hive/pull/25813)).
+- The scanner worker's REST poll now claims only the lane sources the contribution websocket cannot serve (`rework_author_owned`, the author-owned PRs returned at `stage/072-returned-to-contributor`), so a scanner fleet that is otherwise idle on its relay picks up returned rework instead of reporting zero work while the lane offers nine items, and issue and fix work stays on the websocket rather than being double-pulled. The worker also registers through `POST /api/contribute/worker-presence` for its whole life, so an idle scanner now appears in All agents with a heartbeating row instead of zero presence rows, and every exit path (completed, failed, abandoned on stop, or a turn that ends without pushing) releases both the hub claim and its reported item; `HIVE_SCANNER_REST_SOURCES=*` restores all-lane behaviour for a pod with no relay.
+
+### Security
+
+- ioscan now withholds comments that forge GitHub-native and pipeline-native trust artifacts — typeset CI check-run reports, approval commit trailers, CODEOWNERS authority claims, platform verified badges and imitation audit-log lines — none of which any rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#25901](https://github.com/hivecommons/hive/issues/25901)).
+
+## 2026-12-22 (v6.359.3)
+
+### Fixed
+
+- The Activity monitor no longer says the scanner will pick up an issue that the contributor queue holds back because several pull requests already merged or closed on it. The row now names the maintainer and the two ways forward: close it, or add `hive: churn-triaged` ([#25797](https://github.com/hivecommons/hive/issues/25797)).
+
+## 2026-12-21 (v6.359.2)
+
+### Fixed
+
+- Delegated PR decisions now tell administrators to verify branch protection when that is what the reviewer asked, instead of asking them to rotate a secret. The owner decision is still required.
+
+## 2026-12-21 (v6.359.1)
+
+### Changed
+
+- Activity-monitor rows in `stage/005-excluded` now read as ordinary open work: `Open · <reason>` (held, blocked, umbrella, tracker, filtered, held for a person, or open for discussion) through the same qualifier helper as every other open row, instead of "Out of the pipeline". The classification, the bucket's membership and the stage ladder are unchanged, the reason stays visible in the row word and detail, and the row keeps its stage number so it sorts and pages among open rows rather than sinking below a blank stage. Held items keep their existing `Open · hold` treatment.
+- The Activity Monitor now says a merge-train member's state in plain words on its row, beside the train rail — "merge train · front", "merge train · rebase possible", "merge train · rebasing" and "merge train · rebase failed · needs a person" — instead of leaving the operator to read a rail accent and a bare position ([#15117](https://github.com/hivecommons/hive/issues/15117)). The phrases come from one table keyed by the merge-train state the hive already records, so a new state cannot reach the board as a slug; rows the lane holds out of the train (a duplicate, a claim conflict, an admitted candidate) keep their own existing words — the gate pill and the overlap badge — and only presentation changed: admission order, rebase attempts and governor settings are untouched.
+
 ## 2026-12-21 (v6.359.0)
 
 ### Added

@@ -4594,6 +4594,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	h.auditRelay(s.contributor, agentaudit.AuditRelayConnected, nil,
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
 		"relay_version", auditRelayText(declared.RelayProtocolVersion),
+		"relay_started_at", auditRelayText(declared.RelayStartedAt),
 		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
 
 	h.logger.Info("[contribute-ws] authenticated",
