@@ -326,7 +326,9 @@ func withheldFilteredKey(reason string) string {
 		return filterInFlight
 	case withheldReasonCooldown:
 		return filterCooldown
-	case withheldReasonNoWorkNeeded:
+	case withheldReasonNoWorkNeeded, withheldReasonPRSuperseded, withheldReasonPRNoWorkNeeded:
+		// The fix lanes' nothing-to-push withholds are the same class as an
+		// issue's standing verdict: a worker already said there is no work.
 		return filterNoWorkVerdict
 	case withheldReasonFailureCooldown:
 		return filterFailureCooldown
@@ -416,6 +418,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "the reviewer's own pull request"
 	case withheldReasonReviewNotGranted:
 		return "repository not in the review grant"
+	case withheldReasonPRSuperseded:
+		return "reported superseded"
+	case withheldReasonPRNoWorkNeeded:
+		return "nothing to push at this head"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

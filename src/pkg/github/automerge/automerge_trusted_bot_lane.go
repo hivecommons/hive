@@ -15,6 +15,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/cistatus"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -101,7 +102,7 @@ func (c *Engine) reviewVerdictGateForLane(ctx context.Context, displayRepo, owne
 // Both outcomes log once per repo per check per hour. The verdict is
 // returned unchanged when the shape does not apply.
 func (c *Engine) recheckRequiredCheckNeverReported(ctx context.Context, displayRepo, owner, repo, branch string, pr *gh.PullRequest, number int, headSHA string, headPushedAt time.Time, ci hgithub.CommitCIState, reason string) (bool, string, error) {
-	if c == nil || !strings.HasPrefix(reason, requiredCheckMissingPrefix) || !ci.RequiredFromConfig || len(ci.MissingRequired) == 0 {
+	if c == nil || !cistatus.IsRequiredCheckMissing(reason) || !ci.RequiredFromConfig || len(ci.MissingRequired) == 0 {
 		return false, reason, nil
 	}
 	if lane, ok := c.sweepLaneForAuthor(hgithub.SafeGetLogin(pr.GetUser())); !ok || lane != laneTrustedBot {

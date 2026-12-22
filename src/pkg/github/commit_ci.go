@@ -800,7 +800,12 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		sort.Strings(st.MissingRequired)
 		sort.Strings(st.SkippedByDesign)
 		if len(st.MissingRequired) > 0 {
-			block("required-check-missing:" + st.MissingRequired[0])
+			// A context the drift guard proved no workflow publishes is not
+			// CI still running; say so, so the board stops reading it as a
+			// flake (hivecommons/pluk: protection required `test (22)` but
+			// the workflow only ever published `test (ubuntu-latest, 22)`).
+			// cistatus.RequiredCheckMissingReason applies the refinement.
+			block(cistatus.RequiredCheckMissingReason(owner+"/"+repo, st.MissingRequired[0]))
 		}
 	}
 

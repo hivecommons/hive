@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.364.0)
+
+### Added
+
+- The Activity Monitor/HAM board now shows movement: a row that arrives flashes once and settles, and a row that leaves the board (merged, closed, or otherwise gone from it) stays in place, visibly marked, for a moment before it drops instead of the list silently reflowing. Only actual arrivals and departures animate (the first paint, filter/sort/paging changes and mere re-sorts stay still), a visually hidden "new"/"removed" word carries the meaning for screen readers, and readers who prefer reduced motion get a static tint with no animation.
+
+### Fixed
+
+- A restart no longer brings merged PRs and closed issues back onto the board as open rows. The snapshot a starting hive serves until its first full scan (`last-actionable.json`) was written only by the reconcile pass, every 15 minutes by default, while webhook updates changed the in-memory copy alone, so after an upgrade the activity monitor, Overview and review queue rolled back by up to a reconcile interval: PRs that had merged minutes earlier reappeared as "waiting for a review verdict" beside their approved review, and reviewers were offered merged heads. Webhook patches and PR-claim filters are now written back within 15 seconds, one write per window. ([#26000](https://github.com/hivecommons/hive/issues/26000))
+
 ## 2026-12-22 (v6.363.1)
 
 ### Fixed

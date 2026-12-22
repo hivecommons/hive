@@ -323,6 +323,11 @@ type clankerRoleClaimRequest struct {
 	// the settlement compares against: a different head on the item (a real
 	// new CI failure) clears the settlement and re-offers it.
 	HeadSHA string `json:"head_sha,omitempty"`
+	// SupersededBy names the merged pull request that carries this pull
+	// request's change ("owner/repo#123", "#123" or its URL), on a release
+	// whose outcome is "superseded" (clanker_lane_no_work.go). The hive
+	// verifies it; it never closes on this field alone.
+	SupersededBy string `json:"superseded_by,omitempty"`
 }
 
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
@@ -337,6 +342,14 @@ type clankerRoleClaimRequest struct {
 // lane answer never advertises a number the store no longer applies. ttl is a
 // fixed lifetime for a store built directly (newClankerLaneClaimStoreWithTTL).
 type clankerLaneClaimStore struct {
+	// fixerExclusionMu makes "one PR, one fixer" atomic across the two
+	// channels that hand out PR fix work: a role-work lane claim and a fix
+	// queue dispatch each decide under it, so neither can be granted while
+	// the other is being written. It is taken BEFORE mu, never under it
+	// (fixer_exclusivity.go carries the whole lock order,
+	// hivecommons/hive#25978).
+	fixerExclusionMu sync.Mutex
+
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
 	now       func() time.Time
@@ -349,6 +362,10 @@ type clankerLaneClaimStore struct {
 	settleWindow  time.Duration
 	releaseLog    []clankerLaneReleaseRecord
 	releaseLogMax int
+	// noWork holds the nothing-to-push outcomes fixers reported on pull
+	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
+	// fix lanes withhold a head that carries one until the head moves.
+	noWork map[string]clankerLaneNoWork
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
@@ -1176,6 +1193,12 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			continue
 		}
 		queued[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)] = true
+		if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.HeadSHA, it.Title, it.URL); held {
+			// A fixer already found nothing to push on this head
+			// (hivecommons/hive#25979): named, not offered again.
+			withheld = append(withheld, row)
+			continue
+		}
 		item := clankerRoleWorkItem{
 			Source:       source,
 			Role:         role,
@@ -1201,6 +1224,9 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// has no live relay here (measured live, 2026-12-21). Items already queued
 	// above are not listed twice.
 	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(ctx, role, queued, now)
+	// A rework row a relay is already fixing from the fix queue names that
+	// relay as its holder, read live (hivecommons/hive#25978).
+	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
 	return items, withheld
@@ -1731,6 +1757,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// carries, so a worker skips it instead of retrying the claim.
 			extra["withheld_reason"] = withheldReason
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(withheldReason)
+		} else if rec, ok := s.clankerLaneClaims().noWorkAtHead(s.canonicalLaneRepo(req.Repo), req.Number, ""); ok && lane.Kind == clankerLaneIssues {
+			// A fixer reported nothing to push on this pull request and its
+			// head has not moved: say so, as the listing's withheld row does.
+			extra["withheld_reason"] = rec.withheldReason()
+			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(rec.withheldReason())
 		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
 		return
@@ -1748,6 +1779,27 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "settling", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": canonicalRepo, "number": req.Number,
 		})
+		return
+	}
+	// One PR, one fixer, whichever channel it came through
+	// (hivecommons/hive#25978). A fixing claim is refused as held, by name,
+	// while a relay is working the same pull request from the fix queue or
+	// another role's lane holds a fixing claim on it. The check and the take
+	// below are one step under the fixer exclusion lock, which the fix
+	// queue's booking takes too, so a claim and a dispatch of one PR at the
+	// same instant cannot both be granted. A review-lane claim is a
+	// different kind of work and is not checked. The lock is released when
+	// the handler returns: the answer it writes last is a small buffered
+	// JSON body, not a wait on the client.
+	fixer, viaFixQueue, unlockFixers := s.lockLaneFixClaim(lane.Kind, role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance))
+	defer unlockFixers()
+	if fixer != nil {
+		unlockFixers()
+		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
+		if viaFixQueue {
+			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		writeClaimResult(w, "held", clankerLaneClaim{}, fixer, heldExtra)
 		return
 	}
 	// Capacity is the relay's fan-out when it advertised one, still bounded
@@ -1809,7 +1861,9 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 // Outcome is advisory ("completed", "failed", "abandoned"); the result itself
 // is recorded where the hive already records it for the role: the review
 // verdict artifact for the reviewer lane, the pushed head's checks for the CI
-// lane, the forge for an issue lane.
+// lane, the forge for an issue lane. Two outcomes are acted on, on an issue
+// lane's pull request items: "superseded" and "no_work_needed"
+// (recordLaneNoWorkOutcome, hivecommons/hive#25979).
 func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Request) {
 	req, ok := decodeClankerRoleClaimRequest(w, r)
 	if !ok {
@@ -1837,6 +1891,11 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"reason":   strings.TrimSpace(req.Reason),
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
+	}
+	if status == "released" {
+		if noWork := s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder); noWork != nil {
+			extra["no_work"] = noWork
+		}
 	}
 	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
 	case clankerLaneReviewQueue:

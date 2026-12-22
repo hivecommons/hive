@@ -11,6 +11,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -332,7 +333,8 @@ func (c *Engine) preparationRefreshCIInFlight(ctx context.Context, owner, repo s
 	if err != nil || !requirementsKnown || st.Green {
 		return false
 	}
-	return stageengine.ClassifyCIReason(st.Reason) == stageengine.CIReasonPending || strings.HasPrefix(st.Reason, "required-check-missing:")
+	return stageengine.ClassifyCIReason(st.Reason) == stageengine.CIReasonPending ||
+		cistatus.IsRequiredCheckMissing(st.Reason)
 }
 
 // preparationBaseDeltaOverlaps reports whether the base commits between

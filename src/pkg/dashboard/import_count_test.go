@@ -148,8 +148,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and cycle counter the tracker row's stall_cycles fields and the
 	// stall-budget sweep read so a reason that keeps returning an item
 	// terminates in adopt, reroute or needs-human instead of ping-ponging
-	// (hivecommons/crux#210).
-	const maxDashboardInternalImports = 97
+	// (hivecommons/crux#210), plus pkg/checkdrift, the leaf snapshot of the
+	// last required-check drift sweep whose Findings() the /api/health/deep
+	// and health summary rows render so the board reads the same
+	// required/published pair the sweep recorded (hivecommons/pluk).
+	const maxDashboardInternalImports = 98
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
