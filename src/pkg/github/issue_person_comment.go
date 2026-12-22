@@ -371,23 +371,15 @@ func extractUnparkAcceptedDecision(body string) string {
 	return ""
 }
 
-// standingUnparkDecisionFromComments returns the decision recorded in the
-// newest trusted accepted un-park reply (unparkAcceptedMarker) when no
+// standingUnparkDecisionRecordFromComments returns the decision recorded in
+// the newest trusted accepted un-park reply (unparkAcceptedMarker) when no
 // maintainer (OWNER, MEMBER or COLLABORATOR) commented after it
-// (hivecommons/hive#23238). Returns "" when there is no such reply or a
-// maintainer commented later.
-func (c *Client) standingUnparkDecisionFromComments(comments []*gh.IssueComment) string {
-	decided, _ := c.standingUnparkDecisionRecordFromComments(comments)
-	return decided
-}
-
-// standingUnparkDecisionRecordFromComments is
-// standingUnparkDecisionFromComments with the instant the hive's accepted
-// reply was posted, which is when the direction dates from: evidence older
-// than it (a merged pull request, a no_work_needed verdict, a tracker's
-// covered remainder) was known when the owner gave the direction and does
-// not answer it (hivecommons/hive#25980). The time is zero exactly when the
-// decision is "".
+// (hivecommons/hive#23238), with the instant that reply was posted, which is
+// when the direction dates from: evidence older than it (a merged pull
+// request, a no_work_needed verdict, a tracker's covered remainder) was
+// known when the owner gave the direction and does not answer it
+// (hivecommons/hive#25980). Returns "" and the zero time when there is no
+// such reply or a maintainer commented later.
 func (c *Client) standingUnparkDecisionRecordFromComments(comments []*gh.IssueComment) (string, time.Time) {
 	var decided string
 	var decidedAt time.Time
