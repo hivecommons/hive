@@ -18,17 +18,18 @@
 # with the contributor's own token, so no hive route sees the write and the
 # hive cannot stop a scheduled run. This script is therefore the control
 # point: before it stages a credential or starts a turn it asks the hive
-#   GET /api/contribute/producer-allowed?role=<role>&kind=<produce|drain>
+#   GET /api/contribute/producer-allowed?role=<role>
 # and starts nothing unless the answer is allowed=true. While Drain mode is on
 # the answer is allowed=false with refusal=producer_drain, and the run exits 0
 # with status=drained: a skipped run is the intended outcome, not a failure,
 # so the scheduler does not retry it. The next scheduled run asks again, so
 # producers resume by themselves when Drain mode ends.
 #
-# HIVE_PRODUCER_TURN_KIND says what the turn does: "produce" (default) files
-# new work; "drain" only removes work (a duplicate consolidation sweep). The
-# hive admits a "drain" turn during Drain mode only for a role it classifies
-# as resolving work; anything else is treated as a producing turn.
+# The hive answers from the ROLE's class, not from the fact that this script
+# was the launcher: a role that produces work is refused while Drain mode is
+# on, and a role that resolves work (dedupe, the duplicate consolidation
+# sweep, for example) or one on the hive's Drain exempt list is allowed and
+# its turn runs as usual. Nothing has to be set on the job to tell them apart.
 #
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
@@ -44,11 +45,6 @@ PROMPTS_DIR="${HIVE_PRODUCER_PROMPTS_DIR:-/opt/clanker-prompts}"
 WORK="${HIVE_PRODUCER_WORK_DIR:-/work}"
 TURN_TIMEOUT_S="${HIVE_PRODUCER_TURN_TIMEOUT_S:-2400}"
 MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
-TURN_KIND="${HIVE_PRODUCER_TURN_KIND:-produce}"
-case "$TURN_KIND" in
-  produce|drain) ;;
-  *) TURN_KIND="produce" ;;
-esac
 TURN_LOG="$CFG/producer-turn.log"
 
 result() { # result <status> <exit-code> [extra]
@@ -136,7 +132,7 @@ echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys
 #                                        for, so the turn is not started blind
 DRAIN_JSON="$CFG/producer-allowed.json"
 DRAIN_CODE="$(curl -sS -o "$DRAIN_JSON" -w '%{http_code}' \
-  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE&kind=$TURN_KIND" 2>/dev/null || echo 000)"
+  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE" 2>/dev/null || echo 000)"
 rm -f "$HDR"
 drain_field() { # drain_field <dotted.key> ; one line, "" when absent or unreadable
   python3 -c 'import json,sys
@@ -158,12 +154,18 @@ else
       DRAIN_UNTIL="$(drain_field drain.until)"
       DRAIN_WHY="$(drain_field drain.reason)"
       echo "[producer] Drain mode is on: not starting a $ROLE turn. ${DRAIN_REASON:-the hive gave no reason}"
-      result drained 0 "kind=$TURN_KIND until=${DRAIN_UNTIL:-none} reason=${DRAIN_WHY:-none}"
+      result drained 0 "until=${DRAIN_UNTIL:-none} reason=${DRAIN_WHY:-none}"
     fi
     echo "[producer] hive refused a $ROLE producer turn: ${DRAIN_REASON:-unparseable producer-allowed answer}"
     result refused 2 "reason=${DRAIN_REASON:-unparseable-producer-allowed-answer}"
   fi
-  echo "[producer] producer check passed: $ROLE ($TURN_KIND turn)"
+  DRAIN_ON="$(drain_field drain.engaged)"
+  if [ "$DRAIN_ON" = "True" ]; then
+    DRAIN_CLASS="$(drain_field queue_effect)"
+    DRAIN_EXEMPT="$(drain_field exemption)"
+    echo "[producer] Drain mode is on, and the hive allows this $ROLE turn (class=${DRAIN_CLASS:-unknown}${DRAIN_EXEMPT:+ exemption=$DRAIN_EXEMPT})"
+  fi
+  echo "[producer] producer check passed: $ROLE"
 fi
 
 # ── GitHub credential: the gh wrapper's own token-cache mechanism ──
