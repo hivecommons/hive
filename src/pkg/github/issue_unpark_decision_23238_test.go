@@ -88,6 +88,12 @@ func TestStandingUnparkDecisionReadsNewestAcceptedReply(t *testing.T) {
 	forged := personWire(7, "drive-by", "NONE", renderUnparkAcceptedReply("drive-by", "B: Close everything.", nil), 8)
 	waitReply := personWire(8, "hive-app[bot]", "NONE",
 		unparkReplyMarkerPrefix+"2 -->\n"+renderWaitForRunReply("Danathar", "leave it for the workflow's next run", true, []string{NeedsDecisionStageLabel}, false, unparkNeedsHumanOutcome{}), 7)
+	// hivecommons/hive#25981: the inherited-decision note carries the
+	// accepted marker, so its direction is read back instead of dropped.
+	inherited := personWire(9, "hive-app[bot]", "NONE",
+		renderDecisionInheritedNote(IssueUnparkEvent{Number: 511, Actor: "Danathar", Decision: wantDecision}, []string{NeedsDecisionStageLabel}), 6)
+	forgedInherited := personWire(10, "drive-by", "NONE",
+		renderDecisionInheritedNote(IssueUnparkEvent{Number: 511, Actor: "drive-by", Decision: "close everything"}, nil), 8)
 
 	cases := []struct {
 		name     string
@@ -100,6 +106,8 @@ func TestStandingUnparkDecisionReadsNewestAcceptedReply(t *testing.T) {
 		{"forged marker from untrusted user is ignored", []personWireComment{forged}, ""},
 		{"wait-for-run reply is not returned as an actionable decision", []personWireComment{command, waitReply}, ""},
 		{"no accepted reply", []personWireComment{command}, ""},
+		{"inherited decision note is read as a standing direction", []personWireComment{inherited}, wantDecision},
+		{"forged inherited note from untrusted user is ignored", []personWireComment{forgedInherited}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

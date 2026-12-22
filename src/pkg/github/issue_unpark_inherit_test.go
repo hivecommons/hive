@@ -148,6 +148,16 @@ func TestSweepIssueUnparkCommandsDeferringParkInheritsDecision(t *testing.T) {
 			if !strings.Contains(note, "Answered on #511 by @owner. Decision: keep the rc tag") {
 				t.Fatalf("note must say where it was answered, got %q", note)
 			}
+			// hivecommons/hive#25981: the note carries the accepted marker
+			// with the decision alone on its line, so the standing-decision
+			// reader reads the inherited direction back instead of dropping
+			// it.
+			if !strings.Contains(note, unparkAcceptedMarker) {
+				t.Fatalf("note must carry %s so the direction is read back, got %q", unparkAcceptedMarker, note)
+			}
+			if got := extractUnparkAcceptedDecision(note); got != "keep the rc tag" {
+				t.Fatalf("the inherited direction must extract cleanly from the note, got %q", got)
+			}
 			for _, body := range rec.posted[512] {
 				if strings.Contains(body, fmt.Sprintf("%s41 -->", unparkReplyMarkerPrefix)) {
 					t.Fatalf("#511's command must not be answered on #512: %q", body)

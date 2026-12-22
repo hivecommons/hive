@@ -160,9 +160,18 @@ func (c *Client) inheritDeferredDecisions(ctx context.Context, displayRepo, owne
 	}
 }
 
+// renderDecisionInheritedNote records a decision inherited from the issue's
+// blocker. It carries unparkAcceptedMarker, as the other accepted replies do,
+// with the decision alone on its `Decision: ` line: the standing-decision
+// reader (standingUnparkDecisionFromComments) reads the direction back from
+// that marker, so the agent that works this issue carries it out instead of
+// re-parking the question the blocker already answered
+// (hivecommons/hive#25981). The note's own prose stays off the decision line
+// so the extracted direction is the text and nothing else.
 func renderDecisionInheritedNote(from IssueUnparkEvent, removed []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\nAnswered on #%d by @%s. Decision: %s\n\nThis issue deferred to that decision, so it takes the same answer", decisionInheritedMarker, from.Number, from.Actor, from.Decision)
+	fmt.Fprintf(&b, "%s\n%s\nAnswered on #%d by @%s. Decision: %s\n\n", decisionInheritedMarker, unparkAcceptedMarker, from.Number, from.Actor, from.Decision)
+	fmt.Fprintf(&b, "This issue deferred to that decision, so it takes the same answer")
 	if len(removed) > 0 {
 		fmt.Fprintf(&b, " and %s came off", quoteLabelsProse(removed))
 	}

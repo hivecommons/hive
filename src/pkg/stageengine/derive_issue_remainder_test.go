@@ -60,6 +60,43 @@ func TestDeriveIssueRemainderCoveredRestsCovered(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25981: an owner direction outranks the covered rest. A
+// maintainer's `/hive decision` applied `approved-direction` to a covered
+// tracker - a decision that work remains on the issue itself - and the
+// covered-remainder rest still parked it at 040, so every stage-010 offering
+// (the contributor queue that requires exactly that direction) never offered
+// it. With the direction on, the issue derives its ordinary unclaimed stage;
+// the fact stays set, so the good-first-issue sweep keeps its covered skip.
+func TestDeriveIssueRemainderCoveredYieldsToOwnerDirection(t *testing.T) {
+	cases := []struct {
+		name  string
+		mut   func(f *Facts)
+		stage stagelabels.Stage
+	}{
+		{"an owner direction restores the actionable stage", func(f *Facts) {
+			f.Issue.RemainderCovered = true
+			f.Issue.ApprovedDirectionLabel = "approved-direction"
+		}, stagelabels.Actionable},
+		{"an owner direction restores the reporter-triage stage, not 040", func(f *Facts) {
+			f.Issue.Bucket = BucketReporterTriage
+			f.Issue.TriageAwaiting = "reporter-trust gate: awaiting the triage label"
+			f.Issue.RemainderCovered = true
+			f.Issue.ApprovedDirectionLabel = "approved-direction"
+		}, stagelabels.TriageNeeded},
+		{"the rest holds without the direction", func(f *Facts) {
+			f.Issue.RemainderCovered = true
+		}, stagelabels.CoveredByPR},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DeriveIssue(derivedIssueFacts(tc.mut))
+			if d.Abstain || d.Stage != tc.stage {
+				t.Fatalf("stage = %v (abstain=%v), want %v", d.Stage, d.Abstain, tc.stage)
+			}
+		})
+	}
+}
+
 // The flap itself: the same issue, first covered by an open PR, then back
 // as an actionable row (the merged Refs claim released by the duplicate-PR
 // guard) with its remainder covered. The second derivation must keep 040 -

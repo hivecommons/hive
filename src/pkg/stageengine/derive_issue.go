@@ -314,7 +314,19 @@ func issueStage(f Facts) (stage stagelabels.Stage, covered bool, reason string) 
 		// outranks the 015 the reporter-trust bucket would derive for the
 		// same reason a covering PR does: it is a tracking state, not a
 		// gate.
-		if is.RemainderCovered {
+		//
+		// An owner direction outranks the rest (hivecommons/hive#25981):
+		// `approved-direction` is a person's decision that work remains on
+		// the issue itself, and the covered verdict says only that the
+		// tracker's items are delivered. Resting a directed issue at 040
+		// took it out of every stage-010 offering - the contributor queue
+		// that requires exactly that direction - so a maintainer's
+		// decision sat unoffered forever. The issue derives its ordinary
+		// unclaimed stage and is offered again, the enumeration carrying
+		// the direction text to the working agent; the good-first-issue
+		// sweep keeps its covered-remainder skip, which reads the fact,
+		// not the stage.
+		if is.RemainderCovered && strings.TrimSpace(is.ApprovedDirectionLabel) == "" {
 			return stagelabels.CoveredByPR, false, reasonIssueRemainderCovered
 		}
 		stage, reason := unclaimedIssueStage(is, reasonIssueActionable)
