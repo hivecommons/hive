@@ -435,8 +435,17 @@
        a trusted-author notice. No other item surface draws a second pill. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    /* 072 adoption chip (maintainer-policy, hive PR 14524): "waiting on @author (maintainer, offline 26h) — adopt?" */
+    /* 072 adoption STATUS chip (maintainer-policy, hive PR 14524): "waiting on
+       @author", "author-owned", "adoption blocked" — a description, not the
+       offer. Warn-tinted. */
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    /* The one adopt offer (2026-12-21): one word from STAGE_TRACKER_ADOPT_LABEL
+       and one danger tint from --status-error, whether it draws as the row's
+       badge, its inline lead button, its ⋯ menu item or the dialog primary.
+       No second adopt variant exists. */
+    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
+    .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     /* "held back · covered by #152": an issue the admission ladder withholds

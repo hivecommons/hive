@@ -246,6 +246,24 @@ type IssueStageInput struct {
 	// tracker evidence for an issue that would otherwise derive an
 	// unclaimed stage.
 	RemainderCovered bool
+	// DirectionAt is the enumeration's Issue.UnparkDecisionAt: when the
+	// owner direction standing on the issue was recorded, zero when it
+	// carries none (and on held and work-detail rows, which do not read
+	// it). StandingDirection is the sweep's verdict on it
+	// (withStandingDirection): the direction is on record and no pull
+	// request opened after it has covered the issue, so the stage engine
+	// stages the issue as work past the covered-remainder and likely-done
+	// rests (stageengine.IssueFacts.StandingDirection,
+	// hivecommons/hive#25980).
+	//
+	// DirectionRead is Issue.UnparkDecisionRead: the enumeration
+	// established DirectionAt this cycle. False on a row that did not read
+	// it (held and work-detail rows) and when the comment read was over
+	// budget or failed; the sweep then keeps the direction already on the
+	// stage record rather than booking "none".
+	DirectionAt       time.Time
+	DirectionRead     bool
+	StandingDirection bool
 	// TrackerSignal is set when the issue announces itself as a tracker or
 	// umbrella (label, title, task list or close_when checklist), the only
 	// issues the trackers_too auto-close policy reads (hivecommons/hive#19071).
@@ -602,7 +620,7 @@ func forgeIssueLabels(labels []string, claim *IssueClaimContext) []string {
 
 // issueStageInputFrom is the stage input for one actionable issue.
 func issueStageInputFrom(issue Issue) IssueStageInput {
-	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, ClaimAdvisory: issue.ClaimAdvisory, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman}
+	return IssueStageInput{Repo: issue.Repo, Number: issue.Number, Labels: forgeIssueLabels(issue.Labels, issue.ClaimContext), Title: issue.Title, Body: issue.Body, ClaimKind: issue.ClaimKind, ClaimedBy: issue.ClaimedBy, ClaimAdvisory: issue.ClaimAdvisory, PRStarted: issue.ClaimPRStarted, Claim: issue.ClaimContext, Children: issue.Children, AuthorKind: issueAuthorKind(issue), AuthorTrusted: issue.AuthorTrusted, DelegatesWork: hasUnfinishedDelegatedWork(issue.Body), TrackerSignal: trackerSignal(issue.Title, issue.Labels, issue.Body), SpekUmbrella: spekmarker.IsUmbrella(issue.Body), BundleDirective: ParseBundleDirective(issue.Body), UpdatedAt: issue.UpdatedAt, Assignees: issue.Assignees, Author: issue.Author, AuthorIsHuman: issue.AuthorIsHuman, DirectionAt: issue.UnparkDecisionAt, DirectionRead: issue.UnparkDecisionRead}
 }
 
 // IssueStageInputs flattens an enumeration result into one row per open
@@ -748,6 +766,11 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		if hasLegacyDecisionLabel(in.Labels) {
 			legacyCarriers[in.Repo]++
 		}
+		// The owner direction on the issue, and whether a pull request
+		// opened after it has covered the issue, are settled first: the
+		// tracker close and the stage derivation below both read the
+		// verdict (hivecommons/hive#25980).
+		in = withStandingDirection(in, store, key, logger)
 		res.ClaimedByHealed += healBackendClaimedByLabels(ctx, client, in, logger)
 		if reconcileDoneVerdictLabels(ctx, client, in, logger) {
 			res.Writes++
@@ -788,7 +811,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			}
 			awaitingChildren = true
 			res.ParentsAwaitingChildren++
-		} else if in.Children == nil && client.closeDoneTracker(ctx, in, store, key, now, logger) {
+		} else if in.Children == nil && !in.StandingDirection && client.closeDoneTracker(ctx, in, store, key, now, logger) {
 			res.TrackersClosed++
 			res.Writes++
 			res.Comments++

@@ -460,7 +460,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
-			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, now))
+			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now))
 		}
 		if it.Stage == trackerNumberClaimed {
 			it.ClaimantKind = s.stageTrackerClaimantKind(repoName, issue.Number)
@@ -590,7 +590,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			}
 			it.Caption = stageTrackerReturnedToHiveCaption(it.Caption, it.Author, requesters)
 		}
-		newState := stageTrackerNewState(it, ok, issueFilter, status.Governor, now)
+		newState := stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now)
 		if newState != nil && cfg != nil && !cfg.RepoAutoMergeEnabled(repoName) {
 			// No merge lane runs on this repo, so no stage pass will place
 			// the PR: say who lands it instead.
@@ -798,6 +798,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.CodeActivity, it.Remediation, it.Deferral, it.ReviewActivity, it.DisplayColumn, it.Caption = activityItem.CodeActivity, activityItem.Remediation, activityItem.Deferral, activityItem.ReviewActivity, activityItem.DisplayColumn, activityItem.Caption
 		stageTrackerApplyReworkOwedBy(it)
 		stageTrackerApplyTrainQueuedCaption(it)
+		stageTrackerApplyReviewGateCaption(it)
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
@@ -837,6 +838,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// their nested PRs, and before the human counts so a withheld row is not
 	// also counted as waiting on a person.
 	s.stageTrackerApplyWithheld(resp.Items, status, qualifyRepo)
+	// After link resolution (the nested PR's own stage is only known from
+	// there on): an issue may not claim coverage by PRs no lane can offer.
+	stageTrackerCoveredByUnstagedPR(resp.Items)
 	// After link resolution: the block skips a nested PR whose issue is
 	// counted, and NestedUnder is only known from here on.
 	resp.WaitingOnHuman = stageTrackerWaitingOnHuman(resp.Items)

@@ -134,6 +134,26 @@ old name).
 | Go: `prstage.MergeTrain.Sentence`, `stageTrackerMergeTrainFrontCaption`, `eta_basis` | gate reason, caption, hover | *front of the merge train (1st of 3)*, *Front of a merge train of N PRs* | *1st in the merge queue; merges next (1st of 3)*, *1st in a merge queue of N PRs* | `TestParseMergeTrainRejectsMalformed` |
 | "merge gate" in decision copy (`delegatedecision` glossary, ladder, dashboard decided/new/vocabulary) | glossary, ⋯ hints, PR comments | *the merge gate merges it once every check passes* | *the merge queue merges it …* | `TestStageTrackerDecisionGlossaryMirrorsGo` |
 
+## Contribute page model label (hivecommons/hive#25990)
+
+The Contribute page's fleet card, run history and both Live Activity views
+share one model formatter (`ccModelWithSource` in `contribute_landing.go`,
+mirrored by the Go `modelSourceLabel`). For a LiteLLM or router alias with no
+recorded upstream it used to print the lookup failure in red on every line.
+
+| Case | Before | After | Held by |
+|---|---|---|---|
+| Alias `rits/zai-org/glm-5-3`, proxy refused the lookup | *rits/zai-org/glm-5-3 · real model unknown (their LiteLLM proxy refused the lookup)*, the reason in red | *glm-5-3 · from alias rits/zai-org/glm-5-3*, the note muted; the cause and the contributor's fix in its tooltip | `TestCCModelFromAlias_FeedLine`, `TestModelSourceLabel_AliasDerived` |
+| Alias that is a bare name | *glm-5-3 · real model unknown (…)* | *glm-5-3 · from alias* | same |
+| Alias the proxy spreads over several models | *alias · real model unknown (this alias spreads requests over several models)*, red | unchanged | same, `TestCCModelStatusReasonInRed` |
+| Alias with no final segment (ends in `/`) | *alias · real model unknown (…)* | unchanged | same |
+| Recorded or proxy-resolved upstream | *alias → upstream* / *upstream via LiteLLM* | unchanged | `TestCCModelWithSource_Behaviour` |
+
+"from alias" is a display word. It is never stored as a model source and the
+name beside it is never stored as the resolved model, so rankings and
+admission read the same values as before
+(`TestAliasDerivedNameNeverCountsAsObserved`).
+
 ## Soaking rows (hivecommons/hive#15575)
 
 The owner read a soaking row as **🕓 Soaking · ready — merge sweep…**

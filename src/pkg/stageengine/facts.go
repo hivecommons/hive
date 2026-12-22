@@ -247,6 +247,20 @@ type IssueFacts struct {
 	// live claim still stages 020/030, so the fact only changes where an
 	// unclaimed issue rests.
 	RemainderCovered bool
+	// StandingDirection says the owner gave a direction on the issue (the
+	// hive's accepted `/hive decision` / `/hive approve` reply, the
+	// `approved-direction` state) and no pull request opened after it has
+	// covered the issue yet (hivecommons/hive#25980). A direction is an
+	// instruction to do work, so it outranks the two "nothing left to do
+	// here" rests an unclaimed issue can derive: the covered remainder of a
+	// tracker (RemainderCovered) and a merged pull request awaiting
+	// confirmation (LikelyDone), both of which describe evidence older than
+	// the direction. The issue derives 010 / 015 naming the direction, so
+	// the board and the scanner lane agree it is work. The enumeration
+	// resolves it (pkg/github's withStandingDirection, from the stage
+	// store's Record.StandingDirectionAt); holds, blocks, parks and a
+	// covering open pull request still outrank it.
+	StandingDirection bool
 }
 
 // ClaimFact is the live claim on an issue.

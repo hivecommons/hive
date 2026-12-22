@@ -343,6 +343,9 @@ func (h *ContributeWSHub) admissionQueueSnapshot(limit int, scope withheldScope)
 	// selectTask skips, read through the one shared definition (issueHolds,
 	// #23609).
 	ladder := h.newAdmissionLadder(time.Now(), status.Repos)
+	// An issue a lane worker holds is one selectTask skips (#26157), so the
+	// queue withholds it as in flight too.
+	h.addLaneIssueHolds(ladder.active, status.Repos)
 	if scope.collects() {
 		snap.coverage = h.admissionCoverageFromSweep(ladder.sweep)
 	}

@@ -132,6 +132,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsFunc(t, html, "stageTrackerLeadStage"),
 		jsFunc(t, html, "stageTrackerLead"),
 		jsFunc(t, html, "stageTrackerSortKey"),
+		jsFunc(t, html, "stageTrackerUnplacedStage"),
 		jsConstLine(t, html, "STAGE_TRACKER_HUMAN_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_HANDLED_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_HANDLED_NOTE"),
@@ -177,8 +178,11 @@ const stages = [
   { number: 50, label: 'Review pending', dwell_seconds: 86400 }, { number: 80, label: 'Merge gate' }, { number: 110, label: 'Merged' },
 ];
 const items = [
-  // #1: unlabelled human issue opened 2 days ago, no step yet (the "Open" step).
-  { kind: 'issue', repo: 'a/b', number: 1, title: 'Login page crashes', stage: 0, created_at: ago(2 * D), author_kind: 'human', labels: ['bug'], modifiers: [] },
+  // #1: unlabelled human issue opened 2 days ago, no step yet (the "Open"
+  // step). Genuinely New — stage 0, no record, nothing holding or blocking
+  // it — so the payload carries the "new" block the server stamps on such a
+  // row (stageTrackerNewState), which is what lets it lead the sort.
+  { kind: 'issue', repo: 'a/b', number: 1, title: 'Login page crashes', stage: 0, created_at: ago(2 * D), author_kind: 'human', labels: ['bug'], modifiers: [], new: { since: ago(2 * D), next_mover: 'hive', text: 'New · waiting for the stage-label pass (→ 010 actionable), then the scanner' } },
   // #2: clanker issue claimed 5h ago (past the 4h dwell), stage/020 + author/clanker.
   { kind: 'issue', repo: 'a/b', number: 2, title: 'Refactor scanner', stage: 20, stage_since: ago(5 * H), created_at: ago(3 * D), author_kind: 'clanker', labels: ['stage/020-claimed', 'author/clanker', 'bug'], modifiers: [] },
   // #3: hive PR in review for 30 min, needs-rebase.
@@ -275,7 +279,10 @@ assert.deepStrictEqual(stageTrackerNormalizeFilter({ kind: 'pr', repo: 'a/b' }).
 assert.deepStrictEqual(stageTrackerNormalizeFilter({ labels: ['Author/Human'] }).labels, ['author/human']);
 
 // Sorting: furthest along first (then longest on step); waiting; newest; number; direction flips.
-assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [4, 3, 2, 5, 1]);
+// A stage-less row (#1, the 000-new "Open" row) leads whatever the direction:
+// it is the newest thing on the board, not the furthest behind, and sorting
+// it last buried it several pages in (hivecommons/hive#25848).
+assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest' }))), [1, 4, 3, 2, 5]);
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'furthest', dir: 'asc' }))), [1, 5, 2, 3, 4]);
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'waiting' }))), [5, 3, 4, 1, 2], 'attention rows (stalled #5, needs-rebase #3) first, then longest wait; an unstaged item waits since it was opened');
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'waiting', dir: 'asc' }))), [3, 5, 2, 1, 4], 'ascending flips the wait order but keeps attention on top');

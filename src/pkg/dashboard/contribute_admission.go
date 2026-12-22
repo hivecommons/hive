@@ -142,6 +142,11 @@ type contributorAdmissionCandidate struct {
 	closesOnNextRun     bool
 	authorCommentedAt   time.Time
 	waitForRunDecidedAt time.Time
+	// directionAt is when the owner direction standing on the issue was
+	// recorded (ContributeWSHub.standingDirectionAt), zero when none
+	// stands. A merged-pull-request claim older than it and the churn hold
+	// do not withhold the candidate (hivecommons/hive#25980).
+	directionAt time.Time
 }
 
 // closesOnNextRunFromIssueMap reads the self-closing workflow fields the
@@ -392,7 +397,18 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 			return h.recordedVerdictDisproved(candidate.repoFull, candidate.number, claim)
 		}
 	}
-	claim, claimed := h.issueClaimedByOpenPRWithDisproof(candidate.repoFull, candidate.repoName, candidate.number, disproved)
+	// A standing owner direction (hivecommons/hive#25980): a merged claim
+	// whose evidence is older than the direction restates what the owner
+	// knew when they gave it, so it no longer withholds the issue. Tested
+	// before the disproof, which costs a forge read, and never on the
+	// self-closing workflow path, for the same reason as above.
+	discard := disproved
+	if !candidate.closesOnNextRun && !candidate.directionAt.IsZero() {
+		discard = func(claim ghpkg.IssueClaim) bool {
+			return claimPredatesDirection(claim, candidate.directionAt) || claimDisproved(disproved, claim)
+		}
+	}
+	claim, claimed := h.issueClaimedByOpenPRWithDisproof(candidate.repoFull, candidate.repoName, candidate.number, discard)
 	// A self-closing workflow issue (#21670): while its merged fix waits on
 	// the workflow's next run it is nobody's work here; once its author
 	// comments after the merge (the run failed again) the merged claim no
@@ -662,6 +678,12 @@ func (h *ContributeWSHub) issueNeedsHumanTriage(candidate contributorAdmissionCa
 	churn, ok := h.server.deps.IssueChurn(candidate.repoFull, candidate.number)
 	if !ok && candidate.repoName != "" && candidate.repoName != candidate.repoFull {
 		churn, ok = h.server.deps.IssueChurn(candidate.repoName, candidate.number)
+	}
+	// A standing owner direction answers the guard's question for every
+	// pull request that came before it: only those opened after the
+	// direction count toward the next hold (hivecommons/hive#25980).
+	if ok {
+		churn = churn.Since(candidate.directionAt)
 	}
 	if !ok || !churn.NeedsHumanTriage() {
 		return ghpkg.IssueChurn{}, false

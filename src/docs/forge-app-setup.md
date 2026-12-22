@@ -393,9 +393,11 @@ through `GET /user`, which needs the `read:user` scope. A token limited to
 specific repositories cannot carry `read:user`; Forgejo then answers that
 call with 403 and the sweep skips the repo ([#19994](https://github.com/hivecommons/hive/issues/19994)).
 The automerge sweep does not look up the token's user, so it is not affected
-by this. There are two ways out: either keep `read:user` on an all-repositories
+by this; the queue pass described below does look it up (it runs before each
+automerge pass), and without `read:user` and without `forgejo.login` it logs a
+WARN and skips every repository, so nothing is queued. There are two ways out: either keep `read:user` on an all-repositories
 token, or name the hive's own Forgejo username in `forgejo.login` so the
-close-on-merge sweep skips the lookup and uses it directly. The login is not a
+close-on-merge sweep and the queue pass skip the lookup and use it directly. The login is not a
 secret:
 
 ```yaml
@@ -421,6 +423,29 @@ closing keywords only from the hive's own user, and logs one WARN per
 refused author naming the access requirement. To honour other authors'
 closing keywords, give the hive's Forgejo user repository admin (or site
 admin), which lets the sweep read every author's permission.
+
+Before each automerge pass the queue pass runs
+([#25939](https://github.com/hivecommons/hive/issues/25939)): when a change
+request's recorded review verdict approves exactly its current head and
+every commit status there succeeded, the hive applies the queue labels
+itself — `dco`, derived from the change request's own commit trailers, and
+`governor.labels.automerge` — through its own service identity (the token's
+user), the non-author writer the automerge sweep's admission checks demand.
+On GitHub the DCO bot and the verdict flow do this; on a forge nothing did,
+so an approved, green, mergeable change request never entered the merge
+queue. The write-back gate decides each write under the
+`self_satisfy_approval` kind (ACMM L6 by default), the hive never queues its
+own change requests (the sweep refuses a label the author added, so those
+keep waiting for a person), and an unsigned non-merge commit or the `no-dco`
+label keeps the change request out of the queue. The pass needs the token's
+user (`read:user`, or `forgejo.login` on a repo-limited token), and it
+re-reads the head just before writing the labels, so a push that lands after
+the verdict is never queued. It queues a change request once: if a person
+removes the labels the next pass re-queues it, but a change request pushed
+after it was queued needs a person to remove the stale automerge label
+before the pass queues the new head. GitLab repos get no queue pass:
+their wiring installs no verdict resolver, so their queue stays
+human-driven.
 
 To move the REST calls to a short-lived token as well, create one more
 authorized integration for the hive's own identity and put its audience under

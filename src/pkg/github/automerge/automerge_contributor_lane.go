@@ -544,6 +544,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 				c.mergeTrainAfterFrontMerge(ctx, train, number)
 			}
 		}
+		c.givePreparationOwnersTheirTurn(ctx, stageLaneContributor, opts, result, maxMerges, owner, repoName, prs)
 	}
 	return result, nil
 }
