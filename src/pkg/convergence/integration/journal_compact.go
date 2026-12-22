@@ -198,10 +198,24 @@ func (s *Store) compactLocked() error {
 	// The file at the journal path must still be the one this writer folded.
 	// If it is not, the journal was rewritten by a writer that took the lock
 	// over, and this checkpoint describes a journal that no longer exists.
-	if current, statErr := os.Stat(s.path); statErr != nil || s.journal == nil || !os.SameFile(current, s.journal) {
+	if s.journal == nil {
 		_ = journalFS.remove(tmp)
 		return errJournalReplaced
 	}
+	old, err := s.openForRetirement()
+	if err != nil {
+		_ = journalFS.remove(tmp)
+		if os.IsNotExist(err) {
+			return errJournalReplaced
+		}
+		return err
+	}
+	retire := old
+	defer func() {
+		if retire != nil {
+			_ = retire.Close()
+		}
+	}()
 	// Give the new journal file a second name that carries the generation
 	// before it takes the journal path. The rename below cannot be made
 	// conditional on the lock, so a writer stopped between the check above
@@ -225,6 +239,8 @@ func (s *Store) compactLocked() error {
 		}
 		return err
 	}
+	retire = nil
+	retireErr := retireJournalFile(old, e.ID)
 	syncErr := syncDir(filepath.Dir(s.path))
 	generation, skipped := s.lockGen, s.supersededRecords
 	s.reset()
@@ -239,7 +255,10 @@ func (s *Store) compactLocked() error {
 	if err := s.writerLockStillOurs(); err != nil {
 		return err
 	}
-	return syncErr
+	if syncErr != nil {
+		return syncErr
+	}
+	return retireErr
 }
 
 // removeAbandonedCompactTemps deletes the temporary checkpoint files of

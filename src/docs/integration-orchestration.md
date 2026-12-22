@@ -574,6 +574,15 @@ The journal is built so that such a writer cannot damage it:
   record only where it sits, so a complete record from a writer that had not
   replayed the journal to that point is counted and skipped, not folded, even
   if it does reach the journal.
+- A compaction ends the file it replaces with a retirement record, and every
+  writer looks the journal's directory up again before it resolves the
+  journal path. On a network volume another machine keeps resolving the path
+  to the old file after a rename (measured on NFSv3: 22 seconds; with the
+  directory looked up again: under 0.1 seconds), and because the old file
+  lives on as the archive nothing fails by itself. A writer that finds the
+  retirement record knows it is reading a replaced file: it looks again for
+  up to a second and then refuses the write ("this machine still sees a
+  replaced integration journal file") instead of appending to the archive.
 - A store keeps the journal file it has folded open. It recognizes the file by
   inode number, and a filesystem gives a deleted file's number to the next
   file created; holding the file open keeps the number from being reused, so
@@ -585,7 +594,11 @@ The journal is built so that such a writer cannot damage it:
 What holds: nothing a writer recorded under the current lock generation is
 lost or contradicted by a writer that was replaced, and a replay from disk
 equals the memory of the writer that kept running. This rests on three
-assumptions. Rename and hard link are atomic on the volume (true of NFSv3).
+assumptions. A rename over the journal path takes effect at once for the
+machine that makes it and, on the others, no later than their next look at
+the directory (measured on NFSv3; a machine opening a name whose file was
+just replaced and unlinked can get a "no such file" or "stale file handle"
+error for a moment, which fails that one call).
 `lock_stale_after` is longer than the time the volume's client may answer a
 file's attributes from its cache (60 seconds by default on Linux NFS), which
 is why it cannot be set below 90 seconds: a writer stopped for the whole

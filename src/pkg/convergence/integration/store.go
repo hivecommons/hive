@@ -69,6 +69,10 @@ type Store struct {
 	// a writer left that replay did not fold.
 	supersededHead    bool
 	supersededRecords int
+	// retired is set when the file this store folded ends in a retirement
+	// record: a compaction replaced it, and this machine still resolves the
+	// journal path to it. Nothing is appended while it is set.
+	retired bool
 	// tornTail is the length of an incomplete last record found at the end
 	// of the journal (a write cut short). It is not replayed, and the next
 	// append removes it before writing.
@@ -94,6 +98,7 @@ func (s *Store) reset() {
 	s.unpinJournal()
 	s.offset, s.records, s.checkpointBytes, s.compaction = 0, 0, 0, nil
 	s.headGen, s.base, s.supersededHead, s.supersededRecords, s.tornTail = 0, "", false, 0, 0
+	s.retired = false
 }
 
 func (s *Store) HasEvent(id string) bool {
@@ -612,6 +617,9 @@ func (s *Store) appendLocked(e Event) error {
 	if s.supersededHead {
 		return fmt.Errorf("integration journal path holds a replaced writer's file and has not been rewritten yet")
 	}
+	if s.retired {
+		return errJournalViewStale
+	}
 	positioned := e
 	positioned.Pos = &RecordPosition{Base: s.base, Offset: s.offset}
 	b, err := json.Marshal(positioned)
@@ -632,6 +640,7 @@ func (s *Store) appendLocked(e Event) error {
 	// its lock is replaced meanwhile, the new holder rewrites the journal as
 	// a new file before appending (see writerLock), so the write made on
 	// resuming lands in the file that was the journal, never in the new one.
+	journalFS.refreshDir(filepath.Dir(s.path))
 	f, err := journalFS.openFile(s.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err

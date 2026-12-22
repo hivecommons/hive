@@ -957,3 +957,152 @@ func TestStoreKeepsItsFoldedJournalFileOpen(t *testing.T) {
 		t.Fatal("reset must close and forget the pinned journal")
 	}
 }
+
+// staleNames makes this process resolve the journal path to another file for
+// the next n opens, the way a network volume's client keeps resolving a name
+// to the file it last saw there after another machine renamed a new one over
+// it. It counts how often the directory was looked up again.
+func staleNames(t *testing.T, path, staleTarget string, n int) (refreshes *int) {
+	t.Helper()
+	real := defaultJournalFS()
+	remaining, count := n, 0
+	journalFS.open = func(name string) (*os.File, error) {
+		if name == path && remaining > 0 {
+			remaining--
+			return real.open(staleTarget)
+		}
+		return real.open(name)
+	}
+	journalFS.openFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		if name == path && remaining > 0 {
+			remaining--
+			return real.openFile(staleTarget, flag, perm)
+		}
+		return real.openFile(name, flag, perm)
+	}
+	journalFS.refreshDir = func(dir string) { count++; real.refreshDir(dir) }
+	t.Cleanup(func() { journalFS = real })
+	return &count
+}
+
+// On a network volume another machine may keep seeing the old journal file at
+// the journal path for a while after a compaction (22 seconds, measured on
+// NFSv3). The old file stays alive as the archive, so nothing fails by
+// itself: before this was handled, six writers on three machines lost 1392
+// of 2998 acknowledged records to it, appended to files that were no longer
+// the journal. A compaction now ends the file it replaces with a retirement
+// record. A writer that finds one looks the directory up again and reads the
+// path anew; if it still gets the replaced file it refuses to write.
+func TestWriterRefusesAJournalFileThatWasRetired(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	other, path := journalWithIntent(t)
+	stale := replayFromDisk(t, path) // a second machine, caught up
+	// The first machine appends and compacts.
+	if err := other.EnsureIntent(testIntent(2)); err != nil {
+		t.Fatal(err)
+	}
+	compact := func() {
+		t.Helper()
+		other.mu.Lock()
+		unlock, err := other.writerLock()
+		if err != nil {
+			other.mu.Unlock()
+			t.Fatal(err)
+		}
+		compactErr := other.compactLocked()
+		unlock()
+		other.mu.Unlock()
+		if compactErr != nil {
+			t.Fatal(compactErr)
+		}
+	}
+	compact()
+	archive := archiveOf(t, path)
+	archived, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastLine := archived[bytes.LastIndexByte(archived[:len(archived)-1], '\n')+1:]
+	if !bytes.Contains(lastLine, []byte(`"retired":{"successor":"checkpoint/`)) {
+		t.Fatalf("the replaced journal file must end in a retirement record, ends in %s", lastLine)
+	}
+	if err := other.EnsureIntent(testIntent(3)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The second machine keeps resolving the path to the replaced file for a
+	// few lookups, then sees the new one: its write waits that out and lands
+	// in the journal.
+	refreshes := staleNames(t, path, archive, 3)
+	if err := stale.EnsureIntent(testIntent(4)); err != nil {
+		t.Fatalf("a writer whose view catches up must write: %v", err)
+	}
+	if *refreshes < 2 {
+		t.Fatalf("the directory must be looked up again before each attempt, was %d times", *refreshes)
+	}
+	wantIntents(t, "the writer that was behind", stale, 1, 2, 3, 4)
+	if after, _ := os.ReadFile(archive); !bytes.Equal(after, archived) {
+		t.Fatal("nothing may be appended to a retired file")
+	}
+	journalFS = defaultJournalFS()
+	wantIntents(t, "replay from disk", replayFromDisk(t, path), 1, 2, 3, 4)
+
+	// A view that never catches up: the write is refused, the retired file
+	// is untouched, and reads still answer.
+	behind := replayFromDisk(t, path)
+	compact()
+	archives, _ := filepath.Glob(path + ".*.archive")
+	second := ""
+	for _, candidate := range archives {
+		if candidate != archive {
+			second = candidate
+		}
+	}
+	if second == "" {
+		t.Fatalf("want a second archive, have %v", archives)
+	}
+	retiredBytes, _ := os.ReadFile(second)
+	staleNames(t, path, second, 1000)
+	started := time.Now()
+	err = behind.EnsureIntent(testIntent(5))
+	if !errors.Is(err, errJournalViewStale) {
+		t.Fatalf("a write through a view that stays behind = %v, want errJournalViewStale", err)
+	}
+	if waited := time.Since(started); waited < journalViewRetries*journalViewRetryPause {
+		t.Fatalf("the writer must look again %d times before giving up, gave up after %s", journalViewRetries, waited)
+	}
+	if now, _ := os.ReadFile(second); !bytes.Equal(now, retiredBytes) {
+		t.Fatal("a refused write must leave the retired file untouched")
+	}
+	if _, found := behind.Intent(testIntent(1).Key); !found {
+		t.Fatal("reads must still answer from what was folded")
+	}
+	// A record someone did append after the retirement record is not folded.
+	journalFS = defaultJournalFS()
+	extra := testIntent(6)
+	raw, _ := json.Marshal(Event{Version: SchemaVersion, ID: "intent/extra", At: extra.ObservedAt, Intent: &extra})
+	f, err := os.OpenFile(second, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	probe := &Store{path: second}
+	probe.reset()
+	if err := probe.catchUpOnce(); err != nil {
+		t.Fatal(err)
+	}
+	if _, folded := probe.Intent(extra.Key); folded || !probe.retired || probe.supersededRecords != 1 {
+		t.Fatalf("a record after the retirement record must be counted and skipped: retired=%v skipped=%d", probe.retired, probe.supersededRecords)
+	}
+	if err := probe.appendLocked(Event{Version: SchemaVersion, ID: "intent/7", At: extra.ObservedAt, Intent: &extra}); !errors.Is(err, errJournalViewStale) {
+		t.Fatalf("append on a retired file = %v, want errJournalViewStale", err)
+	}
+	// Once the view catches up the same store writes.
+	if err := behind.EnsureIntent(testIntent(5)); err != nil {
+		t.Fatalf("the writer must recover when its view catches up: %v", err)
+	}
+	wantIntents(t, "replay from disk", replayFromDisk(t, path), 1, 2, 3, 4, 5)
+}

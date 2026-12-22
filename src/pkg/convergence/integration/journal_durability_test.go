@@ -94,6 +94,7 @@ func installFaults(plan *faultPlan) (restore func()) {
 			}
 			return real.glob(pattern)
 		},
+		refreshDir: real.refreshDir,
 	}
 	return func() { journalFS = real }
 }

@@ -22,6 +22,13 @@ type journalFileOps struct {
 	sync     func(f *os.File) error
 	truncate func(f *os.File, size int64) error
 	glob     func(pattern string) ([]string, error)
+	// refreshDir makes this machine look the directory up again, so that the
+	// names in it are resolved afresh. On a network volume a client keeps
+	// resolving a name to the file it last saw there for up to its attribute
+	// cache time after another client renamed a new file over it (measured on
+	// NFSv3: 22 seconds); opening the directory ends that (measured: under
+	// 0.1 seconds).
+	refreshDir func(dir string)
 }
 
 func defaultJournalFS() journalFileOps {
@@ -35,5 +42,10 @@ func defaultJournalFS() journalFileOps {
 		sync:     func(f *os.File) error { return f.Sync() },
 		truncate: func(f *os.File, size int64) error { return f.Truncate(size) },
 		glob:     filepath.Glob,
+		refreshDir: func(dir string) {
+			if d, err := os.Open(dir); err == nil {
+				_ = d.Close()
+			}
+		},
 	}
 }

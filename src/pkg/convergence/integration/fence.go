@@ -33,6 +33,20 @@ var ErrWriterLockBusy = errors.New("integration journal writer lock is held by a
 // journal from its start and finds out.
 var errWriterLockReplaced = errors.New("integration journal writer lock was replaced while held; the write may not have been recorded")
 
+// errJournalViewStale reports that this machine still resolves the journal
+// path to a file a compaction has replaced (the file says so itself, in its
+// last record), after looking the directory up again several times. Nothing
+// was written. A network volume's client can be this far behind for as long
+// as its attribute cache lasts; the next call tries again.
+var errJournalViewStale = errors.New("this machine still sees a replaced integration journal file at the journal path; nothing written")
+
+const (
+	// journalViewRetries and journalViewRetryPause bound how long a catch-up
+	// waits for the journal path to resolve to the current file.
+	journalViewRetries    = 10
+	journalViewRetryPause = 100 * time.Millisecond
+)
+
 // errJournalReplaced reports that the journal file changed between the replay
 // this writer made under its lock and its write.
 var errJournalReplaced = errors.New("integration journal was replaced during the write; write refused")
@@ -230,15 +244,61 @@ func (s *Store) replaceUnfoldedJournalLocked() error {
 			return fmt.Errorf("archiving integration journal: %w", err)
 		}
 	}
-	if err := journalFS.rename(tmp, s.path); err != nil {
+	old, err := s.openForRetirement()
+	if err != nil {
 		_ = journalFS.remove(tmp)
 		return err
 	}
+	if err := journalFS.rename(tmp, s.path); err != nil {
+		_ = old.Close()
+		_ = journalFS.remove(tmp)
+		return err
+	}
+	retireErr := retireJournalFile(old, "empty")
 	skipped := s.supersededRecords
 	s.reset()
 	s.supersededRecords = skipped
 	s.pinJournalAtPath()
-	return s.writerLockStillOurs()
+	if err := s.writerLockStillOurs(); err != nil {
+		return err
+	}
+	return retireErr
+}
+
+// openForRetirement opens the file at the journal path for the retirement
+// record a rewrite appends to it once it has been replaced. The file must be
+// the one this store folded, when it folded one.
+func (s *Store) openForRetirement() (*os.File, error) {
+	old, err := journalFS.openFile(s.path, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if s.journal != nil {
+		if opened, statErr := old.Stat(); statErr != nil || !os.SameFile(opened, s.journal) {
+			_ = old.Close()
+			return nil, errJournalReplaced
+		}
+	}
+	return old, nil
+}
+
+// retireJournalFile appends the retirement record to a journal file that has
+// just been replaced, and closes it. Another machine may keep resolving the
+// journal path to that file for a while; the record is how it finds out, the
+// moment it reads the file under the lock, instead of appending to it.
+func retireJournalFile(old *os.File, successor string) error {
+	defer old.Close()
+	b, err := json.Marshal(Event{Version: SchemaVersion, ID: "retired/" + successor, At: time.Now().UTC(), Retired: &JournalRetirement{Successor: successor}})
+	if err != nil {
+		return err
+	}
+	if _, err := journalFS.write(old, append(b, '\n')); err != nil {
+		return fmt.Errorf("marking the replaced integration journal file retired: %w", err)
+	}
+	if err := journalFS.sync(old); err != nil {
+		return fmt.Errorf("marking the replaced integration journal file retired: %w", err)
+	}
+	return nil
 }
 
 // pinJournal records stat as the journal file this store has folded and
@@ -295,8 +355,23 @@ func (s *Store) unpinJournal() {
 }
 
 // catchUp folds whatever the journal holds beyond what this store has folded.
-// Callers hold s.mu and the writer lock.
+// Callers hold s.mu and the writer lock. When the file it finds at the
+// journal path turns out to be one a compaction replaced, it looks again a
+// few times and gives up with errJournalViewStale rather than use it.
 func (s *Store) catchUp() error {
+	for attempt := 0; ; attempt++ {
+		if err := s.catchUpOnce(); err != nil || !s.retired {
+			return err
+		}
+		if attempt == journalViewRetries {
+			return errJournalViewStale
+		}
+		time.Sleep(journalViewRetryPause)
+	}
+}
+
+func (s *Store) catchUpOnce() error {
+	journalFS.refreshDir(filepath.Dir(s.path))
 	f, err := journalFS.open(s.path)
 	if os.IsNotExist(err) && s.offset == 0 {
 		return nil
@@ -311,6 +386,10 @@ func (s *Store) catchUp() error {
 	}
 	// Another writer compacted: the journal was replaced by a file that
 	// starts with a checkpoint, so replay it from its start.
+	if s.retired && s.journal != nil && os.SameFile(s.journal, stat) {
+		// Still the replaced file; there is nothing more to read in it.
+		return nil
+	}
 	if s.journalUnpinned || s.journal != nil && !os.SameFile(s.journal, stat) {
 		s.reset()
 	}
@@ -362,13 +441,14 @@ func (s *Store) catchUp() error {
 	if _, err := f.Seek(s.offset, 0); err != nil {
 		return err
 	}
-	err = s.foldRecords(io.LimitReader(f, complete-s.offset), s.offset, &s.base, s.supersededHead, func(n int64, event Event) {
+	retired, err := s.foldRecords(io.LimitReader(f, complete-s.offset), s.offset, &s.base, s.supersededHead, func(n int64, event Event) {
 		s.offset += n
 		s.records++
 		if event.Checkpoint != nil {
 			s.checkpointBytes = s.offset
 		}
 	})
+	s.retired = s.retired || retired
 	if err != nil {
 		return err
 	}
@@ -385,22 +465,35 @@ func (s *Store) catchUp() error {
 // skipped. With skipAll every record is counted and skipped. A line that is
 // not a record, and a record that fails validation, still fail the replay:
 // a damaged journal is refused, not guessed at.
-func (s *Store) foldRecords(r io.Reader, at int64, base *string, skipAll bool, consumed func(n int64, event Event)) error {
+func (s *Store) foldRecords(r io.Reader, at int64, base *string, skipAll bool, consumed func(n int64, event Event)) (retired bool, err error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), maxCheckpointBytes)
 	for scanner.Scan() {
 		n := int64(len(scanner.Bytes()) + 1)
 		var event Event
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			return err
+			return retired, err
 		}
 		if event.Checkpoint == nil && len(scanner.Bytes()) >= maxJournalRecordBytes {
-			return fmt.Errorf("integration event exceeds journal record bound")
+			return retired, fmt.Errorf("integration event exceeds journal record bound")
+		}
+		if event.Retired != nil || retired {
+			// The file was replaced at this point. Whatever follows was
+			// written by someone who had not noticed.
+			if event.Retired == nil {
+				s.supersededRecords++
+			}
+			retired = true
+			at += n
+			if consumed != nil {
+				consumed(n, event)
+			}
+			continue
 		}
 		// Releases are admitted past the index bound by appendLocked, so replay
 		// must accept them too; the byte bound above still caps the journal.
 		if len(s.seen) > maxJournalRecords && event.Release == "" {
-			return fmt.Errorf("integration journal exceeds bounded replay index")
+			return retired, fmt.Errorf("integration journal exceeds bounded replay index")
 		}
 		position := event.Pos
 		event.Pos = nil
@@ -409,10 +502,10 @@ func (s *Store) foldRecords(r io.Reader, at int64, base *string, skipAll bool, c
 			s.supersededRecords++
 		} else {
 			if event.Checkpoint != nil && at != 0 {
-				return fmt.Errorf("integration journal checkpoint is valid only as the first record")
+				return retired, fmt.Errorf("integration journal checkpoint is valid only as the first record")
 			}
 			if err := s.validate(event); err != nil {
-				return err
+				return retired, err
 			}
 			s.apply(event)
 			if event.Checkpoint != nil {
@@ -424,7 +517,7 @@ func (s *Store) foldRecords(r io.Reader, at int64, base *string, skipAll bool, c
 			consumed(n, event)
 		}
 	}
-	return scanner.Err()
+	return retired, scanner.Err()
 }
 
 // liveLinkPath is the second name of the journal file installed under the
@@ -517,7 +610,7 @@ func (s *Store) foldLiveLinkIfPathSuperseded(pathInfo os.FileInfo) (bool, error)
 		return false, err
 	}
 	base := ""
-	if err := s.foldRecords(io.LimitReader(f, complete), 0, &base, false, nil); err != nil {
+	if _, err := s.foldRecords(io.LimitReader(f, complete), 0, &base, false, nil); err != nil {
 		return false, fmt.Errorf("replaying the journal kept at %s: %w", filepath.Base(live), err)
 	}
 	return true, nil

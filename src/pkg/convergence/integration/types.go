@@ -241,6 +241,16 @@ type Event struct {
 	// set on the journal line only: never part of an event's identity or
 	// digest, and cleared before a replayed event is validated and applied.
 	Pos *RecordPosition `json:"pos,omitempty"`
+	// Retired is the last word in a journal file that a compaction has
+	// replaced. It is never part of the journal's state: a reader that finds
+	// it knows the file it opened is not the journal any more.
+	Retired *JournalRetirement `json:"retired,omitempty"`
+}
+
+// JournalRetirement marks a journal file as replaced and names the checkpoint
+// that replaced it.
+type JournalRetirement struct {
+	Successor string `json:"successor"`
 }
 
 // RecordPosition is the place in the journal a record was written for: the
