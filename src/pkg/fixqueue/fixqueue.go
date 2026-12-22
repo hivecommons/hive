@@ -124,6 +124,13 @@ type Capacity struct {
 	// contributor holds count against its slots; empty counts every in-flight
 	// dispatch (hivecommons/hive#24841).
 	Holder string
+	// Held, when non-nil, is how many fix tasks occupy the asking connection's
+	// slots, and replaces the scheduler's in-flight count in the slot test.
+	// One contributor can run several relays against the one global queue, so
+	// contributor-scoped counting still let one relay's fix fill every other
+	// relay's slots (hivecommons/hive#25905). A pointer keeps "holds none" (0)
+	// distinct from "not supplied" (nil).
+	Held *int
 }
 
 func (c Capacity) spawns() bool { return c.Parallel && c.Max >= 2 }
@@ -697,8 +704,12 @@ func (s *Scheduler) parkedLocked() []string {
 }
 
 // heldLocked counts the in-flight dispatches that occupy cap's slots: the
-// asking contributor's own, or all of them when cap names no holder.
+// count the asking connection supplied, else the asking contributor's own,
+// else all of them when cap names no holder (hivecommons/hive#25905).
 func (s *Scheduler) heldLocked(cap Capacity) int {
+	if cap.Held != nil {
+		return max(*cap.Held, 0)
+	}
 	if cap.Holder == "" {
 		return len(s.inflight)
 	}

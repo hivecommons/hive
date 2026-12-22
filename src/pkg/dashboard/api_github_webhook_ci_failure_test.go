@@ -169,3 +169,34 @@ func TestGitHubWebhookCIFailure_PauseFlagAndUnmatched(t *testing.T) {
 		t.Fatalf("success must not react: %+v", got)
 	}
 }
+
+// A failed check on a hive-authored DRAFT PR (a contributor relay's
+// test-first draft, hivecommons/hive#25941) kicks no agent, nudges nothing
+// and records no signal: drafts stay out of the repair lane until ready, as
+// the sweep's ci-failing.json already does. Once the PR is ready, the same
+// head and check kick as before.
+func TestGitHubWebhookCIFailure_HiveAuthoredDraftIsNotKicked(t *testing.T) {
+	t.Setenv(githubWebhookSecretEnvVar, "s3cr3t")
+	t.Cleanup(github.ResetCIFailureSignalsForTest(nil))
+	t.Cleanup(github.ResetWebhookTrackerForTest())
+	s, kicks, nudges := seedCIFailureWebhookServer(t)
+	github.SeedDraftPRDetailCacheForTest("webhookorg/webhookrepo", 43, "hive-bot[bot]", "relay test-first draft", "d4af7ed0", "main")
+
+	got := postCIFailure(t, s, "check_run", checkRunFailureBody("d4af7ed0", "test-first"))
+	if len(got) != 1 || got[0].Number != 43 || got[0].Route != "agent" || got[0].Outcome != "draft" {
+		t.Fatalf("draft reaction = %+v, want one agent-route reaction with outcome %q", got, "draft")
+	}
+	if len(*kicks) != 0 || len(*nudges) != 0 {
+		t.Fatalf("draft PR: kicks = %+v, nudges = %v, want none", *kicks, *nudges)
+	}
+	if sigs := github.CIFailureSignals().ForPR("webhookorg/webhookrepo", 43); len(sigs) != 0 {
+		t.Fatalf("draft PR signals = %+v, want none recorded", sigs)
+	}
+
+	// Marked ready, same head and check: not a duplicate, and it kicks.
+	github.SeedPRDetailCacheForTest("webhookorg/webhookrepo", 43, "hive-bot[bot]", "relay test-first draft", "d4af7ed0", "main")
+	got = postCIFailure(t, s, "check_run", checkRunFailureBody("d4af7ed0", "test-first"))
+	if len(got) != 1 || got[0].Outcome != "kicked" || len(*kicks) != 1 {
+		t.Fatalf("ready reaction = %+v, kicks = %d, want kicked once", got, len(*kicks))
+	}
+}

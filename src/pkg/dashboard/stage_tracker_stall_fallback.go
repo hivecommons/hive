@@ -70,6 +70,20 @@ func (s *Server) maybeApplyStallFallbacks(status *StatusPayload, now time.Time) 
 	return true
 }
 
+// stallFallbackAdoptionQueued reports whether an operator's adopt-now is
+// queued for the item. It reads the stage record's fact, not only the
+// payload's AdoptionQueued: the live-holder presentation pass clears that
+// payload field on a row a worker holds (hivecommons/hive#25903), and a
+// queued adoption must still keep the sweep from re-queueing adoption or
+// rerouting the fix over the live worker.
+func stallFallbackAdoptionQueued(it StageTrackerItem, rec stagelabels.Record) bool {
+	if it.AdoptionQueued {
+		return true
+	}
+	_, forced := rec.AdoptionForced()
+	return forced
+}
+
 // applyStallFallbacks runs one sweep synchronously and returns how many
 // fallbacks it performed.
 func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload, now time.Time) int {
@@ -90,6 +104,9 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if !ok {
 			continue
 		}
+		if stallFallbackAdoptionQueued(it, rec) {
+			continue
+		}
 		action, stall, ok := stallfallback.Next(rec, reason, it.Head)
 		if !ok {
 			continue
@@ -97,6 +114,11 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 		if action == stallfallback.NeedsHuman && stallFallbackAlreadyAsksPerson(it) {
 			// Already asking a person (stallFallbackAlreadyAsksPerson): the
 			// escalation would add only a label a person must remove.
+			continue
+		}
+		if action == stallfallback.NeedsHuman && stallFallbackWaitsOnActiveCI(it, reason, now) {
+			// CI on the current head is still running: wait for it
+			// (stallFallbackWaitsOnActiveCI).
 			continue
 		}
 		if (action == stallfallback.Adopt || action == stallfallback.Reroute) && !s.stageAdoptionEnabled() {

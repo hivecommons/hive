@@ -82,12 +82,12 @@ func (m *Manager) applySessionEnv(agent *AgentProcess) {
 // Otherwise it returns ["tmux"] for the shared tmux server.
 func (m *Manager) tmuxBaseArgs(agent *AgentProcess) []string {
 	if agent.tmuxSocket != "" {
-		return []string{tmux.Binary, "-L", agent.tmuxSocket}
+		return []string{tmux.Program(), "-L", agent.tmuxSocket}
 	}
 	if defaultTmuxSocket != "" {
-		return []string{tmux.Binary, "-L", defaultTmuxSocket}
+		return []string{tmux.Program(), "-L", defaultTmuxSocket}
 	}
-	return []string{tmux.Binary}
+	return []string{tmux.Program()}
 }
 
 // tmuxHistoryLimit returns the scrollback depth (in lines) agent tmux sessions

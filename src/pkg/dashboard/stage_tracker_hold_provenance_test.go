@@ -146,6 +146,8 @@ func TestStageTrackerHoldProvenanceJS(t *testing.T) {
 		"function stageTrackerItemKey(it) { return it.repo + '/' + it.kind + '#' + it.number; }",
 		"function stageTrackerDecisionTriggerHtml(decision, inner, tip, cls) { return '<button class=\"' + cls + ' ham-decision-trigger\" data-ham-decision=\"' + esc(decision.key) + '\">' + inner + '</button>'; }",
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
+		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
+		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_HUMAN_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_HANDLED_TEXT"),
@@ -168,7 +170,10 @@ const item = { repo: 'hivecommons/hive', kind: 'pr', number: 15020, stage: 85, m
 assert.strictEqual(stageTrackerHoldPill(item), hold.pill);
 const pill = stageTrackerChipsHtml(item);
 assert.ok(pill.includes('ham-mod-hold'), pill);
-assert.ok(pill.includes('>Held by hive · reporter trust (issue #15017 by @Karibhou, contributor) +1<'), pill);
+// The consolidated one-pill design folds the needs-human modifier into this
+// pill instead of stacking a second chip, so the count suffix is gone: the
+// hold pill's own word is the whole label.
+assert.ok(pill.includes('>Held by hive · reporter trust (issue #15017 by @Karibhou, contributor)</button>'), pill);
 assert.ok(pill.includes('ham-decision-trigger') && pill.includes('data-ham-decision="hivecommons/hive/pr#15020"'), pill);
 const tip = stageTrackerHoldTip(item, Date.parse('2026-10-20T18:04:14Z'));
 assert.ok(tip.startsWith(hold.pill), tip);
@@ -188,22 +193,18 @@ assert.strictEqual(stageTrackerHoldTip({ hold: {} }, 0), '');
 // Without the pill field the text is built from the parts.
 assert.strictEqual(stageTrackerHoldPill({ hold: { by: 'hive', reason: 'r' } }), 'Held by hive · r');
 // hivecommons/hive#17442 (#17453): a 085 PR with CI running and the review
-// verdict pending lights its real stage, so the ask rides as the
-// needs-decision pill — even on a payload that predates the server adding
-// the modifier — and that pill opens the decision popover.
+// verdict pending lights its real stage; the ask is the one human-gate pill
+// beside these chips, never a needs-decision modifier chip of its own
+// (operator, 2026-12-21: one pill, one word).
 const ask = { question: 'Dependabot alerts need the security_events read permission. Grant it, or merge without the check?', asked_by: 'sec-check', options: [ { action: 'decide:approve', label: 'Approve', enabled: true }, { action: 'decide:delegate', label: 'Let hive decide', enabled: true } ] };
 const running = { repo: 'hivecommons/hive', kind: 'pr', number: 17442, stage: 85, head: 'c0ffee1', modifiers: [], decision_needed: ask,
   ci_activity: { head: 'c0ffee1', state: 'running', active: true, checks_passed: 3, checks_total: 9 },
   review_activity: { head: 'c0ffee1', state: 'human_decision', perspectives_done: 5, perspectives_total: 5 } };
 const rpill = stageTrackerChipsHtml(running);
-assert.ok(rpill.includes('ham-mod-needs-decision') && rpill.includes('>needs human decision<'), rpill);
-assert.ok(rpill.includes('ham-mod-ask') && rpill.includes('ham-mod-ico') && rpill.includes('<span class="ham-mod-word">needs human decision</span>'), 'the ask pill wears the person icon with its words foldable: ' + rpill);
-assert.ok(rpill.includes('ham-decision-trigger') && rpill.includes('data-ham-decision="hivecommons/hive/pr#17442"'), rpill);
-assert.ok(!rpill.includes('+1'), 'one pill, not duplicated: ' + rpill);
+assert.ok(!rpill.includes('ham-mod-needs-decision') && !rpill.includes('needs human decision'), 'no needs-human chip: ' + rpill);
 // The server already carrying the modifier adds nothing twice.
 const served = stageTrackerChipsHtml(Object.assign({}, running, { modifiers: ['needs-decision'] }));
-assert.strictEqual((served.match(/ham-mod-needs-decision/g) || []).length, 1, served);
-assert.ok(!served.includes('+1'), served);
+assert.ok(!served.includes('ham-mod-needs-decision') && !served.includes('+1'), served);
 // A pill that already names the person owed (unauthorized, hold) stands in: no needs-decision stacked behind it.
 const gated = stageTrackerChipsHtml(Object.assign({}, running, { modifiers: ['unauthorized'] }));
 assert.ok(!gated.includes('ham-mod-needs-decision') && !gated.includes('+1'), gated);

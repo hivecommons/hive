@@ -144,8 +144,10 @@ and reason class, edited in place for a new head or changed reason (re-nudged
 once after `governor.labels.stage.contributor_nudge.renudge_interval`,
 default = `auto_merge.nudge_repeat_after`, 72h; cap 2 per reason) and, for a contributor whose relay heartbeat is
 within `governor.labels.stage.presence_window` (default 15m), pushes a `fix-pr`
-interrupt to their relay session, bounded by the per-contributor fix budget
-(`contribute.max_parallel_fixes` / `contribute.min_focus_window`).
+interrupt to their relay session, bounded by the fix budget:
+`contribute.max_parallel_fixes` caps the fix sub-sessions each relay
+connection may hold (a contributor running several relays can hold that many
+on each), while `contribute.min_focus_window` stays per contributor.
 `governor.labels.stage.contributor_nudge.enabled: false` turns the nudge and
 the relay task off. The nudge and the adoption below apply to `author/clanker`
 PRs only; human- and hive-authored PRs just wait at 072. A red PR whose author
@@ -191,7 +193,12 @@ audit entry; with no clanker online the Reroute item is disabled ("no
 clankers online — use Adopt now"). All three are also options in the
 Needs-human popover once the nudge grace has elapsed, and "Let hive decide"
 picks Adopt now then (hivecommons/hive#15038;
-[dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor)). While
+[dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor)).
+The one exception is a row a live worker holds (a role-work claim, a
+worker-presence heartbeat or the live roster): it reads `Remediating`, shows
+no waiting-on pill and offers no Adopt now until the holder lapses, and the
+stall-fallback sweep still honours an adoption queued before the holder
+appeared (hivecommons/hive#25903). While
 the row waits at 071 / 072 its waiting-on pill also says whether the rework
 has been picked up — `· no response`, `· queued` (on the clanker's fix queue,
 N ahead), `· acknowledged` (activity on the PR after the request),
