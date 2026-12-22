@@ -220,7 +220,7 @@ the claim was taken at (see the bound above), and the release answer then
 carries `no_progress_turns`, `no_progress_head` and `no_progress_withheld`.
 `not_writable` is the worker's statement that it may not push to the pull
 request's branch: the head leaves the lane at once. `bin/scanner-worker.sh`
-sends it when its agent writes `not_writable` to the turn's result file, which
+sends it when its agent writes `not_writable` to the turn's outcome file, which
 the prompt asks for after at most one marker comment
 (`<!-- hive:rework-not-writable head=SHA -->`) per head.
 
@@ -319,7 +319,10 @@ registry. The contract that client implements, for every role's lane
 3. **Unique work.** Two runners never work the same item: a lost race
    answers `409` and the worker picks the next item.
 4. **Release.** The holder releases explicitly on success, failure and
-   abort, so the item is immediately offerable again.
+   abort, so the item is immediately offerable again — except a rework head
+   the lane has given up on: after the no-progress bound above, or one
+   `not_writable` release, the head is withheld as `no_progress` and a claim
+   of it answers `not_in_lane` until the head moves.
 5. **Timeout.** The claim is a lease: renewed by the holder's heartbeat at a
    third of the TTL the hub granted, and when the holder disappears the
    lease lapses and ANY runner may take the item. On the review lane a dead
