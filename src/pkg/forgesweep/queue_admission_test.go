@@ -56,8 +56,11 @@ func admitAPI() *fakeAPI {
 
 func admitSweeper(api *fakeAPI, admit *fakeAdmit) *Sweeper {
 	s := sweeperFor(api)
+	// The pass asks the verdict source in claim form (claimRepo: owner/name
+	// once an Org is set), so accept the repo under any owner.
 	s.ApprovedVerdict = func(repo string, number int, headSHA string) bool {
-		return repo == "widgets" && number == 7 && headSHA == "abc"
+		name := strings.TrimPrefix(repo, "acme/")
+		return name == "widgets" && number == 7 && headSHA == "abc"
 	}
 	s.AdmitAPI = func(string) (AdmitAPI, error) { return admit, nil }
 	s.DCOLabel = "dco"
