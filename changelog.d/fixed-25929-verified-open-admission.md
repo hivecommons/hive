@@ -1,1 +1,0 @@
-- The contributor queue no longer treats an old completion verdict as a reason to close an issue that Hive verified still needs work. Live claims and other queue checks still apply ([#25929](https://github.com/hivecommons/hive/issues/25929)).
