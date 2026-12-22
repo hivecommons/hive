@@ -582,8 +582,11 @@ Evidence checklist:
 
 The row is steps 1–4 of the end-to-end runbook in the standby design
 ([End to end on a real hive](design/standby-contributors.md#end-to-end-on-a-real-hive-runbook)),
-run on a v6 edge hub with one contributor container. Its evidence also
-unblocks S8 on [#7629](https://github.com/hivecommons/hive/issues/7629).
+run on a v6 edge hub with one contributor container. Its evidence was what S8
+on [#7629](https://github.com/hivecommons/hive/issues/7629) was gated on: the
+RFC closed 2026-09-24 on an isolated LKE v6 run of this runbook that included
+one automatic-dispatch pass (see the S8 entry in the standby design), so
+nothing on #7629 still waits on this row.
 
 Prerequisites:
 

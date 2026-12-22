@@ -1,11 +1,12 @@
 # Standby contributors: protocol, configuration, state machine, and the suspend rule
 
-Status: **Partly shipped — this is step S0, the design gate, for
-[RFC #7629](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md).
-The configuration surface below (phase S2) is in tree, defaulted and
-validated, and nothing reads it. Everything else described here is design
-only.** Target line: `v6`. Check the phase map and its issues for what has
-landed since; this page is the plan and is not rewritten as phases ship.
+Status: **Shipped on `v6` — this page began as step S0, the design gate, for
+[RFC #7629](https://github.com/hivecommons/hive/blob/v6/docs/rfc-7629-standby-contributors.md),
+which closed 2026-09-24. All of S0–S8 is merged on `v6`; automatic dispatch
+(S8, [#8633](https://github.com/hivecommons/hive/pull/8633)) is opt-in per
+lane and off by default.** Target line: `v6`. The page remains the plan as
+written and is not rewritten as phases ship; check the phase map and its
+issues for what landed where.
 
 [RFC #7629](../../../docs/rfc-7629-standby-contributors.md) proposes that a lane
 paused for budget offer its queue to approved standby contributors, behind a
@@ -17,7 +18,7 @@ filed, and the test plan each of those phases must satisfy.
 
 It is a design record, not operator documentation. Read the
 [status vocabulary](README.md) at the top of this directory: this page is
-**design only**, and it describes behaviour that does not exist.
+**shipped**, and the behaviour it describes is live on `v6`.
 
 Two neighbouring documents matter. [RFC #6825](../../../docs/rfc-6825-capability-aware-contributor-task-assignment.md)
 owns the T1/T2/T3 capability vocabulary and the offered-configuration inventory;
@@ -729,7 +730,7 @@ than the broader lane-depth split.
 
 ### S8 — Automatic dispatch, opt-in per lane
 
-`src/pkg/config/standby.go` (`standby.auto_dispatch`, default `false`) ·
+`src/crux/config/standby.go` (`standby.auto_dispatch`, default `false`) ·
 `src/pkg/dashboard/contribute_standby_dispatch.go` (the automatic path reuses
 `DispatchStandby`, and therefore reuses `Qualifies`, the cap, the floor and the
 hold unchanged). Gated on S5 evidence from a real-hive runbook, per the RFC —
