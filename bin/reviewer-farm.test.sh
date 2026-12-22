@@ -16,6 +16,12 @@ cleanup() {
   if [[ -n "${stub_pid:-}" ]]; then
     kill "$stub_pid" 2>/dev/null || true
   fi
+  if [[ -n "${scanner_stub_pid:-}" ]]; then
+    kill "$scanner_stub_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${oldscanner_stub_pid:-}" ]]; then
+    kill "$oldscanner_stub_pid" 2>/dev/null || true
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -24,6 +30,11 @@ export HIVE_REVIEWER_FARM_STATE="$tmp/state"
 export HIVE_REVIEWER_FARM_POLL_SEC=1
 export HIVE_REVIEWER_FARM_CLAIM_TTL=1800
 export HIVE_REVIEWER_TOKEN=test-token
+# The reviewer cases below rely on the role default. Pin it: this suite is
+# often run from a farm pod whose environment exports
+# HIVE_REVIEWER_FARM_ROLE=scanner, which would silently turn every reviewer
+# case into a scanner case. The scanner cases set the role per case.
+unset HIVE_REVIEWER_FARM_ROLE
 # The file-seam cases below never talk to a hive for gate or queue, but the
 # presence heartbeat still posts to HIVE_URL. Port 1 refuses instantly, so a
 # beat fails fast (and logged-once) instead of hanging on a slow timeout; the
@@ -719,6 +730,329 @@ rc=$?
 set -e
 if [[ "$rc" == "0" ]]; then ok "worker with no queue exits 0"; else bad "worker with no queue exited $rc, want 0"; fi
 
+# ── 6a. the scanner role works the role-work lane, not the review queue ────
+# The scanner lane serves two shapes — actionable issues (no head_sha) and
+# fix-queue/rework pull requests (head_sha set) — and a row a live holder
+# already claims is never taken. The prompt must follow the item's shape: the
+# first cut told the agent to PR-read an issue (hivecommons/hive#25896), and
+# the issue row's EMPTY head_sha must not shift the title into the head field
+# (the unit separator exists for exactly that).
+#
+# The scanner cases run against a stub hive that answers the role-work claim
+# endpoint: a scanner turn must never run on a claim the hub could not make
+# reliable (see 6c), so unlike the reviewer cases there is no local-claim
+# fallback to exercise against port 1.
+scanner_agent="$tmp/scanner-agent.sh"
+cat >"$scanner_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+STUB
+chmod +x "$scanner_agent"
+export SCANNER_PROMPT_OUT="$tmp/scanner-prompt.txt"
+
+scanner_port_file="$tmp/scanner-port"
+scanner_claims_log="$tmp/scanner-claims.jsonl"
+cat >"$tmp/scanner-hub.py" <<'PY'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port_file, claims_log = sys.argv[1], sys.argv[2]
+# Optional 3rd argument "oldhub": the claim answer names the bare shared
+# login instead of login#instance — an older hive without instance-aware
+# holders, whose claim cannot serialize the fleet.
+oldhub = len(sys.argv) > 3 and sys.argv[3] == "oldhub"
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        # Gate and queue come from the file seams; nothing here needs a body.
+        self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        if self.path.startswith("/api/contribute/worker-presence"):
+            self._json(200, {"ok": True})
+            return
+        if not self.path.startswith("/api/contribute/role-work"):
+            self._json(404, {"error": "not found"})
+            return
+        with open(claims_log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
+        if self.path.startswith("/api/contribute/role-work/claim"):
+            # Grant the claim to whoever asked: the holder must name the
+            # requester's instance, or lane_claims_claim reads the answer as
+            # instance-unaware and the worker releases it again (the oldhub
+            # mode does exactly that on purpose).
+            holder = "tester" if oldhub else "tester#%s" % body.get("instance", "")
+            self._json(200, {"status": "claimed",
+                             "claim": {"holder": holder},
+                             "claim_ttl_s": 600})
+        elif self.path.startswith("/api/contribute/role-work/renew"):
+            self._json(200, {"status": "renewed"})
+        elif self.path.startswith("/api/contribute/role-work/release"):
+            self._json(200, {"status": "released"})
+        else:
+            self._json(404, {"error": "not found"})
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+rm -f "$scanner_port_file" "$scanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$scanner_port_file" "$scanner_claims_log" &
+scanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$scanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$scanner_port_file" ]]; then
+  scanner_hive="http://127.0.0.1:$(cat "$scanner_port_file")"
+else
+  scanner_hive="http://127.0.0.1:1"
+  bad "scanner stub hub did not start"
+fi
+
+scanner_case() { # $1=queue json, $2=worker id
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' "$1" >"$tmp/queue-scanner-$2.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-$2.json" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$2" --once >"$tmp/ws$2.log" 2>&1
+}
+
+scanner_case '{"items":[
+  {"repo":"acme/widget","number":31,"title":"claimed by another worker","url":"https://example/i/31","source":"issue_lane","claimed_by":"someone#other-instance","claim_expires_at":"2099-01-01T00:00:00Z"},
+  {"repo":"acme/widget","number":32,"title":"an actionable\nissue spanning lines","url":"https://example/i/32","source":"issue_lane"}
+]}' 31
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+  && grep -q '^Item: acme/widget#32$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Title: an actionable issue spanning lines$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Lane: issue_lane$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Head: none' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'This item is an issue, not a pull request' "$SCANNER_PROMPT_OUT" \
+  && ! grep -q 'hive-pr-read' "$SCANNER_PROMPT_OUT"; then
+  ok "scanner worker skips a claimed row and kicks an issue-shaped prompt"
+else
+  bad "scanner issue turn did not skip the claimed row or shape the prompt"
+fi
+# A scanner turn reports no verdict a queue later reads, so the LOCAL claim
+# goes back with the turn instead of shadowing the machine for CLAIM_TTL.
+if "$CLAIM" list | grep -q 'acme_widget_32'; then
+  bad "a finished scanner turn left its local claim behind"
+else
+  ok "a finished scanner turn releases the local claim"
+fi
+# The turn ran the real hub-claim path: one claim for the item it worked (not
+# the row another holder already had), claimed under the scanner role, and
+# released as completed when the turn ended.
+if grep -q '"path": "/api/contribute/role-work/claim"' "$scanner_claims_log" \
+  && grep -q '"role": "scanner"' "$scanner_claims_log" \
+  && grep -q '"number": 32' "$scanner_claims_log" \
+  && ! grep -q '"number": 31' "$scanner_claims_log" \
+  && grep -q '"outcome": "completed"' "$scanner_claims_log"; then
+  ok "a scanner turn claims and releases through the hub as the scanner role"
+else
+  bad "the scanner hub-claim path did not record the expected claim/release"
+fi
+
+scanner_case '{"items":[
+  {"repo":"acme/gadget","number":33,"title":"CI is red","url":"https://example/pull/33","source":"fix_ci","head_sha":"abc123def456"}
+]}' 33
+if grep -q '^Item: acme/gadget#33$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Title: CI is red$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Lane: fix_ci$' "$SCANNER_PROMPT_OUT" \
+  && grep -q '^Head: abc123def456$' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'This item is a pull request' "$SCANNER_PROMPT_OUT" \
+  && grep -q -- '--repo acme/gadget --number 33 --head abc123def456' "$SCANNER_PROMPT_OUT"; then
+  ok "a lane row with a head kicks a pull-request-shaped prompt"
+else
+  bad "scanner PR turn did not carry the head into the prompt"
+fi
+
+scanner_case '{"items":[{"repo":"acme/widget","number":34,"title":"held","claimed_by":"x#y","claim_expires_at":"2099-01-01T00:00:00Z"}]}' 34
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable lane items' "$tmp/ws34.log"; then
+  ok "an empty scanner lane reports no reviewable items"
+else
+  bad "scanner worker did not report the empty lane"
+fi
+
+# The claim-record rule the scanner lane shares with the reviewer lane
+# (hivecommons/hive#25896 review): a row whose claim record has LAPSED names
+# a holder that is gone — the hive prunes the record on the next claim, so
+# the row is takeable, and skipping any claimed_by outright would strand the
+# item forever, because nobody else sends the claim that prunes it. The
+# fractional seconds are the shape the hive really sends.
+scanner_case '{"items":[
+  {"repo":"acme/widget","number":41,"title":"holder died","url":"https://example/i/41","source":"issue_lane",
+   "claimed_by":"someone#pod-gone-worker-9","claim_expires_at":"2020-01-01T00:00:00.123456789Z"}
+]}' 41
+if grep -q '^Item: acme/widget#41$' "$SCANNER_PROMPT_OUT" \
+  && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+  ok "a scanner row whose claim record has lapsed is taken, not skipped"
+else
+  bad "a lapsed claim record hid its scanner row: $(cat "$tmp/ws41.log")"
+fi
+
+# A live record left behind by THIS worker (claimed_by ends in #<its own
+# instance>): the hive answers the holder's own claim as a renewal, so a
+# restarted worker picks its item back up instead of waiting out its own
+# lease — and a different worker of the same login still passes the row
+# over. Worker 37 on host pod-busy composes the instance pod-busy-worker-37.
+cat >"$tmp/queue-scanner-own.json" <<'JSON'
+{"items":[
+  {"repo":"acme/widget","number":42,"title":"own leftover","url":"https://example/i/42","source":"issue_lane",
+   "claimed_by":"someone#pod-busy-worker-37","claim_expires_at":"2099-01-01T00:00:00Z"}
+]}
+JSON
+scanner_own_case() { # $1=worker id, $2=instance host
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-own.json" \
+    HIVE_REVIEWER_FARM_INSTANCE_HOST="$2" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$1" --once >"$tmp/ws-own-$1.log" 2>&1
+}
+scanner_own_case 37 pod-busy
+if grep -q '^Item: acme/widget#42$' "$SCANNER_PROMPT_OUT"; then
+  ok "a scanner worker retakes the row its own instance still holds"
+else
+  bad "a scanner worker waited out its own leftover claim: $(cat "$tmp/ws-own-37.log")"
+fi
+scanner_own_case 4 other-host
+if [[ ! -s "$INVOCATIONS" ]] && grep -q 'found no reviewable lane items' "$tmp/ws-own-4.log"; then
+  ok "another worker's live scanner claim is not mistaken for its own"
+else
+  bad "a scanner worker took a row held by a different instance"
+fi
+
+# ── 6b. a failed scanner turn releases both claims and names its role ──────
+scanner_fail_agent="$tmp/scanner-fail-agent.sh"
+cat >"$scanner_fail_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+exit 3
+STUB
+chmod +x "$scanner_fail_agent"
+: >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+printf '%s\n' '{"items":[{"repo":"acme/widget","number":36,"title":"boom","url":"https://example/i/36","source":"issue_lane"}]}' >"$tmp/queue-scanner-fail.json"
+HIVE_REVIEWER_FARM_ROLE=scanner \
+  HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_fail_agent" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-fail.json" \
+  HIVE_URL="$scanner_hive" \
+  "$FARM" worker 36 --once >"$tmp/ws36.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]] \
+  && grep -q 'scanner turn failed for acme/widget#36' "$tmp/ws36.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_36' \
+  && grep -q '"outcome": "failed"' "$scanner_claims_log"; then
+  ok "a failed scanner turn releases the local and hub claims"
+else
+  bad "a failed scanner turn kept a claim or misnamed the turn"
+fi
+
+# ── 6c. a scanner turn never runs on an unreliable hub claim ───────────────
+# A reviewer turn may fall back to the local claim when the hub claim cannot
+# be made: the hub refuses a duplicate verdict at submission (the reviewer's
+# HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1 opt-in). A scanner turn lands its
+# result on the forge, where nothing refuses a duplicate, so it must release
+# the local claim and fail closed — the same backoff path a reviewer turn
+# takes, never the opt-in.
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+printf '%s\n' '{"items":[{"repo":"acme/widget","number":35,"title":"an issue","url":"https://example/i/35","source":"issue_lane"}]}' >"$tmp/queue-scanner-unreachable.json"
+HIVE_REVIEWER_FARM_ROLE=scanner \
+  HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-unreachable.json" \
+  HIVE_URL="http://127.0.0.1:1" \
+  "$FARM" worker 35 --once >"$tmp/ws35.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]] \
+  && ! "$CLAIM" list | grep -q 'acme_widget_35' \
+  && grep -q 'not starting the scanner turn without a confirmed hub claim' "$tmp/ws35.log" \
+  && ! grep -q 'HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1' "$tmp/ws35.log"; then
+  ok "a scanner turn refuses to run without a reliable hub claim"
+else
+  bad "a scanner turn ran on (or kept a claim from) an unreliable hub claim"
+fi
+
+# ── 6d. an instance-unaware hive still gets its scanner turn ────────────────
+# Rollout skew: the hub does not key claims on the worker instance, so its
+# answer cannot serialize the fleet. The worker detects that, gives the
+# useless claim back (released as abandoned), warns once, and still runs the
+# turn on the local ledger — the instance-unaware exception is the one escape
+# hatch the scanner role shares with the reviewer (an older hive that
+# answered cannot serialize this login's workers whatever the farm does).
+oldscanner_port_file="$tmp/oldscanner-port"
+oldscanner_claims_log="$tmp/oldscanner-claims.jsonl"
+rm -f "$oldscanner_port_file" "$oldscanner_claims_log"
+python3 -I "$tmp/scanner-hub.py" "$oldscanner_port_file" "$oldscanner_claims_log" oldhub &
+oldscanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$oldscanner_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$oldscanner_port_file" ]]; then
+  oldscanner_hive="http://127.0.0.1:$(cat "$oldscanner_port_file")"
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' '{"items":[{"repo":"acme/widget","number":43,"title":"old hub","url":"https://example/i/43","source":"issue_lane"}]}' >"$tmp/queue-scanner-oldhub.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-oldhub.json" \
+    HIVE_URL="$oldscanner_hive" \
+    "$FARM" worker 43 --once >"$tmp/ws43.log" 2>&1
+  if grep -q '^Item: acme/widget#43$' "$SCANNER_PROMPT_OUT" \
+    && [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then
+    ok "an instance-unaware hub still gets its scanner turn"
+  else
+    bad "an instance-unaware hub stopped the scanner worker: $(cat "$tmp/ws43.log")"
+  fi
+  if grep -q 'continuing on the local claim only' "$tmp/ws43.log"; then
+    ok "the instance-unaware scanner turn is reported with the fallback warning"
+  else
+    bad "the instance-unaware hub was not reported on the scanner turn"
+  fi
+  if grep -q '"outcome": "abandoned"' "$oldscanner_claims_log" \
+    && ! "$CLAIM" list | grep -q 'acme_widget_43'; then
+    ok "the useless claim from an instance-unaware hub is given back and the local claim released"
+  else
+    bad "the scanner worker kept a claim an older hub could not arbitrate"
+  fi
+else
+  bad "oldhub scanner stub did not start"
+fi
+kill "$oldscanner_stub_pid" 2>/dev/null || true
+wait "$oldscanner_stub_pid" 2>/dev/null || true
+oldscanner_stub_pid=""
+
+kill "$scanner_stub_pid" 2>/dev/null || true
+wait "$scanner_stub_pid" 2>/dev/null || true
+scanner_stub_pid=""
+unset SCANNER_PROMPT_OUT
+
 # ── 7. the real auth_curl path: worker loads a token from a 0600 file ──────
 # A stub HTTP server serves the gate, the queue and the presence heartbeat,
 # and records the Authorization header. No GATE_FILE/QUEUE_FILE override is
@@ -926,6 +1260,47 @@ PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
   HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 3 >"$tmp/start-ok.out" 2>&1
 started="$(grep -c 'new-session' "$tmp/tmux.log" || true)"
 if [[ "$started" == "3" ]]; then ok "allowed identity starts exactly N workers"; else bad "started $started workers, want 3"; fi
+
+# ── 9b. start propagates the role into every worker it spawns ──────────────
+# `start --role scanner` is the documented entry point for the scanner lane.
+# The role must travel IN the tmux command string: the tmux server does not
+# inherit the start process's environment when it was already running, so an
+# export in the start process would silently spawn reviewer workers behind a
+# scanner gate (hivecommons/hive#25896 review).
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 2 --role scanner >"$tmp/start-role.out" 2>&1
+role_spawns="$(grep -c "HIVE_REVIEWER_FARM_ROLE='scanner'" "$tmp/tmux.log" || true)"
+if [[ "$role_spawns" == "2" ]] \
+  && ! grep -q "HIVE_REVIEWER_FARM_ROLE='reviewer'" "$tmp/tmux.log" \
+  && grep -q "worker '1'" "$tmp/tmux.log"; then
+  ok "start --role scanner reaches every spawned worker"
+else
+  bad "start --role scanner reached $role_spawns of 2 spawned workers"
+fi
+
+: >"$tmp/tmux.log"
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 >"$tmp/start-def.out" 2>&1
+if grep -q "HIVE_REVIEWER_FARM_ROLE='reviewer'" "$tmp/tmux.log"; then
+  ok "start without --role spawns reviewer workers"
+else
+  bad "default start did not name the reviewer role in the spawn"
+fi
+
+# An unknown role is refused before any session is created: the role is
+# embedded in a shell command string, so it must be a known word.
+: >"$tmp/tmux.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 1 --role auditor >"$tmp/start-bad.out" 2>"$tmp/start-bad.err"
+rc=$?
+set -e
+if [[ "$rc" != "0" ]] && [[ ! -s "$tmp/tmux.log" ]] && grep -q 'unknown role' "$tmp/start-bad.err"; then
+  ok "start refuses an unknown role before spawning"
+else
+  bad "start accepted an unknown role (rc=$rc)"
+fi
 
 # ── 10. stop is durable and authoritative across restarts ──────────────────
 stop_state="$tmp/stopstate"
