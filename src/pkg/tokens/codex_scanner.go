@@ -393,7 +393,7 @@ func (c *Collector) mergeCodexUsage(agg *AggregateSummary, diag *Diagnostics) {
 		return
 	}
 	since := c.codexMeteringSince()
-	codexAgg, err := ScanCodexRollouts(c.codexHomesRoot, since)
+	codexAgg, err := codexSource{homesRoot: c.codexHomesRoot, sinceMs: since}.Scan()
 	if err != nil {
 		diag.LastCodexScanError = err.Error()
 		if err.Error() != c.codexScanErr {
@@ -404,9 +404,7 @@ func (c *Collector) mergeCodexUsage(agg *AggregateSummary, diag *Diagnostics) {
 		c.logger.Info("codex rollout scan recovered", "root", c.codexHomesRoot)
 		c.codexScanErr = ""
 	}
-	if codexAgg != nil && codexAgg.SessionCount > 0 {
-		MergeAggregates(agg, codexAgg)
-	}
+	mergeSourceUsage(agg, codexAgg)
 }
 
 // codexMeteringSince returns the unix-millisecond time from which codex usage
