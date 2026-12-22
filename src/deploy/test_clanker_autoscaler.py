@@ -13,7 +13,7 @@ live fleet on 2026-12-22 (#26122):
   16 of 20 reviewers busy with 41 on offer       it still wanted more
 
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
-bounded steps, utilisation, shipped defaults, "every line names its input",
+bounded steps, utilisation, the adjudicator's lane, shipped defaults, "every line names its input",
 a fresh service-account token per request, and least-privilege manifests.
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
@@ -761,6 +761,154 @@ class FreshServiceAccountToken(unittest.TestCase):
                          "each request must carry the token as currently mounted")
 
 
+class AdjudicatorLane(Harness):
+    """Fixture: the adjudicator pool was sized on a substring match over board
+    text (needs_adjudication), which also matches pull requests already handed
+    to a person, and its pods were created with the reviewer role, so nothing
+    adjudicated (#26216). The pool is sized on its own lane instead."""
+
+    roles = "adjudicator"
+    env = {"ADJUDICATOR_MIN": "1", "ADJUDICATOR_MAX": "6", "ADJUDICATOR_ITEMS_PER_REPLICA": "1"}
+
+    def adjudicating_board(self, rows=3):
+        stages = board()
+        stages["items"] += [{"stage_label": "stage/050-review-pending",
+                             "review_activity": {"state": "adjudicating"}} for _ in range(rows)]
+        return stages
+
+    def lane(self, depth, **extra):
+        answer = {"lane": "adjudication_queue", "offerable_total": depth, "generated_at": FRESH}
+        answer.update(extra)
+        return {"adjudicator": answer}
+
+    def test_lane_depth_sizes_the_pool(self):
+        hive = FakeHive(stages=self.adjudicating_board(), lanes=self.lane(3))
+        sig, _ = self.sense(hive)
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (3, self.mod.MODE_LANE))
+        self.assertEqual(
+            reason, "lane offerable_total=3 /1 per replica; stage-tracker needs_adjudication=3 seen but not used")
+        kube = FakeKube({"clanker-adjudicator": 1})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 1 -> 3", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 3)
+
+    def test_items_per_replica_divides_the_lane(self):
+        mod = load({"ROLES": "adjudicator", "ADJUDICATOR_ITEMS_PER_REPLICA": "3", "ADJUDICATOR_MAX": "6"})
+        mod.hive_get = FakeHive(lanes=self.lane(7))
+        want, reason, _ = mod.want_for("adjudicator", mod.sense(now=NOW))
+        self.assertEqual(want, 3)
+        self.assertIn("lane offerable_total=7 /3 per replica", reason)
+
+    def test_board_count_alone_never_scales_up(self):
+        # Three rows read "adjudicating" on the board, the lane offers none
+        # (ruled on, handed to a person, or with the in-pod adjudicator).
+        for take_max in ("0", "1"):
+            mod = load({"ROLES": "adjudicator", "LANE_STAGE_TAKE_MAX": take_max, **self.env})
+            mod.hive_get = FakeHive(stages=self.adjudicating_board(), lanes=self.lane(0))
+            sig = mod.sense(now=NOW)
+            self.assertEqual(sig["needs_adjudication"], 3)
+            want, reason, mode = mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, mod.MODE_LANE), "LANE_STAGE_TAKE_MAX=%s" % take_max)
+            self.assertIn("lane offerable_total=0", reason)
+            self.assertIn("stage-tracker needs_adjudication=3 seen but not used", reason)
+
+    def test_lane_timeout_or_5xx_holds_in_both_directions(self):
+        for failure in (TimeoutError("timed out"), http_error(500), http_error(503)):
+            for current in (1, 5):
+                hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": failure})
+                kube = FakeKube({"clanker-adjudicator": current})
+                line = self.role_line(self.round(kube, hive), "adjudicator")
+                self.assertIn("HELD: no scale-up and no scale-down", line)
+                self.assertIn("lane adjudicator unavailable", line)
+                self.assertIn("stage-tracker needs_adjudication=3 seen but not used", line)
+                self.assertEqual(kube.patched, [])
+
+    def test_stale_or_implausible_lane_holds(self):
+        for lane in ({"offerable_total": 2, "generated_at": STALE}, {"offerable_total": 50000, "generated_at": FRESH}):
+            sig, _ = self.sense(FakeHive(lanes={"adjudicator": lane}))
+            self.assertIn("adjudicator", sig["hold"])
+            self.assertEqual(self.mod.want_for("adjudicator", sig)[2], self.mod.MODE_HOLD)
+
+    def test_refused_lane_goes_to_the_floor(self):
+        # The role is not permitted for ClankeRs yet, or the hive has no lane
+        # for it: no measurable demand, never a hold, never the board count.
+        for code in (400, 403, 404, 409):
+            hive = FakeHive(stages=self.adjudicating_board(), lanes={"adjudicator": http_error(code)})
+            sig, log = self.sense(hive)
+            self.assertNotIn("adjudicator", sig["hold"])
+            self.assertIn("lane adjudicator refused (HTTP %d)" % code, log)
+            want, reason, mode = self.mod.want_for("adjudicator", sig)
+            self.assertEqual((want, mode), (1, self.mod.MODE_LANE))
+            self.assertEqual(
+                reason,
+                "lane refused: no measurable demand; stage-tracker needs_adjudication=3 seen but not used")
+        kube = FakeKube({"clanker-adjudicator": 4})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 1)
+
+    def test_dormant_lane_is_zero_demand_and_its_reason_is_repeated(self):
+        said = "the adjudication lane is dormant: this hive runs at ACMM level 3 and the lane requires level 5 or above"
+        sig, _ = self.sense(FakeHive(lanes=self.lane(0, reason=said)))
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (1, self.mod.MODE_LANE))
+        self.assertTrue(reason.endswith("; hive says: " + said), reason)
+
+    def test_min_and_max_are_settings(self):
+        sig, _ = self.sense(FakeHive(lanes=self.lane(40)))
+        self.assertEqual(self.mod.want_for("adjudicator", sig)[0], 6, "clamped to ADJUDICATOR_MAX")
+        for env, depth, expect in (({"ADJUDICATOR_MAX": "9"}, 40, 9),
+                                   ({"ADJUDICATOR_MIN": "2"}, 0, 2),
+                                   ({"ADJUDICATOR_MIN": "0"}, 0, 1)):
+            mod = load({"ROLES": "adjudicator", **self.env, **env})
+            mod.hive_get = FakeHive(lanes=self.lane(depth))
+            self.assertEqual(mod.want_for("adjudicator", mod.sense(now=NOW))[0], expect, env)
+
+    def test_scale_up_is_step_limited_like_every_role(self):
+        kube = FakeKube({"clanker-adjudicator": 1})
+        self.round(kube, FakeHive(lanes=self.lane(40)))
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 5, "1 + SCALE_UP_MAX_STEP_REPLICAS, not 6")
+
+    def test_created_deployment_runs_the_adjudicator_role(self):
+        class TemplateKube(FakeKube):
+            def deployment(self, name):
+                assert name == "clanker-reviewer", name
+                return {"spec": {"strategy": {"type": "RollingUpdate"}, "template": {
+                    "metadata": {"labels": {"clanker-role": "reviewer", "clanker-assigned": "x"}},
+                    "spec": {"containers": [{"name": "reviewer", "env": [
+                        {"name": "HIVE_REVIEWER_FARM_ROLE", "value": "reviewer"},
+                        {"name": "KEPT", "value": "1"}]}]}}}}
+
+        kube = TemplateKube({})
+        log = self.round(kube, FakeHive(lanes=self.lane(2)))
+        self.assertIn("DECISION adjudicator: CREATED deployment with 2 replica(s)", log)
+        self.assertEqual(len(kube.created), 1)
+        manifest = kube.created[0]
+        self.assertEqual(manifest["metadata"]["name"], "clanker-adjudicator")
+        self.assertEqual(manifest["spec"]["replicas"], 2)
+        pod = manifest["spec"]["template"]
+        self.assertEqual(pod["metadata"]["labels"], {"app": "hive", "clanker-role": "adjudicator"})
+        env = pod["spec"]["containers"][0]["env"]
+        self.assertEqual([e["value"] for e in env if e["name"] == "HIVE_REVIEWER_FARM_ROLE"], ["adjudicator"])
+        self.assertIn({"name": "KEPT", "value": "1"}, env)
+
+    def test_shipped_config_runs_and_sizes_the_adjudicator_as_itself(self):
+        for doc in yaml.safe_load_all((FLEET_DIR / "config.yaml").read_text()):
+            if isinstance(doc, dict) and doc.get("kind") == "ConfigMap":
+                data = doc["data"]
+        self.assertEqual(data["ADJUDICATOR_FARM_ROLE"], "adjudicator")
+        self.assertEqual(data["ADJUDICATOR_ITEMS_PER_REPLICA"], "1")
+        self.assertEqual((data["ADJUDICATOR_MIN"], data["ADJUDICATOR_MAX"]), ("1", "6"))
+        self.assertIn("adjudicator", data["ROLES"].split(","))
+        mod = load({"ROLES": "adjudicator"})
+        self.assertEqual(mod.ADJUDICATOR_FARM_ROLE, "adjudicator")
+        mod.env_int = lambda name, default: default
+        self.assertEqual(mod.role_cfg("adjudicator")["per"], int(data["ADJUDICATOR_ITEMS_PER_REPLICA"]))
+        self.assertEqual(mod.role_cfg("architect")["per"], 3)
+
+
 class ShippedDefaults(unittest.TestCase):
     """SCANNER_MAX and REVIEWER_MAX were 100; the most the hive was ever seen
     serving was 17 busy scanners and 17 busy reviewers."""
@@ -870,7 +1018,9 @@ class EveryLineNamesItsInput(Harness):
         # offerable depth 35 does, ceil(35/4)=9.
         self.assertIn("9 -> 9 (no change; lane offerable_total=35 /4 per replica)",
                       self.role_line(log, "architect"))
-        self.assertIn("needs_adjudication=0 /3 per replica", self.role_line(log, "adjudicator"))
+        self.assertIn(
+            "1 -> 1 (no change; lane offerable_total=0 /1 per replica; stage-tracker needs_adjudication=0 seen but not used)",
+            self.role_line(log, "adjudicator"))
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)
         self.assertIn("roster={'reviewer': '20/20 busy', 'scanner': '20/20 busy'}", summary[0])
