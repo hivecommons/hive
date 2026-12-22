@@ -72,7 +72,8 @@ func newMux(rp *httputil.ReverseProxy) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/-/authproxy/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("/-/authproxy/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if v := kiosk.Load(); v == nil || v.ok {
+		v := kiosk.Load()
+		if v == nil || v.ok {
 			_, _ = w.Write([]byte("ok\n"))
 			return
 		}
