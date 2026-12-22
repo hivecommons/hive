@@ -216,28 +216,45 @@ func TestScannerLaneDirectionOutranksOnlyOlderNoWorkVerdicts(t *testing.T) {
 }
 
 // The churn hold asks a maintainer what is left; a standing direction is the
-// answer, so a churned issue with one is offered and one without stays held.
-func TestScannerLaneDirectionAnswersTheChurnHold(t *testing.T) {
-	directed, plain := directedTrackerRow(194, "finish the last slice"), directedTrackerRow(195, "")
+// answer for the pull requests that came before it. A churned issue with a
+// later direction is offered, one without a direction stays held, and one
+// that churned again through pull requests opened after the direction is
+// held again.
+func TestScannerLaneDirectionAnswersOnlyTheChurnBeforeIt(t *testing.T) {
+	directed, plain, again := directedTrackerRow(194, "finish the last slice"), directedTrackerRow(195, ""), directedTrackerRow(196, "finish the last slice")
 	plain["is_tracker"] = false
-	s, store := ownerDirectionLaneServer(t, directed, plain)
+	s, store := ownerDirectionLaneServer(t, directed, plain, again)
 	store.NoteDirection(stagelabels.Key(ownerDirectionRepo, 194), ownerDirectionAt, false)
+	store.NoteDirection(stagelabels.Key(ownerDirectionRepo, 196), ownerDirectionAt, false)
 	s.deps.IssueChurn = func(repo string, number int) (ghpkg.IssueChurn, bool) {
 		if repo != ownerDirectionRepo {
 			return ghpkg.IssueChurn{}, false
 		}
-		return ghpkg.IssueChurn{Repo: repo, Issue: number, Merged: []ghpkg.IssuePRRecord{
-			{Repo: repo, Issue: number, PRNumber: 701, PRRepo: repo, State: ghpkg.PRStateMerged},
-			{Repo: repo, Issue: number, PRNumber: 702, PRRepo: repo, State: ghpkg.PRStateMerged},
-		}}, true
+		opened := ownerDirectionAt.Add(-48 * time.Hour)
+		state := ghpkg.PRStateMerged
+		if number == 196 {
+			// Two attempts opened after the direction and closed unmerged.
+			opened, state = ownerDirectionAt.Add(time.Hour), ghpkg.PRStateClosed
+		}
+		records := []ghpkg.IssuePRRecord{
+			{Repo: repo, Issue: number, PRNumber: 701, PRRepo: repo, State: state, PROpenedAt: opened},
+			{Repo: repo, Issue: number, PRNumber: 702, PRRepo: repo, State: state, PROpenedAt: opened},
+		}
+		if number == 196 {
+			return ghpkg.IssueChurn{Repo: repo, Issue: number, ClosedUnmerged: records}, true
+		}
+		return ghpkg.IssueChurn{Repo: repo, Issue: number, Merged: records}, true
 	}
 
 	items, withheld := ownerDirectionLane(t, s)
 	if _, ok := items[194]; !ok {
-		t.Fatalf("#194: the direction answers the churn question; withheld=%+v", withheld[194])
+		t.Fatalf("#194: the direction answers the churn before it; withheld=%+v", withheld[194])
 	}
 	if _, ok := items[195]; ok || withheld[195].Reason != contributorAdmissionReasonIssueChurn {
 		t.Fatalf("#195: without a direction the churn hold stands, got offered=%v reason=%q", ok, withheld[195].Reason)
+	}
+	if _, ok := items[196]; ok || withheld[196].Reason != contributorAdmissionReasonIssueChurn {
+		t.Fatalf("#196: churn after the direction holds the issue again, got offered=%v reason=%q", ok, withheld[196].Reason)
 	}
 }
 

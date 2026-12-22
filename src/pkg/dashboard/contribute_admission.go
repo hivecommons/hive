@@ -484,15 +484,10 @@ func (h *ContributeWSHub) evaluateContributorNeutralAdmission(sweep *contributor
 	// can answer that. Checked after the claim gate because a live open PR is
 	// the more specific and more current signal, and before the dependency
 	// gate because churn is a property of the issue itself.
-	// A standing owner direction is the maintainer's answer to that
-	// question, so the guard steps aside until a pull request opened after
-	// the direction covers the issue (hivecommons/hive#25980).
-	if candidate.directionAt.IsZero() {
-		if churn, needs := h.issueNeedsHumanTriage(candidate); needs {
-			return contributorAdmissionDecision{
-				reason: contributorAdmissionReasonIssueChurn,
-				churn:  churn,
-			}
+	if churn, needs := h.issueNeedsHumanTriage(candidate); needs {
+		return contributorAdmissionDecision{
+			reason: contributorAdmissionReasonIssueChurn,
+			churn:  churn,
 		}
 	}
 
@@ -683,6 +678,12 @@ func (h *ContributeWSHub) issueNeedsHumanTriage(candidate contributorAdmissionCa
 	churn, ok := h.server.deps.IssueChurn(candidate.repoFull, candidate.number)
 	if !ok && candidate.repoName != "" && candidate.repoName != candidate.repoFull {
 		churn, ok = h.server.deps.IssueChurn(candidate.repoName, candidate.number)
+	}
+	// A standing owner direction answers the guard's question for every
+	// pull request that came before it: only those opened after the
+	// direction count toward the next hold (hivecommons/hive#25980).
+	if ok {
+		churn = churn.Since(candidate.directionAt)
 	}
 	if !ok || !churn.NeedsHumanTriage() {
 		return ghpkg.IssueChurn{}, false

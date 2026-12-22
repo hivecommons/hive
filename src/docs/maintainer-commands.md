@@ -174,8 +174,9 @@ rest ([#25980](https://github.com/hivecommons/hive/issues/25980)):
   the direction is staged the same way instead of leaving the pipeline;
 - on the issue lane and in the contributor queue, the tracker rule, a
   `no_work_needed` verdict recorded before the direction, a merged pull
-  request (or a verified verdict citing one) older than the direction, and
-  the "too many pull requests on one issue" hold no longer withhold it.
+  request (or a verified verdict citing one) older than the direction no
+  longer withhold it, and the "too many pull requests on one issue" hold
+  counts only the pull requests opened after the direction.
 
 The direction is spent once something newer than it covers the issue: a pull
 request opened after the direction (open or merged), or a `no_work_needed`

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,4 +292,50 @@ func TestStandingUnparkDecisionRecordDatesTheDirection(t *testing.T) {
 			t.Fatalf("decision = %q at %v, want none", decision, at)
 		}
 	})
+}
+
+// IssueChurn.Since keeps only the pull requests opened after the direction,
+// in every state; a record with no open instant predates the field and
+// counts as before; no direction leaves the churn as it is.
+func TestIssueChurnSinceCountsOnlyPullRequestsOpenedAfter(t *testing.T) {
+	at := time.Date(2026, 12, 22, 4, 49, 0, 0, time.UTC)
+	rec := func(n int, opened time.Time) IssuePRRecord {
+		return IssuePRRecord{Repo: "acme/widgets", Issue: 64, PRNumber: n, PROpenedAt: opened}
+	}
+	churn := IssueChurn{Repo: "acme/widgets", Issue: 64,
+		Open:           []IssuePRRecord{rec(1, at.Add(-time.Hour)), rec(2, at.Add(time.Hour))},
+		Merged:         []IssuePRRecord{rec(3, at.Add(-time.Hour)), rec(4, at.Add(-2*time.Hour)), rec(5, at.Add(time.Minute))},
+		ClosedUnmerged: []IssuePRRecord{rec(6, time.Time{}), rec(7, at), rec(8, at.Add(time.Hour)), rec(9, at.Add(2*time.Hour))},
+	}
+	if !churn.NeedsHumanTriage() {
+		t.Fatal("fixture: the whole history is over the threshold")
+	}
+	since := churn.Since(at)
+	if since.Repo != churn.Repo || since.Issue != churn.Issue {
+		t.Fatalf("Since must keep the issue identity: %+v", since)
+	}
+	numbers := func(records []IssuePRRecord) string {
+		var out []string
+		for _, r := range records {
+			out = append(out, strconv.Itoa(r.PRNumber))
+		}
+		return strings.Join(out, ",")
+	}
+	if got := numbers(since.Open) + "|" + numbers(since.Merged) + "|" + numbers(since.ClosedUnmerged); got != "2|5|8,9" {
+		t.Fatalf("Since kept %q, want only the pull requests opened after the direction (2|5|8,9)", got)
+	}
+	if !since.NeedsHumanTriage() {
+		t.Fatal("two pull requests closed unmerged after the direction are churn again")
+	}
+	if got := churn.Since(at.Add(90 * time.Minute)); got.NeedsHumanTriage() {
+		t.Fatalf("one pull request after a later direction is not churn: %+v", got)
+	}
+	if got := churn.Since(time.Time{}); len(got.Open) != 2 || len(got.Merged) != 3 || len(got.ClosedUnmerged) != 4 {
+		t.Fatalf("no direction must leave the churn unchanged: %+v", got)
+	}
+	// The scan carries the open instant from the claim onto the record.
+	history := prHistoryFromClaims([]IssueClaim{{Repo: "acme/widgets", Issue: 64, PRNumber: 5, PROpenedAt: at}}, PRStateMerged, at.Add(time.Hour))
+	if len(history) != 1 || !history[0].PROpenedAt.Equal(at) {
+		t.Fatalf("history = %+v, want the pull request's open instant carried over", history)
+	}
 }

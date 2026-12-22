@@ -176,10 +176,11 @@ item, using the same ranking `RankActionableIssues` uses
 own creation age. An issue the owner gave a standing direction on carries the text
 as `owner_direction`: follow it. Such an issue is offered even when it is a
 tracker, when a merged pull request or a `no_work_needed` verdict older than
-the direction would otherwise withhold it, or when it has churned through
-several pull requests; it is withheld again (`tracker`, `merged_pr_claim`,
+the direction would otherwise withhold it, or when it churned through
+several pull requests before the direction; it is withheld again (`tracker`, `merged_pr_claim`,
 `no_work_needed`, `issue_churn`) once a pull request opened after the
-direction, or a verdict recorded after it, covers the issue
+direction, or a verdict recorded after it, covers the issue, or once it
+churns again through pull requests opened after the direction
 ([#25980](https://github.com/hivecommons/hive/issues/25980); see
 [A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work)). The relay's websocket selector applies the same order to the
 issues and the fix queue, so a lane worker and a relay never disagree about
