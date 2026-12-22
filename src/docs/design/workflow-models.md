@@ -1,9 +1,11 @@
 # Workflow models
 
-**Status: phase 1 implemented** (ingest, model, renderers and the proving harness —
-[#17620](https://github.com/hivecommons/hive/issues/17620)); phases 2–4 (editor, stage-engine
-binding, marketplace) are design only. Lands on the `v5` branch (the default); a hive's built-in
-lifecycle is untouched until `workflow.enabled` is on and a repository is bound to a model.
+**Status: implemented on v5 and v6** — every phase of
+[#17620](https://github.com/hivecommons/hive/issues/17620) merged (v6 via top-up
+[#17747](https://github.com/hivecommons/hive/pull/17747)), with the follow-ups
+[#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357)
+closed; a hive's built-in lifecycle is untouched until `workflow.enabled` is on and a repository
+is bound to a model.
 
 ## What this is
 
