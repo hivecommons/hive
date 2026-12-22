@@ -108,7 +108,7 @@ func (s *Server) authorOwnedReworkLaneItems(ctx context.Context, role string, qu
 			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
 		}
 		if claims != nil {
-			if claim, held := claims.liveClaim(role, it.Repo, it.Number); held {
+			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
 				item.ClaimExpiresAt = claim.ExpiresAt
 			}

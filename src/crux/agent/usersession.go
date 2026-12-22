@@ -173,7 +173,7 @@ func execUserSessionTmux(ctx context.Context, user string, env []string, stdin, 
 	if user == "" || user == userSessionRootSpec {
 		return nil, errors.New("refusing to run a session tmux without an unprivileged session identity")
 	}
-	argv := append([]string{user, tmux.Binary, "-L", socket}, args...)
+	argv := append([]string{user, tmux.Program(), "-L", socket}, args...)
 	cmd := exec.CommandContext(ctx, userSuExecBinary, argv...)
 	cmd.Env = env
 	cmd.WaitDelay = tmuxCmdWaitDelay

@@ -88,6 +88,10 @@ const (
 	// may submit for one PR in externalVerdictPRWindow.
 	externalVerdictPRLimit  = 10
 	externalVerdictPRWindow = time.Hour
+	// externalVerdictMinRetryAfter is the shortest wait a rate_limited
+	// refusal names, so a slot that frees within the same second is never
+	// reported as "retry in 0 seconds".
+	externalVerdictMinRetryAfter = time.Second
 )
 
 // ExternalVerdictRequest is one verdict from one outside reviewer.
@@ -138,6 +142,12 @@ type ExternalVerdictResult struct {
 	// submission that completes coverage.
 	CommentDeferred bool
 	Recorded        bool
+	// RetryAfter is set on a rate_limited refusal: how long until the window
+	// has room for this whole submission. The verdict is finished work, so
+	// the caller holds it and redelivers after this wait instead of
+	// discarding the review. Zero means waiting cannot help (the submission
+	// carries more verdicts than the limit admits in a whole window).
+	RetryAfter time.Duration
 }
 
 // externalVerdictState is the per-client state of the external verdict route.
@@ -162,6 +172,11 @@ type externalVerdictState struct {
 	// what an unconfigured hive uses.
 	reviewerLimit int
 	prLimit       int
+	// reviewerLimitFor sizes one login's reviewer limit from what that login
+	// is granted to run (hub.clanker_agent_grants max_runners). It can only
+	// raise the limit above reviewerLimit, never lower it; nil keeps
+	// reviewerLimit for everyone.
+	reviewerLimitFor func(login string) int
 	// submitMu serialises the duplicate check through the record, so two
 	// identical submissions racing cannot both post.
 	submitMu sync.Mutex
@@ -262,6 +277,46 @@ func (c *Client) externalVerdictLimits() (reviewer, pr int) {
 	}
 	if state.prLimit > 0 {
 		pr = state.prLimit
+	}
+	return reviewer, pr
+}
+
+// SetExternalVerdictReviewerLimitFunc installs the per-login reviewer limit
+// (hivecommons/hive#25951). A reviewer farm runs many workers behind one
+// login, so the limit for a login is sized from the runners that login is
+// granted, not one number for everybody. The resolver is consulted with the
+// server-verified login only: the worker instance a verdict names is asserted
+// by the client, so it never keys or sizes a limit. nil keeps the single
+// limit from SetExternalVerdictLimits. Safe to call while handlers read.
+func (c *Client) SetExternalVerdictReviewerLimitFunc(fn func(login string) int) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.reviewerLimitFor = fn
+	state.mu.Unlock()
+}
+
+// externalVerdictLimitsFor returns the admission limits login is held to. The
+// per-login resolver may only raise the reviewer limit: a resolver that
+// answers less than the base (a login granted no runners answers the base
+// itself) leaves the base in place, so the fleet budget is never a way to
+// throttle a reviewer below the configured floor.
+func (c *Client) externalVerdictLimitsFor(login string) (reviewer, pr int) {
+	reviewer, pr = c.externalVerdictLimits()
+	state := c.externalVerdictState()
+	if state == nil {
+		return reviewer, pr
+	}
+	state.mu.RLock()
+	fn := state.reviewerLimitFor
+	state.mu.RUnlock()
+	if fn == nil {
+		return reviewer, pr
+	}
+	if scaled := fn(login); scaled > reviewer {
+		reviewer = scaled
 	}
 	return reviewer, pr
 }
@@ -386,7 +441,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// the reviewer grant or a trust tier: a merger who is not an owner is
 	// refused here like any other author.
 	ownerSelfReview := false
-	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
+	if externalVerdictSelfReview(pr.Author, login) {
 		if !c.externalVerdictOwner(login) {
 			return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
 		}
@@ -417,7 +472,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// commit already being replaced, which is exactly what parked #25422.
 	// A CI read that fails refuses nothing: the verdict route must not fail
 	// closed on a GitHub outage.
-	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); len(red) > 0 {
+	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); externalVerdictRedHead(red) {
 		return result(ExternalVerdictRefusedRedCI, fmt.Sprintf("the head is red (%s); the review swarm leaves it to the rework lane, so re-review when a green head exists", strings.Join(red, ", ")))
 	}
 
@@ -460,16 +515,18 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	reports = admitted
 
 	// One verdict per perspective: a five-perspective submission costs the
-	// same five admissions five single submissions would. A partial admission
-	// counts the attempts it granted, which is the conservative direction for
-	// a backstop.
-	reviewerLimit, prLimit := c.externalVerdictLimits()
-	for range reports {
-		if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
-			reviewerLimit, externalVerdictReviewerWindow,
-			prLimit, externalVerdictPRWindow); !ok {
-			return result(ExternalVerdictRefusedRateLimit, reason)
-		}
+	// same five admissions five single submissions would. The submission is
+	// admitted whole or not at all: a refused one consumes nothing, so the
+	// caller can hold the finished verdict and redeliver it after RetryAfter
+	// without the refusals themselves eating the budget it is waiting for.
+	// The reviewer limit is the login's own, sized from the runners it is
+	// granted; the key stays the verified login, never the client-asserted
+	// worker instance.
+	reviewerLimit, prLimit := c.externalVerdictLimitsFor(login)
+	if reason, retryAfter, ok := state.limiter.admitN(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(), len(reports),
+		reviewerLimit, externalVerdictReviewerWindow,
+		prLimit, externalVerdictPRWindow); !ok {
+		return ExternalVerdictResult{OK: false, Status: ExternalVerdictRefusedRateLimit, Reason: reason, RetryAfter: retryAfter}, nil
 	}
 
 	for i := range reports {
@@ -937,13 +994,28 @@ type externalVerdictLimiter struct {
 	pr       map[string][]time.Time
 }
 
-// admit checks both windows and, when both pass, records the attempt. It
-// returns a reason that names the limit it hit.
+// admit admits one verdict. It returns a reason that names the limit it hit.
 func (l *externalVerdictLimiter) admit(login, prKey string, now time.Time,
 	reviewerLimit int, reviewerWindow time.Duration,
 	prLimit int, prWindow time.Duration) (string, bool) {
+	reason, _, ok := l.admitN(login, prKey, now, 1, reviewerLimit, reviewerWindow, prLimit, prWindow)
+	return reason, ok
+}
+
+// admitN checks both windows for room for need verdicts and, when both have
+// it, records all of them. It is all or nothing: a refusal records nothing,
+// so a caller that waits and redelivers is not charged for having been
+// refused. A refusal returns a reason that names the limit it hit and how
+// long until the window has room for the whole submission (the longer wait
+// when both windows are full); a zero wait means no wait can help, because
+// need is more than a full window's limit admits in a whole window. That
+// holds even when the other full window would free in time: redelivering the
+// submission unchanged could still never be admitted.
+func (l *externalVerdictLimiter) admitN(login, prKey string, now time.Time, need int,
+	reviewerLimit int, reviewerWindow time.Duration,
+	prLimit int, prWindow time.Duration) (string, time.Duration, bool) {
 	if l == nil {
-		return "", true
+		return "", 0, true
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -955,19 +1027,78 @@ func (l *externalVerdictLimiter) admit(login, prKey string, now time.Time,
 	}
 	reviewerTimes := pruneExternalVerdictTimes(l.reviewer[login], now.Add(-reviewerWindow))
 	prTimes := pruneExternalVerdictTimes(l.pr[prKey], now.Add(-prWindow))
-	if len(reviewerTimes) >= reviewerLimit {
+	l.reviewer[login] = reviewerTimes
+	l.pr[prKey] = prTimes
+	reviewerFull := len(reviewerTimes)+need > reviewerLimit
+	prFull := len(prTimes)+need > prLimit
+	if !reviewerFull && !prFull {
+		for i := 0; i < need; i++ {
+			reviewerTimes = append(reviewerTimes, now)
+			prTimes = append(prTimes, now)
+		}
 		l.reviewer[login] = reviewerTimes
-		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s; raise review.external_verdicts.reviewer_limit_per_hour to admit more (external_verdict_reviewer_limit)",
-			login, reviewerLimit, reviewerWindow), false
-	}
-	if len(prTimes) >= prLimit {
 		l.pr[prKey] = prTimes
-		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.pr_limit_per_hour to admit more (external_verdict_pr_limit)",
-			prKey, prLimit, prWindow), false
+		return "", 0, true
 	}
-	l.reviewer[login] = append(reviewerTimes, now)
-	l.pr[prKey] = append(prTimes, now)
-	return "", true
+	var reason string
+	var retryAfter time.Duration
+	// A window the submission can never fit (need above its limit) makes the
+	// whole refusal unretryable, whatever the other window would say.
+	retryable := true
+	if reviewerFull {
+		retryable = need <= reviewerLimit
+		retryAfter = externalVerdictRetryAfter(reviewerTimes, reviewerLimit, need, reviewerWindow, now)
+		reason = fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s and has %d left, fewer than the %d this submission carries; the limit is the larger of review.external_verdicts.reviewer_limit_per_hour and the reviewer runners the login is granted (max_runners on its hub.clanker_agent_grants reviewer entry) x perspectives x review.external_verdicts.reviews_per_runner_per_hour, so raise one of those to admit more (external_verdict_reviewer_limit)",
+			login, reviewerLimit, reviewerWindow, externalVerdictRoomLeft(reviewerLimit, len(reviewerTimes)), need)
+	} else {
+		reason = fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s and has %d left, fewer than the %d this submission carries; the limit is the larger of review.external_verdicts.pr_limit_per_hour and perspectives x review.external_verdicts.pr_reviews_per_hour, so raise one of those to admit more (external_verdict_pr_limit)",
+			prKey, prLimit, prWindow, externalVerdictRoomLeft(prLimit, len(prTimes)), need)
+	}
+	if prFull {
+		retryable = retryable && need <= prLimit
+		if prWait := externalVerdictRetryAfter(prTimes, prLimit, need, prWindow, now); prWait > retryAfter {
+			retryAfter = prWait
+		}
+	}
+	if !retryable {
+		retryAfter = 0
+	}
+	if retryAfter > 0 {
+		reason += fmt.Sprintf("; hold the verdict and redeliver it in %s", retryAfter.Round(time.Second))
+	}
+	return reason, retryAfter, false
+}
+
+// externalVerdictRoomLeft is the admissions a window still has, never
+// negative: a limit lowered below what the window already holds has none.
+func externalVerdictRoomLeft(limit, used int) int {
+	if used >= limit {
+		return 0
+	}
+	return limit - used
+}
+
+// externalVerdictRetryAfter is how long until a window holding times (oldest
+// first, already pruned to the window) has room for need more under limit:
+// the moment the last admission that has to age out leaves the window. It is
+// zero when need is more than limit, because no amount of waiting makes room
+// for a submission larger than the whole window, and otherwise at least
+// externalVerdictMinRetryAfter.
+func externalVerdictRetryAfter(times []time.Time, limit, need int, window time.Duration, now time.Time) time.Duration {
+	if need > limit {
+		return 0
+	}
+	// need <= limit, so at most len(times) admissions must age out; a window
+	// that already has the room needs none.
+	mustExpire := len(times) + need - limit
+	if mustExpire <= 0 {
+		return 0
+	}
+	wait := times[mustExpire-1].Add(window).Sub(now)
+	if wait < externalVerdictMinRetryAfter {
+		wait = externalVerdictMinRetryAfter
+	}
+	return wait
 }
 
 func pruneExternalVerdictTimes(times []time.Time, cutoff time.Time) []time.Time {

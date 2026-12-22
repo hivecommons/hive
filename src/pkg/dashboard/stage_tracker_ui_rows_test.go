@@ -61,7 +61,7 @@ assert.ok(row.includes('<span class="ham-badge ham-title-tag" title="Filed by [s
 // trailing control is the one gate pill (reason "hold") rather than a chip.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 9, kind: 'pr', title: 'Paused', stage: 0, caption: 'No stage recorded yet', labels: ['do-not-merge/hold'], modifiers: ['hold'] }, stages, ctx);
 assert.deepStrictEqual(segStates(row), ['active ham-open-hold ham-human-gated', T, T, T, T, T, 'todo cap']);
-assert.ok(!row.includes('ham-mod-hold">hold</span>') && row.includes('ham-human-gate') && row.includes('Needs human · hold'), row);
+assert.ok(!row.includes('ham-mod-hold">hold</span>') && row.includes('ham-human-gate') && row.includes('>Needs human<'), row);
 assert.ok(tooltip(row).includes('Open · hold (do-not-merge/hold) · No stage recorded yet · acme/console'), tooltip(row));
 
 // Open and awaiting triage: the action chip reads "triage needed"; the Open
@@ -294,7 +294,7 @@ assert.ok(row.includes('<span class="ham-detour">Merge queue</span>') && !row.in
 // (The hover tooltip may still open with "Needs human decision"; the visible chevron copy never does.)
 assert.ok(!strip(row).split('<p class="ham-current-stage">')[0].replace(/<span [^>]*class="config-tooltip[^"]*"[^>]*>[\s\S]*?<\/span>/g, '').replace(/<[^>]*>/g, '').includes('Needs human'), 'no "Needs human" chevron word: ' + strip(row));
 assert.ok(row.includes('<p class="ham-current-stage">Needs human decision · '), 'the expander line still names the decision: ' + row);
-assert.ok(row.includes('ham-human-gate') && row.includes('Needs human · decision'), row);
+assert.ok(row.includes('ham-human-gate') && row.includes('>Needs human<'), row);
 assert.ok(tooltip(row).includes('Needs a human decision'), row);
 // A blocked issue with a hive:recheck-after deadline names it on the chip
 // (hivecommons/hive#13310); a bare blocked row keeps the plain chip.
@@ -337,7 +337,7 @@ row = stageTrackerRowHtml({ repo: 'acme/console', number: 14830, kind: 'pr', sta
 assert.ok(chevronTip(row).startsWith('Awaiting merge admission — not yet admitted') && chevronTip(row).includes('Next move: hive'), '080 keeps its own hover: ' + chevronTip(row));
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 107, kind: 'pr', stage: 50, modifiers: ['needs-decision'] }, stages, ctx);
 // needs-decision as a modifier is the gate pill's reason "decision", not a chip; the row tooltip still flags it.
-assert.ok(!row.includes('ham-mod-needs-decision') && row.includes('Needs human · decision') && tooltip(row).includes('Flags: needs human decision'), row);
+assert.ok(!row.includes('ham-mod-needs-decision') && row.includes('>Needs human<') && tooltip(row).includes('Flags: needs human decision'), row);
 // Whose move it is, as an ink-coloured icon after the word: Review = hive,
 // PR in progress = the PR author, Claimed = the claimant; Open/Actionable carry none.
 assert.ok(row.includes('data-track="ci"') && row.includes('data-track="review"') && !row.includes('ham-actor-ico'), 'a native stage cannot identify the actual reviewer: ' + row);
@@ -822,7 +822,7 @@ assert.ok(/<span class="ham-since( ham-stalled)?">[^<]*<\/span>/.test(row) && !/
   assert.ok(/<li class="ham-seg ham-activity-track active ham-human-gated ham-current" data-track="ci"[^>]*data-motion="active"[^>]*>[\s\S]*?CI 3\/9 · 6 running<\/span>/.test(row), 'CI is the lit chevron, in motion, amber-marked: ' + strip(row));
   assert.ok(/<li class="ham-seg ham-activity-track done decided ham-current" data-track="review"/.test(row), 'Review is dim, decided: ' + strip(row));
   assert.ok(!/<li class="ham-seg active[^"]*"[^>]*>[\s\S]*?Needs human/.test(strip(row)), 'no "Needs human" stage chevron: ' + strip(row));
-  assert.ok(!row.includes('ham-mod-needs-decision') && row.includes('ham-human-gate') && row.includes('Needs human · review, decision'), 'the ask rides as the human-gate pill (review verdict + 085 stack): ' + row);
+  assert.ok(!row.includes('ham-mod-needs-decision') && row.includes('ham-human-gate') && row.includes('>Needs human<'), 'the ask rides as the human-gate pill (review verdict + 085 stack): ' + row);
   assert.ok(row.includes('needs a person: ' + question.replace(/'/g, '&#39;')) || row.includes('needs a person: ' + question), 'the lit CI chevron\'s tooltip carries the question: ' + row);
   // The same row with CI green and the review verdict pending lights Review, stalled, amber-marked.
   const reviewing = stageTrackerRowHtml(shape({ ci_activity: { head, state: 'passing', caption: 'CI green', checks_passed: 9, checks_total: 9, source: 'checks', observed_at: seen }, review_activity: { head, state: 'unknown', caption: 'Review pending', perspectives_done: 0, perspectives_total: 5, source: 'review-dispatch-wait', observed_at: seen } }), stages, ctx);
@@ -831,7 +831,7 @@ assert.ok(/<span class="ham-since( ham-stalled)?">[^<]*<\/span>/.test(row) && !/
   assert.ok(/<li class="ham-seg ham-activity-track done ham-current" data-track="ci"[^>]*data-verdict="pass"/.test(reviewing), 'green CI is the ring alone: ' + strip(reviewing));
   // A payload that predates the server re-adding the modifier still shows the pill.
   const bare = stageTrackerRowHtml(shape({ modifiers: [] }), stages, ctx);
-  assert.ok(bare.includes('ham-human-gate') && bare.includes('Needs human · review, decision'), 'the gate is derived client-side too: ' + bare);
+  assert.ok(bare.includes('ham-human-gate') && bare.includes('>Needs human<'), 'the gate is derived client-side too: ' + bare);
   assert.strictEqual((bare.match(/class="ham-human-gate"/g) || []).length, 1, 'exactly one gate control: ' + bare);
 }
 // hivecommons/hive#16599 rows (canonical: active = amber + words, inactive =
@@ -897,28 +897,32 @@ assert.ok(/<span class="ham-since( ham-stalled)?">[^<]*<\/span>/.test(row) && !/
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 106, kind: 'pr', stage: 110 }, stages, ctx);
 assert.ok(/<li class="ham-seg active cap merged" title="Merged — [^"]*" aria-current="step">/.test(row) && titled(strip(row)).length === 1, row);
 // Who finishes it: a row the your-turn decision hands to a person carries the
-// "needs a person" chip with the verb and reason on hover, even while the lit
-// step is Hive's; an issue riding one covering PR takes the PR's answer.
+// SAME one needs-human pill (no verbs) with the verb and reason on hover, even
+// while the lit step is Hive's; an issue riding one covering PR takes the PR's
+// answer. No row ever carries a second "🧑 needs a person" chip
+// (operator, 2026-12-21).
 const approval = "Waiting on a person's review: an approving review is required by branch protection (0 given)";
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 120, kind: 'pr', stage: 50, finisher: 'person', finisher_verb: 'REVIEW', finisher_reason: approval }, stages, ctx);
-assert.ok(row.includes('<span class="ham-badge ham-finisher-person" title="Hive cannot finish this on its own: REVIEW — Waiting on a person&#39;s review: an approving review is required by branch protection (0 given)">🧑 needs a person</span>'), row);
+assert.ok(row.includes('<span class="ham-human-gate ham-human-gate-only"') && row.includes('title="Hive cannot finish this on its own: REVIEW — Waiting on a person&#39;s review: an approving review is required by branch protection (0 given)"') && row.includes('>Needs human</span>'), row);
+assert.ok(!row.includes('ham-finisher-person') && !row.includes('needs a person'), 'one pill, one word: ' + row);
 for (const finisher of ['hive', 'elsewhere', '']) {
   row = stageTrackerRowHtml({ repo: 'acme/console', number: 121, kind: 'pr', stage: 50, finisher }, stages, ctx);
-  assert.ok(!row.includes('ham-finisher-person'), finisher + ': ' + row);
+  assert.ok(!row.includes('ham-human-gate'), finisher + ': ' + row);
 }
-// The needs-human and needs-decision pills only repeat the chip, so they fold
-// into its hover; any other modifier still gets its pill.
+// A finisher beside a gate folds into that one pill's hover: still one pill.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 128, kind: 'pr', stage: 85, finisher: 'person', finisher_verb: 'DECIDE', finisher_reason: 'Waiting on a decision', modifiers: ['needs-human', 'needs-decision'] }, stages, ctx);
-assert.ok(row.includes('title="Hive cannot finish this on its own: DECIDE — Waiting on a decision · also flagged: needs human, needs human decision">🧑 needs a person</span>'), 'folded pills are named on the chip: ' + row);
-assert.ok(!row.includes('ham-mod-needs-human') && !row.includes('ham-mod-needs-decision'), 'no repeated pill beside the chip: ' + row);
+assert.strictEqual((row.match(/class="ham-human-gate/g) || []).length, 1, 'exactly one needs-human pill: ' + row);
+assert.ok(row.includes('finishing: Hive cannot finish this on its own: DECIDE — Waiting on a decision'), 'the finisher fact rides the pill hover: ' + row);
+assert.ok(!row.includes('ham-mod-needs-human') && !row.includes('ham-mod-needs-decision'), 'no repeated pill beside the gate: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 129, kind: 'pr', stage: 85, finisher: 'person', modifiers: ['needs-human', 'hold'] }, stages, ctx);
-assert.ok(row.includes('ham-human-gate') && row.includes('Needs human · decision, hold') && !row.includes('ham-mod-hold">hold</span>') && !row.includes('ham-mod-needs-human') && !row.includes(' +1'), 'only the repeated pill folds; hold rides the human-gate pill, with no +1 for the folded one: ' + row);
+assert.strictEqual((row.match(/class="ham-human-gate/g) || []).length, 1, row);
+assert.ok(row.includes('data-ham-gate-reasons="decision hold"') && row.includes('>Needs human<') && !row.includes('ham-mod-hold">hold</span>') && !row.includes('ham-mod-needs-human') && !row.includes(' +1'), 'hold rides the human-gate pill, with no +1: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 130, kind: 'pr', stage: 85, finisher: 'hive', modifiers: ['needs-human'] }, stages, ctx);
-assert.ok(row.includes('ham-human-gate') && row.includes('Needs human · decision') && !row.includes('ham-finisher-person'), 'without the chip the needs-human gate pill stays: ' + row);
+assert.ok(row.includes('ham-human-gate') && row.includes('>Needs human<') && !row.includes('ham-human-gate-only'), 'the needs-human gate pill stands alone: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 122, kind: 'issue', stage: 40, finisher: 'elsewhere', linked_prs: [{ number: 123, stage: 50, finisher: 'person', finisher_verb: 'REVIEW', finisher_reason: approval }] }, stages, ctx);
-assert.ok(row.includes('ham-finisher-person'), 'an issue riding one PR takes the PR answer: ' + row);
+assert.ok(row.includes('ham-human-gate-only'), 'an issue riding one PR takes the PR answer: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 124, kind: 'issue', stage: 40, finisher: 'person', linked_prs: [{ number: 125, stage: 50, finisher: 'hive' }] }, stages, ctx);
-assert.ok(!row.includes('ham-finisher-person'), 'the PR answer wins once the PR has one: ' + row);
+assert.ok(!row.includes('ham-human-gate'), 'the PR answer wins once the PR has one: ' + row);
 const linkedMetadata = { number: 127, stage: 50, finisher: 'person', finisher_verb: 'REVIEW', finisher_reason: approval,
   claimant: { kind: 'hive', agent: 'reviewer' }, merge_train: { state: 'waiting' }, lineage: { kind: 'adopted', from_number: 125 },
   push: { state: 'waiting', login: 'zoe' }, left_train: { why: 'fixing' }, overlap: { other: 128 } };

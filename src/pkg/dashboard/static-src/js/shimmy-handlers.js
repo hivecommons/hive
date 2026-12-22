@@ -222,7 +222,9 @@
           enabled: !ev.enabled,
           grants: ev.grants,
           reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
-          pr_limit_per_hour: ev.pr_limit_per_hour
+          pr_limit_per_hour: ev.pr_limit_per_hour,
+          reviews_per_runner_per_hour: ev.reviews_per_runner_per_hour,
+          pr_reviews_per_hour: ev.pr_reviews_per_hour
         }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },

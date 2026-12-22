@@ -1,6 +1,11 @@
 package dashboard
 
-import "github.com/hivecommons/hive/pkg/escalation"
+import (
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/escalation"
+)
 
 // stallFallbackAlreadyAsksPerson reports a tracker row the needs-human stall
 // fallback must leave alone because it already asks a person: it carries
@@ -23,4 +28,26 @@ func stallFallbackAlreadyAsksPerson(it StageTrackerItem) bool {
 		return false
 	}
 	return true
+}
+
+// stallFallbackWaitsOnActiveCI reports a check-pending row whose current head
+// has CI in motion: a check is running, none is red or stuck, and the newest
+// check on the head started inside the stuck window. That row is waiting on
+// CI, not looping, so the needs-human fallback waits (hivecommons/hive#25724;
+// #25830 covered only the ci-in-flight reason). The stuck window bounds the
+// wait: once nothing on the head has moved for trackerCheckStuckAfter, the
+// fallback escalates as before, so a check that never reports still reaches a
+// person.
+func stallFallbackWaitsOnActiveCI(it StageTrackerItem, reason string, now time.Time) bool {
+	if reason != humanNeedReasonCheckPending || it.Head == "" {
+		return false
+	}
+	a := it.CIActivity
+	if a == nil || !strings.EqualFold(a.Head, it.Head) {
+		return false
+	}
+	if a.State != "running" || !a.Active || a.ChecksFailed > 0 || len(a.ChecksStuck) > 0 || a.Since == nil {
+		return false
+	}
+	return now.Sub(*a.Since) <= trackerCheckStuckAfter()
 }

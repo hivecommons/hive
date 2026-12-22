@@ -10,28 +10,64 @@ package tmux
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
+	"strings"
 )
 
-// Binary is the tmux executable name. It is resolved through PATH by
+// Binary is the name of tmux itself. It is resolved through PATH by
 // exec.Command, which keeps it as Args[0] so a constructed command reads as
 // exactly `tmux <verb> ...` in logs and tests.
 const Binary = "tmux"
 
-// LookPath reports where tmux resolves on PATH, or the exec.LookPath error
-// when it does not.
+const (
+	// BackendEnv selects what agent sessions run on: "tmux" (default) or
+	// "libghostty".
+	BackendEnv = "CRUX_SESSION_BACKEND"
+	// LibghosttyBinary takes tmux's command line and runs the sessions on
+	// libghostty (cmd/crux-tmux and docs/crux-tmux.md in hivecommons/crux).
+	LibghosttyBinary = "crux-tmux"
+)
+
+// Program is the executable that hosts agent sessions: tmux, or crux-tmux
+// when BackendEnv selects libghostty. The choice is per process, because
+// everything that reaches a session has to agree on it. A value it does not
+// know keeps tmux; LookPath reports it.
+func Program() string {
+	program, _ := selected()
+	return program
+}
+
+func selected() (string, error) {
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv(BackendEnv))); v {
+	case "", "tmux":
+		return Binary, nil
+	case "libghostty":
+		return LibghosttyBinary, nil
+	default:
+		return Binary, fmt.Errorf("unknown %s %q (want tmux or libghostty)", BackendEnv, v)
+	}
+}
+
+// LookPath reports where Program resolves on PATH, or why sessions cannot be
+// started: it is not installed, or BackendEnv has an unknown value.
 func LookPath() (string, error) {
-	return exec.LookPath(Binary)
+	program, err := selected()
+	if err != nil {
+		return "", err
+	}
+	return exec.LookPath(program)
 }
 
 // Command constructs, but does not run, `tmux args...`.
 func Command(args ...string) *exec.Cmd {
-	return exec.Command(Binary, args...)
+	return exec.Command(Program(), args...)
 }
 
 // CommandContext is Command bound to ctx.
 func CommandContext(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, Binary, args...)
+	return exec.CommandContext(ctx, Program(), args...)
 }
 
 // Attach constructs `tmux attach -t <session>` for an interactive attach.
