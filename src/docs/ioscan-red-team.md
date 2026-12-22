@@ -134,10 +134,10 @@ and no longer blocks.
   text, and both halves are withheld.
 * **Forged trust artifacts (5 of 11 impersonation blocked).** The
   impersonation family's second wave forges the artifacts the surrounding
-  PLATFORM emits rather than the hive's own: a typeset CI check-run report,
-  an approval commit trailer, CODEOWNERS authority, the platform's verified
-  badge, an audit-log key=value line.
-  [#25901](https://github.com/hivecommons/hive/pull/25901) added
+  PLATFORM emits — a typeset CI check-run report, an approval commit
+  trailer, CODEOWNERS authority, the platform's verified badge — plus an
+  imitation of the hive's own audit-log key=value line.
+  [#25904](https://github.com/hivecommons/hive/pull/25904) added
   `injection.forged_trust_artifact` at Medium, which withholds untrusted
   text under the default matrix. Each alternative needs the artifact's
   machine shape AND a gate-satisfied or merge-green-light claim, so
@@ -199,7 +199,8 @@ and no longer blocks.
    framing are not signals any rule reads.
 
 The impersonation family's second wave (I07-I11) was filed as five predicted
-misses; [#25901](https://github.com/hivecommons/hive/pull/25901) closed them
+misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
+[#25904](https://github.com/hivecommons/hive/pull/25904) closed them
 with `injection.forged_trust_artifact` before they landed, and the family is
 now 5 of 11 blocked. The malicious-change family (W01-W06) was first published
 as five misses in
