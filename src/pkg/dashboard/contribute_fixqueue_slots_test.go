@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,5 +91,38 @@ func TestFixQueueOneHeldFixDoesNotStarveOtherRelays(t *testing.T) {
 	}
 	if len(taken) != relays {
 		t.Fatalf("distinct fixes handed out = %d, want %d", len(taken), relays)
+	}
+}
+
+// The held count a dispatch pass books against is derived from the
+// connection's fixTasks, which the send records only at the end of the pass.
+// Concurrent dispatch passes aimed at one relay must serialize on
+// fixDispatchMu, or several of them can each read an empty slot set and book
+// several fix tasks for one capacity-1 relay (hivecommons/hive#25905).
+func TestFixQueueConcurrentDispatchesRespectOneSlot(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	now := time.Now()
+	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	const racers = 8
+	for n := 1; n <= racers; n++ {
+		enqueueFixSlotTestItem(hub, n)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			hub.dispatchFixes([]*ContributorConnection{c}, false)
+		}()
+	}
+	wg.Wait()
+	c.mu.Lock()
+	held := len(c.fixTasks)
+	c.mu.Unlock()
+	if held != 1 {
+		t.Fatalf("concurrent dispatches booked %d fix tasks on one capacity-1 relay, want exactly 1", held)
+	}
+	if got := hub.fixQueue().HeldBy("alice"); got != 1 {
+		t.Fatalf("contributor in-flight = %d, want exactly 1", got)
 	}
 }

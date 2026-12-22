@@ -1822,6 +1822,17 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
+	// connection's held count, previewing, booking and sending — because that
+	// count is derived, not authoritative: a dispatch occupies its
+	// connection's slots only once sendFixTaskFor records it there, so two
+	// concurrent passes aimed at one relay (a nudge, a refill, the relay's own
+	// `ready`) could both read an empty slot set and book two fix tasks for
+	// one connection's capacity (hivecommons/hive#25905). The send stays
+	// inside the lock so the next pass sees the task the last one booked. It
+	// is the outermost fix lock: c.mu, fixSendMu and the scheduler are taken
+	// under it, never it under them.
+	fixDispatchMu sync.Mutex
 	// directionRequests is the recorded author-direction store
 	// requeueDirectedWork reads. Nil means the process-wide
 	// review.DefaultHumanChangeRequests(); a test hook.

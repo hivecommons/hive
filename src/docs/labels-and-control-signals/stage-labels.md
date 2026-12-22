@@ -1853,11 +1853,13 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    the PR is in 074 it is the hive's and leaves that relay's list. (The
    contributor card shows only the count and a pointer to the Rework queue
    card, #25450.)
-5. Backpressure — the per-contributor fix budget. Capacity = the relay's
-   advertised `max_parallel_fixes` (fix sub-sessions beside the primary),
-   clamped by `contribute.max_parallel_fixes` (default 2); an unadvertised
-   relay has capacity 1 (preempt mode). At most that many `fix-pr` tasks are
-   in flight per contributor; the rest wait in a per-contributor FIFO
+5. Backpressure — the per-relay-connection fix budget. Capacity = the
+   relay's advertised `max_parallel_fixes` (fix sub-sessions beside the
+   primary), clamped by `contribute.max_parallel_fixes` (default 2); an
+   unadvertised relay has capacity 1 (preempt mode). At most that many
+   `fix-pr` tasks are in flight per relay connection — a contributor running
+   several relays can hold that many on each
+   (hivecommons/hive#25905); the rest wait in a per-contributor FIFO
    (oldest PR first, a human changes-requested before CI-red) carrying stage
    072 and the GitHub comment only. Preempt mode allows ONE preemption at a
    time and never preempts again until the parked task has resumed and run
