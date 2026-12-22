@@ -2153,6 +2153,21 @@ type Manager struct {
 	// its unprovisioned admit for that pool. Never set under operator-
 	// configured rotation, where unknown/not_installed is deliberate signal.
 	contributorPublishSkipNotInstalled bool
+	// contributorPublishMu guards the publisher self-health block below, NOT
+	// the rotation state in mu: publishContributorReading runs under mu.Lock
+	// via SetHeadroom, and re-taking mu from there would deadlock — an
+	// RWMutex is not reentrant (hivecommons/hive#26033).
+	contributorPublishMu sync.Mutex
+	// contributorPublishHealth counts the publish-write outcomes since the
+	// manager was built; it is snapshot into every presence marker the
+	// publisher lands, so "running but writing nothing" is visible from the
+	// pool directory (hivecommons/hive#26033).
+	contributorPublishHealth contributorPublishHealth
+	// contributorPublishWarnAt records when each backend/write-kind target
+	// last logged a failure, for the log-gap throttle in
+	// recordPublishOutcome. Lazily initialized; guarded by
+	// contributorPublishMu.
+	contributorPublishWarnAt map[string]time.Time
 	// codexResetRedeem is the consent-gated banked-reset redemption
 	// controller (hivecommons/hive#10598). Nil unless the contributor opted in
 	// locally; see EnableCodexResetRedeem.

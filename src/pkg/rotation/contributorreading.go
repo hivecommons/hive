@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,12 +101,54 @@ const contributorPublisherMarkerSuffix = ".publisher.json"
 
 // contributorPublisherMarker is the marker's informational body. The relay
 // deliberately does not parse it (mtime is the freshness signal); it exists so
-// an operator inspecting the pool directory can see who declared the pool.
+// an operator inspecting the pool directory can see who declared the pool —
+// and, since hivecommons/hive#26033, whether that publisher's writes are
+// landing.
 type contributorPublisherMarker struct {
 	PID         int    `json:"pid"`
 	RefreshedAt string `json:"refreshed_at"`
 	IntervalMS  int64  `json:"interval_ms"`
+	// Self-health (hivecommons/hive#26033): the publish-write path used to
+	// discard its errors, so a publisher whose pool directory stopped accepting
+	// writes emitted no signal of its own while the startup banner still said
+	// "quota protection active". These fields make the marker an
+	// operator-readable health record: write/error counts and the last success
+	// advance while writes land, and last_error names the most recent failure.
+	// The relay still ignores the body — mtime stays the freshness signal.
+	LastSuccessAt string `json:"last_success_at,omitempty"`
+	Writes        int64  `json:"writes"`
+	Errors        int64  `json:"errors"`
+	LastError     string `json:"last_error,omitempty"`
 }
+
+// contributorPublishHealth is a snapshot of the publisher's own write
+// outcomes since the manager was built (hivecommons/hive#26033). It exists so
+// an operator — or the relay's own diagnostics — can tell "publisher alive and
+// landing writes" from "publisher running but writing nothing" without a
+// metrics platform: see recordPublishOutcome and the marker body above.
+type contributorPublishHealth struct {
+	// LastSuccessAt is when a publish write (reading or marker) last landed.
+	LastSuccessAt time.Time
+	// Writes and Errors count publish-write attempts that landed or failed.
+	Writes int64
+	Errors int64
+	// LastError is the bounded text of the most recent failed write; empty
+	// again once a write lands.
+	LastError string
+}
+
+const (
+	// contributorPublishLogGap is the minimum time between two WARN lines for
+	// one publish target, so a hot external feed driving SetHeadroom cannot
+	// flood the log while a sustained fault still logs at least once per gap
+	// (the five-minute poll loop can never outrun it). Mirrors the log-gap
+	// throttle in crux/relaystats (hivecommons/hive#26033).
+	contributorPublishLogGap = 10 * time.Second
+	// contributorPublishMaxErrLen bounds the error text kept in the health
+	// snapshot and the log line, so a wrapped atomicfile error naming long
+	// temp paths cannot bloat either.
+	contributorPublishMaxErrLen = 240
+)
 
 // contributorPoolDirName is the per-install subdirectory, under the user config
 // dir's "hive" tree, where the reading is published when no explicit
@@ -271,13 +314,23 @@ func ContributorPublisherMarkerPath(dir, backend, account string) string {
 }
 
 // writeContributorPublisherMarker refreshes the presence marker at path. The
-// atomic write updates the mtime, which is the relay's freshness signal.
-func writeContributorPublisherMarker(path string) error {
-	data, err := json.Marshal(contributorPublisherMarker{
+// atomic write updates the mtime, which is the relay's freshness signal. The
+// body carries the publisher's self-health snapshot (hivecommons/hive#26033)
+// so an operator reading the pool directory can see whether writes are
+// landing; the relay still ignores the body.
+func writeContributorPublisherMarker(path string, health contributorPublishHealth) error {
+	marker := contributorPublisherMarker{
 		PID:         os.Getpid(),
 		RefreshedAt: time.Now().UTC().Format(time.RFC3339),
 		IntervalMS:  pollInterval.Milliseconds(),
-	})
+		Writes:      health.Writes,
+		Errors:      health.Errors,
+		LastError:   health.LastError,
+	}
+	if !health.LastSuccessAt.IsZero() {
+		marker.LastSuccessAt = health.LastSuccessAt.UTC().Format(time.RFC3339)
+	}
+	data, err := json.Marshal(marker)
 	if err != nil {
 		return err
 	}
@@ -308,7 +361,7 @@ func (m *Manager) announceContributorPublisher() {
 			if strings.TrimSpace(backend) == "" || strings.EqualFold(strings.TrimSpace(backend), "pi") {
 				continue
 			}
-			_ = writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
+			m.recordPublishOutcome(backend, "marker", writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account), m.contributorHealth()))
 		}
 	}
 }
@@ -389,9 +442,13 @@ func NewContributorReadingPublisher(dir, account string) *Manager {
 // publishContributorReading writes h as a normalized reading to every
 // guard-supported backend that this provider fronts, so the relay for each such
 // pool finds its file. No-op when publishing is disabled or the provider is not
-// one the guard understands. Best-effort: a publish error is swallowed rather
-// than allowed to disrupt the rotation loop — the relay's own missing/torn-file
-// HOLD is the safety net if a write does not land.
+// one the guard understands. Best-effort: a publish error is counted, carried
+// in the marker's self-health and logged at WARN (throttled, see
+// recordPublishOutcome) rather than allowed to disrupt the rotation loop — the
+// relay's own missing/torn-file HOLD remains the safety net if a write does not
+// land (hivecommons/hive#26033: before this, a persistent write failure was
+// discarded outright, so a publisher writing nothing produced no signal of its
+// own).
 func (m *Manager) publishContributorReading(h Headroom) {
 	dir := m.contributorPublishDir
 	if dir == "" || !contributorGuardProviders[h.Provider] {
@@ -428,13 +485,63 @@ func (m *Manager) publishContributorReading(h Headroom) {
 			continue
 		}
 		path := ContributorReadingPath(dir, backend, account)
-		_ = publishContributorReadingAtomic(path, reading)
+		m.recordPublishOutcome(backend, "reading", publishContributorReadingAtomic(path, reading))
 		// Refresh the presence marker with every reading so its mtime stays
 		// fresh for as long as the publisher is alive (kubestellar/hive#6987,
 		// condition (b)); a dead publisher's marker goes stale and the relay
-		// falls back to the non-stranding unprovisioned admit.
-		_ = writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account))
+		// falls back to the non-stranding unprovisioned admit. The marker body
+		// carries this cycle's health, so the reading write's outcome above is
+		// already counted in what lands here.
+		m.recordPublishOutcome(backend, "marker", writeContributorPublisherMarker(ContributorPublisherMarkerPath(dir, backend, account), m.contributorHealth()))
 	}
+}
+
+// contributorHealth returns the publisher's self-health snapshot. Guarded by
+// contributorPublishMu, NOT the manager's mu: publishContributorReading also
+// runs under mu.Lock via SetHeadroom, and an RWMutex is not reentrant.
+func (m *Manager) contributorHealth() contributorPublishHealth {
+	m.contributorPublishMu.Lock()
+	defer m.contributorPublishMu.Unlock()
+	return m.contributorPublishHealth
+}
+
+// recordPublishOutcome counts one publish-write attempt. A landed write
+// advances the success timestamp and clears the remembered error; a failed
+// write is counted, its bounded text remembered in the health snapshot the
+// next marker write carries, and logged at WARN — throttled per backend and
+// write kind so a retry loop cannot flood the log while a sustained fault
+// keeps logging (the crux/relaystats log-gap pattern, #26033). It never
+// returns an error and never disrupts the caller: publishing stays
+// best-effort, only no longer silent.
+func (m *Manager) recordPublishOutcome(backend, kind string, err error) {
+	if err == nil {
+		m.contributorPublishMu.Lock()
+		m.contributorPublishHealth.Writes++
+		m.contributorPublishHealth.LastSuccessAt = m.clock()
+		m.contributorPublishHealth.LastError = ""
+		m.contributorPublishMu.Unlock()
+		return
+	}
+	msg := err.Error()
+	if len(msg) > contributorPublishMaxErrLen {
+		msg = msg[:contributorPublishMaxErrLen]
+	}
+	now := m.clock()
+	m.contributorPublishMu.Lock()
+	m.contributorPublishHealth.Errors++
+	m.contributorPublishHealth.LastError = msg
+	if m.contributorPublishWarnAt == nil {
+		m.contributorPublishWarnAt = make(map[string]time.Time)
+	}
+	key := backend + "\x00" + kind
+	last, seen := m.contributorPublishWarnAt[key]
+	if seen && now.Sub(last) < contributorPublishLogGap {
+		m.contributorPublishMu.Unlock()
+		return
+	}
+	m.contributorPublishWarnAt[key] = now
+	m.contributorPublishMu.Unlock()
+	slog.Warn("contributor quota publish write failed", "backend", backend, "write", kind, "error", msg)
 }
 
 // ContributorGuardBackendProvider names the rotation provider that fronts a

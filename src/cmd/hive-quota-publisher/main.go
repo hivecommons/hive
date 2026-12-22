@@ -24,12 +24,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
 
@@ -88,7 +90,21 @@ type plan struct {
 }
 
 func main() {
+	// The rotation package's probe and publish warnings go through slog's
+	// global default, which without a handler lands as unstructured text on
+	// stderr. Give the daemon the same leveled JSON feed every other
+	// long-running component in this repo configures (the cmd/hive and
+	// cmd/hive-backup pattern), scrubbed of credential material by logscrub
+	// (hivecommons/hive#26033).
+	slog.SetDefault(newLogger(os.Stdout))
 	os.Exit(run(os.Getenv, os.Stdout, os.Stderr, signalContext, startPublisher))
+}
+
+// newLogger builds the daemon's structured log feed: leveled JSON on w,
+// wrapped in logscrub so a provider path or token that reaches an error
+// string never lands verbatim in the feed.
+func newLogger(w io.Writer) *slog.Logger {
+	return slog.New(logscrub.NewHandler(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})))
 }
 
 // signalContext ends on SIGINT or SIGTERM, so the publisher stops with the

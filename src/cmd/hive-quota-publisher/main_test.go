@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -407,4 +409,32 @@ func TestStartPublisher_CodexModelRunsAndStops(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// The daemon's logger must be the leveled JSON feed the rest of the fleet
+// configures (hivecommons/hive#26033): pkg/rotation's probe and publish
+// warnings go through slog's global default, which without a handler lands as
+// unstructured text on stderr.
+func TestNewLogger_EmitsLeveledJSON(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(newLogger(&buf))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	slog.Warn("provider headroom probe failed", "provider", "anthropic", "error", "boom")
+
+	line := strings.TrimSpace(buf.String())
+	if !strings.HasPrefix(line, "{") {
+		t.Fatalf("log line = %q, want JSON", line)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		t.Fatalf("log line %q is not JSON: %v", line, err)
+	}
+	if rec["level"] != "WARN" || rec["msg"] != "provider headroom probe failed" {
+		t.Errorf("log record = %v, want a WARN for the probe failure", rec)
+	}
+	if rec["provider"] != "anthropic" {
+		t.Errorf("log record = %v, want the provider attribute carried", rec)
+	}
 }
