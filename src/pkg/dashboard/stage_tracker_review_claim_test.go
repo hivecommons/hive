@@ -75,6 +75,10 @@ func TestStageTrackerApplyReviewClaim(t *testing.T) {
 // live review-lane claim on the hub reads "assigned" to the holder in
 // /api/stage-tracker, before any perspective completes.
 func TestStageTrackerReviewClaimShowsInPayload(t *testing.T) {
+	// The lane claim store this server builds is durable
+	// (hivecommons/hive#25906): keep its ledger out of any real /data on a
+	// live hive host and out of every other test's registry.
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
 	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	s := newTestServer()
 	store := stagelabels.NewStore("", func() time.Time { return now })
@@ -114,6 +118,8 @@ func TestStageTrackerReviewClaimShowsInPayload(t *testing.T) {
 // on the same number is not a review, an expired claim is gone, and a PR
 // nobody claimed answers false.
 func TestReviewClaimOnReadsBothSurfaces(t *testing.T) {
+	// Durable lane-claim ledger: per-test directory, as above.
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
 	s := newTestServer()
 	now := time.Now()
 	claims := s.clankerLaneClaims()

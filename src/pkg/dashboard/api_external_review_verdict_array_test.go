@@ -37,6 +37,11 @@ func (r externalVerdictFixedPRReader) ReviewedPR(context.Context, string, int) (
 func newExternalVerdictRouteServer(t *testing.T, reviewsPosted *int) *Server {
 	t.Helper()
 
+	// The lane claim store this server builds is durable
+	// (hivecommons/hive#25906): point its ledger at a per-test directory so
+	// a claim one test takes cannot be restored by the next test's server.
+	t.Setenv("HIVE_CONTRIBUTORS_DIR", t.TempDir())
+
 	oldReportDir := review.DefaultReportDir
 	oldDispatchPath := review.ReviewDispatchStatePath
 	review.DefaultReportDir = t.TempDir()

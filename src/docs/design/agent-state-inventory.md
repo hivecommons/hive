@@ -194,8 +194,9 @@ key generations (`/data/saas/hub-generations.json`).
 | 36 | Yank self-exclusions | `yankExclusions` (`:450`) | A just-yanked clanker can be re-handed the yanked issue after a roll | **volatile** (small) |
 | 37 | Relay-side task state: `currentTask`, `cliReady`, seq, token expiry, headless status file | `contributor-relay.sh:197`; `/tmp/contributor-headless-status.json` | Dies with the relay process/container; the hub's lease TTL (`wsTaskTimeout`, 30 min) is the backstop that reclaims the task | **volatile** |
 | 38 | Duplicate-PR claim ledger | `github.ClaimLedgerPath` = `/data/pr-claims.json` (`src/pkg/github/prclaims.go:53`) | Survives (#3768 lineage); feeds both agent-side filtering and contribute admission (`contribute_admission.go`) | **fixed** |
+| 39 | Role-work lane claim registry (who holds which lane item) | `clankerLaneClaimStore`, persisted to `/data/contributors/lane-claims.json` | Survives ([#25906](https://github.com/hivecommons/hive/issues/25906)). Previously **every live lane claim went void**: the GET dropped its `claimed_by` to "-" while the claim endpoint still answered `held` for a holder only the previous process knew, and idle workers re-skipped the item until its TTL lapsed. Restored claims are exactly as live as ones taken this boot; expired records are dropped at load rather than restored | **fixed** |
 
-**Count: 38 rows.** The pattern across the "fixed" rows is uniform and worth
+**Count: 39 rows.** The pattern across the "fixed" rows is uniform and worth
 stating because it is the RFC's whole argument: every one was in-process state
 whose loss was discovered as a production incident, and every fix was either
 (a) write it to the PVC, or (b) re-derive it from something that already was.

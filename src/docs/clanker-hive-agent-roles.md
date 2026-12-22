@@ -325,9 +325,13 @@ status is one of:
 - `no_lane`: the role has no work lane.
 
 Only one worker can hold an item at a time, and a renewal or release by anyone
-else is refused by name. The claim registry is in memory, so a hive restart
-forgets live claims and the item is offered again. That is the same recovery
-the reviewer lane already has.
+else is refused by name. The claim registry is a durable ledger
+([#25906](https://github.com/hivecommons/hive/issues/25906)): claims are
+written to `/data/contributors/lane-claims.json` on every claim, renewal and
+release, and read back at startup, so a hive restart keeps live claims — the
+workers that held them go on renewing them, the lane GET keeps naming the
+holder on the row, and a claim only lapses through its TTL or a release. A
+claim past its expiry is dropped at load rather than restored.
 
 ## Record the result
 

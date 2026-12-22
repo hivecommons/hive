@@ -32,6 +32,7 @@ func redirectContributeWSDisk(t *testing.T, dir string) {
 	t.Helper()
 	oldActivity, oldCompleted, oldFailed, oldNoPR := activityFilePath, completedTasksFile, failedTasksFile, noPRStreaksFile
 	oldLeases := taskLeasesFile
+	oldLaneClaims := clankerLaneClaimsFile
 	// On a live hive host /data exists, so newAuditLog both LOADS the real
 	// /data/audit.jsonl into the ring (breaking every "no audit entries"
 	// assertion) and WRITES test fixture entries into the production audit
@@ -48,12 +49,18 @@ func redirectContributeWSDisk(t *testing.T, dir string) {
 	failedTasksFile = filepath.Join(dir, "failed-tasks.json")
 	noPRStreaksFile = filepath.Join(dir, "no-pr-streaks.json")
 	taskLeasesFile = filepath.Join(dir, "task-leases.json")
+	// The role-work lane claim store reads and writes its durable ledger
+	// through this var (contributorStatePath honours a non-default value),
+	// so a test server on a live hive host cannot load the production
+	// registry or write test claims into it (hivecommons/hive#25906).
+	clankerLaneClaimsFile = filepath.Join(dir, "lane-claims.json")
 	turnEnvelopeDirPath = filepath.Join(dir, "turn-envelopes")
 	asyncActivitySave = false
 	activityPersistenceEnabled = false
 	t.Cleanup(func() {
 		activityFilePath, completedTasksFile, failedTasksFile, noPRStreaksFile = oldActivity, oldCompleted, oldFailed, oldNoPR
 		taskLeasesFile = oldLeases
+		clankerLaneClaimsFile = oldLaneClaims
 		restoreAuditLogPath()
 		turnEnvelopeDirPath = oldTurnEnvelopeDir
 		asyncActivitySave = oldAsyncActivitySave

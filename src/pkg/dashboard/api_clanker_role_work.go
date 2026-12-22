@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -50,9 +53,13 @@ import (
 // identity's PR and the issue's own state.
 //
 // The claim lifecycle here (claimed / renewed / released) is claim
-// bookkeeping, not a result store. It is in-memory, like the reviewer farm's
-// claim files, so a restart forgets live claims; an item is then re-offered,
-// which is the same recovery the reviewer lane already has. A caller that
+// bookkeeping, not a result store. The registry is a durable ledger
+// (hivecommons/hive#25906): the server-built store persists its claims to
+// clankerLaneClaimsFile on every claim, renewal and release and reads them
+// back at startup, so a hive restart no longer forgets live claims — the
+// workers that held them keep renewing against the restored records, and a
+// lane GET keeps reporting the holder instead of dropping to "-" while the
+// claim endpoint still answers held. A caller that
 // runs several workers behind one login sends its worker id as `instance` on
 // every claim, renew and release: the holder becomes login#instance, so the
 // registry serializes the fleet's workers, not just its logins.
@@ -315,7 +322,7 @@ type clankerRoleClaimRequest struct {
 	HeadSHA string `json:"head_sha,omitempty"`
 }
 
-// clankerLaneClaimStore is the per-server in-memory claim registry. One item
+// clankerLaneClaimStore is the per-server claim registry. One item
 // goes to one worker: Claim refuses an item held by a different live holder and
 // names them; Renew moves only the caller's own expiry; Release frees it.
 //
@@ -326,6 +333,16 @@ type clankerRoleClaimRequest struct {
 // replaces in place, so an edited value takes effect without a restart and the
 // lane answer never advertises a number the store no longer applies. ttl is a
 // fixed lifetime for a store built directly (newClankerLaneClaimStoreWithTTL).
+//
+// Durability (hivecommons/hive#25906): a store built by
+// Server.clankerLaneClaims persists its claims and post-push settlements to
+// clankerLaneClaimsFile and reads them back at construction, so a hive
+// restart no longer forgets live claims. The file follows the sibling ledgers
+// (task-leases.json, issue-claims.json): one JSON state file on the /data
+// volume, written atomically under st.mu, read once at startup. It is a
+// single-writer ledger, like those siblings — the hive process that owns the
+// store is the only writer, and a claim restored from it is exactly as live
+// as one taken this boot (the worker that holds it keeps renewing it).
 type clankerLaneClaimStore struct {
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -339,6 +356,12 @@ type clankerLaneClaimStore struct {
 	settleWindow  time.Duration
 	releaseLog    []clankerLaneReleaseRecord
 	releaseLogMax int
+	// path / persist / logger are the durable backing. A store built by
+	// newClankerLaneClaimStore (tests, direct construction) leaves them zero
+	// and stays in-memory only, exactly as before.
+	path    string
+	persist bool
+	logger  *slog.Logger
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -380,6 +403,201 @@ func newClankerLaneClaimStoreWithTTL(ttl time.Duration) *clankerLaneClaimStore {
 		st.ttl = ttl
 	}
 	return st
+}
+
+// clankerLaneClaimsFile is the durable home of the role-work lane claim
+// registry: the same /data volume as the task leases and the issue-claims
+// ledger, resolved through contributorStatePath so HIVE_CONTRIBUTORS_DIR and
+// the server's contributors dir override it exactly as they do every other
+// contributor-state file.
+var clankerLaneClaimsFile = "/data/contributors/lane-claims.json"
+
+// clankerLaneClaimsSnapshot is the store's on-disk shape: the live claims and
+// the post-push settlements, both keyed by claim key. The release audit is
+// deliberately NOT persisted — it is a bounded history, not state a decision
+// reads, and losing the tail on a restart costs an audit row, never a hold.
+type clankerLaneClaimsSnapshot struct {
+	Claims  map[string]clankerLaneClaim      `json:"claims"`
+	Settled map[string]clankerLaneSettlement `json:"settled,omitempty"`
+}
+
+// persistTo turns an in-memory store into a durable one: claims and
+// settlements are written to path on every mutation and were read from it
+// just now. persist false (the test seam the sibling ledgers use,
+// taskLedgerPersistenceEnabled) keeps the store in-memory only. A nil logger
+// falls back to slog.Default().
+func (st *clankerLaneClaimStore) persistTo(path string, persist bool, logger *slog.Logger) {
+	if st == nil {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	st.path = path
+	st.persist = persist
+	st.logger = logger
+	st.load()
+}
+
+// load reads the persisted snapshot into the store. A missing file is the
+// ordinary first boot; an unreadable one starts the store empty rather than
+// taking the hive's work lanes down. Records are validated rather than
+// trusted: a claim with no holder, a key that does not match its own record,
+// or one already past its expiry is dropped, so nothing is restored that the
+// store would not itself have kept.
+func (st *clankerLaneClaimStore) load() {
+	if st == nil || !st.persist || st.path == "" {
+		return
+	}
+	data, err := os.ReadFile(st.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			st.logger.Warn("[role-work] lane claims file unreadable, starting empty", "path", st.path, "error", err)
+		}
+		return
+	}
+	var snap clankerLaneClaimsSnapshot
+	if err := json.Unmarshal(data, &snap); err != nil {
+		st.logger.Warn("[role-work] lane claims file is not valid JSON, starting empty", "path", st.path, "error", err)
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := time.Now()
+	if st.now != nil {
+		now = st.now()
+	}
+	restored := 0
+	for key, claim := range snap.Claims {
+		if claim.Holder == "" || claim.Role == "" || claim.Repo == "" || claim.Number <= 0 {
+			continue
+		}
+		if claim.ClaimKey != "" && claim.ClaimKey != key {
+			continue
+		}
+		if clankerLaneClaimKey(claim.Role, claim.Repo, claim.Number) != key {
+			continue
+		}
+		// Expired records are dropped at load rather than restored: a claim
+		// that can no longer be renewed must not come back from disk.
+		if claim.ExpiresAt.IsZero() || !now.Before(claim.ExpiresAt) {
+			continue
+		}
+		if st.claims == nil {
+			st.claims = map[string]clankerLaneClaim{}
+		}
+		st.claims[key] = claim
+		restored++
+	}
+	for key, s := range snap.Settled {
+		if s.Holder == "" || s.Until.IsZero() || !now.Before(s.Until) {
+			continue
+		}
+		if st.settled == nil {
+			st.settled = map[string]clankerLaneSettlement{}
+		}
+		st.settled[key] = s
+	}
+	if restored > 0 {
+		st.logger.Info("[role-work] restored lane claims from disk", "path", st.path, "claims", restored)
+	}
+}
+
+// saveLocked writes the snapshot through the #5625 crash-safe idiom the task
+// leases use: a unique temp name (a fixed name lets a non-cooperating process
+// clobber a commit in flight), fsync of the bytes before the rename, and an
+// fsync of the directory so the rename itself survives a crash. The whole
+// point of this file is that the next process boots from it, so the record
+// must be durable, not just renamed.
+//
+// A failed write is logged and swallowed: the in-memory registry stays
+// authoritative and the claim stands (better to hand out work whose hold is
+// only process-local than to refuse every claim because /data is read-only).
+// The file is left describing the last registry that was successfully
+// committed; a failed attempt never leaves a partial file or a stray temp
+// file behind. Callers hold st.mu.
+func (st *clankerLaneClaimStore) saveLocked(now time.Time) {
+	if st == nil || !st.persist || st.path == "" {
+		return
+	}
+	snap := clankerLaneClaimsSnapshot{Claims: map[string]clankerLaneClaim{}}
+	for key, claim := range st.claims {
+		// Leases already past their expiry are skipped rather than written:
+		// a claim that can no longer be renewed must not be able to come back
+		// from disk.
+		if claim.ExpiresAt.IsZero() || !now.Before(claim.ExpiresAt) {
+			continue
+		}
+		snap.Claims[key] = claim
+	}
+	if len(st.settled) > 0 {
+		snap.Settled = map[string]clankerLaneSettlement{}
+		for key, s := range st.settled {
+			if s.Until.IsZero() || !now.Before(s.Until) {
+				continue
+			}
+			snap.Settled[key] = s
+		}
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		st.logger.Warn("[role-work] lane claims marshal failed", "error", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
+		st.logger.Warn("[role-work] lane claims directory creation failed", "error", err)
+		return
+	}
+	dir := filepath.Dir(st.path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(st.path)+".*.tmp")
+	if err != nil {
+		st.logger.Warn("[role-work] lane claims temp creation failed", "error", err)
+		return
+	}
+	tmpPath := tmp.Name()
+	keep := false
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	// 0600, like the task leases: the file records which worker holds which
+	// work item, and nothing else on the host has any business reading or
+	// writing it. CreateTemp already makes 0600; the explicit chmod pins the
+	// invariant rather than inheriting it.
+	if err := tmp.Chmod(0o600); err != nil {
+		st.logger.Warn("[role-work] lane claims chmod failed", "error", err)
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		st.logger.Warn("[role-work] lane claims write failed", "error", err)
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		st.logger.Warn("[role-work] lane claims sync failed", "error", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		st.logger.Warn("[role-work] lane claims close failed", "error", err)
+		return
+	}
+	if err := os.Rename(tmpPath, st.path); err != nil {
+		st.logger.Warn("[role-work] lane claims rename failed", "error", err)
+		return
+	}
+	keep = true
+	directory, err := os.Open(dir)
+	if err != nil {
+		st.logger.Warn("[role-work] lane claims directory open failed", "error", err)
+		return
+	}
+	defer func() { _ = directory.Close() }()
+	if err := directory.Sync(); err != nil {
+		// A directory sync failure on a platform that does not support it is
+		// not a failed commit: the rename already landed. Log and move on.
+		st.logger.Info("[role-work] lane claims directory sync failed", "error", err)
+	}
 }
 
 // clankerLaneClaimTTLFromConfig resolves the claim lifetime from a hive
@@ -502,6 +720,7 @@ func (st *clankerLaneClaimStore) ClaimFleetCapped(role, repo string, number int,
 		existing.ExpiresAt = now.Add(st.claimTTL())
 		existing.RenewedAt = now
 		st.claims[key] = existing
+		st.saveLocked(now)
 		return existing, "renewed", nil, st.countByHolderLocked(normRole, holder), false
 	}
 	running := st.countByHolderLocked(normRole, holder)
@@ -523,6 +742,7 @@ func (st *clankerLaneClaimStore) ClaimFleetCapped(role, repo string, number int,
 		ExpiresAt: now.Add(st.claimTTL()),
 	}
 	st.claims[key] = claim
+	st.saveLocked(now)
 	return claim, "claimed", nil, running + 1, false
 }
 
@@ -545,6 +765,7 @@ func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder str
 	existing.ExpiresAt = now.Add(st.claimTTL())
 	existing.RenewedAt = now
 	st.claims[key] = existing
+	st.saveLocked(now)
 	return existing, "renewed", nil
 }
 
@@ -602,6 +823,7 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 		Role: normalizeAgentRole(role), Repo: normalizeClankerLaneRepo(repo), Number: number,
 		Holder: holder, Outcome: strings.TrimSpace(outcome), Reason: reason, HeadSHA: headSHA, At: now,
 	})
+	st.saveLocked(now)
 	return "released", nil, settled
 }
 
@@ -790,7 +1012,10 @@ func (st *clankerLaneClaimStore) liveReviewClaims(repo string, number int) []cla
 }
 
 // clankerLaneClaims returns the server's lane claim store, building it on
-// first use.
+// first use. The store is durable (hivecommons/hive#25906): its claims live in
+// clankerLaneClaimsFile, under the same contributors dir as the task leases,
+// so a hive restart restores them instead of re-offering every held item while
+// the holding workers are still mid-turn.
 func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 	if s == nil {
 		return nil
@@ -801,6 +1026,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// hot-reloaded in place, and a TTL frozen at first use would make the
 		// lane answer advertise a value claim/renew no longer apply.
 		st.ttlSource = func() time.Duration { return clankerLaneClaimTTLFromConfig(s.laneConfig()) }
+		st.persistTo(contributorStatePath(s.contributorsDirOrDefault(), clankerLaneClaimsFile, "lane-claims.json"), taskLedgerPersistenceEnabled, s.logger)
 		s.clankerLaneStore = st
 	})
 	return s.clankerLaneStore
