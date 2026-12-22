@@ -164,8 +164,11 @@ func runForgejoSweepPass(ctx context.Context, cfg *config.Config, deps forgejoSw
 // one), so a verdict that arrived through the external route reaches this
 // decision exactly as a resident verdict does. The body digest is
 // deliberately empty — the sweep's list payload carries no reliable body,
-// and the resolver then refuses rather than trust an unidentified same-head
-// aggregate, which is the safe direction for a label that releases a merge.
+// and the resolver then returns the newest same-head aggregate, substituting
+// a withholding one when the newest approves while another withholds. A
+// unanimous set of unidentified same-head approves is therefore trusted, which
+// is safe because every candidate judged the exact head and the queue pass
+// re-checks that head (and refuses a verdict naming none) before it labels.
 func forgeQueueVerdictFunc() func(string, int, string) (forgesweep.QueueVerdict, bool) {
 	return func(repo string, number int, head string) (forgesweep.QueueVerdict, bool) {
 		artifact, err := loadSelfSatisfyVerdictArtifact(time.Now())

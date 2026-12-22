@@ -105,6 +105,11 @@ func TestQueueApprovedSkips(t *testing.T) {
 			p.Author = "hive-admin"
 			api.pulls[66] = p
 		}, "self-authored"},
+		{"verdict without a head", func(api *fakeAPI, s *Sweeper) {
+			s.Verdict = func(string, int, string) (QueueVerdict, bool) {
+				return QueueVerdict{Approved: true, Verdict: "approve"}, true
+			}
+		}, "verdict-no-head"},
 		{"no verdict", func(api *fakeAPI, s *Sweeper) {
 			s.Verdict = func(string, int, string) (QueueVerdict, bool) { return QueueVerdict{}, false }
 		}, "no-verdict"},

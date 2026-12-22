@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hivecommons/hive/crux/effects"
 	"github.com/hivecommons/hive/pkg/forge"
@@ -71,6 +72,30 @@ type QueueOutcome struct {
 	Reason string
 }
 
+// queueWarned remembers the repo/kind/state keys whose misconfiguration
+// warning the queue pass already logged. A Sweeper is rebuilt for every pass,
+// so, like selfWriteWarned, the memory lives at package level: a stable
+// misconfiguration warns once per state per process instead of on every
+// sweep (#25478). The check still runs each pass, and a changed state warns
+// again.
+var queueWarned sync.Map
+
+// warnQueueOnce logs a stable-state warning once per distinct state for the
+// repo and kind. clear forgets the repo/kind once the state is healthy, so a
+// later regression warns again.
+func (s *Sweeper) warnQueueOnce(repo, kind, state, msg string, args ...any) {
+	key := repo + "\x00" + kind
+	if prev, _ := queueWarned.Swap(key, state); prev != state {
+		s.log().Warn(msg, args...)
+	}
+}
+
+func clearQueueWarned(repo string) {
+	for _, k := range []string{"commits", "login", "permission"} {
+		queueWarned.Delete(repo + "\x00" + k)
+	}
+}
+
 // QueueApproved applies the queue labels to every open change request whose
 // recorded verdict approves its current head. It runs before AutoMerge in
 // the same pass, so a change request it queues is merged by the automerge
@@ -96,7 +121,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 		}
 		commits, ok := api.(forge.PullCommitReader)
 		if !ok {
-			s.log().Warn("forgejo queue: the adapter cannot read change request commits, so no DCO verdict can be derived; queueing is off for this repo", "repo", repo)
+			s.warnQueueOnce(repo, "commits", "unsupported", "forgejo queue: the adapter cannot read change request commits, so no DCO verdict can be derived; queueing is off for this repo", "repo", repo)
 			continue
 		}
 		// The hive's own forge user applies the labels, so its identity must
@@ -110,7 +135,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 			continue
 		}
 		if s.isContributorLogin(self) {
-			s.log().Warn("forgejo queue: the hive's own login is a shared contributor identity, so its automerge label is never a release", "repo", repo, "login", self)
+			s.warnQueueOnce(repo, "login", self, "forgejo queue: the hive's own login is a shared contributor identity, so its automerge label is never a release", "repo", repo, "login", self)
 			continue
 		}
 		perm, err := api.Permission(ctx, repo, self)
@@ -119,9 +144,10 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 			continue
 		}
 		if !releaseAccess[perm] {
-			s.log().Warn("forgejo queue: the hive's own user lacks write on the repo, so its automerge label is never a release; check forgejo.login", "repo", repo, "login", self, "permission", perm)
+			s.warnQueueOnce(repo, "permission", self+"\x00"+perm, "forgejo queue: the hive's own user lacks write on the repo, so its automerge label is never a release; check forgejo.login", "repo", repo, "login", self, "permission", perm)
 			continue
 		}
+		clearQueueWarned(repo)
 		crs, err := api.ListOpenChangeRequests(ctx, repo)
 		if err != nil {
 			s.log().Warn("forgejo queue: listing pull requests failed", "repo", repo, "error", err)
@@ -195,7 +221,14 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 	if !ok {
 		return skip("no-verdict")
 	}
-	if head := strings.TrimSpace(v.HeadSHA); head != "" && !strings.EqualFold(head, strings.TrimSpace(pr.HeadSHA)) {
+	// A verdict that names no head judged no identifiable head, so it is
+	// refused as the GitHub self-satisfy pass refuses it, not trusted as
+	// fresh.
+	head := strings.TrimSpace(v.HeadSHA)
+	if head == "" {
+		return skip("verdict-no-head")
+	}
+	if !strings.EqualFold(head, strings.TrimSpace(pr.HeadSHA)) {
 		return skip("stale-verdict-head")
 	}
 	if !v.Approved {
@@ -248,6 +281,23 @@ func (s *Sweeper) tryQueue(ctx context.Context, api forge.SweepAPI, commits forg
 		Kind:   effects.KindLabelMutation,
 		Target: strconv.Itoa(number),
 		Inputs: map[string]string{"labels": strings.Join(want, ",")},
+		// The journal treats an identical claim as applied for its whole
+		// retention, which is wrong for a label a person can remove again
+		// (#12512): after a hold gesture the next pass must re-queue. The
+		// observation re-reads the labels, so an Applied entry whose labels
+		// are gone replays the write instead of reporting a phantom success.
+		ObserveApplied: func(ctx context.Context) (effects.ExternalState, error) {
+			fresh, err := api.PullFacts(ctx, repo, number)
+			if err != nil {
+				return effects.ExternalState{}, err
+			}
+			for _, l := range want {
+				if !hasLabel(fresh.Labels, l) {
+					return effects.ExternalState{}, nil
+				}
+			}
+			return effects.ExternalState{Applied: true, Provenance: pr.HeadSHA}, nil
+		},
 	}, func(ctx context.Context) (effects.Result, error) {
 		return effects.Result{Provenance: pr.HeadSHA}, api.AddLabels(ctx, repo, number, want) // writeback:gated
 	})
