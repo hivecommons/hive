@@ -428,9 +428,13 @@ Direction:
 
 - **Hosted is the funnel, self-hosted is the destination.** The hosted hub
   exists to let adopters evaluate and run small hives without
-  infrastructure; larger fleets are expected to graduate to a self-hosted
-  hub (as tunaos.org did). Feature work lands in the shared codebase so
-  both deployments stay equivalent.
+  infrastructure; larger fleets are expected to move to a self-hosted hub.
+  Graduation is a start-fresh path, not a migration: no export carries a
+  hosted hive's configuration or history to another hub, and the runbook
+  for re-declaring a hive on your own infrastructure is
+  [hosted-hub.md](src/docs/hosted-hub.md#6-graduating-from-the-hosted-hub).
+  Feature work lands in the shared codebase so both deployments stay
+  equivalent.
 - **Fleet features land on the hosted hub first.** The v5 constellation
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
   capacity/placement ([#5698](https://github.com/hivecommons/hive/issues/5698))

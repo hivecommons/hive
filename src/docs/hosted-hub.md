@@ -357,6 +357,61 @@ and Compose, My Hives cannot see any timer or timezone configured on the
 deployment host. As a result, the schedule picker, **Start now**, and
 **Move today's upgrade** are read-only or disabled.
 
+## 6. Graduating from the hosted hub
+
+The hosted hub is the on-ramp, not a permanent home. The service is
+best-effort and evaluation-grade, and unconfigured or inactive hives are
+reaped to free capacity (see
+[Common problems and fixes](#common-problems-and-fixes)). When a fleet
+outgrows it, the supported path is to **start fresh on your own
+infrastructure**: there is no export or import that carries a hosted hive's
+configuration, repos, budget or history onto a self-hosted hub. This section
+is the runbook for that move.
+
+### Before you leave the hosted hive
+
+Copy down what the hosted hive's dashboard shows, because nothing exports it:
+
+- the repo list ([Settings → Repos](settings.md#repos));
+- model gateway endpoint URLs (**Settings → Model Gateways**) — the keys are
+  never displayed back to you, so retrieve them from wherever you stored
+  them;
+- the budget settings and the hive's ACMM level;
+- agent definitions, personas and any policy text you configured per agent.
+
+Archive anything you want to keep from the hive's own pages (timeline,
+activity, usage). The issues and PRs the hive acted on stay in your forge,
+but the hive's record of that work stays on the hosted hub and disappears
+with the hive.
+
+### Standing up the replacement
+
+1. Run your own spoke: pick a runtime —
+   [Docker Compose](quickstart-docker-compose.md),
+   [Podman](quickstart-podman.md) or
+   [Kubernetes](kubernetes-deployment.md) — or follow the standalone path
+   in [manual-provisioning.md](manual-provisioning.md). A spoke works with
+   no hub at all.
+2. If you still want fleet visibility while owning the spoke yourself,
+   list it on the hosted hub through self-service registration
+   ([register-self-hosted-hive.md](register-self-hosted-hive.md)).
+   Graduating the spoke is a separate step from graduating the hub.
+3. To graduate the hub itself, deploy your own
+   ([hub-deployment.md](hub-deployment.md)) and point the spoke's `hub.url`
+   at it
+   ([Registering spokes to your hub](hub-deployment.md#registering-spokes-to-your-hub)).
+4. Re-create the configuration on the new hive: install your own GitHub App
+   or provide a token, add the repos, re-enter the gateway keys, set the
+   budget and ACMM level, and re-declare agent definitions and policies
+   from your copy.
+5. Repoint anything that referenced the hosted spoke's URL — bookmarks,
+   webhooks, CI jobs.
+
+The hosted hive needs no formal decommissioning. Once it goes inactive it is
+eventually reaped, which is the expected end state of a graduation, not a
+failure. Do not plan a long idle window around the move: reaping does not
+wait for a migration to finish.
+
 ## Common problems and fixes
 
 | Symptom | Likely cause | Fix |
@@ -365,7 +420,7 @@ deployment host. As a result, the schedule picker, **Start now**, and
 | Copilot agents show `stuck at login` or fleet remediation says **Copilot device-flow login on the spoke dashboard** | The Copilot CLI has no usable device-flow login in the spoke. | Open the hive dashboard, use **Log in once per method**, or open **▶ terminal** and run `/login` in the Copilot CLI. |
 | Fleet shows `budget exhausted`, `budget critical`, or remediation says **Raise or reset the budget limit (Settings → Budget)** | The governor token budget is depleted or set too low. | Open **Settings → Budget**, raise **Total Tokens**, adjust **Period (days)**/**Critical Percent**, or exempt a specific agent if it must keep running. |
 | GitHub App health is `broken`, `not-installed`, or repo add says the App needs access | The GitHub App is not installed on the org/repo, points at the wrong installation, or lacks access after a repo/org change. | Open **Settings → Forge App**, click **Install GitHub App on `<host>`** or **View App settings**, complete the GitHub flow, then click **Re-check**. For repo additions, use **Install/authorize the App for `<org>`** and **Re-check & add**. |
-| A requested hive disappeared or the old per-hive URL times out | Unconfigured or inactive hosted hives can be reaped to free capacity. | Request a new hive at <https://hive.hivecommons.dev/get-started>, install the Forge App in the first session, and update bookmarks to the new URL. |
+| A requested hive disappeared or the old per-hive URL times out | Unconfigured or inactive hosted hives can be reaped to free capacity. | Request a new hive at <https://hive.hivecommons.dev/get-started>, install the Forge App in the first session, and update bookmarks to the new URL. If you were planning to move off the hosted hub, start from [Graduating from the hosted hub](#6-graduating-from-the-hosted-hub) instead of re-requesting. |
 | **Settings → Hub → Dashboard URL** is read-only ("Owned by the hub (heartbeat)"), or saving a new value answers `409` | On a hosted hive the hub owns `hub.dashboard_url`: its ingress terminates the hostname and the heartbeat delivers the vanity URL, so a local edit would be reverted by the next beat — and until then it would be the OAuth callback origin, so a typo could lock you out. | Nothing to fix: the field records where the hub serves your dashboard. To serve it from a different host of your own, set `dashboard.public_url` (it takes precedence for OAuth and is never overwritten by the heartbeat). |
 
 ## Getting help
