@@ -10,7 +10,7 @@ Descriptions below name the task; implementation keys and incident history
 belong in the destination. **Operator**, **developer**, **design/proposal**,
 and **historical** labels distinguish pages that are not installation steps.
 
-Documentation for the current Hive line (branch `v5`; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
+Documentation for the current Hive line (branch `v6`, the default branch and the line that owns `stable` since the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut; the code and docs live under the `src/` directory). The `v2` branch was retired in August 2026 — operators upgrading a v2 deployment should start with the [v2 → v4 migration guide](migration-v2-v4.md), and v4 operators should use the [v4 → v5 migration guide](migration-v4-v5.md).
 
 ## Operations
 
