@@ -115,6 +115,30 @@ of it rather than at a compiled-in interval. Each item has `source`, `role`,
 `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and, while another
 worker holds a live claim, `claimed_by` and `claim_expires_at`.
 
+An issue lane page (the scanner's and every other issue role's) is cut from a
+shared snapshot of the role's lane, not built for each caller. The hive
+builds a role's lane at most once every 5 seconds, and every worker that
+lists it meanwhile is served that one build, so a pool polling together costs
+one pass over the board instead of one per worker
+([#26060](https://github.com/hivecommons/hive/issues/26060)). `lane_snapshot_at`
+says when that build started: `items`, `withheld`, `offerable_total` and
+`lane_total` are as old as it. Normally that is under 5 seconds. While a
+rebuild is running the previous snapshot is still served, up to 30 seconds
+old; past that a listing waits for the rebuild, and a listing that has no
+snapshot to be served (the caller gave up first, or the build failed) answers
+`503` with `Retry-After` rather than an empty lane. Three things are never
+taken from the snapshot:
+
+- `claimed_by` / `claim_expires_at` are read from the claim ledger for every
+  response, so a holder shows on the next listing and a release frees the row
+  on the next listing.
+- `capacity`, the page `limit` and the grant check are the caller's own.
+- A claim is decided against the hive's current state for that one item, not
+  against the listing: an item that left the lane after `lane_snapshot_at` is
+  refused `not_in_lane` even though a page still showed it. A release that
+  pushed a head, or that reported nothing to push, also drops the snapshot, so
+  the releasing worker's next listing does not offer the item back.
+
 `items` is what the dispatcher would hand a connection with no narrower
 gates of its own, not the raw lane: the same withholding predicates the
 websocket selector applies — a claim on
@@ -173,7 +197,16 @@ path's comment-only route and behind an explicit operator Adopt.
 End-user-opened issues and the highest-priority issues lead, then the oldest
 item, using the same ranking `RankActionableIssues` uses
 (`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
-own creation age. The relay's websocket selector applies the same order to the
+own creation age. An issue the owner gave a standing direction on carries the text
+as `owner_direction`: follow it. Such an issue is offered even when it is a
+tracker, when a merged pull request or a `no_work_needed` verdict older than
+the direction would otherwise withhold it, or when it churned through
+several pull requests before the direction; it is withheld again (`tracker`, `merged_pr_claim`,
+`no_work_needed`, `issue_churn`) once a pull request opened after the
+direction, or a verdict recorded after it, covers the issue, or once it
+churns again through pull requests opened after the direction
+([#25980](https://github.com/hivecommons/hive/issues/25980); see
+[A direction makes the issue work](maintainer-commands.md#a-direction-makes-the-issue-work)). The relay's websocket selector applies the same order to the
 issues and the fix queue, so a lane worker and a relay never disagree about
 what is next there. Author-owned rework is the exception: the websocket
 selector never serves a row the fix queue does not carry, so those items are

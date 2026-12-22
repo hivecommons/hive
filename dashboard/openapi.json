@@ -27773,6 +27773,11 @@
                         }
                       }
                     },
+                    "lane_snapshot_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Issue lanes only: when the shared snapshot of the role's lane this page was cut from started building. The lane is built at most once every 5 seconds per role and shared by every caller; items, withheld and the totals are as old as this, while claimed_by and claim_expires_at are read per request. A listing with no snapshot to serve answers 503 with Retry-After."
+                    },
                     "snapshot_generated_at": {
                       "type": "string",
                       "format": "date-time",
@@ -43685,7 +43690,7 @@
           "Status"
         ],
         "summary": "Record an operator decision on one parked issue or pull request from the activity monitor",
-        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close.",
+        "description": "Backs the activity monitor's row context menu / selection bar Decide actions. On an issue parked at 045 (needs-human-decision), approve and direction do exactly what a maintainer's `/hive approve` or `/hive decision <text>` comment does: the parking labels are removed, approved-direction is applied, the stage engine records the Unparked fact and a reply comment names the operator. On a pull request (type pr, parked at 085), approve posts the `/lgtm` and `/approve` commands as two comments attributed to the operator — the merge gate decides from there; nothing is reviewed, labelled or merged — and direction records the text as a human change request against the head (the `/hive decision` fix lane: the author agent is kicked with it) on a hive-authored PR only (409 otherwise). close-superseded and close-wontfix post a comment naming the operator — and, when superseded_by is given, the superseding pull request — and close the item as not planned (a superseded PR is closed through the sweep's labelled path). Nothing is merged. Same authorisation as the hold toggle plus a signed-in GitHub user; every decision is written to the audit log as repo_item_decision_approve|direction|close. A direction on an open issue that is NOT parked is recorded too (status `direction-recorded`: approved-direction is applied and one reply records the text; no parking label comes off and the stage is not changed directly), and the hive then offers the issue to an agent with that direction until a pull request opened after it covers the issue. A direction the hive will not act on (the issue is closed, or carries a hold label) answers 200 with status `refused` and the reason in result.outcome. An approve on an issue that is not parked still answers 409.",
         "parameters": [
           {
             "name": "owner",

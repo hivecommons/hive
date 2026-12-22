@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.4)
+
+### Fixed
+
+- The role-work lane listing no longer builds the whole lane for every caller ([#26060](https://github.com/hivecommons/hive/issues/26060)). On a hosted hive with about 240 open issues and 130 open pull requests, `GET /api/contribute/role-work?role=scanner` stopped answering inside a worker's 15 second limit, so the scanner pool sat idle and the autoscaler reported the lane unavailable: each listing ran the admission ladder over every issue (with its forge reads for issues inside the owner grace), read every bead store, decoded the stage tracker and took the claim ledger's lock two or three times per item, and a pool of workers did all of that at once. An issue lane is now built at most once every 5 seconds per role and every caller is served from that one build (a snapshot up to 30 seconds old is still served while its rebuild runs); on a fixture of that size one polling round of 32 workers went from 32 builds and 960 forge reads to 1 build and 30, and a listing inside the interval is under a millisecond with none. The page carries `lane_snapshot_at`. `claimed_by` and `claim_expires_at` are still read from the claim ledger for every response (in one read per page, on the reviewer lane too), `capacity`, the page limit and the grant check stay per caller, and a claim is still decided against current state for its one item, so an item that left the lane after the snapshot was built is refused. A release that pushed a head or reported nothing to push drops the snapshot. A listing with no snapshot to serve answers `503` with `Retry-After` instead of an empty lane.
+
+## 2026-12-22 (v6.365.3)
+
+### Fixed
+
+- An approving review verdict now lifts the `ready-for-review` hold gate on a Forgejo change request the relay opened, the forge-side counterpart of what the GitHub verdict flow does: when the newest verdict recorded for the PR's exact head is an approve that deems it merge eligible, the eval cycle removes the gate label (only after a fresh read, only when the label was last added by the account that opened the PR, and only when the write-back gate allows it), so the PR leaves the Held bucket, walks the stage ladder and merges instead of parking forever until a person deletes the label by hand ([#25938](https://github.com/hivecommons/hive/issues/25938)).
+
+## 2026-12-22 (v6.365.2)
+
+### Fixed
+
+- An owner direction on an issue is now acted on instead of being recorded and left ([#25980](https://github.com/hivecommons/hive/issues/25980)). Three roadmap trackers took a direction from the dashboard and half an hour later had no claimant, branch or pull request: each rested at `stage/040-covered-by-pr` ("every listed item is covered by an open or merged PR") with no open PR, a stage the scanner lane does not read, and one was also withheld by a `no_work_needed` verdict recorded before the direction. A standing direction (a recorded `/hive approve` / `/hive decision`) now stages an unclaimed issue `010-actionable` past the covered-tracker and `hive/likely-done` rests, with a board caption that says why, and the issue lane and contributor queue offer it with the text (`owner_direction` on role-work items) past the tracker rule, an older `no_work_needed` verdict, an older merged-PR claim and the churn hold (which now counts only pull requests opened after the direction). The direction is spent once a pull request opened after it, or a verdict recorded after it, covers the issue, and stays spent after that PR leaves the ledgers; trackers without a direction, holds, parks, live claims and open PRs behave as before. Separately, a direction typed in the dashboard on an issue that is not parked was answered "issue is not waiting on a decision" and logged as a no-op: it is now recorded (`approved-direction` plus one reply, status `direction-recorded`), or, on a closed or held issue, refused with a reason the row shows and the action log books as failed.
+
+## 2026-12-22 (v6.365.1)
+
+### Fixed
+
+- The "Adopt now" offer on an Activity Monitor row now draws one word, one color and one `.ham-adopt` class whether it appears as the row badge, the inline row button, the ⋯ menu entry, the phone card or the confirmation dialog; previously the same offer read "Adopt now — hive takes it over", "Adopt (hive takes over)", "Adopt as hive PR" and "adopt?" with two different tints and no shared class. A row whose adoption comes due now swaps its amber "waiting on @x" chip for the red offer pill, and a row carrying both payload spellings of the offer (the maintainer-policy ask and the takeover clock) lists one **Adopt now** entry — the takeover's force path when that offer is live, the policy ask's sweep path when it is switched off or spent — instead of two or three identically worded entries posting different payloads (hivecommons/hive#25866).
+
 ## 2026-12-22 (v6.365.0)
 
 ### Added
