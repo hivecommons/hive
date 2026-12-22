@@ -58,6 +58,9 @@ func locktestEnvInt(t *testing.T, name string, fallback int) int {
 	return n
 }
 
+// locktestAtomicSize is the size of every version the atomic roles write.
+const locktestAtomicSize = 4096
+
 func locktestStamp() string { return time.Now().UTC().Format("15:04:05.000") }
 
 func locktestPercentiles(samples []time.Duration) string {
@@ -409,6 +412,151 @@ func TestLocktest(t *testing.T) {
 		if missing > 0 || duplicates > 0 {
 			t.Fatalf("%d acknowledged records are not in the replay, %d were acknowledged twice", missing, duplicates)
 		}
+
+	case "observe":
+		// What a second client sees, and when, of a file another client
+		// changes: its size by name, its size through a descriptor opened
+		// before the change, its content through a new open (how the lock
+		// record is read), and whether the descriptor is still the file at
+		// the name (how a writer learns its lock file was replaced). Prints
+		// a line whenever any of the four changes.
+		probe := filepath.Join(dir, "probe.dat")
+		var held *os.File
+		for held == nil {
+			held, _ = os.Open(probe)
+			if held == nil {
+				<-time.After(50 * time.Millisecond)
+			}
+		}
+		last := ""
+		deadline := time.Now().Add(duration)
+		for time.Now().Before(deadline) {
+			byName, byFD := int64(-1), int64(-1)
+			if info, err := os.Stat(probe); err == nil {
+				byName = info.Size()
+			}
+			if info, err := held.Stat(); err == nil {
+				byFD = info.Size()
+			}
+			content := "<unreadable>"
+			if raw, err := os.ReadFile(probe); err == nil {
+				content = strings.TrimSpace(string(raw))
+				if len(content) > 40 {
+					content = content[len(content)-40:]
+				}
+			}
+			line := fmt.Sprintf("size-by-name=%d size-by-open-fd=%d fresh-read-tail=%q fd-still-current=%v", byName, byFD, content, filelock.StillCurrent(held, probe))
+			if line != last {
+				fmt.Printf("%s OBSERVE %s\n", locktestStamp(), line)
+				last = line
+			}
+			<-time.After(50 * time.Millisecond)
+		}
+
+	case "mutate":
+		// The other side of "observe": changes the file at known times.
+		probe := filepath.Join(dir, "probe.dat")
+		step := locktestEnvDuration(t, "LOCKTEST_STEP", 8*time.Second)
+		if err := os.WriteFile(probe, []byte("v0\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("%s MUTATE created v0\n", locktestStamp())
+		<-time.After(step)
+		f, err := os.OpenFile(probe, os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("v1-appended\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Sync()
+		fmt.Printf("%s MUTATE appended v1 (synced, descriptor still open)\n", locktestStamp())
+		<-time.After(step)
+		_ = f.Close()
+		rewrite, err := os.OpenFile(probe, os.O_RDWR, 0644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rewrite.WriteAt([]byte("v2-inplace\n"), 0); err != nil {
+			t.Fatal(err)
+		}
+		_ = rewrite.Truncate(int64(len("v2-inplace\n")))
+		_ = rewrite.Sync()
+		fmt.Printf("%s MUTATE rewrote in place to v2 (synced, descriptor still open)\n", locktestStamp())
+		<-time.After(step)
+		_ = rewrite.Close()
+		if err := os.WriteFile(probe+".new", []byte("v3-renamed-over\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(probe+".new", probe); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("%s MUTATE renamed a new file over the name (v3)\n", locktestStamp())
+		<-time.After(step)
+
+	case "atomic-observe":
+		// Opens and reads a name as fast as it can while another client keeps
+		// replacing the file behind it by rename and by link-then-rename.
+		// Every read must be one whole version: never missing, never empty,
+		// never partial.
+		target := filepath.Join(dir, "atomic.dat")
+		for {
+			if _, err := os.Stat(target); err == nil {
+				break
+			}
+			<-time.After(50 * time.Millisecond)
+		}
+		reads, missing, stale, partial, versions := 0, 0, 0, 0, map[string]bool{}
+		otherErrors := map[string]int{}
+		deadline := time.Now().Add(duration)
+		for time.Now().Before(deadline) {
+			raw, err := os.ReadFile(target)
+			reads++
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				missing++
+			case errors.Is(err, syscall.ESTALE):
+				stale++
+			case err != nil:
+				otherErrors[err.Error()]++
+			case !bytes.HasPrefix(raw, []byte("BEGIN ")) || !bytes.HasSuffix(raw, []byte(" END\n")) || len(raw) != locktestAtomicSize:
+				partial++
+			default:
+				versions[string(raw[:16])] = true
+			}
+		}
+		fmt.Printf("ATOMIC-OBSERVE reads=%d versions-seen=%d missing=%d stale-handle=%d partial-or-empty=%d other=%v\n", reads, len(versions), missing, stale, partial, otherErrors)
+
+	case "atomic-mutate":
+		target := filepath.Join(dir, "atomic.dat")
+		replaced := 0
+		deadline := time.Now().Add(duration)
+		for i := 0; time.Now().Before(deadline); i++ {
+			body := []byte(fmt.Sprintf("BEGIN %09d ", i))
+			body = append(body, bytes.Repeat([]byte("x"), locktestAtomicSize-len(body)-len(" END\n"))...)
+			body = append(body, []byte(" END\n")...)
+			tmp := fmt.Sprintf("%s.tmp-%d", target, id)
+			if err := writeSynced(tmp, body); err != nil {
+				t.Fatal(err)
+			}
+			if i%2 == 1 {
+				// The compaction's sequence: a second name first, then the
+				// rename over the target.
+				staging := target + ".live.tmp"
+				_ = os.Remove(staging)
+				if err := os.Link(tmp, staging); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(staging, target+".live"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Rename(tmp, target); err != nil {
+				t.Fatal(err)
+			}
+			replaced++
+		}
+		fmt.Printf("ATOMIC-MUTATE replacements=%d\n", replaced)
 
 	default:
 		t.Fatalf("unknown LOCKTEST_ROLE %q", role)
