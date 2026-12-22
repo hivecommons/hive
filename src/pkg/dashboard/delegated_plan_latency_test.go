@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -107,7 +108,14 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if f.latency > 0 {
-		time.Sleep(f.latency)
+		// The simulated round trip gives up with the caller's request, the
+		// way a real forge connection does: a client that walked away does
+		// not keep a read in flight.
+		select {
+		case <-time.After(f.latency):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	author := map[string]any{"login": "someone", "type": "User"}
@@ -197,20 +205,12 @@ func agePlanCache(srv *Server, d time.Duration) {
 // waitPlanFlights waits until no preview gather is in flight.
 func waitPlanFlights(t *testing.T, srv *Server) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	testutil.Eventually(t, 10*time.Second, func() bool {
 		c := &srv.delegatedJobs.plans
 		c.mu.Lock()
-		n := len(c.flights)
-		c.mu.Unlock()
-		if n == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d preview gathers still in flight", n)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer c.mu.Unlock()
+		return len(c.flights) == 0
+	}, "a preview gather is still in flight")
 }
 
 func planTiming(t *testing.T, w *httptest.ResponseRecorder) string {
@@ -387,13 +387,25 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 	}
 
 	// A second request while the gather is still reading joins it instead
-	// of starting another: the item is read once.
+	// of starting another: the item is read once. The wait note fires once
+	// the request is waiting on the gather, so the gate opens under a
+	// request that has already joined it — releasing before the join would
+	// let the request find the finished plan instead of the flight. (The
+	// budget cannot be raised for this request instead: the gather still
+	// reading would race the config write.)
+	joinedNote, prevNote := make(chan struct{}), delegatedPlanWaitNote
+	var once sync.Once
+	delegatedPlanWaitNote = func(joinedFlight bool) {
+		if joinedFlight {
+			once.Do(func() { close(joinedNote) })
+		}
+	}
 	joined := make(chan *httptest.ResponseRecorder, 1)
-	srv.deps.Config.Decisions.Delegate.PreviewBudget = "30s"
 	go func() { joined <- postDelegatedPlan(t, srv, 8, "", planLatencyBody, planLatencyOwner) }()
-	time.Sleep(50 * time.Millisecond)
+	<-joinedNote
 	release()
 	w := <-joined
+	delegatedPlanWaitNote = prevNote
 	if w.Code != http.StatusOK || planTiming(t, w) != delegatedPlanCacheJoin {
 		t.Fatalf("joined preview code=%d timing=%q body=%s", w.Code, w.Header().Get("Server-Timing"), w.Body.String())
 	}

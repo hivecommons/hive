@@ -173,6 +173,7 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		budget := s.delegatedPlanBudget()
 		timer := time.NewTimer(budget)
 		defer timer.Stop()
+		delegatedPlanWaitNote(joined)
 		select {
 		case <-flight.done:
 		case <-timer.C:
@@ -240,6 +241,13 @@ const (
 	delegatedPlanRetries      = 2
 	delegatedPlanRetryBackoff = 750 * time.Millisecond
 )
+
+// delegatedPlanWaitNote is called with joined just before the handler waits
+// on a gather inside its budget. A request that joins a gather in flight
+// writes nothing its caller can observe, so this note is the one place a
+// test can learn the join happened before the gather answers; nothing else
+// assigns it.
+var delegatedPlanWaitNote = func(joined bool) {}
 
 // delegatedPlanRetrySleep is the retry pause; tests replace it.
 var delegatedPlanRetrySleep = func(ctx context.Context, d time.Duration) error {
