@@ -1909,6 +1909,7 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 	}
 	installMutationSelfReportHooks(boundary)
 	b.mutationBoundary = boundary
+	b.mutationLedgerStats = func() any { return ledger.Stats() }
 	b.applyGitHubClientMutationBoundary(b.ghClient)
 	b.logger.Info("mutation convergence boundary wired", "mode", mode, "state_dir", stateDir)
 
@@ -2976,6 +2977,12 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 			return nil
 		}
 		return b.mutationStats.Snapshot()
+	})
+	b.dashSrv.SetMutationLedgerStats(func() any {
+		if b.mutationLedgerStats == nil {
+			return nil
+		}
+		return b.mutationLedgerStats()
 	})
 	b.dashSrv.SetSessionTaintView(b.sessionTaintView)
 	// SIGTERM (pod roll, hive self-upgrade) kills the process and every

@@ -2,20 +2,31 @@ package prgate
 
 import (
 	"context"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // The backstop sweep re-posts the gate on open PR heads the webhook path
 // missed: a delivery lost while the hive restarted, a burst dropped by the
-// in-flight bound, a github.token autofix push. It works from the open PR
-// list, so it needs no memory of earlier sweeps.
+// in-flight bound, a write that timed out, a github.token autofix push. It
+// works from the open PR list; the only memory it keeps between sweeps is
+// which heads it already tried, so a head that keeps failing cannot hold the
+// front of the line (hivecommons/hive#26208).
 const (
 	// MaxBackstopPRsPerRepo bounds the open PRs one sweep lists per
-	// repository (one page).
-	MaxBackstopPRsPerRepo = 100
+	// repository (three pages).
+	MaxBackstopPRsPerRepo = 300
 	// MaxBackstopPostsPerSweep bounds the heads one sweep hands to the
 	// poster across all repositories; the rest wait for the next sweep.
-	MaxBackstopPostsPerSweep = 25
+	MaxBackstopPostsPerSweep = 60
+	// BackstopHeadTimeout bounds the work on ONE head: a status read, a PR
+	// re-read and at most three status writes. Each head gets its own, so a
+	// slow head costs the sweep this much and nothing more.
+	BackstopHeadTimeout = 45 * time.Second
+	// DefaultBackstopWorkers is how many heads a sweep works at once.
+	DefaultBackstopWorkers = 4
 	// MaxEscalationHeads bounds the recent open heads one sweep reads, per
 	// repository, to decide whether a missing grant has started to stall merges.
 	MaxEscalationHeads = 3
@@ -72,19 +83,37 @@ type SweepResult struct {
 	Escalated int
 }
 
+// sweepItem is one open, non-draft head a sweep has to look at.
+type sweepItem struct {
+	repo string
+	pr   OpenPR
+	mode Mode
+	plan []Status
+	// tried is when an earlier sweep last worked this head (zero: never).
+	tried time.Time
+}
+
 // Sweep posts the gate on every open, non-draft head of repos that does not
 // already carry it. Each missed head goes through HandleEvent with the listed
 // head pinned, so the PR is re-read and a head that moved, a draft or a closed
 // PR is skipped exactly as for a webhook event. A repository in off mode, with
-// the grant missing or in its 403 cooldown costs no request. When ctx's
-// deadline expires mid-repo, the remaining heads are deferred to the next
-// sweep instead of each failing a status read (#26184).
+// the grant missing or in its 403 cooldown costs no request, and neither does
+// a head this process already posted or found complete.
+//
+// Order: heads no sweep has tried come first, as listed (most recently
+// updated first); then the heads tried before, the longest-ago first. A head
+// that fails every time therefore goes to the back, and a sweep that ran out
+// of time or of its post bound resumes with the heads it did not reach.
+//
+// ctx bounds the sweep; every head gets its own BackstopHeadTimeout inside
+// it. A head is never started once ctx is done: it is counted Deferred and
+// costs no request. SweepWorkers heads are worked at once.
 func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepResult {
 	var res SweepResult
 	if g == nil || b == nil {
 		return res
 	}
-	budget := MaxBackstopPostsPerSweep
+	var heads []sweepItem
 	for _, repo := range repos {
 		if ctx.Err() != nil {
 			break
@@ -107,7 +136,7 @@ func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepRe
 			g.Log.Warn("pr-gate: backstop could not list open PRs", "repo", repo, "error", err)
 			continue
 		}
-		for i, pr := range prs {
+		for _, pr := range prs {
 			res.Listed++
 			if pr.Draft {
 				res.Drafts++
@@ -121,53 +150,139 @@ func (g *Gate) Sweep(ctx context.Context, b BackstopAPI, repos []string) SweepRe
 				res.Known++
 				continue
 			}
-			if budget == 0 {
+			heads = append(heads, sweepItem{repo: repo, pr: pr, mode: mode, plan: plan, tried: g.lastTried(repo, pr.HeadSHA)})
+		}
+	}
+	sort.SliceStable(heads, func(i, j int) bool { return heads[i].tried.Before(heads[j].tried) })
+
+	var (
+		mu     sync.Mutex
+		next   int
+		budget = MaxBackstopPostsPerSweep
+		wg     sync.WaitGroup
+	)
+	// take hands out the next head with one unit of the post bound reserved,
+	// or reports that the sweep is over for this worker.
+	take := func() (sweepItem, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		for next < len(heads) {
+			h := heads[next]
+			next++
+			if ctx.Err() != nil || budget == 0 {
 				res.Deferred++
 				continue
 			}
-			// The sweep's own deadline (or shutdown) expired mid-repo: the
-			// remaining heads are work the next sweep picks up, not one WARN
-			// and one error each — a page of open PRs whose status reads all
-			// fail instantly with context deadline exceeded otherwise reads
-			// as a repeated defect (#26184).
-			if ctx.Err() != nil {
-				res.Deferred += len(prs) - i
-				break
-			}
-			have, err := b.HeadStatuses(ctx, repo, pr.HeadSHA)
-			if err != nil {
-				if ctx.Err() != nil {
-					res.Deferred += len(prs) - i
-					break
-				}
-				res.Errors++
-				g.Log.Warn("pr-gate: backstop could not read the head's statuses", "repo", repo, "number", pr.Number, "head", pr.HeadSHA, "error", err)
-				continue
-			}
-			if carries(have, plan) {
-				res.Present++
-				g.markSent(repo, pr.HeadSHA, plan)
+			if g.RepoForbidden(h.repo) {
 				continue
 			}
 			budget--
-			res.Missed++
-			out := g.HandleEvent(ctx, repo, pr.Number, pr.HeadSHA)
-			if len(out.Posted) > 0 {
+			return h, true
+		}
+		return sweepItem{}, false
+	}
+	work := func() {
+		defer wg.Done()
+		for {
+			h, ok := take()
+			if !ok {
+				return
+			}
+			out := g.sweepOne(ctx, b, h)
+			mu.Lock()
+			if out.present || out.deferred {
+				budget++
+			}
+			if out.present {
+				res.Present++
+			}
+			if out.deferred {
+				res.Deferred++
+			}
+			if out.missed {
+				res.Missed++
+			}
+			if out.posted {
 				res.Posted++
-				g.Log.Info("pr-gate: backstop posted the gate on a head the hive had missed", "repo", repo, "number", pr.Number, "head", pr.HeadSHA, "contexts", strings.Join(out.Posted, ","))
 			}
-			if out.Err != nil {
+			if out.failed {
 				res.Errors++
-				if g.RepoForbidden(repo) {
-					break
-				}
 			}
+			mu.Unlock()
 		}
 	}
+	workers := g.SweepWorkers
+	if workers <= 0 {
+		workers = DefaultBackstopWorkers
+	}
+	if workers > len(heads) {
+		workers = len(heads)
+	}
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go work()
+	}
+	wg.Wait()
 	if res.Missed > 0 || res.Errors > 0 || res.Deferred > 0 {
-		g.Log.Info("pr-gate: backstop sweep", "repos", res.Repos, "listed", res.Listed, "missed", res.Missed, "posted", res.Posted, "deferred", res.Deferred, "errors", res.Errors)
+		g.Log.Info("pr-gate: backstop sweep", "repos", res.Repos, "listed", res.Listed, "known", res.Known, "present", res.Present,
+			"missed", res.Missed, "posted", res.Posted, "deferred", res.Deferred, "errors", res.Errors)
 	}
 	return res
+}
+
+type sweepOutcome struct{ present, deferred, missed, posted, failed bool }
+
+// sweepOne works one head under its own deadline: one read of the statuses
+// the head carries, then the gate pass when any planned one is missing.
+func (g *Gate) sweepOne(ctx context.Context, b BackstopAPI, h sweepItem) sweepOutcome {
+	timeout := g.SweepHeadTimeout
+	if timeout <= 0 {
+		timeout = BackstopHeadTimeout
+	}
+	headCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	g.noteTried(h.repo, h.pr.HeadSHA)
+	have, err := b.HeadStatuses(headCtx, h.repo, h.pr.HeadSHA)
+	if err != nil {
+		g.Log.Warn("pr-gate: backstop could not read the head's statuses", "repo", h.repo, "number", h.pr.Number, "head", h.pr.HeadSHA, "error", err)
+		return sweepOutcome{failed: true}
+	}
+	if carries(have, h.plan) {
+		g.markSent(h.repo, h.pr.HeadSHA, h.plan)
+		return sweepOutcome{present: true}
+	}
+	if headCtx.Err() != nil {
+		// The time ran out during the read: the gate pass is not started on
+		// an expired context, the next sweep takes the head.
+		return sweepOutcome{deferred: true}
+	}
+	out := g.HandleEvent(headCtx, h.repo, h.pr.Number, h.pr.HeadSHA)
+	res := sweepOutcome{missed: true, posted: len(out.Posted) > 0, failed: out.Err != nil}
+	if res.posted {
+		g.Log.Info("pr-gate: backstop posted the gate on a head the hive had missed", "repo", h.repo, "number", h.pr.Number, "head", h.pr.HeadSHA, "contexts", strings.Join(out.Posted, ","))
+	}
+	return res
+}
+
+func triedKey(repo, sha string) string { return strings.ToLower(repo) + "@" + sha }
+
+// lastTried is when a sweep last worked sha (zero when none has).
+func (g *Gate) lastTried(repo, sha string) time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.tried[triedKey(repo, sha)]
+}
+
+// noteTried records that a sweep is working sha now. The memory is bounded
+// like the posted one: past the bound it restarts empty, and the worst case is
+// one sweep in listed order.
+func (g *Gate) noteTried(repo, sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.tried == nil || len(g.tried) >= maxSentEntries {
+		g.tried = map[string]time.Time{}
+	}
+	g.tried[triedKey(repo, sha)] = g.Now()
 }
 
 // escalateMissingGrant reads the most recent open, non-draft heads of repo and
