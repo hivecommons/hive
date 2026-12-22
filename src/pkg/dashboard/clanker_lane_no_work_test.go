@@ -336,6 +336,12 @@ func TestSupersededOutcomeWithoutForgeClient(t *testing.T) {
 // only on a lane that carries fix work. Every other release is unchanged.
 func TestOrdinaryReleaseRecordsNoOutcome(t *testing.T) {
 	s := noWorkLaneTestServer(t)
+	// Two finished turns without a push would reach the default no-progress
+	// cap (hivecommons/hive#25999) and take the head off the lane for that
+	// reason. This test is about the no-work outcomes alone, so the cap is
+	// raised out of its way; clanker_lane_no_progress_test.go pins the bound.
+	const noProgressCapOutOfTheWay = 10
+	s.deps.Config.Hub.ClankerLaneNoProgressCap = noProgressCapOutOfTheWay
 	calls := stubSupersededResolver(t, ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionClosed}, nil)
 	for _, outcome := range []string{"completed", "failed", "abandoned", ""} {
 		if noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": outcome}); noWork != nil {
