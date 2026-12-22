@@ -93302,6 +93302,7 @@ function burnAreaChart() {
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; its verdict can lift needs-human)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane

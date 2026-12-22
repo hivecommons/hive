@@ -180,6 +180,13 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 	if !agent.Enabled {
 		return clankerLane{Kind: clankerLaneNone, Reason: "agent role " + role + " is disabled on this hive, so its lane offers nothing"}
 	}
+	// The adjudicator is asked before the role table: its Role is the
+	// scheduler's reviewer role, which the table maps to the review queue,
+	// but its work is the escalated pull requests, not reviews
+	// (clanker_adjudication_lane.go).
+	if agentAdjudicates(cfg, role, agent) {
+		return clankerLane{Kind: clankerLaneAdjudication, Source: adjudicationLaneSource}
+	}
 	canonical := normalizeAgentRole(agent.Role)
 	if canonical == "" {
 		canonical = role
@@ -261,7 +268,7 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, repoFull string, issue map
 		// A real hive answers from the table. A legacy or unit-test hub with
 		// no config keeps the historical keyword behaviour below (its role
 		// name is still only a keyword, never a wildcard).
-		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue {
+		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue || kind == clankerLaneAdjudication {
 			return false
 		}
 	}

@@ -141,6 +141,9 @@ func (w *etagEvictionWindow) baseline(evictions int64, now time.Time) int64 {
 }
 
 type Server struct {
+	// adjudicationDeliver replaces the forge writes of an adjudication
+	// verdict in tests (nil in production). clanker_adjudication_lane.go.
+	adjudicationDeliver func(ctx context.Context, repo string, number int, v adjudicationVerdict) error
 	// etagEvictions tracks cache evictions across deep-health probes so the
 	// check can tell a cache that keeps evicting from one that merely filled
 	// once, without one probe hiding the signal from the next.

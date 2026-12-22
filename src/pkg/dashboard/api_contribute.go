@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/netguard"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 const (
@@ -261,6 +262,9 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// The in-pod adjudication lane leaves out rows a farm adjudicator holds
+	// (clanker_adjudication_lane.go).
+	scheduler.SetReviewerLaneFarmClaimed(s.adjudicationFarmClaimed)
 	// First put back any profile quarantined by mistake: an allowlisted login,
 	// or one with verified ownership or completed work (#24354). Then
 	// quarantine any bot/app/test contributor profiles that predate the

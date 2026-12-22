@@ -1425,6 +1425,93 @@ comment of its own - so it refuses and tells the caller to submit the set once
 with `--verdicts-file`. Both forms probe the hive first (`GET` on the verdict
 path answers `{ok, post_comment}`).
 
+## Run an adjudicator
+
+The adjudicator works the hive-authored pull requests the hive escalated to
+`needs-human` and gives each exactly one verdict: REPAIR, DE-ESCALATE,
+RECOMMEND-CLOSE or HAND-OFF. A ClankeR holding the `adjudicator` role has its
+own lane for that work, `adjudication_queue`. It does not read the review queue
+and does not run review turns, although the agent's `role` is `reviewer`.
+
+**What is in the lane.** The same rows the hive's own adjudicator is handed on a
+kick: pull requests that are escalated, authored by the hive, and carry none of
+`reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
+first. `GET /api/contribute/role-work?role=adjudicator` lists them.
+`offerable_total` is the number a worker may claim right now. It is the lane's
+demand and the number to size a pool on: it is a count of lane items, not a
+match on board text. `lane_total` adds the withheld rows.
+
+Which agent gets the lane: the agent named `adjudicator`, and any agent whose
+`role` is `reviewer` and whose `queue_effect` is `resolves`. An agent with role
+`reviewer` and the default `gates` effect keeps the review queue.
+
+**Level gate.** The lane is dormant below ACMM level 5, exactly as for the
+in-pod adjudicator: the listing is empty and carries the reason, and claims and
+verdicts are refused. At that level the `needs-human` queue belongs to people.
+
+**The per-kick cap.** The in-pod adjudicator takes at most three rows per kick.
+That cap bounds one agent's turn and is not applied to a farm: a farm worker
+holds one claim and delivers one verdict per turn, and the pool is bounded by
+`max_runners` on the grant. One pass per pull request is unchanged, because a
+delivered verdict adds its label and the row leaves the lane for everyone.
+
+**One pull request, one worker.**
+
+- Two adjudicator workers: the second claim answers `held`, naming the holder.
+- The in-pod adjudicator: a row a farm worker holds is left out of the in-pod
+  work list and count; a row a kick handed the in-pod adjudicator is withheld
+  from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each kick that
+  hands it over again. With both running, the in-pod adjudicator takes the
+  oldest rows up to its cap and the farm takes the rest.
+- Reviewer workers: a pull request under a live review claim cannot be claimed
+  for adjudication, and one under adjudication cannot be claimed for review.
+- Fixing lanes (scanner rework, `ci_queue`, the fix queue): the existing
+  one-fixer rule covers the adjudication lane in both directions.
+
+**Delivering the verdict.** The verdict is delivered with the release, by the
+hive, not by the worker:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $HIVE_SCANNER_TOKEN" -H "Content-Type: application/json" \
+  -d '{"role":"adjudicator","repo":"owner/repo","number":42,"instance":"w1","outcome":"repair","reason":"rebased on the base and fixed the nil check; go test ./... passes"}' \
+  "$HIVE_URL/api/contribute/role-work/release"
+```
+
+| `outcome` | The hive, with its own identity | `needs-human` |
+| --- | --- | --- |
+| `repair`, `de-escalate` | comments the verdict and its evidence, adds `reviewer-passed` | removed |
+| `recommend-close` | comments the recommendation, adds `reviewer-recommend-close` | kept |
+| `hand-off` | comments the next step (`next_step`, one line) and the evidence, adds `reviewer-handoff` | kept |
+
+`reason` carries the evidence and is required. The comment is written first and
+the labels only after it, so a verdict is never visible to the hive without its
+record. The answer is `409` when the caller does not hold the live adjudication
+claim or the lane is dormant, `400` for an incomplete verdict, and `502` with
+the claim kept when the forge write fails. A release with any other outcome
+frees the claim and writes nothing. A farm verdict never closes or merges a pull
+request at any level: closing after `recommend-close` stays with the in-pod
+adjudicator at level 6 or with a person.
+
+**What the grant means.** There is no separate verdict grant. Permitting the
+role and granting it to a login is the authority to deliver these verdicts, and
+`repair` and `de-escalate` lift the hive's `needs-human` from a hive-authored
+pull request, returning it to the automated lane where it can merge on green.
+Grant `adjudicator` only to an identity you would let release that gate. The
+grant does not admit `reviewer`, and it gives no write access by itself: a
+repair is pushed with the worker's own forge credentials.
+
+**The worker.** `bin/scanner-worker.sh` runs any role with a pull-request lane;
+set `HIVE_SCANNER_ROLE=adjudicator`. It claims one item, gives the agent the
+adjudication contract, reads one verdict line from the outcome file
+(`repair <evidence>`, `de-escalate <evidence>`, `recommend-close <evidence>`,
+`hand-off <next step> || <evidence>`) and releases with it. The agent is told
+not to comment, label, close or merge. A turn that reaches no verdict releases
+the claim and leaves the pull request with a person. A reviewer farm started
+with `HIVE_REVIEWER_FARM_ROLE=adjudicator` asks the hive for the role's lane
+and hands the worker over to `scanner-worker.sh`, so an existing farm
+deployment needs no new entrypoint. The worker registers presence under role
+`adjudicator`, which is the group it appears in under All agents, idle or not.
+
 ## Point Clankers at CI work
 
 CI work is per pull request (a failing check on a specific head), not per
