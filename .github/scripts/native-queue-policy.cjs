@@ -105,6 +105,30 @@ const SECONDS_PER_MINUTE = 60;
 // it from the check's annotations to tell this failure, which a later
 // evaluation can clear, from a verdict on the PR, which it cannot.
 const EVIDENCE_TIMEOUT_PREFIX = 'Evidence wait expired';
+// The wait backs off: evidence that is seconds away is still seen within one
+// short poll, while a provider that takes many minutes is not re-read 80 times.
+// Every poll is several REST reads on the workflow token's per-repository
+// budget, which 82 PRs opened in 30 minutes exhausted on 2026-12-22. Each
+// entry is [poll seconds, from this many minutes into the wait], in order.
+const EVIDENCE_POLL_BACKOFF = [[EVIDENCE_POLL_SECONDS, 0], [30, 2], [60, 6]];
+
+// A rate-limited read is the API budget failing, not the evidence: GitHub
+// answers 403 or 429 for both the primary limit ("API rate limit exceeded for
+// installation", x-ratelimit-remaining: 0) and a secondary one (retry-after).
+// A 403 or 429 with neither the headers nor the wording stays a hard failure.
+const RATE_LIMIT_STATUSES = new Set([403, 429]);
+const RATE_LIMIT_MESSAGE = /API rate limit exceeded|secondary rate limit|abuse detection/i;
+const RATE_LIMIT_PRIMARY = 'primary';
+const RATE_LIMIT_SECONDARY = 'secondary';
+// Wait this long when GitHub names no reset or retry time.
+const RATE_LIMIT_DEFAULT_WAIT_SECONDS = 60;
+// Past the advertised reset, so the first read after it is not the one that
+// finds the window still closed on a skewed clock.
+const RATE_LIMIT_RESET_PAD_SECONDS = 5;
+// Leads the failure of a wait that could not outlast a rate limit. The
+// rate-limit sweep (native-queue-policy-rate-limit-sweep.yml) and the hive
+// read it to tell this failure from a verdict on the PR.
+const RATE_LIMIT_PREFIX = 'Rate limited';
 
 const closedNoop = (pr) => `PR #${pr.number} is closed; nothing to evaluate`;
 
@@ -120,6 +144,33 @@ class EvidenceTimeout extends Error {
       'requested: the check is re-evaluated when the hive\'s verify PR contents status lands on this head ' +
       '(native-queue-policy-reevaluate.yml), and re-running this job re-reads the evidence.', { cause: pending });
     this.pending = pending.message;
+  }
+}
+
+// One read was refused for a rate limit. It is PendingEvidence so that every
+// caller that already waits on pending evidence waits on this too; retryAtMs
+// is when GitHub said the budget is back.
+class RateLimited extends PendingEvidence {
+  constructor(limit, cause) {
+    super(`GitHub API ${limit.kind} rate limit (${cause?.message ?? 'no message'}); ` +
+      `budget returns at ${new Date(limit.retryAtMs).toISOString()}`, { cause });
+    this.kind = limit.kind;
+    this.retryAtMs = limit.retryAtMs;
+  }
+}
+
+// The rate limit resets after the wait ends. Not a verdict on the PR and not
+// PendingEvidence: this run is over. It can never pass the check, because no
+// evidence was read; it names the failure so that it is re-run, not fixed.
+class RateLimitExhausted extends Error {
+  constructor(limited) {
+    super(`${RATE_LIMIT_PREFIX}: the GitHub API ${limited.kind} rate limit for this workflow's token is spent and ` +
+      `returns at ${new Date(limited.retryAtMs).toISOString()}, after this job's evidence wait ends. ` +
+      'No evidence could be read, so this is not a verdict on the PR and no source change is requested: ' +
+      'the check is re-run after the reset (native-queue-policy-rate-limit-sweep.yml), and re-running this job ' +
+      're-reads the evidence.', { cause: limited });
+    this.kind = limited.kind;
+    this.retryAtMs = limited.retryAtMs;
   }
 }
 
@@ -299,7 +350,20 @@ async function workflowRunFor(github, repo, runID, workflows) {
 
 // Every Actions workflow shares one App id, so a same-named check run proves
 // nothing: bind it to the expected workflow file, event, head, suite and job.
-async function assertActionsProvenance(github, repo, number, head, run, source, workflows) {
+// A check run that was bound once stays bound: its id, head, conclusion and
+// the workflow run behind it never change (a re-run mints a new check run id).
+// The key carries everything the binding compared, so a proof is only reused
+// for the same question.
+function provenanceKey(number, head, run, source) {
+  return JSON.stringify([number, head, run.id, run.name, run.conclusion, run.check_suite?.id, run.details_url, source]);
+}
+
+// proven, when given, is the set of bindings already made in this job. The
+// evidence wait passes one across its polls, so a provider that finished
+// early costs its two reads once, not once per poll.
+async function assertActionsProvenance(github, repo, number, head, run, source, workflows, proven) {
+  const key = proven ? provenanceKey(number, head, run, source) : null;
+  if (proven?.has(key)) return;
   const runID = actionsRunID(repo, run);
   if (runID === null) throw new Error(`Invalid Actions provenance for ${run.name}`);
   const cached = await workflowRunFor(github, repo, runID, workflows);
@@ -325,6 +389,7 @@ async function assertActionsProvenance(github, repo, number, head, run, source, 
         job.status === 'completed' && job.conclusion === run.conclusion)) {
     throw new Error(`Check suite/job identity mismatch for ${run.name} on #${number}`);
   }
+  proven?.add(key);
 }
 
 // All Actions workflows share one App id, so the newest run of a check name
@@ -340,7 +405,7 @@ async function assertActionsProvenance(github, repo, number, head, run, source, 
 // evidenceForHead and assertActionsProvenance exactly as before. If every run
 // of the name is passed over, the newest is bound here, so the result is its
 // provenance failure, never its conclusion read as this PR's verdict.
-async function sourceWorkflowRuns(github, repo, number, head, runs, checks, workflows) {
+async function sourceWorkflowRuns(github, repo, number, head, runs, checks, workflows, proven) {
   const foreign = new Set();
   for (const [name, source] of Object.entries(checks)) {
     if (!source) continue; // Probot DCO is not an Actions workflow.
@@ -359,7 +424,7 @@ async function sourceWorkflowRuns(github, repo, number, head, runs, checks, work
       passed.push(run);
     }
     if (passed.length && passed.length === candidates.length) {
-      await assertActionsProvenance(github, repo, number, head, passed[0], source, workflows);
+      await assertActionsProvenance(github, repo, number, head, passed[0], source, workflows, proven);
     }
     for (const run of passed) foreign.add(run);
   }
@@ -517,12 +582,12 @@ function hiveRecordingFailure(status) {
 // validated exactly as before; the hive status is only consulted when it
 // fails. A completed (non-pending) failure from either provider outranks a
 // pending one, so a real verdict is never hidden behind a wait.
-async function assertEitherProvider(github, repo, number, head, name, source, runs, workflows, creatorLogin) {
+async function assertEitherProvider(github, repo, number, head, name, source, runs, workflows, creatorLogin, proven) {
   let legacy;
   try {
-    const chosen = await sourceWorkflowRuns(github, repo, number, head, runs, { [name]: source }, workflows);
+    const chosen = await sourceWorkflowRuns(github, repo, number, head, runs, { [name]: source }, workflows, proven);
     for (const { run, source: src } of evidenceForHead(chosen, head, { [name]: source })) {
-      await assertActionsProvenance(github, repo, number, head, run, src, workflows);
+      await assertActionsProvenance(github, repo, number, head, run, src, workflows, proven);
     }
     return 'actions';
   } catch (error) {
@@ -539,7 +604,7 @@ async function assertEitherProvider(github, repo, number, head, name, source, ru
   }
 }
 
-async function assertEvidence(github, repo, number, head, checks, pr) {
+async function assertEvidence(github, repo, number, head, checks, pr, proven) {
   const dco = Object.hasOwn(checks, 'DCO') ? await forwardMergeDCOPath(github, repo, pr, head) : null;
   const required = { ...checks };
   if (dco?.prow) delete required.DCO;
@@ -555,14 +620,14 @@ async function assertEvidence(github, repo, number, head, checks, pr) {
   });
   const workflows = new Map();
   try {
-    const chosen = await sourceWorkflowRuns(github, repo, number, head, runs, required, workflows);
+    const chosen = await sourceWorkflowRuns(github, repo, number, head, runs, required, workflows, proven);
     for (const { run, source } of evidenceForHead(chosen, head, required)) {
       if (!source) continue; // Probot DCO is deliberately not impersonated.
-      await assertActionsProvenance(github, repo, number, head, run, source, workflows);
+      await assertActionsProvenance(github, repo, number, head, run, source, workflows, proven);
     }
     if (dco?.prow) await assertProwDCO(github, repo, head);
     for (const [n, source] of Object.entries(eitherSources)) {
-      if (await assertEitherProvider(github, repo, number, head, n, source, runs, workflows, creatorLogin) === 'hive') {
+      if (await assertEitherProvider(github, repo, number, head, n, source, runs, workflows, creatorLogin, proven) === 'hive') {
         viaHive.push(n);
       }
     }
@@ -631,10 +696,45 @@ function isTransientAPIError(error) {
   return Number.isInteger(status) && status >= 500 && status <= 599;
 }
 
+// The rate limit a refused request names, or null when error is not one.
+// Octokit puts the response headers on error.response.headers, lower-cased.
+// retryAtMs is when the budget returns: the later of retry-after and, for a
+// spent primary limit, x-ratelimit-reset; a default wait when GitHub named
+// neither.
+function rateLimitOf(error, nowMs = Date.now()) {
+  if (!RATE_LIMIT_STATUSES.has(Number(error?.status))) return null;
+  const headers = error.response?.headers ?? {};
+  const seconds = name => {
+    const value = Number(headers[name]);
+    return headers[name] !== undefined && headers[name] !== '' && Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  const retryAfter = seconds('retry-after');
+  const spent = seconds('x-ratelimit-remaining') === 0;
+  const worded = typeof error.message === 'string' && RATE_LIMIT_MESSAGE.test(error.message);
+  if (retryAfter === null && !spent && !worded) return null;
+  const primary = spent || /API rate limit exceeded/i.test(error.message ?? '');
+  const reset = seconds('x-ratelimit-reset');
+  const named = [];
+  if (retryAfter !== null) named.push(nowMs + retryAfter * MS_PER_SECOND);
+  // A reset in the past (clock skew, or the window turned over as the request
+  // failed) names nothing to wait for: the default wait applies instead.
+  if (primary && reset !== null && reset * MS_PER_SECOND > nowMs) named.push(reset * MS_PER_SECOND);
+  return {
+    kind: primary ? RATE_LIMIT_PRIMARY : RATE_LIMIT_SECONDARY,
+    retryAtMs: named.length ? Math.max(...named) : nowMs + RATE_LIMIT_DEFAULT_WAIT_SECONDS * MS_PER_SECOND,
+  };
+}
+
+function isRateLimitError(error) {
+  return error instanceof RateLimited || error instanceof RateLimitExhausted || rateLimitOf(error) !== null;
+}
+
 async function evaluate(args) {
   try {
     return await evaluateOnce(args);
   } catch (error) {
+    const limit = rateLimitOf(error, (args.now ?? Date.now)());
+    if (limit) throw new RateLimited(limit, error);
     if (!isTransientAPIError(error)) throw error;
     throw new PendingEvidence(`GitHub API ${error.status} (${error.message}); retrying`, { cause: error });
   }
@@ -642,24 +742,44 @@ async function evaluate(args) {
 
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// The poll interval elapsedMs into a wait whose first interval is pollMs: the
+// last EVIDENCE_POLL_BACKOFF step already reached, never below pollMs.
+function pollDelayMs(elapsedMs, pollMs = EVIDENCE_POLL_SECONDS * MS_PER_SECOND) {
+  let delay = pollMs;
+  for (const [seconds, fromMinute] of EVIDENCE_POLL_BACKOFF) {
+    if (elapsedMs >= fromMinute * SECONDS_PER_MINUTE * MS_PER_SECOND) delay = Math.max(pollMs, seconds * MS_PER_SECOND);
+  }
+  return delay;
+}
+
 // The bounded wait around evaluate: poll while the evidence is pending, return
 // the verdict, rethrow anything that is not pending at once, and end as
-// EvidenceTimeout when the next poll would start past the budget. The clock
-// and the sleep are injectable for the tests only.
+// EvidenceTimeout when the next poll would start past the budget. A
+// rate-limited read waits for the reset GitHub named when that is inside the
+// budget and ends as RateLimitExhausted when it is not. The clock and the
+// sleep are injectable for the tests only.
 async function waitForEvidence({
   github, context, onPending = () => {}, now = Date.now, sleep = defaultSleep,
   waitMinutes = EVIDENCE_WAIT_MINUTES, pollSeconds = EVIDENCE_POLL_SECONDS,
 }) {
   const pollMs = pollSeconds * MS_PER_SECOND;
-  const deadline = now() + waitMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND;
+  const started = now();
+  const deadline = started + waitMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND;
+  const proven = new Set();
   for (;;) {
     try {
-      return await evaluate({ github, context });
+      return await evaluate({ github, context, proven, now });
     } catch (error) {
       if (!(error instanceof PendingEvidence)) throw error;
-      if (now() + pollMs > deadline) throw new EvidenceTimeout(waitMinutes, error);
+      let delayMs = pollDelayMs(now() - started, pollMs);
+      if (error instanceof RateLimited) {
+        delayMs = Math.max(delayMs, error.retryAtMs - now() + RATE_LIMIT_RESET_PAD_SECONDS * MS_PER_SECOND);
+        if (now() + delayMs > deadline) throw new RateLimitExhausted(error);
+      } else if (now() + delayMs > deadline) {
+        throw new EvidenceTimeout(waitMinutes, error);
+      }
       onPending(error.message);
-      await sleep(pollMs);
+      await sleep(delayMs);
     }
   }
 }
@@ -719,7 +839,7 @@ async function replayLastVerdict({ github, context, currentCheckRunId }) {
   return holds.length ? heldVerdict(pr, holds, replayed) : `PR #${pr.number}: ${replayed}`;
 }
 
-async function evaluateOnce({ github, context }) {
+async function evaluateOnce({ github, context, proven }) {
   const repo = context.repo;
   if (PR_EVENTS.includes(context.eventName)) {
     const event = context.payload.pull_request;
@@ -730,7 +850,7 @@ async function evaluateOnce({ github, context }) {
     // a held PR's check is green only when its providers are, and any other
     // blocking label still fails.
     assertEligible(pr, event.head.sha, event.base.ref, { allowHold: true });
-    const path = await assertEvidence(github, repo, pr.number, pr.head.sha, POLICY_CHECKS, pr);
+    const path = await assertEvidence(github, repo, pr.number, pr.head.sha, POLICY_CHECKS, pr, proven);
     const { data: current } = await github.rest.pulls.get({ ...repo, pull_number: event.number });
     if (current.state === 'closed') return closedNoop(current);
     assertEligible(current, event.head.sha, event.base.ref, { allowHold: true });
@@ -762,7 +882,7 @@ async function evaluateOnce({ github, context }) {
         : `#${number}: current PR head is not contained in the tested group`);
     }
     await assertReviews(github, repo, number, head);
-    paths.push(`#${number} ${await assertEvidence(github, repo, number, head, { ...POLICY_CHECKS, ...BUILD_CHECKS }, pr)}`);
+    paths.push(`#${number} ${await assertEvidence(github, repo, number, head, { ...POLICY_CHECKS, ...BUILD_CHECKS }, pr, proven)}`);
   }
   // Re-read both membership and mutable gates after all evidence reads. This
   // bounds TOCTOU, but GitHub/Hive reconciliation is not an atomic transaction.
@@ -795,4 +915,7 @@ module.exports = {
   DCO_PROVIDER_UNAVAILABLE_TEXT, DCO_PROVIDER_RUNBOOK,
   HIVE_UNRECORDED_PREFIX, hiveRecordingFailure, EvidenceTimeout, EVIDENCE_TIMEOUT_PREFIX,
   EVIDENCE_WAIT_MINUTES, EVIDENCE_POLL_SECONDS, waitForEvidence, POLICY_CHECK_NAME,
+  EVIDENCE_POLL_BACKOFF, pollDelayMs, RateLimited, RateLimitExhausted, RATE_LIMIT_PREFIX, RATE_LIMIT_PRIMARY,
+  RATE_LIMIT_SECONDARY, RATE_LIMIT_DEFAULT_WAIT_SECONDS, RATE_LIMIT_RESET_PAD_SECONDS, rateLimitOf, isRateLimitError,
+  assertActionsProvenance,
 };

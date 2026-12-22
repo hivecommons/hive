@@ -9,6 +9,8 @@ const {
 const {
   MAX_POLICY_RUN_ATTEMPTS, POLICY_WORKFLOW_FILE, POLICY_WORKFLOW_PATH, SWITCH_ENV, SWITCH_OFF,
   switchedOff, decide, reevaluate,
+  RATE_LIMIT_MARKER_ARTIFACT, SWEEP_EVENTS, SWEEP_WINDOW_MINUTES, SWEEP_MIN_REMAINING, SWEEP_MAX_RERUNS,
+  SWEEP_MAX_ARTIFACT_PAGES, markedRuns, sweepCandidates, sweep,
 } = require('./native-queue-reevaluate.cjs');
 
 // Hermetic: the creator comes from the variable alone, never from the
@@ -208,4 +210,197 @@ test('the switch reports the decision without re-running', async () => {
   // decide never writes, whatever the switch says.
   assert.deepEqual(await decide(f), { rerun: 7, reason: `run 7 ended cancelled on ${HEAD} before the evidence landed` });
   assert.deepEqual(f.state.reruns, []);
+});
+
+// --- The rate-limit sweep ---------------------------------------------------
+
+const NOW = Date.parse('2026-12-22T15:10:00Z');
+const minutesAgo = m => new Date(NOW - m * 60 * 1000).toISOString();
+const marker = (runID, uploadedMinutesAgo, over = {}) => ({
+  id: runID * 100, name: RATE_LIMIT_MARKER_ARTIFACT, expired: false,
+  created_at: minutesAgo(uploadedMinutesAgo), workflow_run: { id: runID, head_sha: HEAD }, ...over,
+});
+// A policy run that failed as rate limited: its marker is uploaded after the
+// latest attempt started.
+const limitedRun = (id, startedMinutesAgo, over = {}) =>
+  policyRun(id, 'failure', { run_started_at: minutesAgo(startedMinutesAgo), ...over });
+const rateLimitError = () => Object.assign(new Error('API rate limit exceeded for installation.'),
+  { status: 403, response: { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1' } } });
+
+function sweepFixture({
+  artifacts = [], runs = [], remaining = 900, limit = 1000, eventName = 'schedule', failRerunOf, failOn,
+} = {}) {
+  const state = { reruns: [], calls: [], artifactPages: [], runArgs: null };
+  const fail = name => { if (failOn?.[name]) throw failOn[name]; };
+  const github = {
+    rest: {
+      rateLimit: { get: async () => {
+        state.calls.push('rate_limit');
+        fail('rate_limit');
+        return { data: { resources: { core: { remaining, limit, reset: NOW / 1000 + 600 } } } };
+      } },
+      actions: {
+        listWorkflowRuns: 'runs',
+        listArtifactsForRepo: async args => {
+          state.calls.push('artifacts');
+          fail('artifacts');
+          assert.equal(args.name, RATE_LIMIT_MARKER_ARTIFACT);
+          assert.equal(args.per_page, 100);
+          state.artifactPages.push(args.page);
+          return { data: { artifacts: structuredClone(artifacts.slice((args.page - 1) * 100, args.page * 100)) } };
+        },
+        reRunWorkflowFailedJobs: async args => {
+          if (args.run_id === failRerunOf) throw rateLimitError();
+          state.reruns.push(args.run_id);
+          return { data: {} };
+        },
+      },
+    },
+    paginate: async (method, args) => {
+      state.calls.push(method);
+      fail(method);
+      assert.equal(method, 'runs');
+      state.runArgs = args;
+      return structuredClone(runs);
+    },
+  };
+  return { github, context: { repo, eventName, payload: {} }, now: () => NOW, env: {}, state };
+}
+
+test('the sweep re-runs a policy run that failed as rate limited, newest first', async () => {
+  const f = sweepFixture({
+    artifacts: [marker(7, 50), marker(9, 20)],
+    runs: [limitedRun(7, 55), limitedRun(9, 25)],
+  });
+  const message = await sweep(f);
+  assert.deepEqual(f.state.reruns, [9, 7]);
+  assert.equal(message, `Swept rate-limited ${POLICY_CHECK_NAME} runs: re-ran run 9, run 7`);
+  // The free budget read, one artifact listing, one run listing: nothing per run.
+  assert.deepEqual(f.state.calls, ['rate_limit', 'artifacts', 'runs']);
+  assert.equal(f.state.runArgs.workflow_id, POLICY_WORKFLOW_FILE);
+  assert.equal(f.state.runArgs.status, 'failure');
+  assert.equal(f.state.runArgs.created, `>=${minutesAgo(SWEEP_WINDOW_MINUTES)}`);
+  for (const eventName of SWEEP_EVENTS) {
+    const again = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], eventName });
+    await sweep(again);
+    assert.deepEqual(again.state.reruns, [7]);
+  }
+});
+
+test('the sweep re-runs nothing while the budget is under its floor, and reads nothing else', async () => {
+  for (const remaining of [0, SWEEP_MIN_REMAINING - 1]) {
+    const f = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], remaining });
+    const message = await sweep(f);
+    assert.match(message, new RegExp(`^Nothing swept: ${remaining} API requests left of 1000, under the floor of ${SWEEP_MIN_REMAINING}; ` +
+      'the budget resets at 2026-12-22T15:20:00.000Z'));
+    assert.deepEqual(f.state.reruns, []);
+    assert.deepEqual(f.state.calls, ['rate_limit']);
+  }
+  // Exactly at the floor it runs.
+  const atFloor = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], remaining: SWEEP_MIN_REMAINING });
+  await sweep(atFloor);
+  assert.deepEqual(atFloor.state.reruns, [7]);
+  // An unreadable budget is not "plenty".
+  const unknown = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)] });
+  unknown.github.rest.rateLimit.get = async () => ({ data: {} });
+  assert.match(await sweep(unknown), /^Nothing swept: unknown API requests left of unknown/);
+  assert.deepEqual(unknown.state.reruns, []);
+});
+
+test('the sweep only re-runs a marked, still-failed PR-event policy run with attempts left', async () => {
+  const stay = async (over, reason) => {
+    const f = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], ...over });
+    const message = await sweep(f);
+    assert.deepEqual(f.state.reruns, [], reason);
+    assert.match(message, /^Nothing swept/, reason);
+    return f;
+  };
+  // A failed run with no marker failed on a verdict of its own.
+  await stay({ artifacts: [marker(8, 50)] }, 'unmarked run');
+  // A marker from an earlier attempt: the latest attempt failed for another reason.
+  await stay({ runs: [limitedRun(7, 40, { run_attempt: 2 })] }, 'marker older than the latest attempt');
+  await stay({ runs: [limitedRun(7, 55, { run_started_at: undefined })] }, 'attempt start unknown');
+  // The re-run budget is shared with the status-event path and is bounded.
+  for (const attempt of [MAX_POLICY_RUN_ATTEMPTS, MAX_POLICY_RUN_ATTEMPTS + 1, undefined, '1']) {
+    await stay({ runs: [limitedRun(7, 55, { run_attempt: attempt })] }, `attempt ${attempt}`);
+  }
+  // Already green, re-running, another workflow file, a merge-group run.
+  await stay({ runs: [limitedRun(7, 55, { conclusion: 'success' })] }, 'succeeded');
+  await stay({ runs: [limitedRun(7, 55, { status: 'in_progress', conclusion: null })] }, 'in progress');
+  await stay({ runs: [limitedRun(7, 55, { path: '.github/workflows/feedback.yml' })] }, 'another workflow');
+  await stay({ runs: [limitedRun(7, 55, { event: 'merge_group' })] }, 'merge group');
+  // Expired, misnamed, malformed and out-of-window markers mark nothing, and
+  // with no marker in the window the run listing is never read.
+  for (const artifact of [
+    marker(7, 50, { expired: true }),
+    marker(7, 50, { name: 'native-queue-rate-limited-other' }),
+    marker(7, 50, { workflow_run: null }),
+    marker(7, 50, { workflow_run: { id: '7' } }),
+    marker(7, 50, { created_at: 'yesterday' }),
+    marker(7, SWEEP_WINDOW_MINUTES + 1),
+  ]) {
+    const f = await stay({ artifacts: [artifact], runs: [limitedRun(7, SWEEP_WINDOW_MINUTES + 5)] }, JSON.stringify(artifact));
+    assert.deepEqual(f.state.calls, ['rate_limit', 'artifacts']);
+  }
+  // The last attempt with budget is still re-run, on its own newer marker.
+  const last = sweepFixture({
+    artifacts: [marker(7, 50), marker(7, 10)],
+    runs: [limitedRun(7, 12, { run_attempt: MAX_POLICY_RUN_ATTEMPTS - 1 })],
+  });
+  await sweep(last);
+  assert.deepEqual(last.state.reruns, [7]);
+  assert.deepEqual([...markedRuns([marker(7, 10), marker(7, 50)], NOW)], [[7, NOW - 10 * 60 * 1000]]);
+  assert.deepEqual(sweepCandidates(new Map(), [limitedRun(7, 55)]), []);
+});
+
+test('the sweep is capped per pass and says how many wait', async () => {
+  const ids = Array.from({ length: SWEEP_MAX_RERUNS + 3 }, (_, i) => i + 1);
+  const f = sweepFixture({ artifacts: ids.map(id => marker(id, 50)), runs: ids.map(id => limitedRun(id, 55)) });
+  const message = await sweep(f);
+  assert.equal(f.state.reruns.length, SWEEP_MAX_RERUNS);
+  assert.deepEqual(f.state.reruns, ids.slice(3).reverse());
+  assert.match(message, /; 3 more wait for the next sweep$/);
+});
+
+test('the sweep reads a bounded number of marker pages', async () => {
+  const many = Array.from({ length: 100 * (SWEEP_MAX_ARTIFACT_PAGES + 1) }, (_, i) => marker(i + 1, 50));
+  const f = sweepFixture({ artifacts: many, runs: [limitedRun(1, 55)] });
+  await sweep(f);
+  assert.deepEqual(f.state.artifactPages, Array.from({ length: SWEEP_MAX_ARTIFACT_PAGES }, (_, i) => i + 1));
+  // A short page ends the listing.
+  const few = sweepFixture({ artifacts: [marker(1, 50)], runs: [limitedRun(1, 55)] });
+  await sweep(few);
+  assert.deepEqual(few.state.artifactPages, [1]);
+});
+
+test('a rate limit met by the sweep ends the pass quietly; any other failure is not swallowed', async () => {
+  // Refused on the second re-run: the first stands and the pass reports it.
+  const partial = sweepFixture({
+    artifacts: [marker(7, 50), marker(9, 20)], runs: [limitedRun(7, 55), limitedRun(9, 25)], failRerunOf: 7,
+  });
+  const message = await sweep(partial);
+  assert.deepEqual(partial.state.reruns, [9]);
+  assert.match(message, /^Sweep stopped by a GitHub API rate limit \(API rate limit exceeded for installation\.\): re-ran run 9; the next sweep continues$/);
+  for (const call of ['rate_limit', 'artifacts', 'runs']) {
+    const limited = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], failOn: { [call]: rateLimitError() } });
+    assert.match(await sweep(limited), /^Sweep stopped by a GitHub API rate limit .*: nothing re-run; the next sweep continues$/);
+    assert.deepEqual(limited.state.reruns, []);
+    const broken = sweepFixture({
+      artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)],
+      failOn: { [call]: Object.assign(new Error('boom'), { status: 502 }) },
+    });
+    await assert.rejects(sweep(broken), /boom/);
+  }
+});
+
+test('the sweep honours the switch and refuses other events', async () => {
+  const off = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)] });
+  const message = await sweep({ ...off, env: { [SWITCH_ENV]: SWITCH_OFF } });
+  assert.equal(message, `Would re-run (${SWITCH_ENV}=${SWITCH_OFF}, nothing re-run): run 7`);
+  assert.deepEqual(off.state.reruns, []);
+  for (const eventName of ['status', 'pull_request', 'push']) {
+    const other = sweepFixture({ artifacts: [marker(7, 50)], runs: [limitedRun(7, 55)], eventName });
+    assert.equal(await sweep(other), `Nothing swept: unsupported event ${eventName}`);
+    assert.deepEqual(other.state.calls, []);
+  }
 });
