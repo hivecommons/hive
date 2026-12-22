@@ -229,18 +229,21 @@
       // Attention is counted over the filtered set, nested PRs included.
       const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
       const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
-      // "N filtered out" and the sidebar pill count against the default
-      // view's rows (stageTrackerRowCount), so drawing a PR on its issue's
-      // row is never reported as a filter and the pill holds still while
-      // the kind tabs or chips narrow the list.
-      const allRows = stageTrackerFilterActive(f) ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // With a Since window active, the rows, the section line and the
+      // header / sidebar count badges all read the SAME filtered set (the rows
+      // the current filter draws, before paging), so the badge can never
+      // disagree with the list under it. Without a Since window the
+      // established behavior stands: the badge is the default view's row count
+      // (stageTrackerRowCount) and the header says how many were filtered out,
+      // so a kind / repo / chip filter does not move the sidebar pill.
+      const allRows = stageTrackerFilterActive(f) && f.age === 'any' ? stageTrackerRowCount(d.items, ctx) : visible.length;
       // The sidebar pill, the header lead and the "of N" line come out of
       // one stageTrackerCountsText call per render, so they cannot
-      // disagree: the pill is the default view's row count (owner: rows,
-      // not items — a covering PR shares its issue's row); needs-attention
-      // is the warn-coloured header suffix and the pill's tooltip, counted
-      // over every item regardless of filter. The same count lands on the
-      // monitor header's own pill, the one chrome-less views can see.
+      // disagree: allRows is the count the pill shows (owner: rows, not
+      // items — a covering PR shares its issue's row); needs-attention is the
+      // warn-coloured header suffix and the pill's tooltip, counted over every
+      // item regardless of filter. The same count lands on the monitor
+      // header's own pill, the one chrome-less views can see.
       const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
       const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
       const countsStale = d.open_counts_stale_reason;

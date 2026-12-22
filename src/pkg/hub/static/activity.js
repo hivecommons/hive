@@ -57,7 +57,12 @@ const ACTIVITY_POLL_MS = 15000;
 // (TestActivityDisplay_DefinesTrackerViewGlobalsWithSpokeValues).
 const STAGE_TRACKER_PAGE_SIZES = [25, 50, 100];
 const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
-const STAGE_TRACKER_AGE_MS = { '1h': 3600000, '1d': 86400000, '1w': 604800000 };
+// The Since window vocabulary, verbatim from the spoke's tracker-words-stage.js:
+// bare keys measure the item's age (created_at), `stage-` keys time in the
+// current stage (stage_since). The shared view asset normalises am.age against
+// it, so both hosts must accept the same keys.
+const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
+const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
 const STAGE_TRACKER_ACTED_FILTERS = ['any', 'awaiting', 'acted', 'stuck'];
 const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finisher', 'column'];
 // The Your turn sub-filter vocabulary, verbatim from the spoke's

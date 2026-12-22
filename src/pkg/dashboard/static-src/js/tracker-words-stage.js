@@ -71,7 +71,18 @@
     const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
     const STAGE_TRACKER_LABEL_CHIP_LIMIT = 24;
     const STAGE_TRACKER_CLOCK_MS = 10000;
-    const STAGE_TRACKER_AGE_MS = { '1h': 3600000, '1d': 86400000, '1w': 604800000 };
+    // The Since control's thresholds, in MILLISECONDS: an age is
+    // nowMs − Date.parse(<basis timestamp>), and Date.now/Date.parse are both
+    // ms, so one unit is used end to end. 'stale' is not here: it compares
+    // against a stage's dwell_seconds and is handled separately.
+    const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
+    // Keys with no prefix measure the ITEM's age (created_at — when it was
+    // opened); `stage-` keys measure time in the CURRENT STAGE (stage_since).
+    // Both are milliseconds, the unit Date.parse returns. The bare
+    // '1h' / '1d' / '1w' keys are the item-age basis the Since control
+    // defaults to, so a saved filter or an old `am.age=1h` link keeps its
+    // meaning. 'stale' is not here: it is dwell-relative, not a fixed window.
+    const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
     const STAGE_TRACKER_ATTENTION_STAGES = [45, 71, 72, 85, 90];
     // "Needs human" (one definition with Go stageTrackerNeedsHuman; the
     // payload's needs_human flag/count come from it too): a person's
