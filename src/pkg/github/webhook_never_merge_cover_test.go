@@ -22,7 +22,7 @@ func TestWebhookNeverMergePRDoesNotCover(t *testing.T) {
 			var got []PRClaimDelivery
 			SetPRClaimsHook(func(d PRClaimDelivery) { got = append(got, d) })
 			t.Cleanup(func() { SetPRClaimsHook(nil) })
-			pr := webhookPRObject(9, "Fixes #7", "alice", "open")
+			pr := webhookPRObject(9, "Fixes #7", "hive-app[bot]", "open")
 			tc.mutate(pr)
 			if _, err := c.HandleWebhookEvent("pull_request", webhookPRPayload("opened", pr)); err != nil {
 				t.Fatal(err)
