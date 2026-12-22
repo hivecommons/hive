@@ -690,6 +690,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if pending {
 			continue
 		}
+		// hivecommons/hive#26131: a pushed fix (a nudge, a completion
+		// refill) is new work too, and Drain mode holds this relay's role.
+		if _, _, drained := h.producerDrainHoldsConnection(c, time.Now().UTC()); drained {
+			continue
+		}
 		if target == nil || pong.After(targetPong) {
 			target, targetPong = c, pong
 		}
@@ -1334,6 +1339,11 @@ func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSM
 		return h.taskUnavailable(reason)
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed no rework either, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
 		return msg
 	}
 	// The gates this path has let the connection through, and it asks for

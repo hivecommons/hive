@@ -1381,6 +1381,13 @@ type FrontendClankerAgent struct {
 	// ExpiresAt is when an external worker's heartbeat lapses and its row
 	// disappears. Empty for a relay row, whose liveness is its socket.
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// PauseSource is "drain" while Drain mode is holding this runner's role:
+	// the role's queue effect is `produces`, so the hub hands the relay no
+	// task and refuses its producer turns until the hold ends
+	// (hivecommons/hive#26131). PauseUntil is the hold's deadline (RFC3339),
+	// empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
 }
 
 // FrontendUnregisteredClankerRole names a role the hive has granted to a
@@ -1433,6 +1440,13 @@ type FrontendAgent struct {
 	PausedReason  string         `json:"pausedReason,omitempty"`
 	PausedTrigger string         `json:"pausedTrigger,omitempty"`
 	PausedBy      string         `json:"pausedBy,omitempty"`
+	// PauseSource is "drain" while Drain mode is what holds this agent: it is
+	// a producer whose running cadence the hold replaced with a pause
+	// (hivecommons/hive#26131). Empty for a manual pause, which PausedBy
+	// names, and for every other reason an agent is not scheduled.
+	// PauseUntil is the hold's deadline (RFC3339), empty when it has none.
+	PauseSource string `json:"pauseSource,omitempty"`
+	PauseUntil  string `json:"pauseUntil,omitempty"`
 	// OperatorStopped is true when the agent was stopped explicitly (not by a
 	// crash), so the governor will not revive it.
 	OperatorStopped bool   `json:"operatorStopped,omitempty"`
@@ -5226,7 +5240,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	s.statusMu.RUnlock()
 	payload := statusWithWebhooks{
 		statusWithWriteback:          snapshot,
-		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.liveProducerHoldState()},
+		Governor:                     frontendGovernorWithHold{FrontendGovernor: snapshot.Governor, ProducerHold: s.producerHoldStatusFor(r)},
 		Webhooks:                     s.webhookHealthSnapshot(),
 		CIFailureSignals:             github.CIFailureSignals().Snapshot(),
 		MatrixEnabled:                s.currentMatrixConfig().Active(),

@@ -83,9 +83,21 @@ function render(clankerAgents, options) {
     // but the markup is irrelevant to these assertions.
     avatarImg: () => '<img class="oc-avatar">',
     ghAvatarURL: login => 'https://avatars.example/' + login,
+    // Drain mode markers (hivecommons/hive#26131) format the deadline with
+    // the dashboard's own formatter; a fixed stand-in keeps the test
+    // independent of the runner's time zone.
+    formatDashboardDateTime: (d, opts, iso) => 'HH:MM<' + iso + '>',
+    isNaN,
+    Date,
   };
   ctx.window.document = ctx.document;
   vm.runInNewContext([
+    'let _drainRowsDrained = false;',
+    extractFunction(html, 'agentDrainPaused'),
+    extractFunction(html, 'drainPauseReason'),
+    extractFunction(html, 'drainPauseUntilText'),
+    extractFunction(html, 'drainPauseLabel'),
+    extractFunction(html, 'drainPauseMarkerHTML'),
     extractFunction(html, '_clankerGroupKey'),
     extractFunction(html, '_clankerSinceMs'),
     extractFunction(html, '_clankerRowGroups'),
@@ -805,4 +817,41 @@ test('a mixed group counts its unauthorized instances without un-admitting the r
   const title = titleOf(row);
   assert.match(title, /1 of 2 instances are not authorized/, 'the hover keeps the count honest');
   assert.ok(title.includes(reason), 'the hover carries the refusal');
+});
+
+// Drain mode (hivecommons/hive#26131): a Clanker producer the hive is holding
+// says so on its row, and stops saying so on the next render after the mark
+// is gone. The mark is the server's pauseSource; nothing here guesses it from
+// the role name.
+test('a Clanker producer held by Drain mode shows the pause marker and until when', () => {
+  const until = '2026-12-22T16:30:00Z';
+  const roster = [
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1', pauseSource: 'drain', pauseUntil: until },
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-2', pauseSource: 'drain', pauseUntil: until },
+    { login: 'octocat', role: 'scanner', transport: 'relay', instanceId: 'c-1-1' },
+  ];
+  const out = render(roster, { status: { governor: { producer_hold: { engaged: true, until, reason: 'backlog at 400' } } } });
+  const tree = out.body;
+  const groups = tree.split('<div class="oc-clanker-group"').slice(1);
+  const quality = groups.find(g => g.includes('data-clanker-agent="quality:octocat"'));
+  const scanner = groups.find(g => g.includes('data-clanker-agent="scanner:octocat"'));
+  assert.ok(quality && scanner, 'both groups render');
+  assert.match(quality, /oc-clanker-group-header[^"]* drain-paused"/, 'the producer group row is drawn as drain-paused');
+  assert.match(quality, /data-pause-source="drain"/, 'the producer row carries the pause marker');
+  assert.ok(quality.includes('⏸'), 'the marker is a pause glyph');
+  assert.ok(quality.includes('paused by drain until HH:MM&lt;' + until + '&gt; (backlog at 400)'),
+    'the row says paused by drain, until when, and why');
+  assert.equal((quality.match(/data-pause-source="drain"/g) || []).length, 1, 'one marker per person and role, not one per instance');
+
+  assert.doesNotMatch(scanner, /data-pause-source="drain"/, 'a drainer is never marked');
+  assert.doesNotMatch(scanner, /oc-clanker-group-header[^"]* drain-paused"/, 'a drainer row is not dimmed');
+});
+
+test('the Clanker drain marker clears on the next render once the mark is gone', () => {
+  const held = render([{ login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1', pauseSource: 'drain' }]);
+  assert.match(held.body, /data-pause-source="drain"/);
+  assert.ok(held.body.includes('paused by drain until turned off'), 'a hold with no deadline says so');
+  const released = render([{ login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1' }]);
+  assert.doesNotMatch(released.body, /data-pause-source="drain"/, 'no marker without the mark');
+  assert.doesNotMatch(released.body, /drain-paused/, 'no dimming without the mark');
 });

@@ -540,6 +540,11 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
 	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
 	s.registerExternalAgentJoinRoutes()
+	// Drain mode's question for a one-shot producer turn
+	// (hivecommons/hive#26131). Tail-registered for the same file:line
+	// reason as the routes above; same public prefix, same server-side
+	// identity and grant gate as role-trust.
+	s.mux.HandleFunc("GET /api/contribute/producer-allowed", s.handleContributeProducerAllowed)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin

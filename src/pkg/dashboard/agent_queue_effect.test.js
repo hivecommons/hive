@@ -151,3 +151,132 @@ test('Settings → Agents shows the category next to mode and cadence', () => {
   assert.match(ctx.govAgentModeCadenceHtml('mystery', {}, null), /gov-agent-qe qe-none/);
   assert.match(ctx.govAgentModeCadenceHtml('bot', { queue_effect: 'gates' }, {}), /◆ gates/);
 });
+
+// Drain mode in the roster (hivecommons/hive#26131). The server marks each
+// producer the hold is what pauses with pauseSource 'drain'; the chips count
+// those apart from manual pauses, and a hive agent row carries the marker.
+const DRAIN_UNTIL = '2026-12-22T16:30:00Z';
+const DRAINED_AGENTS = [
+  { name: 'scanner', state: 'running', busy: 'idle' },
+  { name: 'reviewer', state: 'running', busy: 'idle' },
+  // Two producers Drain mode is holding: their cadence is a pause, so
+  // offByCadence is true too, and they must not be counted as manual.
+  { name: 'strategist', state: 'running', busy: 'idle', offByCadence: true, pauseSource: 'drain', pauseUntil: DRAIN_UNTIL },
+  { name: 'quality', state: 'running', busy: 'idle', offByCadence: true, pauseSource: 'drain', pauseUntil: DRAIN_UNTIL },
+  // A producer the operator paused by hand before the hold: no mark.
+  { name: 'telemetry', state: 'running', busy: 'idle', paused: true },
+  // A drainer paused by hand.
+  { name: 'ci-maintainer', state: 'running', busy: 'idle', paused: true },
+];
+const DRAINED_CLANKERS = [
+  { login: 'octocat', role: 'sec-check', pauseSource: 'drain', pauseUntil: DRAIN_UNTIL },
+  { login: 'octocat', role: 'redteam', pauseSource: 'drain', pauseUntil: DRAIN_UNTIL },
+  { login: 'octocat', role: 'redteam', pauseSource: 'drain', pauseUntil: DRAIN_UNTIL },
+  { login: 'octocat', role: 'scanner' },
+];
+
+function chipHTML(html, key) {
+  const found = html.match(new RegExp('<button[^>]*data-queue-effect-chip="' + key + '"[\\s\\S]*?</button>'));
+  assert.ok(found, key + ' chip');
+  return found[0];
+}
+
+test('drain: the Paused chip counts drained producers apart from manual pauses', () => {
+  const { ctx } = load();
+  const html = ctx.agentQueueEffectChipsHTML(DRAINED_AGENTS, DRAINED_CLANKERS);
+  const paused = chipHTML(html, 'paused');
+  // 2 manual (telemetry, ci-maintainer) + 5 by drain (2 hive agents, 3 Clanker rows).
+  assert.match(paused, /<span class="oc-qe-chip-count">2 \+ 5 by drain<\/span>/);
+  assert.match(paused, /data-drain-paused="5"/);
+  assert.match(paused, /data-manual-paused="2"/);
+});
+
+test('drain: the Producers chip shows its producers as paused; Drainers and Checkers do not', () => {
+  const { ctx } = load();
+  const html = ctx.agentQueueEffectChipsHTML(DRAINED_AGENTS, DRAINED_CLANKERS);
+  const producers = chipHTML(html, 'produces');
+  assert.match(producers, /class="oc-qe-chip qe-produces drain-paused"/);
+  assert.match(producers, /<span class="oc-qe-chip-drain">⏸ 5 paused<\/span>/);
+  // The category count itself is unchanged: three hive producers.
+  assert.match(producers, /<span class="oc-qe-chip-count">3<\/span>/);
+  for (const key of ['resolves', 'gates']) {
+    const chip = chipHTML(html, key);
+    assert.doesNotMatch(chip, /drain-paused/, key);
+    assert.doesNotMatch(chip, /oc-qe-chip-drain/, key);
+  }
+});
+
+test('drain: with no drain marks the chips are exactly what they were', () => {
+  const { ctx } = load();
+  const released = DRAINED_AGENTS.map(a => ({ ...a, pauseSource: undefined, pauseUntil: undefined, offByCadence: false }));
+  const html = ctx.agentQueueEffectChipsHTML(released, DRAINED_CLANKERS.map(c => ({ login: c.login, role: c.role })));
+  assert.doesNotMatch(html, /by drain|drain-paused|oc-qe-chip-drain|data-drain-paused|Drain mode/, 'no drain count, class or attribute once the marks are gone');
+  // The manual pauses that existed before the hold are still counted.
+  assert.match(chipHTML(html, 'paused'), /<span class="oc-qe-chip-count">2<\/span>/);
+});
+
+test('drain: the Paused filter shows drained producers and manual pauses, and nothing else', () => {
+  const { ctx } = load();
+  ctx.ocSetAgentQueueEffectFilter('paused');
+  assert.deepEqual(visible(ctx, DRAINED_AGENTS), ['strategist', 'quality', 'telemetry', 'ci-maintainer']);
+});
+
+test('drain: the row marker says paused by drain, until when and why, and is absent without the mark', () => {
+  const { ctx } = load();
+  vm.runInContext(`
+    var window = { _lastStatus: { governor: { producer_hold: { engaged: true, reason: 'backlog <400>' } } }, _drainState: null };
+    function formatDashboardDateTime(d, opts, iso) { return opts.hour === '2-digit' && opts.minute === '2-digit' && !opts.month ? 'HH:MM' : 'WRONG'; }
+  `, ctx);
+  const marker = ctx.drainPauseMarkerHTML(DRAINED_AGENTS[2]);
+  assert.match(marker, /data-pause-source="drain"/);
+  assert.ok(marker.includes('⏸'), 'pause glyph');
+  // Time of day only, and the reason escaped.
+  assert.ok(marker.includes('paused by drain until HH:MM (backlog &lt;400&gt;)'), marker);
+
+  assert.equal(ctx.drainPauseMarkerHTML(DRAINED_AGENTS[4]), '', 'a manual pause gets no drain marker');
+  assert.equal(ctx.drainPauseMarkerHTML(DRAINED_AGENTS[0]), '', 'a drainer gets no drain marker');
+  assert.equal(ctx.drainPauseMarkerHTML(null), '');
+
+  // No deadline, no reason, and the reason falls back to the Drain control's state.
+  vm.runInContext(`window = { _lastStatus: null, _drainState: { engaged: true, reason: 'from control' } };`, ctx);
+  assert.equal(ctx.drainPauseLabel({ pauseSource: 'drain' }), 'paused by drain until turned off (from control)');
+  vm.runInContext(`window = { _lastStatus: null, _drainState: { engaged: false, reason: 'stale' } };`, ctx);
+  assert.equal(ctx.drainPauseLabel({ pauseSource: 'drain', pauseUntil: 'not-a-date' }), 'paused by drain until not-a-date',
+    'the old reason of a released control is not shown');
+});
+
+test('drain: a hive producer row renders the marker and loses it when the mark clears', () => {
+  const { ctx } = load();
+  const sidebarSource = source('sidebar');
+  const start = sidebarSource.indexOf('function _sidebarRenderAgent(a) {');
+  const end = sidebarSource.indexOf('\n    }\n', start);
+  assert.ok(start !== -1 && end !== -1, '_sidebarRenderAgent');
+  vm.runInContext(`
+    var window = { _lastStatus: null, _drainState: null };
+    var _ocSelectedAgent = '';
+    var AGENT_DESCRIPTIONS = {};
+    function formatDashboardDateTime() { return '16:30'; }
+    function agentHeldByMode(a) { return a.offByCadence === true; }
+    function agentSessionDown() { return false; }
+    function _agentNeedsLogin() { return false; }
+    function statusAttr(s) { return s; }
+    function agentOffTitle() { return 'off'; }
+    function statusBadgeHTML() { return ''; }
+    function modeEmoji() { return ''; }
+  `, ctx);
+  vm.runInContext(sidebarSource.slice(start, end + 6), ctx);
+
+  const held = ctx._sidebarRenderAgent(DRAINED_AGENTS[2]);
+  assert.match(held, /class="oc-nav-item drain-paused" data-agent-nav="strategist"/);
+  assert.match(held, /data-pause-source="drain"/);
+  assert.ok(held.includes('paused by drain until 16:30'), held);
+
+  // The same agent on the next status frame, after Drain mode ended.
+  const resumed = ctx._sidebarRenderAgent({ name: 'strategist', state: 'running', busy: 'idle' });
+  assert.doesNotMatch(resumed, /drain/, 'no marker, class or wording once the mark is gone');
+
+  // A producer paused by hand is not drawn as drained, during or after.
+  const manual = ctx._sidebarRenderAgent(DRAINED_AGENTS[4]);
+  assert.doesNotMatch(manual, /drain/);
+  assert.match(manual, /oc-agent-dot paused/);
+});
