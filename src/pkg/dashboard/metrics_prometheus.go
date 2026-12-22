@@ -77,6 +77,12 @@ func metricsToken() string {
 //	hive_github_comments_total{hive_id,op}                — hive comments created / edited / suppressed
 //	hive_github_notification_<metric>_total{hive_id,producer,class} — github.notifications.shadow counters
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
+//	hive_chat_delivery_sent_total{hive_id,backend}         — chat chunks the transport accepted (#26056)
+//	hive_chat_delivery_dropped_total{hive_id,backend,reason} — chat messages never delivered (#26056)
+//	hive_chat_poll_failures_total{hive_id,backend,reason}  — inbound chat poll failures (#26056)
+//	hive_chat_delivery_last_success_timestamp_seconds{hive_id,backend,kind} — last accepted chat send/poll (#26056)
+//	hive_notify_delivery_total{hive_id,channel,outcome}    — webhook notification outcomes (#26056)
+//	hive_notify_delivery_last_success_timestamp_seconds{hive_id,channel} — last accepted notification (#26056)
 //	hive_stacked_dispatch_total{hive_id,repo,mode}         — dependent issues promoted to a stacked dispatch (#22849)
 //	hive_stack_refresh_heads_total{hive_id,repo,mode}      — hive-initiated update-branch refresh heads (#22849)
 //
@@ -195,6 +201,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
+	// Chat and webhook-notification delivery (#26056): a dead bot or a
+	// dropping channel must be countable here, not only in deduped logs.
+	chatStatuses, notifyStatuses := s.chatDeliverySnapshot()
+	writeChatDeliveryMetrics(&b, hiveID, writeHeader, chatStatuses)
+	writeNotifyDeliveryMetrics(&b, hiveID, writeHeader, notifyStatuses)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))

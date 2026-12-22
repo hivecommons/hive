@@ -1222,6 +1222,14 @@ func (b *boot) wireBootClosures() {
 				}
 				return dashboardChatPoll(b.dashChat, since)
 			},
+			// Delivery-health adapters (#26056): the dashboard defines the
+			// consumer shapes (pkg/chat's own tests import pkg/dashboard, so
+			// the dependency cannot point the other way); this composition
+			// root is the only place that names both packages.
+			ChatDeliveryStatus: chatDeliveryStatuses,
+			NotifyChannelStatus: func() []dashboard.NotifyChannelStatus {
+				return notifyChannelStatuses(b.notifier)
+			},
 			Governor: b.gov,
 			GHClient: b.ghClient,
 			// The PR notification settings routes read and write the same
@@ -5405,6 +5413,53 @@ func dashboardChatPoll(bot *dashchat.Bot, since uint64) dashboard.ChatPoll {
 			Text:     msg.Text,
 			Role:     msg.Role,
 			AuthorID: msg.AuthorID,
+		})
+	}
+	return out
+}
+
+// chatDeliveryStatuses adapts the chat spine's per-backend delivery snapshots
+// into the dashboard's consumer-defined shape (hivecommons/hive#26056). The
+// registry read is the whole call: every transport registers itself when its
+// Service is built, so a transport added here needs no wiring change.
+func chatDeliveryStatuses() []dashboard.ChatDeliveryStatus {
+	snaps := chat.DeliverySnapshots()
+	out := make([]dashboard.ChatDeliveryStatus, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, dashboard.ChatDeliveryStatus{
+			Backend:                 s.Backend,
+			SentTotal:               s.SentTotal,
+			RetriedTotal:            s.RetriedTotal,
+			DroppedTotal:            s.DroppedTotal,
+			QueueDroppedTotal:       s.QueueDroppedTotal,
+			PollFailureTotal:        s.PollFailureTotal,
+			PollAuthFailureTotal:    s.PollAuthFailureTotal,
+			ConsecutiveSendFailures: s.ConsecutiveSendFailures,
+			ConsecutivePollFailures: s.ConsecutivePollFailures,
+			PollAuthRejected:        s.PollAuthRejected,
+			LastSendSuccess:         s.LastSendSuccess,
+			LastPollSuccess:         s.LastPollSuccess,
+		})
+	}
+	return out
+}
+
+// notifyChannelStatuses adapts the webhook notifier's per-channel outcome
+// tallies into the dashboard's consumer-defined shape (#26056).
+func notifyChannelStatuses(n *notify.Notifier) []dashboard.NotifyChannelStatus {
+	if n == nil {
+		return nil
+	}
+	snaps := n.DeliverySnapshots()
+	out := make([]dashboard.NotifyChannelStatus, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, dashboard.NotifyChannelStatus{
+			Channel:           s.Channel,
+			Sent:              s.Sent,
+			Failed:            s.Failed,
+			RateLimited:       s.RateLimited,
+			ConsecutiveFailed: s.ConsecutiveFailed,
+			LastSent:          s.LastSent,
 		})
 	}
 	return out

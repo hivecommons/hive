@@ -5095,6 +5095,44 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks[healthCheckWebhooks] = wh
 	}
 
+	// Chat and notification delivery (#26056): a dead bot (revoked token,
+	// missing permissions) or a dropping channel must not leave /api/health
+	// green while nothing reaches a human. Omitted when no chat transport
+	// and no notification channel is wired.
+	{
+		chatStatuses, notifyStatuses := s.chatDeliverySnapshot()
+		if len(chatStatuses) > 0 {
+			chatChecks := map[string]any{}
+			for _, st := range chatStatuses {
+				cc := chatBackendCheck(st, time.Now())
+				chatChecks[st.Backend] = cc
+				switch cc["status"] {
+				case "fail":
+					failCount++
+					if overall == "ok" {
+						overall = "degraded"
+					}
+				case "warn":
+					if overall == "ok" {
+						overall = "degraded"
+					}
+				}
+			}
+			checks[healthCheckChatDelivery] = chatChecks
+		}
+		if len(notifyStatuses) > 0 {
+			notifyChecks := map[string]any{}
+			for _, st := range notifyStatuses {
+				nc := notifyChannelCheck(st, time.Now())
+				notifyChecks[st.Channel] = nc
+				if nc["status"] == "warn" && overall == "ok" {
+					overall = "degraded"
+				}
+			}
+			checks[healthCheckNotifyDelivery] = notifyChecks
+		}
+	}
+
 	// 12. Queue trend (is work being processed?)
 	s.statusMu.RLock()
 	if s.status != nil {
@@ -6539,6 +6577,20 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// the header pill and DeepHealth — the hive works on polling.
 	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
+	}
+
+	// Chat/notification delivery (#26056): a dead bot or a dropping channel
+	// surfaces on the dashboard pill and the hub health-check alert, not
+	// only in deduped logs. Omitted when nothing is wired.
+	if chatStatuses, notifyStatuses := s.chatDeliverySnapshot(); len(chatStatuses)+len(notifyStatuses) > 0 {
+		st, detail := deliveryHealthSummary(chatStatuses, notifyStatuses)
+		checks = append(checks, check{Name: healthCheckChatDelivery, Status: st, Detail: detail})
+		switch st {
+		case "fail":
+			fails++
+		case "warn":
+			warns++
+		}
 	}
 
 	// 8. Queue

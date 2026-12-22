@@ -90,6 +90,10 @@ type discordBackend struct {
 	client    *http.Client
 	// pollInterval is the Listen ticker period; zero means pollIntervalS seconds.
 	pollInterval time.Duration
+	// health records poll outcomes for the dashboard's delivery-failure
+	// signal (hivecommons/hive#26056). Set by NewBot from the service's
+	// tracker; nil (tests building a bare backend) records nothing.
+	health *chat.DeliveryHealth
 }
 
 type discordMessage struct {
@@ -144,6 +148,9 @@ func NewBot(cfg Config, logger *slog.Logger) *Bot {
 		PersonaLearning: cfg.PersonaLearning,
 		AuditSink:       cfg.AuditSink,
 	}, logger)
+	// The backend's poll loop reports into the same tracker the spine's send
+	// path uses, so one snapshot covers both directions (#26056).
+	backend.health = service.DeliveryHealth()
 	return &Bot{discordBackend: backend, service: service}
 }
 
@@ -637,7 +644,10 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 					// own; logging every 5s forever (~17k lines/day) drowns
 					// out everything else, so only the first occurrence is an
 					// Error and later ones are Debug while backoff still
-					// grows to the cap.
+					// grows to the cap. The delivery-health tracker keeps the
+					// failure countable for /api/health and /metrics even
+					// while the logs stay deduped (#26056).
+					b.health.RecordPollFailure(true)
 					if !authErrorLogged {
 						b.logger.Error("discord poll failed: authorization rejected (check bot token / channel permissions)", "error", err, "next_retry", delay)
 						authErrorLogged = true
@@ -645,12 +655,14 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 						b.logger.Debug("discord poll still failing: authorization rejected", "error", err, "next_retry", delay)
 					}
 				} else {
+					b.health.RecordPollFailure(false)
 					b.logger.Warn("discord poll failed", "error", err, "next_retry", delay)
 				}
 				continue
 			}
 			consecutiveFailures = 0
 			authErrorLogged = false
+			b.health.RecordPollSuccess()
 
 			for i := len(messages) - 1; i >= 0; i-- {
 				msg := messages[i]
