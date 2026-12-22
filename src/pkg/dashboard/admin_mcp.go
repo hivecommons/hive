@@ -77,6 +77,10 @@ func (s *Server) handleAdminMCP(w http.ResponseWriter, r *http.Request) {
 		adminmcp.WithActor(provider.user),
 		adminmcp.WithPendingStore(adminmcp.NewFilePendingStore(adminMCPPendingPath())),
 		adminmcp.WithHiveID("dashboard"),
+		// One structured line per tools/call outcome (#26057): without it a
+		// failing admin tool call answered HTTP 200 and left no server-side
+		// signal beyond the request log's Info-level "status": 200 entry.
+		adminmcp.WithLogger(s.logger),
 	).ServeHTTP(w, r)
 }
 

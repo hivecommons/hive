@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -79,6 +80,7 @@ func metricsToken() string {
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
 //	hive_stacked_dispatch_total{hive_id,repo,mode}         — dependent issues promoted to a stacked dispatch (#22849)
 //	hive_stack_refresh_heads_total{hive_id,repo,mode}      — hive-initiated update-branch refresh heads (#22849)
+//	hive_admin_mcp_calls_total{hive_id,tool,outcome}       — admin MCP tool calls by tool and outcome (#26057)
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -192,6 +194,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		stackCfg = s.deps.Config
 	}
 	writeStackedMetrics(&b, hiveID, writeHeader, ghpkg.DefaultStackCounters(), stackCfg)
+	writeAdminMCPCallMetrics(&b, hiveID, writeHeader, adminmcp.DefaultCallCounters())
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}

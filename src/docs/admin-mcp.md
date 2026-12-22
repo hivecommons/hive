@@ -230,6 +230,13 @@ on.
 - **Identity headers:** do not send `X-Hive-User`, `X-Hive-Role` or
   `X-Hive-Owner-Role-Verified`. The hive strips them; your identity comes only
   from the credential.
+- **Observability:** every `tools/call` outcome is recorded server-side — one
+  structured log line (Warn with the JSON-RPC error code on failure, Info on
+  success) and the `hive_admin_mcp_calls_total{tool,outcome}` series on
+  [`/metrics`](monitoring.md). The wire answer is unchanged: a JSON-RPC error
+  still rides HTTP 200, so the request log alone cannot tell a failing call
+  from a working one; read the dispatch log line or the counters instead.
+  Call arguments are never logged or counted — they can carry write payloads.
 
 ## Stdio binary
 

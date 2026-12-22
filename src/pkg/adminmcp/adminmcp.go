@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -164,6 +165,12 @@ type Handler struct {
 	// records the actor that previewed it and only that actor may confirm
 	// it, so a write runs as the person who saw its preview.
 	Actor string
+	// Logger, when set, receives one structured line per tools/call outcome
+	// (#26057): Warn with the JSON-RPC error code on failure, Info on
+	// success, carrying the bounded tool label and the duration — never the
+	// call arguments. Nil disables the log line; the counters in
+	// observability.go record regardless.
+	Logger *slog.Logger
 }
 
 type HandlerOption func(*Handler)
@@ -192,6 +199,9 @@ func WithActor(actor string) HandlerOption {
 }
 func WithWritesUnavailable(reason string) HandlerOption {
 	return func(h *Handler) { h.WritesUnavailableReason = strings.TrimSpace(reason) }
+}
+func WithLogger(logger *slog.Logger) HandlerOption {
+	return func(h *Handler) { h.Logger = logger }
 }
 
 func (h *Handler) writesUsable() bool {
@@ -293,22 +303,42 @@ func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
 	}
 }
 
+// callTool dispatches one tools/call and records its outcome (#26057): the
+// bounded tool label, the failure flag, the JSON-RPC error code and the
+// duration go to the process-wide counters, and to the Handler's logger when
+// the transport set one. The JSON-RPC wire answer is unchanged — an error
+// still rides HTTP 200 in the response body, per the JSON-RPC-over-HTTP
+// contract — which is exactly why the dispatch layer records it itself.
 func (h *Handler) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+	start := time.Now()
+	result, rpcErr, tool := h.dispatchTool(ctx, raw)
+	code := 0
+	if rpcErr != nil {
+		code = rpcErr.Code
+	}
+	ObserveCall(h.Logger, tool, rpcErr != nil, code, time.Since(start))
+	return result, rpcErr
+}
+
+// dispatchTool is callTool's dispatch. The returned tool name is the one the
+// caller asked for (empty when the params named none); callTool bounds it
+// before recording, so a caller-invented name cannot mint label values.
+func (h *Handler) dispatchTool(ctx context.Context, raw json.RawMessage) (any, *rpcError, string) {
 	var p struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
 	}
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil, &rpcError{Code: -32602, Message: "missing tool params"}
+		return nil, &rpcError{Code: -32602, Message: "missing tool params"}, ""
 	}
 	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" {
-		return nil, &rpcError{Code: -32602, Message: "invalid tool params"}
+		return nil, &rpcError{Code: -32602, Message: "invalid tool params"}, p.Name
 	}
 	if p.Arguments == nil {
 		p.Arguments = map[string]any{}
 	}
 	if !AllowedTool(p.Name) {
-		return nil, &rpcError{Code: -32602, Message: "unknown tool"}
+		return nil, &rpcError{Code: -32602, Message: "unknown tool"}, p.Name
 	}
 	var data any
 	switch p.Name {
@@ -319,7 +349,7 @@ func (h *Handler) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcE
 	case ToolWritePreview:
 		result, err := h.PreviewWrite(ctx, p.Arguments)
 		if err != nil {
-			return nil, toolErr(err)
+			return nil, toolErr(err), p.Name
 		}
 		data = result
 	case ToolWriteConfirm:
@@ -329,24 +359,24 @@ func (h *Handler) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcE
 			break
 		}
 		if err != nil {
-			return nil, toolErr(err)
+			return nil, toolErr(err), p.Name
 		}
 		data = result
 	default:
 		if h.Provider == nil {
-			return nil, &rpcError{Code: -32000, Message: "provider unavailable"}
+			return nil, &rpcError{Code: -32000, Message: "provider unavailable"}, p.Name
 		}
 		result, err := h.Provider.Read(ctx, p.Name, p.Arguments)
 		if err != nil {
-			return nil, toolErr(err)
+			return nil, toolErr(err), p.Name
 		}
 		data = result
 	}
 	b, err := EncodeResult(data)
 	if err != nil {
-		return nil, toolErr(err)
+		return nil, toolErr(err), p.Name
 	}
-	return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, nil
+	return map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}}, nil, p.Name
 }
 
 func Tools() []map[string]any { return ToolsWithWritesEnabled(false) }

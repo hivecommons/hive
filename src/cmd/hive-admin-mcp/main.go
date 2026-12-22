@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,11 @@ var (
 	gitBranch = "unknown"
 	version   = ""
 )
+
+// callLog carries one structured line per tool call outcome (#26057) to
+// stderr: stdout is the MCP stdio transport, so stderr is where the client
+// and the operator look for server logs.
+var callLog = slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 type stdioBuild struct{ Version, SHA, Short, Branch string }
 
@@ -226,22 +232,41 @@ func (p readProvider) handler(name string) mcp.ToolHandler {
 				return nil, err
 			}
 		}
-		if name == adminmcp.ToolWritePreview || name == adminmcp.ToolWriteConfirm {
-			data, err := p.callWrite(ctx, name, args)
-			if refusal, ok := adminmcp.HiveRefusalFromError(err); ok {
-				return dataResult(refusal, true)
-			}
-			if err != nil {
-				return textResult(map[string]any{"error": adminmcp.Scrub(err.Error())}, true)
-			}
-			return dataResult(data, false)
-		}
-		data, err := p.Read(ctx, name, args)
-		if err != nil {
-			return textResult(map[string]any{"error": adminmcp.Scrub(p.roster.annotateSkew(err).Error())}, true)
-		}
-		return dataResult(data, false)
+		// Every tool call outcome leaves a signal (#26057): counted, and one
+		// line on stderr (stdout is the MCP stdio transport). Without this a
+		// failing call was only ever a scrubbed error text on the wire.
+		start := time.Now()
+		res, err, failed := p.callToolResult(ctx, name, args)
+		adminmcp.ObserveCall(callLog, name, failed, 0, time.Since(start))
+		return res, err
 	}
+}
+
+// callToolResult runs one tool call and reports whether it failed for
+// observability (#26057). A refusal is an answered question, not a failure —
+// the HTTP transport counts refusals as successes — so only a call the
+// client sees as an error result, or an outright error, is a failure here.
+func (p readProvider) callToolResult(ctx context.Context, name string, args map[string]any) (*mcp.CallToolResult, error, bool) {
+	if name == adminmcp.ToolWritePreview || name == adminmcp.ToolWriteConfirm {
+		data, callErr := p.callWrite(ctx, name, args)
+		refused := false
+		if refusal, ok := adminmcp.HiveRefusalFromError(callErr); ok {
+			data, callErr, refused = refusal, nil, true
+		}
+		if callErr != nil {
+			res, err := textResult(map[string]any{"error": adminmcp.Scrub(callErr.Error())}, true)
+			return res, err, true
+		}
+		res, err := dataResult(data, refused)
+		return res, err, err != nil
+	}
+	data, callErr := p.Read(ctx, name, args)
+	if callErr != nil {
+		res, err := textResult(map[string]any{"error": adminmcp.Scrub(p.roster.annotateSkew(callErr).Error())}, true)
+		return res, err, true
+	}
+	res, err := dataResult(data, false)
+	return res, err, err != nil
 }
 
 // unsupportedToolError is raised by the binary itself for a tool its compiled
