@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.8)
+
+### Security
+
+- The LXC bootstrap instructions no longer pipe `bootstrap-lxc.sh` or `hive-setup.sh` from the mutable `HEAD` ref into a root shell: `create-lxc.sh` now prints the in-container command pinned to an immutable release tag (default `v6.363.0`, override with `BOOTSTRAP_REF=<tag-or-sha>`) and the usage headers point at tag-or-SHA refs, so the revision that runs as root is fixed and auditable instead of whatever was on the default branch at fetch time (#26007).
+
 ## 2026-12-22 (v6.365.7)
 
 ### Changed
