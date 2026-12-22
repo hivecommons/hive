@@ -394,7 +394,9 @@ var stageHeldGateReasons = map[string]bool{
 
 // stageMergeQueueReasons are reasons reached only after every gate passed,
 // soak included: the merge is imminent or waiting on GitHub. The soaking
-// reason itself is 095 pre-merge-soak (ClassifyStage).
+// reason itself is 095 pre-merge-soak (ClassifyStage). The one exception is
+// behind-update-budget-exhausted, which a lane can answer before its gates
+// ran: ClassifyStage consults the head's facts first (BehindBudgetNotReadyStage).
 var stageMergeQueueReasons = map[string]bool{
 	"head-changed-since-eval": true, "merge-failed": true, "merge-not-applied": true,
 	"required-checks-expected": true, "behind": true, "updated-branch": true, "update-branch": true,
@@ -863,6 +865,14 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// 095, not 100 — the merge has not been attempted yet.
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.PreMergeSoak, Rank: stageRankOwned}, humanApprovalReason)
 	}
+	if reason == autoMergeReasonBehindBudgetExhausted {
+		// The lane answers the spent update budget as soon as GitHub reports
+		// the head behind, before it reads CI or the review gate: the
+		// reason alone does not say the head is ready (hivecommons/hive#26262).
+		if v, ok := BehindBudgetNotReadyStage(o, fixing); ok {
+			return v
+		}
+	}
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
 	}
@@ -902,6 +912,43 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.AwaitingMergeAdmission, Rank: stageRankRole}, humanApprovalReason)
 	}
 	return stageVerdict{}
+}
+
+// BehindBudgetNotReadyStage is the opinion for a head the lane answered
+// with behind-update-budget-exhausted while the record's own review or CI
+// facts say it is not ready. The lanes return that reason as soon as GitHub
+// reports the head behind and the update budget is spent, before CI and the
+// review gate are read, so it is not one of the "every gate passed" reasons
+// unless the head's facts agree (hivecommons/hive#26262). A standing GitHub
+// change request or a complete changes-requested review bundle is the
+// author's rework stage, a red check on the head is fixing under that
+// check, and a configured review that has not approved the head (nor a
+// trusted human for it) is 050 review-pending. A head with none of these
+// facts against it keeps the merge queue: approved, green and behind past
+// the budget is still 100.
+func BehindBudgetNotReadyStage(o stageObservation, fixing stagelabels.Stage) (stageVerdict, bool) {
+	d := NormalizeStageDetail(o.Detail)
+	if len(d.StandingChangeRequests) > 0 {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: autoMergeReasonHumanChangesRequested}, true
+	}
+	if v, ok := VerifiedChangesRequestedStage(o); ok {
+		return v, true
+	}
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}, true
+	}
+	if !d.VerdictKnown || !d.Verdict.Configured || d.Verdict.ReviewOff || headReviewApproved(o) || TrustedHumanApprovedHead(d, o.HeadSHA) {
+		return stageVerdict{}, false
+	}
+	if strings.EqualFold(strings.TrimSpace(d.Verdict.Verdict), "advisory") {
+		// The trusted-bot lane's advisory review is done; no verdict is owed.
+		return stageVerdict{}, false
+	}
+	v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
+	if d.Verdict.ReviewPaused {
+		v.Reason = stagelabels.ReviewersPausedReason
+	}
+	return v, true
 }
 
 // ReviewGateStage is the opinion for a trusted-author head the enforcing
