@@ -1373,6 +1373,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, resp)
 		return
 	}
+	// Claims on items that closed or merged are released before the page is
+	// built, so no row reports a holder for work that no longer exists and
+	// the holder's capacity is free again (hivecommons/hive#25952).
+	s.sweepGoneLaneClaims(r.Context())
 	switch lane.Kind {
 	case clankerLaneReviewQueue:
 		snapshot, err := s.sharedReviewQueueSnapshot()
@@ -1844,7 +1848,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld,
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -1878,6 +1882,12 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
 		code = http.StatusConflict
+	case clankerLaneStatusItemGone:
+		// The item closed or merged under the holder: the claim was released
+		// by this answer (clanker_lane_claims_gone.go). 409 with the reason,
+		// like the other refusals a worker must stop on.
+		code = http.StatusConflict
+		out["reason"] = "item is no longer open work: it closed, merged or left the enumeration; the claim was released"
 	case "no_lane":
 		code = http.StatusConflict
 	}
@@ -2400,6 +2410,15 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
 	holder := laneClaimHolder(username, req.Instance)
+	// A claim is a lease on OPEN work: when the item has closed or merged the
+	// heartbeat is refused by name and the claim released, instead of being
+	// extended for as long as the worker's turn runs (hivecommons/hive#25952).
+	if s.releaseGoneClaimOnRenew(r.Context(), claims, role, repo, req.Number, holder) {
+		writeClaimResult(w, clankerLaneStatusItemGone, clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": repo, "number": req.Number,
+		})
+		return
+	}
 	claim, status, blocked := claims.Renew(role, repo, req.Number, holder)
 	writeClaimResult(w, status, claim, blocked, map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
