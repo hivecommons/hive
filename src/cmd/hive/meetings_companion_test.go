@@ -13,7 +13,8 @@ import (
 // live companion meetings.
 type companionStubQuorum struct {
 	stubQuorum
-	gap bool
+	gap     bool
+	textOff bool
 }
 
 func (q *companionStubQuorum) Join(context.Context, meetings.JoinArgs) (meetings.JoinResult, error) {
@@ -23,6 +24,18 @@ func (q *companionStubQuorum) Join(context.Context, meetings.JoinArgs) (meetings
 func (q *companionStubQuorum) CompanionAudio(_ context.Context, _, _ string, seq int, _ []byte) (meetings.CompanionChunk, error) {
 	if q.gap {
 		return meetings.CompanionChunk{}, &meetings.ChunkGapError{Expected: 2}
+	}
+	return meetings.CompanionChunk{Seq: seq}, nil
+}
+
+func (q *companionStubQuorum) CompanionSegment(_ context.Context, _, _ string, seq int, _ meetings.CompanionTextSegment) (meetings.CompanionChunk, error) {
+	if q.gap {
+		return meetings.CompanionChunk{}, &meetings.ChunkGapError{Expected: 2}
+	}
+	// textOff is a Quorum with QUORUM_COMPANION_TEXT_SEGMENTS off: it
+	// answers 404, which the client maps to meetings.ErrNotFound.
+	if q.textOff {
+		return meetings.CompanionChunk{}, meetings.ErrNotFound
 	}
 	return meetings.CompanionChunk{Seq: seq}, nil
 }
@@ -73,6 +86,36 @@ func TestMeetingsDashboardCompanion(t *testing.T) {
 	if _, err := d.CompanionAudio(ctx, mt.ID, "ana", false, "call", 5, nil); !errors.As(err, &gap) || gap.Expected != 2 {
 		t.Fatalf("gap = %v", err)
 	}
+	q.gap = false
+
+	// Text segments (QUORUM_COMPANION_TEXT_SEGMENTS, #25916): relayed like
+	// audio, with the same ownership and error mapping. A Quorum with the
+	// feature off answers 404, which reads as meeting-not-found so the
+	// companion stops sending text.
+	speechEnd := int64(1900)
+	seg := dashboard.CompanionSegmentRequest{StartMS: 1200, EndMS: 2100, SpeechEndMS: &speechEnd, Text: "hello Betty"}
+	if res, err := d.CompanionSegment(ctx, mt.ID, "ana", false, "mic", 0, seg); err != nil || res.(meetings.CompanionChunk).Seq != 0 {
+		t.Fatalf("segment = %+v, %v", res, err)
+	}
+	if _, err := d.CompanionSegment(ctx, mt.ID, "bob", false, "mic", 1, seg); !errors.Is(err, dashboard.ErrMeetingForbidden) {
+		t.Fatalf("other user segment = %v", err)
+	}
+	bad := seg
+	bad.EndMS = 100
+	if _, err := d.CompanionSegment(ctx, mt.ID, "ana", false, "mic", 1, bad); !errors.Is(err, dashboard.ErrMeetingInvalid) {
+		t.Fatalf("invalid segment = %v", err)
+	}
+	q.gap = true
+	var segGap *dashboard.CompanionGapError
+	if _, err := d.CompanionSegment(ctx, mt.ID, "ana", false, "call", 5, seg); !errors.As(err, &segGap) || segGap.Expected != 2 {
+		t.Fatalf("segment gap = %v", err)
+	}
+	q.gap = false
+	q.textOff = true
+	if _, err := d.CompanionSegment(ctx, mt.ID, "ana", false, "mic", 1, seg); !errors.Is(err, dashboard.ErrMeetingNotFound) {
+		t.Fatalf("feature off = %v", err)
+	}
+	q.textOff = false
 	if r, err := d.CompanionReplies(ctx, mt.ID, "ana", false, 0); err != nil || r.(meetings.CompanionReplies).NextSeq != 1 {
 		t.Fatalf("replies = %+v, %v", r, err)
 	}
