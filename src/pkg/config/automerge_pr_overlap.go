@@ -230,7 +230,11 @@ func (p PROverlapAutoMergeConfig) Validate() error {
 	if p.TrainMemberMaxWaitMinutes < 0 {
 		return fmt.Errorf("auto_merge.pr_overlap.train_member_max_wait_minutes must be at least 0")
 	}
-	t := p.TrialMerge
+	return p.TrialMerge.Validate()
+}
+
+// Validate rejects trial-merge values no reading of the setting could mean.
+func (t PROverlapTrialMergeConfig) Validate() error {
 	if dir := strings.TrimSpace(t.MirrorDir); dir != "" && !filepath.IsAbs(dir) {
 		return fmt.Errorf("auto_merge.pr_overlap.trial_merge.mirror_dir must be an absolute path, got %q", t.MirrorDir)
 	}
