@@ -7,7 +7,8 @@
 # script's failure modes — a missing GitHub App token, an unreachable
 # dashboard API, a docs clone/fetch failure, a rejected `gh pr create` —
 # exited under `set -euo pipefail` writing nothing but a journald line for a
-# user-level oneshot unit. The optional ntfy push was wired only into the two
+# system oneshot unit running as the unprivileged dev user. The optional
+# ntfy push was wired only into the two
 # Netlify branches at the very end of the script, and those never ran either:
 # hive-snapshot.service set TimeoutStartSec=120 while the script polls the
 # deploy-preview check for NETLIFY_TIMEOUT_SECONDS=600, so systemd SIGTERMed

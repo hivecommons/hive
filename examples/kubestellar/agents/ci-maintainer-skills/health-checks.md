@@ -44,7 +44,7 @@ This returns JSON with: `ci`, `brew`, `helm`, `nightly`, `nightlyRel`, `weekly`,
 | **Deploys** | Build and Deploy KC (vLLM-d job, PokProd job) | `deploy_vllm_d`, `deploy_pok_prod` |
 | **Snapshot** | hive-snapshot.timer → `dashboard/publish-snapshot.sh` (public `/live/hive` pages) | `snapshot` |
 
-**When `snapshot` is red (0):** the public `/live/hive` pages are stale — the snapshot publisher has not landed a fresh build inside the probe's window. Pull its journal (`journalctl --user -u hive-snapshot.service -n 200`), diagnose why `publish-snapshot.sh` failed (missing GitHub App token, docs clone/fetch, rejected `gh pr create`, Netlify deploy-preview wait), and fix it via PR like any other red check.
+**When `snapshot` is red (0):** the public `/live/hive` pages are stale — the snapshot publisher has not landed a fresh build inside the probe's window. Pull its journal (`journalctl -u hive-snapshot.service -n 200` — it is a system unit running as `dev`, installed under `/etc/systemd/system`, so its logs land in the system journal, not the user manager's), diagnose why `publish-snapshot.sh` failed (missing GitHub App token, docs clone/fetch, rejected `gh pr create`, Netlify deploy-preview wait), and fix it via PR like any other red check.
 
 ## Brew Formula Check — every pass
 

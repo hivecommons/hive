@@ -26,7 +26,8 @@ DOCS_REPO_SLUG="kubestellar/docs"
 # script sent the optional ntfy alert. Every earlier failure — the missing App
 # token below, an unreachable dashboard API in build-snapshot.mjs, a clone or
 # fetch failure, a rejected `gh pr create` — exited under `set -e` with nothing
-# but a journald line for a user-level oneshot unit, and the public /live/hive
+# but a journald line for a system oneshot unit running as the unprivileged
+# dev user, and the public /live/hive
 # pages silently kept serving the last successful build. One trap on EXIT is
 # now the single alert path for every non-zero exit: the branches below only
 # record context in FAILURE_CONTEXT and exit; only notify_failure sends.
