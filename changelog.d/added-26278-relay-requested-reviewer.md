@@ -1,0 +1,1 @@
+- A contributor relay started with `HIVE_AGENT_ROLE=reviewer` now joins the review queue when its login holds a ClankeR `reviewer` grant, so one login can run a scanner relay and a reviewer relay side by side ([#26278](https://github.com/hivecommons/hive/issues/26278)).
