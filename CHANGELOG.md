@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.18)
+
+### Fixed
+
+- The roles a ClankeR may be permitted to run now follow the agents the hive has configured, by agent name as well as by role. An agent named after its function, such as `adjudicator` (whose role is `reviewer`), was missing from Settings because the choice list held only effective roles, so a farm claiming role `adjudicator` was refused with nothing to tick ([#26197](https://github.com/hivecommons/hive/issues/26197)). Adding an agent makes it available without a restart; it is still not permitted or granted until an operator does both. Removing an agent no longer stops the hive loading: the permission and grants it leaves behind are kept, admit nobody, and are reported in `hub.clanker_agent_orphans` and shown in Settings for removal. The one exclusion, `supervisor`, is now a named rule (`hub.clanker_agent_roles_never_runnable`) instead of an absence from the list.
+
 ## 2026-12-22 (v6.365.17)
 
 ### Changed
