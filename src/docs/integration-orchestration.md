@@ -581,8 +581,11 @@ The journal is built so that such a writer cannot damage it:
   directory looked up again: under 0.1 seconds), and because the old file
   lives on as the archive nothing fails by itself. A writer that finds the
   retirement record knows it is reading a replaced file: it looks again for
-  up to a second and then refuses the write ("this machine still sees a
-  replaced integration journal file") instead of appending to the archive.
+  up to a second and then refuses the write ("this machine's view of the
+  integration journal is behind the journal") instead of appending to the
+  archive. A writer also refuses, with the same error, when the journal file
+  is longer than what it has just replayed: a machine can be told "no such
+  file" for a journal another machine has just created.
 - A store keeps the journal file it has folded open. It recognizes the file by
   inode number, and a filesystem gives a deleted file's number to the next
   file created; holding the file open keeps the number from being reused, so

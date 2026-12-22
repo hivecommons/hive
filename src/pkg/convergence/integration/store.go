@@ -645,11 +645,21 @@ func (s *Store) appendLocked(e Event) error {
 	if err != nil {
 		return err
 	}
-	if s.journal != nil {
-		if opened, statErr := f.Stat(); statErr != nil || !os.SameFile(opened, s.journal) {
-			_ = f.Close()
-			return errJournalReplaced
-		}
+	opened, statErr := f.Stat()
+	if statErr != nil || s.journal != nil && !os.SameFile(opened, s.journal) {
+		_ = f.Close()
+		return errJournalReplaced
+	}
+	// The file must be exactly as long as what this writer folded under the
+	// lock it holds. If it is longer, the replay did not see all of it: on a
+	// network volume a machine can be told "no such file" for a journal
+	// another machine has just created, replay nothing, and would then
+	// append a record stamped for an offset that is not where it lands
+	// (found on NFSv3: one writer's first record was acknowledged and then
+	// skipped by every replay). Refuse, and let the next call replay again.
+	if opened.Size() != s.offset+s.tornTail {
+		_ = f.Close()
+		return errJournalViewStale
 	}
 	if err := s.writerLockStillOurs(); err != nil {
 		_ = f.Close()

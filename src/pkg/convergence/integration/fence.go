@@ -33,12 +33,13 @@ var ErrWriterLockBusy = errors.New("integration journal writer lock is held by a
 // journal from its start and finds out.
 var errWriterLockReplaced = errors.New("integration journal writer lock was replaced while held; the write may not have been recorded")
 
-// errJournalViewStale reports that this machine still resolves the journal
-// path to a file a compaction has replaced (the file says so itself, in its
-// last record), after looking the directory up again several times. Nothing
-// was written. A network volume's client can be this far behind for as long
-// as its attribute cache lasts; the next call tries again.
-var errJournalViewStale = errors.New("this machine still sees a replaced integration journal file at the journal path; nothing written")
+// errJournalViewStale reports that this machine's view of the journal path is
+// behind: it still resolves the path to a file a compaction has replaced (the
+// file says so itself, in its last record) after looking the directory up
+// again several times, or the file turned out to hold more than this writer
+// had just replayed. Nothing was written. A network volume's client can be
+// behind for as long as its attribute cache lasts; the next call tries again.
+var errJournalViewStale = errors.New("this machine's view of the integration journal is behind the journal; nothing written")
 
 const (
 	// journalViewRetries and journalViewRetryPause bound how long a catch-up

@@ -1153,3 +1153,58 @@ func TestCompactionKilledBeforeTheRetirementRecordLeavesAWorkingJournal(t *testi
 	}
 	wantIntents(t, "replay", replayFromDisk(t, path), 1, 2, 3)
 }
+
+// A writer that was told there is no journal, when another machine had just
+// created one, must not append blind: the record would be stamped for offset
+// zero, land after the other machine's records, be acknowledged, and then be
+// skipped by every replay. The append checks that the file is exactly as
+// long as what was replayed and refuses otherwise.
+func TestAppendRefusesAJournalLongerThanWhatWasReplayed(t *testing.T) {
+	shortWriterLock(t, testWriterLockWait, time.Hour)
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	late, err := Open(path) // sees no journal yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.EnsureIntent(testIntent(1)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This machine is still told the journal does not exist, once.
+	real := defaultJournalFS()
+	misses := 1
+	journalFS.open = func(name string) (*os.File, error) {
+		if name == path && misses > 0 {
+			misses--
+			return nil, os.ErrNotExist
+		}
+		return real.open(name)
+	}
+	t.Cleanup(func() { journalFS = real })
+	err = late.EnsureIntent(testIntent(2))
+	if !errors.Is(err, errJournalViewStale) {
+		t.Fatalf("append to a journal longer than what was replayed = %v, want errJournalViewStale", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+		t.Fatal("a refused append must not touch the journal")
+	}
+	if _, folded := late.Intent(testIntent(2).Key); folded {
+		t.Fatal("a refused append must not change the folded state")
+	}
+	// The next call replays and writes.
+	if err := late.EnsureIntent(testIntent(2)); err != nil {
+		t.Fatalf("the writer must recover on its next call: %v", err)
+	}
+	fresh := replayFromDisk(t, path)
+	wantIntents(t, "replay from disk", fresh, 1, 2)
+	if fresh.JournalStatus().SupersededRecords != 0 {
+		t.Fatal("no record may have been written for a position it does not sit at")
+	}
+}
