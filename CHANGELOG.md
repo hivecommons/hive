@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.361.3)
+
+### Fixed
+
+- The issue stage sweep now recomputes `stage/040-covered-by-pr` from the pull requests that are open now: an issue whose covering PRs have all merged or closed no longer parks at 040 rendering as "PR in progress" for work that finished, and is restaged per its remaining ask (045-needs-decision for a person's call, 010-actionable for agent work, never closed). An issue with one open and one merged covering PR keeps its 040; an issue carrying `hive/keep-open` — and a hive setting the new `governor.labels.stage.covered_keep_open` — is left exactly where it is ([#25910](https://github.com/hivecommons/hive/issues/25910)).
+
 ## 2026-12-22 (v6.361.2)
 
 ### Fixed
