@@ -19,6 +19,7 @@ func TestWebhookNeverMergePRDoesNotCover(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := setupWebhookCacheTest(t)
+			c.SetHiveIdentity(HiveIdentity{AppLogin: "hive-app[bot]"})
 			var got []PRClaimDelivery
 			SetPRClaimsHook(func(d PRClaimDelivery) { got = append(got, d) })
 			t.Cleanup(func() { SetPRClaimsHook(nil) })
