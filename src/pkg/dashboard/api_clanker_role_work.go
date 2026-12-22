@@ -1917,6 +1917,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// carries, so a worker skips it instead of retrying the claim.
 			extra["withheld_reason"] = withheldReason
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(withheldReason)
+		} else if reason, detail := s.hiveAuthoredReworkWithheld(r.Context(), lane.Kind, role, req.Repo, req.Number); reason != "" {
+			// A hive-authored rework row the lane withholds (the resident
+			// fixer is on its head, the hive's rebase loop has it, ...):
+			// answered with the words its withheld row carries, so the
+			// worker knows who has it (hivecommons/hive#26253).
+			extra["withheld_reason"] = reason
+			extra["reason"] = "item is withheld from the " + role + " lane: " + detail
 		} else if rec, ok := s.clankerLaneClaims().noWorkAtHead(s.canonicalLaneRepo(req.Repo), req.Number, ""); ok && lane.Kind == clankerLaneIssues {
 			// A fixer reported nothing to push on this pull request and its
 			// head has not moved: say so, as the listing's withheld row does.

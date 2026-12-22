@@ -225,7 +225,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 	// end user's item, a high-priority label, then the operator pin and
 	// oldest first, with its ordinary-item guard), so a relay and a lane
 	// worker are offered rework in one priority order.
-	items, _ := s.issueLanePage(snap, role, 0)
+	items, laneWithheld := s.issueLanePage(snap, role, 0)
+	// Rework the lane withholds because the hive's own fixer is on the head
+	// is rework this relay was not handed: the idle answer names it
+	// (hivecommons/hive#26253).
+	if n := residentFixerWithheldRows(laneWithheld); n > 0 {
+		filtered[filterReworkResidentFixer] += n
+	}
 
 	inQueue := map[string]bool{}
 	for _, it := range sched.Queued("") {

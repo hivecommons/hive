@@ -342,3 +342,40 @@ func reworkHandoutAge(rec stagelabels.Record, now time.Time) (time.Duration, boo
 	}
 	return now.Sub(at), true
 }
+
+// hiveAuthoredReworkWithheld returns the withheld reason and words of
+// repo#number when it is a hive-authored rework row the issue lane withholds,
+// for a refused claim's answer. Empty when the item is not such a row.
+func (s *Server) hiveAuthoredReworkWithheld(ctx context.Context, kind clankerLaneKind, role, repo string, number int) (reason, detail string) {
+	if s == nil || kind != clankerLaneIssues || !s.hiveAuthoredReworkEnabled() {
+		return "", ""
+	}
+	trackerItems, ok := s.contributeTrackerItems(ctx)
+	if !ok {
+		return "", ""
+	}
+	want := normalizeClankerLaneRepo(repo)
+	for _, it := range trackerItems {
+		if it.Number != number || it.Kind != "pr" || !laneRepoMatches(it.Repo, want) || !s.hiveAuthoredLaneRow(it) {
+			continue
+		}
+		v := s.hiveAuthoredReworkLaneVerdict(it, role, s.clankerLaneClaims())
+		if v.withheldReason == "" {
+			return "", ""
+		}
+		return v.withheldReason, nonEmpty(v.detail, withheldReasonLabel(v.withheldReason))
+	}
+	return "", ""
+}
+
+// residentFixerWithheldRows counts the lane's withheld rows that are held by
+// the hive's resident fixer, for a relay's idle answer.
+func residentFixerWithheldRows(withheld []clankerRoleWorkWithheld) int {
+	n := 0
+	for _, w := range withheld {
+		if w.Reason == withheldReasonInFlight && strings.HasPrefix(w.Detail, hiveReworkHeldResidentFixer) {
+			n++
+		}
+	}
+	return n
+}

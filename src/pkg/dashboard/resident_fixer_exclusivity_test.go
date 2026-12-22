@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -34,9 +35,22 @@ func residentFixerTestState(t *testing.T, fixes ...review.PendingFix) {
 	}
 }
 
+// residentFixerHead is the head the tracker lists for oneFixerPR
+// (authorOwnedLaneTestServer): a pending fix holds a PR only for its current
+// head.
+const residentFixerHead = "aaa"
+
+// residentFixerPending is a fix kick delivered a minute ago for number's
+// current head on the board.
 func residentFixerPending(number int, agent string) review.PendingFix {
+	return residentFixerPendingAt(number, agent, residentFixerHead)
+}
+
+// residentFixerPendingAt is residentFixerPending for a given head: the fix
+// queue's items carry their own (oneFixerEnqueue).
+func residentFixerPendingAt(number int, agent, head string) review.PendingFix {
 	return review.PendingFix{
-		Repo: oneFixerRepo, Number: number, HeadSHA: "head-resident", Agent: agent,
+		Repo: oneFixerRepo, Number: number, HeadSHA: head, Agent: agent,
 		Attempts: 1, Dispatched: time.Now().Add(-time.Minute),
 	}
 }
@@ -92,7 +106,7 @@ func TestResidentFixerLaneClaimFreesWhenFixGoes(t *testing.T) {
 // offers it again once the fix is off the books.
 func TestResidentFixerHoldsFixQueueDispatch(t *testing.T) {
 	_, hub := oneFixerTestServer(t)
-	residentFixerTestState(t, residentFixerPending(oneFixerPR, "scanner"))
+	residentFixerTestState(t, residentFixerPendingAt(oneFixerPR, "scanner", fmt.Sprintf("head-%d", oneFixerPR)))
 	now := time.Now()
 	a := fixConn(hub, oneFixerRelay, fixCaps(capFixPRInterrupt), now)
 	b := fixConn(hub, oneFixerRelay, fixCaps(capFixPRInterrupt), now.Add(time.Second))
@@ -111,7 +125,7 @@ func TestResidentFixerHoldsFixQueueDispatch(t *testing.T) {
 	}
 
 	// The pending fix is gone: the PR is the queue's to hand out again.
-	residentFixerTestState()
+	residentFixerTestState(t)
 	after := hub.dispatchFixes([]*ContributorConnection{b}, false)
 	if after == nil || after.Number != oneFixerPR {
 		t.Fatalf("after the pending fix went, relay got %+v, want #%d", after, oneFixerPR)
@@ -122,11 +136,18 @@ func TestResidentFixerHoldsFixQueueDispatch(t *testing.T) {
 // booked, exactly as a lane-held one is not.
 func TestResidentFixerRefusesBooking(t *testing.T) {
 	_, hub := oneFixerTestServer(t)
-	residentFixerTestState(t, residentFixerPending(oneFixerPR, "scanner"))
+	residentFixerTestState(t, residentFixerPendingAt(oneFixerPR, "scanner", "head-resident"))
 	unlock, free := hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "head-resident"}})
 	unlock()
 	if free {
 		t.Fatal("a previewed PR with a pending resident fix was reported free to book")
+	}
+	// The same kick does not hold a head that moved since: the queue's item
+	// is for a newer head, which the fixer is not working.
+	unlock, free = hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "a-newer-head"}})
+	unlock()
+	if !free {
+		t.Fatal("a pending fix for an older head refused the booking of the PR's new head")
 	}
 }
 

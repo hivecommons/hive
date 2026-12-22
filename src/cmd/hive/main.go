@@ -4039,6 +4039,10 @@ func (b *boot) bootSupervision() {
 	// #18488: a live claim on a non-App PR (or its linked issue) keeps the
 	// repair queues from sending an agent to push onto that branch.
 	b.sched.SetPRLeaseLookup(claimsPRLeaseLookup(b.issueClaims, b.cfg.Project.Org))
+	// #26253: a scanner worker holding a PR (a lane claim or a relay's fix
+	// task) keeps every hive agent off that branch, the hive's own PRs
+	// included: the repair queues list it as suggest-only while it is held.
+	b.sched.SetPRWorkerHoldLookup(b.dashSrv.ReviewFixerHeld)
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)

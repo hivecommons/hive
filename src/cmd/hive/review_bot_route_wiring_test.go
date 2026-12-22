@@ -33,7 +33,7 @@ func TestPlanReviewDispatch_BotAuthorRouteUsesCheapModel(t *testing.T) {
 	cfg := reviewSwarmConfig()
 	cfg.Review.BotAuthorModel = "gpt-6-luna"
 	lister := &fakeChangedFilesLister{files: []string{"go.mod", "go.sum"}, known: true}
-	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, nil, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, restoreTestLogger())
 	if lister.calls != 1 || len(plan.ReviewKicks) != 1 {
 		t.Fatalf("calls=%d kicks=%d, want 1/1", lister.calls, len(plan.ReviewKicks))
 	}
@@ -49,7 +49,7 @@ func TestPlanReviewDispatch_BotAuthorRouteExceptionsAndGates(t *testing.T) {
 
 	// A workflow file keeps the full-strength model.
 	lister := &fakeChangedFilesLister{files: []string{"go.mod", ".github/workflows/ci.yml"}, known: true}
-	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, nil, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].BotAuthorRouted {
 		t.Fatalf("workflow change was downgraded: %+v", plan.ReviewKicks)
 	}
@@ -57,7 +57,7 @@ func TestPlanReviewDispatch_BotAuthorRouteExceptionsAndGates(t *testing.T) {
 	// The hive's own App (project.ai_author) is never a "bot author", and
 	// its files are not even listed.
 	lister = &fakeChangedFilesLister{files: []string{"go.mod"}, known: true}
-	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), nil, nil, lister, nil, nil, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("hive-bot"), nil, nil, lister, nil, restoreTestLogger())
 	if lister.calls != 0 || len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].BotAuthorRouted {
 		t.Fatalf("own app routed: calls=%d kicks=%+v", lister.calls, plan.ReviewKicks)
 	}
@@ -65,14 +65,14 @@ func TestPlanReviewDispatch_BotAuthorRouteExceptionsAndGates(t *testing.T) {
 	// Route off: no listing, no downgrade.
 	off := reviewSwarmConfig()
 	lister = &fakeChangedFilesLister{files: []string{"go.mod"}, known: true}
-	plan = planReviewDispatchWith(context.Background(), off, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, nil, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), off, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, restoreTestLogger())
 	if lister.calls != 0 || len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].BotAuthorRouted {
 		t.Fatalf("route off still acted: calls=%d kicks=%+v", lister.calls, plan.ReviewKicks)
 	}
 
 	// Listing failed: unknown files, full-strength review.
 	lister = &fakeChangedFilesLister{known: false}
-	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, nil, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), cfg, actionableWithPR("dependabot[bot]"), nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.ReviewKicks) != 1 || plan.ReviewKicks[0].BotAuthorRouted {
 		t.Fatalf("unknown files downgraded: %+v", plan.ReviewKicks)
 	}
