@@ -136,6 +136,14 @@ const (
 	// repo_scope was malformed; it is served nothing until a valid scope is
 	// acknowledged (fail closed).
 	taskUnavailableRepoScopeInvalid = "repo_scope_invalid"
+	// taskUnavailableRotationTurn (hivecommons/hive#26265): admissible work
+	// exists, but another contributor's scanners are next in the
+	// round-robin for new work. Not a policy refusal and not about the
+	// queue: the rotation only decides WHO receives the item, and the
+	// message names the contributor whose turn it is. The turn passes on
+	// its own after hub.contributor_rotation_turn_pass_s, so a relay that
+	// receives this backs off and asks again rather than being locked out.
+	taskUnavailableRotationTurn = "not_your_turn"
 )
 
 // rateWindowCounts returns how many task assignments the given identity has been
@@ -843,6 +851,11 @@ type selectPassState struct {
 	// retry is set by a pass that returns nil after a refusal at commit so
 	// the caller scans again.
 	retry bool
+	// rotationTaken marks that this pass already consumed the asking
+	// login's round-robin turn (hivecommons/hive#26265): a rescan after a
+	// claim refused at commit must not re-ask whose turn it is, or the
+	// login would lose the turn it already earned to the rescan itself.
+	rotationTaken bool
 }
 
 // selectTaskPass is one selection scan. It returns nil when it dropped a
@@ -2116,6 +2129,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			"username", ownUsername, "repo", chosen.repoFull, "number", chosen.number)
 	}
 
+	// #26265: WHO receives the item is the rotation's question, asked last —
+	// after every admission rule decided the item is genuinely offerable, and
+	// before anything is committed. A pass that already took the turn (a
+	// rescan after a claim refused at commit) skips the question.
+	if !pass.rotationTaken {
+		if msg := h.rotationTurnGate(c, pass); msg != nil {
+			return msg
+		}
+	}
+
 	// The task id carries the item's own identity segment so two zero-numbered
 	// external items cannot mint the same id within one second
 	// (kubestellar/hive#4245). GitHub-backed work keeps its historical
@@ -2249,6 +2272,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// rollbackAssignment (#7775). Uses the same key as the concurrency gate
 	// (tierMeterKey), so a Clanker-run agent's assignment is not stamped.
 	h.recordAssignment(tierMeterKey(c), assignedAt)
+	// #26265: the round-robin turn this pass consumed is spent here, at the
+	// commit, like the rate-window stamp above. A grant that later rolls
+	// back (a failed mint, a lost socket) does not hand the turn back: the
+	// login was picked, and the next item is the next login's turn.
+	if pass.rotationTaken {
+		h.rotationRecordGrant(c, assignedAt)
+	}
 
 	// The ledger claim is the record every other taker reads: a hive agent's
 	// claim gate (issueClaimCommit) and its kick filter see the ledger, never

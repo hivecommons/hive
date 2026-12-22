@@ -1476,7 +1476,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != rotationClaimStatusNotYourTurn,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -1494,6 +1494,12 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 	case "at_cap":
 		// The caller's own plain-language reason is supplied in extra; 429 is
 		// the shape a retrying client already understands for "too many".
+		code = http.StatusTooManyRequests
+	case rotationClaimStatusNotYourTurn:
+		// #26265: the claim arrived out of turn. 429 like at_cap — the lane
+		// client classifies it as "retry later" — and the reason in extra
+		// names whose turn it is and when it passes, so a worker waits for
+		// the bound instead of burning the lane.
 		code = http.StatusTooManyRequests
 	case "settling":
 		// Released after a push: CI/review own it until its head moves or the
@@ -1898,6 +1904,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
+	// #26265: the round-robin gate, asked at the point of granting — every
+	// hold, settlement and lane check above has already cleared, so only
+	// WHO receives the item is left. The REST lane has no server-side "who
+	// is next" of its own, so the claim endpoint grants or withholds by
+	// contributor turn, with a visible reason naming whose turn it is and
+	// when it passes. Skipped for the reviewer lane, for a renewal of the
+	// caller's own claim, and for a continuity holder; see rotationClaimGate
+	// (contributor_rotation.go).
+	if extra := s.rotationClaimGate(r.Context(), lane.Kind, role, canonicalRepo, req.Number, username); extra != nil {
+		writeClaimResult(w, rotationClaimStatusNotYourTurn, clankerLaneClaim{}, nil, extra)
+		return
+	}
 	// One PR, one fixer, whichever channel it came through
 	// (hivecommons/hive#25978). A fixing claim is refused as held, by name,
 	// while a relay is working the same pull request from the fix queue or
@@ -1932,6 +1950,12 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	fleetLimit := s.clankerGrantMaxRunners(username, role)
 	holder := laneClaimHolder(username, req.Instance)
 	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
+	if status == "claimed" {
+		// #26265: a NEW claim consumed the caller's round-robin turn (when
+		// the gate above let it through) and makes the caller the item's
+		// last worker for later continuity. A renewal adds neither.
+		s.rotationRecordClaimGrant(canonicalRepo, req.Number, username)
+	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
 		// The live claim lifetime, so a worker renews at a fraction of what

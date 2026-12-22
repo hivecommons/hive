@@ -25,6 +25,15 @@ func covK2Hub(t *testing.T) (*ContributeWSHub, *Server) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 	s := NewServer(0, logger)
 	s.RegisterAPI(testDeps(t))
+	// The contributor round-robin (#26265) is OFF in this shared fixture:
+	// its tests pin admission, exclusivity and lease behaviour, and several
+	// hand several items to one login while another login's idle relay
+	// waits — the rotation's whole point is to refuse exactly that. It
+	// ships ON in production (config default) and is tested on its own in
+	// contributor_rotation_test.go, whose fixtures re-enable it
+	// (enableContributorRotation).
+	rotationOff := false
+	s.deps.Config.Hub.ContributorRotationEnabled = &rotationOff
 	t.Cleanup(s.CloseContributeHub)
 	hub := NewContributeWSHub(logger, s)
 	t.Cleanup(hub.Close)

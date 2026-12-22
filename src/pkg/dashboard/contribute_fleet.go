@@ -368,12 +368,40 @@ type FleetWorkItem struct {
 	Model     string `json:"model,omitempty"`
 }
 
+// FleetContributor is one contributor's row in the round-robin readout the
+// dashboard's "All agents" section shows (hivecommons/hive#26265): how much
+// new work the login has been given, what its workers hold, how many are
+// idle, and whether it is the login whose turn it is next.
+type FleetContributor struct {
+	Login string `json:"login"`
+	// Given is how many items of new work the rotation has handed this
+	// login (the durable grant count, not just this process's).
+	Given int `json:"given"`
+	// InFlight is how many of the login's live websocket workers hold a
+	// task or a fix dispatch right now.
+	InFlight int `json:"in_flight"`
+	// Workers is the login's live websocket connections; IdleWorkers is
+	// how many of them hold nothing and are waiting for work.
+	Workers     int `json:"workers"`
+	IdleWorkers int `json:"idle_workers"`
+	// WhoseTurn is true when this login is next in the round-robin for new
+	// work among the current participants.
+	WhoseTurn bool `json:"whose_turn,omitempty"`
+	// LastGivenAt is when the rotation last handed this login new work
+	// (RFC 3339, UTC); empty when it never did.
+	LastGivenAt string `json:"last_given_at,omitempty"`
+}
+
 // FleetSnapshot is the read-only payload the Management & Operations tab hydrates
 // from. Everything is derived from the hub's current live connections — it adds
 // no enforcement and mutates nothing.
 type FleetSnapshot struct {
 	Clankers []FleetClanker  `json:"clankers"`
 	Work     []FleetWorkItem `json:"work"`
+	// Contributors is the per-login round-robin readout
+	// (hivecommons/hive#26265). Empty when the hub has no live connections
+	// and no rotation participants.
+	Contributors []FleetContributor `json:"contributors,omitempty"`
 }
 
 // FleetSnapshot returns the current connected-clanker fleet and its in-flight
@@ -392,6 +420,9 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	// One Fleet work row per contributor and target, however many sockets or
 	// in-flight entries name it (hivecommons/hive#22588).
 	seenWork := map[string]bool{}
+	// #26265: per-login live-worker tallies for the round-robin readout,
+	// collected under the connection lock this loop already holds.
+	tallies := map[string]*rotationFleetTally{}
 	// Fix-pr task IDs held by every live socket in the hive, gathered before
 	// any row lock is taken so no two connections are ever locked at once.
 	// The fix queue is global, so a dispatch held by another contributor's
@@ -519,6 +550,23 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			fc.IdleReason = c.lastIdleReason
 		}
 		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, heldFix)
+		// #26265: the round-robin readout's worker counts, under the same
+		// lock: a worker is in flight when it holds a task or a fix, idle
+		// when the rotation would offer it work.
+		if login := rotationLoginOf(c); login != "" {
+			t := tallies[login]
+			if t == nil {
+				t = &rotationFleetTally{}
+				tallies[login] = t
+			}
+			t.workers++
+			switch {
+			case c.currentTask != nil || len(c.fixTasks) > 0:
+				t.inFlight++
+			case rotationIdleWorkerLocked(c):
+				t.idle++
+			}
+		}
 		c.mu.Unlock()
 		fc.CurrentTask = task
 		fc.PromptPreview = promptPreview
@@ -591,6 +639,10 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		}
 		snap.Clankers = append(snap.Clankers, fc)
 	}
+	// #26265: the per-contributor round-robin rows (given / in flight /
+	// idle workers / whose turn). Read from the rotation store only — no
+	// hub lock re-entry — so a status poll never passes a turn.
+	snap.Contributors = h.rotationContributorRows(tallies)
 	// Deterministic order so the operator view is stable across polls.
 	sort.Slice(snap.Clankers, func(i, j int) bool {
 		if snap.Clankers[i].ConnectedAt != snap.Clankers[j].ConnectedAt {

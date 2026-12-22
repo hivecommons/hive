@@ -35,7 +35,27 @@ const (
 	// MinClankerLaneClaimTTLS is the floor the loader accepts. Below it a
 	// single slow renewal round trip would lose a claim that is still being
 	// worked, which reads as duplicate work rather than as recovery.
-	MinClankerLaneClaimTTLS           = 15
+	MinClankerLaneClaimTTLS = 15
+	// DefaultContributorRotationReworkWindowS is the continuity window
+	// (hub.contributor_rotation_rework_window_s) when unset: fifteen
+	// minutes. Long enough that a contributor's own returned PR reaches
+	// their workers on the next poll cycle; short enough that a PR is not
+	// wedged behind a contributor who has gone away
+	// (hivecommons/hive#26265).
+	DefaultContributorRotationReworkWindowS = 15 * 60
+	// MinContributorRotationReworkWindowS is the floor the loader accepts:
+	// below it a poll interval's jitter could expire the preference before
+	// the preferred login's workers ever saw the item.
+	MinContributorRotationReworkWindowS = 60
+	// DefaultContributorRotationTurnPassS is the turn-pass bound
+	// (hub.contributor_rotation_turn_pass_s) when unset: two minutes. An
+	// untaken turn passes after this, so a contributor with no idle
+	// eligible worker never blocks the rotation for longer.
+	DefaultContributorRotationTurnPassS = 120
+	// MinContributorRotationTurnPassS is the floor the loader accepts:
+	// below it a single slow claim round-trip could pass a live
+	// contributor's turn while their worker was still asking.
+	MinContributorRotationTurnPassS   = 15
 	DefaultEvalIntervalMaxS           = 1800
 	DefaultEvalIntervalWebhookS       = 900
 	DefaultWebhookWakeDebounceS       = 10
@@ -301,6 +321,18 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Hub.ClankerLaneClaimTTLS < MinClankerLaneClaimTTLS {
 		c.Hub.ClankerLaneClaimTTLS = MinClankerLaneClaimTTLS
+	}
+	if c.Hub.ContributorRotationReworkWindowS == 0 {
+		c.Hub.ContributorRotationReworkWindowS = DefaultContributorRotationReworkWindowS
+	}
+	if c.Hub.ContributorRotationReworkWindowS < MinContributorRotationReworkWindowS {
+		c.Hub.ContributorRotationReworkWindowS = MinContributorRotationReworkWindowS
+	}
+	if c.Hub.ContributorRotationTurnPassS == 0 {
+		c.Hub.ContributorRotationTurnPassS = DefaultContributorRotationTurnPassS
+	}
+	if c.Hub.ContributorRotationTurnPassS < MinContributorRotationTurnPassS {
+		c.Hub.ContributorRotationTurnPassS = MinContributorRotationTurnPassS
 	}
 	if len(c.Hub.ContributeDenyTitles) == 0 {
 		c.Hub.ContributeDenyTitles = []string{

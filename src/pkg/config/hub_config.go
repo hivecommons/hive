@@ -485,6 +485,34 @@ type HubConfig struct {
 	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
 	// the next claim or renew without a restart.
 	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
+	// ContributorRotationEnabled turns on round-robin sharing of NEW work
+	// across CONTRIBUTORS (GitHub logins) rather than across workers
+	// (hivecommons/hive#26265). Both hand-out paths — the websocket relay's
+	// task selection and the REST role-work claim endpoint — then grant or
+	// withhold new work by whose turn it is, so a login running fifty
+	// scanner workers and a login running two each get the next item in
+	// turn until one has no idle eligible worker. A POINTER so an absent
+	// value (an older on-disk config) resolves to ON through
+	// IsContributorRotationEnabled(): the sharing is the shipped default,
+	// and an operator opts out with an explicit false.
+	ContributorRotationEnabled *bool `yaml:"contributor_rotation_enabled,omitempty"`
+	// ContributorRotationReworkWindowS is the continuity window: rework on
+	// a pull request goes first to the login that opened it or last worked
+	// it for this long, and only then to others. A preference with a time
+	// limit, never a lock — an untaken preference is also bounded by
+	// ContributorRotationTurnPassS. Zero means DefaultContributor-
+	// RotationReworkWindowS; the loader raises anything below
+	// MinContributorRotationReworkWindowS to that floor. Hot reload applies
+	// a new value to the next decision without a restart.
+	ContributorRotationReworkWindowS int `yaml:"contributor_rotation_rework_window_s,omitempty" json:"contributor_rotation_rework_window_s,omitempty"`
+	// ContributorRotationTurnPassS is the turn-pass bound: when a
+	// contributor's turn comes up and their workers do not take the offered
+	// work within this long, the turn passes to the next contributor, so a
+	// contributor with no idle eligible worker (or one whose workers are
+	// ineligible for the item) never blocks the rotation. Zero means
+	// DefaultContributorRotationTurnPassS; the loader raises anything below
+	// MinContributorRotationTurnPassS to that floor.
+	ContributorRotationTurnPassS int `yaml:"contributor_rotation_turn_pass_s,omitempty" json:"contributor_rotation_turn_pass_s,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay
@@ -591,6 +619,45 @@ func (h HubConfig) ContributeAlreadyDoneLabelOrDefault() string {
 // is withheld until the client accepts the assigned task.
 func (h HubConfig) IsContributeRequireExplicitAccept() bool {
 	return h.ContributeRequireExplicitAccept != nil && *h.ContributeRequireExplicitAccept
+}
+
+// IsContributorRotationEnabled resolves whether new work is shared
+// round-robin across contributors (hivecommons/hive#26265). A nil pointer
+// (unset, older config) resolves to TRUE — the sharing ships on, because
+// without it the contributor with the most workers takes nearly all new
+// work while other contributors' scanners sit idle; an explicit false opts
+// the hive back to first-asker-wins.
+func (h HubConfig) IsContributorRotationEnabled() bool {
+	return h.ContributorRotationEnabled == nil || *h.ContributorRotationEnabled
+}
+
+// ContributorRotationReworkWindow resolves the continuity window: how long
+// rework on a pull request prefers the login that opened it or last worked
+// it. Zero means the default; anything below the floor is raised to it.
+func (h HubConfig) ContributorRotationReworkWindow() time.Duration {
+	secs := h.ContributorRotationReworkWindowS
+	if secs == 0 {
+		secs = DefaultContributorRotationReworkWindowS
+	}
+	if secs < MinContributorRotationReworkWindowS {
+		secs = MinContributorRotationReworkWindowS
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// ContributorRotationTurnPass resolves the turn-pass bound: how long a
+// contributor's untaken turn holds before it passes to the next
+// contributor. Zero means the default; anything below the floor is raised
+// to it.
+func (h HubConfig) ContributorRotationTurnPass() time.Duration {
+	secs := h.ContributorRotationTurnPassS
+	if secs == 0 {
+		secs = DefaultContributorRotationTurnPassS
+	}
+	if secs < MinContributorRotationTurnPassS {
+		secs = MinContributorRotationTurnPassS
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // Lent push key modes and tiers (hivecommons/hive#25022).

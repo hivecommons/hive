@@ -327,6 +327,13 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// contributorRotationStore is the round-robin state both new-work
+	// hand-out paths consult (contributor_rotation.go,
+	// hivecommons/hive#26265): per-login grant order, turn offers and
+	// per-item last-worker records, backed by the durable rotation ledger;
+	// built lazily by contributorRotation.
+	contributorRotationStore *contributorRotationStore
+	contributorRotationOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.

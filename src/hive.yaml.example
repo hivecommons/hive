@@ -1473,6 +1473,13 @@ dashboard:
 #         labels: [umbrella, program]
 #         withdraw_advertisement: false
 #   contribute_needs_decision_label: needs-decision  # label relays apply for no_work_needed — decision: ...; empty disables
+#   # Round-robin new work across CONTRIBUTORS, not workers (#26265): both the
+#   # relay's task selection and the REST role-work claim endpoint grant or
+#   # withhold by whose turn it is, so a login with 50 scanner workers and a
+#   # login with 2 each get the next item in turn. Default on.
+#   contributor_rotation_enabled: true
+#   contributor_rotation_rework_window_s: 900  # rework goes first to the login that opened or last worked the PR, for this long; default 15m, floor 60s
+#   contributor_rotation_turn_pass_s: 120      # an untaken turn passes to the next contributor after this long; default 2m, floor 15s
 #   # Relay audit level this hive ASKS contributors to share (lifecycle |
 #   # commands | reasoning), shown on auth_ok and /contribute. A request only:
 #   # nothing is uploaded without the contributor's `--share-audit` opt-in, and

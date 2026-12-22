@@ -1789,8 +1789,11 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 		s.revealModelAllowlist(&policy)
 	}
 	jsonResponse(w, map[string]any{
-		"clankers":          snap.Clankers,
-		"work":              snap.Work,
+		"clankers": snap.Clankers,
+		"work":     snap.Work,
+		// #26265: the per-contributor round-robin readout (given / in
+		// flight / idle workers / whose turn) for the "All agents" section.
+		"contributors":      snap.Contributors,
 		"policy":            policy,
 		"cooldown_count":    cooldownCount,
 		"in_flight_count":   inFlightCount,
