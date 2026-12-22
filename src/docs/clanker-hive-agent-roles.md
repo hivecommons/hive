@@ -49,6 +49,13 @@ hub:
   value is refused on write and on load. See
   [contributor-trust-and-roles.md](contributor-trust-and-roles.md) for what is
   counted.
+- The grant, not the contributor's trust tier, sizes a ClankeR fleet.
+  `hub.tier_limits` (`max_concurrent`, `max_per_hour`, `max_per_day`) meter a
+  contributor's ordinary relay sessions; a ClankeR-run agent holding its role
+  is never refused work with `concurrency_limit`, `hourly_limit` or
+  `daily_limit`, and its tasks do not use up the allowance of the same
+  account's ordinary relays. Each runner holds one task, so `max_runners` is
+  the bound: set it on the grant when you want one.
 
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:
