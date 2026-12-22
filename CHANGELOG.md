@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.17)
+
+### Changed
+
+- The monthly outcomes publication is manual dispatch only: no evidence owner has been named, so both scheduled runs since the cadence landed failed closed without publishing, and the root README's front-page numbers are labelled a fixed October 27, 2026 snapshot instead of silently going stale. Monthly PRs now target `v6`, the default branch, instead of the `v5` base the workflow was still pinned to (#26066).
+
 ## 2026-12-22 (v6.365.16)
 
 ### Fixed
