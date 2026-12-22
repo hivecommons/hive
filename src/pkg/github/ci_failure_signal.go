@@ -421,3 +421,17 @@ func SeedPRDetailCacheForTest(repo string, number int, author, title, headSHA, b
 		Base:    &gh.PullRequestBranch{Ref: gh.Ptr(baseRef)},
 	})
 }
+
+// SeedDraftPRDetailCacheForTest is SeedPRDetailCacheForTest for a draft PR.
+func SeedDraftPRDetailCacheForTest(repo string, number int, author, title, headSHA, baseRef string) {
+	sharedPRDetailCache.put(repo, number, &gh.PullRequest{
+		Number:  gh.Ptr(number),
+		State:   gh.Ptr("open"),
+		Draft:   gh.Ptr(true),
+		Title:   gh.Ptr(title),
+		HTMLURL: gh.Ptr("https://github.com/" + repo + "/pull/" + strconv.Itoa(number)),
+		User:    &gh.User{Login: gh.Ptr(author)},
+		Head:    &gh.PullRequestBranch{SHA: gh.Ptr(headSHA)},
+		Base:    &gh.PullRequestBranch{Ref: gh.Ptr(baseRef)},
+	})
+}
