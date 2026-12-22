@@ -52,7 +52,10 @@ type AdmitOutcome struct {
 // admitQuietReasons are the skip reasons that are a change request's steady
 // state rather than a fault: the pass walks every open change request every
 // sweep, so an unapproved, ungreen or already-queued PR would log the same
-// line every two minutes forever.
+// line every two minutes forever. The identity refusals
+// (admit-identity-is-author, the contributor-identity skips) are deliberately
+// NOT quiet: they name a misconfiguration worth an operator's eyes, not a
+// change request's ordinary state, so they surface every tick until fixed.
 var admitQuietReasons = map[string]bool{
 	"draft":              true,
 	"not-open":           true,
@@ -62,16 +65,16 @@ var admitQuietReasons = map[string]bool{
 	"no-approve-verdict": true,
 }
 
-// admitCIReasonPrefixes are the quiet CI skip reasons' prefixes ("ci-pending",
-// "ci-failure", …).
-var admitCIReasonPrefixes = []string{"ci-", "blocked-by-label:"}
+// admitQuietPrefixes are the quiet skip reasons' prefixes: the CI states
+// ("ci-pending", "ci-failure", …) and the blocking labels.
+var admitQuietPrefixes = []string{"ci-", "blocked-by-label:"}
 
 // admitQuiet reports whether a skip reason is steady state, not a fault.
 func admitQuiet(reason string) bool {
 	if admitQuietReasons[reason] {
 		return true
 	}
-	for _, p := range admitCIReasonPrefixes {
+	for _, p := range admitQuietPrefixes {
 		if strings.HasPrefix(reason, p) {
 			return true
 		}
@@ -124,7 +127,7 @@ func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
 		// on with an empty login.
 		admitSelf, err := admit.Self(ctx)
 		if err != nil {
-			s.log().Warn("forgejo queue admission: queue identity's login unknown (keep read:user in the integration's scope, or set the login the token acts as)", "repo", repo, "error", err)
+			s.log().Warn("forgejo queue admission: queue identity's login unknown (keep read:user in the queue integration's scope)", "repo", repo, "error", err)
 			continue
 		}
 		sweepSelf, selfErr := api.Self(ctx)
@@ -216,6 +219,20 @@ func (s *Sweeper) admitOne(ctx context.Context, api forge.SweepAPI, admit AdmitA
 	preview := "admit the approved change request to the merge queue (" + strings.Join(s.admitLabels(), ", ") + ")"
 	if d := s.allowedKind(repo, item, writeback.KindVerdictLabel, preview); !d.Allowed {
 		return skip("writeback:" + nonEmpty(d.Reason, "refused"))
+	}
+	// The label write addresses the pull request number, and unlike the
+	// merge path it carries no expected-SHA pin the forge would enforce, so
+	// the head is re-read here, immediately before the write. A push that
+	// landed between the listing and this moment puts the label on a head
+	// the verdict never approved, and the sweep's pushed-after-label
+	// refusal cannot catch it (it only marks a push AFTER the label): the
+	// new head stays unadmitted until it is reviewed again.
+	fresh, err := api.PullFacts(ctx, repo, cr.Number)
+	if err != nil {
+		return skip("head-read-failed")
+	}
+	if !strings.EqualFold(strings.TrimSpace(fresh.HeadSHA), cr.HeadSHA) {
+		return skip("head-moved")
 	}
 	labels := s.admitLabels()
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{

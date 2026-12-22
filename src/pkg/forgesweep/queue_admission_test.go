@@ -38,7 +38,9 @@ func (f *fakeAdmit) CreateIssueComment(context.Context, string, int, string) err
 func (f *fakeAdmit) Self(context.Context) (string, error) { return f.self, f.selfErr }
 
 // admitAPI is one change request (#7, head "abc") whose review verdict
-// approves the head and whose CI is green: everything the pass needs.
+// approves the head and whose CI is green: everything the pass needs. The
+// PullFacts re-read the pass makes immediately before the label write sees
+// the same head.
 func admitAPI() *fakeAPI {
 	return &fakeAPI{
 		open: []forge.ChangeRequest{{
@@ -49,6 +51,7 @@ func admitAPI() *fakeAPI {
 			HeadSHA:   "abc",
 			CreatedAt: time.Unix(1700000000, 0).UTC(),
 		}},
+		pulls:  map[int]forge.PullFacts{7: {Number: 7, State: "open", Author: "hive-bot", HeadSHA: "abc", Mergeable: true}},
 		status: map[string][2]any{"abc": {"success", 2}},
 		self:   "hive-bot",
 	}
@@ -156,6 +159,20 @@ func TestAdmitApprovedGates(t *testing.T) {
 		{"ci pending", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.status["abc"] = [2]any{"pending", 1} }, "ci-pending"},
 		{"no ci", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.status["abc"] = [2]any{"success", 0} }, "no-ci"},
 		{"status read failed", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) { a.statusErr = errBoom }, "status-read-failed"},
+		{
+			// A push landed between the listing and the label write: the
+			// head the verdict approved is no longer the pull request's
+			// head, and the sweep's pushed-after-label refusal cannot see a
+			// push that precedes the label, so the pass must refuse itself.
+			"head moved before the write", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) {
+				a.pulls[7] = forge.PullFacts{Number: 7, State: "open", Author: "hive-bot", HeadSHA: "def"}
+			}, "head-moved",
+		},
+		{
+			"head read failed", func(a *fakeAPI, _ *fakeAdmit, _ *Sweeper) {
+				a.pullErr = map[int]error{7: errBoom}
+			}, "head-read-failed",
+		},
 		{
 			"writeback gate refused", func(_ *fakeAPI, _ *fakeAdmit, s *Sweeper) {
 				s.Gate = func(string, writeback.Item, writeback.Kind, string) writeback.Decision {
