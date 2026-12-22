@@ -154,6 +154,12 @@ func (e *Env) Run(ctx context.Context, args []string) int {
 		// or server, and nothing exported into the kick's environment.
 		return e.cmdJobBridge(ctx, rest[1:])
 	}
+	if rest[0] == SubstrateBridgeCommand {
+		// A Substrate actor's entrypoint (the default bridge_command): like
+		// job-bridge it needs no runtime, work dir or server, and the router's
+		// mTLS tunnel is its authentication.
+		return e.cmdSubstrateBridge(ctx, rest[1:])
+	}
 	if err := opts.resolve(); err != nil {
 		fmt.Fprintln(e.Stderr, "crux:", err)
 		return ExitError
@@ -379,6 +385,9 @@ Commands (each maps onto crux.Runtime):
                                   --model provider/model, --check for preflight
   job-bridge -- CMD [ARGS...]     a Job's container command on the copy
                                   workspace transport; run by hive, not by hand
+  substrate-bridge                a Substrate actor's entrypoint: the bridge
+                                  hive drives kicks through over the router's
+                                  mTLS tunnel; run by Substrate, not by hand
   runs start|status|cancel|list|restart|history
                                   contained command runs on a crux serve and
                                   their saved results (--server only;
