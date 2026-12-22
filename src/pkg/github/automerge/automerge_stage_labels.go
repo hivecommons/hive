@@ -1663,6 +1663,20 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				continue
 			}
 		}
+		// An approved, otherwise-ready PR whose only red is a required check
+		// GitHub concluded `cancelled`/`stale` has nobody to fix it: re-run
+		// the workflows and record the wait as `check-cancelled:rerun`
+		// (CI pending), so the PR stays at 060 progressing instead of going
+		// to 07x for a check no one failed (hivecommons/forager#145).
+		if c.rerunCancelledRequiredCheck(ctx, &obs, verdict) {
+			for i := range list {
+				if sameStageRef(list[i], obs) {
+					list[i].Reason = obs.Reason
+					list[i].LaneReason = obs.Reason
+				}
+			}
+			verdict, role, obs = resolveStage(list)
+		}
 		kind, kindRule := c.stageAuthorKindRule(obs, policy, false)
 		obs.AuthorKind = kind
 		// pass is what this pass learns past resolveStage; it rides on the
