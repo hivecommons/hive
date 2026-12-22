@@ -754,3 +754,37 @@ func TestRoundRobinLaneWorkerAtCapIsNotWaiting(t *testing.T) {
 		t.Fatalf("a listing without an instance was registered as waiting: %+v (%v)", page.Rotation, err)
 	}
 }
+
+// An issue a contributor already holds (its own unexpired lease) is its work
+// in progress, not new work: it is handed back to that contributor without a
+// turn, and is never reserved for another contributor that could not take it.
+func TestRoundRobinOwnLeasedIssueIsNotRotated(t *testing.T) {
+	s, hub := rotationTwoContributors(t)
+	alice := rotationRelay(hub, "alice", "conn-alice-1")
+	bob := rotationRelay(hub, "bob", "conn-bob-1")
+	rotationSetIssues(s, 1)
+	if msg := hub.selectTask(alice); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("alice was handed %+v, want #1", msg)
+	}
+	// Bob asks, finds the issue held, and waits: it is next in the rotation.
+	if msg := hub.selectTask(bob); msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("bob was handed %+v, want nothing", msg)
+	}
+	// Alice's relay lost the task without releasing it (its lease stands) and
+	// asks again: the issue is still its own.
+	alice.mu.Lock()
+	alice.currentTask = nil
+	alice.mu.Unlock()
+	if msg := hub.selectTask(alice); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("alice asked again and was handed %+v, want its own issue #1 back, not a reservation for bob", msg)
+	}
+	now := time.Now()
+	for _, row := range s.contributorRotationStatus(now, nil).Lanes[0].Contributors {
+		if row.Login == "alice" && (row.Given != 1 || row.Continued != 1) {
+			t.Fatalf("alice = %+v, want given 1 and continued 1: its own issue spends no turn", row)
+		}
+		if row.Login == "bob" && (row.Reserved != 0 || row.Passed != 0) {
+			t.Fatalf("bob = %+v, want nothing reserved for it and no turn passed", row)
+		}
+	}
+}

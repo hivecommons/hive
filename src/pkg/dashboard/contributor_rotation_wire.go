@@ -339,6 +339,26 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 	return result
 }
 
+// issueHeldByAnyone reports whether an unexpired lease or a live ledger claim
+// names the issue, whoever holds it. Selection asks it about a candidate that
+// already passed the asking contributor's own hold filter, where a hold can
+// only be that contributor's own: work it started, which the round-robin does
+// not deal to somebody else and does not charge a turn for.
+func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
+	if h == nil || key == "" {
+		return false
+	}
+	if h.leasedIssueKeys("", now)[key] {
+		return true
+	}
+	if ledger := h.claimsLedger(); ledger != nil {
+		if _, held := ledger.Holds("")[key]; held {
+			return true
+		}
+	}
+	return false
+}
+
 // rotationIssueVerdictFor is the selection pass's question for one issue
 // candidate.
 func (h *ContributeWSHub) rotationIssueVerdictFor(c *ContributorConnection, repo string, ref worksource.Ref, urgent bool, now time.Time) rotationVerdict {

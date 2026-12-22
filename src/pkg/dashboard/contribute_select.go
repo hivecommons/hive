@@ -2089,9 +2089,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// WHO gets the next item (hivecommons/hive#26265). The order above
 		// decided which item is next; an item that is another contributor's
 		// turn is left for that contributor, before any forge read.
-		if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issueRank.EndUser, time.Now()); turn.Withheld {
-			filtered[turn.Reason]++
-			continue
+		// An issue this contributor already holds (its own unexpired lease
+		// or claim: it passed this ready's hold filter, so the hold is its
+		// own) is its work in progress, not new work: it is not rotated.
+		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
+			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issueRank.EndUser, time.Now()); turn.Withheld {
+				filtered[turn.Reason]++
+				continue
+			}
 		}
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
@@ -2227,7 +2232,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// The hand-out is committed: the contributor moves to the back of the
 	// rotation. A claim that does not ship is undone when the ready is
 	// answered (rotationRelaySettle).
-	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(), chosen.issueRank.EndUser), false, assignedAt)
+	h.rotationRelayGrant(c, rotationIssueItem(chosen.repoFull, chosen.ref.Key(), chosen.issueRank.EndUser),
+		h.issueHeldByAnyone(chosen.ref.Key(), assignedAt), assignedAt)
 
 	// C4: record the SERVER-AUTHORITATIVE lease for this assignment so a later
 	// reconnect can be validated against what the hub actually issued — the exact

@@ -1088,9 +1088,10 @@ turn to **contributors** (GitHub logins), not to workers.
 
 **What is rotated.** An unclaimed actionable issue, and PR rework nobody holds
 (a fix-queue item served at a `ready`, a lane rework row, a lane claim on a PR
-row). A renewal of a claim the worker already holds, a resumed task, a fix
-pushed to a connected relay and an author's own recorded direction are not
-hand-outs of new work and are not rotated. The rotation is kept per role lane,
+row). A renewal of a claim the worker already holds, a resumed task, an issue
+the contributor's own unexpired lease or claim still names, a fix pushed to a
+connected relay and an author's own recorded direction are not hand-outs of
+new work and are not rotated. The rotation is kept per role lane,
 so the scanner lane has one rotation whatever mix of relays and lane workers
 serves it.
 
