@@ -1839,7 +1839,15 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler) {
 			continue
 		}
 		if items := sched.Release("", d.ID); len(items) > 0 {
-			h.logger.Warn("[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued", "task", d.ID, "prs", len(items))
+			// Info, not Warn (hivecommons/hive#25984): a dropped relay
+			// socket is not a failure of the work — #4260 established that
+			// for the issue lane, and #23496 took the disconnect release
+			// there to Info for the same reason. The dispatch is requeued
+			// for the next ready relay and the release is booked in the
+			// scheduler's own log, so the only thing Warn bought was a
+			// fleet-wide unclassified_error_repeated self-report whenever
+			// relays churned (6 in 10m on one hive in surge mode).
+			h.logger.Info("[contribute-ws] fix-pr dispatch orphaned by a dropped connection; requeued", "task", d.ID, "prs", len(items))
 		}
 	}
 }

@@ -1,0 +1,1 @@
+- The fix-queue's "dispatch orphaned by a dropped connection; requeued" warning now logs at info instead of warn: a dropped relay socket is expected churn and the dispatch is requeued for the next relay, so a burst of relay disconnects no longer files an unclassified-error fleet self-report (hivecommons/hive#25984).
