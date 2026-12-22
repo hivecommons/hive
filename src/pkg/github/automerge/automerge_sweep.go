@@ -344,6 +344,9 @@ type Options struct {
 	// MergeTrain returns the live auto_merge.merge_train.* policy
 	// (hivecommons/hive#15117); nil means DefaultMergeTrainPolicy.
 	MergeTrain func() MergeTrainPolicy
+	// BranchUpdates returns the live auto_merge.branch_updates.* policy
+	// (hivecommons/hive#26219); nil means DefaultBranchUpdatePolicy.
+	BranchUpdates func() BranchUpdatePolicy
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
 	// callers wired before the policy existed (#15149); ignored when
 	// MergeTrain is set.
@@ -656,6 +659,7 @@ type Engine struct {
 	sweepClock *SweepClock
 
 	mergeTrainPolicy         func() MergeTrainPolicy
+	branchUpdatePolicy       func() BranchUpdatePolicy
 	rebaseResolver           RebaseResolver
 	rebaseEpisode            func(repo string, number int) (RebaseEpisode, bool)
 	fixDispatch              func(repo string, number int, head string) (review.FixDispatchStatus, bool)
@@ -714,6 +718,7 @@ func New(transport Transport, opts Options) *Engine {
 		decisionGatePolicy:                opts.DecisionGate,
 		humanMergeRule:                    opts.HumanMergeRule,
 		requireCurrentBase:                opts.RequireCurrentBase,
+		branchUpdatePolicy:                opts.BranchUpdates,
 		reviewRequestChanges:              opts.ReviewRequestChanges,
 		requireCurrentBaseStrict:          opts.RequireCurrentBaseStrict,
 		mergeForwardTrustedHuman:          opts.MergeForwardTrustedHuman,
@@ -922,7 +927,6 @@ const selfMergeMinACMMLevel = 6
 const SelfMergeMinACMMLevel = selfMergeMinACMMLevel
 
 const DefaultAutoMergeSweepMaxMerges = 3
-const selfAuthoredSweepMaxBranchUpdates = 5
 
 const releaseInProgressStatusContext = "release-in-progress"
 const releaseInProgressMaxAge = 10 * time.Minute
