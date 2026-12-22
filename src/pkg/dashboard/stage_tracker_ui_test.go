@@ -99,6 +99,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_PAGE_SIZES"),
 		jsConstLine(t, html, "STAGE_TRACKER_DEFAULT_PAGE_SIZE"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_CHIP_LIMIT"),
+		jsConstLine(t, html, "STAGE_TRACKER_MS_PER_HOUR"),
 		jsConstLine(t, html, "STAGE_TRACKER_AGE_MS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ATTENTION_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_FAMILIES"),
@@ -151,6 +152,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		jsFunc(t, html, "stageTrackerNormalizeFilter"),
 		jsFunc(t, html, "stageTrackerFilterActive"),
 		jsFunc(t, html, "stageTrackerSheetFilterCount"),
+		jsFunc(t, html, "stageTrackerAgeMs"),
 		jsFunc(t, html, "stageTrackerMatches"),
 		jsFunc(t, html, "stageTrackerVisible"),
 		jsConstLine(t, html, "STAGE_TRACKER_FINISHER_RANK"),
@@ -213,10 +215,15 @@ assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['author/clan
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['BUG'] }), ctx)), [1, 2]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ labels: ['needs-rebase'] }), ctx)), [3]);
 
-// Age: on-step time, falling back to opened time for the "Open" step.
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1h' }), ctx)), [1, 2, 4, 5], '#3 has been on its step for 30m');
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1d' }), ctx)), [1, 4, 5]);
-assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1w' }), ctx)), [4]);
+// Since names its basis: bare '1h' / '1d' / '1w' read the ITEM's age
+// (created_at, when it was opened); 'stage-' values read time in the CURRENT
+// STAGE (stage_since). Both keep rows OLDER than the threshold. A row with no
+// timestamp for the chosen basis is excluded (#1 has no stage_since).
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1h' }), ctx)), [1, 2, 4, 5], 'opened over an hour: #3 opened exactly 1h ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1d' }), ctx)), [1, 2, 4, 5], 'opened over a day: #3 opened 1h ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: '1w' }), ctx)), [4], 'only #4 was opened over a week ago');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stage-1h' }), ctx)), [2, 4, 5], 'in stage over an hour: #3 is 30m in and #1 has no stage_since');
+assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stage-1d' }), ctx)), [4, 5], 'in stage over a day: #2 is 5h in');
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ age: 'stale' }), ctx)), [2, 5], 'stale = past the stage dwell (#2) or stalled (#5); 080 has no dwell');
 
 // Author kind, attention, repo, kind.

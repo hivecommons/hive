@@ -3,6 +3,8 @@ package dashboard
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -132,6 +134,86 @@ func TestMergedReferenceClaim_DoesNotHideAnOpenPR(t *testing.T) {
 			t.Fatalf("scan order #%d,#%d: offered #%d, want #360 while PR #640 is open",
 				live[0].PRNumber, live[1].PRNumber, got)
 		}
+	}
+}
+
+func TestVerifiedOpenIssueIgnoresRecordedMergedVerdictClaim(t *testing.T) {
+	hub, server := covK2Hub(t)
+	const repo = "hivecommons/pluk"
+	const issue = 601
+	observed := time.Now().UTC().Truncate(time.Second).Add(-8 * time.Hour)
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/hivecommons/pluk/issues/601/timeline" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"event":"commented","actor":{"login":"hivecommons-hive[bot]","type":"Bot"},"body":"<!-- hive:verification verdict=partial prs=626 -->","created_at":"` +
+			observed.Add(3*time.Hour+43*time.Minute).Format(time.RFC3339) + `"}]`))
+	}))
+	t.Cleanup(forge.Close)
+	server.deps.GHClient = ghpkg.NewClientForTest(forge.URL, "hivecommons", []string{"pluk"}, hub.logger)
+	server.deps.GHClient.SetAppBotLogin("hivecommons-hive[bot]")
+	claim := ghpkg.IssueClaim{
+		Repo:            repo,
+		Issue:           issue,
+		PRRepo:          repo,
+		PRNumber:        626,
+		PRURL:           "https://github.com/hivecommons/pluk/pull/626",
+		PRAuthor:        "hivecommons-hive[bot]",
+		MergedPR:        true,
+		MergedAt:        observed.Add(-26 * time.Minute),
+		FirstObservedAt: observed,
+		ObservedAt:      observed.Add(7 * time.Hour),
+		Source:          ghpkg.ClaimSourceVerdict,
+	}
+	server.deps.IssueClaimed = func(r string, n int) (ghpkg.IssueClaim, bool) {
+		return claim, r == repo && n == issue
+	}
+	candidate := contributorAdmissionCandidate{
+		repoFull: repo, repoName: "pluk", number: issue,
+		labels: []string{"help wanted", "stage/010-actionable", ghpkg.VerifiedOpenLabel},
+	}
+	decide := func() contributorAdmissionDecision {
+		return hub.evaluateContributorNeutralAdmission(nil, candidate)
+	}
+	if got := decide(); !got.admitted {
+		t.Fatalf("verified-open issue #601: admitted=false reason=%q; want admitted", got.reason)
+	}
+	candidate.labels = []string{"help wanted", "stage/010-actionable"}
+	if got := decide(); got.admitted || got.reason != contributorAdmissionReasonMergedPRClaim {
+		t.Fatalf("without verified-open, got admitted=%v reason=%q; want merged_pr_claim", got.admitted, got.reason)
+	}
+	candidate.labels = append(candidate.labels, ghpkg.VerifiedOpenLabel)
+	claim.PRNumber = 628
+	if got := decide(); got.admitted || got.reason != contributorAdmissionReasonMergedPRClaim {
+		t.Fatalf("different PR still holds: admitted=%v reason=%q; want merged_pr_claim", got.admitted, got.reason)
+	}
+	claim.PRNumber = 626
+	claim.FirstObservedAt = observed.Add(4 * time.Hour)
+	if got := decide(); got.admitted || got.reason != contributorAdmissionReasonMergedPRClaim {
+		t.Fatalf("newer claim still holds: admitted=%v reason=%q; want merged_pr_claim", got.admitted, got.reason)
+	}
+	claim.FirstObservedAt = observed
+	claim.Closing = true
+	if got := decide(); got.admitted || got.reason != contributorAdmissionReasonMergedPRClaim {
+		t.Fatalf("closing merge still holds: admitted=%v reason=%q; want merged_pr_claim", got.admitted, got.reason)
+	}
+	claim.Closing = false
+	server.deps.IssueClaimed = func(r string, n int) (ghpkg.IssueClaim, bool) {
+		switch {
+		case n == issue && r == repo:
+			return claim, true
+		case n == issue && r == "pluk":
+			open := claim
+			open.PRNumber, open.MergedPR, open.Source = 629, false, ""
+			return open, true
+		default:
+			return ghpkg.IssueClaim{}, false
+		}
+	}
+	if got := decide(); got.admitted || got.reason != contributorAdmissionReasonOpenPRClaim {
+		t.Fatalf("open PR still holds: admitted=%v reason=%q; want open_pr_claim", got.admitted, got.reason)
 	}
 }
 

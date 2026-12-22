@@ -85,6 +85,11 @@ import (
 // reconciler needs it.
 type IssueStagePolicy struct {
 	Enabled bool
+	// CoveredKeepOpen keeps an open issue at stage/040-covered-by-pr after
+	// every covering PR merged, instead of restaging it per its remaining
+	// ask (governor.labels.stage.covered_keep_open,
+	// hivecommons/hive#25910). Default false: the restage runs.
+	CoveredKeepOpen bool
 	// Dwell overrides the stage table's expected dwell per stage slug.
 	Dwell map[string]time.Duration
 	// AgentNames are this hive's agent names. A `hive/claimed-by-<agent>`
@@ -166,6 +171,12 @@ type IssueStageResult struct {
 	// 010-actionable instead of letting a stale stage/020-claimed stand
 	// (fallBackStaleClaimStage).
 	ClaimStageFallbacks int
+	// CoversRestaged counts issues whose stale claimed_by_pr cover was
+	// released because every covering PR ended (merged or closed unmerged)
+	// and none is open, so the stage was re-derived from the remaining ask
+	// instead of parking at 040 forever (releaseEndedCoverStage,
+	// hivecommons/hive#25910).
+	CoversRestaged int
 	// StageBackfilled counts writes that gave an open issue its first stage
 	// label — an issue the pass had left stageless (held, blocked, a
 	// standing tracker, work decided for a person, or sidelined by the
@@ -820,6 +831,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.ClaimStageFallbacks++
 		}
 		in = client.withLedgerCover(in)
+		if client.releaseEndedCoverStage(&in, policy, logger) {
+			res.CoversRestaged++
+		}
 		d := issueStageDecision(in, prStage)
 		stage, covered, reason := d.Stage, d.Covered, d.Reason
 		var want stagelabels.Desired

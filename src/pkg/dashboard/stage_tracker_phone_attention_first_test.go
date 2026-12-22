@@ -20,6 +20,7 @@ func TestStageTrackerPhoneAttentionFirstJS(t *testing.T) {
 		"const window = {};",
 		jsConstLine(t, html, "STAGE_TRACKER_PAGE_SIZES"),
 		jsConstLine(t, html, "STAGE_TRACKER_DEFAULT_PAGE_SIZE"),
+		jsConstLine(t, html, "STAGE_TRACKER_MS_PER_HOUR"),
 		jsConstLine(t, html, "STAGE_TRACKER_AGE_MS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ATTENTION_STAGES"),
 		jsConstLine(t, html, "STAGE_TRACKER_SORTS"),

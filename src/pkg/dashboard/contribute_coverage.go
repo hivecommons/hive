@@ -185,10 +185,16 @@ func relayClankerItemsLocked(c *ContributorConnection) []FrontendClankerAgentIte
 		seen[key] = true
 		items = append(items, frontendClankerItem(t, fallbackKind))
 	}
-	add(c.currentTask, "task")
+	// Fix tasks first: when the primary task and a fix task share a target
+	// (a review or eval assignment on the same PR the relay is also fixing),
+	// the fix-pr row must win the per-target dedupe. The roster is the board
+	// chip's input, and a primary-task row there would report the runner as
+	// anything-but-the-fixer — the same first-match masking the holder
+	// lookup guards against (stageTrackerRunHolderFor).
 	for _, t := range c.fixTasks {
 		add(t, "fix-pr")
 	}
+	add(c.currentTask, "task")
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Repo != items[j].Repo {
 			return items[i].Repo < items[j].Repo
@@ -260,8 +266,16 @@ func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAg
 	if url == "" {
 		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
 	}
+	// The state word is the runner's work, not its transport: a fix-pr task
+	// is remediation, and the board's PR-in-progress chevron calls the same
+	// pickup "Remediating". Keeping the two words equal is what lets an
+	// operator match a board chip to a row in the left menu.
+	state := "working"
+	if kind == taskKindFixPR {
+		state = codeStateRemediating
+	}
 	return FrontendClankerAgentItem{
-		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",
+		Repo: t.Repo, Number: t.Number, Kind: kind, State: state,
 		Title: t.Title, URL: url, TaskID: t.TaskID,
 	}
 }
