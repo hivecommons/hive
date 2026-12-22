@@ -457,7 +457,10 @@ test('old CSS/token geometry and accessible styled help are reused; no external 
   assert.doesNotMatch(source('tracker-preparation'), /setInterval|setTimeout|fetch\(|\.merge_train\s*=/);
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   assert.match(css, /\.ham-train-chip \{.*padding: 0 0\.6em;.*border-radius: var\(--r-pill\); line-height: 1\.6/);
-  assert.match(css, /\.ham-row\.ham-train::before \{.*left: calc\(var\(--sp-2\) \+ 2px\)/);
+  // The train rail keeps its 2px offset from the row's reserved left
+  // channel (--ham-tab-w, the HAM row left-edge tab band), not from the
+  // row edge itself: the tab appearing or disappearing must not move it.
+  assert.match(css, /\.ham-row\.ham-train::before \{.*left: calc\(var\(--ham-tab-w\) \+ var\(--sp-2\) \+ 2px\)/);
   assert.match(css, /\.ham-preparation-comment \{ animation: none; \}/);
   const template = fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8');
   assert.doesNotMatch(template, /id="activity-monitor-preparation"/);
