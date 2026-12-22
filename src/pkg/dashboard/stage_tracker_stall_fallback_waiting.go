@@ -1,6 +1,10 @@
 package dashboard
 
-import "github.com/hivecommons/hive/pkg/escalation"
+import (
+	"time"
+
+	"github.com/hivecommons/hive/pkg/escalation"
+)
 
 // stallFallbackAlreadyAsksPerson reports a tracker row the needs-human stall
 // fallback must leave alone because it already asks a person: it carries
@@ -23,4 +27,9 @@ func stallFallbackAlreadyAsksPerson(it StageTrackerItem) bool {
 		return false
 	}
 	return true
+}
+
+// stallFallbackWaitsOnActiveCI: stub, replaced by the fix.
+func stallFallbackWaitsOnActiveCI(it StageTrackerItem, reason string, now time.Time) bool {
+	return false
 }
