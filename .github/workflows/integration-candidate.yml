@@ -727,6 +727,9 @@ jobs:
     - name: hive-snapshot.service does not execute planted code (#5483)
       working-directory: .
       run: bash src/deploy/test_hive_snapshot_unit_contract.sh
+    - name: Snapshot publisher failure signal reaches the health surface (#26070)
+      working-directory: .
+      run: bash src/deploy/test_hive_snapshot_failure_signal.sh
     - name: hive-deploy.service does not root-install planted code (#5936)
       working-directory: .
       run: bash src/deploy/test_hive_deploy_unit_contract.sh
