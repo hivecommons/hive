@@ -214,6 +214,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 	if !ok {
 		return nil, filtered
 	}
+	// ORDER: the rows are walked in the lane's own offer order, the one
+	// clankerUnclaimedLane builds for the REST lane (operator pin, end-user,
+	// priority tier, age), and never in an order of this file's own. The
+	// priority-items arrangement of hivecommons/hive#26224 (a counted star, a
+	// listed end user, a high-priority label, then oldest first, with its
+	// ordinary-item guard) is applied inside clankerUnclaimedLane, so this
+	// hand-out follows it with no change here once that lands.
 	items, _ := s.issueLanePage(snap, role, 0)
 
 	inQueue := map[string]bool{}
