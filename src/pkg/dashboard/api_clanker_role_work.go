@@ -1356,9 +1356,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 			// until the process has been up for the boot grace (and a whole
 			// holder grace), so a restart does not release the claims it
 			// just read back from the ledger.
-			if !s.startedAt.IsZero() {
-				st.startedAt = s.startedAt
-			}
+			st.startedAt = s.startedAt
 			st.bootGraceSource = func() time.Duration { return clankerLaneHolderBootGraceFromConfig(s.laneConfig()) }
 			// The presence window. With a claim TTL shorter than it (the
 			// default 60 s beside 15 minutes) the TTL prune is what ends a
@@ -1460,7 +1458,13 @@ func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 			// being worked: that worker is the claim's holder.
 			return true
 		}
-		if instance != "" && rec.Instance != instance {
+		if instance == "" {
+			// The holder is the login itself: any unexpired row of the
+			// login for the role is the holder heartbeating, whatever it
+			// lists.
+			return true
+		}
+		if rec.Instance != instance {
 			// Another worker's row: it says nothing about this holder.
 			continue
 		}

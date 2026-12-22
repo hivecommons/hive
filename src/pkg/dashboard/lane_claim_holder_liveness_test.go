@@ -299,6 +299,24 @@ func TestLaneHolderLiveIsPerInstance(t *testing.T) {
 				st.Announce("kellyaa", "scanner", "w2", nil, true, time.Minute)
 			},
 		},
+		{
+			name: "login holder: a row of the login working another item is still the login heartbeating", holder: "kellyaa", want: true,
+			seed: func(st *externalWorkerPresenceStore) {
+				st.Announce("kellyaa", "scanner", "w2", []externalWorkerPresenceItem{{Repo: repo, Number: 999, State: "working"}}, true, time.Minute)
+			},
+		},
+		{
+			name: "login holder: another role's row is not", holder: "kellyaa",
+			seed: func(st *externalWorkerPresenceStore) {
+				st.Announce("kellyaa", "reviewer", "w2", nil, true, time.Minute)
+			},
+		},
+		{
+			name: "instance holder: its own row working another item is not this claim", holder: "kellyaa#w1",
+			seed: func(st *externalWorkerPresenceStore) {
+				st.Announce("kellyaa", "scanner", "w1", []externalWorkerPresenceItem{{Repo: repo, Number: 999, State: "working"}}, true, time.Minute)
+			},
+		},
 		{name: "a holder with an empty login is nobody", holder: "#w1", relay: true},
 	}
 	for _, tc := range cases {

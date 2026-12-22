@@ -732,9 +732,12 @@ The claim has a full lifecycle, not just an acquisition:
 
 - A worker that dies mid-turn stops renewing, and its claim is gone the
   moment the TTL lapses: the next claim of that item succeeds immediately —
-  expiry-based takeover, no operator action and no manual cleanup. The TTL
-  is the only bound on how long a dead holder can keep an item away, which
-  is why it is short by default. Until something prunes it, the lapsed
+  expiry-based takeover, no operator action and no manual cleanup. With the
+  default configuration the TTL is the bound on how long a dead holder can
+  keep an item away, which is why it is short by default; when the TTL is
+  configured longer than the presence window, a holder that has stopped
+  renewing and has no live presence is released sooner, with reason
+  `holder_not_live` (see above). Until something prunes it, the lapsed
   record stays on the row with its past `claim_expires_at` — a stale record,
   visibly takeable. The next claim, renew or release of ANY item prunes every
   lapsed record, so the row may read `claimed_by` `-` for an item that is
@@ -1470,8 +1473,13 @@ The worker also announces itself through
 `POST /api/contribute/worker-presence` for its whole life
 (`HIVE_SCANNER_PRESENCE=0` disables it), so an idle scanner shows up in
 All agents as a runner with no active items, exactly as a reviewer farm
-worker does. Presence is display only; it is never a claim or a liveness
-signal.
+worker does. Presence is display only and is never a claim, with one
+exception: once a lane claim's last renewal is older than the presence window
+(possible only when `hub.clanker_lane_claim_ttl_s` is configured longer than
+that window), the worker's own unexpired presence row is what keeps the claim
+from being released as `holder_not_live`. A worker that renews its claim is
+never released that way, so disabling presence is safe at the default TTL; on
+a hive with a TTL longer than the presence window, leave presence on.
 
 ## New work is shared round-robin across contributors
 
