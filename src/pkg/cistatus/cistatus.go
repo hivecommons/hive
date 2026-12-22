@@ -32,12 +32,16 @@ const (
 
 // CutRequiredCheckMissing returns the missing context named by a
 // required-check-missing reason, in either its bare or its drift-refined
-// (`-unpublished`) form, and whether the reason had that shape.
+// (`-unpublished`) form, and whether the reason had that shape. A reason
+// without either prefix cuts to the empty string, never to itself.
 func CutRequiredCheckMissing(reason string) (string, bool) {
+	if missing, ok := strings.CutPrefix(reason, RequiredCheckMissingUnpublishedPrefix); ok {
+		return missing, true
+	}
 	if missing, ok := strings.CutPrefix(reason, RequiredCheckMissingPrefix); ok {
 		return missing, true
 	}
-	return strings.CutPrefix(reason, RequiredCheckMissingUnpublishedPrefix)
+	return "", false
 }
 
 // IsRequiredCheckMissing reports whether reason is a required-check-missing
