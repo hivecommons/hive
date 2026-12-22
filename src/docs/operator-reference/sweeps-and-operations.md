@@ -144,8 +144,10 @@ and reason class, edited in place for a new head or changed reason (re-nudged
 once after `governor.labels.stage.contributor_nudge.renudge_interval`,
 default = `auto_merge.nudge_repeat_after`, 72h; cap 2 per reason) and, for a contributor whose relay heartbeat is
 within `governor.labels.stage.presence_window` (default 15m), pushes a `fix-pr`
-interrupt to their relay session, bounded by the per-contributor fix budget
-(`contribute.max_parallel_fixes` / `contribute.min_focus_window`).
+interrupt to their relay session, bounded by the fix budget:
+`contribute.max_parallel_fixes` caps the fix sub-sessions each relay
+connection may hold (a contributor running several relays can hold that many
+on each), while `contribute.min_focus_window` stays per contributor.
 `governor.labels.stage.contributor_nudge.enabled: false` turns the nudge and
 the relay task off. The nudge and the adoption below apply to `author/clanker`
 PRs only; human- and hive-authored PRs just wait at 072. A red PR whose author

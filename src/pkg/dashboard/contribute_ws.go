@@ -1805,8 +1805,9 @@ type ContributeWSHub struct {
 	clankerReviewQueue  func(time.Time) ([]ghpkg.ReviewQueueEntry, error)
 	clankerReviewSubmit func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
 	clankerReviewRun    func(func())
-	// fixSched is the per-contributor red-PR fix scheduler behind stage 072
-	// (hivecommons/hive#12436; contribute_fixqueue.go). fixOwners maps a
+	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
+	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
+	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
 	// lower-cased username to the PR keys in their queue so Resolve can find
 	// the owner without a GitHub call. fixDispatched is a test hook.
 	fixQueueMu    sync.Mutex
@@ -1830,8 +1831,9 @@ type ContributeWSHub struct {
 	// `ready`) could both read an empty slot set and book two fix tasks for
 	// one connection's capacity (hivecommons/hive#25905). The send stays
 	// inside the lock so the next pass sees the task the last one booked. It
-	// is the outermost fix lock: c.mu, fixSendMu and the scheduler are taken
-	// under it, never it under them.
+	// is the outermost fix lock: c.mu, fixSendMu, fixQueueMu, h.mu.RLock
+	// (heldFixTaskIDs walks h.connections) and the scheduler are taken under
+	// it, never it under them.
 	fixDispatchMu sync.Mutex
 	// directionRequests is the recorded author-direction store
 	// requeueDirectedWork reads. Nil means the process-wide
