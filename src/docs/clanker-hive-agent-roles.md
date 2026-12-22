@@ -384,12 +384,25 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
 `limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
 seconds a claim taken from this lane lasts without renewal; renew at a third
-of it rather than at a compiled-in interval. A claim also ends before its TTL
-when its holder has no live presence — no relay heartbeat and no
-worker-presence row naming the item (hivecommons/hive#25724): the lane
-listing and the cleanup tick release it with reason `holder_not_live`, a renew
-from that holder is refused `not_held`, and a fresh claim takes the item, so
-an external worker that holds a claim must keep heartbeating. Each item has
+of it rather than at a compiled-in interval. A claim whose holder stops renewing
+can also end before its TTL (hivecommons/hive#25724): once its last renewal is
+older than the presence window and the holder has no live presence, the lane
+listing and the cleanup tick release it with reason `holder_not_live`.
+Renewing is itself proof of life, so a holder that keeps renewing is never
+released this way, and with the default TTL (shorter than the presence window)
+the TTL alone ends a dead holder's claim. Presence is per worker: a
+`login#instance` holder is live through that instance's own worker-presence
+row, or a row of the same login and role naming the item as being worked - a
+sibling pod's heartbeat or the login's relay does not count - while a bare
+login is live through a relay heartbeat or any row of the login for the role.
+A hive that has just restarted judges no holder absent for
+`hub.clanker_lane_holder_boot_grace_s` seconds (default 300): presence is in
+memory and empty after a restart, while claims are read back from the ledger.
+An item whose holders keep vanishing is backed off: the first
+`holder_not_live` release re-offers it at once, and from the second
+consecutive one a claim of it answers `backing_off` until `not_before` (1
+minute, doubling to a 15 minute cap; a holder's own release clears the count).
+Each item has
 `source`, `role`, `repo`, `number`, `title`, `url`, `lane`, `claim_key`, and,
 while another worker holds a live claim, `claimed_by`, `claimed_since` (when
 the holder took it, RFC 3339) and `claim_expires_at`.
@@ -764,6 +777,22 @@ status is one of:
 - `held`: another worker holds it. The answer is `409` and names `held_by` and
   `expires_at`.
 - `not_held`: there was no claim to renew or release.
+- `item_gone`: on a renew, the claimed item is no longer open work - it closed
+  or merged. The answer is `409` and the claim is released by it, with reason
+  `item_gone` in the release audit, so it stops counting against the worker's
+  capacity and the login's `max_runners` at once (hivecommons/hive#25952).
+  The lane listing and the cleanup tick release such a claim the same way
+  even if the worker never renews. An item counts as gone only when the last
+  enumeration ran after the claim was taken, is not a copy restored at startup
+  or a last-good copy for the item's repository, lists something open, does
+  not list the item, and the role's lane no longer carries it either. An item
+  that is still enumerated - a judged head, a pushed head whose checks are
+  running, an issue the hive withholds - keeps renewing until the holder
+  releases it. `bin/lib/lane-claims.sh` keeps beating on a status it does not
+  know, and its next heartbeat answers `not_held`, which stops it.
+- `backing_off`: on a claim, the item's previous holders vanished mid-work
+  more than once. The answer is `409` with `not_before` and `attempts`; pick
+  another item.
 - `not_in_lane`: the item is not in the role's lane now. On the reviewer lane,
   an item that is in the review queue but withheld from the caller also
   answers `not_in_lane`, with `withheld_reason` set to the code its row carries

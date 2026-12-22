@@ -419,6 +419,22 @@ type clankerLaneClaimStore struct {
 	// grace. The server wires this to the live presence window; zero means
 	// judge immediately (a directly built store in a test).
 	holderGrace time.Duration
+	// startedAt is when this process came up (zero for a store built
+	// directly: it has always been up), and bootGrace how long after it the absence of
+	// presence proves nothing. Presence is in memory and process-local: it is
+	// empty after a restart and never holds a sibling process's heartbeats,
+	// while the claims are read back from the shared ledger. A holder is
+	// therefore judged absent only by a process that has been up long enough
+	// to have seen it (canJudgeHoldersLocked). bootGraceSource, when set, is
+	// the live configured value (hub.clanker_lane_holder_boot_grace_s).
+	startedAt       time.Time
+	bootGrace       time.Duration
+	bootGraceSource func() time.Duration
+	// deadHolders counts, per item, the releases the hive made because the
+	// holder vanished, with the instant the item may be claimed again: an
+	// item that keeps killing its worker is backed off instead of being
+	// re-offered every claim lifetime forever. Persisted with the claims.
+	deadHolders map[string]clankerLaneDeadHolder
 	// settled suppresses an item released after a push until its head moves
 	// or settleWindow elapses, so the next poll cannot hand the same relay
 	// the work it just pushed (CI/review own it in between).
@@ -482,6 +498,7 @@ func newClankerLaneClaimStore() *clankerLaneClaimStore {
 		settled:       map[string]clankerLaneSettlement{},
 		settleWindow:  clankerLaneSettleWindow,
 		releaseLogMax: clankerLaneReleaseLogMax,
+		deadHolders:   map[string]clankerLaneDeadHolder{},
 	}
 }
 
@@ -509,6 +526,17 @@ func clankerLaneClaimTTLFromConfig(cfg *config.Config) time.Duration {
 	}
 	if secs < config.MinClankerLaneClaimTTLS {
 		secs = config.MinClankerLaneClaimTTLS
+	}
+	return time.Duration(secs) * time.Second
+}
+
+// clankerLaneHolderBootGraceFromConfig resolves how long after process start a
+// lane-claim holder's missing presence is not evidence that it is gone
+// (hub.clanker_lane_holder_boot_grace_s), applying the documented default.
+func clankerLaneHolderBootGraceFromConfig(cfg *config.Config) time.Duration {
+	secs := config.DefaultClankerLaneHolderBootGraceS
+	if cfg != nil && cfg.Hub.ClankerLaneHolderBootGraceS > 0 {
+		secs = cfg.Hub.ClankerLaneHolderBootGraceS
 	}
 	return time.Duration(secs) * time.Second
 }
@@ -561,12 +589,26 @@ func lastActivity(c clankerLaneClaim) time.Time {
 	return c.ClaimedAt
 }
 
-// claimInFlightLocked reports whether a claim is one a live worker holds: its
-// holder has live presence, or the claim is too young to judge (a worker that
-// just claimed may not have heartbeated yet). A nil liveness predicate keeps
-// the historical TTL-only reading. The caller holds st.mu.
+// claimInFlightLocked reports whether a claim is one a live worker holds. A
+// claim is judged NOT in flight only when every one of these holds:
+//
+//   - there is a presence authority at all (a nil predicate keeps the
+//     historical TTL-only reading);
+//   - this process is in a position to have observed the holder
+//     (canJudgeHoldersLocked: past the boot grace and up for a whole holder
+//     grace);
+//   - the claim's last renewal, read from the SHARED ledger, is older than the
+//     holder grace. Renewing is itself proof of life: a holder that keeps its
+//     heartbeat going is never judged by presence, whichever process serves
+//     the renewals and whether or not it announces presence at all;
+//   - the presence authority reads the holder absent.
+//
+// The caller holds st.mu.
 func (st *clankerLaneClaimStore) claimInFlightLocked(now time.Time, claim clankerLaneClaim) bool {
 	if st == nil || st.holderLive == nil {
+		return true
+	}
+	if !st.canJudgeHoldersLocked(now) {
 		return true
 	}
 	if grace := st.holderGraceEffective(); grace > 0 && now.Sub(lastActivity(claim)) < grace {
@@ -575,32 +617,149 @@ func (st *clankerLaneClaimStore) claimInFlightLocked(now time.Time, claim clanke
 	return st.holderLive(claim.Role, claim.Holder, claim.Repo, claim.Number)
 }
 
-// holderGraceEffective is how long after a claim is taken or renewed it is
-// exempt from the presence test. The server wires holderGrace to the presence
-// window (how stale a heartbeat may be before its holder reads absent), but a
-// grace that outlives the claim TTL can never elapse — pruneLocked deletes the
-// claim at its TTL first — which left the presence leg inert at the default
-// 60 s claim TTL beside a 15 min window. The grace is therefore capped at half
-// the live TTL, so the presence test binds inside the claim's own lifetime; a
-// live holder renews at a third of the TTL, so its claim is always inside the
-// grace and never judged mid-renewal. The full presence window still applies
-// unchanged whenever it is the shorter of the two.
-func (st *clankerLaneClaimStore) holderGraceEffective() time.Duration {
-	grace := st.holderGrace
-	if ttl := st.claimTTL(); ttl > 0 && grace > ttl/2 {
-		return ttl / 2
+// canJudgeHoldersLocked reports whether this process may read a holder's
+// missing presence as evidence it is gone. Worker presence and relay
+// heartbeats live in this process's memory only, so right after a start they
+// are empty for every holder while the claims come back from the ledger:
+// judging then would release every restored claim on the first poll after
+// each upgrade and hand live work to a second worker. The process must have
+// been up for the boot grace AND for a whole holder grace, so a holder that
+// heartbeats at its normal cadence has had time to be seen here. The caller
+// holds st.mu.
+func (st *clankerLaneClaimStore) canJudgeHoldersLocked(now time.Time) bool {
+	wait := st.bootGraceEffective()
+	if grace := st.holderGraceEffective(); grace > wait {
+		wait = grace
 	}
-	return grace
+	return now.Sub(st.startedAt) >= wait
 }
 
-// releaseDeadClaimLocked drops one claim whose holder has no live presence and
-// records the release, so the lane audit explains why the item came back on
-// offer. The caller holds st.mu.
-func (st *clankerLaneClaimStore) releaseDeadClaimLocked(now time.Time, key string, claim clankerLaneClaim) clankerLaneReleaseRecord {
+// bootGraceEffective is the live boot grace: the configured source when there
+// is one, else the fixed value (zero for a store built directly).
+func (st *clankerLaneClaimStore) bootGraceEffective() time.Duration {
+	if st.bootGraceSource != nil {
+		if grace := st.bootGraceSource(); grace >= 0 {
+			return grace
+		}
+	}
+	return st.bootGrace
+}
+
+// holderGraceEffective is how long after a claim is taken or renewed it is
+// exempt from the presence test: the presence window the server wired. It is
+// deliberately NOT shortened to fit inside the claim TTL. An earlier revision
+// capped it at half the TTL so the presence test would bind at the default
+// 60 s TTL; a worker renews at a third of the TTL, so that cap released a
+// LIVE holder after a single missed renewal whenever presence read absent.
+// With a TTL shorter than the presence window the TTL is the bound on a dead
+// holder, as it always was (pruneLocked), and the presence test only binds
+// when an operator configures a TTL longer than the presence window.
+func (st *clankerLaneClaimStore) holderGraceEffective() time.Duration {
+	return st.holderGrace
+}
+
+// clankerLaneDeadHolder is the dead-holder history of one item, in the fix
+// queue's vocabulary (fixqueue.Item): Attempts counts the releases the hive
+// made because the item's holder vanished, NotBefore is when the item may be
+// claimed again, and At is the last such release.
+type clankerLaneDeadHolder struct {
+	Attempts  int       `json:"attempts"`
+	NotBefore time.Time `json:"not_before,omitzero"`
+	At        time.Time `json:"at"`
+}
+
+const (
+	// clankerLaneDeadHolderBackoffBase is the backoff booked on the SECOND
+	// consecutive dead-holder release of one item; it doubles with each
+	// further one. The first release books none: one worker dying (an evicted
+	// pod, a dropped relay) is ordinary and the item should be re-offered at
+	// once, but an item whose holder vanishes again and again is more likely
+	// killing its workers than unlucky.
+	clankerLaneDeadHolderBackoffBase = time.Minute
+	// clankerLaneDeadHolderBackoffMax bounds the doubling.
+	clankerLaneDeadHolderBackoffMax = 15 * time.Minute
+	// clankerLaneDeadHolderForget is how long after the last dead-holder
+	// release an item's count is kept. A holder's own release clears it at
+	// once (somebody survived the item).
+	clankerLaneDeadHolderForget = time.Hour
+	// clankerLaneDeadHolderFreeAttempts is how many dead-holder releases of
+	// one item are re-offered with no backoff.
+	clankerLaneDeadHolderFreeAttempts = 1
+	// clankerLaneStatusBackingOff is the claim refusal for an item in a
+	// dead-holder backoff.
+	clankerLaneStatusBackingOff = "backing_off"
+)
+
+// clankerLaneDeadHolderBackoff is the backoff after the attempts-th
+// consecutive dead-holder release of one item.
+func clankerLaneDeadHolderBackoff(attempts int) time.Duration {
+	if attempts <= clankerLaneDeadHolderFreeAttempts {
+		return 0
+	}
+	backoff := clankerLaneDeadHolderBackoffBase
+	for i := clankerLaneDeadHolderFreeAttempts + 1; i < attempts; i++ {
+		backoff *= 2
+		if backoff >= clankerLaneDeadHolderBackoffMax {
+			return clankerLaneDeadHolderBackoffMax
+		}
+	}
+	return backoff
+}
+
+// noteDeadHolderLocked counts one dead-holder release of key and books the
+// backoff. The caller holds st.mu.
+func (st *clankerLaneClaimStore) noteDeadHolderLocked(now time.Time, key string) {
+	if st.deadHolders == nil {
+		st.deadHolders = map[string]clankerLaneDeadHolder{}
+	}
+	rec := st.deadHolders[key]
+	if !rec.At.IsZero() && now.Sub(rec.At) >= clankerLaneDeadHolderForget {
+		rec = clankerLaneDeadHolder{}
+	}
+	rec.Attempts++
+	rec.At = now
+	rec.NotBefore = now.Add(clankerLaneDeadHolderBackoff(rec.Attempts))
+	st.deadHolders[key] = rec
+}
+
+// deadHolderBackoffLocked returns key's dead-holder record while its backoff
+// is still running. The caller holds st.mu.
+func (st *clankerLaneClaimStore) deadHolderBackoffLocked(now time.Time, key string) (clankerLaneDeadHolder, bool) {
+	rec, ok := st.deadHolders[key]
+	if !ok || !now.Before(rec.NotBefore) {
+		return clankerLaneDeadHolder{}, false
+	}
+	return rec, true
+}
+
+// deadHolderBackoff is deadHolderBackoffLocked for a handler: the record
+// behind a backing_off refusal, so the answer can say when to come back.
+func (st *clankerLaneClaimStore) deadHolderBackoff(role, repo string, number int) (clankerLaneDeadHolder, bool) {
+	if st == nil {
+		return clankerLaneDeadHolder{}, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshIfChangedLocked()
+	return st.deadHolderBackoffLocked(st.now(), clankerLaneClaimKey(role, repo, number))
+}
+
+// releaseDeadClaimLocked is the ONE path by which the hive itself gives a
+// claim up - because its holder has no live presence
+// (clankerLaneReleaseHolderAbsent) or because its item is gone
+// (clankerLaneReleaseItemGone, clanker_lane_claims_gone.go). It drops the
+// claim and records the release with its reason, so the lane audit explains
+// why the claim ended. A vanished holder is counted against the item
+// (noteDeadHolderLocked); a gone item is not, nothing about it failed. The
+// caller holds st.mu and persists.
+func (st *clankerLaneClaimStore) releaseDeadClaimLocked(now time.Time, key string, claim clankerLaneClaim, reason string) clankerLaneReleaseRecord {
 	delete(st.claims, key)
 	rec := clankerLaneReleaseRecord{
 		Role: claim.Role, Repo: normalizeClankerLaneRepo(claim.Repo), Number: claim.Number,
-		Holder: claim.Holder, Reason: clankerLaneReleaseHolderAbsent, At: now,
+		Holder: claim.Holder, Reason: reason, At: now,
+	}
+	if reason == clankerLaneReleaseHolderAbsent {
+		st.noteDeadHolderLocked(now, key)
 	}
 	st.recordReleaseLocked(rec)
 	return rec
@@ -627,6 +786,17 @@ func (st *clankerLaneClaimStore) SweepStaleHolders(now time.Time) []clankerLaneR
 	return st.releaseDeadClaimsLedgerLocked(now, nil)
 }
 
+// holderAbsentLocked is the dead-holder rule as a release decision for
+// releaseClaimsLedgerLocked. The caller holds st.mu.
+func (st *clankerLaneClaimStore) holderAbsentLocked(now time.Time, match func(key string, claim clankerLaneClaim) bool) func(string, clankerLaneClaim) (string, bool) {
+	return func(key string, claim clankerLaneClaim) (string, bool) {
+		if match != nil && !match(key, claim) {
+			return "", false
+		}
+		return clankerLaneReleaseHolderAbsent, !st.claimInFlightLocked(now, claim)
+	}
+}
+
 // anyDeadClaimLocked reports whether a held claim match accepts (nil accepts
 // every claim) has a holder with no live presence. It mutates nothing, so a
 // read path can ask it on the state refreshIfChangedLocked left. The caller
@@ -644,16 +814,25 @@ func (st *clankerLaneClaimStore) anyDeadClaimLocked(now time.Time, match func(ke
 }
 
 // releaseDeadClaimsLedgerLocked releases every claim match accepts (nil
-// accepts every claim) whose holder has no live presence, as a ledger
-// mutation: it takes the ledger's file lock, which re-reads the file, prunes,
-// judges each claim again on that fresh state and persists the releases. It
-// is how a path that found a dead claim WITHOUT the ledger lock (a lane read,
-// the sweep's first look) gives it up: a release left in memory only would be
-// undone by the next re-read of the file and never reach a sibling process.
-// When the lock cannot be taken the release stays process-local, exactly as a
-// claim, renew or release does (lockLedgerLocked). The caller holds st.mu and
-// must NOT already hold the ledger lock.
+// accepts every claim) whose holder has no live presence. See
+// releaseClaimsLedgerLocked for the ledger contract. The caller holds st.mu
+// and must NOT already hold the ledger lock.
 func (st *clankerLaneClaimStore) releaseDeadClaimsLedgerLocked(now time.Time, match func(key string, claim clankerLaneClaim) bool) []clankerLaneReleaseRecord {
+	return st.releaseClaimsLedgerLocked(now, st.holderAbsentLocked(now, match))
+}
+
+// releaseClaimsLedgerLocked releases every claim dead names, with the reason
+// dead gives, as ONE ledger mutation: it takes the ledger's file lock, which
+// re-reads the file, prunes, asks dead about each claim again on that fresh
+// state and persists the releases. It is how a path that found a claim to
+// give up WITHOUT the ledger lock (a lane read, a sweep's first look, a
+// decision taken outside the store) releases it: a release left in memory
+// only would be undone by the next re-read of the file and never reach a
+// sibling process. When the lock cannot be taken the release stays
+// process-local, exactly as a claim, renew or release does
+// (lockLedgerLocked). The caller holds st.mu and must NOT already hold the
+// ledger lock.
+func (st *clankerLaneClaimStore) releaseClaimsLedgerLocked(now time.Time, dead func(key string, claim clankerLaneClaim) (reason string, release bool)) []clankerLaneReleaseRecord {
 	unlockLedger := st.lockLedgerLocked()
 	if unlockLedger != nil {
 		defer unlockLedger()
@@ -661,13 +840,11 @@ func (st *clankerLaneClaimStore) releaseDeadClaimsLedgerLocked(now time.Time, ma
 	st.pruneLocked(now)
 	var out []clankerLaneReleaseRecord
 	for key, claim := range st.claims {
-		if match != nil && !match(key, claim) {
+		reason, release := dead(key, claim)
+		if !release {
 			continue
 		}
-		if st.claimInFlightLocked(now, claim) {
-			continue
-		}
-		out = append(out, st.releaseDeadClaimLocked(now, key, claim))
+		out = append(out, st.releaseDeadClaimLocked(now, key, claim, reason))
 	}
 	if len(out) > 0 {
 		st.persistLocked()
@@ -727,24 +904,31 @@ func (st *clankerLaneClaimStore) ClaimFleetCapped(role, repo string, number int,
 	key := clankerLaneClaimKey(role, repo, number)
 	normRole := normalizeAgentRole(role)
 	if existing, ok := st.claims[key]; ok {
-		if !st.claimInFlightLocked(now, existing) {
-			// The holder is gone: the claim is not in flight, so a new
-			// claimant may take it. The release is recorded below.
-			st.releaseDeadClaimLocked(now, key, existing)
-			// Persisted here, under the ledger lock this method already
-			// holds, because the take below can still be refused at a cap:
-			// the release must reach the ledger either way.
-			st.persistLocked()
-		} else if !strings.EqualFold(existing.Holder, holder) {
-			blocked := existing
-			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder), false
-		} else {
+		if strings.EqualFold(existing.Holder, holder) {
+			// The holder asking for its own item again IS its proof of life:
+			// it is renewed, never judged by presence.
 			existing.ExpiresAt = now.Add(st.claimTTL())
 			existing.RenewedAt = now
 			st.claims[key] = existing
 			st.persistLocked()
 			return existing, "renewed", nil, st.countByHolderLocked(normRole, holder), false
 		}
+		if st.claimInFlightLocked(now, existing) {
+			blocked := existing
+			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder), false
+		}
+		// The other holder is gone: the claim is not in flight, so a new
+		// claimant may take it. Persisted here, under the ledger lock this
+		// method already holds, because the take below can still be refused
+		// (a cap, a dead-holder backoff): the release must reach the ledger
+		// either way.
+		st.releaseDeadClaimLocked(now, key, existing, clankerLaneReleaseHolderAbsent)
+		st.persistLocked()
+	}
+	if _, backingOff := st.deadHolderBackoffLocked(now, key); backingOff {
+		// The item's holders keep vanishing: it is not handed straight to the
+		// next worker (clankerLaneDeadHolderBackoff).
+		return clankerLaneClaim{}, clankerLaneStatusBackingOff, nil, st.countByHolderLocked(normRole, holder), false
 	}
 	running := st.countByHolderLocked(normRole, holder)
 	if instanceLimit > 0 && running >= instanceLimit {
@@ -785,11 +969,8 @@ func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder str
 	if !ok {
 		return clankerLaneClaim{}, "not_held", nil
 	}
-	if !st.claimInFlightLocked(now, existing) {
-		st.releaseDeadClaimLocked(now, key, existing)
-		st.persistLocked()
-		return clankerLaneClaim{}, "not_held", nil
-	}
+	// No presence test here: a renewal by the holder is itself the proof of
+	// life, and a renewal by anyone else changes nothing either way.
 	if !strings.EqualFold(existing.Holder, holder) {
 		blocked := existing
 		return clankerLaneClaim{}, "held", &blocked
@@ -837,16 +1018,16 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	if !ok {
 		return "not_held", nil, false
 	}
-	if !st.claimInFlightLocked(now, existing) {
-		st.releaseDeadClaimLocked(now, key, existing)
-		st.persistLocked()
-		return "not_held", nil, false
-	}
+	// No presence test here: the holder releasing its own claim is alive, and
+	// its release must be recorded (and settle the item) as its own.
 	if !strings.EqualFold(existing.Holder, holder) {
 		blocked := existing
 		return "held", &blocked, false
 	}
 	delete(st.claims, key)
+	// A holder that came back to release the item survived it: the item's
+	// dead-holder count starts over.
+	delete(st.deadHolders, key)
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
 	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown)
@@ -1171,13 +1352,18 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		// the claim TTL remains the only bound there, exactly as before.
 		if s.contributeHub != nil {
 			st.holderLive = s.laneHolderLive
-			// The presence window, capped by holderGraceEffective at half the
-			// live claim TTL: a grace longer than the TTL could never elapse
-			// (pruneLocked deletes the claim first), which left the presence
-			// leg of the sweep inert at the default 60 s TTL beside this 15
-			// minute window. With the cap, the presence test binds inside the
-			// claim's own lifetime; the TTL prune remains the bound for a
-			// holder whose presence simply went stale.
+			// Presence is this process's memory: nothing is judged absent
+			// until the process has been up for the boot grace (and a whole
+			// holder grace), so a restart does not release the claims it
+			// just read back from the ledger.
+			if !s.startedAt.IsZero() {
+				st.startedAt = s.startedAt
+			}
+			st.bootGraceSource = func() time.Duration { return clankerLaneHolderBootGraceFromConfig(s.laneConfig()) }
+			// The presence window. With a claim TTL shorter than it (the
+			// default 60 s beside 15 minutes) the TTL prune is what ends a
+			// dead holder's claim; the presence test binds only when the TTL
+			// is configured longer than the window.
 			st.holderGrace = s.contributeHub.presenceWindow()
 		}
 		s.clankerLaneStore = st
@@ -1216,12 +1402,19 @@ func (s *Server) logClankerLaneStaleRelease(rec clankerLaneReleaseRecord) {
 }
 
 // laneHolderLive reports whether a lane claim holder ("login" or
-// "login#instance") has live presence for role: a relay heartbeat inside the
-// presence window through the hub's Presence source, or an unexpired
-// worker-presence row for the same login/role (and instance, when the holder
-// names one). The two are the sources the lane and the presence roster
-// already read; this only combines them for "is this claim's holder still
-// here?".
+// "login#instance") has live presence for role. The two sources are the ones
+// the lane and the presence roster already read; this only combines them for
+// "is this claim's holder still here?".
+//
+// A holder that names an INSTANCE is one worker process, and only that
+// worker's presence counts: its own unexpired worker-presence row, or a row of
+// the same login and role that names this very item as being worked (the
+// claim admits one holder, so whoever is working it is the holder). Every pod
+// of a farm shares one login, so a relay of that login being online, or a
+// sibling pod's heartbeat, says nothing about this worker - reading either as
+// "live" meant a dead pod's claim was never judged dead. A holder with no
+// instance is the login itself: a relay heartbeat inside the presence window,
+// or any unexpired row of the login for the role.
 func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 	holder = strings.TrimSpace(holder)
 	if s == nil || holder == "" {
@@ -1229,13 +1422,13 @@ func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 	}
 	login, instance := holder, ""
 	if i := strings.Index(holder, "#"); i >= 0 {
-		login, instance = holder[:i], holder[i+1:]
+		login, instance = holder[:i], strings.TrimSpace(holder[i+1:])
 	}
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return false
 	}
-	if s.contributeHub != nil {
+	if instance == "" && s.contributeHub != nil {
 		if p := s.contributeHub.Presence(context.Background(), login); p.Online {
 			return true
 		}
@@ -1252,16 +1445,7 @@ func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 		if wantRole != "" && normalizeAgentRole(rec.Role) != wantRole {
 			continue
 		}
-		// A per-instance row must be this holder's; a login-level row (no
-		// instance) covers every instance of the login.
-		if instance != "" && rec.Instance != "" && rec.Instance != instance {
-			continue
-		}
-		if len(rec.Items) == 0 {
-			// A heartbeat with no work list: presence alone, the row says
-			// nothing against this item.
-			return true
-		}
+		working := false
 		for _, item := range rec.Items {
 			if item.Number != number || !laneRepoMatches(item.Repo, repo) {
 				continue
@@ -1269,6 +1453,20 @@ func (s *Server) laneHolderLive(role, holder, repo string, number int) bool {
 			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
 				continue
 			}
+			working = true
+		}
+		if working {
+			// Somebody of this login and role reports the item itself as
+			// being worked: that worker is the claim's holder.
+			return true
+		}
+		if instance != "" && rec.Instance != instance {
+			// Another worker's row: it says nothing about this holder.
+			continue
+		}
+		if len(rec.Items) == 0 {
+			// The holder's own heartbeat with no work list: presence alone,
+			// the row says nothing against this item.
 			return true
 		}
 	}
@@ -1339,11 +1537,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 	// before the lane answer is built, so the item is offered on this poll
 	// rather than withheld behind a worker that is not there
 	// (hivecommons/hive#25724).
-	if claims := s.clankerLaneClaims(); claims != nil {
-		for _, rec := range claims.SweepStaleHolders(time.Now()) {
-			s.logClankerLaneStaleRelease(rec)
-		}
-	}
+	// A claim whose item closed or merged goes the same way, in the same
+	// sweep (hivecommons/hive#25952).
+	s.sweepLaneClaims(r.Context(), time.Now())
 	limit := clankerLaneWorkDefaultLimit
 	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
 		n, err := strconv.Atoi(v)
@@ -1373,10 +1569,6 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, resp)
 		return
 	}
-	// Claims on items that closed or merged are released before the page is
-	// built, so no row reports a holder for work that no longer exists and
-	// the holder's capacity is free again (hivecommons/hive#25952).
-	s.sweepGoneLaneClaims(r.Context())
 	switch lane.Kind {
 	case clankerLaneReviewQueue:
 		snapshot, err := s.sharedReviewQueueSnapshot()
@@ -1848,7 +2040,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone,
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld && status != clankerLaneStatusItemGone && status != clankerLaneStatusBackingOff,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -1888,6 +2080,13 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		// like the other refusals a worker must stop on.
 		code = http.StatusConflict
 		out["reason"] = "item is no longer open work: it closed, merged or left the enumeration; the claim was released"
+	case clankerLaneStatusBackingOff:
+		// The item's previous holders vanished mid-work more than once: it is
+		// held back for a bounded backoff instead of being handed straight to
+		// the next worker. 409 like the other "pick another item" refusals;
+		// the caller supplies not_before in extra.
+		code = http.StatusConflict
+		out["reason"] = "item is backing off: its previous holders vanished while working it; it is claimable again at not_before"
 	case "no_lane":
 		code = http.StatusConflict
 	}
@@ -2378,6 +2577,12 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// The live claim lifetime, so a worker renews at a fraction of what
 		// the store actually applies instead of guessing a compiled-in value.
 		"claim_ttl_s": int(claims.claimTTL() / time.Second),
+	}
+	if status == clankerLaneStatusBackingOff {
+		if rec, ok := claims.deadHolderBackoff(role, canonicalRepo, req.Number); ok {
+			extra["not_before"] = rec.NotBefore
+			extra["attempts"] = rec.Attempts
+		}
 	}
 	if status == "at_cap" {
 		extra["running"] = running

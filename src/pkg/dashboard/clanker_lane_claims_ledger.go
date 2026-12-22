@@ -50,6 +50,10 @@ type clankerLaneClaimLedgerFile struct {
 	// NoWork are the nothing-to-push outcomes recorded on pull request heads
 	// (clanker_lane_no_work.go), so a restart does not re-offer them.
 	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
+	// DeadHolders is the per-item dead-holder history (attempts and the
+	// backoff's not_before), so a restart or a sibling process applies the
+	// same backoff to an item that keeps losing its holder.
+	DeadHolders map[string]clankerLaneDeadHolder `json:"dead_holders,omitempty"`
 }
 
 // setLedgerPath points the store at its durable ledger file and loads
@@ -124,8 +128,13 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	if settled == nil {
 		settled = map[string]clankerLaneSettlement{}
 	}
+	deadHolders := file.DeadHolders
+	if deadHolders == nil {
+		deadHolders = map[string]clankerLaneDeadHolder{}
+	}
 	st.claims = claims
 	st.settled = settled
+	st.deadHolders = deadHolders
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
 	st.noWork = file.NoWork
 }
@@ -216,12 +225,20 @@ func (st *clankerLaneClaimStore) persistLocked() {
 			}
 		}
 	}
+	// A dead-holder count nobody added to for the forget window is dropped
+	// here, like a lapsed settlement.
+	for k, rec := range st.deadHolders {
+		if st.now().Sub(rec.At) >= clankerLaneDeadHolderForget {
+			delete(st.deadHolders, k)
+		}
+	}
 	data, err := json.MarshalIndent(clankerLaneClaimLedgerFile{
-		Version:  clankerLaneClaimLedgerVersion,
-		Claims:   claims,
-		Settled:  settled,
-		Releases: st.releaseLog,
-		NoWork:   st.noWork,
+		Version:     clankerLaneClaimLedgerVersion,
+		Claims:      claims,
+		Settled:     settled,
+		Releases:    st.releaseLog,
+		NoWork:      st.noWork,
+		DeadHolders: st.deadHolders,
 	}, "", "  ")
 	if err != nil {
 		slog.Error("lane claim ledger marshal failed", "error", err)

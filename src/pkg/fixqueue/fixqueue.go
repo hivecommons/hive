@@ -993,9 +993,19 @@ type InFlightHolder func(holder string) bool
 //   - a dispatch whose lease is still open but whose holder's presence
 //     expired mid-item (a dropped relay whose socket teardown has not run).
 //
-// The released items go back to the global queue with no attempt counted and
-// no backoff: nothing about the PR failed, and the next dispatch may offer it
-// immediately. A dispatch that IS being worked — live by the scheduler's
+// The released items go back to the global queue. A dispatch nobody ever
+// leased goes back with no attempt counted and no backoff: no worker started
+// it, nothing about the PR failed, and the next dispatch may offer it
+// immediately. Neither does a dispatch whose holder is still present and only
+// lost the relay lane that owned it (a dropped socket it reconnected from):
+// that was never an attempt. A dispatch whose lease WAS taken and whose
+// holder has no live presence is different: a worker accepted the fix and
+// then vanished mid-item. That is counted exactly as an
+// expired lease is (ReleaseExpiredLeases): Attempts is incremented and
+// NotBefore set to now plus the retry backoff, so a PR that takes its worker
+// down every time is not handed out again every sweep forever - the caller
+// gives up on relay delivery at its attempt cap, as it does for a fix the
+// relay reported failed. A dispatch that IS being worked — live by the scheduler's
 // reading AND held by a live worker — is kept, so the sweep never opens the
 // duplicate-work hole it exists to close. skip, when non-nil, names dispatch
 // IDs a caller knows are mid-send and must not be recalled. owned, when
@@ -1049,6 +1059,7 @@ func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duratio
 	// needs no callback; the rest are worked only while their holder is live
 	// and a live relay lane owns them.
 	wasSchedLive := map[string]bool{}
+	holderGone := map[string]bool{}
 	release := map[string]bool{}
 	for _, c := range candidates {
 		if skip != nil && skip(c.id) {
@@ -1058,10 +1069,12 @@ func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duratio
 			release[c.id] = true
 			continue
 		}
-		if (alive == nil || alive(c.holder)) && (owned == nil || owned(c.id, c.relayID)) {
+		holderLive := alive == nil || alive(c.holder)
+		if holderLive && (owned == nil || owned(c.id, c.relayID)) {
 			continue
 		}
 		wasSchedLive[c.id] = true
+		holderGone[c.id] = !holderLive
 		release[c.id] = true
 	}
 
@@ -1083,6 +1096,19 @@ func (s *Scheduler) SweepStaleInFlight(now time.Time, unleasedGrace time.Duratio
 		if !wasSchedLive[d.id] && d.liveAt(now, unleasedGrace) && strings.TrimSpace(d.holder) != "" {
 			kept = append(kept, d)
 			continue
+		}
+		if d.lease != nil && holderGone[d.id] {
+			// A worker took this dispatch and then vanished: one attempt,
+			// with the backoff an expired lease books. A holder that is
+			// still present and only lost the relay lane that owned the
+			// dispatch (a dropped socket it reconnected from) is not
+			// counted, as it never was.
+			notBefore := now.Add(fixTaskRetryBackoff)
+			for k, it := range d.items {
+				it.Attempts++
+				it.NotBefore = notBefore
+				d.items[k] = it
+			}
 		}
 		pub := d.public()
 		pub.Reason = ReasonHolderNotLive

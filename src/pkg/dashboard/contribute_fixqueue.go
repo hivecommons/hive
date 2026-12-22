@@ -1292,17 +1292,12 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	return h.taskUnavailable(taskUnavailableFixInFlight)
 }
 
-// fixHolderLive reports whether holder has live presence through the hub's
-// presence source (a relay heartbeat inside the presence window or a live
-// contributor connection). It is the ONE liveness reading the fix lanes use;
-// api_clanker_role_work.go and liveFixClaims already read Presence, so this
-// adds no third notion of "live". An empty holder is never live.
-func (h *ContributeWSHub) fixHolderLive(holder string) bool {
-	return h.fixHolderLiveAt(time.Now(), holder)
-}
-
-// fixHolderLiveAt is fixHolderLive against a caller-supplied clock, so a
-// sweep can judge the holder at the instant it is releasing.
+// fixHolderLiveAt reports whether holder has live presence at now through the
+// hub's presence source (a relay heartbeat inside the presence window on a
+// live contributor connection). It is the ONE liveness reading the fix lanes
+// use; liveFixClaims and the fix sweeps read it, so there is no second notion
+// of "live". The clock is the caller's, so a sweep judges the holder at the
+// instant it is releasing. An empty holder is never live.
 func (h *ContributeWSHub) fixHolderLiveAt(now time.Time, holder string) bool {
 	holder = strings.TrimSpace(holder)
 	if h == nil || holder == "" {
@@ -1349,8 +1344,8 @@ func (h *ContributeWSHub) liveFixDispatches(now time.Time) []fixqueue.Dispatch {
 	live := h.fixQueue().LiveInFlight(now, h.reworkAcceptWindow())
 	out := make([]fixqueue.Dispatch, 0, len(live))
 	for _, d := range live {
-		// fixHolderLiveAt, not fixHolderLive: the sweep judges the holder at
-		// the SAME instant it read the dispatch set (a test's driven clock, or
+		// The caller's clock, not the wall clock: the holder is judged at
+		// the SAME instant the dispatch set was read (a test's driven clock, or
 		// a tick that bounds the whole pass), never the wall clock beside it.
 		if h.fixHolderLiveAt(now, d.Holder) {
 			out = append(out, d)
@@ -2007,9 +2002,31 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now ti
 		h.logger.Warn("[contribute-ws] fix-pr dispatch had no live holder; released to the global queue",
 			"task", d.ID, "holder", d.Holder, "dispatched_at", d.At.UTC().Format(time.RFC3339),
 			"prs", len(d.Items), "reason", fixqueue.ReasonHolderNotLive)
+		h.giveUpDeadHolderFixes(sched, d, now)
 	}
 	// A lent push key lives exactly as long as its dispatch is in flight.
 	h.endStaleFixPushKeys(sched)
+}
+
+// giveUpDeadHolderFixes applies the fix queue's attempt cap to a dispatch the
+// stale-in-flight sweep released. The sweep counts an attempt for every PR of
+// a dispatch whose worker took the lease and then vanished; a PR that has
+// lost its worker fixTaskMaxAttempts times leaves the queue for the stage
+// engine's re-nudge and adoption path, exactly as one the relay reported
+// failed that many times does (failFixTask). Without the cap a PR that kills
+// its worker every time would be handed out again on every sweep forever.
+func (h *ContributeWSHub) giveUpDeadHolderFixes(sched *fixqueue.Scheduler, d fixqueue.Dispatch, now time.Time) {
+	for _, it := range d.Items {
+		if it.Attempts < fixTaskMaxAttempts {
+			continue
+		}
+		sched.RemoveFor(d.Holder, it.Repo, it.Number, fixRemoveRelayGaveUp)
+		h.forgetFixOwner(d.Holder, it.Key())
+		h.exhaustFixRecovery(it.Key(), it.HeadSHA, now)
+		h.holdAuthorDirection(it.Key(), now)
+		h.logger.Warn("[contribute-ws] fix-pr dispatch lost its holder again; giving up on relay delivery",
+			"holder", d.Holder, "task", d.ID, "pr", it.Key(), "attempts", it.Attempts, "reason", fixqueue.ReasonHolderNotLive)
+	}
 }
 
 // failFixTask settles a fix-pr task the relay reported failed: its PRs go

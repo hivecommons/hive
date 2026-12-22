@@ -246,3 +246,56 @@ func TestSweepStaleInFlightKeepsDispatchLeasedAfterSnapshot(t *testing.T) {
 		t.Fatalf("queued = %+v, want nothing re-offered", q)
 	}
 }
+
+// A dispatch whose worker took the lease and then vanished is counted as an
+// attempt and backed off, exactly as an expired lease is: without that, a PR
+// that takes its worker down every time would be released and handed out
+// again on every sweep forever. A dispatch nobody ever leased is different -
+// no worker started it, so nothing is counted and it is offerable at once.
+func TestSweepStaleInFlightCountsAnAttemptOnlyForALeasedDispatch(t *testing.T) {
+	const grace = time.Minute
+	dead := func(string) bool { return false }
+	cases := []struct {
+		name         string
+		leased       bool
+		wantAttempts int
+		wantBackoff  bool
+	}{
+		{name: "leased, holder vanished: one attempt and the retry backoff", leased: true, wantAttempts: 1, wantBackoff: true},
+		{name: "never leased: nothing counted, no backoff"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			at := time.Now()
+			s := New(Options{Now: func() time.Time { return at }})
+			s.Enqueue("", Item{Repo: "org/r", Number: 1, HeadSHA: "abc", OpenedAt: at.Add(-time.Hour)})
+			d := s.DispatchAtBoundary("alice", Capacity{Parallel: true, Max: 1, Holder: "alice"})
+			if d == nil {
+				t.Fatal("dispatch = nil")
+			}
+			if tc.leased && !s.SetLease("", d.ID, "alice", "relay-1", DefaultLeaseTTL) {
+				t.Fatal("SetLease failed")
+			}
+			released := s.SweepStaleInFlight(at, grace, dead, nil, nil)
+			if len(released) != 1 || len(released[0].Items) != 1 {
+				t.Fatalf("released = %+v, want the one dispatch", released)
+			}
+			queued := s.Queued("")
+			if len(queued) != 1 {
+				t.Fatalf("queued = %+v, want the item back", queued)
+			}
+			for _, it := range []Item{queued[0], released[0].Items[0]} {
+				if it.Attempts != tc.wantAttempts {
+					t.Fatalf("attempts = %d, want %d", it.Attempts, tc.wantAttempts)
+				}
+				wantNotBefore := time.Time{}
+				if tc.wantBackoff {
+					wantNotBefore = at.Add(fixTaskRetryBackoff)
+				}
+				if !it.NotBefore.Equal(wantNotBefore) {
+					t.Fatalf("not_before = %v, want %v", it.NotBefore, wantNotBefore)
+				}
+			}
+		})
+	}
+}

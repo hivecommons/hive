@@ -7762,12 +7762,10 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// can outlive the worker's presence, and a claim whose holder is gone must
 	// not keep the item withheld. Sweep it on this tick so the next poll offers
 	// the item, even before a lane listing asks.
+	// The same sweep releases a claim whose item closed or merged
+	// (hivecommons/hive#25952).
 	if h.server != nil {
-		if claims := h.server.clankerLaneClaims(); claims != nil {
-			for _, rec := range claims.SweepStaleHolders(now) {
-				h.server.logClankerLaneStaleRelease(rec)
-			}
-		}
+		h.server.sweepLaneClaims(context.Background(), now)
 	}
 
 	// A run stage waiting on a taker must outlive leaseTTL; extend those

@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -47,7 +46,7 @@ const (
 	clankerLaneReleaseItemGone = "item_gone"
 )
 
-// heldClaims returns a copy of every live claim, any role. The gone-item
+// heldClaims returns a copy of every unexpired claim, any role. The gone-item
 // sweep reads it and decides OUTSIDE the store lock, because the lane
 // membership check reads the store itself (settledFor).
 func (st *clankerLaneClaimStore) heldClaims() []clankerLaneClaim {
@@ -65,37 +64,27 @@ func (st *clankerLaneClaimStore) heldClaims() []clankerLaneClaim {
 	return out
 }
 
-// releaseGone releases claim because its item is gone, and records the
-// release with clankerLaneReleaseItemGone. The decision was taken outside the
-// lock, so the claim is released only if the ledger still holds the SAME
-// claim (same holder, same take): a claim that was released and re-taken in
-// between is a different worker's turn and is left alone. Nothing is settled:
-// a gone item has no head for CI or review to own. It reports whether a claim
-// was released.
+// releaseGone releases claim because its item is gone, through the one path
+// the hive gives a claim up by (releaseClaimsLedgerLocked, which records the
+// release with clankerLaneReleaseItemGone and persists it). The decision was
+// taken outside the lock, so the claim is released only if the ledger still
+// holds the SAME claim (same holder, same take): a claim that was released
+// and re-taken in between is a different worker's turn and is left alone.
+// Nothing is settled and no dead-holder attempt is counted: a gone item has
+// no head for CI or review to own, and nothing about it failed. It reports
+// whether a claim was released.
 func (st *clankerLaneClaimStore) releaseGone(claim clankerLaneClaim) bool {
 	if st == nil {
 		return false
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	unlockLedger := st.lockLedgerLocked()
-	if unlockLedger != nil {
-		defer unlockLedger()
-	}
-	now := st.now()
-	st.pruneLocked(now)
-	key := clankerLaneClaimKey(claim.Role, claim.Repo, claim.Number)
-	existing, ok := st.claims[key]
-	if !ok || !strings.EqualFold(existing.Holder, claim.Holder) || !existing.ClaimedAt.Equal(claim.ClaimedAt) {
-		return false
-	}
-	delete(st.claims, key)
-	st.recordReleaseLocked(clankerLaneReleaseRecord{
-		Role: existing.Role, Repo: existing.Repo, Number: existing.Number,
-		Holder: existing.Holder, Reason: clankerLaneReleaseItemGone, At: now,
+	want := clankerLaneClaimKey(claim.Role, claim.Repo, claim.Number)
+	released := st.releaseClaimsLedgerLocked(st.now(), func(key string, existing clankerLaneClaim) (string, bool) {
+		same := key == want && strings.EqualFold(existing.Holder, claim.Holder) && existing.ClaimedAt.Equal(claim.ClaimedAt)
+		return clankerLaneReleaseItemGone, same
 	})
-	st.persistLocked()
-	return true
+	return len(released) > 0
 }
 
 // clankerLaneOpenItems is what the last enumeration says is open, with the
@@ -191,10 +180,12 @@ func (s *Server) laneClaimItemGone(ctx context.Context, view clankerLaneOpenItem
 
 // releaseGoneClaimOnRenew releases holder's claim when its item is gone, and
 // reports whether it did. A claim that is not the caller's, or whose item is
-// still listed, is left to the ordinary renew.
+// still listed, is left to the ordinary renew. The claim is read as the
+// ledger records it (claimRecord), not through the presence test: the caller
+// renewing it is the holder, alive by definition.
 func (s *Server) releaseGoneClaimOnRenew(ctx context.Context, claims *clankerLaneClaimStore, role, repo string, number int, holder string) bool {
-	held, ok := claims.liveClaim(role, repo, number)
-	if !ok || !strings.EqualFold(held.Holder, holder) {
+	held, ok := claims.claimRecord(role, repo, number)
+	if !ok || !strings.EqualFold(held.Holder, holder) || !claims.now().Before(held.ExpiresAt) {
 		return false
 	}
 	if !s.laneClaimItemGone(ctx, clankerLaneOpenItemsFrom(s.lastActionableForPRModels()), held) {
@@ -203,15 +194,13 @@ func (s *Server) releaseGoneClaimOnRenew(ctx context.Context, claims *clankerLan
 	if !claims.releaseGone(held) {
 		return false
 	}
-	slog.Info("lane claim released on renew: item is gone", "role", held.Role, "repo", held.Repo, "number", held.Number, "holder", held.Holder)
+	s.logClankerLaneGoneRelease(held, "renew")
 	return true
 }
 
 // sweepGoneLaneClaims releases every claim, of any role, whose item is gone,
-// whether or not its holder ever renews. It runs when a lane page is served -
-// the path every worker and every queue-depth scaler polls - so a claim on a
-// closed item ends no later than the first lane read after the enumeration
-// that saw it go. It returns how many claims it released.
+// whether or not its holder ever renews. It returns how many claims it
+// released.
 func (s *Server) sweepGoneLaneClaims(ctx context.Context) int {
 	claims := s.clankerLaneClaims()
 	if claims == nil {
@@ -231,7 +220,37 @@ func (s *Server) sweepGoneLaneClaims(ctx context.Context) int {
 			continue
 		}
 		released++
-		slog.Info("lane claim released by sweep: item is gone", "role", claim.Role, "repo", claim.Repo, "number", claim.Number, "holder", claim.Holder)
+		s.logClankerLaneGoneRelease(claim, "sweep")
 	}
 	return released
+}
+
+// logClankerLaneGoneRelease names a claim the hive gave up because its item
+// is gone, and which path saw it.
+func (s *Server) logClankerLaneGoneRelease(claim clankerLaneClaim, via string) {
+	if s == nil || s.logger == nil {
+		return
+	}
+	s.logger.Info("[clanker-lane] released a claim whose item is no longer open",
+		"role", claim.Role, "repo", claim.Repo, "number", claim.Number,
+		"holder", claim.Holder, "reason", clankerLaneReleaseItemGone, "via", via)
+}
+
+// sweepLaneClaims is the ONE sweep of the lane claim registry, run where a
+// lane page is served - the path every worker and every queue-depth scaler
+// polls - and on the hub's cleanup tick. It applies both reasons the hive
+// itself gives a claim up: the holder has no live presence
+// (SweepStaleHolders, hivecommons/hive#25724) and the item is gone
+// (sweepGoneLaneClaims, hivecommons/hive#25952). It returns how many claims
+// it released.
+func (s *Server) sweepLaneClaims(ctx context.Context, now time.Time) int {
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		return 0
+	}
+	stale := claims.SweepStaleHolders(now)
+	for _, rec := range stale {
+		s.logClankerLaneStaleRelease(rec)
+	}
+	return len(stale) + s.sweepGoneLaneClaims(ctx)
 }
