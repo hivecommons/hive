@@ -363,26 +363,40 @@ The hosted hub is the on-ramp, not a permanent home. The service is
 best-effort and evaluation-grade, and unconfigured or inactive hives are
 reaped to free capacity (see
 [Common problems and fixes](#common-problems-and-fixes)). When a fleet
-outgrows it, the supported path is to **start fresh on your own
-infrastructure**: there is no export or import that carries a hosted hive's
-configuration, repos, budget or history onto a self-hosted hub. This section
-is the runbook for that move.
+outgrows it, you move to your own infrastructure. There is no supported
+end-to-end migration from the hosted hub to another hub: the hive's spoke
+state can travel in an owner backup, but some secrets and everything the hub
+records about the hive stay behind. This section is the runbook for that move.
 
 ### Before you leave the hosted hive
 
-Copy down what the hosted hive's dashboard shows, because nothing exports it:
+Do these while the hosted hive is still active, because reaping does not wait
+for them:
 
-- the repo list ([Settings → Repos](settings.md#repos));
-- model gateway endpoint URLs (**Settings → Model Gateways**) — the keys are
-  never displayed back to you, so retrieve them from wherever you stored
-  them;
-- the budget settings and the hive's ACMM level;
-- agent definitions, personas and any policy text you configured per agent.
+- **Set and escrow a backup key**, then take a backup. In **Governor Config →
+  Security → Backup → Set key**, enter a key you keep outside the hive, then
+  use **Back up this hive** from the avatar menu
+  ([Owner-triggered spoke backup](backup-restore.md#owner-triggered-spoke-backup)).
+  The encrypted archive carries the dashboard and runtime config
+  (`hive.yaml.dashboard`, `hive.yaml.runtime`), `hive-id`, `hive-state.json`,
+  the GitHub App key files and the bead ledger. The key is never stored in the
+  archive, so an archive without its escrowed key cannot be restored.
+- Optionally download **Export effective config (JSON)** from the same menu
+  ([Config export is not a backup](backup-restore.md#config-export-is-not-a-backup))
+  as a readable record of the configuration. It redacts secrets and is not
+  restorable on its own.
+- Note the model gateway endpoint URLs (**Settings → Model Gateways**). Gateway
+  keys are kept in a private file outside `hive.yaml` and are not shown back to
+  you, so retrieve them from wherever you stored them; plan to re-enter them.
+- Archive anything you want to keep from the hub's own pages (timeline,
+  activity, usage). Those records live on the hosted hub, not in the spoke
+  backup, and disappear with the hive. The issues and PRs the hive acted on
+  stay in your forge.
 
-Archive anything you want to keep from the hive's own pages (timeline,
-activity, usage). The issues and PRs the hive acted on stay in your forge,
-but the hive's record of that work stays on the hosted hub and disappears
-with the hive.
+Communication personas are per-user chat records (set with `!persona`, see
+[Set your communication persona](#set-your-communication-persona)), not
+per-agent dashboard settings. They are not in the backup's file list, so
+people re-run `!persona setup` on the new hive.
 
 ### Standing up the replacement
 
@@ -392,25 +406,32 @@ with the hive.
    [Kubernetes](kubernetes-deployment.md) — or follow the standalone path
    in [manual-provisioning.md](manual-provisioning.md). A spoke works with
    no hub at all.
-2. If you still want fleet visibility while owning the spoke yourself,
+2. Bring the configuration across. Either restore the backup onto the new
+   spoke's empty data volume before its first start with `hive-backup restore`
+   and the escrowed key
+   ([Restoring a spoke backup archive](backup-restore.md#restoring-a-spoke-backup-archive)),
+   or re-create it by hand from your export. A restored spoke keeps the hosted
+   hive's `hive-id`, so stop using the hosted hive once the new one is running.
+3. Re-enter the model gateway keys, then confirm forge access: install your own
+   GitHub App or provide a token, and check the repo list under
+   [Settings → Repos](settings.md#repos).
+4. If you still want fleet visibility while owning the spoke yourself,
    list it on the hosted hub through self-service registration
    ([register-self-hosted-hive.md](register-self-hosted-hive.md)).
    Graduating the spoke is a separate step from graduating the hub.
-3. To graduate the hub itself, deploy your own
+5. To graduate the hub itself, deploy your own
    ([hub-deployment.md](hub-deployment.md)) and point the spoke's `hub.url`
    at it
    ([Registering spokes to your hub](hub-deployment.md#registering-spokes-to-your-hub)).
-4. Re-create the configuration on the new hive: install your own GitHub App
-   or provide a token, add the repos, re-enter the gateway keys, set the
-   budget and ACMM level, and re-declare agent definitions and policies
-   from your copy.
-5. Repoint anything that referenced the hosted spoke's URL — bookmarks,
-   webhooks, CI jobs.
+6. Set up webhook delivery for the new spoke. A hosted hive needs no forge
+   webhook of its own: GitHub delivers App events to the hub, which relays
+   them. A self-hosted spoke needs its own webhook
+   ([Self-hosted hive](webhooks.md#self-hosted-hive)). Also update bookmarks
+   and any CI jobs that referenced the hosted hive's URL.
 
 The hosted hive needs no formal decommissioning. Once it goes inactive it is
 eventually reaped, which is the expected end state of a graduation, not a
-failure. Do not plan a long idle window around the move: reaping does not
-wait for a migration to finish.
+failure.
 
 ## Common problems and fixes
 

@@ -429,9 +429,10 @@ Direction:
 - **Hosted is the funnel, self-hosted is the destination.** The hosted hub
   exists to let adopters evaluate and run small hives without
   infrastructure; larger fleets are expected to move to a self-hosted hub.
-  Graduation is a start-fresh path, not a migration: no export carries a
-  hosted hive's configuration or history to another hub, and the runbook
-  for re-declaring a hive on your own infrastructure is
+  There is no supported end-to-end migration to another hub: an owner
+  spoke backup carries the hive's config and bead ledger, but gateway keys
+  and the hub's records of the hive stay behind. The runbook for moving a
+  hive onto your own infrastructure is
   [hosted-hub.md](src/docs/hosted-hub.md#6-graduating-from-the-hosted-hub).
   Feature work lands in the shared codebase so both deployments stay
   equivalent.
