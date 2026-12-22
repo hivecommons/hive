@@ -1011,6 +1011,8 @@ The publisher **starts and stops with the contributor**, so a stopped contributo
 - The backend is not one of the guard-supported automatic-reader candidates (`claude`, `codex`, `agy`, `gemini`, `kiro`, `copilot`): it is named as unsupported at startup rather than left waiting for a reading that can never be produced. This includes Pi.
 - The backend is `copilot` and `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` is unset or invalid. Set it to a positive integer matching the plan's included premium requests per calendar month to enable the built-in reader.
 
+**Checking that readings land.** The startup line says the publisher started, not that its writes succeed. After each publish it updates `<poolKey>.publisher-health.json` in the pool directory with `last_success_at`, `last_error_at`, `last_error`, `success_count` and `error_count` for the current process. A success means the reading and the presence marker were both written, even when the reading itself is `unknown`. If the whole directory is unwritable this file cannot be updated either, so an `updated_at` more than a few `interval_ms` old also means nothing is landing. A failed write is logged on the publisher's stderr as a JSON `WARN` line, `contributor quota publish failed`, naming the backend, operation, path and error; it repeats on every five-minute poll until the fault is fixed. The relay does not read the health file.
+
 In local mode a host with neither an installed binary nor a Go toolchain keeps the previous no-publisher behaviour and prints a note pointing here; nothing about the guard's own semantics changes in that case.
 
 Two safety properties are deliberate:
