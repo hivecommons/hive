@@ -57,6 +57,12 @@ Compose plugin, clones the `v4` branch (override with `HIVE_BRANCH`) to
 `/opt/hive`, builds the Hive image, and writes `/opt/hive/.env` with
 placeholders for GitHub, dashboard, model, and notification credentials.
 
+`create-lxc.sh` prints the in-container bootstrap command fetching that script
+at an immutable release tag (`BOOTSTRAP_REF`, defaulting to the current
+release) rather than a mutable branch ref, so the revision that runs as root
+is fixed and auditable; override it per-run with `BOOTSTRAP_REF=<tag-or-sha>`
+([#26007](https://github.com/hivecommons/hive/issues/26007)).
+
 Use this path when you operate Hive on Proxmox or another LXC-first host and want
 a lightweight VM-like container that still runs the normal Docker Compose
 deployment. Do not use it inside Kubernetes.
