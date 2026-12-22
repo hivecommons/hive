@@ -1,0 +1,49 @@
+name: Launchd Plist Check
+
+# Validates the macOS half of the host-install path (#26050; the systemd half
+# is #26016): every launchd/*.plist.example must parse as an XML plist and
+# every repository-relative path it references — the ProgramArguments target,
+# the instructional header comment — must exist in the tree. That is the check
+# that would have caught com.hive.plist.example exec'ing
+# bin/agent-supervisor.sh after the rename to bin/supervisor.sh (a legacy
+# name install.sh deletes from prior installs), and the `--` inside an XML
+# comment that made com.hive.reviewer-farm.plist.example not well-formed.
+# The logic lives in .github/scripts/check-launchd-plists.py (Python
+# plistlib, so an ubuntu runner is enough) and runs identically on a laptop.
+
+on:
+  push:
+    branches: [v5, v6, v7]
+    paths:
+      - 'launchd/**'
+      - 'bin/**'
+      - 'examples/**'
+      - '.github/scripts/check-launchd-plists.py'
+      - '.github/workflows/launchd-plist-check.yml'
+  pull_request:
+    branches: [v5, v6, v7]
+    paths:
+      - 'launchd/**'
+      - 'bin/**'
+      - 'examples/**'
+      - '.github/scripts/check-launchd-plists.py'
+      - '.github/workflows/launchd-plist-check.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plist-check:
+    name: launchd example plists
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate launchd example plists
+        run: python3 .github/scripts/check-launchd-plists.py

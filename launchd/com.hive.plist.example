@@ -4,7 +4,7 @@
   hive — macOS LaunchAgent
   Equivalent of hive.service on Linux.
 
-  Runs bin/agent-supervisor.sh in a loop. The supervisor manages a tmux session
+  Runs bin/supervisor.sh in a loop. The supervisor manages a tmux session
   with the AI agent inside, same as on Linux — only the process manager differs.
 
   Install:
@@ -25,7 +25,7 @@
     <array>
         <string>/opt/homebrew/bin/bash</string>
         <string>-c</string>
-        <string>source /Users/YOURUSER/.config/hive/agent.env &amp;&amp; exec /Users/YOURUSER/hive/bin/agent-supervisor.sh</string>
+        <string>source /Users/YOURUSER/.config/hive/agent.env &amp;&amp; exec /Users/YOURUSER/hive/bin/supervisor.sh</string>
     </array>
 
     <key>WorkingDirectory</key>
