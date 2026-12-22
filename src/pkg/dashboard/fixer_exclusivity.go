@@ -166,18 +166,27 @@ func (h *ContributeWSHub) withoutLaneHeldFixes(takeable map[string]fixTake, queu
 }
 
 // lockFixersForDispatch takes fixerExclusionMu for one booking and reports
-// whether every previewed item is still free of a live lane fix claim. The
-// caller books only when free is true and always calls unlock. A hub with no
-// server has no lane and no mutex: unlock is a no-op and free is true.
+// whether every previewed item is still free of a live lane fix claim or a
+// pending resident fix. The caller books only when free is true and always
+// calls unlock. A hub with no server has no lane and no mutex: unlock is a
+// no-op and free is true. The resident fixer's pending fixes are read from
+// the dispatch state file BEFORE the lock, so no file read runs under it
+// (hivecommons/hive#26253); the state is the eval cycle's persisted record,
+// so a fix planned in the same instant as this booking is caught by the next
+// pass's preview instead.
 func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock func(), free bool) {
 	if h == nil || h.server == nil {
 		return func() {}, true
 	}
+	residentState := clankerCIDispatchState()
 	h.server.clankerLaneClaims().fixerExclusionMu.Lock()
 	unlock = h.server.clankerLaneClaims().fixerExclusionMu.Unlock
 	claims := h.liveLaneFixClaims()
 	for _, it := range next {
 		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
+			return unlock, false
+		}
+		if _, pending := residentFixOn(residentState, it.Repo, it.Number); pending {
 			return unlock, false
 		}
 	}
@@ -290,9 +299,10 @@ func (s *Server) laneItemIsActionableIssue(repo string, number int) bool {
 // handler.
 //
 // It takes fixerExclusionMu and reports who already fixes repo#number: a relay
-// working it from the fix queue (viaQueue true), a fixing claim another
-// ROLE's lane holds on the same pull request, or, for an ISSUE, the relay
-// working it from task selection (issue_worker_exclusivity.go,
+// working it from the fix queue (viaQueue true), the hive's resident fixer
+// holding a pending fix kick on it (hivecommons/hive#26253), a fixing claim
+// another ROLE's lane holds on the same pull request, or, for an ISSUE, the
+// relay working it from task selection (issue_worker_exclusivity.go,
 // hivecommons/hive#26157). blocked is nil when the caller
 // may go on to claim; the caller MUST keep the mutex until its own claim is
 // written and then call unlock (safe to call more than once), so no dispatch
@@ -311,6 +321,10 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	if s == nil || kind == clankerLaneReviewQueue {
 		return nil, false, unlock
 	}
+	// The resident fixer's pending fix on this PR, read from the dispatch
+	// state file BEFORE the exclusion lock so no file read runs under it
+	// (hivecommons/hive#26253).
+	resident, residentHeld := residentFixOn(clankerCIDispatchState(), repo, number)
 	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
 	claims := s.clankerLaneClaims()
 	claims.fixerExclusionMu.Lock()
@@ -326,6 +340,10 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 			rec := hub.fixDispatchHolderClaim(d, repo, number)
 			return &rec, true, unlock
 		}
+	}
+	if residentHeld {
+		rec := s.residentFixHolderClaim(resident, repo, number)
+		return &rec, false, unlock
 	}
 	if kind == clankerLaneIssues && s.laneItemIsActionableIssue(repo, number) {
 		// One issue, one worker (hivecommons/hive#26157): a relay working the

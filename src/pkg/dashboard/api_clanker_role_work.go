@@ -1304,6 +1304,10 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
+	// A row whose PR the hive's resident fixer holds a pending fix kick on
+	// names that fixer the same way, so the listing never offers what the
+	// claim refuses as held (hivecommons/hive#26253).
+	s.markResidentFixerHolders(items)
 	return items, withheld
 }
 
@@ -1948,6 +1952,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
 		if viaFixQueue {
 			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		} else if fixer.Source == fixerHolderSourceResidentFixer {
+			heldExtra["reason"] = "the hive's resident fixer already holds a pending fix kick on this pull request (agent " + fixer.Holder + "): the lane takes it back once that fix lands a head or its window lapses"
 		} else if fixer.Source == issueHolderSourceRelayTask {
 			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}

@@ -853,6 +853,20 @@ decides, not against the Activity Monitor's cached payload:
   ordinary work when there is none), and the hub logs `fix queue: skipped a PR
   a lane worker is fixing` with the holder at debug level. It is dispatchable
   again as soon as the lane claim is released or lapses.
+- **The hive's resident fixer yields, and is yielded to.** The fix kick the
+  review dispatcher plans for `review.fixer_agent` is a third channel that
+  pushes to PR branches, and it joined the same rule in
+  [#26253](https://github.com/hivecommons/hive/issues/26253). A PR a lane
+  worker or a relay is fixing gets no fix kick while that holder is live: the
+  cycle logs the exclusion `held-by-lane-worker-or-relay` naming the holder
+  and re-plans the fix once the holder finishes. In the other direction, a PR
+  with a pending resident fix is not dispatched to a relay, and a lane claim
+  on it answers `409` `held` with `held_by` naming the fixer agent while the
+  lane row carries the same holder in `claimed_by` / `claim_expires_at`. The
+  pending fix is the eval cycle's persisted record
+  (`review-dispatch-state.json`), not a lock the dispatch pass can join, so a
+  fix planned and a dispatch booked in the same instant can still both go out
+  once; each side re-reads the other on its next pass.
 - **Fixing lanes exclude each other on a pull request.** Claims are keyed per
   role, so two roles could each hold the same PR (a `ci-maintainer` on the CI
   queue and a `scanner` on the issue lane). The second role's claim is now

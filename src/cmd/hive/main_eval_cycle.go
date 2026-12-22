@@ -1281,7 +1281,7 @@ func runEvalCycle(
 	dueBeforeDeferral := append([]string(nil), agentsDue...)
 	agentsDue = sched.FilterFirstScanDeferredAgents(agentsDue)
 	agentsSkipped = append(agentsSkipped, firstScanDeferredSkips(dueBeforeDeferral, agentsDue)...)
-	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), logger)
+	reviewPlan := planReviewDispatchWith(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), dashSrv.ReviewFixerHeld, logger)
 	// Before the cadence kicks are built: a queue-mode reviewer's ${PR_LIST}
 	// marks the heads the swarm has in flight, this cycle's kicks included,
 	// so the two never review the same head side by side. Only live rows of

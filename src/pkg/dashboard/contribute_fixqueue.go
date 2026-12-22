@@ -726,6 +726,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// One PR, one fixer, the resident fixer included
+		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
+		// pending fix on is not this relay's to take either, so the preview
+		// skips to the next candidate while the pending fix stands.
+		takeable = h.withoutResidentHeldFixes(takeable, queued)
 		// Own work first: the PRs the relay's contributor can push with
 		// their own login (hivecommons/hive#25022).
 		accept := func(it fixqueue.Item) bool { return takeable[it.Key()] == fixTakeOwn }
