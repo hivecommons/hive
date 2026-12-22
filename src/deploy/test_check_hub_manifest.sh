@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests check-hub-manifest.py (#19344, #19345, #20103): the hub Deployment must
-# have exactly the expected containers, no literal secret env values, and the
-# Recreate strategy.
+# Tests check-hub-manifest.py (#19344, #19345, #20103, #26022): the hub
+# Deployment must have exactly the expected containers, no literal secret env
+# values, the Recreate strategy, and readiness/liveness probes pointing at
+# the hub's /readyz and /healthz routes.
 # Run: bash src/deploy/test_check_hub_manifest.sh
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,6 +32,10 @@ spec:
     spec:
       containers:
       - name: hub
+        readinessProbe:
+          httpGet: {path: /readyz, port: 3001}
+        livenessProbe:
+          httpGet: {path: /healthz, port: 3001}
         env:
         - name: HIVE_MODE
           value: hub
@@ -65,6 +70,20 @@ expect "RollingUpdate strategy fails" 1 "$TMP/rolling.yaml" "strategy 'RollingUp
 
 grep -v 'strategy:' "$TMP/good.yaml" > "$TMP/nostrategy.yaml"
 expect "unset strategy (RollingUpdate default) fails" 1 "$TMP/nostrategy.yaml" "strategy 'RollingUpdate'"
+
+# Probe requirements (#26022): readinessProbe must httpGet /readyz and
+# livenessProbe /healthz on the hub container.
+sed '/readinessProbe:/,+1d' "$TMP/good.yaml" > "$TMP/noready.yaml"
+expect "missing readinessProbe fails" 1 "$TMP/noready.yaml" "readinessProbe httpGet path is None (want '/readyz'"
+
+sed '/livenessProbe:/,+1d' "$TMP/good.yaml" > "$TMP/nolive.yaml"
+expect "missing livenessProbe fails" 1 "$TMP/nolive.yaml" "livenessProbe httpGet path is None (want '/healthz'"
+
+sed 's|path: /readyz|path: /api/health|' "$TMP/good.yaml" > "$TMP/wrongpath.yaml"
+expect "readinessProbe on the wrong path fails" 1 "$TMP/wrongpath.yaml" "readinessProbe httpGet path is '/api/health' (want '/readyz'"
+
+sed 's|readinessProbe:|readinessProbe2:|' "$TMP/good.yaml" > "$TMP/execprobe.yaml"
+expect "readinessProbe without httpGet fails" 1 "$TMP/execprobe.yaml" "readinessProbe httpGet path is None"
 
 cat > "$TMP/init.yaml" <<'YAML'
 apiVersion: apps/v1

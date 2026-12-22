@@ -14,6 +14,12 @@ Fails (exit 1) when a Deployment named hive-hub:
     writer of colony.db on its PVC; under RollingUpdate (also the default when
     no strategy is set) the new pod starts while the old one still holds the
     file lock and runs its whole life in json mode.
+  - does not point the hub container's readinessProbe at /readyz and its
+    livenessProbe at /healthz (#26022). Those routes (src/pkg/hub/probes.go)
+    are the only signal a kubelet or load balancer has that the hub's hard
+    dependencies (colony.db open, registry save loop alive) are healthy; a
+    probe aimed anywhere else answers liveness only and a degraded hub keeps
+    serving 1/1 Ready.
 
 Keep EXPECTED_CONTAINERS in sync with hubContainerName in
 src/pkg/hub/saas_sha_poller.go.
@@ -27,6 +33,14 @@ REQUIRED_STRATEGY = "Recreate"
 # Kubernetes' default when spec.strategy is unset.
 DEFAULT_STRATEGY = "RollingUpdate"
 EXPECTED_CONTAINERS = {"hub"}
+# Probe kind -> the httpGet path the hub's route for it answers at
+# (src/pkg/hub/probes.go, #26022). A missing probe, a non-httpGet probe or a
+# probe pointed at any other path is a problem: nothing else distinguishes a
+# healthy hub from one running in json fallback mode with a wedged save loop.
+REQUIRED_PROBES = {
+    "readinessProbe": "/readyz",
+    "livenessProbe": "/healthz",
+}
 SECRET_ENV_NAMES = {
     "HIVE_HUB_OAUTH_CLIENT_SECRET",
     "HIVE_NPS_RELAY_PULL_SECRET",
@@ -71,6 +85,16 @@ def check_doc(doc):
     names = {c.get("name") for c in pod.get("containers") or []}
     for missing in sorted(EXPECTED_CONTAINERS - names):
         problems.append("expected container %r is missing" % missing)
+    for c in pod.get("containers") or []:
+        if c.get("name") not in EXPECTED_CONTAINERS:
+            continue
+        for probe, path in sorted(REQUIRED_PROBES.items()):
+            got = ((c.get(probe) or {}).get("httpGet") or {}).get("path")
+            if got != path:
+                problems.append(
+                    "container %r %s httpGet path is %r (want %r, #26022)"
+                    % (c.get("name"), probe, got, path)
+                )
     return problems
 
 
