@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -25,8 +26,14 @@ import (
 )
 
 type integrationRuntime struct {
-	mu                            sync.Mutex
-	once                          sync.Once
+	mu sync.Mutex
+	// openMu guards the lazy open of the two journals below. A sync.Once is
+	// not used: an open that finds the journal's writer lock busy has to be
+	// tried again later, and a Once would keep that failure for the life of
+	// the process.
+	openMu                        sync.Mutex
+	opened                        bool
+	openRetryAt                   time.Time
 	store                         *integration.Store
 	err                           error
 	path                          string
@@ -35,7 +42,8 @@ type integrationRuntime struct {
 	advice                        map[string]integrationDispatchObservation
 	observeWarnAt                 map[string]time.Time
 	durableWarnAt                 map[string]time.Time
-	executionOnce                 sync.Once
+	executionOpened               bool
+	executionOpenRetryAt          time.Time
 	executionStore                *integration.Store
 	executionErr                  error
 	executionPath                 string
@@ -178,18 +186,42 @@ func (s *Server) integrationConfig() config.IntegrationOrchestrationConfig {
 	return s.deps.Config.IntegrationOrchestration.Effective()
 }
 
+// integrationOpenRetryInterval is how long a failed open of an integration
+// journal is answered from the remembered error before it is tried again. Only
+// a busy writer lock is retried; every other open error is final, as before.
+const integrationOpenRetryInterval = 15 * time.Second
+
+// integrationOpenSettled reports whether an open attempt's outcome is final.
+// A busy writer lock is the one outcome that is not: the holder may let go.
+func integrationOpenSettled(err error) bool {
+	return !errors.Is(err, integration.ErrWriterLockBusy)
+}
+
 func (s *Server) integrationStore() (*integration.Store, error) {
-	s.integration.once.Do(func() {
-		path := s.integration.path
-		if path == "" {
-			path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-orchestration.jsonl")
-		}
-		s.integration.store, s.integration.err = integration.Open(path)
-		if s.integration.err == nil && s.integrationConfig().Mode != config.IntegrationOff {
-			s.integration.err = s.integration.store.SetPolicies(s.integrationConfig().Policies, time.Now())
-		}
-	})
-	return s.integration.store, s.integration.err
+	rt := &s.integration
+	rt.openMu.Lock()
+	defer rt.openMu.Unlock()
+	now := time.Now()
+	if rt.opened || now.Before(rt.openRetryAt) {
+		return rt.store, rt.err
+	}
+	path := rt.path
+	if path == "" {
+		path = filepath.Join(filepath.Dir(taskLeasesFile), "integration-orchestration.jsonl")
+	}
+	rt.err = nil
+	if rt.store == nil {
+		rt.store, rt.err = integration.Open(path)
+	}
+	if rt.err == nil && s.integrationConfig().Mode != config.IntegrationOff {
+		rt.err = rt.store.SetPolicies(s.integrationConfig().Policies, time.Now())
+	}
+	if integrationOpenSettled(rt.err) {
+		rt.opened = true
+	} else {
+		rt.openRetryAt = now.Add(integrationOpenRetryInterval)
+	}
+	return rt.store, rt.err
 }
 
 func integrationBeadWorkKey(b *beads.Bead) string {

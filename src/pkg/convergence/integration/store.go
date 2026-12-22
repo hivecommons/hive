@@ -48,6 +48,9 @@ type Store struct {
 	compaction      *JournalCompaction
 	compactErr      error
 	compactFailedAt time.Time
+	// lockBusyUntil is set when a wait for the writer lock timed out; until
+	// then writerLock refuses without waiting again.
+	lockBusyUntil time.Time
 }
 
 // maybeCompactLocked compacts a journal near its bounds; after a failure it

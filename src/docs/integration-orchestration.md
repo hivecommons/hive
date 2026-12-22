@@ -494,6 +494,19 @@ file with a checkpoint, as described above. If the journal reaches a bound
 without successful compaction, or if it is corrupt, new observations and
 admission fail explicitly; audit is retained and disabling remains possible.
 
+The wait for the journal's file lock (`<journal>.lock`) is bounded. A writer
+waits at most 2 seconds for it, then fails that one operation with "integration
+journal writer lock is held by another writer" and refuses further operations
+without waiting for the next 5 seconds. Reads of the state already replayed are
+not affected. If the lock is busy when the hive first opens the journal, the
+open is tried again 15 seconds later, and on each later use, until it succeeds;
+no restart is needed once the lock is free. While the journal is unavailable,
+`advisory` mode keeps dispatching and records the would-block reason
+"integration ledger unavailable", and `enforce` mode refuses the enrolled
+scopes with that reason. A lock that stays busy means another process holds
+it, or a lock was left behind on a shared volume by a process that is gone; the
+hive does not break such a lock itself.
+
 ## Existing preparation visibility
 
 The inspector composes the existing cached
