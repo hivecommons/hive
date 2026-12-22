@@ -30,7 +30,7 @@ Use it indirectly through the dashboard terminal link. If a terminal pane says i
 
 ## Other directories
 
-- `kustomize/components/`: opt-in Kustomize components such as `monitoring` (Prometheus Operator `ServiceMonitor` for `/metrics` plus a `PrometheusRule` with `HiveMetricsDown`, `HiveCostBurnHigh` and `HiveStageTransitionAnomalies` alerts; the scrape token lives in its own `hive-metrics-token` Secret). See [its README](kustomize/components/monitoring/README.md).
+- `kustomize/components/`: opt-in Kustomize components such as `monitoring` (Prometheus Operator `ServiceMonitor` for `/metrics` plus a `PrometheusRule` with `HiveMetricsDown`, `HiveCostBurnHigh`, `HiveStageTransitionAnomalies`, `HiveCronJobFailed` and `HiveCronJobStale` alerts; the scrape token lives in its own `hive-metrics-token` Secret). See [its README](kustomize/components/monitoring/README.md).
 - `kustomize/overlays/`: the `standalone` (self-hosted, hub-less), `openshift`, `openshift-netadmin` and `backup-exec-restriction` overlays on top of `k8s/` and `inference/`. See the [standalone overlay README](kustomize/overlays/standalone/README.md).
 - `stream/`: the headless Twitch streamer that puts the dashboard's Activity Monitor on a 24/7 stream (Xvfb + Chromium + ffmpeg image, Kustomize base and the `hive-hosted` overlay). See [its README](stream/README.md) and [Streaming the Activity Monitor](../docs/streaming-the-activity-monitor.md).
 - `ci-runners/`: manifests for the self-hosted GitHub Actions runners that serve this repository. See [its README](ci-runners/README.md).

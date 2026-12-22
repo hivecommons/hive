@@ -104,3 +104,105 @@ tests:
                 Hive h1 rejected 1 pr stage transition(s) from a to
                 b in the last 30 minutes.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivestagetransitionanomalies
+
+  # A Job from one of the unattended CronJobs (#26069) exhausted its
+  # backoffLimit retries. The watchdog Job that never failed and the
+  # unrelated failed Job in another namespace must both stay silent.
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{namespace="hive-hub", job_name="hive-hub-backup-1763760000"}'
+        values: '0x10 1x30'
+      - series: 'kube_job_status_failed{namespace="hive", job_name="hive-surgery-watchdog-1763760300"}'
+        values: '0x40'
+      - series: 'kube_job_status_failed{namespace="team-a", job_name="etl-1763760600"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveCronJobFailed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: HiveCronJobFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive-hub
+              job_name: hive-hub-backup-1763760000
+            exp_annotations:
+              summary: An unattended Hive CronJob failed
+              description: >-
+                Job hive-hub-backup-1763760000 (namespace hive-hub)
+                ended in failure. The unattended CronJobs (hub DR backup, surgery
+                watchdog, Ceph usage report) exit non-zero on purpose so the
+                failed Job is their alert signal; this rule is what turns it
+                into a page. Check why the Job failed (kubectl -n
+                hive-hub describe job hive-hub-backup-1763760000) and
+                whether the newest backup or watchdog pass still reflects
+                reality.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecronjobfailed
+
+  # promtool evaluates from the Unix epoch, so a series pinned to 0 reads as
+  # "last succeeded at time 0" and time() - 0 is plain elapsed test time. The
+  # backup goes stale past 26h; the watchdog (last success 30m before the
+  # eval) and the Ceph report (2h before) stay inside their bounds.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive-hub", cronjob="hive-hub-backup"}'
+        values: '0x1700'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive", cronjob="hive-surgery-watchdog"}'
+        values: '95400x1700'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive-ceph-report", cronjob="ceph-usage-report"}'
+        values: '90000x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: HiveCronJobStale
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: HiveCronJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive-hub
+              cronjob: hive-hub-backup
+            exp_annotations:
+              summary: An unattended Hive CronJob has stopped succeeding
+              description: >-
+                CronJob hive-hub-backup (namespace hive-hub)
+                has not recorded a successful Job inside its bound (26h for the
+                daily backup and Ceph usage report, 1h for the 5-minute surgery
+                watchdog). This catches the cases that never produce a failed
+                Job: a suspended CronJob, a schedule that stopped triggering, or
+                a run hung past activeDeadlineSeconds. For the backup the newest
+                DR archive is aging with no signal; for the watchdog nothing is
+                watching the hives it guards.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecronjobstale
+
+  # Watchdog stale: the 5-minute watchdog has not succeeded for twelve runs.
+  # A suspended or stopped watchdog never fails a Job, so this is the only
+  # signal that nothing is watching the hives it guards.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="hive", cronjob="hive-surgery-watchdog"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HiveCronJobStale
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: HiveCronJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: hive
+              cronjob: hive-surgery-watchdog
+            exp_annotations:
+              summary: An unattended Hive CronJob has stopped succeeding
+              description: >-
+                CronJob hive-surgery-watchdog (namespace hive)
+                has not recorded a successful Job inside its bound (26h for the
+                daily backup and Ceph usage report, 1h for the 5-minute surgery
+                watchdog). This catches the cases that never produce a failed
+                Job: a suspended CronJob, a schedule that stopped triggering, or
+                a run hung past activeDeadlineSeconds. For the backup the newest
+                DR archive is aging with no signal; for the watchdog nothing is
+                watching the hives it guards.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecronjobstale

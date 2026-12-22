@@ -96,6 +96,14 @@ Estimated spend (`hive_estimated_cost_usd_total`) is rising faster than the conf
 
 The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total` is increasing). Check the hive log for the rejected transitions and the work items involved; a sustained increase suggests a writer is emitting invalid stage changes.
 
+#### HiveCronJobFailed
+
+A Job from one of the unattended CronJobs — the hub DR backup (`hive-hub-backup`), the break-glass surgery watchdog (`hive-surgery-watchdog`) or the CephFS usage report (`ceph-usage-report`) — ended in failure. These jobs exit non-zero on purpose so the failed Job is their alert signal; this alert is what pages on it ([#26069](https://github.com/hivecommons/hive/issues/26069)). Check the Job's events and pod logs for the cause. Both CronJob alerts read kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), so they need kube-state-metrics in the cluster.
+
+#### HiveCronJobStale
+
+An unattended CronJob has not recorded a successful Job inside its bound (26h for the daily backup and Ceph usage report, 1h for the 5-minute watchdog). This catches the failures that never produce a failed Job: a suspended CronJob, a schedule that stopped triggering, or runs hung past `activeDeadlineSeconds`. For the backup the newest DR archive is aging with no signal; for the watchdog nothing is watching the hives it guards.
+
 ## Scraping without Prometheus Operator
 
 Use a plain `scrape_config` with `authorization`:

@@ -28,6 +28,12 @@ It provides:
   Deployment (`src/deploy/k8s/deployment.yaml`) both read the token from it,
   so scraper and server always agree, and `hive-secrets` (GitHub token, App
   key) never has to be readable by the scraper.
+- **kube-state-metrics**: The `HiveCronJobFailed` and `HiveCronJobStale`
+  alerts read `kube_job_status_failed` and
+  `kube_cronjob_status_last_successful_time`, which kube-state-metrics (any
+  2.x release) exports cluster-wide. A cluster already running
+  kube-prometheus-stack has them; without kube-state-metrics the two CronJob
+  alerts simply never fire, and the other three alerts are unaffected.
 
 ```bash
 kubectl -n hive create secret generic hive-metrics-token \
@@ -77,15 +83,22 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with three alerts
-that use only series Hive exports today. Each carries `summary`, `description`
-and a `runbook_url` pointing at the matching section below.
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with five
+alerts. The first three use only series Hive exports today; the two CronJob
+alerts read standard kube-state-metrics series and cover the unattended
+CronJobs — the hub DR backup (`hive-hub-backup`), the break-glass surgery
+watchdog (`hive-surgery-watchdog`) and the CephFS usage report
+(`ceph-usage-report`) — whose designed failure signal is the failed Job
+itself (hivecommons/hive#26069). Each carries `summary`, `description` and a
+`runbook_url` pointing at the matching section below.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `HiveMetricsDown` | `up{job="hive"} == 0` for 10m | critical |
 | `HiveCostBurnHigh` | `increase(hive_estimated_cost_usd_total[1h])` is above the threshold | warning |
 | `HiveStageTransitionAnomalies` | `increase(hive_stage_transition_anomaly_total[30m]) > 0` | warning |
+| `HiveCronJobFailed` | a Job from an unattended CronJob (DR backup, surgery watchdog, Ceph usage report) ended in failure | critical |
+| `HiveCronJobStale` | an unattended CronJob went past its bound without a successful Job (26h for the daily jobs, 1h for the watchdog) | critical |
 
 `HiveMetricsDown` assumes the scrape `job` label is `hive`. The Prometheus
 Operator sets `job` from the Service name, which is `hive` in this repository's
@@ -126,6 +139,32 @@ minutes. The `kind`, `from` and `to` labels name the rejected transition. Look
 for the matching `stage transition` warnings in the hive logs and for items
 stuck in an unexpected stage.
 
+### HiveCronJobFailed
+
+A Job created by one of the unattended CronJobs exhausted its `backoffLimit`
+retries and ended in failure. These jobs exit non-zero on purpose (see
+`src/cmd/hive-backup/main.go` and the watchdog manifest header): the failed
+Job is their only failure signal, and this alert is what turns it into a
+page. Check `kubectl -n <namespace> describe job <job_name>` and the pod logs
+for the cause (image pull, RBAC or Secret drift, a hung spoke exec for the
+backup). For the backup, also confirm the newest stored archive is recent
+enough to restore from; for the watchdog, check whether a Deployment is
+sitting at 0 replicas — that is the condition the watchdog exits non-zero
+on.
+
+### HiveCronJobStale
+
+An unattended CronJob has not recorded a successful Job inside its bound: 26
+hours for the daily backup and Ceph usage report (their schedules run once a
+day, so the bound tolerates one fully slipped day), one hour — twelve missed
+runs — for the 5-minute surgery watchdog. This is the rule for failures that
+never produce a failed Job: a suspended CronJob, a schedule that stopped
+triggering, or runs hung past `activeDeadlineSeconds`. For the backup it
+means the newest DR archive is aging with no signal; for the watchdog it
+means nothing is watching the hives it guards. Check
+`kubectl -n <namespace> get cronjob <name>` (is it suspended?), the Job
+history, and kube-state-metrics itself if all three CronJobs are quiet.
+
 ### Validating the rules
 
 `promtool` reads plain rule files, not the `PrometheusRule` resource.
@@ -135,7 +174,11 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-and trigger a rejected transition for `HiveStageTransitionAnomalies`.
+and trigger a rejected transition for `HiveStageTransitionAnomalies`. For the
+CronJob alerts, suspend the backup (`kubectl -n hive-hub patch cronjob
+hive-hub-backup -p '{"spec":{"suspend":true}}'`) and wait past the 26h bound
+for `HiveCronJobStale`, or make one backup run fail (for example point
+`HIVE_BACKUP_BUCKET` at a bucket that does not exist) for `HiveCronJobFailed`.
 
 ## Grafana dashboard
 
