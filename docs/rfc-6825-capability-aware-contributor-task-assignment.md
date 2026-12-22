@@ -1,6 +1,6 @@
 # RFC #6825: Capability-aware contributor task assignment
 
-Status: parked proposal — not accepted; parked on [#26067](https://github.com/hivecommons/hive/issues/26067) until multi-spoke fleets report capability-mismatch pain  
+Status: parked proposal — not accepted, not advanced until multi-spoke fleets report capability-mismatch pain ([#26067](https://github.com/hivecommons/hive/issues/26067))  
 Target: Hive v5  
 Scope: Contributor relay, task selection, model capability metadata, contributor portal  
 Initially out of scope: Autonomous provider purchasing, benchmark-based blocking, changes to contributor trust, and automatic performance-based tier adjustments  

@@ -15,6 +15,8 @@ that status is the thing to check before treating a page as current behaviour:
 - **Partly shipped** — some phases landed; the page still describes work that
   does not exist yet, and says which.
 - **Design only** — accepted plan, no implementation. Read it as intent.
+- **Parked** — a proposal that was written down but deliberately not adopted
+  or advanced; no owner is working it. Read it as intent, not a plan.
 - **Historical** — kept as an accurate record of something already decided;
   details reflect the era they were written in, on purpose.
 
