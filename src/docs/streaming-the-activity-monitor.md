@@ -586,7 +586,7 @@ parameters, so a display link reproduces the view in a fresh browser profile:
 | `am.q` | free text |
 | `am.labels` | comma-separated label names |
 | `am.needsHuman`, `am.onHold`, `am.attention` | `1` |
-| `am.age` | `1h`, `1d`, `1w`, `stale` |
+| `am.age` | `1h`, `1d`, `1w` (item age, from when it was opened — the default basis), `stage-1h`, `stage-1d` (time in the current stage), `stale` (past the stage dwell) |
 | `am.author` | `human`, `clanker`, `hive` |
 | `am.acted` | `awaiting`, `acted`, `stuck` |
 | `am.sort` | `furthest`, `waiting`, `newest`, `number`, `column` |

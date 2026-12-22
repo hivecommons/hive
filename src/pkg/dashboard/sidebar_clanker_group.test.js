@@ -434,6 +434,39 @@ test('an instance row keeps its id and its active items on one line', () => {
   assert.ok(idle.indexOf('·', idleIdAt) > idleIdAt, 'the idle marker follows the separator');
 });
 
+// Every item a runner reports is listed under that runner, whatever the
+// role/kind pairing: remediation is not only a reviewer's work and review is
+// not only a scanner's. The panel never filters by item kind or state, and it
+// prints the runner's own state word, so a board chip and this row agree.
+test('a scanner-role row lists a PR item with its remediating state', () => {
+  const roster = [
+    { login: 'alice', role: 'scanner', transport: 'external', instance: 'worker-1', since: '2026-12-21T00:00:00Z', items: [{ repo: 'hivecommons/hive', number: 25813, kind: 'pr', state: 'remediating' }] },
+  ];
+  const { body } = render(roster);
+  assert.match(body, /scanner <span class="oc-clanker-owner">@alice<\/span>/, 'the group is the scanner-role worker: ' + body);
+  assert.match(body, /hivecommons\/hive#25813/, 'the PR item is listed under it');
+  assert.match(body, /<span class="oc-clanker-item-state">remediating<\/span>/, 'the state word is the runner\'s own');
+  assert.doesNotMatch(body, /oc-clanker-idle/, 'a worker holding an item is not shown idle');
+});
+
+test('a reviewer-role row lists an issue item the same way', () => {
+  const roster = [
+    { login: 'bob', role: 'reviewer', transport: 'relay', instanceId: 'c-bob-1', since: '2026-12-21T00:00:00Z', items: [{ repo: 'hivecommons/forager', number: 155, kind: 'issue', state: 'working' }] },
+  ];
+  const { body } = render(roster);
+  assert.match(body, /reviewer <span class="oc-clanker-owner">@bob<\/span>/, 'the group is the reviewer-role worker: ' + body);
+  assert.match(body, /hivecommons\/forager#155/, 'the issue item is listed under it');
+  assert.match(body, /<span class="oc-clanker-item-state">working<\/span>/);
+});
+
+test('a worker with no items still renders idle', () => {
+  const roster = [
+    { login: 'carol', role: 'scanner', transport: 'external', instance: 'worker-2', since: '2026-12-21T00:00:00Z', items: [] },
+  ];
+  const { body } = render(roster);
+  assert.match(body, /<span class="oc-clanker-idle">idle<\/span>/, 'an unheld worker says idle: ' + body);
+});
+
 // ── Expandable left-menu rows (#25223) ────────────────────────────────────
 // The six disclosure chevrons use the tree rows' chevron shape: the same ▼
 // glyph at --fs-2xs with normal line height, the same rotation, and the
