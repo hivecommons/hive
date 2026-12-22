@@ -642,6 +642,49 @@ else
   bad "a lapsed claim record hid its item: $(cat "$tmp/case10c/state/logs/worker.log" 2>/dev/null)"
 fi
 
+# claim_expires_at has reached workers with a LOCAL OFFSET instead of "Z"
+# ("2026-12-22T08:30:00-05:00"), which jq's fromdateiso8601 cannot read. Both
+# shapes must be read: a live record of another worker is held (no claim call
+# for it, the free item behind it is claimed) and a lapsed one is claimed. An
+# expiry that cannot be read at all leaves the record HELD, never lapsed.
+# expiry_case serves a held item 48 with the given expiry and a free item 49,
+# and prints the claim calls the hive received.
+expiry_n=0
+expiry_case() { # $1=claim_expires_at value (a JSON literal)
+  expiry_n=$((expiry_n + 1))
+  state="$(instance "case10x$expiry_n")"
+  : >"$INVOCATIONS"
+  reset_requests
+  lane <<JSON
+{"role":"scanner","lane":"issues","total":2,"items":[
+  {"repo":"acme/widget","number":48,"claim_key":"k48",
+   "claimed_by":"tester#pod-busy-worker-x","claim_expires_at":$1},
+  {"repo":"acme/widget","number":49,"claim_key":"k49"}
+]}
+JSON
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case10x$expiry_n/ledger" \
+    "$WORKER" run --once >"$tmp/case10x$expiry_n/out.log" 2>&1
+  claim_calls
+}
+while IFS='|' read -r stamp want what; do
+  [[ -n "$stamp" ]] || continue
+  expiry_case "$stamp" >"$tmp/expiry-calls.txt"
+  if [[ "$(cat "$tmp/expiry-calls.txt")" == "$want " ]]; then
+    ok "claim expiry $what"
+  else
+    bad "claim expiry $what ($stamp): claim calls '$(cat "$tmp/expiry-calls.txt")', want '$want '"
+  fi
+done <<'CASES'
+"2099-01-01T00:00:00Z"|49|a live Z stamp is held
+"2099-01-01T08:30:00-05:00"|49|a live negative-offset stamp is held
+"2099-01-01T08:30:00.123456789+05:30"|49|a live positive-offset stamp with fractional seconds is held
+"2020-01-01T00:00:00Z"|48|a lapsed Z stamp is claimed
+"2020-01-01T00:00:00-05:00"|48|a lapsed negative-offset stamp is claimed
+"2020-01-01T00:00:00.123456789+05:30"|48|a lapsed positive-offset stamp with fractional seconds is claimed
+"next tuesday"|49|an unparsable stamp leaves the record held
+""|49|an empty stamp leaves the record held
+CASES
+
 # The worker's OWN unexpired claim (claimed_by ends in #<its instance>) is
 # asked for first and renewed, not skipped and not left behind free items.
 # Worker id sw-own on host pod-own composes the instance pod-own-worker-sw-own.
