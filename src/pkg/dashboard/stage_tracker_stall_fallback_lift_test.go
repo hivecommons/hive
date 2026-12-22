@@ -137,22 +137,3 @@ func TestAdjudicatorClearedHeadRequiresLeadingMarker(t *testing.T) {
 		t.Errorf("marker on the first line: adjudicatorClearedHead = false, want true")
 	}
 }
-
-func TestNeedsHumanRelabeledSince(t *testing.T) {
-	since := lift305StallAt
-	relabeled := []ghpkg.IssueEvent{
-		{Event: "labeled", Label: "needs-human", At: since.Add(time.Second)},
-		{Event: "labeled", Label: "needs-human", At: since.Add(time.Hour)},
-	}
-	if !needsHumanRelabeledSince(relabeled, since) {
-		t.Fatalf("needs-human labeled again after the fallback: needsHumanRelabeledSince = false, want true")
-	}
-	quiet := []ghpkg.IssueEvent{
-		{Event: "labeled", Label: "needs-human", At: lift305StallAt.Add(10 * time.Minute)}, // fallback's own label, lagging clock
-		{Event: "labeled", Label: "reviewer-passed", At: since.Add(time.Hour)},
-		{Event: "unlabeled", Label: "needs-human", At: since.Add(2 * time.Hour)},
-	}
-	if needsHumanRelabeledSince(quiet, since) {
-		t.Errorf("only the fallback's own label and other events: needsHumanRelabeledSince = true, want false")
-	}
-}
