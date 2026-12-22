@@ -15,7 +15,6 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"gopkg.in/yaml.v3"
 
-	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/cistatus"
 )
 
@@ -805,11 +804,8 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 			// CI still running; say so, so the board stops reading it as a
 			// flake (hivecommons/pluk: protection required `test (22)` but
 			// the workflow only ever published `test (ubuntu-latest, 22)`).
-			prefix := "required-check-missing:"
-			if checkdrift.Unsatisfiable(owner+"/"+repo, st.MissingRequired[0]) {
-				prefix = "required-check-missing-unpublished:"
-			}
-			block(prefix + st.MissingRequired[0])
+			// cistatus.RequiredCheckMissingReason applies the refinement.
+			block(cistatus.RequiredCheckMissingReason(owner+"/"+repo, st.MissingRequired[0]))
 		}
 	}
 

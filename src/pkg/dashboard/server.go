@@ -4807,20 +4807,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Required-check drift (hivecommons/pluk): branch protection names a
-	// context no workflow publishes. One row per affected repo, naming the
-	// exact required/published pair. An unreadable protection answer is a
-	// row too, but "unknown" — never drift.
-	for _, f := range checkdrift.Findings() {
-		key := "required_check_drift:" + f.Repo
-		if f.Unknown {
-			checks[key] = map[string]any{"status": "unknown", "detail": f.Summary()}
-			continue
+	// context no workflow publishes. This endpoint is PUBLIC (isPublicPath
+	// exempts every /api/health path from DASHBOARD_AUTH_TOKEN), so it
+	// carries only the aggregate counts: the per-repo findings name managed
+	// repositories, their required contexts and workflow job names — and on
+	// unknown rows the raw read error — which is not for an unauthenticated
+	// caller. The authenticated status payload's health summary carries one
+	// row per affected repo with the exact pair and recommendation.
+	if drifted, unknown := checkdrift.Counts(); drifted > 0 || unknown > 0 {
+		detail := fmt.Sprintf("managed repos requiring a check context no workflow publishes: %d", drifted)
+		if unknown > 0 {
+			detail += fmt.Sprintf("; repos with unreadable branch protection: %d", unknown)
 		}
-		detail := f.Summary()
-		for _, m := range f.Mismatches {
-			detail += ". " + m.Recommendation
+		status := "warn"
+		if drifted == 0 {
+			status = "unknown"
 		}
-		checks[key] = map[string]any{"status": "warn", "detail": detail}
+		checks["required_check_drift"] = map[string]any{"status": status, "detail": detail}
 	}
 
 	etagInfo := github.ETagCacheInfoSnapshot()
@@ -6266,11 +6269,14 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 
 	// Required-check drift (hivecommons/pluk): branch protection names a
 	// context no workflow publishes, so the required check can never appear.
-	// One row per affected repo, naming the exact pair and the fix.
+	// One row per affected repo, naming the exact pair and the fix. This
+	// surface rides the authenticated status payload, so it may carry the
+	// per-repo detail the public /api/health/deep aggregate omits. An
+	// unreadable protection answer is a row too, marked "unknown" exactly as
+	// the deep endpoint marks it — never drift, and never a warn.
 	for _, f := range checkdrift.Findings() {
 		if f.Unknown {
-			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: "unknown: " + f.Summary()})
-			warns++
+			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "unknown", Detail: f.Summary()})
 			continue
 		}
 		detail := f.Summary()

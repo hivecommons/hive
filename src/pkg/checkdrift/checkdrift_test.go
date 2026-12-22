@@ -162,3 +162,19 @@ func TestSummaryRendersEachShape(t *testing.T) {
 		t.Errorf("zzz mismatch = %+v, want the no-closest unpublished recommendation", none)
 	}
 }
+
+// TestCountsSplitsDriftFromUnknown: the aggregate the public health surface
+// serves counts drifted and unknown repositories separately, and satisfied
+// repositories (which Replace still stores) count as neither.
+func TestCountsSplitsDriftFromUnknown(t *testing.T) {
+	t.Cleanup(func() { Replace(nil) })
+	Replace([]Finding{
+		{Repo: "acme/drifted", Mismatches: []Mismatch{{Required: "test (22)", Kind: KindMatrixDetail}}},
+		{Repo: "acme/unknown", Unknown: true, Detail: "unreadable"},
+		{Repo: "acme/satisfied"},
+	})
+	drifted, unknown := Counts()
+	if drifted != 1 || unknown != 1 {
+		t.Fatalf("Counts() = %d drifted, %d unknown; want 1, 1", drifted, unknown)
+	}
+}

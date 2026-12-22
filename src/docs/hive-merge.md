@@ -930,6 +930,24 @@ report `required-check-skipped:<check>` instead of
 repository so the job runs, change the workflow, or merge by hand
 (hivecommons/hive#22898).
 
+A required check the drift guard has **proved unsatisfiable** is not CI at
+all. `SweepRequiredCheckDrift` compares the
+contexts branch protection requires with the ones the repository's workflows
+actually published (workflow-run job names, the default-branch tip's check
+runs and statuses, and the check runs and statuses on recent pull request
+heads); when it has recorded that nothing publishes a missing context, the
+lanes report `required-check-missing-unpublished:<check>` instead of
+`required-check-missing:<check>` — still pending-classified, so the PR
+waits, but naming the cause so the board stops reading it as slow CI. The
+fix is in branch protection, not in CI: require the published name (for the
+matrix shape, `test (ubuntu-latest, 22)` rather than `test (22)`) or remove
+the requirement — no push can ever make an unpublished context appear. The
+evidence and the exact recommendation are on the health summary the
+authenticated status payload carries, one
+`required_check_drift:<owner/repo>` row per affected repository (the public
+`/api/health/deep` serves only the aggregate count), and the lookback
+window is `HIVE_REQUIRED_CHECK_DRIFT_LOOKBACK`.
+
 A trusted bot's PR that is red only because of an infrastructure problem gets
 the same one re-run a hive PR gets. When every failing check run on its head
 carries an agent's `hive-ci-transient` triage marker, the eval cycle re-runs

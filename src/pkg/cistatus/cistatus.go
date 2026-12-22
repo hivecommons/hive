@@ -4,10 +4,15 @@
 // cannot live in either without one copying the other
 // (hivecommons/hive#13823).
 //
-// This package has no hive imports so anything may use it.
+// This package imports no package that imports it back, so anything may use
+// it. Its one non-stdlib dependency is pkg/checkdrift, itself a leaf.
 package cistatus
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/checkdrift"
+)
 
 // ReasonIsPending reports whether a commit-CI skip reason means the checks
 // are still running or not yet reported, as opposed to failing.
@@ -49,6 +54,18 @@ func CutRequiredCheckMissing(reason string) (string, bool) {
 func IsRequiredCheckMissing(reason string) bool {
 	_, ok := CutRequiredCheckMissing(reason)
 	return ok
+}
+
+// RequiredCheckMissingReason returns the required-check-missing reason for
+// the missing context, refined to the -unpublished form when the checkdrift
+// snapshot has proved no workflow publishes it for repo (owner/repo). It is
+// the one constructor for the reason, so the drift refinement cannot be
+// forgotten at a construction site (hivecommons/hive#25813 review).
+func RequiredCheckMissingReason(repo, missing string) string {
+	if checkdrift.Unsatisfiable(repo, missing) {
+		return RequiredCheckMissingUnpublishedPrefix + missing
+	}
+	return RequiredCheckMissingPrefix + missing
 }
 
 const (

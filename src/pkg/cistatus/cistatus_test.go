@@ -1,6 +1,10 @@
 package cistatus
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/checkdrift"
+)
 
 func TestReasonIsPending(t *testing.T) {
 	cases := []struct {
@@ -73,6 +77,30 @@ func TestCutRequiredCheckMissing(t *testing.T) {
 		}
 		if got := IsRequiredCheckMissing(tc.reason); got != tc.ok {
 			t.Errorf("IsRequiredCheckMissing(%q) = %v, want %v", tc.reason, got, tc.ok)
+		}
+	}
+}
+
+// TestRequiredCheckMissingReason: the one constructor applies the drift
+// refinement exactly when the checkdrift snapshot has proved the context
+// unsatisfiable for the repository, so a construction site cannot forget it
+// (hivecommons/hive#25813 review).
+func TestRequiredCheckMissingReason(t *testing.T) {
+	t.Cleanup(func() { checkdrift.Replace(nil) })
+	checkdrift.Replace([]checkdrift.Finding{{
+		Repo:       "o/r",
+		Mismatches: []checkdrift.Mismatch{{Required: "test (22)", Kind: checkdrift.KindMatrixDetail}},
+	}})
+	cases := []struct {
+		repo, missing, want string
+	}{
+		{"o/r", "test (22)", "required-check-missing-unpublished:test (22)"},
+		{"o/r", "build", "required-check-missing:build"},
+		{"other/r", "test (22)", "required-check-missing:test (22)"},
+	}
+	for _, tc := range cases {
+		if got := RequiredCheckMissingReason(tc.repo, tc.missing); got != tc.want {
+			t.Errorf("RequiredCheckMissingReason(%q, %q) = %q, want %q", tc.repo, tc.missing, got, tc.want)
 		}
 	}
 }

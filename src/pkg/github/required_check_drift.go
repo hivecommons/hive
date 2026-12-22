@@ -26,6 +26,11 @@ const (
 	// requiredCheckDriftJobsPerPage is the jobs listing page size, and the
 	// cap on every other listing page.
 	requiredCheckDriftJobsPerPage = 100
+	// requiredCheckDriftMaxPRHeads bounds how many recently updated pull
+	// requests' heads are read for App-posted contexts. Each head costs a
+	// status listing (and a check-run listing for a same-repo head), so the
+	// cap keeps one pass affordable.
+	requiredCheckDriftMaxPRHeads = 5
 	// requiredCheckDriftRunsOverfetch and requiredCheckDriftMinRunsPerPage
 	// size a workflow's run listing relative to the runs inspected.
 	requiredCheckDriftRunsOverfetch  = 5
@@ -60,8 +65,11 @@ type RequiredCheckDriftResult struct {
 // workflow can satisfy (hivecommons/pluk: protection required `test (22)`
 // while the workflow published `test (ubuntu-latest, 22)`). For each watched
 // repository it reads the required contexts from branch protection and the
-// contexts the repository's workflows actually produced within the lookback
-// window, then records the finding for the dashboard and the commit-CI
+// contexts the repository's workflows and Apps actually produced within the
+// lookback window — workflow-run job names, the default-branch tip's check
+// runs and statuses, and the check runs and statuses on recent pull request
+// heads, where App-posted contexts that never target the default branch are
+// observable — then records the finding for the dashboard and the commit-CI
 // reason rewrite.
 //
 // It never changes branch protection: a finding carries the recommendation.
@@ -137,7 +145,7 @@ func (c *Client) requiredCheckDriftForRepo(ctx context.Context, owner, repo, ful
 }
 
 // requiredCheckPublishedContexts gathers the check names the repository's
-// workflows produced within the window. Three sources:
+// workflows produced within the window. Four sources:
 //
 //  1. the recent runs of every active workflow (any trigger and branch, so
 //     `schedule` and pull_request runs count) and their job names — this is
@@ -148,7 +156,11 @@ func (c *Client) requiredCheckDriftForRepo(ctx context.Context, owner, repo, ful
 //     must not count as this repository publishing a context;
 //  2. check runs on the default-branch tip, which include App-produced check
 //     runs that have no Actions workflow run;
-//  3. commit statuses on the default-branch tip (Prow-style Apps).
+//  3. commit statuses on the default-branch tip (Prow-style Apps);
+//  4. check runs and commit statuses on the heads of the most recently
+//     updated pull requests, where App-posted contexts that never target the
+//     default branch (the pr-gate's `verify PR contents`, third-party PR
+//     gates) are observable.
 //
 // Any read failure is returned as an error, so the repository is recorded as
 // unknown: a partial evidence set would report contexts as unpublished only
@@ -182,9 +194,20 @@ func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo
 			continue
 		}
 		inspected := 0
+		// The cap is a floor, not a wall: past it a run is still inspected
+		// while the previous one added a job name the set did not have (a
+		// matrix revealing its legs run by run) or while the fetched listing
+		// carries an event no inspected run covers (a job filtered to push
+		// runs is invisible when every inspected run is a pull_request run
+		// that skips it). Both stop conditions are within the fetched page,
+		// so the jobs listings per workflow stay bounded (#25813 review).
+		grew := true
+		seenJobs := map[string]bool{}
+		seenEvents := map[string]bool{}
+		listedEvents := workflowRunEvents(runs.WorkflowRuns, since, self)
 		for _, run := range runs.WorkflowRuns {
-			if run == nil || inspected >= maxRuns {
-				break
+			if run == nil {
+				continue
 			}
 			if created := run.GetCreatedAt().Time; !created.IsZero() && created.Before(since) {
 				break
@@ -192,7 +215,13 @@ func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo
 			if head := run.GetHeadRepository().GetFullName(); head != "" && !strings.EqualFold(head, self) {
 				continue
 			}
+			if inspected >= maxRuns && !grew && eventsCovered(seenEvents, listedEvents) {
+				break
+			}
 			inspected++
+			if e := run.GetEvent(); e != "" {
+				seenEvents[e] = true
+			}
 			jobs, _, jerr := c.client.Actions.ListWorkflowJobs(ctx, owner, repo, run.GetID(), &gh.ListWorkflowJobsOptions{
 				ListOptions: gh.ListOptions{PerPage: requiredCheckDriftJobsPerPage},
 			})
@@ -206,11 +235,18 @@ func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo
 			if path == "" {
 				path = wf.GetPath()
 			}
+			added := false
 			for _, job := range jobs.Jobs {
-				if job != nil {
-					add(job.GetName(), path, run.GetEvent())
+				if job == nil {
+					continue
 				}
+				if !seenJobs[job.GetName()] {
+					seenJobs[job.GetName()] = true
+					added = true
+				}
+				add(job.GetName(), path, run.GetEvent())
 			}
+			grew = added
 		}
 	}
 
@@ -239,7 +275,94 @@ func (c *Client) requiredCheckPublishedContexts(ctx context.Context, owner, repo
 			}
 		}
 	}
+
+	// 4. check runs and commit statuses on recent pull request heads: a
+	//    context an App posts only on PR heads (the hive pr-gate's `verify
+	//    PR contents`, third-party PR gates) never reaches the default-branch
+	//    tip, so the PR head is the only place it is observable. Check runs
+	//    count only on a same-repo head — a fork's pull_request workflow file
+	//    is the fork's own, so its job names are not this repository's —
+	//    while commit statuses need repository access to post, so they count
+	//    from any head.
+	prs, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
+		State:       "all",
+		Sort:        "updated",
+		Direction:   "desc",
+		ListOptions: gh.ListOptions{PerPage: requiredCheckDriftMaxPRHeads},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list pull requests: %w", err)
+	}
+	for _, pr := range prs {
+		if pr == nil {
+			continue
+		}
+		head := pr.GetHead()
+		if head == nil || head.GetSHA() == "" {
+			continue
+		}
+		if strings.EqualFold(head.GetRepo().GetFullName(), self) {
+			prChecks, _, cerr := c.client.Checks.ListCheckRunsForRef(ctx, owner, repo, head.GetSHA(), &gh.ListCheckRunsOptions{
+				ListOptions: gh.ListOptions{PerPage: requiredCheckDriftJobsPerPage},
+			})
+			if cerr != nil {
+				return nil, fmt.Errorf("list check runs on PR %d head: %w", pr.GetNumber(), cerr)
+			}
+			if prChecks != nil {
+				for _, cr := range prChecks.CheckRuns {
+					if cr != nil {
+						add(cr.GetName(), "", "")
+					}
+				}
+			}
+		}
+		prStatus, _, serr := c.client.Repositories.GetCombinedStatus(ctx, owner, repo, head.GetSHA(), &gh.ListOptions{PerPage: requiredCheckDriftJobsPerPage})
+		if serr != nil {
+			return nil, fmt.Errorf("read statuses on PR %d head: %w", pr.GetNumber(), serr)
+		}
+		if prStatus != nil {
+			for _, st := range prStatus.Statuses {
+				if st != nil {
+					add(st.GetContext(), "", "")
+				}
+			}
+		}
+	}
 	return out, nil
+}
+
+// workflowRunEvents reports which triggers the fetched same-repo runs within
+// the window cover, so the inspection loop can keep looking for a run of an
+// event it has not inspected yet (a push-only job is invisible while every
+// inspected run is a pull_request run).
+func workflowRunEvents(runs []*gh.WorkflowRun, since time.Time, self string) map[string]bool {
+	events := map[string]bool{}
+	for _, run := range runs {
+		if run == nil {
+			continue
+		}
+		if created := run.GetCreatedAt().Time; !created.IsZero() && created.Before(since) {
+			continue
+		}
+		if head := run.GetHeadRepository().GetFullName(); head != "" && !strings.EqualFold(head, self) {
+			continue
+		}
+		if e := run.GetEvent(); e != "" {
+			events[e] = true
+		}
+	}
+	return events
+}
+
+// eventsCovered reports whether every event the listing carries has been
+// seen on an inspected run. An empty listed set is always covered.
+func eventsCovered(seen, listed map[string]bool) bool {
+	for e := range listed {
+		if !seen[e] {
+			return false
+		}
+	}
+	return true
 }
 
 // requiredCheckDriftActiveWorkflows lists every active workflow of the

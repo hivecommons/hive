@@ -29,6 +29,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -1169,7 +1170,7 @@ func trustedAuthorMergeWait(reason string) bool {
 	case "behind", "check-pending", "status-pending", "head-changed-since-eval", integrationEligibilityCaptured:
 		return true
 	}
-	for _, prefix := range []string{"required-check-pending:", "required-check-missing:", "required-check-missing-unpublished:", "pending: ", basePreparationPrefix, prstage.AutoMergeReasonNativeQueued, prstage.MergeTrainReasonPrefix} {
+	for _, prefix := range []string{"required-check-pending:", cistatus.RequiredCheckMissingPrefix, cistatus.RequiredCheckMissingUnpublishedPrefix, "pending: ", basePreparationPrefix, prstage.AutoMergeReasonNativeQueued, prstage.MergeTrainReasonPrefix} {
 		if strings.HasPrefix(reason, prefix) {
 			return true
 		}

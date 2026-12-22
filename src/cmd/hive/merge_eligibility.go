@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/sandbox"
-	"github.com/hivecommons/hive/pkg/checkdrift"
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -1163,11 +1163,10 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 		}
 		if len(pr.Protection.MissingRequiredChecks) > 0 {
 			missing := pr.Protection.MissingRequiredChecks[0]
-			reason := "required-check-missing:"
-			if checkdrift.Unsatisfiable(fullRepo, missing) {
-				reason = "required-check-missing-unpublished:"
-			}
-			return mergeBucketSkip, blockedOrOutstanding(reason + missing), ""
+			// cistatus.RequiredCheckMissingReason refines to the
+			// -unpublished form when the drift guard proved the context
+			// unsatisfiable for this repository.
+			return mergeBucketSkip, blockedOrOutstanding(cistatus.RequiredCheckMissingReason(fullRepo, missing)), ""
 		}
 	}
 

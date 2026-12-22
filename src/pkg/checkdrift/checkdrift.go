@@ -303,6 +303,26 @@ func Unsatisfiable(repo, ctx string) bool {
 	return false
 }
 
+// Counts returns how many repositories in the snapshot have drift and how
+// many are unknown. It is the aggregate a PUBLIC surface may serve: the
+// per-repo findings name managed repositories, their required contexts and
+// workflow job names, which stay on authenticated surfaces
+// (hivecommons/hive#25813 review).
+func Counts() (drifted, unknown int) {
+	shared.mu.RLock()
+	defer shared.mu.RUnlock()
+	for _, f := range shared.findings {
+		if f.Unknown {
+			unknown++
+			continue
+		}
+		if len(f.Mismatches) > 0 {
+			drifted++
+		}
+	}
+	return drifted, unknown
+}
+
 // Findings returns a sorted copy of the last sweep's snapshot. Unknown
 // findings and drift are both included; satisfied repositories are not.
 func Findings() []Finding {
