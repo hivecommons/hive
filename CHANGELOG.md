@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.16)
+
+### Fixed
+
+- The pr-gate dropped-event notice (`pr-gate: event dropped, too many in flight; a later event or sweep covers it`) no longer files a repeated selfreport: dropping webhook deliveries during a PR burst is the gate's bounded backpressure and a later delivery or sweep re-evaluates the PR, so the WARN stays in local logs only (#26187).
+
 ## 2026-12-22 (v6.365.15)
 
 ### Fixed
