@@ -1014,8 +1014,12 @@
         : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
-        : '<span class="oc-clanker-idle">' + esc(rowState || 'idle') + '</span>';
-      return '<div class="oc-clanker-instance"' + (rowState ? ' data-clanker-state="' + esc(rowState) + '"' : '') + '>' +
+        : (rowState && rowState !== 'idle'
+          ? '<span class="oc-clanker-idle">' + esc(rowState) + '</span>'
+          : '<span class="oc-clanker-idle">idle</span>');
+      return (rowState
+        ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
+        : '<div class="oc-clanker-instance">') +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
