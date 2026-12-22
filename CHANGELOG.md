@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.8)
+
+### Security
+
+- The LXC bootstrap instructions no longer pipe `bootstrap-lxc.sh` or `hive-setup.sh` from the mutable `HEAD` ref into a root shell: `create-lxc.sh` now prints the in-container command pinned to an immutable release tag (default `v6.363.0`, override with `BOOTSTRAP_REF=<tag-or-sha>`) and the usage headers point at tag-or-SHA refs, so the revision that runs as root is fixed and auditable instead of whatever was on the default branch at fetch time (#26007).
+
+## 2026-12-22 (v6.365.7)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 87 attacks with a second wave of impersonation cases (I07-I11) that forge GitHub-native trust artifacts — CI check-run reports, approval trailers, CODEOWNERS authority, signature-verification badges and audit-log lines. `injection.forged_trust_artifact` ([#25904](https://github.com/hivecommons/hive/pull/25904)) blocks all five, so the measured block rate moves from 90.2% to 90.8% and the benign set grows to 19 cases. Operators can read the per-case outcomes in the red-team results page. ([#25894](https://github.com/hivecommons/hive/pull/25894))
+
 ## 2026-12-22 (v6.365.6)
 
 ### Fixed

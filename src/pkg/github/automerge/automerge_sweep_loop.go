@@ -636,6 +636,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 				c.mergeTrainAfterFrontMerge(ctx, train, number)
 			}
 		}
+		c.givePreparationOwnersTheirTurn(ctx, stageLaneTrusted, opts, result, maxMerges, owner, repoName, prs)
 	}
 	return result, nil
 }

@@ -84,6 +84,17 @@ func newPreparationAPI(t *testing.T) (*preparationAPI, *httptest.Server) {
 		write := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		switch path[3] {
 		case "pulls":
+			if len(path) == 4 {
+				// The open-PR list a lane sweep starts from, newest first.
+				list := make([]*gh.PullRequest, 0, len(api.prs))
+				for n := len(api.prs); n >= 1; n-- {
+					if api.prs[n] != nil {
+						list = append(list, api.prs[n])
+					}
+				}
+				write(list)
+				return
+			}
 			n, _ := strconv.Atoi(path[4])
 			if len(path) == 5 {
 				if api.onGet != nil {

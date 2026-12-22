@@ -324,7 +324,7 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	c.mu.Unlock()
 
 	h.recordLeaseForKey(identityOf(c), taskID, item.Repo, item.Number, item.identityKey(), c.profile.TrustTier, gen, assignedAt)
-	h.recordAssignment(accountOf(c), assignedAt)
+	h.recordAssignment(tierMeterKey(c), assignedAt)
 	h.selectMu.Unlock()
 
 	ghToken, err := h.mintScopedToken(c.profile.TrustTier, item.Repo)
