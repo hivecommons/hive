@@ -390,6 +390,11 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// Nobody in the hive may claim it while its marker refuses the
 		// filer (hivecommons/hive#24141).
 		return decisionForFiledForHelp(it, held)
+	case it.Kind == "issue" && it.issueChurnReason != "":
+		// Withheld for issue_churn: a maintainer moves it, so the row
+		// leads with the close; the churn-triaged label stays a GitHub
+		// action named in the caption (hivecommons/hive#25797).
+		return decisionForIssueChurn(it, held)
 	case it.Kind == "issue" && stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel):
 		// The scanner verified it complete; the hive only stopped short of
 		// closing it. The answer is Close, one click.
@@ -493,6 +498,25 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 		decisionOption(decisionActionDirection, "Send back", true, ""),
 		decisionHoldOption(held),
 	}
+	return d
+}
+
+// decisionForIssueChurn is the popover of an actionable issue the contributor
+// queue withholds for issue_churn (hivecommons/hive#25797). Several PRs
+// already merged or closed on it, so the answer is a person's: close it when
+// it is done (the lead, one click), or add the churn-triaged label on GitHub
+// to hand it back to agents.
+func decisionForIssueChurn(it StageTrackerItem, held bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByLane, BlockerReason: "issue_churn"}
+	d.Question = "Several PRs already merged or closed on this issue. Is it finished? Close it, or add " + churnTriagedMarker + " to give it back to agents."
+	d.Blocker = "The hive withholds it from agents until a maintainer says what is left. " + strings.TrimSpace(it.issueChurnReason) + "."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
+	closeOpt.Lead = true
+	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+	d.Options = []StageTrackerDecisionOption{closeOpt, decisionHoldOption(held)}
 	return d
 }
 
