@@ -110,7 +110,7 @@ func TestCopilotTreeSource_ScanDelegatesWithOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := `{"type":"session.start","data":{"sessionId":"sess-1","selectedModel":"gpt-4","context":{"cwd":"/data/agents/ci"}}}
-{"type":"session.shutdown","data":{"currentModel":"gpt-4","modelMetrics":{"gpt-4":{"usage":{"input_tokens":100,"output_tokens":40}}}}}
+{"type":"session.shutdown","data":{"currentModel":"gpt-4","modelMetrics":{"gpt-4":{"usage":{"inputTokens":100,"outputTokens":40}}}}}
 `
 	if err := os.WriteFile(filepath.Join(sessionDir, "events.jsonl"), []byte(events), 0o644); err != nil {
 		t.Fatal(err)
@@ -251,9 +251,13 @@ func TestMergeSourceUsage(t *testing.T) {
 		t.Fatalf("empty merges changed agg: %+v", agg)
 	}
 
+	// MergeAggregates folds per-session entries, so the source summary must
+	// carry the session itself, not just pre-computed totals.
+	sess := SessionSummary{SessionID: "s1", Agent: "scanner", Model: "gpt-4", TotalTokens: 90}
 	src := &AggregateSummary{
 		SessionCount: 1,
 		TotalTokens:  90,
+		Sessions:     []SessionSummary{sess},
 		ByAgent:      map[string]int64{"scanner": 90},
 		ByModel:      map[string]int64{"gpt-4": 90},
 	}
