@@ -36,8 +36,9 @@ type reviewPipelineResponse struct {
 // filter before paging, and paging follows /api/review/queue.
 //
 // Like the queue it never calls GitHub: it reads the last enumeration
-// snapshot, the verdict artifact, the review dispatch state and the
-// review-links ledger. The queue holds open PRs only, so merged and abandoned
+// snapshot, the stage-label store (a push it booked after the snapshot
+// re-heads the card, as on the queue), the verdict artifact, the review
+// dispatch state and the review-links ledger. The queue holds open PRs only, so merged and abandoned
 // cards do not appear here yet.
 func (s *Server) handleReviewPipeline(w http.ResponseWriter, r *http.Request) {
 	limit, offset, err := reviewQueuePaging(r)

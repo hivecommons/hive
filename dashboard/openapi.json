@@ -37554,7 +37554,7 @@
           "System"
         ],
         "summary": "Ranked PR review queue (agent and contributor PRs)",
-        "description": "Every open PR in the governed repos, agent- or contributor-authored, in one ranked order (class, then confidence band, then CI, then age) with the reasons for each position. Reads only the last enumeration snapshot and the review verdict artifact, so a request never calls GitHub. Paged with limit/offset.",
+        "description": "Every open PR in the governed repos, agent- or contributor-authored, in one ranked order (class, then confidence band, then CI, then age) with the reasons for each position. Reads the last enumeration snapshot, the review verdict artifact and the stage-label store, so a request never calls GitHub. Each PR's head is the freshest the hive knows (hivecommons/hive#25983): a PR the stage engine recorded a push for after the snapshot was generated is re-headed to that push (its CI reads pending and reasons says so), so a verdict for an older head never settles it. snapshot_at (per item and top level) and head_known_at say how old a row's evidence is. Paged with limit/offset.",
         "parameters": [
           {
             "name": "limit",
@@ -37613,7 +37613,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919).",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919), and snapshot_at and head_known_at (hivecommons/hive#25983).",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -37622,6 +37622,16 @@
                           },
                           "restack_bound": {
                             "type": "boolean"
+                          },
+                          "snapshot_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "The enumeration snapshot this row was built from (hivecommons/hive#25983)."
+                          },
+                          "head_known_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the hive last confirmed head_sha: the snapshot's time, or the time of the push the stage engine booked for a re-headed row; never older than snapshot_at (hivecommons/hive#25983)."
                           },
                           "review_requested_at": {
                             "type": "string",
@@ -38661,7 +38671,7 @@
           "System"
         ],
         "summary": "Review pipeline stage per PR",
-        "description": "One card per review-queue PR, placed in its review pipeline stage (unreviewed, reviewing, changes_requested, fixing, human_hold, approved, merged, abandoned) by the pure pkg/review/pipeline derivation, with since, reviewers, P0-P3 severity counts, loop count vs cap, the next action and the reasons. Reads only the last enumeration snapshot, the review verdict artifact, the review dispatch state and the review-links ledger, so a request never calls GitHub. Keeps review-queue order; repo and stage filter before paging with limit/offset.",
+        "description": "One card per review-queue PR, placed in its review pipeline stage (unreviewed, reviewing, changes_requested, fixing, human_hold, approved, merged, abandoned) by the pure pkg/review/pipeline derivation, with since, reviewers, P0-P3 severity counts, loop count vs cap, the next action and the reasons. Reads the last enumeration snapshot, the stage-label store (a push it recorded after the snapshot re-heads the card, as on the queue), the review verdict artifact, the review dispatch state and the review-links ledger, so a request never calls GitHub. Keeps review-queue order; repo and stage filter before paging with limit/offset.",
         "parameters": [
           {
             "name": "repo",

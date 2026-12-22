@@ -710,8 +710,9 @@ func reviewQueueWaitReason(w review.ReviewWaitRecord, now time.Time) string {
 	return reason
 }
 
-// reviewQueueDispatchAge renders how long a review has been in flight:
-// whole minutes under an hour, then reviewQueueAge's hours/days.
+// reviewQueueDispatchAge renders a dispatch or snapshot age (how long a review
+// has been in flight, how old a row's snapshot is): whole minutes under an
+// hour, then reviewQueueAge's hours/days.
 func reviewQueueDispatchAge(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -778,7 +779,8 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 // checks read as pending until the next enumeration reports the new head's
 // own checks.
 //
-// It returns the queue keys it refreshed, with the instant the push was booked, so the caller can report the fresher knowledge per row. prs is
+// It returns the queue keys it refreshed, with the instant the push was
+// booked, so the caller can report the fresher knowledge per row. prs is
 // modified in place; the caller passes a slice it owns.
 func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org string, generatedAt time.Time) map[string]time.Time {
 	if store == nil || len(prs) == 0 || generatedAt.IsZero() {
