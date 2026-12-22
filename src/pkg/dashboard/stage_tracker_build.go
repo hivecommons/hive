@@ -801,6 +801,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerApplyPersonActsOnPRPill(it)
 	}
 	stageTrackerApplyReauthor(resp.Items, store, status.GitHubBaseURL, now)
+	// The live-holder rule (hivecommons/hive#25460): an item the role-work
+	// lane or a presence heartbeat reports holding reads Remediating and
+	// offers no takeover, whatever author-owned wording the earlier passes
+	// produced. Before the human counts so a held row is not counted as
+	// waiting on a person.
+	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()

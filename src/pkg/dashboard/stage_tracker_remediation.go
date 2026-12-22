@@ -440,9 +440,9 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 		// Name the live holder when there is one, in the same words the left
 		// menu groups by ("@login's <role> clanker"), so a board chip and a
 		// panel row cannot describe the same claim differently.
-		out.Caption = "Remediating · " + ev.Actor
+		out.Caption = stageTrackerRemediatingWord + " · " + ev.Actor
 		if holder != nil && holder.remediating() {
-			out.Caption = "Remediating · " + holder.name()
+			out.Caption = stageTrackerRemediatingWord + " · " + holder.name()
 		}
 		if age := stageTrackerShortAge(ev.Since, now); age != "" {
 			out.Caption += " · " + age
@@ -507,7 +507,7 @@ func stageTrackerApplyRemediation(it *StageTrackerItem, dispatch review.Dispatch
 	it.CodeActivity = out
 	if it.Stage == trackerNumberFixing && it.Superseded == nil &&
 		(it.Caption == "" || strings.HasPrefix(it.Caption, "Waiting for fixer") || strings.HasPrefix(it.Caption, "New head pushed") ||
-			strings.HasPrefix(it.Caption, "Remediating") || strings.HasPrefix(it.Caption, prProgressNeedsRemediationWord) ||
+			strings.HasPrefix(it.Caption, stageTrackerRemediatingWord) || strings.HasPrefix(it.Caption, prProgressNeedsRemediationWord) ||
 			strings.HasPrefix(it.Caption, "Fixing") || strings.HasPrefix(it.Caption, prProgressDeferredWord)) {
 		it.Caption = out.Caption
 	}

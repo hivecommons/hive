@@ -311,6 +311,41 @@ func (st *externalWorkerPresenceStore) reviewClaims(repo string, number int) []e
 	return out
 }
 
+// holderFor returns the live presence record (and the item entry) that
+// reports repo#number, across every role, kind and instance, or ok=false
+// when no live record names it. It is the presence endpoint's own evidence
+// read for the stage tracker (hivecommons/hive#25460): a scanner's
+// `state: working` heartbeat is a live holder even though it is not a
+// review. Expired records are pruned by List and terminal states
+// ("done", "released", …) are not holders. repo may be short or qualified,
+// the same latitude laneRepoMatches gives the claim endpoint. When several
+// records name the item the most recently refreshed one wins.
+func (st *externalWorkerPresenceStore) holderFor(repo string, number int) (externalWorkerPresence, externalWorkerPresenceItem, bool) {
+	var out externalWorkerPresence
+	var outItem externalWorkerPresenceItem
+	found := false
+	if st == nil || number <= 0 {
+		return out, outItem, false
+	}
+	// laneRepoMatches normalizes only its first argument; normalize want
+	// here too so a mixed-case repo agrees with the claim and roster reads.
+	repo = normalizeClankerLaneRepo(repo)
+	for _, rec := range st.List(st.now()) {
+		for _, item := range rec.Items {
+			if item.Number != number || !laneRepoMatches(item.Repo, repo) {
+				continue
+			}
+			if externalWorkerPresenceTerminalStates[strings.ToLower(strings.TrimSpace(item.State))] {
+				continue
+			}
+			if !found || rec.ExpiresAt.After(out.ExpiresAt) {
+				out, outItem, found = rec, item, true
+			}
+		}
+	}
+	return out, outItem, found
+}
+
 // workerPresence returns the server's presence store, building it on first use.
 func (s *Server) workerPresence() *externalWorkerPresenceStore {
 	if s == nil {
