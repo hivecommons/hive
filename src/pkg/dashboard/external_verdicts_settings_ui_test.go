@@ -57,25 +57,30 @@ assert(off.includes('No grants. Add one to name a reviewer.'), off);
 // Every YAML key the block stores has a hint, which is what the settings
 // parity guard looks for. The leaf names are assembled so this test file does
 // not itself satisfy the corpus scan the parity guard performs.
-for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role', 'reviewer_limit_per_hour', 'pr_limit_per_hour'].map(k => 'review.external_verdicts.' + k)) {
+for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role', 'reviewer_limit_per_hour', 'login_limit_per_hour', 'pr_limit_per_hour'].map(k => 'review.external_verdicts.' + k)) {
   assert(html.includes('[' + key + ']'), key);
 }
 
 // The admission limits are visible, prefilled with the effective values the
 // server reports, and staged with the block so an edit cannot silently drop a
 // raised limit.
-const limited = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [], reviewer_limit_per_hour: 240, pr_limit_per_hour: 60 } }, true);
+const limited = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [], reviewer_limit_per_hour: 240, login_limit_per_hour: 480, pr_limit_per_hour: 60 } }, true);
 assert(limited.includes('id="rv-external-verdicts-reviewer-limit"'), limited);
+assert(limited.includes('id="rv-external-verdicts-login-limit"'), limited);
 assert(limited.includes('id="rv-external-verdicts-pr-limit"'), limited);
 assert(limited.includes('value="240"'), limited);
+assert(limited.includes('value="480"'), limited);
 assert(limited.includes('value="60"'), limited);
-let withLimits = externalVerdictsNormalized({ enabled: true, grants: [], reviewer_limit_per_hour: 240, pr_limit_per_hour: 60 });
+let withLimits = externalVerdictsNormalized({ enabled: true, grants: [], reviewer_limit_per_hour: 240, login_limit_per_hour: 480, pr_limit_per_hour: 60 });
 assert.equal(withLimits.reviewer_limit_per_hour, 240);
+assert.equal(withLimits.login_limit_per_hour, 480);
 assert.equal(withLimits.pr_limit_per_hour, 60);
 const viaGrant = externalVerdictsWithGrant(withLimits, 'bob', ['o/r']);
 assert.equal(viaGrant.reviewer_limit_per_hour, 240, 'adding a grant must keep a raised limit');
+assert.equal(viaGrant.login_limit_per_hour, 480, 'adding a grant must keep a login limit');
 assert.equal(viaGrant.pr_limit_per_hour, 60, 'adding a grant must keep a raised limit');
 assert.equal(externalVerdictsNormalized({}).reviewer_limit_per_hour, null, 'an empty field means the server default');
+assert.equal(externalVerdictsNormalized({}).login_limit_per_hour, null, 'an empty login limit means derived from the grant');
 assert.equal(externalVerdictLimitNumber(''), null);
 assert.equal(externalVerdictLimitNumber('  30 '), 30);
 
@@ -163,7 +168,7 @@ func TestExternalVerdictsSettingsParityCoverage(t *testing.T) {
 	html := indexHTML(t)
 	// The leaf names are assembled rather than written out so this test does
 	// not satisfy the parity guard's corpus scan by itself: the UI must.
-	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role", "reviewer_limit_per_hour", "pr_limit_per_hour"}
+	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role", "reviewer_limit_per_hour", "login_limit_per_hour", "pr_limit_per_hour"}
 	allow, err := os.ReadFile(filepath.Join("settings_parity_allowlist.txt"))
 	if err != nil {
 		t.Fatalf("read settings parity allowlist: %v", err)

@@ -418,8 +418,12 @@
         enabled: ev.enabled === true,
         // The admission limits are a backstop against a runaway client, not a
         // budget. They belong to the block and travel with every edit, or a
-        // grant change would clear a raised limit.
+        // grant change would clear a raised limit. login_limit_per_hour is
+        // null when unset, meaning "derived from the login's reviewer grant
+        // (max_runners × reviewer limit)", and must travel too or a dashboard
+        // edit would pin a derived bound to the stale default.
         reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
+        login_limit_per_hour: externalVerdictLimitNumber(ev.login_limit_per_hour),
         pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
@@ -478,6 +482,7 @@
     function externalVerdictsFromDOM() {
       const sw = document.getElementById('rv-external-verdicts-switch');
       const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
+      const loginLimit = document.getElementById('rv-external-verdicts-login-limit');
       const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
@@ -487,6 +492,7 @@
       return externalVerdictsNormalized({
         enabled: !!(sw && sw.classList.contains('on')),
         reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
+        login_limit_per_hour: loginLimit ? loginLimit.value : null,
         pr_limit_per_hour: prLimit ? prLimit.value : null,
         grants
       });
@@ -542,8 +548,12 @@
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
           </div>
           <div class="config-field">
-            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer may submit in an hour, across every PR. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
+            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer WORKER may submit in an hour, across every PR. A reviewer-farm worker that names its instance gets this budget per worker, so a granted fleet is not throttled to one worker's throughput. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
             <input id="rv-external-verdicts-reviewer-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviewer_limit_per_hour == null ? '' : ev.reviewer_limit_per_hour))}" placeholder="30" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-login-limit">Per-login limit per hour ${yamlHint('review.external_verdicts.login_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-login limit per hour', `How many external verdicts one login may submit in an hour across every one of its worker instances together: the abuse bound that stays now that the reviewer limit is counted per worker. Unset (the default) derives it from the login's reviewer grant — max_runners times the reviewer limit — so a granted fleet runs at the throughput it was granted; a grant with no max_runners keeps one worker's worth. Set it only to override that derivation.`)}</label>
+            <input id="rv-external-verdicts-login-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.login_limit_per_hour == null ? '' : ev.login_limit_per_hour))}" placeholder="derived from the grant" data-change-action="gh112">
           </div>
           <div class="config-field">
             <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>

@@ -197,3 +197,76 @@ func TestReviewEffectivePerspectiveCountFallsBackToBuiltins(t *testing.T) {
 		t.Fatalf("refusal does not name the built-in perspective count: %v", err)
 	}
 }
+
+// The per-login aggregate admission bound is sized from the grant: an
+// explicit login_limit_per_hour wins, then the login's reviewer grant
+// max_runners times the per-worker reviewer limit, and a grant with no
+// max_runners keeps one worker's worth — the historic bound
+// (hivecommons/hive#25951).
+func TestExternalVerdictLoginLimitDerivedFromGrant(t *testing.T) {
+	var c Config
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 30 {
+		t.Fatalf("no config: login limit = %d, want the default 30", got)
+	}
+	// A reviewer grant with no max_runners keeps one worker's worth.
+	c.Hub.ClankerAgentGrants = []ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 30 {
+		t.Fatalf("uncapped grant: login limit = %d, want the per-worker default 30", got)
+	}
+	// max_runners scales the bound by the workers the grant declares.
+	c.Hub.ClankerAgentGrants[0].MaxRunners = 4
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 120 {
+		t.Fatalf("grant of 4 runners: login limit = %d, want 4×30=120", got)
+	}
+	// A raised per-worker limit scales the derived bound with it, so the
+	// aggregate never throttles one worker below its own budget.
+	c.Review.ExternalVerdicts.ReviewerLimitPerHour = intPtr(60)
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 240 {
+		t.Fatalf("grant of 4 runners at 60 per worker: login limit = %d, want 240", got)
+	}
+	// The reviewer grant is the one consulted: a scanner grant does not
+	// scale a verdict budget.
+	c.Hub.ClankerAgentGrants[0].Role = "scanner"
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 60 {
+		t.Fatalf("scanner grant: login limit = %d, want the per-worker fallback 60", got)
+	}
+	// An explicit login limit overrides the derivation.
+	c.Hub.ClankerAgentGrants[0].Role = "reviewer"
+	c.Review.ExternalVerdicts.LoginLimitPerHour = intPtr(500)
+	if got := c.ExternalVerdictLoginLimitPerHour("alice"); got != 500 {
+		t.Fatalf("explicit login limit = %d, want 500", got)
+	}
+}
+
+// The login limit is validated like the other admission limits: an explicit
+// zero or negative value is refused, and so is a value below the perspective
+// count or below the per-worker reviewer limit it must dominate.
+func TestExternalVerdictsLoginLimitRejectInvalidValues(t *testing.T) {
+	cases := []struct {
+		name     string
+		cfg      ExternalVerdictsConfig
+		wantText string
+	}{
+		{name: "zero", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(30), LoginLimitPerHour: intPtr(0)}, wantText: "login_limit_per_hour must be a positive whole number"},
+		{name: "negative", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(30), LoginLimitPerHour: intPtr(-2)}, wantText: "login_limit_per_hour must be a positive whole number"},
+		{name: "below perspectives", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(30), LoginLimitPerHour: intPtr(3)}, wantText: "below the 5 configured review perspectives"},
+		{name: "below reviewer limit", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(30), LoginLimitPerHour: intPtr(10)}, wantText: "below the per-worker reviewer limit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.ValidateLimits(5)
+			if err == nil {
+				t.Fatal("ValidateLimits accepted an invalid login limit")
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("error does not say %q: %v", tc.wantText, err)
+			}
+		})
+	}
+	// A login limit at the reviewer limit is the smallest sensible value: it
+	// admits one worker's full budget.
+	cfg := ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(30), LoginLimitPerHour: intPtr(30)}
+	if err := cfg.ValidateLimits(5); err != nil {
+		t.Fatalf("login limit equal to the reviewer limit was refused: %v", err)
+	}
+}

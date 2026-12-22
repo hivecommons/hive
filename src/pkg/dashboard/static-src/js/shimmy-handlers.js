@@ -222,6 +222,7 @@
           enabled: !ev.enabled,
           grants: ev.grants,
           reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          login_limit_per_hour: ev.login_limit_per_hour,
           pr_limit_per_hour: ev.pr_limit_per_hour
         }, { focus: '#rv-external-verdicts-switch' });
       },

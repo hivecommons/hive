@@ -547,12 +547,20 @@ The hive applies the same admission a resident verdict gets:
 - one verdict per PR, head and perspective. A repeat is refused rather than
   overwriting the first;
 - rate limits apply: `review.external_verdicts.reviewer_limit_per_hour`
-  verdicts per reviewer per hour (default 30), and
+  verdicts per reviewer worker per hour (default 30), counted per
+  `login#instance` for a reviewer farm's worker so a granted fleet is not
+  throttled to one worker's throughput; a per-login aggregate across every
+  instance of one login (`review.external_verdicts.login_limit_per_hour` when
+  set, otherwise derived as the login's `hub.clanker_agent_grants` reviewer
+  `max_runners` times the reviewer limit); and
   `review.external_verdicts.pr_limit_per_hour` external verdicts per PR per
   hour across all reviewers (default 10). Each perspective verdict costs one
-  admission, so an owner running a Clanker fleet raises the reviewer limit to
-  reach its throughput; the defaults are a backstop against a runaway client,
-  and a `429` names the field to raise.
+  admission, so an owner running a Clanker fleet sizes the login bound with
+  the grant's `max_runners` (or raises the explicit limit) to reach its
+  throughput; the defaults are a backstop against a runaway client, and a
+  `429` names the field to raise and carries `retry_after_s` plus the
+  `Retry-After` header, so `bin/hive-review-verdict.sh` holds the finished
+  verdict and redelivers it after that wait instead of discarding the review.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
 `403` (unauthorized or author self-review), `409` (duplicate - except the

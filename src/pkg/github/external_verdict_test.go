@@ -518,10 +518,11 @@ func TestExternalVerdictSubmitRefusesOverReviewerLimit(t *testing.T) {
 	state := h.client.externalVerdictState()
 	now := time.Now().UTC()
 	for i := 0; i < externalVerdictReviewerLimit; i++ {
-		if reason, ok := state.limiter.admit("granted", fmt.Sprintf("o/r#%d", 100+i), now,
+		if d := state.limiter.admit("granted", "", fmt.Sprintf("o/r#%d", 100+i), now,
 			externalVerdictReviewerLimit, externalVerdictReviewerWindow,
-			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
-			t.Fatalf("fixture admit %d refused: %s", i, reason)
+			externalVerdictReviewerLimit,
+			externalVerdictPRLimit, externalVerdictPRWindow); !d.OK {
+			t.Fatalf("fixture admit %d refused: %s", i, d.Reason)
 		}
 	}
 	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
@@ -570,10 +571,11 @@ func TestExternalVerdictSubmitAdmitsMoreUnderARaisedReviewerLimit(t *testing.T) 
 	state := h.client.externalVerdictState()
 	now := time.Now().UTC()
 	for i := 0; i < externalVerdictReviewerLimit; i++ {
-		if reason, ok := state.limiter.admit("granted", fmt.Sprintf("o/r#%d", 200+i), now,
+		if d := state.limiter.admit("granted", "", fmt.Sprintf("o/r#%d", 200+i), now,
 			raised, externalVerdictReviewerWindow,
-			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
-			t.Fatalf("fixture admit %d refused: %s", i, reason)
+			raised,
+			externalVerdictPRLimit, externalVerdictPRWindow); !d.OK {
+			t.Fatalf("fixture admit %d refused: %s", i, d.Reason)
 		}
 	}
 	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
@@ -595,10 +597,11 @@ func TestExternalVerdictSubmitRefusesUnderALoweredReviewerLimit(t *testing.T) {
 	state := h.client.externalVerdictState()
 	now := time.Now().UTC()
 	for i := 0; i < lowered; i++ {
-		if reason, ok := state.limiter.admit("granted", fmt.Sprintf("o/r#%d", 300+i), now,
+		if d := state.limiter.admit("granted", "", fmt.Sprintf("o/r#%d", 300+i), now,
 			lowered, externalVerdictReviewerWindow,
-			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
-			t.Fatalf("fixture admit %d refused: %s", i, reason)
+			lowered,
+			externalVerdictPRLimit, externalVerdictPRWindow); !d.OK {
+			t.Fatalf("fixture admit %d refused: %s", i, d.Reason)
 		}
 	}
 	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
@@ -624,10 +627,11 @@ func TestExternalVerdictSubmitAdmitsMoreUnderARaisedPRLimit(t *testing.T) {
 	now := time.Now().UTC()
 	prKey := externalVerdictPRKey("o/r", 1)
 	for i := 0; i < externalVerdictPRLimit; i++ {
-		if reason, ok := state.limiter.admit(fmt.Sprintf("other-%d", i), prKey, now,
+		if d := state.limiter.admit(fmt.Sprintf("other-%d", i), "", prKey, now,
 			externalVerdictReviewerLimit*10, externalVerdictReviewerWindow,
-			raised, externalVerdictPRWindow); !ok {
-			t.Fatalf("fixture admit %d refused: %s", i, reason)
+			externalVerdictReviewerLimit*10,
+			raised, externalVerdictPRWindow); !d.OK {
+			t.Fatalf("fixture admit %d refused: %s", i, d.Reason)
 		}
 	}
 	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
@@ -643,27 +647,27 @@ func TestExternalVerdictSubmitAdmitsMoreUnderARaisedPRLimit(t *testing.T) {
 func TestExternalVerdictLimiterNamesTheLimit(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	var byReviewer externalVerdictLimiter
-	if reason, ok := byReviewer.admit("alice", "o/r#1", now, 1, time.Hour, 10, time.Hour); !ok {
-		t.Fatalf("first reviewer verdict refused: %s", reason)
+	if d := byReviewer.admit("alice", "", "o/r#1", now, 1, time.Hour, 1, 10, time.Hour); !d.OK {
+		t.Fatalf("first reviewer verdict refused: %s", d.Reason)
 	}
-	reason, ok := byReviewer.admit("alice", "o/r#2", now, 1, time.Hour, 10, time.Hour)
-	if ok {
+	d := byReviewer.admit("alice", "", "o/r#2", now, 1, time.Hour, 1, 10, time.Hour)
+	if d.OK {
 		t.Fatal("second reviewer verdict was admitted over a limit of one")
 	}
-	if !strings.Contains(reason, "external_verdict_reviewer_limit") {
-		t.Fatalf("reason does not name the reviewer limit: %q", reason)
+	if !strings.Contains(d.Reason, "external_verdict_reviewer_limit") {
+		t.Fatalf("reason does not name the reviewer limit: %q", d.Reason)
 	}
 
 	var byPR externalVerdictLimiter
-	if reason, ok := byPR.admit("alice", "o/r#1", now, 10, time.Hour, 1, time.Hour); !ok {
-		t.Fatalf("first PR verdict refused: %s", reason)
+	if d := byPR.admit("alice", "", "o/r#1", now, 10, time.Hour, 10, 1, time.Hour); !d.OK {
+		t.Fatalf("first PR verdict refused: %s", d.Reason)
 	}
-	reason, ok = byPR.admit("bob", "o/r#1", now, 10, time.Hour, 1, time.Hour)
-	if ok {
+	d = byPR.admit("bob", "", "o/r#1", now, 10, time.Hour, 10, 1, time.Hour)
+	if d.OK {
 		t.Fatal("second PR verdict was admitted over a limit of one")
 	}
-	if !strings.Contains(reason, "external_verdict_pr_limit") {
-		t.Fatalf("reason does not name the PR limit: %q", reason)
+	if !strings.Contains(d.Reason, "external_verdict_pr_limit") {
+		t.Fatalf("reason does not name the PR limit: %q", d.Reason)
 	}
 }
 

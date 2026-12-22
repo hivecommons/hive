@@ -78,10 +78,16 @@ const externalVerdictOwnerSelfReviewAudit = "external_verdict_owner_self_review"
 // review.external_verdicts without a code change. The values here are the
 // defaults an unconfigured hive uses, and they match
 // config.DefaultExternalVerdictReviewerLimitPerHour and
-// config.DefaultExternalVerdictPRLimitPerHour.
+// config.DefaultExternalVerdictPRLimitPerHour. The reviewer window is keyed on
+// login#instance for a submission that names a reviewer-farm worker instance
+// (one per-worker budget per granted worker) and on the login alone otherwise;
+// a per-login aggregate window across every instance keeps the abuse bound, so
+// a fleet scales with the workers its grant runs without a client being able
+// to multiply its budget by inventing instance names
+// (hivecommons/hive#25951).
 const (
-	// externalVerdictReviewerLimit is the default verdicts one reviewer may
-	// submit in externalVerdictReviewerWindow, across every PR.
+	// externalVerdictReviewerLimit is the default verdicts one reviewer
+	// worker may submit in externalVerdictReviewerWindow, across every PR.
 	externalVerdictReviewerLimit  = 30
 	externalVerdictReviewerWindow = time.Hour
 	// externalVerdictPRLimit is the verdicts all external reviewers together
@@ -98,6 +104,16 @@ type ExternalVerdictRequest struct {
 	Login   string
 	Body    string
 	Report  string
+	// Instance is the reviewer-farm worker identity the submission was
+	// delivered under (the login#instance the hub's role-work claim registry
+	// composes). Empty keeps the historic keying, where the reviewer rate
+	// window counts the login alone; a non-empty instance counts this
+	// submission against that login#instance window instead, so a fleet of
+	// granted workers gets one per-worker budget each instead of sharing one
+	// (hivecommons/hive#25951). The per-login aggregate bound still applies
+	// across every instance, so rotating instance names cannot multiply a
+	// login's budget.
+	Instance string
 	// PostComment controls the comment-only review this submission posts.
 	// nil (the default every existing caller keeps) posts, exactly as
 	// before. A non-nil false records the perspective verdict and posts
@@ -138,6 +154,13 @@ type ExternalVerdictResult struct {
 	// submission that completes coverage.
 	CommentDeferred bool
 	Recorded        bool
+	// RetryAfterSeconds is how long a rate-limited caller should wait before
+	// a slot frees in the window that refused it (the oldest admission ages
+	// out of the sliding window in this many seconds). Zero on every other
+	// outcome. A delivery client holds the finished verdict and redelivers it
+	// after this wait instead of discarding the review
+	// (hivecommons/hive#25951).
+	RetryAfterSeconds int
 }
 
 // externalVerdictState is the per-client state of the external verdict route.
@@ -155,13 +178,20 @@ type externalVerdictState struct {
 	// post posts the comment-only review. Nil uses the hive's App identity.
 	// Tests replace it to capture the request without a forge.
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
-	// limiter enforces the per-reviewer and per-PR rate limits.
+	// limiter enforces the per-reviewer, per-login and per-PR rate limits.
 	limiter externalVerdictLimiter
 	// reviewerLimit and prLimit are the per-hour admissions from
 	// review.external_verdicts. Zero means the package default, which is
 	// what an unconfigured hive uses.
 	reviewerLimit int
 	prLimit       int
+	// loginLimit resolves the per-login aggregate admission bound for one
+	// login (how many verdicts every instance of that login may submit
+	// together in the window). The dashboard installs the config-derived
+	// resolver, sized from the login's grant; nil keeps the historic bound of
+	// the per-worker reviewer limit, which fails closed: one login never
+	// gets more than one worker's worth until the resolver says otherwise.
+	loginLimit func(login string) int
 	// submitMu serialises the duplicate check through the record, so two
 	// identical submissions racing cannot both post.
 	submitMu sync.Mutex
@@ -245,6 +275,46 @@ func (c *Client) SetExternalVerdictLimits(reviewerLimit, prLimit int) {
 	state.reviewerLimit = reviewerLimit
 	state.prLimit = prLimit
 	state.mu.Unlock()
+}
+
+// SetExternalVerdictLoginLimitFunc installs the per-login aggregate admission
+// bound resolver (config.Config.ExternalVerdictLoginLimitPerHour: an explicit
+// review.external_verdicts.login_limit_per_hour, or the login's grant
+// max_runners times the per-worker reviewer limit). The resolver is consulted
+// per submission, so a grant change applies to the next verdict without a
+// restart. A resolver that answers zero or less falls back to the per-worker
+// reviewer limit, as nil (or never calling) does: the bound never opens by
+// accident. Safe to call while handlers read.
+func (c *Client) SetExternalVerdictLoginLimitFunc(fn func(login string) int) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.loginLimit = fn
+	state.mu.Unlock()
+}
+
+// externalVerdictLoginLimit returns the per-login aggregate admission bound
+// for login. With no resolver installed (or a nil Client) it is the effective
+// per-worker reviewer limit — the historic bound, which fails closed for a
+// fleet until the dashboard installs the grant-derived resolver.
+func (c *Client) externalVerdictLoginLimit(login string) int {
+	reviewer, _ := c.externalVerdictLimits()
+	state := c.externalVerdictState()
+	if state == nil {
+		return reviewer
+	}
+	state.mu.RLock()
+	fn := state.loginLimit
+	state.mu.RUnlock()
+	if fn == nil {
+		return reviewer
+	}
+	if limit := fn(login); limit > 0 {
+		return limit
+	}
+	return reviewer
 }
 
 // externalVerdictLimits returns the admission limits to apply, falling back to
@@ -462,13 +532,24 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// One verdict per perspective: a five-perspective submission costs the
 	// same five admissions five single submissions would. A partial admission
 	// counts the attempts it granted, which is the conservative direction for
-	// a backstop.
+	// a backstop. The reviewer window is keyed on the worker instance the
+	// submission names (or the login alone), and the per-login aggregate
+	// bounds every instance of the login together.
 	reviewerLimit, prLimit := c.externalVerdictLimits()
+	loginLimit := c.externalVerdictLoginLimit(login)
+	instance := strings.TrimSpace(req.Instance)
 	for range reports {
-		if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
+		decision := state.limiter.admit(login, instance, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
 			reviewerLimit, externalVerdictReviewerWindow,
-			prLimit, externalVerdictPRWindow); !ok {
-			return result(ExternalVerdictRefusedRateLimit, reason)
+			loginLimit,
+			prLimit, externalVerdictPRWindow)
+		if !decision.OK {
+			return ExternalVerdictResult{
+				OK:                false,
+				Status:            ExternalVerdictRefusedRateLimit,
+				Reason:            decision.Reason,
+				RetryAfterSeconds: int(decision.RetryAfter.Seconds()),
+			}, nil
 		}
 	}
 
@@ -927,47 +1008,123 @@ func externalVerdictPRKey(repo string, number int) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "#" + fmt.Sprint(number)
 }
 
+// externalVerdictReviewerKey is the rate-window key for one reviewer: the
+// login alone for a submission that names no worker instance (an on-pod or
+// one-off reviewer, the historic keying), or login#instance for a
+// reviewer-farm worker, so each granted worker gets its own per-worker budget
+// instead of the whole fleet sharing one (hivecommons/hive#25951).
+func externalVerdictReviewerKey(login, instance string) string {
+	instance = strings.TrimSpace(instance)
+	if instance == "" {
+		return login
+	}
+	return login + "#" + instance
+}
+
 // externalVerdictLimiter is a process-local sliding window. A hive restart
 // forgives the window, which is acceptable for a backstop whose purpose is to
 // bound a runaway client, not to be an accounting ledger; the one-verdict
 // rule and the documented report files bound what a restart can replay.
 type externalVerdictLimiter struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// reviewer counts per login#instance (or per login when no instance was
+	// named); login counts every instance of one login together, the
+	// per-login abuse bound; pr counts every external reviewer together per
+	// PR.
 	reviewer map[string][]time.Time
+	login    map[string][]time.Time
 	pr       map[string][]time.Time
 }
 
-// admit checks both windows and, when both pass, records the attempt. It
-// returns a reason that names the limit it hit.
-func (l *externalVerdictLimiter) admit(login, prKey string, now time.Time,
+// externalVerdictAdmission is one rate-limit decision: the refusal reason
+// naming the limit that hit, and how long a refused caller should wait before
+// the oldest admission in that window ages out and a slot frees.
+type externalVerdictAdmission struct {
+	OK         bool
+	Reason     string
+	RetryAfter time.Duration
+}
+
+// admit checks the per-worker, per-login and per-PR windows and, when all
+// pass, records the attempt in each. loginLimit <= 0 disables the per-login
+// aggregate (the dashboard always installs one; the package default is the
+// per-worker limit, so this only happens for an explicit opt-out). The
+// refusal reason names the limit it hit and the config field or grant that
+// sizes it, and carries the wait after which a redelivery can succeed.
+func (l *externalVerdictLimiter) admit(login, instance, prKey string, now time.Time,
 	reviewerLimit int, reviewerWindow time.Duration,
-	prLimit int, prWindow time.Duration) (string, bool) {
+	loginLimit int,
+	prLimit int, prWindow time.Duration) externalVerdictAdmission {
 	if l == nil {
-		return "", true
+		return externalVerdictAdmission{OK: true}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.reviewer == nil {
 		l.reviewer = map[string][]time.Time{}
 	}
+	if l.login == nil {
+		l.login = map[string][]time.Time{}
+	}
 	if l.pr == nil {
 		l.pr = map[string][]time.Time{}
 	}
-	reviewerTimes := pruneExternalVerdictTimes(l.reviewer[login], now.Add(-reviewerWindow))
+	reviewerKey := externalVerdictReviewerKey(login, instance)
+	reviewerTimes := pruneExternalVerdictTimes(l.reviewer[reviewerKey], now.Add(-reviewerWindow))
+	loginTimes := pruneExternalVerdictTimes(l.login[login], now.Add(-reviewerWindow))
 	prTimes := pruneExternalVerdictTimes(l.pr[prKey], now.Add(-prWindow))
 	if len(reviewerTimes) >= reviewerLimit {
-		l.reviewer[login] = reviewerTimes
-		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s; raise review.external_verdicts.reviewer_limit_per_hour to admit more (external_verdict_reviewer_limit)",
-			login, reviewerLimit, reviewerWindow), false
+		l.reviewer[reviewerKey] = reviewerTimes
+		who := fmt.Sprintf("reviewer %q", login)
+		if instance != "" {
+			who = fmt.Sprintf("reviewer %q (worker %q)", login, instance)
+		}
+		return externalVerdictAdmission{
+			OK: false,
+			Reason: fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.reviewer_limit_per_hour to admit more (external_verdict_reviewer_limit)",
+				who, reviewerLimit, reviewerWindow),
+			RetryAfter: externalVerdictRetryAfter(reviewerTimes, reviewerWindow, now),
+		}
+	}
+	if loginLimit > 0 && len(loginTimes) >= loginLimit {
+		l.login[login] = loginTimes
+		return externalVerdictAdmission{
+			OK: false,
+			Reason: fmt.Sprintf("rate limit: login %q is limited to %d external verdicts per %s across every worker instance; the bound is sized from the grant (max_runners times the per-worker limit) or review.external_verdicts.login_limit_per_hour, so raise those to admit more (external_verdict_login_limit)",
+				login, loginLimit, reviewerWindow),
+			RetryAfter: externalVerdictRetryAfter(loginTimes, reviewerWindow, now),
+		}
 	}
 	if len(prTimes) >= prLimit {
 		l.pr[prKey] = prTimes
-		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.pr_limit_per_hour to admit more (external_verdict_pr_limit)",
-			prKey, prLimit, prWindow), false
+		return externalVerdictAdmission{
+			OK: false,
+			Reason: fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.pr_limit_per_hour to admit more (external_verdict_pr_limit)",
+				prKey, prLimit, prWindow),
+			RetryAfter: externalVerdictRetryAfter(prTimes, prWindow, now),
+		}
 	}
-	l.reviewer[login] = append(reviewerTimes, now)
+	l.reviewer[reviewerKey] = append(reviewerTimes, now)
+	if loginLimit > 0 {
+		l.login[login] = append(loginTimes, now)
+	}
 	l.pr[prKey] = append(prTimes, now)
-	return "", true
+	return externalVerdictAdmission{OK: true}
+}
+
+// externalVerdictRetryAfter reports how long until the oldest admission in a
+// full window ages out, so a refused caller knows when a slot frees instead
+// of guessing. times is the pruned window (ascending, oldest first); a wait
+// under one second is rounded up to one so a caller never busy-retries.
+func externalVerdictRetryAfter(times []time.Time, window time.Duration, now time.Time) time.Duration {
+	if len(times) == 0 {
+		return window
+	}
+	wait := window - now.Sub(times[0])
+	if wait < time.Second {
+		return time.Second
+	}
+	return wait
 }
 
 func pruneExternalVerdictTimes(times []time.Time, cutoff time.Time) []time.Time {

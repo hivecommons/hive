@@ -84,6 +84,17 @@
 # Exit status: 0 only when the hive answers ok:true. Any refusal prints the
 # reason to stderr and the JSON response to stdout, so a caller cannot mistake
 # a drop for success.
+#
+# Rate limiting: a 429 rate_limited answer carries retry_after_s, how long
+# until a slot frees in the window that refused. Rather than discarding the
+# finished review, the script HOLDS the verdict and redelivers the same
+# payload after that wait, so a reviewer farm sharing one login's budget
+# still lands every verdict (hivecommons/hive#25951). Two knobs bound the
+# hold: HIVE_REVIEWER_VERDICT_MAX_ATTEMPTS deliveries per call (default 3)
+# and HIVE_REVIEWER_VERDICT_MAX_WAIT_SEC, the longest single wait honoured
+# (default 1800). A wait longer than that, or a limit that survives the last
+# attempt, prints the response and fails; re-running the same command after
+# the named interval redelivers, because the verdict file is untouched.
 
 set -euo pipefail
 
@@ -316,6 +327,55 @@ response_reason() {
     printf '%s' "the hive refused the verdict"
 }
 
+# response_retry_after prints the retry_after_s a rate_limited answer carries,
+# empty when the hive sent none. A non-numeric value reads as empty so a bad
+# payload degrades to the default backoff instead of a sleep(1) busy-loop.
+response_retry_after() {
+  local s
+  s="$(printf '%s' "$1" | jq -r '.retry_after_s // ""' 2>/dev/null)" || return 0
+  case "$s" in ''|*[!0-9]*) printf '' ;; *) printf '%s' "$s" ;; esac
+}
+
+# MAX_ATTEMPTS deliveries of one payload, and the longest single wait
+# honoured, bound the rate-limit hold (see the header). Both are knobs so a
+# constrained caller can refuse to wait at all.
+MAX_ATTEMPTS="${HIVE_REVIEWER_VERDICT_MAX_ATTEMPTS:-3}"
+MAX_WAIT_SEC="${HIVE_REVIEWER_VERDICT_MAX_WAIT_SEC:-1800}"
+
+# deliver <report> <post_comment> <body> — post one verdict payload, holding
+# and redelivering it while the hive answers rate_limited. Prints the hive's
+# final response (the caller's ok/status handling takes over from there) and
+# never fails on its own: a refusal that survives the retries is reported
+# through the response exactly as a first-attempt refusal is.
+deliver() {
+  local report="$1" post_comment="$2" body="$3" attempt=1 response wait
+  while :; do
+    response="$(post_verdict "$report" "$post_comment" "$body")" ||
+      die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+    if response_ok "$response" || [ "$(response_status "$response")" != "rate_limited" ]; then
+      printf '%s\n' "$response"
+      return 0
+    fi
+    # No retry_after_s (an older hive): back off a minute rather than
+    # busy-retrying.
+    wait="$(response_retry_after "$response")"
+    [ -n "$wait" ] || wait=60
+    if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+      echo "hive-review-verdict: still rate limited after $MAX_ATTEMPTS attempts; the verdict was NOT discarded — re-run this same command after the wait the reason names" >&2
+      printf '%s\n' "$response"
+      return 0
+    fi
+    if [ "$wait" -gt "$MAX_WAIT_SEC" ]; then
+      echo "hive-review-verdict: rate limited with a retry-after of ${wait}s, longer than the HIVE_REVIEWER_VERDICT_MAX_WAIT_SEC cap of ${MAX_WAIT_SEC}s; the verdict was NOT discarded — re-run this same command in ${wait}s" >&2
+      printf '%s\n' "$response"
+      return 0
+    fi
+    echo "hive-review-verdict: rate limited, holding the verdict and redelivering in ${wait}s (attempt $attempt of $MAX_ATTEMPTS): $(response_reason "$response")" >&2
+    sleep "$wait"
+    attempt=$((attempt + 1))
+  done
+}
+
 RESPONSE=""
 # PROGRESSIVE_SETTLED marks a run whose final perspective was already recorded
 # in an earlier turn: the trailing ok check is satisfied by that recovery, not
@@ -329,8 +389,7 @@ if [ "$PROGRESSIVE" = "1" ]; then
     if [ "$INDEX" -eq $((COUNT - 1)) ]; then
       # The last perspective completes coverage: it carries the aggregated
       # body and the hive posts the one comment covering every perspective.
-      RESPONSE="$(post_verdict "$ONE" "true" "$BODY")" ||
-        die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+      RESPONSE="$(deliver "$ONE" "true" "$BODY")"
       printf '%s\n' "$RESPONSE"
       if ! response_ok "$RESPONSE"; then
         if [ "$(response_status "$RESPONSE")" != "duplicate" ]; then
@@ -342,8 +401,7 @@ if [ "$PROGRESSIVE" = "1" ]; then
         # perspective suppressed: the hive posts the still-owed comment and
         # answers comment_recovered, or refuses a harmless duplicate when the
         # comment is already on the PR. Either way the set is complete.
-        STEP="$(post_verdict "$ONE" "false" "$BODY")" ||
-          die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+        STEP="$(deliver "$ONE" "false" "$BODY")"
         if response_ok "$STEP"; then
           printf '%s\n' "$STEP"
           echo "hive-review-verdict: final perspective was already recorded; the hive posted the aggregated comment it still owed" >&2
@@ -358,8 +416,7 @@ if [ "$PROGRESSIVE" = "1" ]; then
         fi
       fi
     else
-      STEP="$(post_verdict "$ONE" "false" "")" ||
-        die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+      STEP="$(deliver "$ONE" "false" "")"
       if response_ok "$STEP"; then
         :
       elif [ "$(response_status "$STEP")" = "duplicate" ]; then
@@ -379,8 +436,7 @@ else
   if [ "$DEFER_COMMENT" = "1" ]; then
     POST_COMMENT="false"
   fi
-  RESPONSE="$(post_verdict "$REPORT" "$POST_COMMENT" "$BODY")" ||
-    die "could not reach the hive at $HIVE_URL/api/contribute/review-verdict"
+  RESPONSE="$(deliver "$REPORT" "$POST_COMMENT" "$BODY")"
   printf '%s\n' "$RESPONSE"
 fi
 if [ "$PROGRESSIVE_SETTLED" != "1" ] && ! response_ok "$RESPONSE"; then

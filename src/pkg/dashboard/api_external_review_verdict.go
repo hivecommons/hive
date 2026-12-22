@@ -143,6 +143,7 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		Login:       login,
 		Body:        req.Body,
 		Report:      string(req.Report),
+		Instance:    req.Instance,
 		PostComment: req.PostComment,
 	})
 	status := http.StatusOK
@@ -174,6 +175,14 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		"comment_deferred": out.CommentDeferred,
 		"recorded":         out.Recorded,
 		"github_username":  login,
+	}
+	// A rate-limited answer says how long to wait: the HTTP-standard
+	// Retry-After header plus a retry_after_s field, so a delivery client
+	// that reads either can hold the finished verdict and redeliver it after
+	// the wait instead of discarding the review (hivecommons/hive#25951).
+	if out.RetryAfterSeconds > 0 {
+		resp["retry_after_s"] = out.RetryAfterSeconds
+		w.Header().Set("Retry-After", strconv.Itoa(out.RetryAfterSeconds))
 	}
 	// A combined submission names every perspective it recorded. A single
 	// object's response is unchanged: it carries only the one perspective
@@ -256,4 +265,16 @@ func (s *Server) installExternalReviewerGrant() {
 		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
 	}
 	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
+	// The per-login aggregate bound is derived per login (an explicit
+	// review.external_verdicts.login_limit_per_hour, or the login's reviewer
+	// grant max_runners times the per-worker limit), so it is a resolver
+	// rather than a flat value. Consulted per submission, so a grant change
+	// applies to the next verdict without a restart; a missing config keeps
+	// the fail-closed default the client applies on its own.
+	s.deps.GHClient.SetExternalVerdictLoginLimitFunc(func(login string) int {
+		if cfg == nil {
+			return config.DefaultExternalVerdictLoginLimitPerHour
+		}
+		return cfg.ExternalVerdictLoginLimitPerHour(login)
+	})
 }

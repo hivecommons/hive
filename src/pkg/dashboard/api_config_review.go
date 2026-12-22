@@ -82,7 +82,14 @@ type externalVerdictsSection struct {
 	Enabled              bool                          `json:"enabled"`
 	Grants               []config.ExternalVerdictGrant `json:"grants"`
 	ReviewerLimitPerHour int                           `json:"reviewer_limit_per_hour"`
-	PRLimitPerHour       int                           `json:"pr_limit_per_hour"`
+	// LoginLimitPerHour is the explicitly configured per-login aggregate
+	// bound. Absent (omitted) means derive it from the login's reviewer
+	// grant (max_runners times the per-worker reviewer limit), which is
+	// per-login and therefore not a single number the section could show;
+	// omitting the zero also keeps a dashboard round-trip from turning
+	// "derived" into a refused explicit zero.
+	LoginLimitPerHour int `json:"login_limit_per_hour,omitempty"`
+	PRLimitPerHour    int `json:"pr_limit_per_hour"`
 }
 
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
@@ -143,10 +150,17 @@ func reviewSectionResponse(cfg *config.Config) reviewSection {
 	// The embedded block carries omitzero, so copy it to the always-rendered
 	// shadow field the Features dialog reads (see reviewSection.ExternalVerdicts).
 	reviewerLimit, prLimit := rc.ExternalVerdicts.LimitsPerHour()
+	// The per-login aggregate is derived per login when unset, so the section
+	// reports only an explicit value: zero means "sized from the grant".
+	loginLimit := 0
+	if rc.ExternalVerdicts.LoginLimitPerHour != nil {
+		loginLimit = *rc.ExternalVerdicts.LoginLimitPerHour
+	}
 	out.ExternalVerdicts = externalVerdictsSection{
 		Enabled:              rc.ExternalVerdicts.Enabled,
 		Grants:               rc.ExternalVerdicts.Grants,
 		ReviewerLimitPerHour: reviewerLimit,
+		LoginLimitPerHour:    loginLimit,
 		PRLimitPerHour:       prLimit,
 	}
 	if out.ExternalVerdicts.Grants == nil {
@@ -862,6 +876,7 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspective
 	out := config.ExternalVerdictsConfig{
 		Enabled:              in.Enabled,
 		ReviewerLimitPerHour: in.ReviewerLimitPerHour,
+		LoginLimitPerHour:    in.LoginLimitPerHour,
 		PRLimitPerHour:       in.PRLimitPerHour,
 	}
 	// The limits are validated whatever the switch says, so a typo is
