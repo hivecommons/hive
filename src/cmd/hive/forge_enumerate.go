@@ -170,7 +170,7 @@ type forgePRClaim struct {
 	number int
 	author string
 	url    string
-	// neverMerges says the change request is a draft and can never deliver
+	// neverMerges says the change request is a draft or carries a do-not-merge label and can never deliver
 	// the work (hivecommons/hive#25907): it is linked as context, not as a
 	// cover.
 	neverMerges bool
@@ -269,7 +269,7 @@ func enumerateForgeRepo(ctx context.Context, lister forgeLister, repo string, ga
 				enum.claimedByPR = map[int]forgePRClaim{}
 			}
 			if _, seen := enum.claimedByPR[num]; !seen {
-				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: cr.Draft}
+				enum.claimedByPR[num] = forgePRClaim{number: cr.Number, author: cr.Author, url: cr.URL, neverMerges: cr.Draft || forgeNeverMergeLabel(cr.Labels)}
 			}
 		}
 		// A draft is someone's work in progress and is not offered, as on
@@ -982,4 +982,16 @@ func addForgeCoveredByPRLabel(labels []string) []string {
 		}
 	}
 	return append(labels, github.CoveredByPRLabel)
+}
+
+// forgeNeverMergeLabel reports whether a change request carries a never-merge
+// marker label (hivecommons/hive#25907), the same vocabulary the GitHub claim
+// scan reads.
+func forgeNeverMergeLabel(labels []string) bool {
+	for _, l := range labels {
+		if github.IsNeverMergeLabel(l) {
+			return true
+		}
+	}
+	return false
 }

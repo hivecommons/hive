@@ -1104,3 +1104,26 @@ func TestLinearScopeTeamsByRepo(t *testing.T) {
 		t.Fatalf("other repo: got %q", got)
 	}
 }
+
+// A draft's never-merge claim never displaces a ready PR's claim on the same
+// issue, whichever order the two are inserted in (hivecommons/hive#25907).
+func TestInsertLockedNeverMergeClaimYieldsToReadyPR(t *testing.T) {
+	for _, draftFirst := range []bool{true, false} {
+		l := NewClaimLedger(filepath.Join(t.TempDir(), "l.json"), testLogger())
+		draft := IssueClaim{Repo: "o/r", Issue: 7, PRNumber: 1, NeverMerges: true}
+		ready := IssueClaim{Repo: "o/r", Issue: 7, PRNumber: 2}
+		l.mu.Lock()
+		if draftFirst {
+			l.insertLocked(draft)
+			l.insertLocked(ready)
+		} else {
+			l.insertLocked(ready)
+			l.insertLocked(draft)
+		}
+		l.mu.Unlock()
+		got, ok := l.Lookup("o/r", 7)
+		if !ok || got.PRNumber != 2 || got.NeverMerges {
+			t.Errorf("draftFirst=%v: want ready PR #2 to hold the slot, got %+v ok=%v", draftFirst, got, ok)
+		}
+	}
+}

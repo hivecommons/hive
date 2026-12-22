@@ -39,7 +39,12 @@ func issueFactsForRef(in IssueStageInput, ref stageengine.Ref, prStage func(repo
 	// A row the enumeration already bucketed claimed_by_pr keeps it; a row in
 	// a bucket a cover settles is moved onto it.
 	stageAsCovered := coveredByOpenPR && (in.Bucket == workBucketClaimedByPR || coverSettlesBucket(in.Bucket))
-	if coveredByOpenPR && coverSettlesBucket(in.Bucket) {
+	// A never-merge PR (draft or marker) is not a cover (hivecommons/hive#25907),
+	// so it must not overwrite a live claim's bucket: the row keeps 020/030
+	// and the engine only reroutes rows that would otherwise derive 040.
+	holdsLiveClaim := in.Claim != nil && in.Claim.NeverMerges &&
+		(in.Bucket == workBucketClaimed || in.Bucket == string(stageengine.BucketInProgress) || (in.Bucket == "" && in.ClaimedBy != ""))
+	if coveredByOpenPR && coverSettlesBucket(in.Bucket) && !holdsLiveClaim {
 		in.Bucket = workBucketClaimedByPR
 	}
 	// A live human or agent claim (from marker or assignee) moves the issue

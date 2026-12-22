@@ -358,6 +358,9 @@ func ClosesOnNextRunWaits(closesOnNextRun bool, authorCommentedAt time.Time, cla
 const ClaimDecisionReopenedAfterMerge = "reopened_after_merge"
 
 // ClaimDecisionCoveredByOpenPR marks a live claim, including non-closing Refs.
+// A claim whose PR can never merge (NeverMerges, hivecommons/hive#25907) also
+// carries it: the decision records that a PR references the issue, and the
+// NeverMerges flag says it is not a cover.
 const ClaimDecisionCoveredByOpenPR = "covered_by_open_pr"
 
 // ClaimDecisionReleasedRedStalePR releases coverage for a red, stale PR.
@@ -1029,12 +1032,19 @@ func prNeverMerges(pr *gh.PullRequest) bool {
 		if l == nil {
 			continue
 		}
-		lower := strings.ToLower(strings.TrimSpace(l.GetName()))
-		if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") {
+		if IsNeverMergeLabel(l.GetName()) {
 			return true
 		}
 	}
 	return false
+}
+
+// IsNeverMergeLabel reports whether a label name is a never-merge marker:
+// `do-not-merge` or any `do-not-merge/*` spelling. The forge lane reads the
+// same vocabulary as the GitHub claim scan (hivecommons/hive#25907).
+func IsNeverMergeLabel(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/")
 }
 
 // claimsFromPR parses the issue claims a single PR makes, applying the three
@@ -1713,8 +1723,21 @@ func (l *ClaimLedger) weakDeferExpired(c IssueClaim) bool {
 func (l *ClaimLedger) insertLocked(c IssueClaim) {
 	c.Repo = l.repoLocked(c.Repo)
 	key := c.Key()
-	if existing, ok := l.claims[key]; ok && claimRank(c) < claimRank(existing) {
-		return
+	if existing, ok := l.claims[key]; ok {
+		// Between two OPEN claims, one from a PR that can never merge (a
+		// draft or a never-merge marker, hivecommons/hive#25907) never
+		// displaces one from a PR that can: the ready PR is the cover, and
+		// listing order must not let an older draft hide it.
+		if !c.MergedPR && !existing.MergedPR && c.NeverMerges != existing.NeverMerges {
+			if c.NeverMerges {
+				return
+			}
+			l.claims[key] = c
+			return
+		}
+		if claimRank(c) < claimRank(existing) {
+			return
+		}
 	}
 	l.claims[key] = c
 }
