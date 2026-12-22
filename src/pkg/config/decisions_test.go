@@ -127,6 +127,25 @@ func TestAuthorSilenceTimeoutDuration(t *testing.T) {
 	}
 }
 
+func TestPreviewBudgetDuration(t *testing.T) {
+	t.Parallel()
+	cases := map[string]time.Duration{
+		"":       DefaultDelegateDecisionPreviewBudget,
+		"  ":     DefaultDelegateDecisionPreviewBudget,
+		"bogus":  DefaultDelegateDecisionPreviewBudget,
+		"-1s":    DefaultDelegateDecisionPreviewBudget,
+		"0":      DefaultDelegateDecisionPreviewBudget,
+		"500ms":  500 * time.Millisecond,
+		"3s":     3 * time.Second,
+		" 10s\n": 10 * time.Second,
+	}
+	for raw, want := range cases {
+		if got := (DelegateDecisionConfig{PreviewBudget: raw}).PreviewBudgetDuration(); got != want {
+			t.Errorf("PreviewBudget %q -> %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestRequiresHumanDefaultApproveOptIn(t *testing.T) {
 	t.Parallel()
 	if (DelegateDecisionConfig{}).RequiresHumanDefaultApproveEnabled() {

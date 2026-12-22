@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -41,12 +40,19 @@ type orphanedAdoption struct {
 // marker naming a copy that is closed without merging. Read failures read
 // as "not orphaned": the ordinary delegate path then runs.
 func (s *Server) delegatedOrphanedAdoption(ctx context.Context, repoFull string, number int, in delegatedecision.Input, now time.Time) (orphanedAdoption, bool) {
+	return s.delegatedOrphanedAdoptionFrom(ctx, repoFull, number, in, now, s.delegatedCommentsOnce(ctx, repoFull, number))
+}
+
+// delegatedOrphanedAdoptionFrom is delegatedOrphanedAdoption over a comment
+// listing the caller already holds (delegatedCommentsOnce); the listing is
+// read only for a PR the check applies to.
+func (s *Server) delegatedOrphanedAdoptionFrom(ctx context.Context, repoFull string, number int, in delegatedecision.Input, now time.Time, list delegatedCommentsFn) (orphanedAdoption, bool) {
 	if in.Kind != delegatedecision.KindPR || in.HiveAuthored || s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
 		return orphanedAdoption{}, false
 	}
 	owner, repoName, _ := strings.Cut(repoFull, "/")
 	api := s.deps.GHClient.GoGitHub()
-	comments, _, err := api.Issues.ListComments(ctx, owner, repoName, number, &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: delegatedDecisionGatherLimit}})
+	comments, err := list()
 	if err != nil {
 		return orphanedAdoption{}, false
 	}
