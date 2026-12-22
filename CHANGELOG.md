@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.3)
+
+### Fixed
+
+- An approving review verdict now lifts the `ready-for-review` hold gate on a Forgejo change request the relay opened, the forge-side counterpart of what the GitHub verdict flow does: when the newest verdict recorded for the PR's exact head is an approve that deems it merge eligible, the eval cycle removes the gate label (only after a fresh read, only when the label was last added by the account that opened the PR, and only when the write-back gate allows it), so the PR leaves the Held bucket, walks the stage ladder and merges instead of parking forever until a person deletes the label by hand ([#25938](https://github.com/hivecommons/hive/issues/25938)).
+
 ## 2026-12-22 (v6.365.2)
 
 ### Fixed
