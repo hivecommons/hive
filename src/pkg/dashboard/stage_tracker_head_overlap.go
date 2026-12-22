@@ -205,7 +205,7 @@ func stageTrackerHeadOverlapReady(it *StageTrackerItem) bool {
 // train that are equally ready: a priority item leads an ordinary one.
 // "Priority item" has one definition in the hive, github.PriorityItemClassifier
 // (hivecommons/hive#26224); until its reasons are on the row every member
-// ranks alike and age decides.
+// ranks alike and age decides (hivecommons/hive#26260).
 func stageTrackerHeadOverlapPriority(*StageTrackerItem) int {
 	return 0
 }

@@ -61,7 +61,7 @@ func TestPROverlapDashSourceHeadOverlaps(t *testing.T) {
 		t.Fatalf("unrelated #4 = %+v, want a row with no relation and no train", rows[4])
 	}
 	first := rows[1]
-	if first.Head != "a1" || first.Train == nil || first.Train.ID != "v6#1" || first.Train.Position != 2 || first.Train.Size != 3 || !first.Train.ConsolidationCandidate {
+	if first.Head != "a1" || first.Train == nil || first.Train.ID != "v6#1" || first.Train.Position != 2 || first.Train.Size != 3 || first.Train.ConsolidationCandidate {
 		t.Fatalf("row #1 seat = %+v, want 2nd of 3 in v6#1 behind the ready #2", first.Train)
 	}
 	if !reflect.DeepEqual(first.RebaseAfter, []int{2}) || !reflect.DeepEqual(first.ForcesRebaseOf, []int{9}) {

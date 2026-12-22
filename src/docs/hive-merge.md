@@ -2047,7 +2047,12 @@ or retarget pull requests because of it.
 **Limits.** Repositories with auto-merge off are not compared, because no
 lane lists them. A file list longer than 300 files is cut there and the row
 says `truncated`. Nothing yet acts on the order: which member is reworked,
-rebased or updated first is unchanged.
+rebased or updated first is unchanged
+([#26258](https://github.com/hivecommons/hive/issues/26258),
+[#26263](https://github.com/hivecommons/hive/issues/26263)). The priority step
+and the board's drawing of these fields are
+[#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
+[#26264](https://github.com/hivecommons/hive/issues/26264).
 
 ### Trusted-author auto-merge
 
