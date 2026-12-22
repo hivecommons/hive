@@ -12141,7 +12141,7 @@ html[data-ff="phone"] .hive-row-menu {
         </span>
         <label class="ham-repo-filter"><span>Repo</span><select id="activity-monitor-repo" class="ham-select" data-change-action="hamFilter" data-arg0="repo" data-arg-types="s,v"><option value="">All repos</option></select></label>
         <input id="activity-monitor-q" class="ham-input" type="search" placeholder="Search #, title, or author:login…" autocomplete="off" spellcheck="false" aria-label="Search by number, title, or author:login" data-input-action="hamFilter" data-arg0="q" data-arg-types="s,w">
-        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Time on the current step (or open, when no step is known)"><option value="any">Any age</option><option value="1h">Over 1 hour</option><option value="1d">Over 1 day</option><option value="1w">Over 1 week</option><option value="stale">Past the stage dwell</option></select></label>
+        <label class="ham-repo-filter"><span>Since</span><select id="activity-monitor-age" class="ham-select" data-change-action="hamFilter" data-arg0="age" data-arg-types="s,v" title="Which clock the window reads. Opened: the item's own age, since it was opened (created_at) — the default, and the one that does not move when the stage label is rewritten. In stage: how long it has sat in its CURRENT stage (stage_since), so old work that just moved can read as young. An item with no readable timestamp for the chosen clock is excluded."><option value="any">Any age</option><option value="1h">Opened over 1 hour</option><option value="1d">Opened over 1 day</option><option value="1w">Opened over 1 week</option><option value="stage-1h">In stage over 1 hour</option><option value="stage-1d">In stage over 1 day</option><option value="stale">Past the stage dwell</option></select></label>
         <label class="ham-repo-filter"><span>Author</span><select id="activity-monitor-author" class="ham-select" data-change-action="hamFilter" data-arg0="author" data-arg-types="s,v"><option value="any">Any author</option><option value="human">Human</option><option value="clanker">Clanker</option><option value="hive">Hive</option></select></label>
         <label class="ham-repo-filter"><span>Filed by</span><select id="activity-monitor-filed-by" class="ham-select" data-ux-tier="beginner" data-change-action="hamFilter" data-arg0="filedBy" data-arg-types="s,v"><option value="">Anyone</option></select></label>
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Stalled, held, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
@@ -25781,7 +25781,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_DEFAULT_PAGE_SIZE = 50;
     const STAGE_TRACKER_LABEL_CHIP_LIMIT = 24;
     const STAGE_TRACKER_CLOCK_MS = 10000;
-    const STAGE_TRACKER_AGE_MS = { '1h': 3600000, '1d': 86400000, '1w': 604800000 };
+    // The Since control's thresholds, in MILLISECONDS: an age is
+    // nowMs − Date.parse(<basis timestamp>), and Date.now/Date.parse are both
+    // ms, so one unit is used end to end. 'stale' is not here: it compares
+    // against a stage's dwell_seconds and is handled separately.
+    const STAGE_TRACKER_MS_PER_HOUR = 60 * 60 * 1000, STAGE_TRACKER_MS_PER_DAY = 24 * STAGE_TRACKER_MS_PER_HOUR, STAGE_TRACKER_MS_PER_WEEK = 7 * STAGE_TRACKER_MS_PER_DAY;
+    // Keys with no prefix measure the ITEM's age (created_at — when it was
+    // opened); `stage-` keys measure time in the CURRENT STAGE (stage_since).
+    // Both are milliseconds, the unit Date.parse returns. The bare
+    // '1h' / '1d' / '1w' keys are the item-age basis the Since control
+    // defaults to, so a saved filter or an old `am.age=1h` link keeps its
+    // meaning. 'stale' is not here: it is dwell-relative, not a fixed window.
+    const STAGE_TRACKER_AGE_MS = { '1h': STAGE_TRACKER_MS_PER_HOUR, '1d': STAGE_TRACKER_MS_PER_DAY, '1w': STAGE_TRACKER_MS_PER_WEEK, 'stage-1h': STAGE_TRACKER_MS_PER_HOUR, 'stage-1d': STAGE_TRACKER_MS_PER_DAY };
     const STAGE_TRACKER_ATTENTION_STAGES = [45, 71, 72, 85, 90];
     // "Needs human" (one definition with Go stageTrackerNeedsHuman; the
     // payload's needs_human flag/count come from it too): a person's
@@ -32080,6 +32091,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Date.parse(item.stage_since || '') || Date.parse(item.created_at || '') || 0;
     }
 
+    // How old an item is for the Since filter, in MILLISECONDS, on the basis
+    // its value names: a `stage-` value reads stage_since (time in the
+    // current stage), every other value reads created_at (item age, since it
+    // was opened). Returns -1 when the chosen basis has no readable
+    // timestamp; the caller excludes such a row rather than guessing, so a
+    // missing created_at cannot make an item look young or old.
+    function stageTrackerAgeMs(item, ageKey, nowMs) {
+      const inStage = String(ageKey || '').indexOf('stage-') === 0;
+      const at = Date.parse((inStage ? item.stage_since : item.created_at) || '') || 0;
+      return at > 0 ? nowMs - at : -1;
+    }
+
     // Label family a label belongs to for the chip row: the text before the
     // first "/" or the "needs-" prefix; '' for everything else. Chips from one
     // family OR together, families AND together.
@@ -32242,7 +32265,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const st = (ctx.stages || []).find(x => Number(x.number) === (Number(item.stage) || 0)) || {};
           const dwellMs = (Number(st.dwell_seconds) || 0) * 1000;
           if (!(mods.indexOf('stalled') >= 0 || (dwellMs > 0 && since > 0 && nowMs - since > dwellMs))) return false;
-        } else if (!(since > 0 && nowMs - since > STAGE_TRACKER_AGE_MS[f.age])) return false;
+        } else {
+          // A fixed-window value keeps rows OLDER than its threshold ("Opened
+          // over 1 hour", "In stage over 1 day") on the basis the VALUE names
+          // (stageTrackerAgeMs): item age for bare keys, current-stage time
+          // for `stage-` keys. Both sides are milliseconds. A row whose basis
+          // timestamp is unreadable has age −1 and is excluded, as is a
+          // future timestamp; neither can be claimed to be over the window.
+          const ageMs = stageTrackerAgeMs(item, f.age, nowMs);
+          if (!(ageMs >= 0 && ageMs > STAGE_TRACKER_AGE_MS[f.age])) return false;
+        }
       }
       return true;
     }
@@ -34271,18 +34303,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Attention is counted over the filtered set, nested PRs included.
       const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
       const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
-      // "N filtered out" and the sidebar pill count against the default
-      // view's rows (stageTrackerRowCount), so drawing a PR on its issue's
-      // row is never reported as a filter and the pill holds still while
-      // the kind tabs or chips narrow the list.
-      const allRows = stageTrackerFilterActive(f) ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // With a Since window active, the rows, the section line and the
+      // header / sidebar count badges all read the SAME filtered set (the rows
+      // the current filter draws, before paging), so the badge can never
+      // disagree with the list under it. Without a Since window the
+      // established behavior stands: the badge is the default view's row count
+      // (stageTrackerRowCount) and the header says how many were filtered out,
+      // so a kind / repo / chip filter does not move the sidebar pill.
+      const allRows = stageTrackerFilterActive(f) && f.age === 'any' ? stageTrackerRowCount(d.items, ctx) : visible.length;
       // The sidebar pill, the header lead and the "of N" line come out of
       // one stageTrackerCountsText call per render, so they cannot
-      // disagree: the pill is the default view's row count (owner: rows,
-      // not items — a covering PR shares its issue's row); needs-attention
-      // is the warn-coloured header suffix and the pill's tooltip, counted
-      // over every item regardless of filter. The same count lands on the
-      // monitor header's own pill, the one chrome-less views can see.
+      // disagree: allRows is the count the pill shows (owner: rows, not
+      // items — a covering PR shares its issue's row); needs-attention is the
+      // warn-coloured header suffix and the pill's tooltip, counted over every
+      // item regardless of filter. The same count lands on the monitor
+      // header's own pill, the one chrome-less views can see.
       const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
       const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
       const countsStale = d.open_counts_stale_reason;
