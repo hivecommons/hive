@@ -57,7 +57,7 @@ func TestStageTrackerPreparationLifecycle(t *testing.T) {
 	snapshot.Owner = nil
 	rows = items()
 	q = s.stageTrackerPreparation(rows, now)
-	if q[0].Owner != nil || rows[1].Preparation != nil || q[0].Message != "No recorded preparation tickets" {
+	if q[0].Owner != nil || rows[1].Preparation != nil || q[0].Message != "No recorded merge-train tickets" {
 		t.Fatal("release retained a preparation annotation")
 	}
 }
@@ -141,7 +141,7 @@ func TestStageTrackerPreparationDecisionClearedRemainsOpen(t *testing.T) {
 	// real FIFO ticket on that exact head, not a merge or train admission.
 	rows[1].Stage, rows[1].NeedsHuman, rows[1].Modifiers = 80, false, nil
 	rows[1].Reason = "base-refresh:queued-behind#15820"
-	rows[1].Caption = "Waiting for preparation behind #15820"
+	rows[1].Caption = "Merge train · waiting behind #15820"
 	snapshot.Waiting = []automerge.BasePreparationMember{{Number: 15882, HeadSHA: approvedHead, Since: now, ExpiresAt: now.Add(time.Hour)}}
 	q := s.stageTrackerPreparation(rows, now)
 	p := rows[1].Preparation
@@ -203,14 +203,14 @@ const owner = {role:'owner',state:'current',number:7,head_sha:'exact7',current_h
 const waiter = {role:'waiting',state:'current',number:8,head_sha:'exact8',current_head:'exact8',behind:7,since:'2026-10-30T20:55:00Z',pipeline:'Waiting for verdict'};
 const queues = [{repo:'acme/widget',base_ref:'v5',observed_at:'2026-10-30T21:00:00Z',state:'observed',owner,waiting:[waiter]}];
 const pop = stageTrackerQueuePopHtml([],now,queues);
-assert.ok(pop.includes('Preparing base') && pop.includes('Waiting for preparation behind #7'),pop);
+assert.ok(pop.includes('Merge train · refreshing on the new base') && pop.includes('Merge train · waiting behind #7'),pop);
 assert.ok(pop.includes('still running') && pop.includes('Waiting for verdict') && pop.includes('exact7') && pop.includes('10m'),pop);
-assert.ok(pop.includes('No merge train right now') && pop.includes('not ready train seats'),pop);
+assert.ok(pop.includes('No merge train right now') && pop.includes('not GitHub native queue membership'),pop);
 assert.ok(pop.indexOf('#7') < pop.indexOf('#8'), 'persisted FIFO order');
-assert.ok(stageTrackerPreparationChipHtml({preparation:owner}).includes('Preparing base'));
+assert.ok(stageTrackerPreparationChipHtml({preparation:owner}).includes('Merge train · refreshing on the new base'));
 assert.strictEqual(stageTrackerPreparationChipHtml({preparation:{...owner,state:'inactive'}}),'');
 assert.ok(stageTrackerPreparationWord({...owner,state:'unverified',detail:'Head changed'}).includes('Head changed'));
-assert.ok(stageTrackerPreparationPopHtml([{repo:'acme/widget',state:'unavailable',message:'Preparation unknown: read failed'}],now).includes('Preparation unknown: read failed'));
+assert.ok(stageTrackerPreparationPopHtml([{repo:'acme/widget',state:'unavailable',message:'Merge train unknown: read failed'}],now).includes('Merge train unknown: read failed'));
 assert.ok(!stageTrackerPreparationPopHtml([{...queues[0],owner:{...owner,pipeline:'<script>'}}],now).includes('<script>'));
 var _stageTrackerQueueItems = [], _stageTrackerPreparationQueues = [];
 const count = {textContent:''};
@@ -219,13 +219,13 @@ const document = {getElementById:()=>chip};
 function stageTrackerQueuePopDraw(){}
 stageTrackerQueueSync([],now,queues);
 assert.strictEqual(chip.hidden,false);
-assert.strictEqual(count.textContent,'0 train PRs · 1 owner · 1 waiting');
+assert.strictEqual(count.textContent,'0 train PRs · 1 front · 1 waiting');
 stageTrackerQueueSync([],now,[{state:'unavailable'}]);
-assert.strictEqual(count.textContent,'0 train PRs · prep unknown');
+assert.strictEqual(count.textContent,'0 train PRs · merge train unknown');
 const stale = {...waiter,number:15792,state:'inactive',detail:'PR merged'};
 const unknown = {...waiter,number:15819,state:'unverified',detail:'PR absent from current open snapshot'};
 stageTrackerQueueSync([],now,[{...queues[0],waiting:[waiter,stale,unknown]}]);
-assert.strictEqual(count.textContent,'0 train PRs · 1 owner · 1 waiting · 1 unverified tickets');
+assert.strictEqual(count.textContent,'0 train PRs · 1 front · 1 waiting · 1 tickets not yet confirmed');
 const clean = stageTrackerPreparationPopHtml([{...queues[0],waiting:[waiter,stale,unknown]}],now);
 assert.ok(!clean.includes('#15792') && clean.includes('1 inactive tickets excluded'),clean);
 assert.ok(clean.includes('ticket order is not guaranteed merge order'),clean);
@@ -237,7 +237,7 @@ const previous = stageTrackerMergeState({items:[decision]});
 const next = stageTrackerMergeState({items:[waiting]});
 assert.strictEqual(next['hivecommons/hive/pr#15882'],false,'decision cleared is still open, not merged');
 assert.deepStrictEqual(stageTrackerNewlyMerged(previous,next),[],'no merge fact: no toast or bee');
-assert.ok(stageTrackerPreparationChipHtml(waiting).includes('Waiting for preparation behind #15820'));
+assert.ok(stageTrackerPreparationChipHtml(waiting).includes('Merge train · waiting behind #15820'));
 `)
 	runStageTrackerRowActionsScript(t, js.String())
 }
