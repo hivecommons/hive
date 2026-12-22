@@ -41,6 +41,7 @@ function load() {
     var _kbCache = null, _kbInitialLoad = true, _kbRendered = false, _kbSetupView = 'none';
     var _cachedContributors = [], _contributorFetchID = 0, _stageTracker = null, _stageTrackerMoves = {}, _stageTrackerEvents = [];
     var _stageTrackerFilter = {repo: 'filtered-out'}, _stageTrackerGroup = 'none', _stageTrackerCelebrating = {};
+    var _stageTrackerViewSig = '';
     function refreshSectionCardShell() {}
     function setSectionSummary() {}
     function contributorsSectionSummary() { return ''; }
@@ -86,6 +87,7 @@ function load() {
     ['contributors', ['contributorsOnlineTitle', 'contributorsOnlineTooltip', 'updateContributorBadge', 'fetchContributors']],
     ['tracker-waiting', ['stageTrackerYourTurn', 'stageTrackerWaitingTitle', 'stageTrackerWaitKindWords', 'stageTrackerRenderWaiting']],
     ['tracker-words-stage', ['stageTrackerDefaultFilter']],
+    ['tracker-motion', ['stageTrackerViewSignature']],
     ['tracker-filter-render', ['renderStageTracker']],
     ['tracker-filter-state', ['stageTrackerLabelChipHtml', 'stageTrackerYourTurnChipHtml', 'stageTrackerStarredChipHtml', 'stageTrackerLabelsHtml']],
     ['tracker-actions', ['stageTrackerIsPhoneSheet']],

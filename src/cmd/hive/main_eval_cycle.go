@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -826,9 +825,7 @@ func runEvalCycle(
 	// landed while the cycle ran.
 	if cachedSnapshot == nil {
 		publishEnumeratedSnapshot(lastActionable, actionable, logger)
-		if data, err := json.Marshal(actionable); err == nil {
-			atomicWrite(lastActionablePath, data)
-		}
+		writeLastActionable(lastActionablePath, actionable)
 	}
 	publishStageSharedCIIncidents(actionable)
 	publishStageBaseRedMemory(ghClient.BaseRedSnapshot())

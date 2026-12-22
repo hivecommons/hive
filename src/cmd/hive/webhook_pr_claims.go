@@ -132,6 +132,7 @@ func (p *snapshotPatcher) suppressClaimed(ledger *github.ClaimLedger, logger *sl
 	if p.onPatch != nil {
 		p.onPatch(suppressed)
 	}
+	p.schedulePersistLocked()
 	return suppressed
 }
 

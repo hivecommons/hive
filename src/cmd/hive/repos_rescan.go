@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync/atomic"
@@ -94,9 +93,7 @@ func rescanRepos(
 	publishEnumeratedSnapshot(lastActionable, actionable, logger)
 	publishStageSharedCIIncidents(actionable)
 	publishStageBaseRedMemory(ghClient.BaseRedSnapshot())
-	if data, marshalErr := json.Marshal(actionable); marshalErr == nil {
-		atomicWrite(lastActionablePath, data)
-	}
+	writeLastActionable(lastActionablePath, actionable)
 	if refresh != nil {
 		refresh()
 	}
