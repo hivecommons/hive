@@ -283,8 +283,16 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		cand     withheldCandidate
 		ladder   *admissionLadder
 	)
+	// repo is the canonical spelling the claim resolved (the snapshot's Full),
+	// so it is matched exactly: two repositories that share a short name in
+	// two organisations must not be judged by each other's issues. A bare
+	// name matches by name, as the claim's own lane lookup does.
+	want := normalizeClankerLaneRepo(repo)
 	for _, r := range status.Repos {
-		if found || (!sameLaneRepo(r.Full, repo) && !sameLaneRepo(r.Name, repo)) {
+		if found {
+			break
+		}
+		if normalizeClankerLaneRepo(r.Full) != want && (strings.Contains(want, "/") || normalizeClankerLaneRepo(r.Name) != want) {
 			continue
 		}
 		forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {

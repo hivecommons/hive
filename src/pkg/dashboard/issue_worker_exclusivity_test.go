@@ -430,6 +430,41 @@ func TestOneIssueOneWorker_LiveCoverReadRefusesTheClaim(t *testing.T) {
 	}
 }
 
+// Two repositories that share a short name are judged by their own issues:
+// a tracker numbered like the claimed issue in the other organisation's
+// repository does not refuse the claim, and a bare repository name still
+// resolves.
+func TestOneIssueOneWorker_ClaimIsJudgedByItsOwnRepository(t *testing.T) {
+	s, _ := oneWorkerServer(t)
+	tracker := oneWorkerIssue(5)
+	tracker["is_tracker"] = true
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{
+		{Name: "repo1", Full: "otherorg/repo1", ActionableIssues: []any{tracker}},
+		{Name: "repo1", Full: oneWorkerRepo, ActionableIssues: []any{oneWorkerIssue(5)}},
+		{Name: "solo", Full: "myorg/solo", ActionableIssues: []any{tracker}},
+	}}
+	s.statusMu.Unlock()
+
+	if refusal := s.issueLaneClaimAdmission(context.Background(), "scanner", oneWorkerRepo, 5, "alice#farm-w1"); refusal != nil {
+		t.Fatalf("claim on %s#5 was judged by another repository's issue: %+v", oneWorkerRepo, refusal.withheld)
+	}
+	refusal := s.issueLaneClaimAdmission(context.Background(), "scanner", "otherorg/repo1", 5, "alice#farm-w1")
+	if refusal == nil || refusal.withheld == nil || refusal.withheld.Reason != withheldReasonTracker {
+		t.Fatalf("claim on the tracker otherorg/repo1#5 = %+v, want withheld as a tracker", refusal)
+	}
+	// A bare name resolves by name.
+	refusal = s.issueLaneClaimAdmission(context.Background(), "scanner", "solo", 5, "alice#farm-w1")
+	if refusal == nil || refusal.withheld == nil || refusal.withheld.Reason != withheldReasonTracker || refusal.withheld.Repo != "myorg/solo" {
+		t.Fatalf("claim by bare repository name = %+v, want the tracker in myorg/solo", refusal)
+	}
+	// An item that is not an actionable issue (a rework pull request) is not
+	// the ladder's to judge.
+	if refusal := s.issueLaneClaimAdmission(context.Background(), "scanner", oneWorkerRepo, 999, "alice#farm-w1"); refusal != nil {
+		t.Fatalf("an item that is not an actionable issue was refused: %+v", refusal)
+	}
+}
+
 // A lane claim that lapsed holds nothing: selection hands the issue out.
 func TestOneIssueOneWorker_LapsedLaneClaimDoesNotBlockSelection(t *testing.T) {
 	s, hub := oneWorkerServer(t, 1)
