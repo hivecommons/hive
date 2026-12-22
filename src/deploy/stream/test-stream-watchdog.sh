@@ -150,10 +150,11 @@ cleanup_case
 # KIOSK_CHECK_CMD replaces the readyz curl with a verdict file, the same way
 # TWITCH_LIVE_CHECK_CMD stubs the Twitch query. Frames keep advancing
 # throughout, so only the kiosk verdict moves the heartbeat.
-# KIOSK_CHECK_CMD is single-quoted on purpose: $RUN_DIR must resolve inside
-# the watchdog (which has this case's RUN_DIR in its environment), not here —
-# at this point RUN_DIR still names the previous case's directory.
-start_case kiosk 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_CHECK_CMD='cat "$RUN_DIR/kiosk"'
+# KIOSK_CHECK_CMD quotes $RUN_DIR on purpose (escaped, so shellcheck sees the
+# literal too): it must resolve inside the watchdog, which has this case's
+# RUN_DIR in its environment — at this point RUN_DIR still names the previous
+# case's directory.
+start_case kiosk 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_CHECK_CMD="cat \"\$RUN_DIR/kiosk\""
 set_verdict live
 printf 'ok\n' > "$RUN_DIR/kiosk"
 check "kiosk: heartbeat while content ok" wait_for 3 test -e "$RUN_DIR/stream-healthy"
