@@ -102,6 +102,8 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		jsonError(w, "GitHub identity required to submit a review verdict", http.StatusUnauthorized)
 		return
 	}
+	noteWorkerRouteLogin(r, login)
+	noteWorkerRouteInstance(r, strings.TrimSpace(req.Instance))
 	if s.deps == nil || s.deps.GHClient == nil {
 		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
 		return
@@ -120,26 +122,30 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// verdict without an instance is not checked, and an item nobody holds is
 	// fine either way — the claim is bookkeeping, never a verdict
 	// precondition.
+	releaseInstance := func() {}
 	if req.Instance != "" && s.deps.GHClient.ExternalReviewerAllowed(login, req.Repo) {
 		role := normalizeAgentRole(req.Role)
 		if role == "" {
 			role = "reviewer"
 		}
-		holder := laneClaimHolder(login, req.Instance)
-		if claims := s.clankerLaneClaims(); claims != nil {
-			if claim, held := claims.liveClaim(role, req.Repo, req.Number); held && !strings.EqualFold(claim.Holder, holder) && holderBelongsToLogin(claim.Holder, login) {
-				// The same {ok, status, reason} shape every other verdict
-				// refusal answers with, so a client reading `.reason` (the
-				// shipped bin/hive-review-verdict.sh) prints this one too.
-				writeJSONStatus(w, http.StatusConflict, map[string]any{
-					"ok":              false,
-					"status":          "stale_holder",
-					"reason":          "stale holder: the " + role + " lane claim for " + req.Repo + "#" + strconv.Itoa(req.Number) + " is held by another worker of " + login + "; this worker's claim expired and a coworker took the item over",
-					"github_username": login,
-				})
-				return
-			}
+		// Which instance of the login may deliver this head is decided by
+		// admitVerdictInstance (api_external_review_verdict_holder.go): the
+		// first instance to deliver, while it is still on the item; a worker
+		// whose claim merely lapsed under it is not refused, a dead one is.
+		refusedFor, release := s.admitVerdictInstance(login, role, req.Instance, req.Repo, req.Number, externalVerdictRequestHead(req))
+		if refusedFor != "" {
+			// The same {ok, status, reason} shape every other verdict
+			// refusal answers with, so a client reading `.reason` (the
+			// shipped bin/hive-review-verdict.sh) prints this one too.
+			writeJSONStatus(w, http.StatusConflict, map[string]any{
+				"ok":              false,
+				"status":          "stale_holder",
+				"reason":          "stale holder: the review of " + req.Repo + "#" + strconv.Itoa(req.Number) + " in the " + role + " lane belongs to another worker of " + login + " (" + refusedFor + "), which holds its claim or is already delivering this head; this worker's claim expired and it is not shown as working the item",
+				"github_username": login,
+			})
+			return
 		}
+		releaseInstance = release
 	}
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
@@ -151,6 +157,11 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		Report:      string(req.Report),
 		PostComment: req.PostComment,
 	})
+	if !out.Recorded {
+		// Nothing of this instance's is on the head: it does not keep the
+		// head from the login's other workers.
+		releaseInstance()
+	}
 	status := http.StatusOK
 	if !out.OK {
 		switch out.Status {
@@ -166,6 +177,11 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 			status = http.StatusUnprocessableEntity
 		case ghpkg.ExternalVerdictFailedPost, ghpkg.ExternalVerdictFailedRecord:
 			status = http.StatusBadGateway
+		case ghpkg.ExternalVerdictOverloaded:
+			// Another verdict for the same head is still being posted and
+			// recorded. 503 with Retry-After is an answer the shipped client
+			// already holds the verdict across and sends again.
+			status = http.StatusServiceUnavailable
 		default:
 			status = http.StatusBadRequest
 		}
@@ -197,11 +213,20 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// A rate_limited refusal says when the window has room for the whole
 	// submission, as a Retry-After header and the same seconds in the body,
 	// so a worker holds its finished verdict and redelivers it instead of
-	// discarding the review. No wait is named when none can help.
-	if out.Status == ghpkg.ExternalVerdictRefusedRateLimit && out.RetryAfter > 0 {
+	// discarding the review. No wait is named when none can help. An
+	// overloaded answer names its wait the same way.
+	if (out.Status == ghpkg.ExternalVerdictRefusedRateLimit || out.Status == ghpkg.ExternalVerdictOverloaded) && out.RetryAfter > 0 {
 		secs := int(math.Ceil(out.RetryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		resp[externalVerdictRetryAfterField] = secs
+	}
+	// The route runs under the worker-route guard, which logs every 5xx once
+	// with the route, the worker and how long it took
+	// (hivecommons/hive#25994): name the outcome for that line, so a delivery
+	// that failed on the hive is findable in the hive's log, not only in the
+	// worker's.
+	if status >= http.StatusInternalServerError {
+		noteWorkerRouteReason(r, string(out.Status), out.Reason)
 	}
 	writeJSONStatus(w, status, resp)
 }
