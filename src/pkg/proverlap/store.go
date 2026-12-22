@@ -58,9 +58,37 @@ func (o Outcome) Minutes() float64 {
 	return o.MergedAt.Sub(o.FirstHeadAt).Minutes()
 }
 
+// PairTrial is one measured trial merge of two heads, each already merged
+// onto the base tip its key names. It is the exact answer the file-list
+// levels only predict (hivecommons/hive#26264).
+type PairTrial struct {
+	Conflict   bool      `json:"conflict,omitempty"`
+	MeasuredAt time.Time `json:"measured_at"`
+}
+
+// TrainTrial is one measured trial merge of a train's members together.
+type TrainTrial struct {
+	Conflict   bool      `json:"conflict,omitempty"`
+	MeasuredAt time.Time `json:"measured_at"`
+}
+
+// BaseTipRecord names the base tip a repository's measurements were made
+// against, and when the mirror last fetched it. A measurement is exact for
+// the tip it was made against; when the tip moves, the pairs are measured
+// again.
+type BaseTipRecord struct {
+	SHA string    `json:"sha"`
+	At  time.Time `json:"at"`
+}
+
 type storeState struct {
 	PRs      map[string]Record `json:"prs"`
 	Outcomes []Outcome         `json:"outcomes,omitempty"`
+	// BaseTips is repo and base branch to the tip last fetched;
+	// Trials and TrainTrials are keyed against that tip.
+	BaseTips    map[string]BaseTipRecord `json:"base_tips,omitempty"`
+	Trials      map[string]PairTrial     `json:"trials,omitempty"`
+	TrainTrials map[string]TrainTrial    `json:"train_trials,omitempty"`
 }
 
 // Store holds the head observations and merge outcomes, persisted as one
@@ -192,6 +220,150 @@ func (s *Store) Heads(repo string, want map[int]string) (heads []Head, pending i
 	return heads, pending
 }
 
+// CurrentHeads returns the stored observation of every pull request of repo
+// whose observed file list is the head last sighted: the heads a trial-merge
+// pass can measure. A pull request whose file list is being re-read is left
+// for a later pass.
+func (s *Store) CurrentHeads(repo string) []Head {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.currentHeadsLocked(repo)
+}
+
+// currentHeadsLocked is CurrentHeads with s.mu held.
+func (s *Store) currentHeadsLocked(repo string) []Head {
+	prefix := normRepo(repo) + "#"
+	type numbered struct {
+		number int
+		rec    Record
+	}
+	var found []numbered
+	for k, rec := range s.state.PRs {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(k, prefix))
+		if err != nil || n <= 0 {
+			continue
+		}
+		found = append(found, numbered{n, rec})
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].number < found[j].number })
+	var heads []Head
+	for _, f := range found {
+		if f.rec.Head.SHA != "" && f.rec.Head.SHA == f.rec.CurrentSHA {
+			heads = append(heads, f.rec.Head)
+		}
+	}
+	return heads
+}
+
+// baseTipKey keys BaseTips: repository and base branch.
+func baseTipKey(repo, base string) string {
+	return normRepo(repo) + "\x00" + strings.TrimSpace(base)
+}
+
+// pairTrialKey keys Trials: repository, the base tip measured against, and
+// the two head SHAs in order.
+func pairTrialKey(repo, tip, a, b string) string {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a > b {
+		a, b = b, a
+	}
+	return normRepo(repo) + "\x00" + strings.TrimSpace(tip) + "\x00" + a + "\x00" + b
+}
+
+// trainTrialKey keys TrainTrials: repository, the base tip measured against,
+// and the members as number@sha, sorted.
+func trainTrialKey(repo, tip string, members map[int]string) string {
+	parts := make([]string, 0, len(members))
+	for n, sha := range members {
+		parts = append(parts, strconv.Itoa(n)+"@"+strings.TrimSpace(sha))
+	}
+	sort.Strings(parts)
+	return normRepo(repo) + "\x00" + strings.TrimSpace(tip) + "\x00" + strings.Join(parts, ",")
+}
+
+// RecordBaseTip notes the base tip the mirror last fetched for repo's base
+// branch; measurements are keyed against it.
+func (s *Store) RecordBaseTip(repo, base, sha string) {
+	if s == nil || strings.TrimSpace(sha) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.BaseTips == nil {
+		s.state.BaseTips = map[string]BaseTipRecord{}
+	}
+	s.state.BaseTips[baseTipKey(repo, base)] = BaseTipRecord{SHA: strings.TrimSpace(sha), At: s.now()}
+	s.saveLocked()
+}
+
+// BaseTip returns the base tip last recorded for repo's base branch.
+func (s *Store) BaseTip(repo, base string) (BaseTipRecord, bool) {
+	if s == nil {
+		return BaseTipRecord{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.state.BaseTips[baseTipKey(repo, base)]
+	return rec, ok
+}
+
+// RecordPairTrial stores one measured pair trial, made against tip.
+func (s *Store) RecordPairTrial(repo, tip, a, b string, conflict bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Trials == nil {
+		s.state.Trials = map[string]PairTrial{}
+	}
+	s.state.Trials[pairTrialKey(repo, tip, a, b)] = PairTrial{Conflict: conflict, MeasuredAt: s.now()}
+	s.saveLocked()
+}
+
+// PairTrial returns the measurement for two heads against tip.
+func (s *Store) PairTrial(repo, tip, a, b string) (PairTrial, bool) {
+	if s == nil {
+		return PairTrial{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.state.Trials[pairTrialKey(repo, tip, a, b)]
+	return t, ok
+}
+
+// RecordTrainTrial stores one measured trial of a train's members together,
+// made against tip.
+func (s *Store) RecordTrainTrial(repo, tip string, members map[int]string, conflict bool) {
+	if s == nil || len(members) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.TrainTrials == nil {
+		s.state.TrainTrials = map[string]TrainTrial{}
+	}
+	s.state.TrainTrials[trainTrialKey(repo, tip, members)] = TrainTrial{Conflict: conflict, MeasuredAt: s.now()}
+	s.saveLocked()
+}
+
+// TrainTrial returns the measurement for a train's members against tip.
+func (s *Store) TrainTrial(repo, tip string, members map[int]string) (TrainTrial, bool) {
+	if s == nil || len(members) == 0 {
+		return TrainTrial{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.state.TrainTrials[trainTrialKey(repo, tip, members)]
+	return t, ok
+}
+
 // Record returns what the store keeps for one pull request.
 func (s *Store) Record(repo string, number int) (Record, bool) {
 	if s == nil {
@@ -204,10 +376,11 @@ func (s *Store) Record(repo string, number int) (Record, bool) {
 }
 
 // Merged closes a pull request's record into an Outcome. The pull requests
-// that change the same lines, as the stored heads relate them under opts,
-// are marked so that their next new head counts as a rebase this merge
-// caused. A pull request the store never saw is ignored, and one whose
-// merge is already recorded is not recorded twice.
+// that change the same lines — or that a trial merge measured as conflicting
+// — as the stored heads relate them under opts, are marked so that their
+// next new head counts as a rebase this merge caused. A pull request the
+// store never saw is ignored, and one whose merge is already recorded is
+// not recorded twice.
 func (s *Store) Merged(repo string, number int, mergedAt time.Time, opts Options) {
 	if s == nil || number <= 0 {
 		return
@@ -232,20 +405,14 @@ func (s *Store) Merged(repo string, number int, mergedAt time.Time, opts Options
 		mergedAt = s.now()
 	}
 	out := Outcome{Repo: normRepo(repo), Number: number, Heads: rec.Heads, SiblingRebases: rec.SiblingRebases, FirstHeadAt: rec.FirstHeadAt, MergedAt: mergedAt}
-	prefix := normRepo(repo) + "#"
-	var heads []Head
-	for k, r := range s.state.PRs {
-		if strings.HasPrefix(k, prefix) && r.Head.SHA != "" && r.Head.SHA == r.CurrentSHA {
-			heads = append(heads, r.Head)
-		}
-	}
+	heads := s.currentHeadsLocked(repo)
 	opts.Standing = nil
 	if pr := Analyze(heads, opts).PRs[number]; pr != nil {
 		if pr.Train != nil {
 			out.TrainID, out.TrainSize = pr.Train.ID, pr.Train.Size
 		}
 		for _, p := range pr.Overlaps {
-			if p.Level != LevelLines {
+			if p.Level != LevelLines && p.Level != LevelConflict {
 				continue
 			}
 			sibling := s.state.PRs[recordKey(repo, p.With)]
@@ -306,6 +473,21 @@ func (s *Store) pruneLocked() (changed bool) {
 		kept = append(kept, o)
 	}
 	s.state.Outcomes = kept
+	// Trial measurements age out with everything else: a pair the mirror
+	// has not re-measured within the retention window is a prediction
+	// again on the next comparison.
+	for k, t := range s.state.Trials {
+		if t.MeasuredAt.Before(cutoff) {
+			delete(s.state.Trials, k)
+			changed = true
+		}
+	}
+	for k, t := range s.state.TrainTrials {
+		if t.MeasuredAt.Before(cutoff) {
+			delete(s.state.TrainTrials, k)
+			changed = true
+		}
+	}
 	return changed
 }
 
