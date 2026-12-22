@@ -89,21 +89,30 @@ type ciHeadRerunCause struct {
 	// anyRed re-runs the red runs whatever their conclusion; without it a
 	// head with a non-cancelled red run is skipped as "not-shutdown".
 	anyRed bool
+	// staleRed counts GitHub's own `stale` conclusion among the red runs a
+	// re-run may answer. Only the cancelled-required-check cause sets it: the
+	// runner-shutdown path keeps its pre-existing cancelled-only meaning, so
+	// a stale-only head there is not even listed red and the nudge proceeds
+	// as it always did (the scope finding on #25815's second review).
+	staleRed bool
 }
 
 var (
 	ciRerunCauseShutdown       = ciHeadRerunCause{label: "runner shutdown", caller: "hive:ci_shutdown_rerun", maxPerHead: ciShutdownRerunMaxPerHead}
 	ciRerunCauseTransient      = ciHeadRerunCause{label: "transient CI triage", caller: "hive:transient_ci_rerun", maxPerHead: transientCIRerunMaxPerHead, anyRed: true}
-	ciRerunCauseCancelledCheck = ciHeadRerunCause{label: "cancelled required check", caller: "hive:cancelled_check_rerun", maxPerHead: cancelledCheckRerunMaxPerHead}
+	ciRerunCauseCancelledCheck = ciHeadRerunCause{label: "cancelled required check", caller: "hive:cancelled_check_rerun", maxPerHead: cancelledCheckRerunMaxPerHead, staleRed: true}
 )
 
-// ciRerunConclusionEligible reports whether a completed red run's conclusion
-// may be answered with a re-run instead of a fix. `cancelled` and GitHub's
-// own `stale` carry no verdict: nobody failed, and a re-run is the only
-// answer that does not push a new head. A `failure` or `timed_out` never is:
-// that needs a fixer, not another run.
-func ciRerunConclusionEligible(conclusion string) bool {
-	return conclusion == sharedCIConclusionCancelled || strings.EqualFold(conclusion, sharedCIConclusionStale)
+// conclusionEligible reports whether a completed red run's conclusion may be
+// answered with a re-run instead of a fix. `cancelled` — and, for a cause
+// that counts it, GitHub's own `stale` — carries no verdict: nobody failed,
+// and a re-run is the only answer that does not push a new head. A `failure`
+// or `timed_out` never is: that needs a fixer, not another run.
+func (cause ciHeadRerunCause) conclusionEligible(conclusion string) bool {
+	if conclusion == sharedCIConclusionCancelled {
+		return true
+	}
+	return cause.staleRed && strings.EqualFold(conclusion, sharedCIConclusionStale)
 }
 
 // ciShutdownRerunHeadMemory bounds the per-head attempt ledger; the oldest
@@ -188,17 +197,20 @@ func (c *Client) RerunTransientCIHead(ctx context.Context, repo string, number i
 // nothing re-runs a cancelled job — so this path re-runs it instead of asking
 // the author or a fixer for a new head.
 //
-// It never re-runs a `failure`/`timed_out` run (that needs a fixer), never
-// acts for a carried PR, a saturated runner queue or a write-back refusal,
-// and is bounded to cancelledCheckRerunMaxPerHead per head. The caller
-// records the wait as reason `check-cancelled:rerun`.
+// It never re-runs a `failure`/`timed_out` run (that needs a fixer) — a
+// genuine failure is answered "not-shutdown" even while sibling runs on the
+// head are still in flight, so it is never masked as a wait — never acts
+// for a carried PR, a saturated runner queue or a write-back refusal, and
+// is bounded to cancelledCheckRerunMaxPerHead per head. The caller records
+// the wait as reason `check-cancelled:rerun`.
 func (c *Client) RerunCancelledCheckHead(ctx context.Context, repo string, number int, headSHA, author string) (CIShutdownRerunOutcome, error) {
 	return c.rerunRedCIHead(ctx, repo, number, headSHA, author, ciRerunCauseCancelledCheck)
 }
 
 // rerunRedCIHead is the re-run behind RerunShutDownCIHead,
-// RerunTransientCIHead and RerunCancelledCheckHead; cause sets the budget
-// and whether a non-cancelled red run stops it.
+// RerunTransientCIHead and RerunCancelledCheckHead; cause sets the budget,
+// whether a non-cancelled red run stops it, and whether GitHub's own
+// `stale` conclusion counts as a re-runnable red at all.
 func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, headSHA, author string, cause ciHeadRerunCause) (CIShutdownRerunOutcome, error) {
 	if c == nil || c.client == nil {
 		return CIShutdownRerunOutcome{}, ErrNoGitHubClient
@@ -228,9 +240,22 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	if c.sharedCIRerunRefused(repo) {
 		return CIShutdownRerunOutcome{Skipped: "rerun-forbidden"}, nil
 	}
-	runs, inFlight, err := c.ciShutdownHeadRuns(ctx, owner, name, headSHA)
+	runs, inFlight, err := c.ciShutdownHeadRuns(ctx, owner, name, headSHA, cause)
 	if err != nil {
 		return CIShutdownRerunOutcome{}, err
+	}
+	// The eligibility check comes before the in-flight wait: a real failure
+	// among the red runs is known whatever else is in flight, so
+	// "not-shutdown" must win over "waiting". The other order answered an
+	// approved PR whose red was a genuine `failure` while a sibling run was
+	// still settling with Waiting, and the caller recorded a re-run it never
+	// took (the medium finding on #25815's second review).
+	for _, run := range runs {
+		if !cause.anyRed && !cause.conclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
+			// A real failure is among the red runs: the contributor's to
+			// fix, not a re-run's.
+			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
+		}
 	}
 	if inFlight > 0 {
 		// A run on the head is still queued or in progress - the re-run
@@ -243,13 +268,6 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		// resolved. Nothing for the re-run to act on and nothing to wait
 		// on: the normal nudge proceeds.
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
-	}
-	for _, run := range runs {
-		if !cause.anyRed && !ciRerunConclusionEligible(run.GetConclusion()) && !c.runRedOnGitTransport(ctx, owner, name, run) {
-			// A real failure is among the red runs: the contributor's to
-			// fix, not a re-run's.
-			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
-		}
 	}
 	// The runner queue gate (#22622): on a saturated queue (the 71-queued-
 	// runs motivating case) a re-run only adds to the backlog. Checked
@@ -299,12 +317,12 @@ func resetCIShutdownRerunLedgerForTest() {
 // ciShutdownHeadRuns lists the workflow runs for one head SHA the way
 // latestFailedWorkflowRuns does (newest per workflow, so a run cancelled by
 // a later push or re-run stays out), and reports both the runs that
-// completed red (failure, timed_out, cancelled or stale) and how many runs on the
-// head are still queued or in progress. The in-flight count is what tells
-// a re-run settling from a head whose red check no Actions run backs
-// (external CI): the first waits, the second must fall through to the
-// normal nudge.
-func (c *Client) ciShutdownHeadRuns(ctx context.Context, owner, repo, sha string) (red []*gh.WorkflowRun, inFlight int, err error) {
+// completed red (failure, timed_out, cancelled, and stale only for a cause
+// that counts it) and how many runs on the head are still queued or in
+// progress. The in-flight count is what tells a re-run settling from a head
+// whose red check no Actions run backs (external CI): the first waits, the
+// second must fall through to the normal nudge.
+func (c *Client) ciShutdownHeadRuns(ctx context.Context, owner, repo, sha string, cause ciHeadRerunCause) (red []*gh.WorkflowRun, inFlight int, err error) {
 	if sha == "" {
 		return nil, 0, nil
 	}
@@ -342,8 +360,16 @@ func (c *Client) ciShutdownHeadRuns(ctx context.Context, owner, repo, sha string
 			continue
 		}
 		switch run.GetConclusion() {
-		case "failure", "timed_out", sharedCIConclusionCancelled, sharedCIConclusionStale:
+		case "failure", "timed_out", sharedCIConclusionCancelled:
 			red = append(red, run)
+		case sharedCIConclusionStale:
+			// Stale is red only for a cause that re-runs it (the
+			// cancelled-required-check path); the runner-shutdown path
+			// keeps reading a stale-only head as backed by no re-runnable
+			// run, exactly as before that cause existed.
+			if cause.staleRed {
+				red = append(red, run)
+			}
 		}
 	}
 	sort.Slice(red, func(i, j int) bool { return red[i].GetID() < red[j].GetID() })

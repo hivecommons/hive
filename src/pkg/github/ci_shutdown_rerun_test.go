@@ -463,4 +463,65 @@ func TestRerunCancelledCheckHead(t *testing.T) {
 			t.Fatalf("workflow re-runs = %d, failed-jobs re-runs = %d, want none", full, jobs)
 		}
 	})
+
+	// A genuine failure is not masked by a sibling run still settling: the
+	// eligibility check runs before the in-flight wait, so the head answers
+	// not-shutdown (the author's to fix) instead of Waiting, which the stage
+	// engine would record as a re-run it never took (#25815's second review).
+	t.Run("a genuine failure with a sibling run in flight is not waiting", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		inFlight := sharedCIRerunRun{ID: 24, WorkflowID: 2, RunNumber: 1, Attempt: 1, Status: "in_progress", Conclusion: ""}
+		srv, fake := newSharedCIRerunFake(t, nil, head(failedRun(23, 1), inFlight))
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		c.gitTransportCheck = func(context.Context, string, string, *gh.WorkflowRun) bool { return false }
+		got, err := c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Waiting || got.Skipped != "not-shutdown" {
+			t.Fatalf("outcome = %+v, want skipped not-shutdown, never waiting over a real failure", got)
+		}
+		fake.mu.Lock()
+		full, jobs := len(fake.fullReruns), len(fake.reruns)
+		fake.mu.Unlock()
+		if full != 0 || jobs != 0 {
+			t.Fatalf("workflow re-runs = %d, failed-jobs re-runs = %d, want none", full, jobs)
+		}
+	})
+
+	// `stale` belongs to the cancelled-required-check cause alone: the
+	// runner-shutdown path keeps its pre-existing cancelled-only reading, so
+	// a stale-only head there is backed by no re-runnable run and the nudge
+	// proceeds as it always did (#25815's second review, the scope finding).
+	t.Run("a stale-only head is not red for the runner-shutdown cause", func(t *testing.T) {
+		resetCIShutdownRerunLedgerForTest()
+		staleOnly := head(sharedCIRerunRun{ID: 22, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "stale"})
+		srv, fake := newSharedCIRerunFake(t, nil, staleOnly)
+		c := newTestClient(t, srv, "org", []string{"org/repo"})
+		c.SetWritebackGate(writeback.New(ciShutdownRerunAllowingGate(), writeback.Deps{}, ""))
+		got, err := c.RerunShutDownCIHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("rerun: %v", err)
+		}
+		if got.Rerun || got.Waiting || got.Skipped != "no-failed-runs" {
+			t.Fatalf("outcome = %+v, want skipped no-failed-runs (the shutdown path never counted stale)", got)
+		}
+		fake.mu.Lock()
+		full, jobs := len(fake.fullReruns), len(fake.reruns)
+		fake.mu.Unlock()
+		if full != 0 || jobs != 0 {
+			t.Fatalf("workflow re-runs = %d, failed-jobs re-runs = %d, want none", full, jobs)
+		}
+		// The cancelled-check cause still counts the same run: a fresh
+		// ledger (the shutdown pass spent nothing) re-runs it once.
+		resetCIShutdownRerunLedgerForTest()
+		got, err = c.RerunCancelledCheckHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor")
+		if err != nil {
+			t.Fatalf("cancelled-check rerun: %v", err)
+		}
+		if !got.Rerun {
+			t.Fatalf("outcome = %+v, want the stale run re-run for the cancelled-check cause", got)
+		}
+	})
 }
