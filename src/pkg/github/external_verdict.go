@@ -386,7 +386,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// the reviewer grant or a trust tier: a merger who is not an owner is
 	// refused here like any other author.
 	ownerSelfReview := false
-	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
+	if externalVerdictSelfReview(pr.Author, login) {
 		if !c.externalVerdictOwner(login) {
 			return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
 		}
@@ -417,7 +417,7 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// commit already being replaced, which is exactly what parked #25422.
 	// A CI read that fails refuses nothing: the verdict route must not fail
 	// closed on a GitHub outage.
-	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); len(red) > 0 {
+	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); externalVerdictRedHead(red) {
 		return result(ExternalVerdictRefusedRedCI, fmt.Sprintf("the head is red (%s); the review swarm leaves it to the rework lane, so re-review when a green head exists", strings.Join(red, ", ")))
 	}
 
