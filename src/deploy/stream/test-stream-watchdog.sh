@@ -39,14 +39,16 @@ start_case() { # name backdate_seconds [ENV=VAL…]
   local name=$1 backdate=$2; shift 2
   RUN_DIR="$ROOT/$name"; mkdir -p "$RUN_DIR"; WD_LOG="$RUN_DIR/watchdog.log"
   : > "$RUN_DIR/ffmpeg-progress.txt"; : > "$RUN_DIR/verdict"; : > "$RUN_DIR/checks"
+  printf 'ok\n' > "$RUN_DIR/kiosk-verdict"
   fake_ffmpeg_loop "$backdate" & FF_PID=$!
   fake_progress & PROG_PID=$!
   sleep 0.3
   env -i PATH="$PATH" HOME="$HOME" RUN_DIR="$RUN_DIR" \
     WATCHDOG_EVERY=0.2 LIVE_CHECK_EVERY=0 LIVE_GRACE_SECONDS=0 \
-    STALL_FRAMES_SECONDS=1 SLOW_SECONDS=1 \
+    STALL_FRAMES_SECONDS=1 SLOW_SECONDS=1 KIOSK_CHECK_EVERY=0 \
     LIVE_RESTART_BACKOFF_MIN=1 LIVE_RESTART_BACKOFF_MAX=2 \
     TWITCH_LIVE_CHECK_CMD="echo check >> '$RUN_DIR/checks'; cat '$RUN_DIR/verdict'" \
+    KIOSK_READYZ_CMD="cat '$RUN_DIR/kiosk-verdict'" \
     "$@" bash "$WATCHDOG" > "$WD_LOG" 2>&1 & WD_PID=$!
 }
 cleanup_case() {
@@ -140,6 +142,49 @@ touch "$RUN_DIR/freeze"
 check "stall: ffmpeg restarted after STALL_FRAMES_SECONDS" wait_for 5 launches_at_least 2
 check "stall: reason logged" log_has 'no new frames for'
 rm -f "$RUN_DIR/freeze"
+cleanup_case
+
+# ---- 8. kiosk content ok: heartbeat kept, verdict in health.json ------------
+start_case kioskok 1000 TWITCH_CHANNEL_LOGIN=chan
+set_verdict live
+check "kiosk ok: heartbeat file appears" wait_for 3 test -e "$RUN_DIR/stream-healthy"
+check "kiosk ok: check announced" log_has 'kiosk content check every'
+check "kiosk ok: health.json says kiosk=ok" wait_for 2 grep -q '"kiosk":"ok"' "$RUN_DIR/health.json"
+check "kiosk ok: ffmpeg was never restarted" test "$(launches)" = 1
+cleanup_case
+
+# ---- 9. kiosk content failing: N misses withhold the heartbeat --------------
+start_case kioskfail 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_FAIL_THRESHOLD=2
+set_verdict live
+check "kiosk fail: starts healthy" wait_for 3 test -e "$RUN_DIR/stream-healthy"
+printf 'token-rejected\n' > "$RUN_DIR/kiosk-verdict"
+check "kiosk fail: miss logged with the reason" wait_for 3 log_has 'kiosk content failing: token-rejected'
+check "kiosk fail: threshold line logged" wait_for 3 log_has 'withholding the heartbeat'
+check "kiosk fail: health.json says kiosk=token-rejected" wait_for 2 grep -q '"kiosk":"token-rejected"' "$RUN_DIR/health.json"
+check "kiosk fail: ffmpeg was NOT restarted" test "$(launches)" = 1
+hb0=$(heartbeat_mtime); sleep 1
+check "kiosk fail: heartbeat no longer touched" test "$(heartbeat_mtime)" = "$hb0"
+printf 'ok\n' > "$RUN_DIR/kiosk-verdict"
+check "kiosk fail: recovery resumes the heartbeat" wait_for 3 test "$(heartbeat_mtime)" -gt "$hb0"
+check "kiosk fail: recovery logged" log_has 'kiosk content ok'
+cleanup_case
+
+# ---- 10. kiosk content unknown (no answer): never counts --------------------
+start_case kioskunknown 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_FAIL_THRESHOLD=1
+set_verdict live
+printf 'garbage\n' > "$RUN_DIR/kiosk-verdict"
+check "kiosk unknown: heartbeat still written" wait_for 3 test -e "$RUN_DIR/stream-healthy"
+check "kiosk unknown: warned once, not per tick" test "$(grep -c 'kiosk readyz returned no answer' "$WD_LOG")" = 1
+check "kiosk unknown: health.json says kiosk=unknown" wait_for 2 grep -q '"kiosk":"unknown"' "$RUN_DIR/health.json"
+cleanup_case
+
+# ---- 11. kiosk check disabled: no readyz polling at all ---------------------
+start_case kioskoff 1000 TWITCH_CHANNEL_LOGIN=chan KIOSK_READYZ_CMD=
+set_verdict live
+sleep 1
+check "kiosk off: never announced" ! log_has 'kiosk content check every'
+check "kiosk off: heartbeat from progress alone" test -e "$RUN_DIR/stream-healthy"
+check "kiosk off: health.json says kiosk=skipped" grep -q '"kiosk":"skipped"' "$RUN_DIR/health.json"
 cleanup_case
 
 echo

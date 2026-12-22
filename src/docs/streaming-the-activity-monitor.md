@@ -239,13 +239,13 @@ and that the watchdog heartbeat is fresh:
 
 ```sh
 kubectl --context hive-oke -n hive-stream exec deploy/hive-stream -- healthcheck.sh
-# ok heartbeat_age=7s frames=12345 watchdog=ok twitch=live restarts=0 live_restarts=0
+# ok heartbeat_age=7s frames=12345 watchdog=ok twitch=live kiosk=ok restarts=0 live_restarts=0
 ```
 
 ### Self-healing
 
 The streamer must recover from an ingest drop without a human, so
-`stream-watchdog.sh` runs next to ffmpeg and checks two things:
+`stream-watchdog.sh` runs next to ffmpeg and checks three things:
 
 1. **ffmpeg is advancing** — its `-progress` frame counter grows and `speed`
    stays near 1x; a stall gets ffmpeg SIGTERMed and relaunched (2→60 s
@@ -262,8 +262,20 @@ The streamer must recover from an ingest drop without a human, so
    restarts with the channel still offline it exits, the supervisor exits,
    and Kubernetes restarts the container. Lookup errors are "unknown" and
    never count.
+3. **The kiosk content is OK** — every `KIOSK_CHECK_EVERY` (30 s) it polls
+   authproxy's `/-/authproxy/readyz`, the cached verdict from live proxied
+   traffic (no extra dashboard calls). The encoder probes above can all be
+   green while the broadcast shows the "dashboard unreachable" 502 page or a
+   hub login bounce, because those failures only ever reached the proxy's
+   logs; readyz makes them a signal. `KIOSK_FAIL_THRESHOLD` (3) consecutive
+   failed verdicts — `token rejected`, `upstream unreachable`, or the proxy
+   itself gone — withhold the heartbeat, so the liveness probe restarts the
+   container; a pod start is what re-reads `DASHBOARD_TOKEN`, the usual fix
+   for a rejected token. The threshold keeps a short dashboard blip (a
+   rolling update) from restarting the pod. Fetch errors are "unknown" and
+   never count.
 
-Only while both hold does it touch `/run/stream/stream-healthy`;
+Only while all three hold does it touch `/run/stream/stream-healthy`;
 `healthcheck.sh` fails the liveness probe when that file is older than
 `HEARTBEAT_MAX_AGE_SECONDS` (300 s), so a wedged watchdog is recovered too.
 The window is wider than the ~2 min Twitch keeps a stream key locked after
@@ -281,6 +293,9 @@ stream: offline on twitch.tv/hivecommons (1/3)
 stream: offline on twitch.tv/hivecommons (3/3)
 stream: offline (3/3) → restarting ffmpeg (1/5); next check in 270s
 stream: live on twitch.tv/hivecommons (after 1 ffmpeg restart(s))
+stream: watchdog: kiosk content check every 30s (authproxy readyz; 3 misses withhold the heartbeat)
+stream: kiosk content failing: token-rejected (3/3)
+stream: kiosk content failed 3 checks in a row (token-rejected); withholding the heartbeat so the container is restarted
 ```
 
 A page reload fires every `RELOAD_EVERY` (default `30m`) so a newly rolled
@@ -290,7 +305,8 @@ dashboard build is picked up without restarting the pod.
 
 | Symptom | Cause / fix |
 | --- | --- |
-| Stream shows a **login page** or **403** | Auth. Logs will say `authproxy: upstream redirected … to login`. In-cluster: the `dashboard-token` Secret is wrong or the hive is not `hub_proxied`. Public route: the GitHub token's user has no access to this hive. |
+| Stream shows a **login page** or **403** | Auth. Logs will say `authproxy: upstream redirected … to login`, and the watchdog now notices on its own: after `KIOSK_FAIL_THRESHOLD` failed `readyz` verdicts it withholds the heartbeat and the container restarts, which re-reads the Secret (#26046) — fix the Secret and the stream recovers on the next restart. In-cluster: the `dashboard-token` Secret is wrong or the hive is not `hub_proxied`. Public route: the GitHub token's user has no access to this hive. |
+| Stream is live but shows **"dashboard unreachable"** or a blank/connection-error page | The dashboard origin or the proxy is down while the encoder is fine. `healthcheck.sh` prints `kiosk=upstream-unreachable` (or `kiosk=unreachable` for a dead proxy); the watchdog restarts the container after `KIOSK_FAIL_THRESHOLD` misses. If it persists across restarts, check the dashboard Deployment and the NetworkPolicy's egress to it. |
 | **Black** or blank frame | Chromium crashed or has not painted yet. Check `kubectl logs` for `chromium exited; restarting`; the usual cause is `/dev/shm` too small (the Deployment mounts a 512 Mi memory emptyDir — keep it). |
 | Twitch says **"Bitrate too high/unstable"** | Drop `BITRATE` to `3000k` in the ConfigMap, or `VIDEO_SIZE=1280x720` (and the matching `Xvfb` size is derived automatically). CPU-bound encodes also benefit from `X264_PRESET=superfast`. |
 | Pod **CrashLoopBackOff** on start | `DASHBOARD_URL` unset, or ffmpeg cannot reach `live.twitch.tv:1935` — check the NetworkPolicy allows egress to public IPs and that the cluster permits outbound RTMP. |

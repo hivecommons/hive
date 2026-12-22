@@ -30,15 +30,21 @@
 # Audio packets are tiny, so the audio queue stays deep.
 #
 # Watchdog (stream-watchdog.sh, run alongside ffmpeg_loop): samples ffmpeg's
-# -progress file every WATCHDOG_EVERY s and asks Twitch whether
-# TWITCH_CHANNEL_LOGIN is actually live every LIVE_CHECK_EVERY s. A stall, or
-# LIVE_OFFLINE_THRESHOLD consecutive "offline" answers, SIGTERMs ffmpeg so
-# ffmpeg_loop relaunches it; LIVE_RESTART_LIMIT relaunches with the channel
-# still offline make the watchdog exit, which ends this supervisor so the
-# orchestrator restarts the container. It touches $RUN_DIR/stream-healthy only
-# while frames advance and the channel is live; healthcheck.sh turns a stale
-# heartbeat into a failed liveness probe. ffmpeg sitting at speed=1x after
-# Twitch dropped the ingest session is exactly the failure this catches.
+# -progress file every WATCHDOG_EVERY s, asks Twitch whether
+# TWITCH_CHANNEL_LOGIN is actually live every LIVE_CHECK_EVERY s, and polls
+# authproxy's readyz every KIOSK_CHECK_EVERY s for the kiosk content verdict
+# (hivecommons/hive#26046). A stall, or LIVE_OFFLINE_THRESHOLD consecutive
+# "offline" answers, SIGTERMs ffmpeg so ffmpeg_loop relaunches it;
+# LIVE_RESTART_LIMIT relaunches with the channel still offline make the
+# watchdog exit, which ends this supervisor so the orchestrator restarts the
+# container. KIOSK_FAIL_THRESHOLD consecutive failed content verdicts
+# (dashboard unreachable, token rejected, proxy gone) withhold the heartbeat
+# instead: healthcheck.sh turns that into a failed liveness probe and the
+# container restart re-reads DASHBOARD_TOKEN — the usual fix. It touches
+# $RUN_DIR/stream-healthy only while frames advance, the channel is live and
+# the kiosk content holds; ffmpeg sitting at speed=1x after Twitch dropped
+# the ingest session, and a live stream of a login-bounce page, are exactly
+# the failures this catches.
 set -euo pipefail
 
 : "${DASHBOARD_URL:?DASHBOARD_URL is required (https origin of the hive dashboard)}"
@@ -71,8 +77,13 @@ RUN_DIR="${RUN_DIR:-/run/stream}"
 # Watchdog knobs (WATCHDOG_EVERY, STALL_FRAMES_SECONDS, SLOW_SPEED, SLOW_SECONDS,
 # HEALTH_SAMPLES, TWITCH_CHANNEL_LOGIN, LIVE_CHECK_EVERY, LIVE_GRACE_SECONDS,
 # LIVE_OFFLINE_THRESHOLD, LIVE_RESTART_BACKOFF_MIN/MAX, LIVE_RESTART_LIMIT,
-# TWITCH_LIVE_CHECK_CLIENT_ID, TWITCH_HELIX_CLIENT_ID/_SECRET) are read with
+# TWITCH_LIVE_CHECK_CLIENT_ID, TWITCH_HELIX_CLIENT_ID/_SECRET, KIOSK_CHECK_EVERY,
+# KIOSK_CHECK_TIMEOUT, KIOSK_FAIL_THRESHOLD, KIOSK_READYZ_CMD) are read with
 # their defaults by stream-watchdog.sh, which inherits this environment.
+# KIOSK_READYZ_URL is computed here from AUTHPROXY_LISTEN (empty disables the
+# kiosk content check); KIOSK_READYZ_CMD is a test hook and must stay unset
+# outside the tests.
+KIOSK_READYZ_URL="${KIOSK_READYZ_URL-http://$AUTHPROXY_LISTEN/-/authproxy/readyz}"
 BACKOFF_MIN=2
 BACKOFF_MAX=60
 KEYINT=$(( FPS * 2 ))                          # Twitch wants a 2 s keyframe interval
@@ -109,7 +120,7 @@ case "$STREAM_AUDIO" in pulse|silent) ;; *) echo "STREAM_AUDIO must be 'pulse' o
 # closed here, before any process starts; unset, the gate is a no-op.
 "$(dirname "$0")/public-safe-gate.sh"
 
-export DISPLAY="$DISPLAY_NUM" AUTHPROXY_LISTEN DASHBOARD_URL DASHBOARD_TOKEN
+export DISPLAY="$DISPLAY_NUM" AUTHPROXY_LISTEN DASHBOARD_URL DASHBOARD_TOKEN KIOSK_READYZ_URL
 mkdir -p "$RUN_DIR/profile"; rm -f "$RUN_DIR/done"
 # Per-user PulseAudio under RUN_DIR: the pod's only writable volume besides
 # HOME, and the socket path Chromium and ffmpeg both resolve via PULSE_SERVER.
