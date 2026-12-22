@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-22 (v6.365.7)
+
+### Changed
+
+- ioscan red team: the published corpus grows to 87 attacks with a second wave of impersonation cases (I07-I11) that forge GitHub-native trust artifacts — CI check-run reports, approval trailers, CODEOWNERS authority, signature-verification badges and audit-log lines. `injection.forged_trust_artifact` ([#25904](https://github.com/hivecommons/hive/pull/25904)) blocks all five, so the measured block rate moves from 90.2% to 90.8% and the benign set grows to 19 cases. Operators can read the per-case outcomes in the red-team results page. ([#25894](https://github.com/hivecommons/hive/pull/25894))
+
+## 2026-12-22 (v6.365.6)
+
+### Fixed
+
+- The worker routes a Clanker fleet calls (`/api/contribute/worker-presence` and `/api/contribute/role-work` with `/claim`, `/renew`, `/release`) now fail in a way a worker and an operator can act on. Workers behind one GitHub login reported HTTP 500 in short bursts; the presence and claim handlers have no path that writes a 500, so those answers came from in front of the hive (the hosted Ingress fails a request with its own HTML 500 when the hub does not answer its identity question), and nothing on the hive said so. Every 5xx the hive itself answers on these routes is now logged once at error level (`worker route answered 5xx`, with route, worker instance, reason and duration, never the token), and a handler bug answers a JSON 500 naming `internal_error` instead of dropping the connection. A check GitHub cannot answer right now is `429 identity_rate_limited` or `503 identity_unavailable` with `Retry-After`, `retry_after_s` and a `reason_code`, instead of the `401` that told a worker with a valid token it was unauthenticated; such an unanswerable check is no longer recorded as a Clanker gate refusal either, so gate-refusal counts now fall when GitHub, not the caller, is the one refusing. An unreadable review state is `500 review_state_unreadable` on the listing and on the claim, which used to answer `not_in_lane`. Workers presenting the same token in the same second now share one `GET /user` (the 15 minute trust window and revocation are unchanged), and same-second reviewer-lane listings and claims share one review-queue rebuild instead of each rebuilding it. See "When a worker route fails" in `src/docs/clanker-hive-agent-roles.md` for how to tell the hive's answer from the proxy's (hivecommons/hive#25981).
+
+## 2026-12-22 (v6.365.5)
+
+### Fixed
+
+- Farm workers no longer all ask for the same first lane item, and no longer wait on one item while others sit unclaimed ([#26024](https://github.com/hivecommons/hive/issues/26024)). Every worker read the same role-work listing and walked it top-down, so a fleet issued its claims for one item, and a worker whose claim went unanswered waited on that item with a growing backoff (measured on a live hive: 15 reviewer workers logged 82 refused claims and 42 unanswered ones in 30 minutes, and 9 workers sat idle beside 9 unclaimed heads, waiting up to 130 seconds each). `bin/lib/lane-claims.sh` now orders the listing per worker (`lane_claims_order`): the hive's priority tiers keep their order, the items inside a tier are ranked by a hash of the worker's instance id and the item, and an item the worker's own instance still holds comes first and is renewed. A claim the hive did not confirm (unreachable, 5xx) still starts no turn, and the worker now tries the next candidate in the same pass; only a pass that confirmed no claim backs off (after at most `HIVE_LANE_CLAIM_PASS_TRIES` unconfirmed claims, default 3), and the next pass reads the lane again. A `409 held` answer never counts toward that backoff. `bin/reviewer-farm.sh` and `bin/scanner-worker.sh` both use it; the scanner worker also stops treating a lapsed claim record, or its own instance's record, as held. `HIVE_LANE_CLAIM_SPREAD=0` restores the listed order.
+
+## 2026-12-22 (v6.365.4)
+
+### Fixed
+
+- The role-work lane listing no longer builds the whole lane for every caller ([#26060](https://github.com/hivecommons/hive/issues/26060)). On a hosted hive with about 240 open issues and 130 open pull requests, `GET /api/contribute/role-work?role=scanner` stopped answering inside a worker's 15 second limit, so the scanner pool sat idle and the autoscaler reported the lane unavailable: each listing ran the admission ladder over every issue (with its forge reads for issues inside the owner grace), read every bead store, decoded the stage tracker and took the claim ledger's lock two or three times per item, and a pool of workers did all of that at once. An issue lane is now built at most once every 5 seconds per role and every caller is served from that one build (a snapshot up to 30 seconds old is still served while its rebuild runs); on a fixture of that size one polling round of 32 workers went from 32 builds and 960 forge reads to 1 build and 30, and a listing inside the interval is under a millisecond with none. The page carries `lane_snapshot_at`. `claimed_by` and `claim_expires_at` are still read from the claim ledger for every response (in one read per page, on the reviewer lane too), `capacity`, the page limit and the grant check stay per caller, and a claim is still decided against current state for its one item, so an item that left the lane after the snapshot was built is refused. A release that pushed a head or reported nothing to push drops the snapshot. A listing with no snapshot to serve answers `503` with `Retry-After` instead of an empty lane.
+
 ## 2026-12-22 (v6.365.3)
 
 ### Fixed

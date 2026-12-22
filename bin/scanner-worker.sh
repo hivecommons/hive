@@ -24,12 +24,17 @@
 # into this one.
 #
 # Priority is the hive's. The lane arrives already ranked, and this worker
-# walks it in ARRAY ORDER. It never sorts, never scores, and never skips a
-# higher item to take a cheaper one further down: an item is passed over only
-# when it is already held (the lane reports claimed_by, or the claim endpoint
-# answers held), when the claim endpoint says it left the lane, or when the
-# retryable read of a higher item failed (then the whole cycle stops and
-# retries rather than lowering the bar).
+# keeps the hive's priority tiers (end_user, priority_tier) in ARRAY ORDER. It
+# never scores an item and never takes a lower tier while a higher one has a
+# claimable item. Inside one tier each worker walks in its own order
+# (lane_claims_order, a hash of the worker's instance and the item), so a
+# fleet reading one listing does not all ask for the same first item;
+# HIVE_LANE_CLAIM_SPREAD=0 walks the listing exactly as the hive returned it.
+# An item is passed over only when it is already held (the lane reports a live
+# claimed_by of another worker, or the claim endpoint answers held), when the
+# claim endpoint says it left the lane, or when the hub could not confirm the
+# claim (then the next candidate is tried, and after
+# HIVE_LANE_CLAIM_PASS_TRIES unconfirmed claims the cycle stops and retries).
 #
 # The claim is TWO locks, and the hive's is the authority: a local atomic
 # claim (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused
@@ -106,8 +111,9 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # The lane-claim client every Clanker entrypoint shares: the claim/renew/
 # release mechanics against the hive's role-work registry, keyed on this
 # worker's instance so one login's many workers serialize across machines.
-# Mechanics only — this worker owns the policy (retry the cycle when the hub
-# claim cannot be taken, never silently skip the lane's order).
+# Mechanics only — this worker owns the policy (try the next candidate when
+# the hub claim cannot be confirmed, retry the cycle when none was, never
+# take a lower priority tier first).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
@@ -398,10 +404,18 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
   | select(($allowed | index("*")) != null
            or (($allowed | index($source)) != null))'
 
-# lane_rows prints the lane in the exact order the hive returned it:
+# lane_rows prints the lane in the order it is given (one_cycle passes it
+# through lane_claims_order first: the hive's priority tiers in the hive's
+# order, and this worker's own order inside a tier, so a fleet does not all
+# ask for the same first item):
 # repo<US>number<US>claim_key<US>claimed_by<US>title<US>source<US>stage, joined
-# on the ASCII unit separator (0x1f), not a tab. There is no sort anywhere in
-# this script, by design. The separator matters: bash's `read` treats a tab as
+# on the ASCII unit separator (0x1f), not a tab. The claimed_by column names a
+# holder only while the claim record is a LIVE one of another worker: a record
+# whose claim_expires_at has passed is a lapsed holder the hive prunes on the
+# next claim, and a record this worker's own instance left behind is answered
+# as a renewal, so both print an empty holder and the row is claimed, not
+# skipped. A record with no readable expiry stays held: nothing here can call
+# it lapsed. The separator matters: bash's `read` treats a tab as
 # IFS whitespace, so a run of tabs collapses and an item with an EMPTY
 # claimed_by shifted its title into claimed_by — every titled unclaimed item
 # then read as held and the worker skipped the whole lane. 0x1f is not IFS
@@ -411,8 +425,11 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # line. Withheld rows live in `.withheld`, never in `.items`, so they cannot
 # reach this printer or the claim loop.
 lane_rows() {
-  jq -r --arg allow "$REST_SOURCES" \
-    "$REST_SOURCES_JQ"' | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""),
+  jq -r --arg allow "$REST_SOURCES" --arg me "$LANE_CLAIMS_INSTANCE" \
+    "$REST_SOURCES_JQ"' | (.claimed_by // "") as $holder
+    | ((.claim_expires_at // "") | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch null)) as $expiry
+    | (if ($holder | endswith("#" + $me)) or ($expiry != null and $expiry <= now) then "" else $holder end) as $held_by
+    | [.repo, (.number|tostring), (.claim_key // ""), $held_by,
        ((.title // "") | gsub("[\\n\\r]"; " ")), (.source // ""), (.stage // "")]
     | join("\u001f")' <<<"$1"
 }
@@ -678,7 +695,7 @@ one_cycle() {
   # (issue_lane, fix_ci, fix_review). Only this poll's lane-only sources
   # (HIVE_SCANNER_REST_SOURCES, default rework_author_owned) are ours; the
   # rest stay untouched here so the two channels never double-pull.
-  rows="$(lane_rows "$lane")"
+  rows="$(lane_rows "$(lane_claims_order <<<"$lane")")"
   candidates="$(printf '%s' "$rows" | grep -c . 2>/dev/null || true)"
   [[ -n "$candidates" ]] || candidates=0
   if [[ "$candidates" == "0" ]]; then
@@ -697,6 +714,10 @@ one_cycle() {
   local chosen_repo="" chosen_number="" chosen_title="" chosen_lane=""
   local chosen_source="" chosen_stage=""
   local hub_claimed=0
+  # Unconfirmed hub claims this cycle, and how many the cycle may spend before
+  # it stops asking a hub that is not answering.
+  local pass_unconfirmed=0 pass_tries
+  pass_tries="$(lane_claims_pass_tries)"
   while IFS=$'\x1f' read -r repo number claim_key claimed_by title source stage; do
     [[ -n "$repo" && -n "$number" ]] || continue
     if [[ -n "$claimed_by" ]]; then
@@ -754,16 +775,28 @@ one_cycle() {
           chosen_lane=""
           break
         fi
+        # Fail closed on THIS item, and take the next one: an item the hub
+        # did not confirm is no reason to leave the rest of the lane waiting
+        # (hivecommons/hive#26024). The cycle still ends, and is retried,
+        # once pass_tries claims went unconfirmed.
         ledger release "$repo" "$number" "$WORKER_ID" || true
-        store_held
-        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; retrying the lane next cycle"
-        return 1
+        pass_unconfirmed=$((pass_unconfirmed + 1))
+        if (( pass_unconfirmed >= pass_tries )); then
+          log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; not asking for another item this cycle"
+          break
+        fi
+        log "could not claim $repo#$number: ${LANE_CLAIM_WARN_DETAIL:-the hub claim was unavailable}; trying the next candidate"
+        continue
         ;;
     esac
   done <<<"$rows"
 
   store_held
 
+  if [[ -z "$chosen_repo" ]] && (( pass_unconfirmed > 0 )); then
+    log "confirmed no hub claim this cycle ($pass_unconfirmed unconfirmed); retrying the lane next cycle"
+    return 1
+  fi
   if [[ -z "$chosen_repo" ]]; then
     local held_count summary
     held_count="$(printf '%s' "$HELD_NOW" | grep -c . || true)"
