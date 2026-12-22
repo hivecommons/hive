@@ -123,7 +123,7 @@ and EOL are not yet decided (#26018). Structural changes were gated by public
   re-cut, `v6` builds publish `candidate` and `v7` builds publish `edge`, the stable-promotion
   workflow advances `stable` and `latest` by digest from the v6 candidate after
   the soak/evidence/blocker/smoke gate (and reconciles `latest` when `stable`
-  is already current), and `v5` publishes no channel (it stopped retagging
+  is already current), and `v5` publishes only `v5-latest` and no channel (it stopped retagging
   `candidate` with #23194 and writing `latest` with #25615); `v4` is
   retired. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag. See

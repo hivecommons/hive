@@ -12,8 +12,7 @@ Helm chart — this guide says so rather than inventing one.
 v5 was the stable line after the 2026-09-21 cut-over, when `stable`,
 `candidate`, and `latest` resolved to v5 builds. Since the #23260 re-cut,
 `stable`, `candidate`, and `edge` serve v6 builds and `latest` follows the `v6`
-`stable` digest (v5 may still write `latest` briefly between promotions,
-#25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
+`stable` digest (v5 stopped writing it with #25615, #25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
 ([#7721](https://github.com/hivecommons/hive/issues/7721),
 [release channels](release-channels.md)).
 
