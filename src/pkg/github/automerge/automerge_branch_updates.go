@@ -36,14 +36,18 @@ import (
 // when the base requires up-to-date branches.
 
 // DefaultBranchUpdatesMaxPerRepoPerSweep mirrors
-// config.DefaultBranchUpdatesMaxPerRepoPerSweep (config_parity_test.go pins
+// config.DefaultBranchUpdatesMaxPerRepoPerSweep
+// (TestBranchUpdatePolicyDefaults in automerge_branch_updates_test.go pins
 // the two equal).
 const DefaultBranchUpdatesMaxPerRepoPerSweep = 5
 
 // strictBaseObservationTTL is how long one "behind" answer from GitHub keeps
-// a repository under the current-base discipline. Every sweep that still
-// sees a behind pull request renews it, so it only runs out once the base
-// stopped requiring up-to-date branches or nothing is open against it.
+// a repository under the current-base discipline. While it holds, the lanes
+// no longer ask strictBaseBehind (requireCurrentBaseFor answers first), so
+// later behind answers do not renew the note: it runs out after an hour and
+// the next behind answer a lane reads re-notes the repository within the
+// same evaluation. It only stays out once the base stopped requiring
+// up-to-date branches or nothing is open against it.
 const strictBaseObservationTTL = time.Hour
 
 // BranchUpdatePolicy is the live auto_merge.branch_updates.* policy.
