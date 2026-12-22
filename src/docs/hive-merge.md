@@ -1950,6 +1950,22 @@ adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
 of the PR the sweep is evaluating at that moment.
 
+**A seat survives the hive's own base update**
+([#26252](https://github.com/hivecommons/hive/issues/26252)). The head move
+that ejects a member is a push by someone else. When the lane itself brings
+a seated head up to date with its base (the front it found `behind`, or the
+members the train updates after the front merges), the seat follows the
+refreshed head and keeps its place while CI runs on it, for at most 30
+minutes after the update. The members behind it keep waiting and are not
+updated in turn. A red check, a review owed on the refreshed head, another
+push, or CI still running past that window ejects it with that reason, as
+above. Before this, on a base branch that requires up-to-date branches,
+where every front is behind after any merge, each sweep updated the front,
+ejected it as `head-moved` on the next one and handed the front to the next
+member, which was behind too: the train rotated one update and one CI run
+per sweep and nothing merged, and the refreshed head, green and current,
+was held as `merge-train:admitted#N` behind a front that could not merge.
+
 ### Trusted-author auto-merge
 
 `auto_merge.trusted_authors` is a third, default-off sweep tier for
