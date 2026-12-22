@@ -1223,7 +1223,7 @@ Every agent has a **queue category** (`queue_effect`) describing what it does to
 
 These are the same classes as in [Queue-effect classes, Drain mode and the auto-balancer](#queue-effect-classes-drain-mode-and-the-auto-balancer). The default comes from the agent's name, then its `role`; set `agents.<name>.queue_effect` to override it, and replicas inherit their base agent's value. An agent that matches none of these and sets no `queue_effect` has no category, and mode policies leave it alone. `/api/status` reports the effective category on each agent as `effect` (`unknown` when uncategorised), and Drain mode and the auto-balancer act on that same value.
 
-The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)).
+The class also decides what a contributor relay holding the role is handed. A relay whose role is `produces` and has no work lane (for example `redteam` or `strategist`; see the lane column in [clanker-hive-agent-roles.md](clanker-hive-agent-roles.md)) is never given issue or pull request fix work, pulled or pushed: its turns come from its own cadence, so a request for work is answered at once with `task_unavailable`, reason `agent_role_no_work_lane` and a message beginning "nothing due". To let such a role take fix work, set `agents.<name>.queue_effect: resolves`; it is then no longer a producer and is offered fixes like any other relay ([#26207](https://github.com/hivecommons/hive/issues/26207)). Such a relay is idle in the coverage sense: after the two-minute window described under `contributor_first` below it stops covering its role, so its presence alone never withholds the resident agent's kicks.
 
 A mode can then set cadences for a whole category in one line with `policies`:
 
@@ -2103,13 +2103,18 @@ A relay counts as covering the role only when all of these hold:
 - it is not idle on an empty queue: a relay holding no task whose every
   request for work has been answered `no_matching_work` (or `repo_unmintable`,
   the same answer when the hub had to skip a repository it cannot get a token
-  for) for two minutes is connected but working nothing, so it stops covering.
-  An idle relay asks again about every 30 seconds, so one empty answer between
-  two tasks never drops it. A task or a fix-pr task handed to the relay ends
-  the idle stretch at once. An `app_not_installed` answer (the GitHub App is
-  missing on the hub) does not count as idle: it is a hub configuration state
-  an operator has to fix, not an empty queue, so the relay keeps covering
-  until the App is installed.
+  for, or `agent_role_no_work_lane`, the nothing-due answer a producer role
+  with no work lane gets) for two minutes is connected but working nothing, so
+  it stops covering. An idle relay asks again about every 30 seconds, so one
+  empty answer between two tasks never drops it. A task or a fix-pr task
+  handed to the relay ends the idle stretch at once. An `app_not_installed`
+  answer (the GitHub App is missing on the hub) does not count as idle: it is
+  a hub configuration state an operator has to fix, not an empty queue, so the
+  relay keeps covering until the App is installed. A `agent_role_no_work_lane`
+  relay never gets that ending — the hub will not hand it anything for as long
+  as it stays connected — which is exactly why it stops covering after the
+  window instead of keeping a `contributor_first` lane's resident agent
+  withheld forever ([#26207](https://github.com/hivecommons/hive/issues/26207)).
 
 A relay that is busy on a task still counts, including one holding its
 tier's `max_concurrent` tasks.

@@ -154,8 +154,12 @@ HIVE_MAX_NEW_TASKS=2 just contribute-hive claude
 - A hub that advertises `fix_only_ready_v1` is still asked, with a `ready`
   that sets `fix_only: true`: it answers with a queued fix, including rework
   queued while the relay was offline, or `task_unavailable` with reason
-  `fix_only_no_fix`, never a new issue. The relay then asks again at the poll
-  interval. An older hub is not asked at all and only pushes rework.
+  `fix_only_no_fix`, never a new issue. (A relay whose role produces work on
+  its own cadence and has no work lane is answered `agent_role_no_work_lane`
+  instead, with a "nothing due" message; it is handed no fix either,
+  [#26207](https://github.com/hivecommons/hive/issues/26207).) The relay then
+  asks again at the poll interval. An older hub is not asked at all and only
+  pushes rework.
 - While idle, it re-reads the PRs this run opened or reworked every five
   minutes (`HIVE_BATCH_POLL_INTERVAL`) with your own `gh` login. Once each one
   is merged, closed, or labelled `stage/085-needs-decision`,

@@ -394,9 +394,15 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 //     fresh assignment, so a relay the hub will not hand work to is never
 //     reported as working the lane;
 //   - it has not been answered no_matching_work (or repo_unmintable, its
-//     re-scan form, or queue_empty, its empty-queue form) continuously for coverageNoWorkWindow while holding no
-//     task. Such a relay is connected and idle: the queue has nothing it may
-//     take. Observed on 2026-11-08: a relay covered the scanner lane while
+//     re-scan form, or queue_empty, its empty-queue form, or
+//     agent_role_no_work_lane, its no-lane form) continuously for coverageNoWorkWindow while holding no
+//     task. Such a relay is connected but working nothing: the queue has
+//     nothing it may take — or, for agent_role_no_work_lane, the hub will
+//     never hand the relay anything, because its role produces work on its
+//     own cadence and has no work lane (#26207), so a contributor_first
+//     lane it keeps "covering" would withhold the resident agent's kicks
+//     for as long as it stays connected. Observed on 2026-11-08: a relay
+//     covered the scanner lane while
 //     every ready it sent was answered no_matching_work. One empty answer
 //     between two tasks does not drop it (see coverageNoWorkWindow). A relay
 //     held out of every queued repository by a push hold
@@ -520,8 +526,8 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 }
 
 // coverageNoWorkWindow is how long a relay holding no task must have been
-// answered nothing but no_matching_work / repo_unmintable before RoleCoverage
-// stops counting it.
+// answered nothing but no_matching_work / repo_unmintable /
+// agent_role_no_work_lane before RoleCoverage stops counting it.
 //
 // Two minutes, measured from the FIRST answer of the run. An idle relay asks
 // again 30 s after each task_unavailable (TASK_UNAVAILABLE_RETRY_MS in
@@ -543,10 +549,16 @@ const coverageNoWorkWindow = 2 * time.Minute
 // way, so the two can alternate on consecutive readies with nothing changing.
 // queue_empty (#19093) is no_matching_work split out for a queue with no
 // actionable item at all; it is the same "no work for you" answer, so it
-// continues the run too.
+// continues the run too. agent_role_no_work_lane (#26207) is the same answer
+// made permanent: a producer role with no work lane (or any role the lane table
+// gives no work) is told "nothing due" on every ready for as long as it stays
+// connected, so it continues the run and drops cover after the window like the
+// others — before #26207 such a relay was eventually answered no_matching_work
+// (or handed fix work), and a relay that can never be handed anything must not
+// keep a contributor_first lane covered while the resident agent waits.
 func idleRunKey(reason string) string {
 	switch reason {
-	case taskUnavailableRepoUnmintable, taskUnavailableQueueEmpty:
+	case taskUnavailableRepoUnmintable, taskUnavailableQueueEmpty, taskUnavailableRoleNoLane:
 		return taskUnavailableNoMatchingWork
 	}
 	return reason
@@ -570,8 +582,9 @@ func (c *ContributorConnection) clearIdleReasonLocked() {
 }
 
 // noWorkForWindowLocked reports whether c holds no task (primary or fix-pr)
-// and has been answered no_matching_work / repo_unmintable continuously for at
-// least coverageNoWorkWindow at now. The caller holds c.mu.
+// and has been answered no_matching_work / repo_unmintable /
+// agent_role_no_work_lane continuously for at least coverageNoWorkWindow at
+// now. The caller holds c.mu.
 func (c *ContributorConnection) noWorkForWindowLocked(now time.Time) bool {
 	if c.currentTask != nil || len(c.fixTasks) > 0 {
 		return false

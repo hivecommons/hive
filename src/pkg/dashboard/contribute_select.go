@@ -114,7 +114,11 @@ const (
 	// listed and granted) but the role has no work lane a Clanker can be handed,
 	// so there is nothing to assign. Distinct from no_matching_work: the answer
 	// is about the ROLE, not the current queue, and the Message names the
-	// reason (clanker_role_lanes.go). hivecommons/hive#25060.
+	// reason (clanker_role_lanes.go). hivecommons/hive#25060. Since #26207 it
+	// also answers a producer role with no work lane ("nothing due"), and
+	// coverage counts it as idle like no_matching_work (idleRunKey): the hub
+	// will never hand such a relay anything, so it must not keep a
+	// contributor_first lane covered while it stays connected.
 	taskUnavailableRoleNoLane = "agent_role_no_work_lane"
 	// taskUnavailableFailureStreak (kubestellar/hive#6450): this identity's last
 	// contributorFailureStreakThreshold assignments each failed within
