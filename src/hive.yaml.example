@@ -1390,8 +1390,9 @@ notifications:
   #   channel_id: "1234567890"
 
 # OpenTelemetry trace export (optional, off by default). When enabled, Hive
-# exports governor eval cycles, agent kicks, and recorded lifecycle
-# events as OTLP/HTTP spans with GenAI semantic convention attributes for model/backend usage.
+# exports governor eval cycles, agent kicks, recorded lifecycle
+# events, and dashboard requests (one span per request, its IDs on the request-log
+# record) as OTLP/HTTP spans with GenAI semantic convention attributes for model/backend usage.
 # otel:
 #   enabled: false
 #   endpoint: https://otel-collector.example.com/v1/traces

@@ -13,14 +13,18 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/hive/pkg/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // The dashboard request log (hivecommons/hive#11944) is the log source
 // "requests": one slog JSON record per request that reaches this server, with
 // its time, method, path with query values removed, status, duration and
-// authentication outcome. Terminal traffic the Node auth proxy handles itself
-// and requests the gateway refuses never reach this server, so they are not in
-// it.
+// authentication outcome — plus the trace and span IDs of the request's span
+// when tracing is enabled and sampled it (hivecommons/hive#26076). Terminal
+// traffic the Node auth proxy handles itself and requests the gateway refuses
+// never reach this server, so they are not in it.
 const (
 	// authOutcomePublic: the path needs no authentication.
 	authOutcomePublic = "public"
@@ -35,6 +39,22 @@ const (
 	// requestLogPathMax bounds the recorded path so one long URL cannot fill
 	// a file.
 	requestLogPathMax = 2048
+
+	// spanDashboardRequest names the span withRequestLog starts for every
+	// request it records (hivecommons/hive#26076): one span per request that
+	// reaches this server, so the dashboard serving path appears in traces and
+	// a request-log record can be joined to the trace of the work it caused.
+	// tracing.StartSpan is a no-op when tracing is disabled, so that case
+	// behaves exactly as before.
+	spanDashboardRequest = "dashboard.request"
+
+	// Span attributes, standard semconv key strings matching the GitHub
+	// request spans in pkg/github/otel_transport.go. The path is the same
+	// redacted, bounded form the request log records, so no query value ever
+	// reaches span data.
+	spanAttrMethod = "http.request.method"
+	spanAttrPath   = "url.path"
+	spanAttrStatus = "http.response.status_code"
 )
 
 // outputLogDir is where the request log is written and the output sources are
@@ -96,6 +116,14 @@ func (s *Server) markAuthenticated(next http.Handler) http.Handler {
 
 // withRequestLog records each request once it has been served. With no
 // request log open it returns next unchanged.
+//
+// It also starts one span per request (hivecommons/hive#26076) and propagates
+// that span's context into the handler chain, so any span a handler starts —
+// a GitHub call through the otel transport, work kicked off synchronously —
+// lands in the same trace as the request that caused it. When the span was
+// sampled, the record carries its trace_id and span_id; with tracing disabled
+// the span context is invalid and the record keeps exactly the fields it had
+// before.
 func (s *Server) withRequestLog(next http.Handler) http.Handler {
 	if s.requestLog == nil {
 		return next
@@ -107,16 +135,32 @@ func (s *Server) withRequestLog(next http.Handler) http.Handler {
 		presented := presentsCredentials(r)
 		method, path := r.Method, requestLogPath(r.URL)
 		state := &requestLogState{}
+		spanCtx, span := tracing.StartSpan(r.Context(), spanDashboardRequest,
+			attribute.String(spanAttrMethod, method),
+			attribute.String(spanAttrPath, path),
+		)
 		rw := &requestLogResponseWriter{ResponseWriter: w}
-		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), requestLogStateKey{}, state)))
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(spanCtx, requestLogStateKey{}, state)))
 		status := rw.finalStatus()
-		logger.LogAttrs(context.Background(), requestLogLevel(status), "request",
+		span.SetAttributes(attribute.Int(spanAttrStatus, status))
+		if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, http.StatusText(status))
+		}
+		attrs := []slog.Attr{
 			slog.String("method", method),
 			slog.String("path", path),
 			slog.Int("status", status),
 			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 			slog.String("auth", authOutcome(public, state.admitted, presented)),
-		)
+		}
+		if sc := span.SpanContext(); sc.IsValid() && sc.IsSampled() {
+			attrs = append(attrs,
+				slog.String("trace_id", sc.TraceID().String()),
+				slog.String("span_id", sc.SpanID().String()),
+			)
+		}
+		logger.LogAttrs(context.Background(), requestLogLevel(status), "request", attrs...)
+		span.End()
 	})
 }
 

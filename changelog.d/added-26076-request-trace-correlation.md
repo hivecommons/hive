@@ -1,0 +1,1 @@
+- The dashboard request log and OTel traces can now be correlated: each recorded request starts a `dashboard.request` span, and when tracing is enabled and the span was sampled the request-log record carries its `trace_id` and `span_id` ([#26076](https://github.com/hivecommons/hive/issues/26076)). With tracing disabled (the default) the record is unchanged.

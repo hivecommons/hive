@@ -271,8 +271,10 @@ Before reference, captured 2026-10-08 from the hosted fleet:
 ## OpenTelemetry: GitHub API spend and cache freshness
 
 Hive emits OpenTelemetry spans and metrics for every GitHub call, the governor
-eval cycle, and the ForgeState cache ([#13380](https://github.com/hivecommons/hive/issues/13380),
-Phase 3 of [#13373](https://github.com/hivecommons/hive/issues/13373)). Both
+eval cycle, the ForgeState cache ([#13380](https://github.com/hivecommons/hive/issues/13380),
+Phase 3 of [#13373](https://github.com/hivecommons/hive/issues/13373)), and
+every dashboard request
+([#26076](https://github.com/hivecommons/hive/issues/26076)). Both
 signals share one switch and are **off by default**; nothing is exported and
 no behaviour changes until an endpoint is configured.
 
@@ -293,6 +295,7 @@ Spans:
 | `governor.stage_labels` | child of `eval_cycle` | `hive.stage_labels.items`, `hive.stage_labels.writes` |
 | `governor.kick` | child of `eval_cycle` | `hive.kicks.assembled`, `hive.kicks.review_delivered`; `agent.kick` children per dispatched agent |
 | `governor.automerge` | Sibling of `eval_cycle` (the sweep runs on its own cadence) | `hive.automerge.seen`, `hive.automerge.merged`, `hive.automerge.skipped` |
+| `dashboard.request` | One per request the dashboard request log records (started in its middleware, so it spans auth and the handler) | `http.request.method`, `url.path` (query values removed, keys kept, the same redacted form the request log writes), `http.response.status_code`; the request-log record carries the span's `trace_id`/`span_id` when sampled, joining the log line to the trace ([#26076](https://github.com/hivecommons/hive/issues/26076)) |
 
 GitHub calls made inside those spans attach as `github.request` children, so a
 trace answers "which stage of which cycle spent the quota".

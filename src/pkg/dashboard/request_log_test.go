@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,11 +11,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/hivecommons/hive/crux/logread"
 	"github.com/hivecommons/hive/internal/testutil"
@@ -98,6 +104,8 @@ type requestRecord struct {
 	Status     int     `json:"status"`
 	DurationMS float64 `json:"duration_ms"`
 	Auth       string  `json:"auth"`
+	TraceID    string  `json:"trace_id"`
+	SpanID     string  `json:"span_id"`
 }
 
 // readRequests reads the requests source back through the log read engine.
@@ -223,6 +231,110 @@ func TestRequestLogKeepsWebsocketAndStreaming(t *testing.T) {
 	records, _ := readRequests(t, dir)
 	if stream, ok := findRequest(records, "/api/rltest/stream"); !ok || stream.Status != http.StatusOK || stream.Auth != authOutcomeOK {
 		t.Fatalf("streamed request record = %+v (found %v)", stream, ok)
+	}
+}
+
+// installRecordingTracer installs an in-memory span recorder as the global
+// tracer provider (AlwaysSample, so every span is sampled) and restores the
+// no-op provider on cleanup, so no other test in the package sees it.
+func installRecordingTracer(t *testing.T) *tracetest.SpanRecorder {
+	t.Helper()
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		_ = tp.Shutdown(context.Background())
+		otel.SetTracerProvider(tracenoop.NewTracerProvider())
+	})
+	return recorder
+}
+
+// #26076: with tracing enabled, every recorded request also starts a
+// dashboard.request span, and the request record carries that span's trace and
+// span IDs so the log line joins the exported trace. The span carries the same
+// redacted method/path the log records plus the response status.
+func TestRequestLogCorrelatesSampledSpan(t *testing.T) {
+	dir := useOutputLogDir(t)
+	_, srv := requestLogServer(t)
+	recorder := installRecordingTracer(t)
+
+	resp := getWith(t, srv.URL+"/api/rltest/plain?view=full", "Bearer "+requestLogTestToken)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	var record requestRecord
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		records, _ := readRequests(t, dir)
+		if got, ok := findRequest(records, "/api/rltest/plain?view="); ok {
+			record = got
+		}
+		return record.Path == "/api/rltest/plain?view=" && record.TraceID != "" && record.SpanID != ""
+	}, "sampled request record carries no trace/span IDs")
+
+	var span sdktrace.ReadOnlySpan
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		for _, s := range recorder.Ended() {
+			if s.Name() == spanDashboardRequest {
+				span = s
+			}
+		}
+		return span != nil
+	}, "no dashboard.request span was recorded")
+
+	sc := span.SpanContext()
+	if !sc.IsValid() || !sc.IsSampled() {
+		t.Fatalf("span context %v is not valid and sampled", sc)
+	}
+	if record.TraceID != sc.TraceID().String() || record.SpanID != sc.SpanID().String() {
+		t.Errorf("record IDs %s/%s do not match the span's %s/%s",
+			record.TraceID, record.SpanID, sc.TraceID(), sc.SpanID())
+	}
+
+	attrs := map[string]string{}
+	for _, kv := range span.Attributes() {
+		attrs[string(kv.Key)] = kv.Value.Emit()
+	}
+	if attrs[spanAttrMethod] != http.MethodGet {
+		t.Errorf("span %s = %q, want %s", spanAttrMethod, attrs[spanAttrMethod], http.MethodGet)
+	}
+	if attrs[spanAttrPath] != "/api/rltest/plain?view=" {
+		t.Errorf("span %s = %q, want the redacted request path", spanAttrPath, attrs[spanAttrPath])
+	}
+	if attrs[spanAttrStatus] != strconv.Itoa(http.StatusOK) {
+		t.Errorf("span %s = %q, want %d", spanAttrStatus, attrs[spanAttrStatus], http.StatusOK)
+	}
+}
+
+// #26076: with tracing disabled (the default), the span context is invalid and
+// the record keeps exactly the fields it had before — no trace_id or span_id
+// key appears in the logged JSON.
+func TestRequestLogOmitsTraceIDsWithoutTracing(t *testing.T) {
+	dir := useOutputLogDir(t)
+	_, srv := requestLogServer(t)
+	otel.SetTracerProvider(tracenoop.NewTracerProvider())
+
+	resp := getWith(t, srv.URL+"/api/rltest/plain?anon=1", "")
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		records, _ := readRequests(t, dir)
+		got, ok := findRequest(records, "/api/rltest/plain?anon=")
+		return ok && got.Status == http.StatusUnauthorized
+	}, "request without credentials was not recorded")
+
+	records, res := readRequests(t, dir)
+	got, ok := findRequest(records, "/api/rltest/plain?anon=")
+	if !ok {
+		t.Fatalf("no record for the plain route: %+v", records)
+	}
+	if got.TraceID != "" || got.SpanID != "" {
+		t.Errorf("record without tracing carries trace/span IDs: %+v", got)
+	}
+	for _, line := range res.Lines {
+		if strings.Contains(line.Text, "/api/rltest/plain") && (strings.Contains(line.Text, "trace_id") || strings.Contains(line.Text, "span_id")) {
+			t.Errorf("trace_id/span_id keys logged with tracing disabled: %s", line.Text)
+		}
 	}
 }
 
