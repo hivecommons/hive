@@ -13,7 +13,7 @@ elif [[ -n "${HIVE_GITHUB_TOKEN:-}" ]]; then
   export GH_TOKEN="$HIVE_GITHUB_TOKEN"
 else
   echo '{"error":"no hive app token available"}' >&2
-  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1}'
+  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":-1}'
   exit 0
 fi
 
@@ -143,6 +143,39 @@ else
 fi
 hourly_ok=$hourly_worst
 
+# ── Public snapshot freshness ────────────────────────────────────────────────
+# hive-snapshot.timer republishes the public /live/hive pages every 15 minutes
+# by landing a commit on the publish path in the docs repo. Before #26070 a
+# failed run — a missing GitHub App token, a dashboard fetch or clone failure,
+# a failed PR, a Netlify timeout — left nothing but a journald line, so the
+# pages went silently stale. Green while the newest commit on the path is
+# younger than HEALTH_SNAPSHOT_MAX_AGE_SECONDS (default 3600s = four missed
+# 15-minute runs).
+#
+# The probe reads the docs repo, not the served page: every failure mode above
+# ends in "no commit landed on main", and the page's public URL can redirect
+# independently of the publisher (kubestellar/docs#6838 retired /live/hive and
+# pointed the links at hivecommons).
+SNAPSHOT_REPO="${HEALTH_SNAPSHOT_REPO:-kubestellar/docs}"
+SNAPSHOT_PATH="${HEALTH_SNAPSHOT_PATH:-public/live/hive}"
+SNAPSHOT_MAX_AGE="${HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-3600}"
+snapshot_ok=0
+snapshot_commit_date=$(gh api "repos/${SNAPSHOT_REPO}/commits?path=${SNAPSHOT_PATH}&per_page=1" \
+  --jq '.[0].commit.committer.date // empty' 2>/dev/null)
+if [ -n "$snapshot_commit_date" ]; then
+  # ISO 8601 with Z; GNU date takes it whole, BSD needs the format string on
+  # the second-precision prefix (same fallback pattern as the release-freshness
+  # checks above).
+  snapshot_epoch=$(date -u -d "$snapshot_commit_date" +%s 2>/dev/null \
+    || date -u -j -f '%Y-%m-%dT%H:%M:%S' "${snapshot_commit_date%%.*}" +%s 2>/dev/null || echo "")
+  if [ -n "$snapshot_epoch" ]; then
+    now_epoch=$(date -u +%s)
+    if [ $((now_epoch - snapshot_epoch)) -le "$SNAPSHOT_MAX_AGE" ]; then
+      snapshot_ok=1
+    fi
+  fi
+fi
+
 # ── Deploy checks ────────────────────────────────────────────────────────────
 deploy_json=""
 if [ -n "$CI_WF" ]; then
@@ -181,5 +214,5 @@ workflow_json="${workflow_json%,}"
 deploy_json="${deploy_json%,}"
 
 cat <<EOF
-{"ci":${ci:-0},"brew":$brew_ok,"helm":$helm_ok,${workflow_json:+${workflow_json},}"nightlyRel":$nightly_rel_ok,"weekly":$weekly_ok,"weeklyRel":$weekly_rel_ok,"hourly":$hourly_ok${deploy_json:+,${deploy_json}}}
+{"ci":${ci:-0},"brew":$brew_ok,"helm":$helm_ok,${workflow_json:+${workflow_json},}"nightlyRel":$nightly_rel_ok,"weekly":$weekly_ok,"weeklyRel":$weekly_rel_ok,"hourly":$hourly_ok,"snapshot":$snapshot_ok${deploy_json:+,${deploy_json}}}
 EOF
