@@ -4339,6 +4339,16 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			requestedRole = ""
 		}
 	}
+	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
+	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
+	// ClankeR path when its login passes the same grant gate. A login without
+	// the grant falls through to the ordinary check below, unchanged.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		probe := &ContributorConnection{profile: profile}
+		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+			clankerAgent = true
+		}
+	}
 	probeContributor := &ContributorConnection{profile: profile}
 	if requestedRole != "" || clankerAgent {
 		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
