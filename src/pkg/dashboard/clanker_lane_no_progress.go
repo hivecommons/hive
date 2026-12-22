@@ -154,6 +154,9 @@ func (st *clankerLaneClaimStore) noteReleaseLocked(key string, claim clankerLane
 		st.noProgress = map[string]clankerLaneNoProgress{}
 	}
 	st.noProgress[key] = rec
+	// The count may have just taken the head off the lane: the next poll
+	// must not read it back from a snapshot built before this release.
+	st.laneSnapshots.invalidate()
 }
 
 // noProgressLive reports whether rec still speaks for currentHead: it is
