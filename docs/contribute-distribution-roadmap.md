@@ -70,7 +70,7 @@ impression:
   weaker sandbox posture than the launch flags request — undercutting the
   KVM/gVisor confinement story this roadmap claims.
 
-Acceptance (all must land before Phase 2 publishes the formula):
+Acceptance (met; all landed before Phase 2 published the formula):
 - #6654 fixed: the prompt emits a `gh`-valid clone/fork sequence that lands
   the checkout at the #2545 contract path, with an owner==contributor branch
   path.
@@ -95,8 +95,10 @@ only.
 **Tracked in #26172** (opened 2026-12-22 by the #26086 decision). The
 rationale stayed live after the tap shipped: #9151 (closed 2026-09-28)
 documented the first `just contribute-tui` run silently pulling the 1.8 GiB
-contributor image — the first-run failure mode this phase mitigates, on the
-single code path every new contributor exercises.
+hive release image (`ghcr.io/hivecommons/hive`, the bootstrap image). That pull
+is a first-run failure mode of the same contributor path but is not the image
+this phase rebuilds; Phase 1 shrinks `hive-contributor`, so it does not by
+itself remove that pull.
 
 New contributor image: distroless base, roughly half current size, chunked
 for delta-pull performance, reproducible builds, all in GHA.
