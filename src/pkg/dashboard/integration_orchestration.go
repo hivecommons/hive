@@ -228,7 +228,9 @@ func (s *Server) integrationStore() (*integration.Store, error) {
 	if integrationOpenSettled(rt.err) {
 		rt.opened = true
 	} else {
-		rt.openRetryAt = now.Add(integrationOpenRetryInterval)
+		// Counted from the end of the attempt: the attempt itself may have
+		// waited out the lock.
+		rt.openRetryAt = time.Now().Add(integrationOpenRetryInterval)
 	}
 	return rt.store, rt.err
 }

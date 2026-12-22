@@ -63,6 +63,8 @@ var (
 	acquireHook func(path string)
 	// now is the clock; a variable so tests can move it.
 	now = time.Now
+	// flock is the system call; a variable so a test can interrupt it.
+	flock = syscall.Flock
 	// installHook, when set by a test, runs before a replacement lock file is
 	// renamed into place and can fail the replacement.
 	installHook func() error
@@ -127,17 +129,18 @@ func LockExclusive(f *os.File, wait time.Duration) error {
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			recordAcquired(path)
 			return nil
 		}
-		if errors.Is(err, syscall.EINTR) {
-			continue
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		interrupted := errors.Is(err, syscall.EINTR)
+		if !interrupted && !errors.Is(err, syscall.EWOULDBLOCK) {
 			return err
 		}
+		// The deadline is checked before every retry, an interrupted call
+		// included, so a call that keeps being interrupted cannot spin past
+		// the wait either.
 		if !time.Now().Before(deadline) {
 			mu.Lock()
 			st := stateFor(path)
@@ -149,7 +152,9 @@ func LockExclusive(f *os.File, wait time.Duration) error {
 			mu.Unlock()
 			return busyError(path)
 		}
-		time.Sleep(pollInterval)
+		if !interrupted {
+			time.Sleep(pollInterval)
+		}
 	}
 }
 

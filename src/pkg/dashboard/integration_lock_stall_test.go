@@ -195,6 +195,11 @@ func TestHeldIntegrationJournalLockRefusesInEnforceUntilReleased(t *testing.T) {
 	if decision.Allowed || !decision.WouldBlock || !strings.Contains(decision.Reason, "integration ledger unavailable") {
 		t.Fatalf("enforce decision under a held lock = %+v, want a refusal naming the ledger", decision)
 	}
+	// The retry interval runs from the end of the attempt, which itself
+	// waited out the lock.
+	if quiet := time.Until(s.integration.openRetryAt); quiet < integrationOpenRetryInterval-time.Second {
+		t.Fatalf("only %s of quiet left after a busy open, want about %s", quiet, integrationOpenRetryInterval)
+	}
 
 	release()
 	expireIntegrationOpenRetry(s)
@@ -247,6 +252,9 @@ func TestHeldIntegrationExecutionJournalLockIsRetried(t *testing.T) {
 	}
 	if s.integration.executionOpened || s.integration.executionBoundary != nil {
 		t.Fatal("a busy execution journal must leave nothing wired and stay retryable")
+	}
+	if quiet := time.Until(s.integration.executionOpenRetryAt); quiet < integrationOpenRetryInterval-time.Second {
+		t.Fatalf("only %s of quiet left after a busy execution open, want about %s", quiet, integrationOpenRetryInterval)
 	}
 
 	release()

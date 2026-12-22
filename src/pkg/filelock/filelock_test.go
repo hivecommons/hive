@@ -357,3 +357,37 @@ func TestMarkBusyForTestRefusesAtOnce(t *testing.T) {
 		t.Fatalf("lock on a marked file = %v, want ErrBusy", err)
 	}
 }
+
+// An interrupted lock call is retried at once, but the deadline is checked
+// before every retry: a call that keeps being interrupted returns ErrBusy at
+// the end of the wait instead of spinning.
+func TestLockExclusiveBoundsAnInterruptedCall(t *testing.T) {
+	fakeClock(t)
+	f := openLock(t, filepath.Join(t.TempDir(), "state.lock"))
+	calls := 0
+	interruptions := 2
+	flock = func(fd int, how int) error {
+		calls++
+		if calls <= interruptions {
+			return syscall.EINTR
+		}
+		return syscall.Flock(fd, how)
+	}
+	t.Cleanup(func() { flock = syscall.Flock })
+	if err := LockExclusive(f, testCeiling); err != nil || calls != interruptions+1 {
+		t.Fatalf("lock after %d interruptions = %v in %d calls, want success on the next call", interruptions, err, calls)
+	}
+	Unlock(f)
+
+	flock = func(int, int) error { return syscall.EINTR }
+	done := make(chan error, 1)
+	go func() { done <- LockExclusive(f, testWait) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrBusy) {
+			t.Fatalf("a call interrupted for the whole wait = %v, want ErrBusy", err)
+		}
+	case <-time.After(testCeiling):
+		t.Fatal("a call that keeps being interrupted must stop at the deadline")
+	}
+}

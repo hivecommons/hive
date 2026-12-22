@@ -38,7 +38,7 @@ func (s *Server) integrationExecutionStore() (*integration.Store, error) {
 		// Nothing was wired by the failed attempt, so the next one starts
 		// from the journal again.
 		rt.executionStore = nil
-		rt.executionOpenRetryAt = now.Add(integrationOpenRetryInterval)
+		rt.executionOpenRetryAt = time.Now().Add(integrationOpenRetryInterval)
 	}
 	return rt.executionStore, rt.executionErr
 }
