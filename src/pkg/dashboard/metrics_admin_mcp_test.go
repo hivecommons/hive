@@ -14,18 +14,19 @@ import (
 // tool that does not exist counts under "unknown", never under the
 // caller-invented string.
 func TestHandleMetricsAdminMCPCallsExposition(t *testing.T) {
-	adminmcp.DefaultCallCounters().Record(adminmcp.CallToolLabel(adminmcp.ToolHiveStatus), adminmcp.CallOutcomeSuccess)
-	adminmcp.DefaultCallCounters().Record(adminmcp.CallToolLabel("caller-invented-tool"), adminmcp.CallOutcomeError)
-	adminmcp.DefaultCallCounters().Record(adminmcp.CallToolLabel("caller-invented-tool"), adminmcp.CallOutcomeError)
+	// The process-wide counters are shared with every other test in the
+	// package that answers an admin MCP call, so exact values are asserted
+	// against a private set; the handler is only checked for wiring.
+	c := adminmcp.NewCallCounters()
+	c.Record(adminmcp.CallToolLabel(adminmcp.ToolHiveStatus), adminmcp.CallOutcomeSuccess)
+	c.Record(adminmcp.CallToolLabel("caller-invented-tool"), adminmcp.CallOutcomeError)
+	c.Record(adminmcp.CallToolLabel("caller-invented-tool"), adminmcp.CallOutcomeError)
 
-	s := covApiServer(t)
-	s.deps.Config.HiveID = "test-hive"
-	t.Setenv("HIVE_METRICS_TOKEN", "sk-metrics")
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	req.Header.Set("Authorization", "Bearer sk-metrics")
-	rec := httptest.NewRecorder()
-	s.handleMetrics(rec, req)
-	body := rec.Body.String()
+	var b strings.Builder
+	writeAdminMCPCallMetrics(&b, "test-hive", func(name, help, typ string) {
+		b.WriteString("# TYPE " + name + " " + typ + "\n")
+	}, c)
+	body := b.String()
 	for _, want := range []string{
 		"# TYPE hive_admin_mcp_calls_total counter",
 		`hive_admin_mcp_calls_total{hive_id="test-hive",tool="hive_status",outcome="success"} 1`,
@@ -37,6 +38,19 @@ func TestHandleMetricsAdminMCPCallsExposition(t *testing.T) {
 	}
 	if strings.Contains(body, "caller-invented-tool") {
 		t.Errorf("metrics expose a caller-invented tool label\n---\n%s", body)
+	}
+
+	// Wiring: /metrics serves the process-wide set.
+	adminmcp.DefaultCallCounters().Record(adminmcp.CallToolLabel(adminmcp.ToolHiveStatus), adminmcp.CallOutcomeSuccess)
+	s := covApiServer(t)
+	s.deps.Config.HiveID = "test-hive"
+	t.Setenv("HIVE_METRICS_TOKEN", "sk-metrics")
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer sk-metrics")
+	rec := httptest.NewRecorder()
+	s.handleMetrics(rec, req)
+	if !strings.Contains(rec.Body.String(), `hive_admin_mcp_calls_total{hive_id="test-hive",tool="hive_status",outcome="success"}`) {
+		t.Errorf("/metrics does not expose the process-wide admin MCP counters\n---\n%s", rec.Body.String())
 	}
 }
 
