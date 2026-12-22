@@ -104,7 +104,7 @@ func TestStageTrackerApplyLiveHolderIdentity(t *testing.T) {
 	authorRow := func() StageTrackerItem {
 		return StageTrackerItem{
 			Kind: "pr", Repo: "hivecommons/pluk", Number: 642, Stage: trackerNumberReturned,
-			Author: liveHolderOtherAuthor, StageSince: &stageSince,
+			Author: liveHolderOtherAuthor, AuthorKind: authorKindHuman, StageSince: &stageSince,
 			StageActor: &StageTrackerActor{Kind: StageActorHuman, Login: liveHolderOtherAuthor, Since: &stageSince, Why: "@hanthor must act", HumanReason: "@hanthor must act"},
 			Claimant:   &StageTrackerClaimant{Kind: claimantKindClanker, Login: liveHolderOtherAuthor, Since: &stageSince, Source: claimantSourceAuthor},
 		}
@@ -132,6 +132,37 @@ func TestStageTrackerApplyLiveHolderIdentity(t *testing.T) {
 		it.LiveHolder = holder()
 		stageTrackerApplyLiveHolderIdentity(&it, it.LiveHolder)
 		assertHolderIdentity(t, it, stageTrackerLiveHolderClaimSource)
+	})
+
+	// The review of #25989: the ask outlives the face. A held human-authored
+	// row keeps its Needs-human reading, and the ask's owner and specific
+	// reason come from the person the chevron's actor named before the
+	// holder took the face — not from the holder, and not an ownerless
+	// "reason unavailable".
+	t.Run("a person's ask keeps its owner and specific reason", func(t *testing.T) {
+		it := authorRow()
+		it.LiveHolder = holder()
+		stageTrackerApplyLiveHolderIdentity(&it, it.LiveHolder)
+		a := stageTrackerHumanAttention(it)
+		if a == nil {
+			t.Fatal("held row lost its human_attention")
+		}
+		if a.Owner != liveHolderOtherAuthor {
+			t.Fatalf("human_attention owner = %q, want the author @%s", a.Owner, liveHolderOtherAuthor)
+		}
+		if want := "@" + liveHolderOtherAuthor + " must act"; a.Reason != want {
+			t.Fatalf("human_attention reason = %q, want the person's specific ask %q", a.Reason, want)
+		}
+		// A row whose actor was never a person stashes nobody: the ask stays
+		// ownerless exactly as before, never naming the holder.
+		it = authorRow()
+		it.AuthorKind = authorKindClanker
+		it.StageActor = &StageTrackerActor{Kind: StageActorClanker, Login: liveHolderOtherAuthor, Since: &stageSince, Why: "contributor agent's PR"}
+		it.LiveHolder = holder()
+		stageTrackerApplyLiveHolderIdentity(&it, it.LiveHolder)
+		if a := stageTrackerHumanAttention(it); a != nil && (a.Owner == liveHolderWorkerLogin || strings.Contains(a.Reason, liveHolderWorkerLogin)) {
+			t.Fatalf("a clanker-authored row's ask names the holder: %+v", a)
+		}
 	})
 
 	t.Run("a hold with no start time is dated from the stage", func(t *testing.T) {
@@ -218,6 +249,38 @@ func TestStageTrackerLiveHolderIdentityReachesTheCoveringIssue(t *testing.T) {
 				t.Fatalf("nested PR's stage_actor = %+v, want the holder @%s", lp, liveHolderWorkerLogin)
 			}
 		})
+	}
+}
+
+// The ask outlives the face, through the real build (the review of #25989):
+// a held human-authored 072 row keeps its Needs-human count, and its
+// human_attention keeps the author as the owner with the specific ask the
+// person's actor carried — while the chevron's identity is the holder's.
+// Before the stash the ask degraded to an ownerless "reason unavailable".
+func TestStageTrackerHeldRowKeepsHumanAttentionAsk(t *testing.T) {
+	now := time.Date(2026, 12, 22, 5, 40, 0, 0, time.UTC)
+	s, store, status := liveHolderFixtureAuthored(t, now, liveHolderOtherAuthor, "author/human", 642, trackerNumberReturned, true,
+		claimScannerHolder("hivecommons/hive", 642), "needs-human")
+	it := trackerItem(t, s.buildStageTracker(status, store, now), "pr", 642)
+	assertRemediatingRow(t, it)
+	assertHolderIdentity(t, it, stageTrackerLiveHolderClaimSource)
+	if !it.NeedsHuman {
+		t.Fatal("held human-authored row lost its Needs-human count")
+	}
+	a := it.HumanAttention
+	if a == nil {
+		t.Fatal("held human-authored row lost its human_attention")
+	}
+	if a.Owner != liveHolderOtherAuthor {
+		t.Fatalf("human_attention owner = %q, want the author @%s", a.Owner, liveHolderOtherAuthor)
+	}
+	if a.Reason == "" || a.Reason == "Human decision required; reason unavailable" {
+		t.Fatalf("human_attention reason = %q, want the person's specific ask", a.Reason)
+	}
+	for _, text := range []string{a.Owner, a.Reason} {
+		if strings.Contains(text, liveHolderWorkerLogin) {
+			t.Fatalf("the ask names the holder instead of the person it needs: %+v", a)
+		}
 	}
 }
 

@@ -53,7 +53,15 @@ func stageTrackerHumanAttention(it StageTrackerItem) *StageTrackerHumanAttention
 	if a.Reason == "" {
 		a.Reason = stageTrackerDecisionWhy(it)
 	}
-	if actor := it.StageActor; actor != nil && actor.Kind == StageActorHuman {
+	actor := it.StageActor
+	if (actor == nil || actor.Kind != StageActorHuman) && it.heldHumanActor != nil {
+		// A live holder wears the chevron's actor face
+		// (stageTrackerApplyLiveHolderIdentity) while the row still needs
+		// the person that face named; the ask keeps its owner and specific
+		// reason instead of degrading to an ownerless generic one.
+		actor = it.heldHumanActor
+	}
+	if actor != nil && actor.Kind == StageActorHuman {
 		a.Owner = actor.Login
 		if a.Reason == "" {
 			switch stageByNumber(it.Stage) {

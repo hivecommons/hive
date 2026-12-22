@@ -265,6 +265,14 @@ const stageTrackerLiveHolderWhySuffix = " is remediating it"
 //     ledger, claim comment, assignee, kick history) is somebody's real
 //     claim and is never overwritten here.
 //
+// The ask outlives the face: a held row can still need a person (the pass
+// clears Adoption and Presence but not AuthorKind, so NeedsHuman keeps its
+// conservative reading), and stageTrackerHumanAttention reads the ask's
+// owner and specific reason from a human stage_actor. When the actor being
+// replaced is a person, it is stashed on the item (heldHumanActor) so the
+// ask keeps its owner instead of degrading to an ownerless generic one
+// while the chevron wears the worker.
+//
 // The row's author field is untouched, so the face beside the PR number
 // stays the author's. A holder with no login names nobody: both fields are
 // left as the earlier passes derived them. Runs before
@@ -281,6 +289,11 @@ func stageTrackerApplyLiveHolderIdentity(it *StageTrackerItem, holder *StageTrac
 	since := it.StageSince
 	if holder.Since != nil && !holder.Since.IsZero() {
 		since = holder.Since
+	}
+	// Stash the person the actor named before the holder takes the face:
+	// human_attention keeps asking them by name (see the comment above).
+	if it.StageActor != nil && it.StageActor.Kind == StageActorHuman {
+		it.heldHumanActor = it.StageActor
 	}
 	it.StageActor = &StageTrackerActor{
 		Kind:  StageActorClanker,
