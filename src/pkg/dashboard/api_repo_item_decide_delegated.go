@@ -903,6 +903,10 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 			return in, report, err
 		}
 	} else {
+		// A plain issue never reads the PR: release the ahead read's
+		// context registration now, or it leaks on the parent (which can
+		// be the server-lifetime deps.Ctx) once per issue decision.
+		pull.discard()
 		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), delegatedIssueComments(ctx, api, owner, repoName, number))
 	}
 	sentinel := s.sentinelLabel()

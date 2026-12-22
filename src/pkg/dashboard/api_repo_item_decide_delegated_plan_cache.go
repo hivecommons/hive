@@ -3,6 +3,7 @@ package dashboard
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +125,11 @@ func (c *delegatedPlanCache) put(key string, plan *delegatedDecisionPlan, now ti
 func (c *delegatedPlanCache) putFor(key, board string, plan *delegatedDecisionPlan, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.putForLocked(key, board, plan, now)
+}
+
+// putForLocked is putFor with c.mu already held.
+func (c *delegatedPlanCache) putForLocked(key, board string, plan *delegatedDecisionPlan, now time.Time) {
 	if c.entries == nil {
 		c.entries = make(map[string]delegatedPlanCacheEntry)
 	}
@@ -174,12 +180,17 @@ func (c *delegatedPlanCache) epoch(repo string, number int) uint64 {
 // keep is putFor for a gather that started at epoch: the plan is dropped
 // instead when the item's previews were forgotten while it was reading (a
 // decision was recorded), so a plan from before the decision is never
-// served after it. It reports whether the plan was kept.
+// served after it. It reports whether the plan was kept. The epoch check
+// and the store hold the lock together: a forget landing between two
+// separate acquisitions could otherwise slip a pre-decision plan back in
+// for the whole board TTL.
 func (c *delegatedPlanCache) keep(repo string, number int, epoch uint64, key, board string, plan *delegatedDecisionPlan, now time.Time) bool {
-	if c.epoch(repo, number) != epoch {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.forgotten[delegatedJobKey(repo, number)] != epoch {
 		return false
 	}
-	c.putFor(key, board, plan, now)
+	c.putForLocked(key, board, plan, now)
 	return true
 }
 
@@ -208,11 +219,22 @@ func (c *delegatedPlanCache) flight(key string, run func() (*delegatedDecisionPl
 	f = &delegatedPlanFlight{done: make(chan struct{})}
 	c.flights[key] = f
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				// The gather runs detached from any request, so
+				// net/http no longer absorbs its panic: recover it
+				// here or it takes the whole dashboard down
+				// (runReposRescan guards the same hazard). The
+				// requests joined to this flight see the failure;
+				// the next request reads the item again.
+				f.err = fmt.Errorf("plan gather panicked: %v", rec)
+			}
+			c.mu.Lock()
+			delete(c.flights, key)
+			c.mu.Unlock()
+			close(f.done)
+		}()
 		f.plan, f.attempts, f.err = run()
-		c.mu.Lock()
-		delete(c.flights, key)
-		c.mu.Unlock()
-		close(f.done)
 	}()
 	return f, false
 }
