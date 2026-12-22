@@ -68,8 +68,8 @@ before rollback. Trust/review/hold/CI/soak and attribution gates remain intact.
 ## Activity Tracker: observed operation, not a second merge engine
 
 When enabled, **Activity Tracker → ⛓ GitHub merge queues** is a separate
-rail beside the preparation rail, outside actual pipeline rows, built from the
-tracker's own parts (the preparation rail's head line, the Merged/Merge queue
+rail beside the merge train rail, outside actual pipeline rows, built from the
+tracker's own parts (the merge train rail's head line, the Merged/Merge queue
 popover lists, badges and the shared help mark). It reads overview first,
 details on demand ([#18702](https://github.com/hivecommons/hive/issues/18702)):
 

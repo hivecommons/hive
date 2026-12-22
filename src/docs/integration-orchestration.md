@@ -494,14 +494,14 @@ file with a checkpoint, as described above. If the journal reaches a bound
 without successful compaction, or if it is corrupt, new observations and
 admission fail explicitly; audit is retained and disabling remains possible.
 
-## Existing preparation visibility
+## Existing merge train visibility
 
 The inspector composes the existing cached
 `/api/stage-tracker.base_preparation` DTO and cached hotspot source; it adds no
 tracker polling, store reader, queue seats or preparation priority algorithm.
 Current preparation ownership/backlog, inactive tickets and unverified tickets
 are not ready-train membership or native queue entries. The standalone
-preparation visibility and bounded review-owner handoff remain useful with this
+merge train visibility and bounded review-owner handoff remain useful with this
 layer OFF. Source landing is not publication or runtime rollout.
 
 ## Design evidence and exclusions
@@ -752,7 +752,7 @@ The activity monitor adds bounded cached, archive-free captions to matching
 actual root/nested PR rows only. Exact repository, PR, full author head and base
 must match; a proof for A+B does not become A's proof. Captions distinguish stale
 unknown observations and technical success from live merge permission. Existing
-stages, sorting/filtering/tree, inline preparation rails and native queue region
+stages, sorting/filtering/tree, inline merge train rails and native queue region
 remain unchanged; there is no second gold/reference panel or new poller.
 
 There is **no claim of 5,000/day or a live candidate benchmark** from source CI,
