@@ -128,7 +128,9 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
-  across 43 repos) showed that large adopters need hub-level fleet
+  across 43 repos; that adopter has since moved to the hive-lite fork —
+  see [Forks and lightweight derivatives](#forks-and-lightweight-derivatives))
+  showed that large adopters need hub-level fleet
   visibility without making the hub a hard control plane. The accepted
   v5 constellation RFC anchors repo-claim overlap warnings (phase 1
   shipped in [#5705](https://github.com/hivecommons/hive/pull/5705)),
@@ -456,6 +458,48 @@ Direction:
   [hub-deployment.md](src/docs/hub-deployment.md),
   [spoke-wildcard-tls.md](src/docs/spoke-wildcard-tls.md), and
   [troubleshooting.md](src/docs/troubleshooting.md).
+
+## Forks and lightweight derivatives
+
+The project's flagship production adopter now runs a fork. tuna-os, whose
+self-hosted constellation (two ACMM L5/L6 spokes across 43 repositories)
+was the production evidence base for the accepted v5 constellation
+([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
+capacity ([#5698](https://github.com/hivecommons/hive/issues/5698))
+workstreams, tore down its full hive on 2026-12-17 and moved to
+[hive-lite](https://github.com/tuna-os/hive-lite): a lightweight fork — a
+single Go binary with worker/reviewer/decider roles, SQLite state, and
+crux reused as-is (open RFC
+[#24964](https://github.com/hivecommons/hive/issues/24964)). The evidence
+posted in that RFC (2026-12-19) reports ~259 merges/day over the fork's
+first three days versus ~149/day over full Hive's final 16 days, with 76%
+of merged PRs bot-authored and the confounders stated (a GitHub Enterprise
+upgrade, required checks moving hosts, a three-day sample).
+
+**Positioning (recorded 2026-12-22,
+[#26085](https://github.com/hivecommons/hive/issues/26085)).** hive-lite
+is an **on-ramp tier** for as long as contract parity holds — crux pinned
+and conformance-tested, stage labels with identical semantics, and the
+`human_merge_paths` names carried over — and is reclassified as a
+competitor if it forks labels and config instead of sharing contracts. The
+fork's stated upgrade triggers (a second writer, more than about five
+repositories, a need for self-generated work, a bad write the audit cannot
+explain, or a compliance ask) are the point at which an operator moves to
+the full hive; its sketched migration path (export SQLite items to stage
+labels, freeze lite writes, run hive report-only for a window, then
+switch) is recorded in the RFC reviews and is not an upstream-supported
+migration.
+
+**One home for proven upstream candidates.** Improvements proven in the
+fork come back as small, separate PRs linked to the open RFC
+([#24964](https://github.com/hivecommons/hive/issues/24964)) — currently
+named: a >100-check pagination regression fixture, a quota-as-wait test
+for CLI backends, and a report-only checked-ruling audit. Lite-related
+integration work elsewhere
+([#25290](https://github.com/hivecommons/hive/issues/25290),
+[#18464](https://github.com/hivecommons/hive/issues/18464)) references
+that thread rather than tracker-hopping; the RFC is the single upstream
+record for fork-proven candidates until it closes.
 
 ## Recently shipped (September 2026)
 
