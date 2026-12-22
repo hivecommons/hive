@@ -642,6 +642,16 @@ from the delivery check: it delivers no verdict — its result is the forge
 change itself — so the agent's exit status ends the turn, exactly as
 `bin/scanner-worker.sh` treats it, and a finished scanner turn also releases
 its LOCAL claim with the hub claim instead of holding it for the CLAIM_TTL.
+A scanner turn on a pull request with nothing left to push reports that on
+release instead of exiting as a silent `completed`, which the hub only
+records: the prompt names a per-turn outcome file, the agent writes one line
+to it (`superseded <owner/repo>#<n>` for a change that already landed through
+that merged pull request, `no_work_needed <one-line why>` otherwise — the same
+words `bin/scanner-worker.sh` reports), and the hub release carries that
+outcome. The hive verifies a superseded report against the forge and
+withholds the head from the fix lanes, so the row is not re-offered — to
+another worker, or back to the same one on its next poll — for another full
+turn over work already judged done.
 
 A worker that is stopped signs off. On SIGTERM or SIGINT it stops its
 heartbeat and claim-renewal loops, ends the agent turn it is running

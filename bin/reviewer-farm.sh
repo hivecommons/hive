@@ -9,6 +9,16 @@
 # scanner lane for HIVE_REVIEWER_FARM_ROLE=scanner — atomically claims one
 # item, and runs one turn for it.
 #
+# A scanner turn reports its own result on release, not only "completed":
+# for a pull request with nothing left to push the agent writes ONE line to
+# the per-worker outcome file the prompt names (`superseded <owner/repo>#<n>`
+# or `no_work_needed <why>`, the same words bin/scanner-worker.sh reports),
+# and the release carries it. The hub verifies a superseded report against
+# the forge and withholds a nothing-to-push head from the fix lanes
+# (clanker_lane_no_work.go), so the row is not re-offered — to another worker
+# or to this one on its next poll — for another full turn over work already
+# judged done.
+#
 # The claim is TWO locks, and the hive's is the authority across machines:
 # the local mkdir ledger serializes the workers on this machine, then the
 # hive's serialised role-work claim (POST /api/contribute/role-work/claim,
@@ -137,10 +147,18 @@ if [[ "$ROLE" == "scanner" ]]; then
   LANE_NOUN="scanner lane"
   TURN_NOUN="scanner turn"
   ITEM_NOUN="lane items"
+  # The presence item's kind names the WORK, and the stage tracker reads kind
+  # "review" as a live review in flight (reviewClaims,
+  # api_external_worker_presence.go). A scanner holding a fix-lane PR is not
+  # its reviewer, so the scanner role beats the same word
+  # bin/scanner-worker.sh beats ("issue"): any-kind holder lookups still find
+  # it, review-in-flight lookups do not.
+  PRESENCE_KIND="issue"
 else
   LANE_NOUN="review queue"
   TURN_NOUN="reviewer turn"
   ITEM_NOUN="PRs"
+  PRESENCE_KIND="review"
 fi
 # Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
 # it through REPOS to skip queue rows the farm's grant does not cover.
@@ -366,7 +384,8 @@ presence_clear_item() {
 }
 
 # presence_beat <instance> — one heartbeat for the worker's current state: the
-# claimed PR while a turn runs, "no active items" while idle.
+# claimed PR while a turn runs, "no active items" while idle. The item's kind
+# is PRESENCE_KIND, set per role above.
 presence_beat() {
   local instance="$1" line repo="" number=0
   line="$(cat "$(presence_item_file "$instance")" 2>/dev/null || true)"
@@ -374,7 +393,7 @@ presence_beat() {
     repo="${line%% *}"
     number="${line##* }"
   fi
-  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" review)"
+  presence_post "$instance" "$(presence_body "$instance" "$repo" "$number" "$PRESENCE_KIND")"
 }
 
 # start_presence_loop <instance> — announce the worker for its whole life, not
@@ -666,7 +685,14 @@ hub_warn_once() {
 #     through hive-pr-read exactly like a reviewer turn, head included.
 # The title, URL and lane the row carries reach the prompt the same way
 # bin/scanner-worker.sh passes them, so the agent can tell items apart before
-# its first forge read.
+# its first forge read. The outcome file is the same channel
+# bin/scanner-worker.sh gives its agent: the ONE line the agent writes when a
+# pull-request item has nothing left to push becomes the hub release's
+# outcome, which the hub acts on (it verifies a superseded report against the
+# forge and withholds the head from the fix lanes, clanker_lane_no_work.go) —
+# without it a nothing-to-push turn releases as plain "completed", which the
+# hub only records, so the row is re-offered immediately and the same worker
+# re-claims it and runs another full turn, unbounded (#25896 review).
 build_scanner_prompt() {
   local repo="$1" number="$2" sha="$3" title="$4" url="$5" source="$6" read_item
   # The section is read straight from a here-document, never through
@@ -710,6 +736,7 @@ Item: ${repo}#${number}
 Title: ${title:-unknown}
 URL: ${url:-unknown}
 Lane: ${source:-scanner}
+Outcome file: ${TURN_OUTCOME_FILE:-unknown}
 ${read_item}
 
 Hard rules:
@@ -730,11 +757,20 @@ Hard rules:
   hive-pause/<hive-id> or do-not-merge is released untouched.
 - If the item is not agent work (already fixed, needs a person, duplicate,
   out of scope), say so in your exit message instead of forcing a change.
+- If the item is a pull request with nothing left to push, do not exit as a
+  silent no-op and do not close it: write ONE line to the Outcome file named
+  above and stop.
+    superseded <owner/repo>#<n>    its change already landed through that
+                                   MERGED pull request (same base branch)
+    no_work_needed <one-line why>  it needs no change at its current head
+  The hive verifies a superseded report itself, then closes the pull request
+  or asks the owner once; either line stops the hive offering this head to
+  another worker until the head moves.
 - Do not invent evidence: if you cannot verify something, say so.
 
 When the work is delivered, or you have decided the item is not agent work,
 stop. Exit with 0 for work delivered and non-zero for a failed turn; the worker
-releases the claim either way.
+releases the claim either way, with the outcome recorded.
 PROMPT
 }
 
@@ -928,8 +964,60 @@ review_delivery_log() {
   printf '%s/review-delivery/%s.jsonl' "$STATE" "${1:-worker}"
 }
 
+# scanner_turn_outcome <worker id> — the file a scanner turn's agent writes
+# its structured outcome to: ONE line, `superseded <owner/repo>#<n>` or
+# `no_work_needed <one-line why>`, for a pull-request item with nothing left
+# to push (see read_scanner_turn_outcome). One helper, for the same reason as
+# review_delivery_log: the writer (the prompt, which names the path) and the
+# reader (worker_once, after the turn) must name the same file.
+scanner_turn_outcome() {
+  printf '%s/scanner-outcome/%s' "$STATE" "${1:-worker}"
+}
+
+# read_scanner_turn_outcome <worker id> reads the one line the scanner turn's
+# agent may leave in its outcome file and sets TURN_OUTCOME (completed,
+# superseded or no_work_needed) and TURN_OUTCOME_ARG (the superseding pull
+# request, or the reason). Anything else in the file, including `superseded`
+# with nothing named, is an ordinary completed turn: the hub acts only on an
+# outcome it can check. Mirrors bin/scanner-worker.sh's read_turn_outcome so
+# the two scanner entrypoints report the same words.
+read_scanner_turn_outcome() {
+  local line="" word rest f
+  TURN_OUTCOME="completed"
+  TURN_OUTCOME_ARG=""
+  f="$(scanner_turn_outcome "${1:-}")"
+  [[ -r "$f" ]] || return 0
+  IFS= read -r line <"$f" || true
+  rm -f "$f" 2>/dev/null || true
+  read -r word rest <<<"$line" || true
+  case "$word" in
+    superseded)
+      [[ -n "$rest" ]] || return 0
+      TURN_OUTCOME="superseded"
+      TURN_OUTCOME_ARG="${rest%% *}"
+      ;;
+    no_work_needed)
+      TURN_OUTCOME="no_work_needed"
+      TURN_OUTCOME_ARG="$rest"
+      ;;
+  esac
+}
+
 run_review() {
   local repo="$1" number="$2" sha="$3" title="$4" url="$5" source="$6" id="${7:-${WORKER_ID:-}}" prompt
+  # A scanner turn's structured outcome (superseded / no_work_needed, for a
+  # pull request with nothing left to push) is ONE line in a per-worker file
+  # the prompt names, exactly as bin/scanner-worker.sh does it: the farm
+  # cannot read the forge, so the agent's own line is the only channel for
+  # the outcome the hub withholds the head on (clanker_lane_no_work.go).
+  # Like the delivery log, it starts empty every turn: an outcome left by an
+  # earlier turn must never count for this one.
+  TURN_OUTCOME_FILE=""
+  if [[ "$ROLE" == "scanner" ]]; then
+    TURN_OUTCOME_FILE="$(scanner_turn_outcome "$id")"
+    mkdir -p "$(dirname "$TURN_OUTCOME_FILE")"
+    : >"$TURN_OUTCOME_FILE"
+  fi
   prompt="$(build_prompt "$repo" "$number" "$sha" "$title" "$url" "$source")"
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
@@ -1299,13 +1387,37 @@ worker_once() {
   fi
 
   if [[ "$review_rc" == "0" ]]; then
-    log "$wid finished $chosen_repo#$chosen_number"
+    # A scanner turn's own account of "nothing left to push" is one line the
+    # agent left in the outcome file the prompt named; it becomes the hub
+    # release's outcome, exactly as bin/scanner-worker.sh reports it. The hub
+    # verifies a superseded report against the forge and withholds the head
+    # from the fix lanes (clanker_lane_no_work.go), so the row is not
+    # re-offered — to another worker, or back to this one on its next,
+    # nap-free poll — for another full turn over work already judged done
+    # (hivecommons/hive#25896 review). A reviewer turn has no outcome file;
+    # its result is the delivered verdict, so it stays "completed".
+    local turn_outcome="completed" turn_outcome_arg=""
+    if [[ "$ROLE" == "scanner" ]]; then
+      read_scanner_turn_outcome "$id"
+      turn_outcome="$TURN_OUTCOME"
+      turn_outcome_arg="$TURN_OUTCOME_ARG"
+      log "$wid finished $chosen_repo#$chosen_number (outcome=$turn_outcome${turn_outcome_arg:+: $turn_outcome_arg})"
+    else
+      log "$wid finished $chosen_repo#$chosen_number"
+    fi
     if [[ "$hub_claimed" == "1" ]]; then
       # The verdict is recorded and the queue reads the verdict artifact live,
       # so the hub claim can go back now; for a REVIEWER turn the LOCAL claim
       # stays in place until the queue reports the verdict or the TTL expires
-      # (unchanged), which keeps the same-machine race closed.
-      lane_claims_release "$chosen_repo" "$chosen_number" completed
+      # (unchanged), which keeps the same-machine race closed. A scanner
+      # release carries the reported outcome: superseded names the merged
+      # pull request as superseded-by, no_work_needed carries its one-line
+      # reason — the two outcomes the hub acts on.
+      case "$turn_outcome" in
+        superseded) lane_claims_release "$chosen_repo" "$chosen_number" superseded "$turn_outcome_arg" ;;
+        no_work_needed) lane_claims_release "$chosen_repo" "$chosen_number" no_work_needed "" "$turn_outcome_arg" ;;
+        *) lane_claims_release "$chosen_repo" "$chosen_number" completed ;;
+      esac
     fi
     if [[ "$ROLE" == "scanner" ]]; then
       # A scanner turn records its result on the forge (a pushed PR head, a
@@ -1646,7 +1758,7 @@ usage() {
   # The header's Configuration block ends at the `#   environment` line; the
   # range must reach it or help loses the line saying the environment
   # overrides the config file (hivecommons/hive#25896 review).
-  sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 main() {

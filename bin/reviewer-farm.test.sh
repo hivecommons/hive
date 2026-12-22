@@ -788,6 +788,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             body = {}
         if self.path.startswith("/api/contribute/worker-presence"):
+            # Presence bodies land in the same log (with their path) so the
+            # cases below can assert the item kind a scanner worker beats.
+            with open(claims_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
             self._json(200, {"ok": True})
             return
         if not self.path.startswith("/api/contribute/role-work"):
@@ -1047,6 +1051,95 @@ fi
 kill "$oldscanner_stub_pid" 2>/dev/null || true
 wait "$oldscanner_stub_pid" 2>/dev/null || true
 oldscanner_stub_pid=""
+
+# ── 6e. a scanner turn reports its own outcome on release ──────────────────
+# A pull request with nothing left to push must not come back as a plain
+# "completed" release, which the hub only records: the row would be re-offered
+# at once and the same worker — whose finished turn skips the poll nap and
+# whose local claim is already gone — would re-claim it and run another full
+# turn over it, unbounded (hivecommons/hive#25896 review). The agent writes
+# ONE line to the outcome file the prompt names, and the hub release carries
+# it: `superseded` names the merged pull request, `no_work_needed` carries a
+# one-line reason — the same words bin/scanner-worker.sh reports.
+scanner_outcome_agent="$tmp/scanner-outcome-agent.sh"
+cat >"$scanner_outcome_agent" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$1" >"$SCANNER_PROMPT_OUT"
+echo INVOKED >>"$INVOCATIONS"
+outcome_file="$(printf '%s\n' "$1" | sed -n 's/^Outcome file: //p')"
+if [[ -n "${SCANNER_OUTCOME_LINE:-}" && -n "$outcome_file" && "$outcome_file" != "unknown" ]]; then
+  printf '%s\n' "$SCANNER_OUTCOME_LINE" >"$outcome_file"
+fi
+STUB
+chmod +x "$scanner_outcome_agent"
+
+scanner_outcome_case() { # $1=queue json, $2=worker id
+  : >"$INVOCATIONS"; : >"$SCANNER_PROMPT_OUT"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  printf '%s\n' "$1" >"$tmp/queue-scanner-out-$2.json"
+  HIVE_REVIEWER_FARM_ROLE=scanner \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$scanner_outcome_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-scanner-out-$2.json" \
+    HIVE_URL="$scanner_hive" \
+    "$FARM" worker "$2" --once >"$tmp/ws-out-$2.log" 2>&1
+}
+
+# A stale outcome left by an earlier turn must never count for this one: the
+# file starts empty every turn, and a line that names nothing (or an
+# unrecognized word) is an ordinary completed turn.
+mkdir -p "$tmp/state/scanner-outcome"
+printf 'superseded stale/leftover#1\n' >"$tmp/state/scanner-outcome/53"
+export SCANNER_OUTCOME_LINE="superseded"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":53,"title":"nothing to push","url":"https://example/pull/53","source":"fix_review","head_sha":"fed654cba321"}
+]}' 53
+if grep -q '^Outcome file: ' "$SCANNER_PROMPT_OUT" \
+  && grep -q 'outcome=completed' "$tmp/ws-out-53.log" \
+  && ! grep -q 'stale/leftover' "$scanner_claims_log" \
+  && [[ ! -e "$tmp/state/scanner-outcome/53" ]]; then
+  ok "a superseded line naming nothing, and a stale outcome file, stay completed"
+else
+  bad "a stale or empty scanner outcome leaked into the release: $(cat "$tmp/ws-out-53.log")"
+fi
+unset SCANNER_OUTCOME_LINE
+
+export SCANNER_OUTCOME_LINE="superseded acme/other#9"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":54,"title":"already landed elsewhere","url":"https://example/pull/54","source":"fix_ci","head_sha":"abc999def111"}
+]}' 54
+if grep -q '"outcome": "superseded"' "$scanner_claims_log" \
+  && grep -q '"superseded_by": "acme/other#9"' "$scanner_claims_log" \
+  && grep -q 'outcome=superseded: acme/other#9' "$tmp/ws-out-54.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_54'; then
+  ok "a superseded scanner turn releases naming the merged pull request"
+else
+  bad "a nothing-to-push scanner turn did not report superseded: $(cat "$tmp/ws-out-54.log")"
+fi
+
+export SCANNER_OUTCOME_LINE="no_work_needed CI is green at this head"
+scanner_outcome_case '{"items":[
+  {"repo":"acme/widget","number":55,"title":"green again","url":"https://example/pull/55","source":"fix_ci","head_sha":"bcd888ef012"}
+]}' 55
+if grep -q '"outcome": "no_work_needed"' "$scanner_claims_log" \
+  && grep -q '"reason": "CI is green at this head"' "$scanner_claims_log" \
+  && grep -q 'outcome=no_work_needed: CI is green at this head' "$tmp/ws-out-55.log" \
+  && ! "$CLAIM" list | grep -q 'acme_widget_55'; then
+  ok "a no_work_needed scanner turn releases carrying its reason"
+else
+  bad "a no-change scanner turn did not report no_work_needed: $(cat "$tmp/ws-out-55.log")"
+fi
+unset SCANNER_OUTCOME_LINE
+
+# The presence item's kind follows the role (a scanner holding a fix-lane PR
+# is not its live reviewer, api_external_worker_presence.go reviewClaims), so
+# every beat the scanner cases above sent names the scanner's work, never a
+# review.
+if grep -q '"kind": "issue"' "$scanner_claims_log" \
+  && ! grep -q '"kind": "review"' "$scanner_claims_log"; then
+  ok "a scanner worker beats presence with the scanner's work kind"
+else
+  bad "a scanner worker's presence row named the wrong work kind"
+fi
 
 kill "$scanner_stub_pid" 2>/dev/null || true
 wait "$scanner_stub_pid" 2>/dev/null || true
