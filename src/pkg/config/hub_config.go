@@ -88,6 +88,32 @@ type ContributeConfig struct {
 	// Unset = DefaultPauseMaxHold; 0 refuses pauses (the hub then does not
 	// advertise task_pause_v1); values above MaxPauseMaxHold are clamped.
 	PauseMaxHoldS *int `yaml:"pause_max_hold_s,omitempty" json:"pause_max_hold_s,omitempty"`
+	// MaxRelayConnections caps how many contributor relay WebSockets the hub
+	// holds at once, counting sockets still authenticating as well as
+	// authenticated ones (hivecommons/hive#26297). A dial past the cap is
+	// refused with 503 "too many WebSocket connections (cap N, ...)". 0/unset =
+	// DefaultMaxRelayConnections; values above MaxMaxRelayConnections are
+	// clamped so the pre-auth bound (audit F9, CWE-770) stays finite.
+	MaxRelayConnections int `yaml:"max_relay_connections,omitempty" json:"max_relay_connections,omitempty"`
+}
+
+// DefaultMaxRelayConnections is contribute.max_relay_connections's default.
+const DefaultMaxRelayConnections = 50
+
+// MaxMaxRelayConnections bounds contribute.max_relay_connections. Each slot
+// can be held by an unauthenticated socket for a full auth timeout, so the
+// ceiling keeps the cap a real resource bound rather than a formality.
+const MaxMaxRelayConnections = 1000
+
+// EffectiveMaxRelayConnections returns the hub's relay WebSocket cap.
+func (c ContributeConfig) EffectiveMaxRelayConnections() int {
+	switch {
+	case c.MaxRelayConnections <= 0:
+		return DefaultMaxRelayConnections
+	case c.MaxRelayConnections > MaxMaxRelayConnections:
+		return MaxMaxRelayConnections
+	}
+	return c.MaxRelayConnections
 }
 
 // DefaultPauseMaxHold is contribute.pause_max_hold_s's default.
