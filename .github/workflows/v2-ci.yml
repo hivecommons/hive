@@ -1135,8 +1135,12 @@ jobs:
         # test:coverage runs the same suites through `node --test
         # --experimental-test-coverage` (Node 22's built-in runner coverage,
         # report-only — no floors yet, #26063); the plain `npm test` chain
-        # stays the local entry point. Files run sequentially under
-        # node --test, so the fixed ports these suites bind keep working.
+        # stays the local entry point. node --test runs test files
+        # CONCURRENTLY by default (one per available core), and several
+        # suites bind the same fixed ports (health_probe and
+        # csp_script_src_elem both listen on 19062), so the script pins
+        # --test-concurrency 1 to keep the sequential semantics of the
+        # npm test chain.
         run: |
           set -o pipefail
           cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
