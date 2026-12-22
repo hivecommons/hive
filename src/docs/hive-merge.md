@@ -2105,6 +2105,57 @@ drawing of these fields is
 [#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
 [#26264](https://github.com/hivecommons/hive/issues/26264).
 
+### Outside merge trains first
+
+Every merge into a base can make the members of a merge train stale again,
+so work spent on a waiting member is the work most likely to be redone. A
+pull request in no train has no such risk. With
+`auto_merge.pr_overlap.outside_trains_first` (default on,
+[#26263](https://github.com/hivecommons/hive/issues/26263)) the hive hands
+out in this order:
+
+1. priority items, in a train or not, in the order the priority rule gives
+   them ([#26224](https://github.com/hivecommons/hive/issues/26224));
+2. pull requests outside every merge train, in the lane's own order (oldest
+   first);
+3. members of merge trains, in the lane's own order.
+
+Step 3 comes after step 2 only while more than `outside_trains_threshold`
+(default 0) pull requests outside trains are ready to merge or up for rework
+in the same repository. With the default the trains are worked as soon as
+nothing else is waiting.
+
+**Only the front is rebased.** A train member that is not the front and
+whose only problem is its base (it is behind or conflicting, has no failing
+check of its own and no changes requested) is not offered at all. It is on
+the lane's `withheld` list with reason `merge_train_waits_for_front` and
+reads "merge train · 3rd of 5 · rebased when it reaches the front". A
+waiting member with a defect of its own is still offered and carries
+`merge_train_no_rebase`: fix the defect, do not rebase or update the branch.
+That mark is information for the worker; the hive does not refuse a push
+that rebases.
+
+**No member waits for ever.** A member that has been in its current stage
+for `train_member_max_wait_minutes` (default 240) is handed out like a pull
+request outside trains, and its row says "waited past the limit, handed out
+now".
+
+**Where it applies.** The role-work lanes of
+`GET /api/contribute/role-work` (rework for the issue lanes, review order
+for the reviewer lane, where nothing is withheld) and the fix selection of
+connected relays. The rule is one function, `proverlap.Decide` with
+`proverlap.ArrangeHandout`, fed by the facts the stage-tracker build leaves
+in memory; a hand-out point that has no facts younger than ten minutes hands
+out as before. It does not yet order the hive's own fixer, the fix queue's
+stored order, or the branch-update and merge slot
+([#26258](https://github.com/hivecommons/hive/issues/26258)).
+
+**Seeing it.** A train member's row carries `head_overlap.handout` with the
+reason and the line "merge train · worked after 3 pull requests outside
+trains". `GET /api/status` carries `merge_trains`: per repository the pull
+requests in trains, outside trains, not yet compared, waiting outside
+trains, withheld and put after.
+
 ### Trusted-author auto-merge
 
 `auto_merge.trusted_authors` is a third, default-off sweep tier for

@@ -61,8 +61,8 @@ type StageTrackerHeadOverlapHandout struct {
 	// its branch must not be rebased or updated before its turn.
 	Waiting  string `json:"waiting,omitempty"`
 	NoRebase bool   `json:"no_rebase,omitempty"`
-	// Starved is true once the row waited past
-	// auto_merge.pr_overlap.train_member_max_wait_minutes and is handed out
+	// Starved is true once the row waited past the mode's maximum wait
+	// (HandoutPolicy.MaxWait) and is handed out
 	// like a pull request outside trains.
 	Starved bool `json:"starved,omitempty"`
 	// Note is the line a row shows.
@@ -93,9 +93,9 @@ type MergeTrainRepoCounts struct {
 type MergeTrainStatus struct {
 	// OutsideTrainsFirst, OutsideTrainsThreshold and
 	// TrainMemberMaxWaitMinutes repeat the effective settings.
-	OutsideTrainsFirst        bool                   `json:"outside_trains_first"`
-	OutsideTrainsThreshold    int                    `json:"outside_trains_threshold"`
-	TrainMemberMaxWaitMinutes int                    `json:"train_member_max_wait_minutes"`
+	OutsideTrainsFirst        bool                   `json:"enabled"`
+	OutsideTrainsThreshold    int                    `json:"threshold"`
+	TrainMemberMaxWaitMinutes int                    `json:"max_wait_minutes"`
 	GeneratedAt               time.Time              `json:"generated_at"`
 	Repos                     []MergeTrainRepoCounts `json:"repos"`
 }
