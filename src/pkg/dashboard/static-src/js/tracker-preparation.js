@@ -112,7 +112,11 @@
         // member of the destination reads as its place in one merge train
         // ("merge train · 2nd of 4"), so each entry carries the train's
         // confirmed size next to its own position.
-        const total = out.members.filter(m => m.state === 'current').length;
+        // The front always holds 1st place, so a waiter's ordinal is
+        // position + 1 even when the recorded front is unconfirmed or absent;
+        // the total never reads smaller than the last confirmed place.
+        const total = Math.max(out.members.filter(m => m.state === 'current').length,
+          ...out.members.filter(m => m.state === 'current' && m.role === 'waiting' && m.position > 0).map(m => m.position + 1));
         out.members.forEach(m => { m.total = total; });
         return out;
       });
