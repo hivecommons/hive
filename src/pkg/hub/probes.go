@@ -119,6 +119,13 @@ func (s *HubServer) recordRegistrySaveResult(err error) {
 	s.probeMu.Unlock()
 }
 
+// retryFailedRegistrySave re-attempts the registry save on the save loop's
+// own tick when the last attempt failed, so readiness can recover without
+// inbound traffic. Test-only stub for the moment: the behaviour lands in the
+// next commit, and TestHubReadyzRetriesFailedSaveOnTick fails against this
+// stub by design.
+func (s *HubServer) retryFailedRegistrySave() {}
+
 // registrySaveErrClass names a registry save failure without its text,
 // which carries the registry path, mirroring crmErrClass for the customer
 // store.

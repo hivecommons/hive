@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -209,6 +210,40 @@ func TestHubReadyzSaveFailureClearsOnSuccess(t *testing.T) {
 	s.recordRegistrySaveResult(nil)
 	if w := serveProbe(s, readyzPath); w.Code != http.StatusOK {
 		t.Fatalf("readyz after successful save = %d, want 200 (body=%s)", w.Code, w.Body.String())
+	}
+}
+
+// TestHubReadyzRetriesFailedSaveOnTick: the save loop's own tick re-attempts
+// a failed registry save, so readiness recovers without inbound traffic. A
+// hub already pulled from the Service (the manifest guard points
+// readinessProbe at /readyz) gets no spoke heartbeats to mark the registry
+// dirty, so without a tick-driven retry one transient write failure keeps
+// /readyz at 503 forever even after the disk recovers (review of #26035).
+func TestHubReadyzRetriesFailedSaveOnTick(t *testing.T) {
+	dir := t.TempDir()
+	setHubCustomerStoreForTest(t, true)
+
+	// The registry path sits inside a directory that does not exist yet, so
+	// the first flush fails (not_exist) and /readyz reports save_failing.
+	regDir := filepath.Join(dir, "registry")
+	s := newHubServerForTest(t, withRegistryPath(filepath.Join(regDir, "reg.json")))
+	s.saveLoopFlush()
+	w := serveProbe(s, readyzPath)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readyz after failed flush = %d, want 503 (body=%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), probeBlockSaveFailing) {
+		t.Fatalf("reasons = %s, want one containing %q", w.Body.String(), probeBlockSaveFailing)
+	}
+
+	// The disk recovers and the loop's tick retries on its own — no
+	// request-driven save, no heartbeat, no requestSave.
+	if err := os.MkdirAll(regDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	s.retryFailedRegistrySave()
+	if w := serveProbe(s, readyzPath); w.Code != http.StatusOK {
+		t.Fatalf("readyz after tick-driven retry = %d, want 200 (body=%s)", w.Code, w.Body.String())
 	}
 }
 
