@@ -798,10 +798,9 @@ func adoptedWorkCaption(reason string) string {
 		return owned
 	case lower == "conflicting" || lower == "not-mergeable" || strings.Contains(lower, "rebase"):
 		return owned + "; hive is rebasing it onto the base branch"
-	case strings.HasPrefix(lower, "check-failing:") || strings.HasPrefix(lower, "required-check-failing:") ||
-		strings.HasPrefix(lower, "optional-check-failing:") || lower == "ci-red" || lower == "check-runs":
+	case reasonNamesRedCheck(lower) || lower == "check-runs":
 		return owned + "; hive is fixing CI"
-	case strings.HasPrefix(lower, "reviewer-verdict:") || strings.Contains(lower, "changes-requested") || strings.Contains(lower, "changes_requested"):
+	case stageReasonChangesRequested(lower):
 		return owned + "; hive is addressing the review findings"
 	}
 	return owned
