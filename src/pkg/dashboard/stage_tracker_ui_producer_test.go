@@ -6,51 +6,41 @@ import (
 	"testing"
 )
 
-// TestStageTrackerProducerIndicator executes the row renderer under node with
-// the producer helper loaded and pins the owner's rule on the Hive activity
-// monitor: a clanker's relay work under the person's own contributor id draws
-// the clanker indicator (with its session id), a dashboard action by that same
-// id draws human, and an old item that recorded neither draws no glyph: no
-// confident guess, and no "?" (hivecommons/hive#26485).
-func TestStageTrackerProducerIndicator(t *testing.T) {
+// TestStageTrackerProducerText pins the owner's rule on the Hive activity
+// monitor: a clanker's relay work under the person's own contributor id says a
+// clanker session (with its session id), a dashboard action by that same id
+// says a person, and an old item that recorded neither says nothing: no
+// confident guess, and no "?" (hivecommons/hive#26485). The words ride the
+// row's hover; the row draws no glyph.
+func TestStageTrackerProducerText(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node not on PATH - the activity monitor producer indicator was NOT executed by this run")
+		t.Skip("node not on PATH - the activity monitor producer text was NOT executed by this run")
 	}
 	html := indexHTML(t)
-	prelude := stageTrackerRowsPreludeJS(t, html) + jsConstLine(t, html, "STAGE_TRACKER_PRODUCER_KINDS") + jsConstLine(t, html, "STAGE_TRACKER_PRODUCER_WORDS") + jsFunc(t, html, "stageTrackerProducerKind") + jsFunc(t, html, "stageTrackerProducerTip") + jsFunc(t, html, "stageTrackerProducerBadgeHtml")
+	prelude := stageTrackerRowsPreludeJS(t, html) + jsConstLine(t, html, "STAGE_TRACKER_PRODUCER_KINDS") + jsFunc(t, html, "stageTrackerProducerKind") + jsFunc(t, html, "stageTrackerProducerTip")
 	script := prelude + stageTrackerRowsFixtureJS + `
 
 const base = { repo: 'acme/console', number: 7, kind: 'issue', title: 'Fix it', url: 'https://x/7', stage: 20, caption: 'Claimed' };
 
+const item = (over) => Object.assign({}, base, { author: 'clubanderson', author_kind: 'clanker' }, over);
+
 // A relay session holding the work under the person's own contributor id.
-let row = stageTrackerRowHtml(Object.assign({}, base, { author: 'clubanderson', author_kind: 'clanker', actor_kind: 'clanker', actor_session: 'claude' }), stages, ctx);
-assert.ok(row.includes('ham-producer ham-producer-clanker'), 'clanker session draws the clanker indicator: ' + row);
-assert.ok(row.includes('ham-producer-session">claude<'), 'the relay session id rides the indicator: ' + row);
-assert.ok(!row.includes('ham-producer-human'), 'a clanker session never draws the human indicator');
+const session = item({ actor_kind: 'clanker', actor_session: 'claude' });
+assert.strictEqual(stageTrackerProducerTip(session), 'Produced by a clanker session (claude) under this contributor id');
+assert.ok(!stageTrackerRowHtml(session, stages, ctx).includes('ham-producer'), 'the row draws no producer glyph');
 
 // A dashboard action by the SAME id.
-row = stageTrackerRowHtml(Object.assign({}, base, { author: 'clubanderson', author_kind: 'clanker', actor_kind: 'human' }), stages, ctx);
-assert.ok(row.includes('ham-producer ham-producer-human'), 'a dashboard action draws the human indicator: ' + row);
-assert.ok(!row.includes('ham-producer-clanker') && !row.includes('ham-producer-session'), 'no clanker mark or session id on a human action: ' + row);
+assert.strictEqual(stageTrackerProducerTip(item({ actor_kind: 'human' })), 'Produced by a person acting in the dashboard under this contributor id');
 
-// An old item: neither field on the wire.
-row = stageTrackerRowHtml(Object.assign({}, base, { author: 'clubanderson', author_kind: 'clanker' }), stages, ctx);
-assert.ok(!row.includes('ham-producer') && !/Producer/.test(row), 'nothing recorded, nothing drawn: ' + row);
-
-// An unrecognized label draws nothing either, and is never echoed.
-row = stageTrackerRowHtml(Object.assign({}, base, { actor_kind: 'robot', actor_session: 'x' }), stages, ctx);
-assert.ok(!row.includes('ham-producer') && !row.includes('robot'), 'an unknown actor_kind draws nothing: ' + row);
-
-// A linked PR carries the same label object; TestStageTrackerResolveActivityActorsStampsLinkedPRs
-// pins that the server stamps it there too.
-const sub = stageTrackerProducerBadgeHtml({ actor_kind: 'clanker', actor_session: 'codex' });
-assert.ok(sub.includes('ham-producer-clanker') && sub.includes('ham-producer-session">codex<'), 'a linked PR label names its relay session: ' + sub);
+// An old item recorded neither, and an unrecognized label is never echoed.
+assert.strictEqual(stageTrackerProducerTip(item()), '');
+assert.strictEqual(stageTrackerProducerTip(item({ actor_kind: 'robot', actor_session: 'x' })), '');
 `
 	// Over stdin: the lifted fixture exceeds Linux's per-argument limit.
 	cmd := exec.Command(node, "-")
 	cmd.Stdin = strings.NewReader(script)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("producer indicator harness failed: %v\n%s", err, strings.TrimSpace(string(out)))
+		t.Fatalf("producer text harness failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }

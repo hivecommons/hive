@@ -158,10 +158,9 @@ func TestStageTrackerDeferredPillsPayload(t *testing.T) {
 }
 
 // The frontend honours the server's split: a row whose deferred_modifiers
-// names sentinel draws no sentinel chip and no modifier pill, stays out of
-// Needs attention and does not breathe red; its tooltip alone says what
-// waits at the gate. The same row at the gate (nothing deferred) draws
-// both as before.
+// names sentinel stays out of Needs attention and does not breathe red; its
+// tooltip alone says what waits at the gate. The same row at the gate
+// (nothing deferred) draws the one Needs human pill.
 func TestStageTrackerDeferredPillsJS(t *testing.T) {
 	html := indexHTML(t)
 	node, err := exec.LookPath("node")
@@ -178,7 +177,6 @@ func TestStageTrackerDeferredPillsJS(t *testing.T) {
 		"function stageTrackerActorKind() { return ''; }",
 		"function stageTrackerActorTip() { return ''; }",
 		"function stageTrackerSoakLeft() { return ''; }",
-		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_NEEDS_DECISION"),
 		jsConstLine(t, html, "STAGE_TRACKER_READY_FOR_HUMAN_MERGE"),
@@ -212,7 +210,6 @@ const HEAD = 'feedface0123456789abcdef0123456789abcdef';
 // In review, flagged: the server emptied modifiers and deferred both.
 const inReview = { kind: 'pr', stage: 50, modifiers: [], deferred_modifiers: ['sentinel', 'needs-human'], sentinel_alert: true, sentinel_reason: 'touches OWNERS', head: HEAD, repo: 'o/r', number: 140 };
 assert.strictEqual(stageTrackerChipsHtml(inReview), '', 'no sentinel chip, no pill before the gate');
-assert.strictEqual(stageTrackerSentinelPillHtml(inReview), '');
 assert.ok(!stageTrackerNeedsAttention(inReview), 'deferred pills do not count');
 assert.strictEqual(stageTrackerMotion(inReview), STAGE_TRACKER_MOTION_ACTIVE, '050 keeps its working motion');
 const tip = stageTrackerTooltip(inReview, Date.now());
@@ -228,14 +225,11 @@ const gatePill = stageTrackerHumanGateHtml(atGate);
 assert.ok(gatePill.includes('class="ham-human-gate"') && gatePill.includes('>Needs human<') && gatePill.includes('data-ham-gate-reasons="decision sentinel"'), 'the gate draws the one pill: ' + gatePill);
 assert.ok(stageTrackerNeedsAttention(atGate));
 assert.ok(stageTrackerTooltip(atGate, Date.now()).includes(STAGE_TRACKER_SENTINEL_TIP));
-const gate80 = { kind: 'pr', stage: 80, modifiers: [], sentinel_alert: true, head: HEAD };
-assert.ok(stageTrackerChipsHtml(gate80).includes('aria-label="Sentinel">Sentinel</span>'), 'Sentinel pill at 080');
-// Actionable-now pills show wherever the row stands.
+const gate80 = { kind: 'pr', stage: 80, modifiers: ['unauthorized', 'stalled', 'needs-rebase'], sentinel_alert: true, head: HEAD };
+assert.strictEqual(stageTrackerChipsHtml(gate80), '', 'no Sentinel, permission, stalled or rebase pill');
+// The hold marker shows wherever the row stands; no other flag draws a pill.
 assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 50, modifiers: ['hold'], deferred_modifiers: ['needs-human'] }).includes('>hold<'));
-assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 72, modifiers: ['unauthorized'], unauthorized: 'needs actions: write' }).includes('>hive bot lacks permission<'));
 assert.ok(stageTrackerNeedsAttention({ kind: 'pr', stage: 50, modifiers: ['hold'], deferred_modifiers: ['needs-human'] }));
-// A payload without the field (older server) renders exactly as before.
-assert.ok(stageTrackerChipsHtml({ kind: 'pr', stage: 50, modifiers: ['needs-human'], sentinel_alert: true }).includes('aria-label="Sentinel">Sentinel</span>'));
 `
 	out, err := exec.Command(node, "-e", script).CombinedOutput()
 	if err != nil {

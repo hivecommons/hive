@@ -127,17 +127,13 @@ ctx.rows = [issue];
 let a = stageTrackerLeadActionOnRow(issue, ctx);
 assert.strictEqual(a.id, 'decide:delegate'); assert.ok(!a.passive);
 assert.strictEqual(buttons(stageTrackerLeadActionHtml(issue, ctx)), 1);
-// Listed as its own row: passive, naming the PR; the chip carries no decision button.
+// Listed as its own row: passive: this row offers no decision button.
 ctx.rows = [issue, prRow];
 a = stageTrackerLeadActionOnRow(issue, ctx);
 assert.strictEqual(a.passive, 15647, JSON.stringify(a));
 let h = stageTrackerLeadActionHtml(issue, ctx);
 assert.strictEqual(buttons(h), 0, 'no second button: ' + h);
-assert.ok(h.includes('decision pending on #15647'), h);
-assert.ok(h.includes('Let hive decide lives on its row'), h);
-// Clicking the chip goes to the PR's row (hivecommons/hive#15773).
-assert.ok(h.startsWith('<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="o/r/pr#15647" title="'), h);
-assert.ok(!h.includes('data-ham-act') && !h.includes('data-ham-scroll-row'), 'the chip runs no action: ' + h);
+assert.strictEqual(h, '', 'and no pill in its place: ' + h);
 // The PR's own row still carries the button.
 assert.strictEqual(buttons(stageTrackerLeadActionHtml(prRow, ctx)), 1);
 // Nested under the issue (stage_tracker_links.go sets nested_under): the PR
@@ -164,8 +160,7 @@ const mergingRow = Object.assign({ repo: 'o/r', kind: 'pr' }, merging);
 _stageTracker = { items: [issue2, mergingRow] }; ctx.rows = [issue2, mergingRow];
 a = stageTrackerLeadActionOnRow(issue2, ctx);
 assert.strictEqual(a.id, 'decide:merge-now', JSON.stringify(a)); assert.strictEqual(a.passive, 15647);
-h = stageTrackerLeadActionHtml(issue2, ctx);
-assert.ok(h.includes('Merge now lives on its row') && !h.includes('Let hive decide lives'), 'the chip names the lead it stands in for: ' + h);
+assert.strictEqual(stageTrackerLeadActionHtml(issue2, ctx), '', 'no button and no pill');
 // hivecommons/hive#15503 under #15502, both covered by PR #15759: the
 // server nests the PR under the lowest issue (drawn_under: 15502 on both
 // issues' linked_prs), so the PR is never its own row and #15503 draws no
@@ -185,8 +180,7 @@ a = stageTrackerLeadActionOnRow(secondary, ctx);
 assert.strictEqual(a.passive, 15759, JSON.stringify(a)); assert.strictEqual(a.passiveUnder, 15502);
 h = stageTrackerLeadActionHtml(secondary, ctx);
 assert.strictEqual(buttons(h), 0, 'no second Let hive decide on #15503: ' + h);
-assert.ok(h.includes('decision pending on #15759') && h.includes('Let hive decide lives on the row of #15502, which draws the PR'), h);
-assert.ok(h.includes('data-ham-scroll-to="o/r/pr#15759" data-ham-scroll-row="o/r/issue#15502"'), 'the chip goes to #15502, which draws the PR: ' + h);
+assert.strictEqual(h, '', 'nor a pill: ' + h);
 // #15502 filtered off the page: #15503 is the only row that can carry it.
 ctx.rows = [secondary];
 a = stageTrackerLeadActionOnRow(secondary, ctx);

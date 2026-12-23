@@ -1,9 +1,7 @@
-// "Did I act on this?" badge in the Hive activity monitor: the tracker
-// payload carries `last_operator_action` (operator_actions.go) and the row
-// wears a history badge (clock + counter-clockwise arrow, never a ✓: the
-// tick read as "done") whose in-app tooltip names the action, when, the outcome
-// and the current stage; amber once the row has sat at the same stage past
-// the window; a Decisions filter narrows to awaiting / acted / stuck. The
+// "Did I act on this?" in the Hive activity monitor: the tracker payload
+// carries `last_operator_action` (operator_actions.go) and the hover of the
+// row's lit chevron names the action, when, the outcome and the current
+// stage; a Decisions filter narrows to awaiting / acted / stuck. The
 // functions are lifted straight out of index.html so this runs against the
 // shipped source.
 const test = require('node:test');
@@ -32,8 +30,6 @@ const src = [
   pick(/const STAGE_TRACKER_ACTED_FILTERS = [^\n]*\n/, 'STAGE_TRACKER_ACTED_FILTERS'),
   pick(/const STAGE_TRACKER_ACTED_STUCK_DEFAULT_S = [^\n]*\n/, 'STAGE_TRACKER_ACTED_STUCK_DEFAULT_S'),
   pick(/const STAGE_TRACKER_ICONS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ICONS'),
-  pick(/const STAGE_TRACKER_HISTORY_ICON = [^\n]*\n/, 'STAGE_TRACKER_HISTORY_ICON'),
-  pick(/const STAGE_TRACKER_ACTED_GLYPH = [^\n]*\n/, 'STAGE_TRACKER_ACTED_GLYPH'),
   pick(/function stageTrackerActedLabel\(action\) \{[^\n]*\n/, 'stageTrackerActedLabel'),
   pick(/function stageTrackerActedSource\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedSource'),
   pick(/function stageTrackerActedState\(action, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedState'),
@@ -45,10 +41,9 @@ const src = [
   pick(/const STAGE_TRACKER_ACTED_OPTION_ID = [^\n]*\n/, 'STAGE_TRACKER_ACTED_OPTION_ID'),
   pick(/function stageTrackerActedOptions\(item, action, state\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedOptions'),
   pick(/function stageTrackerActedTip\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedTip'),
-  pick(/function stageTrackerActedBadgeHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedBadgeHtml'),
   pick(/function stageTrackerActedMatches\(item, mode, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerActedMatches'),
 ].join('\n');
-const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, tip: stageTrackerActedTip, badge: stageTrackerActedBadgeHtml, matches: stageTrackerActedMatches, source: stageTrackerActedSource };')();
+const api = new Function(src + '; return { plain: stageTrackerActedPlain, state: stageTrackerActedState, tip: stageTrackerActedTip, matches: stageTrackerActedMatches, source: stageTrackerActedSource };')();
 
 const NOW = Date.parse('2026-10-28T16:00:00Z');
 function act(over) {
@@ -58,9 +53,8 @@ function row(over) {
   return Object.assign({ repo: 'hivecommons/hive', number: 42, kind: 'pr', stage: 85, modifiers: [], caption: 'waiting on merge gate', last_operator_action: act(), operator_action_count: 1 }, over || {});
 }
 
-test('no recorded action: no badge, acted filters exclude, awaiting includes parked rows', () => {
+test('no recorded action: acted filters exclude, awaiting includes parked rows', () => {
   const bare = { repo: 'r', number: 1, kind: 'pr', stage: 85, parked: true };
-  assert.strictEqual(api.badge(bare, NOW), '');
   assert.strictEqual(api.matches(bare, 'any', NOW), true);
   assert.strictEqual(api.matches(bare, 'acted', NOW), false);
   assert.strictEqual(api.matches(bare, 'stuck', NOW), false);
@@ -68,19 +62,8 @@ test('no recorded action: no badge, acted filters exclude, awaiting includes par
   assert.strictEqual(api.matches({ repo: 'r', number: 2, kind: 'pr', stage: 30 }, 'awaiting', NOW), false);
 });
 
-test('fresh action: history badge (clock + arrow, count 1) with an in-app tooltip, no native title', () => {
-  const h = api.badge(row(), NOW);
-  assert.match(h, /class="ham-badge ham-acted ham-acted-waiting config-info"/);
-  assert.match(h, /<svg class="ham-ico ham-history-ico"[^>]*aria-hidden="true"><path d="M2 8a6 6 0 1 0 6-6/, 'history glyph');
-  assert.match(h, /data-ham-acted-count="1"/);
-  assert.match(h, /<span class="ham-acted-n" aria-hidden="true">1<\/span>/);
-  assert.match(h, /aria-label="History: 1 action — Approve — waiting"/);
-  assert.doesNotMatch(h, /[✓✔✗]/, 'no check glyph in the history badge');
-  assert.match(h, /tabindex="0"/);
-  assert.match(h, /data-action="gh3" data-stop="1"/);
-  assert.match(h, /aria-describedby="ham-acted-tip-hivecommons-hive-42"/);
-  assert.match(h, /<span id="ham-acted-tip-hivecommons-hive-42" class="config-tooltip ham-acted-tip" role="tooltip">/);
-  assert.doesNotMatch(h, / title="/);
+test('fresh action: the hover names it, when and the outcome; no badge is drawn', () => {
+  assert.ok(!html.includes('ham-acted'), 'the history badge is gone from the row and the stylesheet');
   const tip = api.tip(row(), NOW);
   assert.strictEqual(tip, 'At Merge gate — waiting on merge gate.\nYou chose Approve · 15:55 (5 min ago) · done.');
   assert.doesNotMatch(tip, /085/);
@@ -93,16 +76,14 @@ test('another operator acted: tooltip names them', () => {
   assert.match(api.tip(row({ last_operator_action: act({ actor: 'someone-else' }) }), NOW), /\n@someone-else chose Approve/);
 });
 
-test('addressed: stage moved on, badge stays green, tooltip says addressed — now at <stage>', () => {
+test('addressed: stage moved on, tooltip says addressed — now at <stage>', () => {
   const r = row({ stage: 100, last_operator_action: act({ state: 'addressed' }) });
-  assert.match(api.badge(r, NOW), /ham-acted-addressed/);
   assert.match(api.tip(r, NOW), /^Addressed — now at Merged\.\nYou chose Approve/);
   assert.strictEqual(api.matches(r, 'stuck', NOW), false);
 });
 
-test('stuck: server-derived or aged client-side past the window → amber, "requested … still at …; hive says"', () => {
+test('stuck: server-derived or aged client-side past the window → "requested … still at …; hive says"', () => {
   const server = row({ last_operator_action: act({ state: 'stuck', at: new Date(NOW - 42 * 60000).toISOString() }) });
-  assert.match(api.badge(server, NOW), /ham-acted-stuck/);
   assert.strictEqual(api.tip(server, NOW).split('\n')[0], 'Still at Merge gate 42 min after you asked — hive says: waiting on merge gate.');
   assert.strictEqual(api.matches(server, 'stuck', NOW), true);
   // Still `waiting` in the payload but older than the window by now.
@@ -113,28 +94,18 @@ test('stuck: server-derived or aged client-side past the window → amber, "requ
 
 test('pending and failed states', () => {
   const pending = row({ last_operator_action: act({ action: 'let-hive-decide', outcome: 'pending', state: 'pending' }) });
-  assert.match(api.badge(pending, NOW), /ham-acted-pending config-info"[^>]*><svg class="ham-ico ham-history-ico"/);
-  assert.doesNotMatch(api.badge(pending, NOW).split('<span id=')[0], /[✓✗…]/, 'glyph slot carries no text mark');
   assert.match(api.tip(pending, NOW), /^At Merge gate while the hive decides\.\nYou chose Let hive decide · .* · the hive is deciding…\.$/);
   const failed = row({ last_operator_action: act({ outcome: 'failed', detail: 'github 502', state: 'failed' }) });
-  assert.match(api.badge(failed, NOW), /ham-acted-failed config-info"[^>]*><svg class="ham-ico ham-history-ico"/);
-  assert.doesNotMatch(api.badge(failed, NOW).split('<span id=')[0], /[✓✗]/);
   assert.match(api.tip(failed, NOW), /^Still at Merge gate — try again, or act on GitHub\.\n.* · failed — github 502\./);
   assert.strictEqual(api.matches(Object.assign(failed, { parked: true }), 'awaiting', NOW), true);
 });
 
-test('target, note and earlier-action count surface in the tooltip; HTML is escaped', () => {
+test('target, note and earlier-action count surface in the hover', () => {
   const r = row({ operator_action_count: 3, last_operator_action: act({ action: 'close-superseded', target: '#41', note: '<b>dup</b>' }) });
   const tip = api.tip(r, NOW);
   assert.match(tip, /chose Close as superseded #41 · /);
   assert.match(tip, /Your note: <b>dup<\/b>/);
   assert.match(tip, /2 earlier actions on this item\./);
-  const h = api.badge(r, NOW);
-  assert.match(h, /Your note: &lt;b&gt;dup&lt;\/b&gt;/);
-  assert.match(h, /<br>/);
-  assert.match(h, /data-ham-acted-count="3"/);
-  assert.match(h, /<span class="ham-acted-n" aria-hidden="true">3<\/span>/);
-  assert.match(h, /aria-label="History: 3 actions — Close as superseded — waiting"/);
 });
 
 test('the history column: header and unmerged cap chevron wear the history mark, not a ✓; merged keeps its ✓', () => {
@@ -144,15 +115,10 @@ test('the history column: header and unmerged cap chevron wear the history mark,
   assert.doesNotMatch(html, /<li class="ham-seg cap">\$\{stageTrackerIcon\(STAGE_TRACKER_TERMINAL, 'ham-ico'\)\}<\/li>/, 'no ✓ column header remains');
   // Row cap chevron: ✓ (icon 110) only once merged (sg.terminal), history otherwise.
   assert.match(html, /if \(sg\.cap\) inner = sg\.terminal \? stageTrackerIcon\(sg\.number, 'ham-ico'\) : stageTrackerIcon\('history', 'ham-ico ham-history-ico', 'History — no decisions or actions recorded yet'\);/);
-  // The icon map carries the shared path and the badge is neutral, not green.
+  // The icon map carries the shared path.
   assert.match(html, /      history: '<path d="M2 8a6 6 0 1 0 6-6 6\.5 6\.5 0 0 0-4\.5 1\.83L2 5\.33"\/><path d="M2 2v3\.33h3\.33"\/><path d="M8 4\.67V8l2\.67 1\.33"\/>',\n/);
   // The ✓ (icon 110) is still the merged mark, nowhere else in the column.
   assert.match(html, /      110: '<path d="M3 8l3 3 7-7"\/>',\n/);
-  assert.match(html, /\.config-info\.ham-acted \{[^}]*color: var\(--text\);/, 'neutral at rest');
-  assert.doesNotMatch(html, /\.config-info\.ham-acted \{[^}]*var\(--green\)/, 'not the green ok colour');
-  assert.doesNotMatch(html, /\.config-info\.ham-acted \{[^}]*var\(--brand\)/, 'not the amber the stuck state uses');
-  const glyphLine = html.match(/const STAGE_TRACKER_ACTED_GLYPH = [^\n]*/)[0];
-  assert.doesNotMatch(glyphLine, /[✓✗…]/, 'no text glyphs left in the acted badge map');
 });
 
 test('issue row drawn over a single covering PR borrows that PR\'s action', () => {
@@ -160,7 +126,6 @@ test('issue row drawn over a single covering PR borrows that PR\'s action', () =
   const s = api.source(issue);
   assert.ok(s);
   assert.strictEqual(s.item.number, 8);
-  assert.match(api.badge(issue, NOW), /ham-acted-tip-r-8/);
   const two = Object.assign({}, issue, { linked_prs: [issue.linked_prs[0], { number: 9 }] });
   assert.strictEqual(api.source(two), null);
 });
@@ -171,7 +136,6 @@ test('toolbar carries the Decisions select and the filter plumbing knows `acted`
   assert.match(html, /acted: 'any', sort: 'furthest'/);
   assert.match(html, /setVal\('activity-monitor-acted', f\.acted\);/);
   assert.match(html, /case 'acted': f\.acted = value \|\| 'any'; break;/);
-  assert.match(html, /\.config-info\.ham-acted\.ham-acted-stuck \{[^}]*var\(--yellow\)/);
 });
 
 test('decision trail: the hive moves that followed are listed in order, in plain words', () => {
@@ -196,7 +160,7 @@ test('plain words: no slugs or codes reach the operator', () => {
   assert.strictEqual(api.plain(''), '');
 });
 
-test('no-op outcome still shows the badge and says what hive had already decided plus the remaining options', () => {
+test('no-op outcome says what hive had already decided plus the remaining options', () => {
   const a = act({ action: 'let-hive-decide', outcome: 'no-op', detail: "the hive had already decided 'supersede' at 13:01 UTC and it has not taken effect — still blocked: contributor-lane:changes-requested" });
   const item = { number: 14822, kind: 'pr', stage: 85, modifiers: [], last_operator_action: a, operator_action_count: 1,
     decision_needed: { question: 'Merge or send back?', options: [
@@ -205,8 +169,6 @@ test('no-op outcome still shows the badge and says what hive had already decided
       { action: 'decide:direction', label: 'Send back for a new commit', enabled: true },
       { action: 'hold', label: 'Hold', enabled: false, reason_if_disabled: 'already held' },
     ] } };
-  const html = api.badge(item, NOW);
-  assert.match(html, /ham-acted/, 'badge renders for a no-op');
   const tip = api.tip(item, NOW);
   assert.match(tip, /You chose Let hive decide/);
   assert.match(tip, /nothing changed: the hive had already decided 'supersede' at 13:01 UTC/);

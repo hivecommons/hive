@@ -119,9 +119,9 @@ assert.ok(!alone.includes('ham-shared-child') && alone.includes('↳ #17308 · u
 const other = issue(17292, [pr(17308, 17292, { also_closes: [li(17302)] })], { repo: 'hivecommons/pluk' });
 assert.deepStrictEqual(stageTrackerSharedPRGroups([other, secondary], stages).parentOf, {});
 
-// Without a group the pill's markup is unchanged.
-assert.strictEqual(stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] })), '<span class="ham-badge ham-also-closes" title="this PR also resolves #17302 (Issue 17302)">also closes <a href="https://x/issues/17302" target="_blank" rel="noopener">#17302</a></span>');
-assert.strictEqual(stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] }), { key: 'k', count: 0 }), stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] })), 'an empty group is no group');
+// Without a group there is no fold, so no pill.
+assert.strictEqual(stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] })), '');
+assert.strictEqual(stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] }), { key: 'k', count: 0 }), '', 'an empty group is no group');
 const one = stageTrackerAlsoClosesChipHtml(pr(17308, 17292, { also_closes: [li(17302)] }), { key: 'k', count: 1, collapsed: true });
 assert.ok(one.includes('aria-label="Show 1 issue row this PR also closes"'), one);
 

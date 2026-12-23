@@ -71,9 +71,6 @@ export function preparationRailLayoutFixture() {
         check(Math.abs(center - (anchor.top + anchor.height / 2)) < 1,
           name + ': dot stays on item anchor, not comment midpoint: ' + JSON.stringify(lines[i].dot));
       } else check(false, name + ': actual member dot belongs to its strip anchor');
-      const caption = members[i].querySelector('.ham-preparation-comment');
-      check(caption && caption.getBoundingClientRect().height > 0, name + ': real expanded caption');
-      if (caption) check(lines[i].bottom >= caption.getBoundingClientRect().bottom, name + ': rail spans full caption');
       if (i === members.length - 1) continue;
       check(lines[i].bottom >= lines[i + 1].top, name + ': rail crosses caption, padding and inter-row gap');
       check(Math.abs(lines[i].x - lines[i + 1].x) < 1, name + ': aligned rail gutter');

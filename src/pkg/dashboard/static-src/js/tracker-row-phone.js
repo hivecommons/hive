@@ -215,10 +215,6 @@
       // the desktop pill ("Needs human"), never a second wording.
       const person = reasons.length || shown.finisher === 'person'
         ? `<span class="ham-phone-person" role="img" aria-label="${esc(typeof STAGE_TRACKER_GATE_WORD === 'string' ? STAGE_TRACKER_GATE_WORD : 'Needs human')}" title="${esc(typeof stageTrackerHumanGateTip === 'function' ? stageTrackerHumanGateTip(reasons, shown) : '')}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
-      // The same end-user mark the desktop strip shows; the phone card has no
-      // badges row, so it rides the state line.
-      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -256,8 +252,8 @@
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}${priorityChip}
-          <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
+          ${person}
+          <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
           ${age}${claim}
         </div>
         <div class="ham-phone-actions">${actionHtml}${tools}</div>

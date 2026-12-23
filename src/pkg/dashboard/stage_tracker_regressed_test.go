@@ -70,9 +70,7 @@ func TestStageTrackerRegressedPillExplainsItself(t *testing.T) {
 		"var _stageTracker = { stages: [{ number: 10, short: 'Actionable' }, { number: 20, short: 'Claimed' }, { number: 40, short: 'Covered by PR' }] };",
 		"function agentNowClockTime(ms, nowMs) { return 'T' + ms; }",
 		"function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;'); }",
-		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
 		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
-		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_DRAFT_TIP"),
 		jsFunc(t, html, "stageTrackerStageWord"),
@@ -86,6 +84,7 @@ func TestStageTrackerRegressedPillExplainsItself(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRegressionHandled"),
 		jsFunc(t, html, "stageTrackerRegressionText"),
 		jsFunc(t, html, "stageTrackerChipsHtml"),
+		jsFunc(t, html, "stageTrackerModsText"),
 	}, "\n") + `
 const item = { stage: 10, modifiers: ['regressed'], regressed_from: 40, regressed_to: 20, regressed_at: '2026-10-22T12:44:59Z', regressed_reason: 'live issue claim' };
 const text = stageTrackerRegressionText(item, 0);
@@ -98,12 +97,10 @@ assert.strictEqual(stageTrackerRegressionText({ stage: 72, modifiers: ['regresse
 // Not regressed → nothing.
 assert.strictEqual(stageTrackerRegressionText({ stage: 10, modifiers: ['stalled'], regressed_from: 40 }, 0), '');
 assert.strictEqual(stageTrackerRegressionText({ stage: 10, modifiers: ['regressed'] }, 0), '');
-// The pill carries the text as its title; a plain pill has none.
-const pill = stageTrackerChipsHtml(item);
-assert.ok(pill.includes('title="regressed: 040 Covered by PR → 020 Claimed at T'), pill);
-assert.ok(pill.includes('because live issue claim'), pill);
-assert.ok(!stageTrackerChipsHtml({ stage: 10, modifiers: ['stalled'] }).includes('title='));
-// Hive-handled: muted "stage reset" pill, never the red regressed look, and it says so on hover.
+// The row draws no pill for it; the hover words carry the text.
+assert.strictEqual(stageTrackerChipsHtml(item), '');
+assert.ok(stageTrackerModsText(item).includes(stageTrackerRegressionText(item, Date.now())), stageTrackerModsText(item));
+// Hive-handled: the words are "stage reset", and they say no action is needed.
 const handledCases = [
   { name: 'actionable', item: item },
   // hivecommons/hive#17335: a fall caused by a new push names its cause.
@@ -115,16 +112,11 @@ const handledCases = [
 ];
 for (const c of handledCases) {
   assert.ok(stageTrackerRegressionHandled(c.item), c.name);
-  const h = stageTrackerChipsHtml(c.item);
-  assert.ok(h.includes(STAGE_TRACKER_HANDLED_NOTE), c.name + ': ' + h);
-  if (c.item.modifiers.length === 1) {
-    assert.ok(h.includes('ham-mod-regressed ham-mod-handled') && h.includes('>' + (c.text || STAGE_TRACKER_HANDLED_TEXT) + '<'), c.name + ': ' + h);
-    assert.ok(!h.includes('stage ↓'), c.name + ': the pill is words, not a glyph: ' + h);
-  } else {
-    assert.ok(!h.includes('ham-mod-regressed') && h.includes('ham-mod-draft') && h.includes(' +1<'), c.name + ' yields the lead pill: ' + h);
-  }
+  const h = stageTrackerModsText(c.item);
+  assert.strictEqual(stageTrackerChipsHtml(c.item), '', c.name + ' draws no pill');
+  assert.ok(h.startsWith(c.text || STAGE_TRACKER_HANDLED_TEXT) && h.includes(STAGE_TRACKER_HANDLED_NOTE), c.name + ': ' + h);
 }
-// A human gate keeps the red "regressed" pill: a human-gated stage or a human-call modifier.
+// A human gate keeps the word "regressed": a human-gated stage or a human-call modifier.
 const redCases = [
   { name: 'needs decision stage', item: { stage: 85, modifiers: ['regressed'], regressed_from: 100 } },
   { name: 'returned to contributor', item: { stage: 72, modifiers: ['regressed'], regressed_from: 100 } },
@@ -133,8 +125,9 @@ const redCases = [
 ];
 for (const c of redCases) {
   assert.ok(!stageTrackerRegressionHandled(c.item), c.name);
-  const h = stageTrackerChipsHtml(c.item);
-  assert.ok(h.includes('ham-mod-regressed') && !h.includes('ham-mod-handled') && h.includes('>regressed'), c.name + ': ' + h);
+  const h = stageTrackerModsText(c.item);
+  assert.ok(h.startsWith('regressed'), c.name + ': ' + h);
+  assert.ok(!stageTrackerChipsHtml(c.item).includes('regressed'), c.name + ' draws no pill');
   assert.ok(!h.includes(STAGE_TRACKER_HANDLED_NOTE), c.name + ': ' + h);
 }
 `

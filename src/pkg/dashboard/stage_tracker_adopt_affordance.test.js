@@ -33,9 +33,7 @@ function load() {
   const ctx = vm.createContext({
     console,
     esc,
-    stageTrackerPresenceInPillHtml: (item, text) => `<span class="ham-presence ham-presence-offline"></span>${esc(text)}`,
     stageTrackerPresenceTip: () => '',
-    stageTrackerReworkJoinTip: (tip) => tip,
     stageTrackerReworkSuffix: (text) => text,
     stageTrackerRefOf: item => item.repo + '#' + item.number,
     stageTrackerItemKey: item => item.repo + '/' + item.kind + '/' + item.number,
@@ -60,8 +58,6 @@ function load() {
     ['tracker-words', 'stageTrackerActionToneClass'],
     ['tracker-words', 'stageTrackerAdoptionQueued'],
     ['tracker-words', 'stageTrackerAdoptionChipText'],
-    ['tracker-words', 'stageTrackerAdoptPillHtml'],
-    ['tracker-words', 'stageTrackerAdoptionChipHtml'],
     ['tracker-actions', 'stageTrackerLeadPillHtml'],
     ['tracker-actions', 'stageTrackerMenuTextHtml'],
     ['tracker-actions', 'stageTrackerMenuItemHtml'],
@@ -90,7 +86,7 @@ test('one word: the shared adopt label and both decision ids agree', () => {
   assert.equal(ctx.stageTrackerAdoptAction({ id: 'decide:reroute' }), false);
 });
 
-test('one presence predicate: the chip exists for both payload spellings and neither when spent', () => {
+test('one presence predicate: the offer exists for both payload spellings and neither when spent', () => {
   assert.equal(ctx.stageTrackerAdoptNowOffered(byPolicy), true);
   assert.equal(ctx.stageTrackerAdoptNowOffered(byTakeover), true);
   assert.equal(ctx.stageTrackerAdoptNowOffered(waiting), false);
@@ -98,18 +94,9 @@ test('one presence predicate: the chip exists for both payload spellings and nei
   assert.equal(ctx.stageTrackerAdoptNowOffered({ kind: 'pr', takeover: { adopt_now: false, adopt_now_reason: 'release the hold first' } }), false);
 });
 
-test('one chip: the badge draws the shared word and class for both spellings', () => {
-  for (const [name, item] of [['policy', byPolicy], ['takeover', byTakeover]]) {
-    const html = ctx.stageTrackerAdoptionChipHtml(item);
-    assert.ok(html.includes('class="ham-badge ham-adopt"'), name + ': the one chip class: ' + html);
-    assert.ok(html.includes('>' + ctx.STAGE_TRACKER_ADOPT_LABEL + '<'), name + ': the one word: ' + html);
-    assert.ok(!html.includes('ham-badge-adoption') && !html.includes('adopt?'), name + ': no second adopt chip: ' + html);
-  }
-  assert.ok(!ctx.stageTrackerAdoptionChipHtml(waiting).includes('ham-adopt'), 'a waiting row keeps its status chip, not the offer');
-  assert.ok(ctx.stageTrackerAdoptionChipHtml(waiting).includes('ham-badge-adoption'), 'the status chip keeps the warn tint');
-  assert.equal(ctx.stageTrackerAdoptionChipHtml({ kind: 'pr', repo: 'o/r', number: 9 }), '');
-  // The plain-chip aria-label reads the constant, not a second literal.
-  assert.ok(ctx.stageTrackerAdoptionChipHtml(byPolicy).includes('aria-label="Adopt now — waiting on @ann'), 'the pill aria-label reads the shared word: ' + ctx.stageTrackerAdoptionChipHtml(byPolicy));
+test('one hover word: the row facts name the offer with the shared label, a waiting row with its wait', () => {
+  assert.equal(ctx.stageTrackerAdoptionChipText(byPolicy), ctx.STAGE_TRACKER_ADOPT_LABEL);
+  assert.equal(ctx.stageTrackerAdoptionChipText(waiting), 'waiting on @cid');
 });
 
 test('one inline button: the shared word, tone and class family', () => {

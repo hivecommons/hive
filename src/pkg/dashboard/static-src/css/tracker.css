@@ -164,8 +164,6 @@
     .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
     .ham-head-cols .ham-seg.ham-head-pr { grid-column: var(--ham-pr-start) / -2; grid-row: 1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; overflow: visible; padding: 0; }
     .ham-head-cols .ham-seg.ham-head-pr > .ham-linked-ico { flex: 0 0 auto; }
-    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage, .ham-head-cols .ham-seg.ham-head-pr > .ham-adopted-from { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
-    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage > .ham-author-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
     /* The PR ref shares the first line with the right-anchored pills: it
        grows into the free space but keeps a readable floor, so pills wrap
        under it only when the line is genuinely full. */
@@ -228,14 +226,6 @@
        reflows when a face replaces the glyph; this only makes the picture round
        and cropped. Tokens only: no literal colour (ADR-0018). */
     .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
-    /* Producer chip: who produced the item, a person or a relay session under
-       the same contributor id (actor_kind). Unknown is deliberately quiet and
-       outlined, never one of the two colours, so it can't read as a guess. */
-    .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
-    .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
-    .ham-producer-human .ham-producer-ico { color: var(--cyan); }
-    .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
@@ -251,20 +241,9 @@
     .ham-issue-closed .ham-kind-ico { opacity: 0.55; }
     .ham-issue-closed .ham-ref, .ham-issue-closed .ham-title { color: var(--text-faint); text-decoration: line-through; }
     .ham-issue-closed .ham-no-issue-t { text-decoration: none; }
-    .ham-issue-closed-chip { flex: 0 0 auto; margin-left: var(--sp-1); }
-    /* The closed issue's chip may link to the merged PR that closed it ("closed by #N"); a not-planned close adds an italic "may be moot" chip. */
-    .ham-issue-closed a.ham-issue-closed-chip { color: var(--text-faint); text-decoration: none; }
-    .ham-issue-closed a.ham-issue-closed-chip:hover { color: var(--text); }
-    .ham-issue-closed .ham-closed-not-planned { color: var(--text-faint); font-style: italic; }
     /* Issue slot naming an issue the PR only refers to (`Refs #N`, a `(#N, part 1)` title): a muted "refs" chip tells it from a closing link. */
     .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
     .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
-    /* Role credit badges (hivecommons/hive#23629): one per role, in order,
-       separated by a quiet dot; the glyph tells the roles apart. */
-    .ham-credits { flex: 0 0 auto; display: inline-flex; align-items: baseline; white-space: nowrap; }
-    .ham-credit { font-family: var(--font-mono); }
-    .ham-credit-ico { margin-right: 0.25em; }
-    .ham-credit-sep { color: var(--text-muted); }
     /* Repo chip before the number: monospace, tinted per repo from the
        --ham-repo-tint-N palette (slot = string hash), muted for the primary
        repo; a button that sets the Repo filter. Owner/repo rides its title. */
@@ -319,13 +298,6 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
-    /* The merge train's plain state beside its rail: the border wears the
-       train's own accent (--ham-train-accent from .ham-row.ham-train) so the
-       chip and the rail read as one train, while the words keep the row's
-       text colour; a state a person must resolve (a rebase the train gave up
-       on) reads in the error colour. Tokens only. */
-    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
-    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
@@ -342,8 +314,6 @@
     .ham-preparation-node:focus-visible { outline: var(--focus-ring-width) solid var(--ham-train-accent); outline-offset: var(--sp-1); }
     .ham-row.ham-preparation-gap::before, .ham-sub.ham-preparation-member.ham-preparation-gap::before { border-left-style: dashed; }
     .ham-preparation-unverified > .ham-strip-row > .ham-preparation-node::after { background: var(--bg); box-shadow: 0 0 0 var(--line-width) var(--ham-train-accent); }
-    .cue-event.ham-preparation-comment { animation: none; }
-    .cue-event.ham-human-context { animation: none; }
     /* Mixed issue trees keep their existing children; only actual prep PRs
        receive a rail, at the original gutter offset minus the parent inset. */
     .ham-row > .ham-preparation-head { margin-left: calc(-1 * var(--sp-2)); }
@@ -374,8 +344,6 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
-    /* A model-owned row whose profile no hive agent fills (hivecommons/hive issue 18690). */
-    .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
     .ham-gd { display: inline-block; width: 0.45em; height: 15%; border-radius: var(--sp-1); background: color-mix(in srgb, var(--text-faint) 35%, transparent); }
     .ham-gd-1 { height: 35%; background: color-mix(in srgb, var(--amber) 55%, transparent); }
@@ -384,96 +352,19 @@
     .ham-gd-4 { height: 100%; background: var(--amber); }
     .ham-badges { position: absolute; right: calc(4em + var(--sp-3)); top: 0; display: inline-flex; gap: var(--sp-2); }
     .ham-badge { display: inline-block; font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-3); border-radius: var(--r-pill); border: var(--line-width) solid var(--line-subtle); color: var(--text-faint); white-space: nowrap; }
-    a.ham-badge-mod { color: var(--text-faint); text-decoration: none; }
-    a.ham-badge-mod:hover { text-decoration: underline; }
-    .ham-badge-mod.ham-mod-stalled, .ham-badge-mod.ham-mod-regressed { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
-    /* A regression the hive is already working through: muted, never red. */
-    .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
-    .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    /* hive:unauthorized — the App lacks a permission for the next step; muted, never red: a person must take the step. */
-    .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
-    .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
-    /* "Did I act on this?" badge (operator_actions.go): the history mark
-       (clock + counter-clockwise arrow) with the count of recorded actions,
-       a filled neutral pill once an action is recorded — never the green
-       "ok" ✓, which read as "done", nor the brand amber, which is the stuck
-       state — amber when the row has not moved since, red when the action
-       failed, dotted while the hive is still deciding. It rides the
-       shared .config-info tooltip portal, so the circle recipe is undone
-       here in favour of the pill. */
-    .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
-    .config-info.ham-acted:hover, .config-info.ham-acted:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
-    .config-info.ham-acted .ham-history-ico { width: 11px; height: 11px; stroke-width: 1.8; }
-    .ham-acted-n { font-variant-numeric: tabular-nums; line-height: 1; }
     /* Unmerged cap chevron and the column header: the muted outline says
        "history lives here" without claiming anything passed. */
     .ham-seg.cap.todo .ham-history-ico { opacity: 0.9; }
     .ham-history-head { cursor: help; }
-    .config-info.ham-acted.ham-acted-stuck { background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
-    .config-info.ham-acted.ham-acted-stuck:hover, .config-info.ham-acted.ham-acted-stuck:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
-    .config-info.ham-acted.ham-acted-failed { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red); }
-    .config-info.ham-acted.ham-acted-failed:hover, .config-info.ham-acted.ham-acted-failed:focus-visible { background: var(--red); border-color: var(--red); color: var(--bg); }
-    .config-info.ham-acted.ham-acted-pending { border-style: dotted; color: var(--text-muted); background: transparent; }
-    /* executing: decided, the worker is carrying it out (hivecommons/hive#15188) — dotted
-       green; blocked: a capability gap holds it — dashed amber. */
-    .config-info.ham-acted.ham-acted-executing { border-style: dotted; }
-    .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
-    .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
-    .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
-    /* One-line result of the last row action, shown for ten minutes under
-       the strip (hivecommons/hive#25432); the history badge keeps the
-       full trail. Green while it went through, amber when something is
-       still in the way, red when it failed. */
-    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
-    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
-    .ham-row-result-failed { color: var(--red); }
-    /* The one Sentinel pill (#13535 follow-up): the row's badge position,
-       beside needs rebase / regressed. Danger-tinted from the status token
-       the sentinel pill on the repo card already uses; the info tint marks
-       a trusted-author notice. No other item surface draws a second pill. */
+    /* The "dashboard only" mark in the Sentinel settings table. */
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    /* 072 adoption STATUS chip (maintainer-policy, hive PR 14524): "waiting on
-       @author", "author-owned", "adoption blocked" — a description, not the
-       offer. Warn-tinted. */
-    .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     /* The one adopt offer (2026-12-21): one word from STAGE_TRACKER_ADOPT_LABEL
        and one danger tint from --status-error, whether it draws as the row's
-       badge, its inline lead button, its ⋯ menu item or the dialog primary.
+       inline lead button, its ⋯ menu item or the dialog primary.
        No second adopt variant exists. */
-    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
-    /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
-    .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
-    /* What holds an issue the admission ladder withholds while its stage
-       still reads as workable. Info tone: a fact about the queue, not a call
-       to act on the row. */
-    .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
-    /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
-    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge-supersedes:hover { color: var(--text-muted); }
-    .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
-    /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */
-    .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
-    /* Push progress on the waiting-on pill (hive PR 15784): the wait's age
-       rides last; past dashboard.stage_tracker.waiting_push_stale_h it takes
-       the muted warning tone. "@zoe pushed abc1234 · 2m" links to the commit. */
-    .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
-    /* The viewer's own watch on a PR (hivecommons/hive#25219): a quiet
-       informational badge beside the stage chip, never a nudge. */
-    .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
-    /* "end user": the issue's author is a person the hive classifies as an
-       end user (customers `end-user` tag), and the row is ordered ahead of
-       ordinary work. Non-interactive, so the phone tap-target rules leave it
-       alone; the words carry the meaning, the tint only reinforces it. */
-    .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge-push { text-decoration: none; }
-    .ham-badge-push:hover { color: var(--text-muted); }
     /* Presence indicator on a waiting-on pill (hive PR 15051): who the row
        waits on, drawn as the same glyphs the stage chevrons use — a person
        for a human (nothing more: a human has no presence to report) or the
@@ -493,11 +384,6 @@
     @keyframes ham-presence-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
     @media (prefers-reduced-motion: reduce) { .ham-presence-online .ham-presence-dot { animation: none; } }
     .ham-decision-presence { font-size: var(--fs-xs); color: var(--muted); }
-    /* Reroute pill (hive PR 15038): "● rerouted → @x"; the dot is
-       the target clanker's presence (online = the ready status token). */
-    .ham-badge-reroute { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: var(--sp-1); }
-    .ham-badge-reroute .ham-presence-dot { width: 0.5em; height: 0.5em; border-radius: var(--r-pill); background: var(--text-faint); flex: 0 0 auto; }
-    .ham-badge-reroute.ham-reroute-online .ham-presence-dot { background: var(--status-ok); }
     .ham-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--ham-visible-columns), minmax(0, 1fr)) 4em; gap: var(--sp-1); min-height: 18px; flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); --ham-notch: 8px; --ham-visible-columns: 7; --ham-chevron-text-lines: 1; --ham-chevron-line-height: 1.3; }
     .ham-seg { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 0 var(--sp-4) 0 var(--sp-5); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%, var(--ham-notch) 50%); }
     /* The concurrent CI / Review lanes are chevrons like every other stage
@@ -650,7 +536,6 @@
     .ham-seg.ham-seg.active.ham-settled-current { background: var(--surface-3); color: var(--text); }
     .ham-detour { white-space: normal; overflow-wrap: anywhere; }
     .ham-current-stage { display: none; margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-    .ham-current-stage.ham-review-conversation-blocker { display: block; }
     .ham-active-ico { display: none; }
     .cue-working .ham-seg.active:not(.cap) .ham-active-ico { display: inline-block; margin-right: var(--sp-1); }
     .ham-active-ico-wrap { display: contents; }
@@ -741,7 +626,6 @@
     .ham-notes-add { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-2); }
     .ham-notes-input { flex: 1 1 auto; min-width: 0; resize: vertical; padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-xs); }
     .ham-notes-submit { flex: 0 0 auto; white-space: nowrap; }
-    .ham-adopted-from { color: var(--muted); text-decoration: none; }
     /* The Let hive decide preview. One decision, readable in three seconds
        (operator feedback on the dialog, issue 15397): subject line,
        eyebrow, one bold sentence, one muted why, a short "then" list; the
@@ -801,13 +685,8 @@
        .modal-scroll body): the title sits in that body, so it keeps clear
        of the sheet's ✕ itself. */
     .ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title { padding-right: var(--modal-sheet-close-size); }
-    /* A covered issue's "decision pending on #N" chip goes to the PR's row. */
-    .ham-decision-pending { font-family: inherit; font-size: var(--fs-xs); background: transparent; cursor: pointer; }
-    .ham-decision-pending:hover, .ham-decision-pending:focus-visible { color: var(--text); }
     /* "PR in progress · PR N needs a decision": what the person is wanted for. */
     .ham-human-reason { font-weight: normal; }
-    .ham-lineage { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-1); }
-    .ham-lineage:hover { color: var(--text); }
     .ham-also-closes { color: var(--muted); }
     .ham-also-closes a { color: inherit; text-decoration: none; }
     .ham-also-closes a:hover { color: var(--text); text-decoration: underline; }
@@ -1236,10 +1115,7 @@
     .ham-human-gate .ham-gate-more[aria-expanded="true"] { background: color-mix(in srgb, var(--amber) 22%, transparent); }
     .ham-human-gate.ham-gate-settling { opacity: 0.75; border-style: dashed; }
     .ham-human-gate.ham-gate-settling > .ham-gate-status { color: var(--cue-work); }
-    .ham-human-gate > .ham-gate-wait { display: inline-flex; align-items: center; min-width: 0; padding: 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-gate-menu[hidden] { display: none; }
-    /* The passive "decision pending on #N" chip is a link to the primary row. */
-    .ham-decision-pending[data-ham-scroll-to] { text-decoration: underline dotted; text-underline-offset: var(--sp-1); }
     /* The technical background folds behind one collapsed Details. */
     .ham-decision-details { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
     .ham-decision-details > summary { cursor: pointer; color: var(--text-faint); }
@@ -1319,7 +1195,6 @@
     .ham-pill-sheet .ham-strip-row > .ham-strip, .ham-pill-sheet .ham-strip-row > .ham-since { display: flex; }
     .ham-pill-sheet .ham-strip-row > .ham-strip { display: grid; }
     .ham-pill-sheet .ham-pill-sheet-title { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
-    .ham-pill-sheet .ham-pill-sheet-note { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--amber); }
     .ham-pill-sheet .ham-pill-sheet-caption { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text); }
     .ham-pill-sheet .ham-pill-sheet-tip { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); white-space: pre-line; }
     @media (prefers-reduced-motion: reduce) { .ham-pill.ham-pill-moved { animation: none; } }
@@ -1353,7 +1228,7 @@
          ::before / ::after hit areas pad the tap target back out. */
       #activity-monitor-section .ham-row-head :is(.ham-repo-chip, .ham-base-pill, .ham-badge, .ham-lead-act) { position: relative; display: inline; min-height: 0; min-width: 0; height: auto; padding-block: 0; line-height: inherit; vertical-align: baseline; white-space: nowrap; }
       .ham-row-head .ham-repo-chip::after, .ham-row-head .ham-lead-act::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-6)) 0; }
-      .ham-row-head .ham-ref, .ham-row-head .ham-title, .ham-row-head .ham-pr-ref > *, .ham-row-head .ham-lineage, .ham-row-head .ham-adopted-from { display: inline; white-space: normal; overflow: visible; max-width: none; }
+      .ham-row-head .ham-ref, .ham-row-head .ham-title, .ham-row-head .ham-pr-ref > * { display: inline; white-space: normal; overflow: visible; max-width: none; }
       .ham-row-head .ham-ref, .ham-row-head .ham-pr-num, .ham-row-head .ham-repo-chip { margin-right: var(--sp-2); }
       .ham-row-head .ham-title { color: var(--text); }
       .ham-row-head .ham-no-issue-t, .ham-row-head .ham-linked-ico { display: none; }
@@ -1636,10 +1511,6 @@
       .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
-      /* The end-user mark rides the state line, at the phone pill scale and
-         never wider than the line; non-interactive, so it adds no target. */
-      .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
-      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }

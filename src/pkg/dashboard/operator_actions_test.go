@@ -329,9 +329,8 @@ func stageTrackerAdoptLabelJS(t *testing.T, html string) string {
 	return "globalThis.STAGE_TRACKER_ADOPT_LABEL = globalThis.STAGE_TRACKER_ADOPT_LABEL || " + expr + ";"
 }
 
-// stageTrackerActedJS lifts the "did I act on this?" badge helpers the row
-// renderer and the filter call (operator_actions.go payload fields). Callers
-// lift STAGE_TRACKER_ICONS themselves: the history badge draws from it.
+// stageTrackerActedJS lifts the "did I act on this?" helpers the row hover
+// and the filter call (operator_actions.go payload fields).
 func stageTrackerActedJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
@@ -340,8 +339,6 @@ func stageTrackerActedJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_STATES"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_FILTERS"),
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_STUCK_DEFAULT_S"),
-		jsConstLine(t, html, "STAGE_TRACKER_HISTORY_ICON"),
-		jsConstLine(t, html, "STAGE_TRACKER_ACTED_GLYPH"),
 		jsConstBlock(t, html, "STAGE_TRACKER_ACTED_PLAIN"),
 		jsFunc(t, html, "stageTrackerActedLabel"),
 		jsFunc(t, html, "stageTrackerActedSource"),
@@ -353,7 +350,6 @@ func stageTrackerActedJS(t *testing.T, html string) string {
 		jsConstLine(t, html, "STAGE_TRACKER_ACTED_OPTION_ID"),
 		jsFunc(t, html, "stageTrackerActedOptions"),
 		jsFunc(t, html, "stageTrackerActedTip"),
-		jsFunc(t, html, "stageTrackerActedBadgeHtml"),
 		jsFunc(t, html, "stageTrackerActedMatches"),
 	}, "\n")
 }

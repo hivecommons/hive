@@ -160,45 +160,6 @@ func TestStageTrackerWithheldPill(t *testing.T) {
 	}
 }
 
-// TestStageTrackerRowPillsJS runs the chip renderer: one pill names the
-// blocker, and the modifier or Sentinel pill that says the same steps aside or
-// stands for it.
-func TestStageTrackerRowPillsJS(t *testing.T) {
-	html := indexHTML(t)
-	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+"\n"+strings.Join([]string{
-		jsConstLine(t, html, "STAGE_TRACKER_BLOCKER_MODS"),
-		jsConstLine(t, html, "STAGE_TRACKER_BLOCKER_OWN_PILL"),
-		jsFunc(t, html, "stageTrackerMergeBlockerShown"),
-		jsFunc(t, html, "stageTrackerMergeBlockerHtml"),
-		jsFunc(t, html, "stageTrackerWithheldChipHtml"),
-	}, "\n")+stageTrackerRowsFixtureJS+`
-const pr = (over) => Object.assign({ repo: 'acme/api', number: 312, kind: 'pr', stage: 80, head: 'abc', modifiers: [] }, over);
-const blockers = h => (h.match(/data-ham-merge-blocker="([^"]*)"/g) || []);
-let h = stageTrackerChipsHtml(pr({ merge_blocker: { kind: 'needs-human', text: 'held by the needs-human label · remove it to merge' } }), { gate: true });
-assert.strictEqual(blockers(h).length, 1, h);
-assert.ok(h.includes('>held by the needs-human label · remove it to merge<'), h);
-// The conflict is said once.
-const conflict = { kind: 'conflict', text: 'conflicts with main · rebase it to merge' };
-h = stageTrackerChipsHtml(pr({ modifiers: ['needs-rebase'], merge_blocker: conflict }), {});
-assert.ok(blockers(h).length === 1 && !h.includes('ham-mod-needs-rebase'), h);
-h = stageTrackerChipsHtml(pr({ modifiers: ['needs-rebase'] }), {});
-assert.ok(!blockers(h).length && h.includes('ham-mod-needs-rebase'), 'without a finished review the pill stays: ' + h);
-// The Sentinel pill is itself the reason; while it is deferred the blocker speaks.
-const alert = { sentinel_alert: true, merge_blocker: { kind: 'sentinel', text: 'held by the sentinel alert · a person must press Confirm safe' } };
-h = stageTrackerChipsHtml(pr(alert), { gate: true });
-assert.ok(!blockers(h).length && h.includes('ham-badge-sentinel'), h);
-h = stageTrackerChipsHtml(pr(Object.assign({ stage: 60, deferred_modifiers: ['sentinel'] }, alert)), { gate: true });
-assert.ok(blockers(h).length === 1 && !h.includes('ham-badge-sentinel'), h);
-// An issue that draws its covering PR wears no withheld pill, whatever the payload says.
-const withheld = { reason: 'in_flight', short: 'already in flight', pill: 'an agent is working on it · free again when that session ends' };
-const issue = { repo: 'acme/api', number: 300, kind: 'issue', stage: 10, modifiers: [], withheld };
-assert.ok(stageTrackerWithheldChipHtml(issue).includes('>an agent is working on it · free again when that session ends<'));
-assert.strictEqual(stageTrackerWithheldChipHtml(Object.assign({}, issue, { linked_prs: [{ number: 312 }] })), '');
-assert.strictEqual(stageTrackerWithheldChipHtml(Object.assign({}, issue, { withheld: Object.assign({}, withheld, { pill: '' }) })), '');
-assert.ok(!stageTrackerWithheldChipHtml(issue).includes('held back'));
-`)
-}
-
 // TestOneTermMergeTrain keeps the retired name of the merge train out of every
 // text a person reads (the owner's ruling, hivecommons/hive#26259): dashboard
 // sources, Go captions and docs.

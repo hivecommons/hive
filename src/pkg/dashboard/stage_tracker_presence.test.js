@@ -29,7 +29,6 @@ const src = [
   pick(/const STAGE_TRACKER_ADOPTION_QUEUED_CHIP = [^\n]*\n/, 'STAGE_TRACKER_ADOPTION_QUEUED_CHIP'),
   pick(/function stageTrackerAdoptionQueued\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptionQueued'),
   pick(/function stageTrackerAdoptionChipText\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptionChipText'),
-  pick(/function stageTrackerAdoptionChipHtml\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerAdoptionChipHtml'),
   pick(/const STAGE_TRACKER_ICONS = \{[\s\S]*?\n    \};\n/, 'STAGE_TRACKER_ICONS'),
   pick(/function stageTrackerIcon\(key, cls, label\) \{[\s\S]*?\n    \}\n/, 'stageTrackerIcon'),
   pick(/const STAGE_TRACKER_PRESENCE_STATES = \[[^\n]*\];/, 'STAGE_TRACKER_PRESENCE_STATES'),
@@ -40,9 +39,7 @@ const src = [
   pick(/function stageTrackerPresenceTip\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceTip'),
   pick(/function stageTrackerPresenceAria\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceAria'),
   pick(/function stageTrackerPresenceDotHtml\(item, nowMs\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceDotHtml'),
-  pick(/function stageTrackerPresenceInPillHtml\(item, text\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceInPillHtml'),
   pick(/function stageTrackerPresenceChipText\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceChipText'),
-  pick(/function stageTrackerPresenceChipHtml\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerPresenceChipHtml'),
   pick(/const STAGE_TRACKER_REWORK_WORDS = [^\n]*\n/, 'STAGE_TRACKER_REWORK_WORDS'),
   pick(/function stageTrackerReworkOf\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerReworkOf'),
   pick(/function stageTrackerReworkWord\(item\) \{[\s\S]*?\n    \}\n/, 'stageTrackerReworkWord'),
@@ -64,7 +61,7 @@ const stubs = `
   Date.now = () => ${NOW};
 `;
 const api = new Function(stubs + src + `; return { of: stageTrackerPresenceOf, tip: stageTrackerPresenceTip, aria: stageTrackerPresenceAria, dot: stageTrackerPresenceDotHtml,
-  inPill: stageTrackerPresenceInPillHtml, chipText: stageTrackerPresenceChipText, chip: stageTrackerPresenceChipHtml, adoptionChip: stageTrackerAdoptionChipHtml, adoptionChipText: stageTrackerAdoptionChipText, reworkTip: stageTrackerReworkTip, icons: STAGE_TRACKER_ICONS };`)();
+  chipText: stageTrackerPresenceChipText, adoptionChipText: stageTrackerAdoptionChipText, reworkTip: stageTrackerReworkTip, icons: STAGE_TRACKER_ICONS };`)();
 // Collapse an inline SVG's body so the surrounding markup can be matched exactly.
 const flat = (h) => h.replace(/<svg ([^>]*)>[\s\S]*?<\/svg>/g, '<svg $1></svg>');
 
@@ -120,26 +117,10 @@ test('human: the person glyph and the handle only — no dot, no "(human · no c
   assert.ok(!dot.includes('ham-presence-dot'), 'a human carries no state dot');
   assert.match(dot, /aria-label="@zoe: human — human availability is unknown; waiting for a human reply"/);
   assert.strictEqual(api.chipText(human), 'waiting on @zoe to push', "a person's own PR says what the hive waits for");
-  const chip = api.chip(human);
-  assert.match(chip, /^<span class="ham-badge ham-badge-waiting" title="Waiting on @zoe \(human\) — human availability is unknown; waiting for a human reply" aria-label="Waiting on @zoe \(human\) — human availability is unknown; waiting for a human reply">/);
-  assert.match(flat(chip), /waiting on <span class="ham-presence ham-presence-unknown ham-presence-human"[^>]*><svg [^>]*><\/svg><\/span>@zoe to push<\/span>$/);
-  assert.ok(!chip.includes('no clanker'));
   // An unregistered clanker (another hive's PR) is unknown too — robot head + hollow ring — and adoption's clock runs.
   const foreign = { presence: { login: 'bot-x', state: 'unknown', kind: 'clanker', since: iso(NOW - 10 * MIN), next: 'adopt', adopt_at: iso(NOW + 5 * MIN) } };
   assert.strictEqual(api.tip(foreign, NOW), "Waiting on @bot-x's clanker (not registered here) — hive will adopt at 14:37 UTC (in 5m)");
   assert.match(flat(api.dot(foreign, NOW)), /class="ham-presence ham-presence-unknown ham-presence-clanker"[^>]*><svg [^>]*><\/svg><i class="ham-presence-dot"><\/i><\/span>$/);
-});
-
-test('the indicator sits inside the adoption pill just before the @login and its line joins the tooltip', () => {
-  const chip = api.adoptionChip(offline14524);
-  assert.match(chip, /^<span class="ham-badge ham-badge-adoption" title="waiting on @hanthor \(offline 26h, 2 nudges\) · Waiting on @hanthor's clanker \(offline 26h\) — hive will adopt at 15:10 UTC \(in 38m\)"/);
-  assert.match(chip, /aria-label="Adoption — waiting on @hanthor \(offline 26h, 2 nudges\) · Waiting on @hanthor's clanker \(offline 26h\)/);
-  assert.match(flat(chip), />waiting on <span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*><svg [^>]*><\/svg><i class="ham-presence-dot"><\/i><\/span>@hanthor<\/span>$/);
-  // A 071 row has no adoption line: the muted waiting pill carries the dot instead, never both.
-  assert.strictEqual(api.chip(offline14524), '', 'no second pill beside the adoption one');
-  assert.match(flat(api.chip(online14989)), /^<span class="ham-badge ham-badge-waiting" [^>]*>waiting on <span class="ham-presence ham-presence-online ham-presence-clanker"[^>]*><svg [^>]*><\/svg><i class="ham-presence-dot"><\/i><\/span>@Danathar<\/span>$/);
-  // Text naming nobody gets the indicator in front.
-  assert.match(flat(api.inPill(online14989, 'adopt?')), /^<span class="ham-presence ham-presence-online ham-presence-clanker"[^>]*><svg [^>]*><\/svg><i class="ham-presence-dot"><\/i><\/span>adopt\?$/);
 });
 
 test('rows without presence, or with a malformed one, render as before', () => {
@@ -149,14 +130,10 @@ test('rows without presence, or with a malformed one, render as before', () => {
   assert.strictEqual(api.of(null), null);
   assert.strictEqual(api.tip({ kind: 'pr' }, NOW), '');
   assert.strictEqual(api.dot({}, NOW), '');
-  assert.strictEqual(api.chip({ kind: 'pr', stage: 71 }), '');
-  assert.strictEqual(api.inPill({}, 'waiting on @x'), 'waiting on @x');
+  assert.strictEqual(api.chipText({ kind: 'pr', stage: 71 }), '');
   // Unknown words fall back safely.
   const odd = api.of({ presence: { login: 'q', state: 'asleep', kind: 'robot', next: 'later' } });
   assert.deepStrictEqual([odd.state, odd.kind, odd.next], ['unknown', 'human', 'wait']);
-  // The adoption pill without presence is unchanged.
-  const bare = { kind: 'pr', adoption: { author: 'hanthor', text: 'waiting on @hanthor (online, 1 nudge)' } };
-  assert.strictEqual(api.adoptionChip(bare), '<span class="ham-badge ham-badge-adoption" title="waiting on @hanthor (online, 1 nudge)" aria-label="Adoption — waiting on @hanthor (online, 1 nudge)">waiting on @hanthor</span>');
 });
 
 test('human presence stays unknown even if old payload carries agent heartbeat, offline age or adopt-at', () => {
@@ -198,9 +175,6 @@ const pushed16615 = { repo: 'hivecommons/hive', number: 16615, kind: 'pr', stage
 test('#16615: a pushed, green head waits on the hive reviewer, not the clanker that pushed it', () => {
   assert.strictEqual(api.adoptionChipText(pushed16615), 'waiting on 🐝 hive reviewer · re-review of d88928e');
   assert.strictEqual(api.chipText(pushed16615), 'waiting on 🐝 hive reviewer · re-review of d88928e');
-  const chip = api.adoptionChip(pushed16615);
-  assert.match(chip, />waiting on 🐝 hive reviewer · re-review of d88928e</, 'pill text as rendered');
-  assert.doesNotMatch(chip, /ham-presence-dot|@thatguywob · re-review/, 'no author presence glyph, no author attribution on the pill');
   assert.match(api.reworkTip(pushed16615, NOW), /@thatguywob pushed a new head .* · hive reviewer owes the re-review of d88928e$/);
   // Older servers without owed_by: the same answer from the activities.
   const legacy = { ...pushed16615, rework: { ...pushed16615.rework, owed_by: undefined } };
@@ -215,6 +189,4 @@ test('#16615: the author keeps the pill only when the pushed head asks them for 
   assert.strictEqual(owes({ reason: 'conflicting', rebase: { attempt: 1, max: 2 } }), 'waiting on 🐝 hive reviewer · re-review of d88928e', 'the hive rebasing it is the hive\'s move');
   assert.strictEqual(api.adoptionChipText({ ...pushed16615, rework: { ...pushed16615.rework, owed_by: 'author' } }), 'waiting on @thatguywob · re-review pending', 'the server\'s word wins over the activities');
   assert.strictEqual(api.adoptionChipText({ ...pushed16615, rework: { ...pushed16615.rework, owed_by: undefined, state: 'acknowledged' } }), 'waiting on @thatguywob · acknowledged', 'before the push the author owes the rework');
-  const authorChip = api.adoptionChip({ ...pushed16615, rework: { ...pushed16615.rework, owed_by: undefined }, ci_activity: { head: head16615, state: 'failing' } });
-  assert.match(authorChip, /ham-presence-dot/, 'the author pill keeps its presence glyph');
 });

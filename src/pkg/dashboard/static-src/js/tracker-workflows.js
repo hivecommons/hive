@@ -86,10 +86,6 @@
         : 'It waits for an owner: use Send to ' + t.profile + ' in this row\'s ⋯ menu.';
       return { profile: t.profile, word: 'not started: ' + t.profile, tip: 'Hand-off not started: ' + String(h.reason || (String(h.agent || 'the agent') + ' did not act')) + '. ' + next };
     }
-    function stageTrackerWorkflowGapHtml(item, workflows) {
-      const g = stageTrackerWorkflowGapOf(item, workflows);
-      return g ? `<span class="ham-badge ham-badge-wf-gap" title="${esc(g.tip)}">${esc(g.word)}</span>` : '';
-    }
 
     // Pure: the ⋯ menu entry for that hand-off — owner only, since it
     // kicks an agent with a prompt.
@@ -191,7 +187,7 @@
     // Done and todo chevrons wear the column's icon alone (the label is
     // the header's and the hover's; in a chevron it only clipped); the
     // active one leads its word with the icon (hivecommons/hive#18033).
-    function stageTrackerWorkflowStripItems(item, wf, stages) {
+    function stageTrackerWorkflowStripItems(item, wf, stages, facts) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
       let at = stageTrackerWorkflowColumnIndex(wf, cur);
@@ -207,9 +203,10 @@
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
           : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
+        const hover = state === 'active' && facts ? tip + ' · ' + facts : tip;
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
-        return `<li class="${cls}" title="${esc(tip)}">${inner}</li>`;
+        return `<li class="${cls}" title="${esc(hover)}">${inner}</li>`;
       }).join('');
     }

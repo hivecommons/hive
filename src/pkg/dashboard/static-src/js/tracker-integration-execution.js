@@ -8,7 +8,7 @@
         : null;
     }
 
-    function stageTrackerExecutionHtml(item) {
+    function stageTrackerExecutionText(item) {
       const view = _stageTrackerExecution;
       if (!view || !item || item.kind !== 'pr' || !item.head || !item.base_ref) return '';
       const candidate = view.candidates.find(entry => {
@@ -27,8 +27,7 @@
       const text = kind + ' ' + state + ' · ordered prefix ' + (candidate.members || []).length
         + (state === 'passed' ? ' · live merge guards still required' : '')
         + (view.mode === 'advisory' ? ' · advisory, no writer' : '');
-      const detail = text + ' · ' + members + ' · subject ' + candidate.subject_id
+      return text + ' · ' + members + ' · subject ' + candidate.subject_id
         + ' · tested ' + (candidate.tested_commit || 'unknown') + ' · ' + (candidate.reason || '')
         + ' · runtime ' + (view.runtime_version || 'unknown') + ' · source/image unknown';
-      return `<div class="cue-event" data-integration-subject="${esc(candidate.subject_id)}"><span class="cue-event-body" title="${esc(detail)}">${esc(text)}</span></div>`;
     }

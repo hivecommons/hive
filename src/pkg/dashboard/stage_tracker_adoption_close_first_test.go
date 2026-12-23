@@ -183,14 +183,13 @@ func TestStageTrackerSupersedesIndex(t *testing.T) {
 	}
 }
 
-// The SPA draws the trace as one muted chip on the live PR's row (and its
-// sub-row), linking to the closed original; nothing without `supersedes`.
-func TestStageTrackerSupersedesChipJS(t *testing.T) {
+// The SPA names the closed original in the hover of the live PR's row (and its
+// sub-row); nothing without `supersedes`.
+func TestStageTrackerSupersedesTipJS(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		".ham-badge-supersedes {",
 		"supersedes: lp.supersedes || null",
-		"stageTrackerSupersedesChipHtml(item, Date.now())",
+		"stageTrackerSupersedesTip(shown, nowMs)",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -201,19 +200,14 @@ func TestStageTrackerSupersedesChipJS(t *testing.T) {
 		jsFunc(t, html, "esc"),
 		jsFunc(t, html, "stageTrackerAgoText"),
 		jsFunc(t, html, "stageTrackerSupersedesTip"),
-		jsFunc(t, html, "stageTrackerSupersedesChipHtml"),
 		jsFunc(t, html, "stageTrackerLinkedPRItem"),
 		jsFunc(t, html, "stageTrackerLinkedPROpen"),
 		"const STAGE_TRACKER_TERMINAL = 100;",
 		`
 const nowMs = Date.parse('2026-10-29T02:30:00Z');
 const live = { kind: 'pr', repo: 'hivecommons/hive', number: 15247, stage: 70, supersedes: { number: 15184, url: 'https://github.com/hivecommons/hive/pull/15184', closed_at: '2026-10-29T02:14:00Z' } };
-const chip = stageTrackerSupersedesChipHtml(live, nowMs);
-assert.ok(chip.includes('>supersedes #15184<'), chip);
-assert.ok(chip.includes('href="https://github.com/hivecommons/hive/pull/15184"'), chip);
-assert.ok(chip.includes('closed 16m ago'), chip);
-assert.ok(chip.includes('ham-badge-supersedes'), chip);
-assert.strictEqual(stageTrackerSupersedesChipHtml({ kind: 'pr', number: 1 }, nowMs), '');
+assert.strictEqual(stageTrackerSupersedesTip(live, nowMs), 'Replaces #15184 (closed 16m ago)');
+assert.strictEqual(stageTrackerSupersedesTip({ kind: 'pr', number: 1 }, nowMs), '');
 assert.ok(stageTrackerSupersedesTip({ supersedes: { number: 7, open: true } }, nowMs).includes('left open'));
 const issue = { kind: 'issue', repo: 'hivecommons/hive', number: 15183, linked_prs: [Object.assign({ title: 'docs' }, live)] };
 const sub = stageTrackerLinkedPRItem(issue, issue.linked_prs[0]);

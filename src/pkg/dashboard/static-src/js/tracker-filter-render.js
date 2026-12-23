@@ -91,7 +91,6 @@
         + '</span>';
     }
     function stageTrackerTickClock() {
-      if (typeof stageTrackerRowResultExpire === 'function') stageTrackerRowResultExpire(document, Date.now());
       // The line lives in the attention block on desktop and in the sticky
       // bar's slot on a phone; one class query covers both hosts.
       const fresh = document.querySelector('.ham-fresh-age');

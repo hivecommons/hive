@@ -680,15 +680,6 @@
         ? { id: 'unwatch', label: 'Unwatch', hint: 'stop the notices for this PR', enabled: true, why: '' }
         : { id: 'watch', label: 'Watch', hint: 'notify me when this PR changes', enabled: true, why: '' };
     }
-    // Pure: the eye badge beside a row's chips on a PR this viewer watches.
-    // Its hover says how to stop, since the action lives in ⋯.
-    function stageTrackerWatchBadgeHtml(item) {
-      if (!stageTrackerWatched(item)) return '';
-      const ref = stageTrackerRefOf(item);
-      const tip = 'You watch ' + ref + ': Hive sends you its enabled PR notices for it until it merges or closes. Unwatch it from the row\'s ⋯ menu.';
-      const eye = typeof stageIconHtml === 'function' ? stageIconHtml('eye', 'ham-ico') : '';
-      return `<span class="ham-badge ham-watch-eye" role="img" title="${esc(tip)}" aria-label="${esc('Watching ' + ref)}">${eye}<span>watching</span></span>`;
-    }
     // Pure: where a PR's diff is reviewed on GitHub — the pull page's Files
     // tab when the row carries a pull URL, else the URL itself ('' when the
     // row has none). The 090 row's "Review on GitHub" target.
@@ -988,17 +979,9 @@
     function stageTrackerLeadPillHtml(item, a) {
       if (!a) return '';
       // The covering PR has its own row (or is drawn under another listed
-      // issue): the decision — whatever its lead (Let hive decide, Merge
-      // now, Adopt…) — is taken there, so this row shows a passive chip
-      // that names that lead rather than a second button.
-      // Clicking it scrolls to the row that carries the button.
-      if (a.passive) {
-        const where = a.passiveUnder ? 'the row of #' + Number(a.passiveUnder) + ', which draws the PR' : 'its row';
-        const repo = (a.target && a.target.repo) || item.repo;
-        const to = stageTrackerItemKey({ repo, kind: 'pr', number: a.passive });
-        const via = a.passiveUnder ? ` data-ham-scroll-row="${esc(stageTrackerItemKey({ repo, kind: 'issue', number: a.passiveUnder }))}"` : '';
-        return `<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="${esc(to)}"${via} title="${esc('The decision is on PR #' + a.passive + ' — ' + String(a.label || a.id) + ' lives on ' + where + '. Click to go there.')}">decision pending on #${Number(a.passive) || 0}</button>`;
-      }
+      // issue): the decision is taken there, so this row offers no button.
+      // Its chevron hover names the PR (stageTrackerPassivePR).
+      if (a.passive) return '';
       const label = String(a.label || a.id);
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
@@ -1369,14 +1352,6 @@
           stageTrackerSelect(row.dataset.hamKey, { shift: e.shiftKey, meta: e.metaKey || e.ctrlKey });
         }
       });
-      // The covered issue's "decision pending on #N" chip goes to the row
-      // that carries the decision.
-      el.addEventListener('click', e => {
-        const c = e.target.closest ? e.target.closest('[data-ham-scroll-to]') : null;
-        if (!c) return;
-        e.preventDefault(); e.stopPropagation();
-        stageTrackerScrollToRow(el, c.getAttribute('data-ham-scroll-to'), c.getAttribute('data-ham-scroll-row'));
-      });
       // Revealing a row's Let hive decide (hover or focus) prefetches its plan.
       const prefetchLead = e => {
         const b = e.target.closest ? e.target.closest('.ham-lead-act[data-ham-act="decide:delegate"]') : null;
@@ -1601,19 +1576,6 @@
       </div>`;
     }
     // Run a popover action down the row context menu's path.
-    // Scroll the tracker row (or nested PR sub-row) with key into view and
-    // focus it; fallbackKey names the row that draws it when it is not a
-    // row of its own. False when neither is on the board.
-    function stageTrackerScrollToRow(el, key, fallbackKey) {
-      if (!el || typeof el.querySelector !== 'function' || !key) return false;
-      const sel = k => `[data-ham-key="${CSS.escape(k)}"], [data-ham-sub-key="${CSS.escape(k)}"]`;
-      const row = el.querySelector(sel(key)) || (fallbackKey ? el.querySelector(sel(fallbackKey)) : null);
-      if (!row) return false;
-      const reduced = typeof stageTrackerReducedMotion === 'function' && stageTrackerReducedMotion();
-      if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
-      if (typeof row.focus === 'function') row.focus({ preventScroll: true });
-      return true;
-    }
     function stageTrackerDecisionRun(item, act) {
       if (typeof runRowAction === 'function') return runRowAction(act, item);
       return stageTrackerDoAction([item], act);
@@ -3302,10 +3264,6 @@
       return keys;
     }
     function stageTrackerDecisionTargetKey(row) { const t = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(row) : null; return t ? stageTrackerItemKey(t) : ''; }
-    // Pure: is a row still waiting for the hive to decide (no verdict yet)?
-    function stageTrackerRowDeciding(key) {
-      return _stageTrackerPending.some(p => !p.decided && p.keys.indexOf(key) >= 0);
-    }
     // Once the verdict is in, the caption names it ("Adopting · opening hive
     // copy…"); the ✓ badge may show from here on (#15126).
     function stageTrackerDecidePending(pend, result, item) {

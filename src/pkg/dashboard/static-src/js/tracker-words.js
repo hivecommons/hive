@@ -133,41 +133,6 @@
       const text = 'waiting on ' + (a.author ? '@' + a.author : 'author');
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
     }
-    // The one adopt pill: drawn in the row's badge cluster, from the one
-    // presence predicate and the one word. It opens the Needs-human popover
-    // (whose option carries the same label) when there is one, otherwise it
-    // is a plain chip. Its hover keeps the offer's reason and consequence.
-    function stageTrackerAdoptPillHtml(item) {
-      if (!stageTrackerAdoptNowOffered(item)) return '';
-      // The server's adoption sentence ends "— adopt?"; the pill is already
-      // the offer, so the hover drops that second wording and keeps the why.
-      const what = stageTrackerAdoptionTip(item).replace(/\s*—\s*adopt\?$/, '');
-      const tip = [what, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE].filter(Boolean).join(' · ');
-      const cls = 'ham-badge ham-adopt';
-      const inner = typeof stageTrackerPresenceInPillHtml === 'function' ? stageTrackerPresenceInPillHtml(item, STAGE_TRACKER_ADOPT_LABEL) : esc(STAGE_TRACKER_ADOPT_LABEL);
-      const decisionNow = typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
-      if (decisionNow && typeof stageTrackerDecisionTriggerHtml === 'function') return stageTrackerDecisionTriggerHtml(decisionNow, inner, tip, cls);
-      return `<span class="${cls}" title="${esc(tip)}" aria-label="${esc(STAGE_TRACKER_ADOPT_LABEL + ' — ' + tip)}">${inner}</span>`;
-    }
-    function stageTrackerAdoptionChipHtml(item) {
-      // The offer is the one adopt pill; the words below describe a
-      // different fact (why the row waits) and keep the warn tint.
-      // A released PR needs nobody's click: its pill says who holds it, Adopt
-      // now stays in the row menu, and it steps aside for a real human gate.
-      const released = !!(item && item.adoption && item.adoption.pill);
-      if (released && typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item)) return '';
-      if (!released && stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
-      const tip = stageTrackerAdoptionTip(item);
-      if (!tip) return '';
-      const cls = 'ham-badge ham-badge-adoption';
-      // The presence indicator rides inside the pill, before the @login
-      // (hivecommons/hive#15051); its line joins the tooltip.
-      const ptip = stageTrackerPresenceTip(item, Date.now());
-      const inner = stageTrackerPresenceInPillHtml(item, stageTrackerAdoptionChipText(item));
-      const joined = ptip ? tip + ' · ' + ptip : tip;
-      const full = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(joined, item, Date.now()) : joined;
-      return `<span class="${cls}" title="${esc(full)}" aria-label="${esc('Adoption — ' + full)}">${inner}</span>`;
-    }
 
     // Presence on a waiting-on row (`presence`: {login, state, kind, since,
     // last_seen, next, adopt_at} — hivecommons/hive#15051): whether the
@@ -266,18 +231,6 @@
       const tip = stageTrackerPresenceTip(item, now);
       return `<span class="ham-holder-presence ham-presence ham-presence-${p.state} ham-presence-clanker" title="${esc(tip)}" aria-label="${esc(tip)}" data-ham-presence="${p.state}"> · <i class="ham-presence-dot" aria-hidden="true"></i>${esc(word)}</span>`;
     }
-    // Pill text with the indicator placed just before the @login (or
-    // leading, when the text names nobody): "waiting on [robot ●] @hanthor".
-    function stageTrackerPresenceInPillHtml(item, text) {
-      const t = String(text || '');
-      // The hive's own turn: no author presence glyph on the pill.
-      if (typeof stageTrackerReReviewOwedByHive === 'function' && stageTrackerReReviewOwedByHive(item)) return esc(t);
-      const dot = stageTrackerPresenceDotHtml(item, Date.now());
-      if (!dot) return esc(t);
-      const i = t.indexOf('@');
-      if (i < 0) return dot + esc(t);
-      return esc(t.slice(0, i)) + dot + esc(t.slice(i));
-    }
     // The waiting-on pill for a row with presence but no adoption line (071
     // Needs author, 072 before the first nudge, a human's PR): "waiting on
     // [person] @zoe" — the glyph says who, the title says the rest. A
@@ -292,18 +245,6 @@
       const text = 'waiting on @' + p.login + (ownPR ? ' to push' : '');
       // Guarded: the test harnesses load helpers by name.
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
-    }
-    function stageTrackerPresenceChipHtml(item) {
-      const p = stageTrackerPresenceOf(item);
-      if (!p || stageTrackerAdoptionTip(item)) return '';
-      const ptip = stageTrackerPresenceTip(item, Date.now());
-      const rtip = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(ptip, item, Date.now()) : ptip;
-      // The wait's age rides last on the pill, muted-amber once stale
-      // (hivecommons/hive#15784). Guarded: the harnesses load by name.
-      const wait = typeof stageTrackerPushWaitHtml === 'function' ? stageTrackerPushWaitHtml(item, Date.now()) : '';
-      const wtip = typeof stageTrackerPushTip === 'function' ? stageTrackerPushTip(item, Date.now()) : '';
-      const tip = wtip ? rtip + ' · ' + wtip : rtip;
-      return `<span class="ham-badge ham-badge-waiting" title="${esc(tip)}" aria-label="${esc(tip)}">${stageTrackerPresenceInPillHtml(item, stageTrackerPresenceChipText(item))}${wait}</span>`;
     }
 
     // Push progress on a CI / Review row (`push`: {state, login, since, sha,
@@ -335,15 +276,6 @@
     }
     function stageTrackerPushSha(p) {
       return String((p && p.sha) || '').slice(0, 7);
-    }
-    // " · 38m" for the waiting pill, the age wrapped so a stale wait can take
-    // the muted-amber tone; '' unless the row waits.
-    function stageTrackerPushWaitHtml(item, nowMs) {
-      const p = stageTrackerPushOf(item);
-      if (!p || p.state !== 'waiting') return '';
-      const age = stageTrackerPushAge(p, nowMs);
-      if (!age) return '';
-      return ' · <span class="ham-push-age' + (p.stale ? ' ham-push-stale' : '') + '">' + esc(age) + '</span>';
     }
     // Pure: "@zoe pushed abc1234 · 2m"; '' unless the push landed.
     function stageTrackerPushChipText(item, nowMs) {
@@ -379,14 +311,6 @@
       if (p.state === 'waiting') return 'waiting for ' + who + ' to push' + (when ? ' since ' + when : '') + (p.stale ? ' · no push for a long time' : '');
       const next = STAGE_TRACKER_PUSH_NEXT[p.next] || STAGE_TRACKER_PUSH_NEXT.ci;
       return who + ' pushed' + (stageTrackerPushSha(p) ? ' ' + stageTrackerPushSha(p) : '') + (when ? ' ' + when : '') + ' · ' + next;
-    }
-    function stageTrackerPushChipHtml(item, nowMs) {
-      const text = stageTrackerPushChipText(item, nowMs);
-      if (!text || stageTrackerPushOnLineage(item)) return '';
-      const p = stageTrackerPushOf(item);
-      const tip = stageTrackerPushTip(item, nowMs);
-      const attrs = `class="ham-badge ham-badge-waiting ham-badge-push" title="${esc(tip)}" aria-label="${esc(tip)}"`;
-      return p.url ? `<a ${attrs} href="${esc(p.url)}" target="_blank" rel="noopener">${esc(text)}</a>` : `<span ${attrs}>${esc(text)}</span>`;
     }
 
     // Rework pickup on a returned PR (`rework`: {state, actor, requested_at,
@@ -474,11 +398,6 @@
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }
     }
-    function stageTrackerReworkJoinTip(tip, item, nowMs) {
-      const rt = stageTrackerReworkTip(item, nowMs);
-      if (!rt) return tip || '';
-      return tip ? tip + ' · ' + rt : rt;
-    }
     /* Takeover (hivecommons/hive#15038): a PR waiting on a contributor's
        clanker (072 returned-to-contributor / 071 needs-author) carries
        `takeover` {author, author_online, adopt_now, adopt_now_reason,
@@ -539,16 +458,6 @@
       if (tk.release || tk.release_reason) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'], note: releaseOk ? 'puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR' : '', enabled: releaseOk, why: releaseWhy });
       out.push({ id: 'decide:reroute', label: STAGE_TRACKER_ACTION_LABELS['decide:reroute'], note: tk.rerouted && tk.rerouted.to ? 'rerouted → @' + tk.rerouted.to + ' already; pick again to move it' : (rerouteOk ? 'hands the reviewer\'s requested changes to another online clanker' : ''), enabled: rerouteOk, why: rerouteWhy, submenu: stageTrackerRerouteOptions(tk, rerouteOk, rerouteWhy, nowMs) });
       return out;
-    }
-    // Pure: the "rerouted → @x" pill with the target's presence dot; '' when
-    // the row is not rerouted.
-    function stageTrackerReroutePillHtml(item) {
-      const tk = stageTrackerTakeoverOf(item);
-      const r = tk && tk.rerouted && tk.rerouted.to ? tk.rerouted : null;
-      if (!r) return '';
-      const tip = r.text || ('Rerouted to @' + r.to + (r.by ? ' by @' + r.by : ''));
-      const presence = r.target_online ? 'online' : 'offline';
-      return `<span class="ham-badge ham-badge-reroute${r.target_online ? ' ham-reroute-online' : ''}" title="${esc(tip)}" aria-label="${esc('Rerouted — ' + tip + ' (@' + r.to + ' ' + presence + ')')}"><span class="ham-presence-dot" aria-hidden="true"></span>rerouted → @${esc(r.to)}</span>`;
     }
 
     // "Sentinel flagged security-relevant changes at <head short sha>:

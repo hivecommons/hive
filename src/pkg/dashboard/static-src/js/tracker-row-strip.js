@@ -501,7 +501,8 @@
         (hold ? ' · ' + (hold.pill || 'Held by @' + hold.by) + (hold.reason ? ' · ' + hold.reason : '') : '') +
         (humanGated && item.decision_needed && item.decision_needed.question && !String(tip).includes(String(item.decision_needed.question)) ? ' · needs a person: ' + String(item.decision_needed.question) : '') +
         (waitLead ? ' · hive is waiting on ' + waitLead.waitingOn + (waitLead.newHead && sha7 ? ' for new head ' + sha7 : '') : '') +
-        (queuedNote ? ' · ' + queuedNote + ' behind ' + (lead === 'ci' ? 'CI' : 'Review') : '');
+        (queuedNote ? ' · ' + queuedNote + ' behind ' + (lead === 'ci' ? 'CI' : 'Review') : '') +
+        (lit && opts && opts.facts ? ' · ' + opts.facts : '');
       const tipID = 'ham-track-tip-' + [item.repo || '', item.kind || '', item.number || 0, kind].map(x => encodeURIComponent(String(x))).join('-');
       // The demoted track's note sits outside the copy span: inactive
       // chevrons carry no words, only this muted queued note.
@@ -604,7 +605,7 @@
       const col50 = segs.find(sg => sg.number === 50);
       const leadTrack = col50 && typeof stageTrackerLeadTrack === 'function' ? stageTrackerLeadTrack(item, col50.state === 'active', stalledTrack) : '';
       return segs.map(sg => {
-        if (sg.number === 50) return ['ci', 'review'].map(kind => stageTrackerActivityTrackHtml(item, kind, sg, sg.number < from || sg.number > to, nowMs, { stalled: stalledTrack === kind, lead: leadTrack, gateElsewhere: !!(ctx && ctx.gateElsewhere) })).join('');
+        if (sg.number === 50) return ['ci', 'review'].map(kind => stageTrackerActivityTrackHtml(item, kind, sg, sg.number < from || sg.number > to, nowMs, { stalled: stalledTrack === kind, lead: leadTrack, gateElsewhere: !!(ctx && ctx.gateElsewhere), facts: (ctx && ctx.facts) || '' })).join('');
         if (sg.number < from || sg.number > to) return `<li class="ham-seg blank${sg.cap ? ' cap' : ''}" aria-hidden="true"></li>`;
         // The one bar-level sign of a human gate: the lit chevron's amber
         // outline. The reasons and verbs live in the human-gate pill; a
@@ -659,6 +660,7 @@
           }
           if (waitingOnTracks && !sg.cap) tip = (tracksRunning === 2 ? 'Waiting on CI and review, both running' : 'Waiting on ' + (stageTrackerTrackRunning(item, 'ci') ? 'CI' : 'review') + ', running') + ' — ' + tip;
         }
+        if (active && ctx && ctx.facts) tip += ' · ' + ctx.facts;
         let inner;
         const naTip = sg.na && !sg.cap ? 'Not applicable: waiting on a person (' + String((item.needs_human_why && item.needs_human_why.reason) || STAGE_TRACKER_NEEDS_HUMAN_WORD).trim() + ')' : '';
         // A lit chevron on a row parked on a person ("Needs human decision",
@@ -752,11 +754,10 @@
     // full-width caption so detours and the next actor never need a hover.
     function stageTrackerCurrentStageHtml(item, stages, range, nowMs) {
       if (item.superseded && item.superseded.closer_pr) return `<p class="ham-current-stage">${esc(stageTrackerHeadline(item) + (item.superseded.keep_reason ? " · " + item.superseded.keep_reason : ""))}</p>`;
-      const blocker = item.review_conversation_blocker ? `<p class="ham-current-stage ham-review-conversation-blocker">${esc('Blocked: ' + item.review_conversation_blocker)}</p>` : '';
       const active = stageTrackerSegments(item, stages, nowMs).find(sg => sg.state === 'active'
         && (!range || range.from == null || sg.number >= range.from)
         && (!range || range.to == null || sg.number <= range.to));
-      if (!active) return blocker;
+      if (!active) return '';
       const actor = active.cap || active.number === 50 ? '' : stageTrackerActorTip(item);
       const by = active.cap && item.terminal_merge && typeof stageTrackerMergedByText === 'function' ? stageTrackerMergedByText(item.merged_by) : '';
       const regressed = stageTrackerRegressionText(item, Date.now());
@@ -783,7 +784,7 @@
         const moving = a.active || ['running', 'reviewing', 'adjudicating'].includes(a.state);
         return (a.caption || noData).replace(/^(CI|Review) unknown(?= ·|$)/, noData) + (!Number.isFinite(observed) ? ' · observation time unknown' : !fresh ? ' · last observed ' + stageTrackerAgoWord(observed, clock) + (moving ? ' · refreshing' : '') : '');
       }).join(' · ') : '';
-      return `<p class="ham-current-stage">${esc(text + (tracks ? ' · ' + tracks : ''))}</p>` + blocker;
+      return `<p class="ham-current-stage">${esc(text + (tracks ? ' · ' + tracks : ''))}</p>`;
     }
 
     // Phone progress pill (hivecommons/hive#17160): "Step 7/9 · Merge queue ·
@@ -833,14 +834,16 @@
       const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num, .ham-phone-line .ham-ref');
       const active = stripRow && stripRow.querySelector('.ham-seg.active');
       const title = (head ? head.textContent.trim() + ' · ' : '') + (pill ? pill.querySelector('.ham-pill-label').textContent : 'Pipeline progress');
-      // The phone card clamps the head to two lines and the needs-human note
-      // to one (hivecommons/hive#17161); the sheet carries them in full.
+      // The phone card clamps the head to two lines (hivecommons/hive#17161);
+      // the sheet carries it in full.
       const fullTitle = ([...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean)
         .concat([...row.querySelectorAll(':scope > .ham-phone-title .ham-phone-title-text')].map(n => n.textContent.trim()).filter(Boolean))).join(' · ');
-      const note = row.querySelector(':scope > .ham-human-context .cue-event-text') || row.querySelector(':scope > .ham-human-context > span');
+      // A decision chevron keeps its hover text on its trigger, not in a title.
+      const trigger = active && active.querySelector('[data-ham-tip]');
+      const tip = active ? active.title || (trigger ? trigger.dataset.hamTip : '') : '';
       const overlay = document.createElement('div');
       overlay.className = 'hive-dialog-overlay';
-      overlay.innerHTML = `<div class="hive-dialog ham-pill-sheet" role="dialog" aria-modal="true" aria-label="Pipeline progress"><div class="hive-dialog-title">${esc(title)}</div><div class="hive-dialog-body long modal-scroll">${fullTitle ? `<p class="ham-pill-sheet-title">${esc(fullTitle)}</p>` : ''}<div class="ham-pill-sheet-strip"></div>${note ? `<p class="ham-pill-sheet-note">${esc(note.textContent.trim())}</p>` : ''}${caption ? `<p class="ham-pill-sheet-caption">${esc(caption.textContent)}</p>` : ''}${active && active.title ? `<p class="ham-pill-sheet-tip">${esc(active.title)}</p>` : ''}</div><div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-initial-focus>Close</button></div></div>`;
+      overlay.innerHTML = `<div class="hive-dialog ham-pill-sheet" role="dialog" aria-modal="true" aria-label="Pipeline progress"><div class="hive-dialog-title">${esc(title)}</div><div class="hive-dialog-body long modal-scroll">${fullTitle ? `<p class="ham-pill-sheet-title">${esc(fullTitle)}</p>` : ''}<div class="ham-pill-sheet-strip"></div>${caption ? `<p class="ham-pill-sheet-caption">${esc(caption.textContent)}</p>` : ''}${tip ? `<p class="ham-pill-sheet-tip">${esc(tip)}</p>` : ''}</div><div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-initial-focus>Close</button></div></div>`;
       const slot = overlay.querySelector('.ham-pill-sheet-strip');
       if (stripRow) {
         const copy = stripRow.cloneNode(true);
@@ -869,11 +872,9 @@
     // carries none of these and sits on a hive-driven stage is the hive's
     // to work through, so the dashboard must not dress it as a human call.
     const STAGE_TRACKER_HUMAN_MODS = ['hold', 'unauthorized', 'needs-human', 'needs-decision', 'needs-rebase', 'blocked', 'stalled'];
-    // The modifiers the one human-gate pill absorbs when a row renders it.
     // The modifiers that only ever ride the one needs-human pill, never a
     // modifier pill of their own.
     const STAGE_TRACKER_ASK_MODS = ['needs-human', 'needs-decision'];
-    const STAGE_TRACKER_GATE_MODS = ['hold'].concat(STAGE_TRACKER_ASK_MODS);
     // The pill says what happened in words ("stage ↓" read as a sort glyph,
     // hivecommons/hive#17335); after a push it says what caused the fall.
     const STAGE_TRACKER_HANDLED_TEXT = 'stage reset', STAGE_TRACKER_HANDLED_PUSH_TEXT = 'stage reset by push';
@@ -1011,15 +1012,6 @@
       if (sp.open) return 'Replaces #' + Number(sp.number) + ' (left open with the note' + (ago ? ', ' + ago : '') + ')';
       return 'Replaces #' + Number(sp.number) + ' (closed' + (ago ? ' ' + ago : '') + ')';
     }
-    function stageTrackerSupersedesChipHtml(item, nowMs) {
-      const tip = stageTrackerSupersedesTip(item, nowMs);
-      if (!tip) return '';
-      const sp = item.supersedes;
-      const text = 'supersedes #' + Number(sp.number);
-      const attrs = `class="ham-badge ham-badge-supersedes" title="${esc(tip)}" aria-label="${esc(tip)}"`;
-      if (sp.url) return `<a ${attrs} href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
-      return `<span ${attrs}>${esc(text)}</span>`;
-    }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
     // pass could not attribute the hold, so the plain "hold" word stays).
@@ -1041,72 +1033,9 @@
     // its hover saying how to lift (post a SHA, or waive) or restore.
     function stageTrackerSHAHoldChipHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
-      if (!h) return '';
+      if (!h || h.state !== 'held') return '';
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
-    }
-    // An issue the hive withholds from every contributor while its stage
-    // still reads as workable. The server words the pill (withheld.pill):
-    // what holds the issue, then what releases it. It is empty when the row
-    // already shows that, and a row that draws its covering PR never wears
-    // it (hivecommons/hive#26485). The hover carries the ladder's sentence
-    // plus the filtered key the relay prints for the same refusal.
-    function stageTrackerWithheldChipHtml(item) {
-      const w = item && item.withheld;
-      const text = String((w && w.pill) || '').trim();
-      if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
-      const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
-      return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
-    }
-    // Why a PR whose review is complete is not in the merge queue
-    // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names
-    // the blocker and what clears it. The modifier each kind stands for is
-    // folded into it, so the row never says the same thing twice.
-    const STAGE_TRACKER_BLOCKER_MODS = { hold: 'hold', conflict: 'needs-rebase', permission: 'unauthorized', blocked: 'blocked', 'needs-human': 'needs-human' };
-    // Kinds whose own pill already names the blocker, with a link or the full
-    // permission text: while that pill leads the row, no second one is drawn.
-    const STAGE_TRACKER_BLOCKER_OWN_PILL = ['permission', 'blocked'];
-    // Pure: the blocker the row draws a pill for, or null. leadMod is the
-    // modifier whose own pill the row draws; a drawn Sentinel pill is itself
-    // the reason, so an alert gets this pill only while that one is deferred.
-    function stageTrackerMergeBlockerShown(item, leadMod) {
-      const b = item && item.merge_blocker;
-      if (!b || !String(b.text || '').trim()) return null;
-      if (b.kind === 'sentinel' && typeof stageTrackerSentinelPillHtml === 'function' && stageTrackerSentinelPillHtml(item)) return null;
-      if (STAGE_TRACKER_BLOCKER_OWN_PILL.indexOf(b.kind) >= 0 && leadMod === STAGE_TRACKER_BLOCKER_MODS[b.kind]) return null;
-      return b;
-    }
-    function stageTrackerMergeBlockerHtml(b) {
-      const text = String(b.text).trim();
-      const detail = String(b.detail || '').trim();
-      return `<span class="ham-badge ham-badge-merge-blocker" role="status" data-ham-merge-blocker="${esc(String(b.kind || ''))}" title="${esc(detail && detail !== text ? text + '\n' + detail : text)}" aria-label="${esc('Not merging: ' + text)}">${esc(text)}</span>`;
-    }
-    // An issue an end-user customer filed: the hive's own classification
-    // (customers `end-user` tag) arrives as `end_user_issue`, and the server
-    // orders these rows ahead of ordinary work. The chip carries the words,
-    // not colour alone: "end user" is legible at a glance and its accessible
-    // name says who filed it. It is non-interactive, so the phone tap-target
-    // rules leave it alone.
-    function stageTrackerEndUserChipHtml(item) {
-      if (!item || item.kind !== 'issue' || item.end_user_issue !== true) return '';
-      const who = item.author ? ' (@' + item.author + ')' : '';
-      const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
-      return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
-    }
-    // A priority item (hub.priority_items): the server's `priority_reasons`
-    // says why the hive hands this row out before others. One chip carries
-    // the word; its hover and accessible name list the reasons in plain
-    // words. An end-user issue whose only reason is `end_user` already wears
-    // the "end user" chip, which says the same thing, so it gets no second
-    // chip. The chip describes the offer order only: a held or withheld row
-    // keeps its own chip.
-    function stageTrackerPriorityChipHtml(item) {
-      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
-      if (!reasons.length) return '';
-      if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
-      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
-      const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
-      return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
     }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
@@ -1141,90 +1070,29 @@
       const parked = Number(lp.stage) === STAGE_TRACKER_NEEDS_DECISION || (Array.isArray(lp.modifiers) && lp.modifiers.indexOf('needs-decision') >= 0) || !!(lp.decision_needed && lp.decision_needed.question);
       return parked ? lp : null;
     }
+    // The markers a row still wears beside its title: the Needs human marker
+    // (when no gate pill carries it) and the hold. Everything else a row
+    // knows rides the lit chevron's hover (stageTrackerRowFacts).
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // hold / needs-human reasons itself — those chips step aside. The one
-      // Sentinel pill stays beside it; the gate keeps the reason for its
-      // verbs and hover without repeating the word.
+      // hold / needs-human reasons itself, so those markers step aside.
       const gated = !!(opts && opts.gate);
-      // A row Hive cannot finish on its own: the server's finisher
-      // (item.finisher, from the status refresh rather than the current
-      // step) says a person must act, now or at a gate further on such as a
-      // required approval or a hand merge. When the row has no gate reason
-      // this draws the SAME .ham-human-gate pill (one word, one accessible
-      // name) instead of a second "🧑 needs a person" chip; when a gate pill
-      // is already on the row this fact folds into its hover, so the row
-      // never wears two needs-human pills.
-      const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
-      // The human pill leads, then the end-user mark (an issue a customer
-      // filed), then the sentinel and the other chips.
-      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      // The viewer's own watch on a PR (#25219): the eye badge beside the
-      // stage chip, only for the operator who watches it (the list is
-      // per-viewer, from GET /api/pr-follow).
-      const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
-      const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
-      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
-      // needs-human / needs-decision are never a modifier pill: the one
-      // human pill above (or the gate pill beside these chips) is their only
-      // rendering (operator, 2026-12-21). A row that also carries another
-      // modifier keeps that modifier's own pill.
-      let mods = allMods.slice()
-        .filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) < 0)
-        .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
-        .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
-      const blocker = typeof stageTrackerMergeBlockerShown === 'function' ? stageTrackerMergeBlockerShown(item, mods[0]) : null;
-      if (blocker) mods = mods.filter(m => m !== STAGE_TRACKER_BLOCKER_MODS[blocker.kind]);
-      const lead = (blocker ? stageTrackerMergeBlockerHtml(blocker) : '') + person + endUser + priorityChip + withheldChip + sentinel + watch;
-      if (!mods.length) return lead;
-      // A regression the hive is working through yields the lead pill to any
-      // other modifier and, alone, draws muted as "stage reset" rather than red.
-      const handled = stageTrackerRegressionHandled(item);
-      if (handled && mods.length > 1) mods.push(mods.shift());
-      const pushReset = !!(item.push && item.push.state === 'pushed') || /\b(push|new head|head changed)\b/i.test(String(item.regressed_reason || ''));
-      let text = handled && mods[0] === 'regressed' ? (pushReset ? STAGE_TRACKER_HANDLED_PUSH_TEXT : STAGE_TRACKER_HANDLED_TEXT) : (STAGE_TRACKER_MOD_TEXT[mods[0]] || mods[0].replace(/-/g, ' '));
+      const lead = person + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      if (gated || !Array.isArray(item.modifiers) || item.modifiers.indexOf('hold') < 0) return lead;
       // A hold the stage-label pass could attribute names who set it and why
       // ("Held by hive · reporter trust (issue #N by @X, contributor)"), so the
-      // operator is not left reading "hold +1" (hivecommons/hive#15020).
+      // operator is not left reading a bare "hold" (hivecommons/hive#15020).
       // Guarded: the test harnesses load helpers by name, and this one is additive.
-      const holdPill = mods[0] === 'hold' && typeof stageTrackerHoldPill === 'function' ? stageTrackerHoldPill(item) : '';
-      if (holdPill) text = holdPill;
-      // A row the scheduler withholds for open GitHub "blocked by" dependencies names them (hivecommons/hive#14765);
-      // one blocked on a PR (hive:blocked-on marker) names it and links to it (hivecommons/hive#14952).
-      const blockedPR = mods[0] === 'blocked' ? stageTrackerBlockedOnPR(item) : null;
-      const decisionPR = mods[0] === 'blocked' && !blockedPR ? stageTrackerBlockedForDecisionPR(item) : null;
-      if (mods[0] === 'blocked' && Array.isArray(item.blocked_on) && item.blocked_on.length) text = stageTrackerBlockedTip(item);
-      else if (blockedPR) text = 'blocked on ' + blockedPR.short;
-      else if (decisionPR) text = 'decision on #' + Number(decisionPR.number);
-      // A blocked row with a hive:recheck-after deadline ("blocked until <RFC3339>") names when the sweep re-checks it.
-      const recheck = mods[0] === 'blocked' ? /^blocked until (\S+)/i.exec(String(item.bucket_reason || '')) : null;
-      const recheckMs = recheck ? Date.parse(recheck[1]) : NaN;
-      if (!isNaN(recheckMs)) text += ' · re-check at ' + agentNowClockTime(recheckMs, Date.now());
-      // The regressed pill (lead or folded into "+1") explains itself on
-      // hover; failing that, a draft pill (lead or folded) does.
-      const regressed = stageTrackerRegressionText(item, Date.now());
-      // A hive-bot-lacks-permission pill names the missing App permission and the human step;
-      // the regressed pill explains itself; a blocked pill names what it waits on;
-      // failing all three, a draft pill does.
-      const anyBlockedPR = mods.indexOf('blocked') >= 0 ? stageTrackerBlockedOnPR(item) : null;
-      const tip = (mods.indexOf('unauthorized') >= 0 && String(item.unauthorized || '').trim()) || regressed
-        || (decisionPR ? 'Blocked only because PR #' + Number(decisionPR.number) + ' waits on a human decision' + (decisionPR.decision_needed && decisionPR.decision_needed.question ? ' — ' + decisionPR.decision_needed.question : '') : '')
-        || (holdPill && typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '')
-        || (mods.indexOf('blocked') >= 0 && Array.isArray(item.blocked_on) && item.blocked_on.length ? 'Withheld from the scanner until ' + item.blocked_on.join(', ') + (item.blocked_on.length > 1 ? ' close' : ' closes') : '')
-        || (anyBlockedPR ? anyBlockedPR.tip : '')
-        || (mods.indexOf('draft') >= 0 ? STAGE_TRACKER_DRAFT_TIP : '');
-      const cls = 'ham-mod-' + mods[0] + (handled && mods[0] === 'regressed' ? ' ham-mod-handled' : '');
-      const inner = `${esc(text)}${mods.length > 1 ? ' +' + (mods.length - 1) : ''}`;
-      // The lead pill of a row blocked on a PR is the link to that PR.
-      if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
+      const holdPill = typeof stageTrackerHoldPill === 'function' ? stageTrackerHoldPill(item) : '';
+      const tip = holdPill && typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '';
+      const inner = esc(holdPill || STAGE_TRACKER_MOD_TEXT.hold || 'hold');
       // A hive-set hold is a decision too (release or keep): its pill opens
       // the one decision popover every parked row shares
       // (hivecommons/hive#24141 P1-1).
-      const popAsk = (decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
-      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, inner, tip, 'ham-badge ham-badge-mod ' + cls + ' ham-mod-ask');
-      return lead + `<span class="ham-badge ham-badge-mod ${esc(cls)}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
+      const popAsk = holdPill && item.hold && item.hold.by === 'hive' && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
+      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, inner, tip, 'ham-badge ham-badge-mod ham-mod-hold ham-mod-ask');
+      return lead + `<span class="ham-badge ham-badge-mod ham-mod-hold"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     }
 
     /* ---- "Did I act on this?" badge ------------------------------------

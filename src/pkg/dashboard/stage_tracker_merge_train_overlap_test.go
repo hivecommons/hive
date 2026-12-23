@@ -247,8 +247,8 @@ func TestStageTrackerMergeTrainReadyMembersLeadPendingPlannerFront(t *testing.T)
 	}
 }
 
-// The SPA's secondary train chip on a CI / Review row: "train · joins
-// behind #15748 when green" with the server's note as hover, "train ·
+// The SPA's secondary train words in the hover of a CI / Review row: "train · joins
+// behind #15748 when green" and the server's note, "train ·
 // 1st once green" when no member is ready; nothing on a row that rides
 // a train or overlaps nothing.
 func TestStageTrackerOverlapChipWording(t *testing.T) {
@@ -258,13 +258,10 @@ func TestStageTrackerOverlapChipWording(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_OVERLAP_CHIP_LEAD")+"\n"+
 		jsFunc(t, html, "stageTrackerOverlap")+"\n"+
 		jsFunc(t, html, "stageTrackerOverlapBadgeText")+"\n"+
-		jsFunc(t, html, "stageTrackerOverlapTip")+"\n"+
-		jsFunc(t, html, "stageTrackerOverlapBadgeHtml")+"\n"+`
+		jsFunc(t, html, "stageTrackerOverlapTip")+"\n"+`
 const joins = { number: 15741, stage: 50, overlap: { behind: 15748, with: [15748, 15755], files: ['hive-merge.md'], note: 'overlaps #15748 (hive-merge.md) — joins the merge train behind it when green' } };
 assert.strictEqual(stageTrackerOverlapBadgeText(joins), 'train · joins behind #15748 when green');
 assert.strictEqual(stageTrackerOverlapTip(joins), joins.overlap.note);
-const html1 = stageTrackerOverlapBadgeHtml(joins);
-assert.ok(html1.includes('ham-badge-overlap') && html1.includes('train · joins behind #15748 when green') && html1.includes('Not in the merge queue yet: overlaps #15748'), html1);
 const provisional = { number: 15741, stage: 50, overlap: { with: [15748], files: ['a.go'] } };
 assert.strictEqual(stageTrackerOverlapBadgeText(provisional), 'train · 1st once green');
 assert.strictEqual(stageTrackerOverlapTip(provisional), 'overlaps #15748 (a.go) — no member of the train is merge-ready yet; provisionally 1st, merges ahead of it if it is green first');

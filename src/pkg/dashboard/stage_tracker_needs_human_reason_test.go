@@ -77,12 +77,10 @@ assert.ok(!text(strip(row).split('<p class="ham-current-stage">')[0].replace(/<s
 assert.strictEqual((row.match(/class="ham-human-gate"/g) || []).length, 1, 'one gate control: ' + row);
 assert.ok(row.includes('>Needs human<') && row.includes('it edits CI workflow files'), 'the gate wears the one label and hovers the question: ' + row);
 
-// rationguard#431: "blocked" only because its PR waits at 085 reads "decision on #480".
+// rationguard#431: "blocked" only because its PR waits at 085 draws no pill.
 row = stageTrackerRowHtml(issue431, stages, ctx);
-const pill431 = /<[a-z]+ class="ham-badge ham-badge-mod ham-mod-blocked[^"]*"[^>]*>([\s\S]*?)<\/[a-z]+>/.exec(row);
-assert.ok(pill431, row);
-assert.strictEqual(text(pill431[1]), 'decision on #480');
-assert.ok(pill431[0].includes('Blocked only because PR #480 waits on a human decision'), pill431[0]);
+assert.ok(!row.includes('ham-badge-mod'), 'no blocked pill: ' + row);
+assert.strictEqual(stageTrackerBlockedForDecisionPR(issue431).number, 480, 'the hover names the PR the decision is on');
 // A real blocked-on dependency keeps its own words.
 assert.strictEqual(stageTrackerBlockedForDecisionPR(Object.assign({}, issue431, { blocked_on: ['#7'] })), null);
 assert.strictEqual(stageTrackerBlockedForDecisionPR(Object.assign({}, issue431, { linked_prs: [Object.assign({}, pr480, { stage: 50, modifiers: [], decision_needed: null })] })), null);

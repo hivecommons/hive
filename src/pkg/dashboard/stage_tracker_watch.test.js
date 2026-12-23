@@ -1,8 +1,8 @@
 // The Activity monitor's per-operator PR watches (hivecommons/hive#25219).
 //
 // Watch / Unwatch is a row action gated to read-write and above, it posts the
-// caller's own /api/pr-follow, and a watched PR wears an eye badge only for
-// the operator who watches it. The viewer's list is loaded once from
+// caller's own /api/pr-follow, and a watched PR says so in its hover
+// only for the operator who watches it. The viewer's list is loaded once from
 // GET /api/pr-follow and refreshed on the SSE `stage-tracker` seq, never from
 // the shared stage-tracker body.
 const test = require('node:test');
@@ -42,7 +42,7 @@ function harness() {
   };
   const body = globals + [
     'stageTrackerWatchKey', 'stageTrackerWatched', 'stageTrackerSetWatched', 'stageTrackerWatchAction',
-    'stageTrackerWatchBadgeHtml', 'stageTrackerWatchFrameSeq', 'stageTrackerRefreshWatches',
+    'stageTrackerWatchFrameSeq', 'stageTrackerRefreshWatches',
     'stageTrackerLoadWatches', 'stageTrackerActionRequest',
   ].map(fn).join('\n') + `
 return {
@@ -50,7 +50,6 @@ return {
   watched: stageTrackerWatched,
   setWatched: stageTrackerSetWatched,
   watchAction: stageTrackerWatchAction,
-  badgeHtml: stageTrackerWatchBadgeHtml,
   frameSeq: stageTrackerWatchFrameSeq,
   refreshWatches: stageTrackerRefreshWatches,
   loadWatches: stageTrackerLoadWatches,
@@ -120,17 +119,14 @@ test('watching posts this operator\'s own follow, unwatching clears it', () => {
   assert.equal(api.actionRequest(issue, 'watch'), null);
 });
 
-test('the eye badge shows only on a watched PR of this viewer', () => {
+test('only a watched PR of this viewer counts as watched, and the row draws no eye badge', () => {
   const { api } = harness();
-  assert.equal(api.badgeHtml(pr), '', 'nothing before any watch');
+  assert.equal(api.watched(pr), false, 'nothing before any watch');
   api.setWatched(pr, true);
-  const html = api.badgeHtml(pr);
-  assert.match(html, /class="ham-badge ham-watch-eye"/);
-  assert.match(html, /you watch|You watch/i);
-  assert.match(html, /data-icon="eye"/);
-  assert.match(html, /watching/);
-  assert.equal(api.badgeHtml(issue), '', 'an issue with the same number shows no watch badge');
-  assert.equal(api.badgeHtml({ repo: 'hivecommons/hive', kind: 'pr', number: 8 }), '', 'another PR is not watched');
+  assert.equal(api.watched(pr), true);
+  assert.equal(api.watched(issue), false, 'an issue with the same number is not watched');
+  assert.equal(api.watched({ repo: 'hivecommons/hive', kind: 'pr', number: 8 }), false, 'another PR is not watched');
+  assert.doesNotMatch(source, /ham-watch-eye/);
 });
 
 test('the viewer\'s follows load once from GET /api/pr-follow', async () => {
@@ -139,7 +135,6 @@ test('the viewer\'s follows load once from GET /api/pr-follow', async () => {
   await api.loadWatches(false);
   assert.deepEqual(env.fetches, ['/api/pr-follow'], 'one read, not the shared stage-tracker body');
   assert.equal(api.watched(pr), true);
-  assert.match(api.badgeHtml(pr), /ham-watch-eye/);
   await api.loadWatches(false);
   assert.equal(env.fetches.length, 1, 'a second render does not refetch');
 });

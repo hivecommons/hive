@@ -35,13 +35,13 @@ function load() {
     stageTrackerTooltip: it => it.caption || '',
     stageTrackerLinkedTip: () => 'linked PR',
     stageTrackerIcon: () => '',
-    stageTrackerActedBadgeHtml: () => '',
     stageTrackerRowToolsHtml: () => '<span class="ham-row-tools"></span>',
     stageTrackerMoveAttrs: () => '',
     stageTrackerSinceHtml: () => '<span class="ham-since"></span>',
     stageTrackerCurrentStageHtml: it => `<span class="ham-current-stage">${it.stage}</span>`,
-    stageTrackerStripItems: (it, stages, range) => `<li data-stage="${it.stage}" data-range="${esc(JSON.stringify(range))}"></li>`,
-    stageTrackerEventHtml: (key, near) => near && near.events && near.events[key] ? `<p class="cue-event">${esc(near.events[key].text)}</p>` : '',
+    stageTrackerStripItems: (it, stages, range, nowMs, near) => `<li data-stage="${it.stage}" data-range="${esc(JSON.stringify(range))}" data-facts="${esc((near && near.facts) || '')}"></li>`,
+    // The row's hover facts, narrowed to the one this suite is about.
+    stageTrackerRowFacts: (item, shown) => ctx.stageTrackerPreparationNoteText(shown),
   });
   const core = source('tracker-words-core');
   for (const name of ['STAGE_TRACKER_TRAIN_ICON_PATH', 'STAGE_TRACKER_TRAIN_ICON_TITLE', 'STAGE_TRACKER_TRAIN_ACCENTS']) {
@@ -54,9 +54,9 @@ function load() {
   for (const name of ['stageTrackerPRKey', 'stageTrackerItemKey', 'stageTrackerRowPRKeys']) vm.runInContext(fn('tracker-merged', name), ctx);
   for (const name of ['stageTrackerLinkedPRItem', 'stageTrackerLinkedPROpen', 'stageTrackerLinkedDrawnHere', 'stageTrackerLinkedSorted', 'stageTrackerAdoptOrphanPRs', 'stageTrackerHeadColsHtml', 'stageTrackerSubRowHtml', 'stageTrackerBasePillHtml']) vm.runInContext(fn('tracker-row-layout', name), ctx);
   vm.runInContext(fn('tracker-row-render', 'stageTrackerRowHtml'), ctx);
-  for (const name of ['stageTrackerPreparationWord', 'stageTrackerPreparationAge', 'stageTrackerPreparationChipHtml']) vm.runInContext(fn('tracker-queue', name), ctx);
+  for (const name of ['stageTrackerPreparationWord', 'stageTrackerPreparationAge']) vm.runInContext(fn('tracker-queue', name), ctx);
   for (const name of ['stageTrackerSort', 'stageTrackerPage', 'stageTrackerPRIssueSlot']) vm.runInContext(fn('tracker-filter', name), ctx);
-  ctx.stageTrackerChipsHtml = item => ctx.stageTrackerPreparationChipHtml(item);
+  ctx.stageTrackerChipsHtml = () => '';
   vm.runInContext(source('tracker-preparation'), ctx);
   return { ctx, elements };
 }
@@ -218,18 +218,17 @@ test('preparation commentary deduplicates the exact canonical clause, not a diff
   const { ctx } = load(), f = fixture();
   f.first.caption = 'Review swarm requested; waiting for a verdict on the current head — queued for base refresh behind PR #45';
   let html = rootRow(render(ctx, f, [f.owner, f.first, f.second]), 9).html;
-  let body = html.match(/ham-preparation-comment"><span class="cue-event-body">([^<]*)/)[1];
+  let body = html.match(/data-facts="([^"]*)"/)[1];
   assert.equal((body.match(/queued for base refresh behind PR #45/g) || []).length, 1);
   f.first.caption = 'Review pending — queued for base refresh behind PR #4';
   html = rootRow(render(ctx, f, [f.owner, f.first, f.second]), 9).html;
-  body = html.match(/ham-preparation-comment"><span class="cue-event-body">([^<]*)/)[1];
+  body = html.match(/data-facts="([^"]*)"/)[1];
   assert.match(body, /behind PR #4 · queued for base refresh behind PR #45/);
 });
 
-test('release/handoff clears former owner decoration and pill suppression; readmission preserves durable FIFO', () => {
+test('release/handoff clears former owner decoration; readmission preserves durable FIFO', () => {
   const { ctx } = load(), f = fixture();
   render(ctx, f);
-  assert.equal(ctx.stageTrackerPreparationChipHtml(f.first), '');
   f.q.owner = { ...f.first.preparation, role: 'owner' };
   f.first.preparation = f.q.owner;
   f.q.waiting = [f.second.preparation];
@@ -237,7 +236,6 @@ test('release/handoff clears former owner decoration and pill suppression; readm
   const rows = render(ctx, f, [f.first, f.second, f.owner]);
   assert.match(rows[0].html, /front: #9/);
   assert.doesNotMatch(rootRow(rows, 45).html, /ham-preparation-member/);
-  assert.equal(ctx.stageTrackerPreparationRepresented(f.owner), false);
   f.q.waiting.push({ ...f.owner.preparation, role: 'waiting', behind: 9 });
   assert.deepEqual(plain(model(ctx, f)[0].waiting.map(e => e.ticket.number)), [2, 45]);
 });
@@ -254,7 +252,6 @@ test('unverified owner gets a hollow node and concise current commentary, never 
   assert.doesNotMatch(rows[1].html, /ham-train-front|OLD HEAD APPROVED|<span class="ham-badge"/);
   assert.match(rows[1].html, /Recorded first for the base refresh · ticket issued for an earlier head · re-checked on refresh/);
   assert.match(rows[1].html, /Review swarm requested; waiting for a verdict on the current head/);
-  assert.equal(ctx.stageTrackerPreparationChipHtml(f.owner), '');
 });
 
 // hivecommons/hive#17335: @Karibhou pushed c15a343 to PR #17308 while its
@@ -271,7 +268,7 @@ test('a push during review reads in operator words: no "preparation", no "unveri
   f.q.owner.detail = 'Head changed; current preparation unverified';
   f.q.owner.since = new Date(NOW - 4 * 60000).toISOString();
   const html = render(ctx, f, [f.owner, f.first, f.second])[1].html;
-  const comment = html.match(/<div class="cue-event ham-preparation-comment"><span class="cue-event-body">(.*?)<\/span><\/div>/)[1];
+  const comment = html.match(/data-facts="([^"]*)"/)[1];
   assert.equal(comment, 'New push c15a343 by @Karibhou 3m ago → CI running, review will rerun · previous review no longer applies · Recorded first for the base refresh · ticket issued for an earlier head · re-checked on c15a343 · ticket issued 4m ago');
   assert.doesNotMatch(comment, /preparation|unverified|ticket age|Head changed/i);
   assert.equal((comment.match(/no longer applies|not yet confirmed|earlier head/g) || []).length, 2, 'each signal said once');
@@ -281,12 +278,12 @@ test('a push during review reads in operator words: no "preparation", no "unveri
 
 // hivecommons/hive#26485: the footer read "queued for base refresh · owner
 // unknown"; a fragment that only states an unknown is left out.
-test('the row comment and the help leave unknowns out', () => {
+test('the row hover and the help leave unknowns out', () => {
   const { ctx } = load(), f = fixture();
   delete f.q.waiting[0].behind; delete f.q.waiting[0].since;
   f.first.caption = 'A human decision is owed';
   const html = content(render(ctx, f));
-  assert.match(html, /cue-event-body">A human decision is owed · queued for base refresh</);
+  assert.match(html, /data-facts="A human decision is owed · queued for base refresh"/);
   assert.doesNotMatch(html, /owner unknown|ticket time unknown|blocker unknown|head unknown/);
   for (const detail of ['Current head unknown', 'Ticket age unknown']) {
     assert.equal(ctx.stageTrackerPreparationPlainDetail({ ticket: { detail } }), '', detail);
@@ -389,25 +386,14 @@ test('real ready/native train attributes and rails remain untouched rather than 
   assert.match(filter, /stageTrackerTrainContiguous\(stageTrackerSort/);
 });
 
-test('comments dedupe current captions, retain current event detail, and use no synthetic event timestamp', () => {
-  const { ctx } = load(), f = fixture(), key = ctx.stageTrackerItemKey(f.first);
-  const events = { [key]: { text: f.first.caption, who: 'hive', at: NOW - 1000 } }, before = plain(events);
-  const html = render(ctx, f, [f.first], f.data.items, events)[1].html;
-  const comment = html.match(/<div class="cue-event ham-preparation-comment">.*?<\/div>/)[0];
-  assert.doesNotMatch(comment, /CI · checks pending/);
-  assert.equal((html.match(/CI · checks pending<\/p>/g) || []).length, 1);
-  assert.match(comment, /ticket issued 30m ago/);
-  assert.doesNotMatch(comment, /data-at=|data-cue-key=/);
-  assert.deepEqual(events, before);
-  f.first.caption = 'CI · failing current check';
-  assert.match(content(render(ctx, f, [f.first])), /CI · failing current check · queued for base refresh/);
-  events[key].text = 'You approved';
-  const actionHtml = content(render(ctx, f, [f.first], f.data.items, events));
-  assert.match(actionHtml, /<p class="cue-event">You approved<\/p>/);
-  assert.match(actionHtml, /CI · failing current check · queued for base refresh/);
+test('the ticket sentence rides the hover only: no line is drawn under the chevrons', () => {
+  const { ctx } = load(), f = fixture();
+  const html = render(ctx, f, [f.first])[1].html;
+  assert.match(html, /data-facts="CI · checks pending · queued for base refresh behind PR #45 · ticket issued 30m ago"/);
+  assert.doesNotMatch(html, /cue-event|ham-preparation-comment/);
 });
 
-test('a lone ticket draws no train header: the owner row keeps its comment and rail, a second ticket brings the header back', () => {
+test('a lone ticket draws no train header: the owner row keeps its hover and rail, a second ticket brings the header back', () => {
   const { ctx } = load(), f = fixture();
   // hive #17151: the owner's base refresh moved its head, so the ticket is unverified and the only member.
   f.owner.head = 'refreshed-45';
@@ -435,7 +421,6 @@ test('policy omission adds no preparation; read errors and missing snapshots exp
   render(ctx, f);
   f.data.base_preparation = [];
   assert.doesNotMatch(content(render(ctx, f)), /ham-preparation-head|ham-preparation-member/);
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
   delete f.data.base_preparation;
   assert.deepEqual(plain(model(ctx, f)), []);
   f.data.base_preparation = [{ repo: REPO, base_ref: 'v5', state: 'unavailable', message: 'durable snapshot read failed' }];
@@ -445,17 +430,6 @@ test('policy omission adds no preparation; read errors and missing snapshots exp
   assert.doesNotMatch(html, /0 PRs/);
   ctx.stageTrackerPreparationVisualSync(null, [], [], [], NOW);
   assert.match(content(plain(ctx.stageTrackerPreparationMissingRows())), /Waiting for a current tracker snapshot/);
-});
-
-test('suppression starts only on actual rendered context, clears on handoff, and rejects changed heads', () => {
-  const { ctx } = load(), f = fixture();
-  ctx.stageTrackerPreparationVisualSync(f.data, f.data.items, [f.first], [], NOW);
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
-  ctx.stageTrackerRowHtml(f.first, [], { nowMs: NOW });
-  assert.equal(ctx.stageTrackerPreparationChipHtml(f.first), '');
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.second), /Merge train · waiting behind/);
-  f.first.head = 'changed-after-render';
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
 });
 
 test('old CSS/token geometry and accessible styled help are reused; no external prep region, polling or animation', () => {
@@ -475,7 +449,6 @@ test('old CSS/token geometry and accessible styled help are reused; no external 
   // channel (--ham-tab-w, the HAM row left-edge tab band), not from the
   // row edge itself: the tab appearing or disappearing must not move it.
   assert.match(css, /\.ham-row\.ham-train::before \{.*left: calc\(var\(--ham-tab-w\) \+ var\(--sp-2\) \+ 2px\)/);
-  assert.match(css, /\.ham-preparation-comment \{ animation: none; \}/);
   const template = fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8');
   assert.doesNotMatch(template, /id="activity-monitor-preparation"/);
   assert.match(template, /id="activity-monitor-native-queue"/);

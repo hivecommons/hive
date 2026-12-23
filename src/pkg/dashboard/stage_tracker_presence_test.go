@@ -274,15 +274,12 @@ func stageTrackerPresenceJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerPresenceTip"),
 		jsFunc(t, html, "stageTrackerPresenceAria"),
 		jsFunc(t, html, "stageTrackerPresenceDotHtml"),
-		jsFunc(t, html, "stageTrackerPresenceInPillHtml"),
 		jsFunc(t, html, "stageTrackerPresenceChipText"),
-		jsFunc(t, html, "stageTrackerPresenceChipHtml"),
 	}, "\n")
 }
 
 // The SPA, fed the live payload shape: the indicator's kind glyph (person /
-// robot head), its state class and aria-label, the plain-words tooltip, its place inside the
-// adoption pill, the muted waiting pill where there is no adoption line,
+// robot head), its state class and aria-label, the plain-words tooltip, the hover words
 // and the popover's presence line. Node runs the lifted helpers on stdin.
 func TestStageTrackerPresenceJS(t *testing.T) {
 	html := indexHTML(t)
@@ -293,8 +290,6 @@ func TestStageTrackerPresenceJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
-		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
-		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
 		jsFunc(t, html, "stageTrackerDecisionTriggerHtml"),
 		jsFunc(t, html, "stageTrackerDecisionPopHtml"),
@@ -331,24 +326,12 @@ for (const [item, state, kind, word] of [[online, 'online', 'clanker', 'clanker 
   assert.strictEqual(dot.includes('ham-presence-dot'), kind === 'clanker', 'only a clanker carries the state dot: ' + dot);
 }
 assert.ok(!stageTrackerPresenceDotHtml(human, NOW).includes(STAGE_TRACKER_ICONS.clanker), 'a human is never drawn as a robot');
-// Inside the adoption pill, before the @login; the presence line joins the title and aria-label.
-const chip = stageTrackerAdoptionChipHtml(offline);
-assert.ok(/>waiting on <span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*><svg [^>]*><\/svg><i class="ham-presence-dot"><\/i><\/span>@hanthor<\/span>$/.test(chip.replace(/<svg ([^>]*)>[\s\S]*?<\/svg>/, '<svg $1></svg>')), chip);
-assert.ok(chip.includes("title=\"waiting on @hanthor (offline 26h, 2 nudges) · Waiting on @hanthor&#39;s clanker (offline 26h)"), chip);
-assert.ok(chip.includes("aria-label=\"Adoption — waiting on @hanthor (offline 26h, 2 nudges) · Waiting on @hanthor&#39;s clanker ("), chip);
-assert.strictEqual(stageTrackerPresenceChipHtml(offline), '', 'one pill, not two');
-// The "Adopt now" trigger carries the dot in front of its word.
-const trig = stageTrackerAdoptionChipHtml(ask);
-assert.ok(/<button [^>]*ham-decision-trigger[^>]*><span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*>[\s\S]*<\/span>Adopt now<\/button>$/.test(trig), trig);
-assert.ok(trig.includes('ham-adopt') && !trig.includes('adopt?'), 'one adopt word on the trigger: ' + trig);
-// No adoption line (071, a human): the muted waiting pill carries it.
-const w = stageTrackerPresenceChipHtml(online);
-assert.ok(/^<span class="ham-badge ham-badge-waiting" title="Waiting on @Danathar&#39;s clanker \(online, last seen 2 min ago\) — hive is waiting for them" aria-label="Waiting on @Danathar&#39;s clanker \([^"]*">waiting on <span class="ham-presence ham-presence-online ham-presence-clanker"[^>]*>[\s\S]*<i class="ham-presence-dot"><\/i><\/span>@Danathar<\/span>$/.test(w), w);
-// A human: the person glyph and the handle, nothing else — no dot, no "(human · no clanker)" qualifier.
-const hw = stageTrackerPresenceChipHtml(human);
-assert.ok(/^<span class="ham-badge ham-badge-waiting" title="Waiting on @zoe \(human\) — human availability is unknown; waiting for a human reply" aria-label="Waiting on @zoe \(human\) — human availability is unknown; waiting for a human reply">waiting on <span class="ham-presence ham-presence-unknown ham-presence-human"[^>]*><svg [^>]*>[\s\S]*<\/svg><\/span>@zoe to push<\/span>$/.test(hw), hw);
-assert.ok(!hw.includes('no clanker') && !hw.includes('ham-presence-dot'), hw);
-assert.strictEqual(stageTrackerPresenceChipHtml({ kind: 'pr', stage: 71 }), '');
+// The hover words: the adoption text on an adoption row, else who is waited on.
+assert.strictEqual(stageTrackerAdoptionChipText(offline), 'waiting on @hanthor');
+assert.strictEqual(stageTrackerAdoptionChipText(ask), 'Adopt now');
+assert.strictEqual(stageTrackerPresenceChipText(online), 'waiting on @Danathar');
+assert.strictEqual(stageTrackerPresenceChipText(human), 'waiting on @zoe to push');
+assert.strictEqual(stageTrackerPresenceChipText({ kind: 'pr', stage: 71 }), '');
 // The Needs-human popover names the presence under the question.
 const pop = stageTrackerDecisionPopHtml(ask, [], NOW, '');
 assert.ok(/<p class="ham-decision-presence"><span class="ham-presence ham-presence-offline ham-presence-clanker"[^>]*>[\s\S]*?<\/span>Waiting on @hanthor&#39;s clanker \(offline 26h\) — hive is waiting for them<\/p>/.test(pop), pop);

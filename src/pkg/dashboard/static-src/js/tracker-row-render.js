@@ -133,6 +133,7 @@
       // metadata chips (owner, hivecommons/hive#23972): in the chip row a
       // crowded chip cluster squeezed it into a sliver, and break-anywhere
       // rules split words mid-word ("reques/ts", "reposi/tory").
+      let ridden = null;
       let titleLine = '', prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
       // Shared-PR group (stageTrackerSharedPRGroups in ctx.shared): the row
       // heads a group when secondaries are drawn right under it; it is a
@@ -167,12 +168,12 @@
         const riding = linked.length === 1 ? linked[0] : (!linked.length && typeof stageTrackerLinkedRiding === 'function' ? stageTrackerLinkedRiding(item, stages) : null);
         if (riding) {
           const lp = riding;
+          ridden = lp;
           if (linked.length === 1) {
             const pr = stageTrackerLinkedPRItem(item, lp);
             prTargetKey = stageTrackerItemKey(pr);
             const who = (lp.author_kind || 'hive') + (lp.author ? ' · @' + lp.author : '');
-            const lineage = (lp.lineage && typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(lp, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(lp, nowMs) : '');
-            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
+            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerAlsoClosesChipHtml === 'function' ? stageTrackerAlsoClosesChipHtml(lp, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : '')];
           }
           const fin = lp.finisher ? lp : item;
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
@@ -196,11 +197,8 @@
       // itself in the PR column, exactly where a covering PR sits on an
       // issue row. That holds when the issue is already closed too
       // (closed_issue set, hivecommons/hive#14655): the issue still leads,
-      // struck through with a `closed` chip — `closed by #N` when the
-      // server knows the merged PR that closed it, so a duplicate fix reads
-      // as one (hivecommons/hive#15232) — and the PR stays in the PR column
-      // rather than taking the issue slot. A not-planned close adds a chip
-      // saying the PR may be moot.
+      // struck through, and the PR stays in the PR column rather than taking
+      // the issue slot. Who closed it, and why, rides the chevron hover.
       // The repo chip (when on) leads the row, before the issue slot's #N;
       // the PR's base pill follows it as a quieter sibling.
       if (!isIssue) basePill = stageTrackerBasePillHtml(item.base_ref, item.number);
@@ -210,8 +208,6 @@
         leadHtml = `<div class="ham-head-main">
             ${typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}" aria-label="#${Number(item.number) || 0} (opens GitHub in a new tab)">#${Number(item.number) || 0}</a>
-            ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
-            ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}
@@ -224,7 +220,7 @@
         // PR cell keeps its identity (#N, author, lineage, credit) and the
         // full text stays in the link's title= tooltip.
         titleLine = title ? stageTrackerTitleHtml(title) : '';
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false)];
         leadHtml = li.number
           // The linked issue's slot keeps the plain glyph: `item` here is the
           // PR, so its claimant and author are the PR's, not the issue's, and
@@ -233,7 +229,7 @@
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(li.url || '#')}" target="_blank" rel="noopener" aria-label="#${li.number} (opens GitHub in a new tab)">#${li.number}</a>
-            ${li.title ? stageTrackerTitleHtml(li.title) : `<span class="ham-title ham-no-issue-t">${esc(li.placeholder)}</span>`}${li.soft ? ` <span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}${li.closed ? ' ' + stageTrackerClosedChipHtml(item, li) : ''}
+            ${li.title ? stageTrackerTitleHtml(li.title) : `<span class="ham-title ham-no-issue-t">${esc(li.placeholder)}</span>`}${li.soft ? ` <span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
           </div>`
           : `<div class="ham-head-main ham-no-issue">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
@@ -244,28 +240,27 @@
       const prs = typeof stageTrackerRowPRKeys === 'function' ? stageTrackerRowPRKeys(item) : '';
       const trainKey = typeof stageTrackerTrainKey === 'function' ? stageTrackerTrainKey(item) : '';
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(shown);
-      // One note line per row: the human line takes the stage note (folded
-      // or dropped), so the event slot below the caption renders nothing.
       const rowKey = stageTrackerItemKey(item);
       // A repository bound to a workflow model draws the model's columns
       // (tracker-workflows.js); null keeps the built-in strip byte for byte.
       const rowWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, item.repo) : null;
-      const humanNote = typeof stageTrackerHumanContextHtml === 'function' ? stageTrackerHumanContextHtml(item, stages, nowMs, subRows, ctx, rowKey) : '';
-      const noteCtx = humanNote && typeof stageTrackerNoteTakenCtx === 'function' ? stageTrackerNoteTakenCtx(ctx, rowKey) : ctx;
       // One human-gate pill per gated row (hivecommons/hive#17470): it
-      // absorbs the sentinel / hold / needs-human chips and the lead verbs;
-      // a secondary row of a shared PR gets only the chip that links to its
-      // primary. Guarded: the harnesses load helpers by name.
+      // absorbs the hold / needs-human markers and the lead verbs; a
+      // secondary row of a shared PR gets none, its primary carries it.
+      // Guarded: the harnesses load helpers by name.
       const gate = typeof stageTrackerHumanGateHtml === 'function' ? stageTrackerHumanGateHtml(item, shown, nowMs, subRows, { sharedUnder }) : '';
-      // The desktop row's tail (the human note, current-stage caption, event,
-      // execution/review notes, notes panel and nested PR sub-rows) is shared
-      // with the phone row, so a phone render keeps every panel the strip
-      // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
-        + humanNote
-        + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
-        + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
-        + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')
+      // A gate owed on the row of a shared PR's primary offers nothing here.
+      const gateElsewhere = !!sharedUnder && typeof stageTrackerHumanGateReasons === 'function' && stageTrackerHumanGateReasons(shown).length > 0;
+      const lead = !gate && !gateElsewhere && typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '';
+      // What the row knows but does not draw rides its lit chevron's hover.
+      const facts = typeof stageTrackerRowFacts === 'function' ? stageTrackerRowFacts(item, shown, nowMs, {
+        lp: ridden || item, slot: isIssue ? null : stageTrackerPRIssueSlot(item), stages, subRows, ctx, key: rowKey }) : '';
+      const stripCtx = facts || sharedUnder ? Object.assign({}, ctx, { facts }, sharedUnder ? { gateElsewhere: true } : {}) : ctx;
+      // The desktop row's tail (current-stage caption, folded review notes,
+      // notes panel and nested PR sub-rows) is shared with the phone row, so
+      // a phone render keeps every panel the strip layout has. The phone row
+      // itself is built by tracker-row-phone.js.
+      const rowTail = (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerReviewNotesHtml === 'function' ? stageTrackerReviewNotesHtml(item, ctx) : '')
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
@@ -280,22 +275,23 @@
       // panels ride extra.tail, so the compact header, title, meta and verbs
       // are the same as an ordinary row's. Desktop never reaches this branch.
       if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
-        return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
+        return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, facts ? Object.assign({}, ctx, { facts }) : ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,
-          actionsHtml: typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : ''
+          actionsHtml: lead
         });
       }
+      const strip = rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages, facts) : stageTrackerStripItems(shown, stages, range, nowMs, stripCtx);
+      const stripTitle = facts && strip.indexOf('aria-current="step"') < 0 && !rowWorkflow ? ` title="${esc(facts)}"` : '';
       return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}${typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && !shown.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || lead) + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
-          <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(shown, stages, range, nowMs, sharedUnder ? Object.assign({}, ctx, { gateElsewhere: true }) : ctx)}</ol>
-          ${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}
+          <ol class="ham-strip" aria-label="Pipeline progress"${stripTitle}${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${strip}</ol>
           ${stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
         </div>${rowTail}
       </div>`;

@@ -32,13 +32,12 @@ const src = [
   fn('stageTrackerOverlapBadgeText'),
   fn('stageTrackerOverlapTip'),
   fn('stageTrackerLeftTrainBadgeText'),
-  fn('stageTrackerOverlapBadgeHtml'),
   fn('stageTrackerTrainLines'),
   fn('stageTrackerRowTrain'),
   fn('stageTrackerTrainKey'),
 ].join('\n');
 
-const api = new Function(src + '; return { badgeText: stageTrackerOverlapBadgeText, tip: stageTrackerOverlapTip, badgeHtml: stageTrackerOverlapBadgeHtml, lines: stageTrackerTrainLines, trainKey: stageTrackerTrainKey };')();
+const api = new Function(src + '; return { badgeText: stageTrackerOverlapBadgeText, tip: stageTrackerOverlapTip, leftText: stageTrackerLeftTrainBadgeText, lines: stageTrackerTrainLines, trainKey: stageTrackerTrainKey };')();
 
 // The two records as /api/stage-tracker now emits them. The chip names the
 // train and the condition (#15761: a CI / Review member joins behind the
@@ -57,10 +56,7 @@ test('a CI / Review pair with overlapping files draws no train, only the hint', 
   assert.strictEqual(api.badgeText(rider15633), 'train · joins behind #15637 when green');
   assert.strictEqual(api.badgeText(front15637), 'train · 1st once green');
   assert.strictEqual(api.tip(rider15633), 'overlaps #15637 (sidebar.html, index.html) — will queue behind it');
-  const badge = api.badgeHtml(rider15633);
-  assert.match(badge, /class="ham-badge ham-badge-overlap"/);
-  assert.match(badge, />train · joins behind #15637 when green</);
-  assert.match(badge, /title="Not in the merge queue yet: overlaps #15637 \(sidebar.html, index.html\) — will queue behind it"/);
+  const badge = api.badgeText(rider15633);
   assert.ok(!/merge train|1st|2nd|rail/.test(badge), badge);
   assert.deepStrictEqual(api.lines(rider15633), ['Not in the merge queue yet: overlaps #15637 (sidebar.html, index.html) — will queue behind it']);
 });
@@ -68,7 +64,6 @@ test('a CI / Review pair with overlapping files draws no train, only the hint', 
 test('the hint yields to a train, a left-train note, and nothing', () => {
   const riding = Object.assign({}, rider15633, { stage: 80, merge_train: { id: 'v5#15637', state: 'queued-behind', front: 15637, position: 2, size: 2 } });
   assert.strictEqual(api.badgeText(riding), '');
-  assert.strictEqual(api.badgeHtml(riding), '');
   const left = { repo: 'hivecommons/hive', number: 15405, kind: 'pr', stage: 70, left_train: { why: 'fixing', note: 'left the merge train while being fixed; rejoins when green' } };
   assert.strictEqual(api.badgeText(left), '');
   assert.deepStrictEqual(api.lines(left), ['Merge train: left the merge train while being fixed; rejoins when green']);
@@ -87,23 +82,19 @@ test('the hint yields to a train, a left-train note, and nothing', () => {
 // the train ejected sits back in CI / Review with `left_train: {why, note,
 // reason, badge}` — the gray pill carries the lineage, the hover the why —
 // and an admitted candidate's chip takes the server's words.
-test('an ejected member shows the lineage pill, never a train', () => {
+test('an ejected member carries the lineage words, never a train', () => {
   const ejected = { repo: 'hivecommons/hive', number: 15748, kind: 'pr', stage: 50, modifiers: [], caption: 'left the merge train — new push, CI re-running after push; review re-run owed',
     left_train: { why: 'head-moved', note: 'left the merge train — new push, CI re-running after push; review re-run owed', reason: 'merge-train:ejected:head-moved', badge: 'left merge train · pushed 3m ago' } };
   assert.strictEqual(api.trainKey(ejected), '');
   assert.strictEqual(api.badgeText(ejected), '');
-  const badge = api.badgeHtml(ejected);
-  assert.match(badge, /class="ham-badge ham-badge-overlap"/);
-  assert.match(badge, />left merge train · pushed 3m ago</);
-  assert.match(badge, /title="Merge train: left the merge train — new push, CI re-running after push; review re-run owed"/);
+  assert.strictEqual(api.leftText(ejected), 'left merge train · pushed 3m ago');
   assert.deepStrictEqual(api.lines(ejected), ['Merge train: left the merge train — new push, CI re-running after push; review re-run owed']);
-  // No lineage from the server (the older fixing note): no pill.
-  assert.strictEqual(api.badgeHtml(Object.assign({}, ejected, { left_train: { why: 'fixing', note: 'x' } })), '');
+  // No lineage from the server (the older fixing note): no words.
+  assert.strictEqual(api.leftText(Object.assign({}, ejected, { left_train: { why: 'fixing', note: 'x' } })), '');
 });
 
 test('an admitted candidate chip takes the server words', () => {
   const admitted = { repo: 'hivecommons/hive', number: 15816, kind: 'pr', stage: 80, modifiers: [],
     overlap: { behind: 15804, files: ['hive-merge.md'], note: 'green and approved; takes a seat at the back of the merge train behind #15804 on the lane\'s next pass', badge: 'train · joins behind #15804 next pass' } };
   assert.strictEqual(api.badgeText(admitted), 'train · joins behind #15804 next pass');
-  assert.ok(!/when green/.test(api.badgeHtml(admitted)));
 });

@@ -258,19 +258,6 @@
       if (ci.state === 'missing' && Array.isArray(ci.checks_pending) && ci.checks_pending.length) return 'required checks not reported: ' + ci.checks_pending.join(', ');
       return ci.state === 'running' || ci.state === 'queued' ? 'CI running' + tally : '';
     }
-    // Pure: the passive pill of a PR whose sign-off ask is answered: who
-    // approved (when the lane recorded it) and the real blocker. '' when
-    // the ask is still open or the row never had one.
-    function stageTrackerGateWaitingHtml(item) {
-      if (!stageTrackerGateAnswered(item)) return '';
-      const g = stageTrackerServerGate(item);
-      const by = String((g && g.answered_by) || item.human_approver || '').replace(/^@/, '').trim();
-      const wait = stageTrackerGateWaitText(item);
-      const lead = by ? STAGE_TRACKER_GATE_APPROVED_BY + by : STAGE_TRACKER_GATE_NO_DECISION;
-      const text = lead + (wait ? ' · ' + STAGE_TRACKER_GATE_WAIT_WORD + wait.replace(/ \(in progress [^)]*\)/, '') : '');
-      const tip = (by ? 'A person approved this head; the reviewer\'s sign-off question is answered.' : 'The reviewer\'s sign-off question is not open: the hive does not park this head on a person.') + (wait ? ' It is ' + STAGE_TRACKER_GATE_WAIT_WORD + wait + '.' : '') + ' Nothing here needs a decision.';
-      return `<span class="ham-badge ham-gate-waiting" role="status" data-ham-gate-waiting="${esc(String((g && g.waiting_on && g.waiting_on.kind) || ''))}" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
-    }
     // The toast of a verb clicked where nothing waits on it (a stale view):
     // it names what the item IS waiting on, and the tracker re-reads the
     // server so the row drops the verb.

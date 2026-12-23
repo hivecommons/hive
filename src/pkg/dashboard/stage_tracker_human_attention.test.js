@@ -28,11 +28,10 @@ function load() {
     stageTrackerTitleHtml: text => `<span>${esc(text)}</span>`,
     stageTrackerTooltip: it => it.caption || '',
     stageTrackerLinkedTip: () => '',
-    stageTrackerActedBadgeHtml: () => '', stageTrackerRowToolsHtml: () => '',
+    stageTrackerRowToolsHtml: () => '',
     stageTrackerChipsHtml: () => '', stageTrackerMoveAttrs: () => '', stageTrackerSinceHtml: () => '',
     stageTrackerStripItems: it => `<li data-stage="${it.stage}"></li>`,
     stageTrackerCurrentStageHtml: it => `<span class="ham-current-stage">${it.stage}</span>`,
-    stageTrackerEventHtml: (key, ctx) => ctx && ctx.events && ctx.events[key] ? `<p class="cue-event cue-event-tuckable" data-cue-key="${esc(key)}">Hive: ${esc(ctx.events[key].text)}<button>Reopen</button></p>` : '',
     stageTrackerActionCtx: () => ({ user: 'viewer' }),
     stageTrackerLeadActionOnRow: item => item.optionalAction ? { id: 'decide:delegate', label: 'Let hive decide' } : null,
   });
@@ -57,18 +56,13 @@ function issue(linked) {
     stage_actor: linked[0].stage_actor };
 }
 
-test('covered issue shows the exact PR requirement/requester in visible prose without overriding its actual stage', () => {
+test('covered issue names the exact PR requirement/requester in its hover without overriding its actual stage', () => {
   const c = load(), child = pr(), item = issue([child]), before = plain(item);
   const html = c.stageTrackerRowHtml(item, [], { nowMs: 1, events: { 'hivecommons/hive/issue#15937': { who: 'hive', text: 'review comment', at: 1 } } });
   assert.match(html, /data-ham-kind="issue".*data-ham-stage="40"/);
   assert.match(html, /data-stage="85"/);
-  assert.match(html, /PR #15985 — Needs human: Confirm the compatibility policy · next move: @maintainer · requested by a reviewer/);
-  assert.match(html, />View PR #15985<\/a>/);
-  // One note line: the hive's stage note rides the human line as a
-  // trailing clause instead of a second "Hive: …" line.
-  assert.equal((html.match(/class="cue-event/g) || []).length, 1);
-  assert.match(html, /requested by a reviewer <a[^>]*>View PR #15985<\/a> · review comment/);
-  assert.doesNotMatch(html, /Hive: review comment/);
+  assert.doesNotMatch(html, /cue-event|ham-human-context|Needs human:|review comment/, 'no sentence is drawn under the chevrons');
+  assert.equal(c.stageTrackerHumanContextText(item, [], 1), 'PR #15985 — Needs human: Confirm the compatibility policy · next move: @maintainer · requested by a reviewer');
   assert.doesNotMatch(html, /Needs you|ham-preparation-head|<section/);
   assert.deepEqual(plain(item), before);
 });
@@ -76,36 +70,37 @@ test('covered issue shows the exact PR requirement/requester in visible prose wi
 test('external RFC hosting is attributed to the actual PR and does not become an issue-wide hold', () => {
   const c = load(), child = { ...pr(), drawn_under: 15862 }, item = issue([child]);
   const html = c.stageTrackerRowHtml(item, [], { nowMs: 1 });
-  assert.match(html, /PR #15985 — Needs human:.*shown under issue #15862/);
+  assert.match(c.stageTrackerHumanContextText(item, [], 1), /PR #15985 — Needs human:.*shown under issue #15862/);
   assert.doesNotMatch(html, /data-ham-sub-key=/);
   assert.equal(item.stage, 40);
   assert.equal(item.human_attention, undefined);
 });
 
-test('mixed multiple PR trees render only the asking child and preserve child order/stages', () => {
+test('mixed multiple PR trees leave the ask to the asking child and preserve child order/stages', () => {
   const c = load(), asking = pr(), ordinary = { ...pr(15998), stage: 50, human_attention: null, stage_actor: { kind: 'hive', why: 'CI pending' } };
   const item = issue([ordinary, asking]), before = plain(item);
   const html = c.stageTrackerRowHtml(item, [], { nowMs: 1 });
-  assert.equal((html.match(/Needs human:/g) || []).length, 1);
+  assert.equal(c.stageTrackerHumanContextText(item, [], 1), '', 'the issue row does not repeat a drawn child');
+  assert.match(c.stageTrackerHumanContextText(c.stageTrackerLinkedPRItem(item, asking), [], 1), /^Needs human: /);
+  assert.equal(c.stageTrackerHumanContextText(c.stageTrackerLinkedPRItem(item, ordinary), [], 1), '');
   assert.match(html, /data-ham-stage="85" data-ham-sub-key="hivecommons\/hive\/pr#15985"/);
   assert.match(html, /data-ham-stage="50" data-ham-sub-key="hivecommons\/hive\/pr#15998"/);
-  assert.ok(html.indexOf('data-ham-sub-key="hivecommons/hive/pr#15985"') < html.indexOf('Needs human:'));
-  assert.ok(html.indexOf('Needs human:') < html.indexOf('data-ham-sub-key="hivecommons/hive/pr#15998"'));
+  assert.ok(html.indexOf('data-ham-sub-key="hivecommons/hive/pr#15985"') < html.indexOf('data-ham-sub-key="hivecommons/hive/pr#15998"'));
   assert.deepEqual(plain(item), before);
 });
 
 test('optional Let hive decide is explicitly an optional action, never evidence of a human gate', () => {
   const c = load(), item = { ...pr(), human_attention: null, optionalAction: true, stage: 50, stage_actor: { kind: 'hive' } };
-  const html = c.stageTrackerHumanContextHtml(item, [], 1);
+  const html = c.stageTrackerHumanContextText(item, [], 1);
   assert.match(html, /Optional delegation: Let hive decide is available/);
   assert.doesNotMatch(html, /Needs human:|Needs you/);
 });
 
 test('claim owner and human next mover are explained separately from a required decision', () => {
   const c = load(), item = { ...pr(), human_attention: null, stage: 40, stage_actor: { kind: 'none' }, claimant: { kind: 'person', login: 'author' } };
-  assert.match(c.stageTrackerHumanContextHtml(item, [], 1), /Claimed by @author · claim ownership, not a human decision request/);
+  assert.match(c.stageTrackerHumanContextText(item, [], 1), /Claimed by @author · claim ownership, not a human decision request/);
   item.stage_actor = { kind: 'human', login: 'author', why: '@author must push a fix; the hive does not edit a person’s PR' };
-  const html = c.stageTrackerHumanContextHtml(item, [], 1);
+  const html = c.stageTrackerHumanContextText(item, [], 1);
   assert.match(html, /Next move: @author — @author must push a fix/);
   assert.doesNotMatch(html, /Needs human:|Needs you/);
 });
@@ -119,21 +114,16 @@ test('changed head/identity, closed/draft/held/superseded and answered observati
   ]) {
     const c = load(), item = pr(); mutate(item);
     assert.equal(c.stageTrackerHumanAttentionOf(item), null);
-    assert.doesNotMatch(c.stageTrackerHumanContextHtml(item, [], 1), /Needs human:/);
+    assert.doesNotMatch(c.stageTrackerHumanContextText(item, [], 1), /Needs human:/);
   }
 });
 
-test('unknown reason is explicit with a detail route; data is escaped and no owner is invented', () => {
+test('unknown reason is explicit and no owner is invented', () => {
   const c = load(), item = pr();
   item.human_attention.reason = ''; delete item.human_attention.owner; delete item.human_attention.asked_by;
-  let html = c.stageTrackerHumanContextHtml(item, [], 1);
+  const html = c.stageTrackerHumanContextText(item, [], 1);
   assert.match(html, /Needs human: Human decision required; reason unavailable/);
-  assert.match(html, />View PR #15985/);
   assert.doesNotMatch(html, /next move: @|requested by|Needs you/);
-  item.human_attention.reason = '<script>alert(1)</script>';
-  html = c.stageTrackerHumanContextHtml(item, [], 1);
-  assert.match(html, /&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
 });
 
 test('partial reference metadata and unrelated RFC requirements are not inherited by a child PR', () => {
@@ -142,21 +132,21 @@ test('partial reference metadata and unrelated RFC requirements are not inherite
   const rfc = { ...issue([child]), number: 15862, stage: 45,
     human_attention: { kind: 'issue', number: 15862, reason: 'Approve future deployment' } };
   const before = plain(child);
-  assert.match(c.stageTrackerHumanContextHtml(rfc, [], 1), /Needs human: Approve future deployment/);
-  assert.doesNotMatch(c.stageTrackerHumanContextHtml(child, [], 1), /Needs human:|deployment/);
+  assert.match(c.stageTrackerHumanContextText(rfc, [], 1), /Needs human: Approve future deployment/);
+  assert.doesNotMatch(c.stageTrackerHumanContextText(child, [], 1), /Needs human:|deployment/);
   assert.deepEqual(plain(child), before);
 });
 
 test('unverified head does not inherit current human proof from a matching number in another snapshot', () => {
   const c = load(), child = pr(), item = issue([child]);
   child.head = 'next-head';
-  const stale = c.stageTrackerHumanContextHtml(item, [], 1);
+  const stale = c.stageTrackerHumanContextText(item, [], 1);
   assert.doesNotMatch(stale, /Needs human:|Confirm the compatibility policy|Next move:/);
   assert.match(stale, /decision context unavailable for the displayed identity\/head/);
   child.human_attention = { ...child.human_attention, head: 'next-head', reason: 'New current-head question' };
-  assert.match(c.stageTrackerHumanContextHtml(item, [], 1), /Needs human: New current-head question/);
+  assert.match(c.stageTrackerHumanContextText(item, [], 1), /Needs human: New current-head question/);
   child.human_attention = null;
-  assert.doesNotMatch(c.stageTrackerHumanContextHtml(item, [], 1), /Needs human:/);
+  assert.doesNotMatch(c.stageTrackerHumanContextText(item, [], 1), /Needs human:/);
 });
 
 test('strip uses the person glyph only for a current requirement; claimant and stage text remain intact', () => {
@@ -195,15 +185,16 @@ test('operator approval plus current changes-requested shows the real blocker on
   const item = issue([child]);
   const html = c.stageTrackerRowHtml(item, [], { nowMs: 1 });
   assert.match(html, /data-stage="72"/);
-  assert.match(html, /PR #15977 — Current blocker: Review changes requested on the current head/);
-  assert.match(html, /operator approval recorded separately, not review approval or merge readiness/);
+  const words = c.stageTrackerHumanContextText(item, [], 1);
+  assert.match(words, /PR #15977 — Current blocker: Review changes requested on the current head/);
+  assert.match(words, /operator approval recorded separately, not review approval or merge readiness/);
   assert.doesNotMatch(html, /Approved · merge queue|Needs human:|data-stage="80"/);
   for (const mutate of [
     it => { it.head = 'new-head'; }, it => { it.decided = null; }, it => { it.state = 'closed'; },
     it => { it.modifiers = ['draft']; }, it => { it.modifiers = ['hold']; }, it => { it.stage = 100; },
   ]) {
     const changed = plain(child); mutate(changed);
-    assert.doesNotMatch(c.stageTrackerHumanContextHtml(changed, [], 1), /Current blocker: Review changes requested/);
+    assert.doesNotMatch(c.stageTrackerHumanContextText(changed, [], 1), /Current blocker: Review changes requested/);
   }
 });
 
@@ -251,17 +242,17 @@ function issue612() {
 
 test('covered issue on a capability blocker names the blocker, the ask, the asker, the lead move and who is pushing the PR', () => {
   const c = needsHumanContext();
-  const html = c.stageTrackerRowHtml(issue612(), [], { nowMs: 1 });
-  assert.match(html, /#612 — Needs human: App lacks workflows permission — Hive can&#39;t do this one: the GitHub App has no `workflows` permission, so it cannot push changes to \.github\/workflows\/\*\./);
+  const html = c.stageTrackerHumanContextText(issue612(), [], 1);
+  assert.match(html, /#612 — Needs human: App lacks workflows permission — Hive can't do this one: the GitHub App has no `workflows` permission, so it cannot push changes to \.github\/workflows\/\*\./);
   assert.match(html, /· requested by the hive · lead: Grant the App workflows: write ▸ · @bob is pushing it in #620/);
-  assert.doesNotMatch(html, /Options: \(a\)/, 'only the first sentence of the ask rides on the row');
+  assert.doesNotMatch(html, /Options: \(a\)/, 'only the first sentence of the ask rides the hover');
   // The line is unchanged when the strip is the issue's own.
   const alone = issue612(); alone.linked_prs = []; delete alone.linked_pr;
-  assert.doesNotMatch(c.stageTrackerHumanContextHtml(alone, [], 1), /is pushing it/);
-  assert.match(c.stageTrackerHumanContextHtml(alone, [], 1), /App lacks workflows permission/);
+  assert.doesNotMatch(c.stageTrackerHumanContextText(alone, [], 1), /is pushing it/);
+  assert.match(c.stageTrackerHumanContextText(alone, [], 1), /App lacks workflows permission/);
   // A hive-authored covering PR is not "pushed by" anyone on the line.
   const hive = issue612(); hive.linked_prs[0].author_kind = 'hive'; hive.linked_prs[0].author = 'hive-bot';
-  assert.doesNotMatch(c.stageTrackerHumanContextHtml(hive, [], 1), /is pushing it/);
+  assert.doesNotMatch(c.stageTrackerHumanContextText(hive, [], 1), /is pushing it/);
 });
 
 test('085 PR without human_attention still states the decision question from decision_needed', () => {
@@ -274,7 +265,7 @@ test('085 PR without human_attention still states the decision question from dec
   const ask = c.stageTrackerNeedsHumanAsk(item);
   assert.ok(ask && ask.synthetic, JSON.stringify(ask));
   assert.equal(ask.reason, item.decision_needed.question);
-  const html = c.stageTrackerHumanContextHtml(item, [], 1);
+  const html = c.stageTrackerHumanContextText(item, [], 1);
   assert.match(html, /Needs human: edits CI workflows — The hive never merges this by itself \(it edits CI workflow files\)\./);
   assert.match(html, /Approve it for a maintainer to merge, give direction, or close it\?/, 'the full question stays on the line');
   assert.match(html, /· asked by the hive/);

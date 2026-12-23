@@ -10,8 +10,7 @@ import "testing"
 // component, whose word and accessible name are always "Needs human"; the
 // fact that put it there (the needs_human flag, a needs-human /
 // needs-decision modifier, the human-gate reason list, or the server's
-// finisher) rides its data attributes, hover and decision popover, and the
-// row's single "Needs human: …" detail line.
+// finisher) rides its data attributes, hover and decision popover.
 func TestStageTrackerNeedsHumanOnePill(t *testing.T) {
 	html := indexHTML(t)
 	script := stageTrackerRowsPreludeJS(t, html) + "\n" +
@@ -25,18 +24,13 @@ func TestStageTrackerNeedsHumanOnePill(t *testing.T) {
 		jsFunc(t, html, "stageTrackerHumanAttentionLine") + "\n" +
 		jsFunc(t, html, "stageTrackerHumanRequirementText") + "\n" +
 		jsFunc(t, html, "stageTrackerHumanContextOf") + "\n" +
-		jsFunc(t, html, "stageTrackerHumanContextLine") + "\n" +
 		jsConstLine(t, html, "STAGE_TRACKER_NOTE_RANK_HUMAN") + "\n" +
 		jsConstLine(t, html, "STAGE_TRACKER_NOTE_RANK_BLOCKER") + "\n" +
 		jsConstLine(t, html, "STAGE_TRACKER_NOTE_RANK_NEXT") + "\n" +
 		jsConstLine(t, html, "STAGE_TRACKER_NOTE_RANK_OPTIONAL") + "\n" +
-		jsConstLine(t, html, "STAGE_TRACKER_NOTE_HUMAN_RESTATES") + "\n" +
 		jsFunc(t, html, "stageTrackerNoteRankOf") + "\n" +
 		jsFunc(t, html, "stageTrackerHumanContextEntries") + "\n" +
-		jsFunc(t, html, "stageTrackerNoteStageName") + "\n" +
-		jsFunc(t, html, "stageTrackerNoteFoldText") + "\n" +
-		jsFunc(t, html, "stageTrackerHumanContextHtml") + "\n" +
-		jsFunc(t, html, "stageTrackerNoteTakenCtx") + "\n" +
+		jsFunc(t, html, "stageTrackerHumanContextText") + "\n" +
 		stageTrackerRowsFixtureJS + `
 const pillCount = (row) => (row.match(/class="ham-human-gate(?: ham-human-gate-only)?"/g) || []).length;
 const badges = (row) => (/<span class="ham-badges">([\s\S]*?)<\/span><\/li>/.exec(row) || [])[1] || '';
@@ -75,18 +69,13 @@ assert.ok(!stacked.includes('ham-finisher-person') && !stacked.includes('ham-mod
 const plain = stageTrackerRowHtml({ ...base, number: 208, kind: 'issue', stage: 20 }, stages, ctx);
 assert.strictEqual(pillCount(plain), 0, 'no input, no pill: ' + plain);
 
-// The underlying fact stays discoverable as plain text, once, in the row's
-// detail line (and in the pill's hover) — never as a second pill.
-const detail = stageTrackerRowHtml({ ...base, number: 209, kind: 'issue', stage: 45,
-  needs_human: true, decision_needed: { question: 'Which way should the API go?', asked_by: 'the hive' } }, stages, ctx);
-assert.strictEqual((detail.match(/class="[^"]*ham-human-context/g) || []).length, 1, 'one detail line: ' + detail);
-// The detail line renders through the hover tuck (".cue-event-text") when
-// tracker-motion is lifted, and as the plain ".ham-human-context" row
-// otherwise; read whichever shape the harness produced so the assertion
-// covers the shipped note line and the fallback alike.
-const detailLine = (/class="[^"]*ham-human-context[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(detail) || [])[1] || '';
-const detailText = detailLine.replace(/<[^>]*>/g, '');
-assert.strictEqual((detailText.match(/Needs human: /g) || []).length, 1, 'the detail line states it once: ' + detailText);
+// The underlying fact stays discoverable once, as the hover's sentence, and
+// is never a line of text under the chevrons.
+const asked = { ...base, number: 209, kind: 'issue', stage: 45,
+  needs_human: true, decision_needed: { question: 'Which way should the API go?', asked_by: 'the hive' } };
+assert.ok(!stageTrackerRowHtml(asked, stages, ctx).includes('ham-human-context'), 'no detail line on the row');
+const detailText = stageTrackerHumanContextText(asked, stages, now);
+assert.strictEqual((detailText.match(/Needs human: /g) || []).length, 1, 'the hover states it once: ' + detailText);
 assert.ok(detailText.includes('Needs human: Which way should the API go?'), detailText);
 `
 	runStageTrackerRowActionsScript(t, script)

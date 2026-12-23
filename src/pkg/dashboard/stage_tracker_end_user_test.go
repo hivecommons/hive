@@ -55,46 +55,29 @@ func TestIssueEndUserFromMap(t *testing.T) {
 	}
 }
 
-// The row carries the mark, its accessible name, and the words (never
-// colour alone); a PR, an unflagged row or an end-user row with no author
-// produces nothing extra.
-func TestStageTrackerEndUserChip(t *testing.T) {
+// The row draws no end-user mark; its hover says who filed the issue. A PR, an
+// unflagged row or an end-user row with no author claims nothing extra.
+func TestStageTrackerEndUserText(t *testing.T) {
 	html := indexHTML(t)
-	chips := jsFunc(t, html, "stageTrackerChipsHtml")
-	if !strings.Contains(chips, "stageTrackerEndUserChipHtml(item)") {
-		t.Fatalf("the row's chip cluster must render the end-user mark:\n%s", chips)
-	}
-	phone := jsFunc(t, html, "stageTrackerPhoneRowHtml")
-	if !strings.Contains(phone, "stageTrackerEndUserChipHtml(item)") {
-		t.Fatalf("the phone card must render the end-user mark:\n%s", phone)
-	}
-	if !strings.Contains(html, `.ham-badge.ham-badge-customer {`) {
-		t.Fatal("the end-user chip has no style rule")
-	}
-	if !strings.Contains(html, `.ham-phone-state .ham-badge-customer {`) {
-		t.Fatal("the phone card's end-user chip has no phone-scale rule")
+	if strings.Contains(html, "ham-badge-customer") {
+		t.Fatal("the end-user pill is gone from the row and the stylesheet")
 	}
 
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Skip("node not on PATH — the end-user chip was NOT executed by this run")
+		t.Skip("node not on PATH — the end-user text was NOT executed by this run")
 	}
 	script := strings.Join([]string{
 		"const assert = require('assert');",
-		jsFunc(t, html, "esc"),
-		jsFunc(t, html, "stageTrackerEndUserChipHtml"),
+		jsFunc(t, html, "stageTrackerEndUserText"),
 	}, "\n") + `
-const marked = stageTrackerEndUserChipHtml({ kind: 'issue', number: 7, author: 'ada', end_user_issue: true });
-assert.ok(marked.startsWith('<span class="ham-badge ham-badge-customer"'), marked);
-assert.ok(marked.includes('aria-label="Filed by an end-user customer (@ada)'), marked);
-assert.ok(marked.includes('title="Filed by an end-user customer (@ada)'), marked);
-assert.ok(/>end user</.test(marked), marked);
+assert.strictEqual(stageTrackerEndUserText({ kind: 'issue', number: 7, author: 'ada', end_user_issue: true }), 'Filed by an end-user customer (@ada); listed first for pickup');
 // Not an issue (a PR never carries the mark).
-assert.strictEqual(stageTrackerEndUserChipHtml({ kind: 'pr', author: 'ada', end_user_issue: true }), '');
+assert.strictEqual(stageTrackerEndUserText({ kind: 'pr', author: 'ada', end_user_issue: true }), '');
 // The flag absent or false: an unknown author claims nothing.
-assert.strictEqual(stageTrackerEndUserChipHtml({ kind: 'issue', author: 'stranger' }), '');
-assert.strictEqual(stageTrackerEndUserChipHtml({ kind: 'issue', author: 'ada', end_user_issue: false }), '');
-assert.strictEqual(stageTrackerEndUserChipHtml(null), '');
+assert.strictEqual(stageTrackerEndUserText({ kind: 'issue', author: 'stranger' }), '');
+assert.strictEqual(stageTrackerEndUserText({ kind: 'issue', author: 'ada', end_user_issue: false }), '');
+assert.strictEqual(stageTrackerEndUserText(null), '');
 `
 	cmd := exec.Command(node, "-")
 	cmd.Stdin = strings.NewReader(script)

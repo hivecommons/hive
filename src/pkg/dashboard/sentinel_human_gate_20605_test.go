@@ -21,20 +21,18 @@ import (
 // merge queue merge it" with "Merge PR…" on offer, while the
 // row showed no chip, only "sentinel" inside the amber gate pill's word.
 
-// One payload fact (sentinel_alert) drives one pill in one place: the row's
-// badge position. A row with the sentinel label and the sentinel human-gate
-// reason still draws exactly one pill; the gate names the reason for its
-// verbs and hover only, the row detail says the finding in words, and the
-// "Let hive decide" dialog carries the finding as text, never a second pill.
-func TestSentinelPillSingleRendering(t *testing.T) {
+// One payload fact (sentinel_alert) and no pill of its own on the row: the
+// Needs human pill offers Confirm safe and names the finding in its hover, the
+// row detail says the finding in words, and the "Let hive decide" dialog
+// carries the finding as text.
+func TestSentinelDrawsNoRowPill(t *testing.T) {
 	html := indexHTML(t)
 	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+stageTrackerRowsFixtureJS+`
 const flagged = { repo: 'hivecommons/hive', number: 20376, kind: 'pr', stage: 85, head: '4396f46abcdef', sentinel_alert: true, sentinel_reason: 'changes 1 sensitive path(s)',
   sentinel_details: [{ rule: 'sensitive_path', paths: ['.github/workflows/release.yml'] }] };
 const pills = row => (row.match(/class="ham-badge ham-badge-sentinel/g) || []).length;
 const row = stageTrackerRowHtml(flagged, stages, ctx);
-assert.strictEqual(pills(row), 1, 'a sentinel row draws exactly one Sentinel pill: ' + row);
-assert.ok(row.includes('<span class="ham-badge ham-badge-sentinel" title="') && row.includes('aria-label="Sentinel">Sentinel</span>'), 'one markup shape, one word, one accessible name: ' + row);
+assert.strictEqual(pills(row), 0, 'a sentinel row draws no Sentinel pill: ' + row);
 assert.ok(!row.includes('ham-plan-chip') && !row.includes('⚠ Sentinel') && !row.includes('>sentinel<'), 'no second sentinel rendering: ' + row);
 // The human-gate reason is still there for the verbs, but not as a word.
 assert.ok(row.includes('data-ham-gate-reasons="decision sentinel"') && row.includes('>Confirm safe</button>'), 'the sentinel reason still offers its verb: ' + row);
@@ -49,12 +47,10 @@ const cleanRow = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 8, kind
 assert.strictEqual(pills(cleanRow), 0, 'no sentinel, no pill: ' + cleanRow);
 assert.ok(!cleanRow.includes('aria-label="Sentinel"'), cleanRow);
 
-// The trusted-author notice is the same pill with the info tint and an
-// accessible name of its own: the tint is not the only difference.
+// The trusted-author notice draws nothing either, and is no gate.
 const notice = Object.assign({}, flagged, { sentinel_notice: true });
 const noticeRow = stageTrackerRowHtml(notice, stages, ctx);
-assert.strictEqual(pills(noticeRow), 1, 'the notice draws the same one pill: ' + noticeRow);
-assert.ok(noticeRow.includes('ham-badge-sentinel ham-sentinel-notice') && noticeRow.includes('aria-label="Sentinel notice">Sentinel</span>'), noticeRow);
+assert.strictEqual(pills(noticeRow), 0, noticeRow);
 assert.ok(!noticeRow.includes('data-ham-gate-reasons="decision sentinel"'), 'the notice is not a gate: ' + noticeRow);
 
 // Deferred before the merge gate: no pill. A gate that still offers
@@ -85,8 +81,8 @@ assert.ok(!skeleton.includes('ham-plan-chip') && !skeleton.includes('⚠ Sentine
 assert.ok(stageTrackerDelegatePlanView([plan], preface).danger, 'a sentinel plan keeps the danger primary');
 `)
 	chips := jsFunc(t, html, "stageTrackerChipsHtml")
-	if !strings.Contains(chips, "stageTrackerSentinelPillHtml(item)") {
-		t.Errorf("the row badge position must draw the one pill:\n%s", chips)
+	if strings.Contains(chips, "entinel") {
+		t.Errorf("the row must draw no Sentinel pill; its chevron hover names the alert:\n%s", chips)
 	}
 	for _, name := range []string{"stageTrackerDelegatePlanHtml", "stageTrackerDelegatePlanSkeletonContent"} {
 		if src := jsFunc(t, html, name); strings.Contains(src, "stageTrackerSentinelAlertChipHtml(") || strings.Contains(src, "ham-plan-chip") {

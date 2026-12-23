@@ -211,21 +211,17 @@ func stageTrackerPushJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerPushedBack"),
 		jsFunc(t, html, "stageTrackerPushAge"),
 		jsFunc(t, html, "stageTrackerPushSha"),
-		jsFunc(t, html, "stageTrackerPushWaitHtml"),
 		jsFunc(t, html, "stageTrackerPushChipText"),
 		jsFunc(t, html, "stageTrackerPushOnLineage"),
 		jsFunc(t, html, "stageTrackerPushLineageSuffix"),
 		jsFunc(t, html, "stageTrackerPushTip"),
-		jsFunc(t, html, "stageTrackerPushChipHtml"),
 	}, "\n")
 }
 
-// TestStageTrackerPushJS: the SPA fed the live `push` shape. Waiting: the
-// presence pill ends with the wait's age, amber once stale. Pushed: the
-// presence pill gives way to "@zoe pushed abc1234 · 2m" linking to the
-// commit; on an adopted row the lineage chip says "· pushed 2m ago"
-// instead and no pill of its own is drawn; the hover line names what the
-// push queued. Without the field nothing changes.
+// TestStageTrackerPushJS: the SPA fed the live `push` shape. The row draws no
+// push pill; its hover words say who pushed what and when, on an adopted row
+// the lineage words say "· pushed 2m ago" instead, and the hover line names
+// what the push queued. Without the field nothing changes.
 func TestStageTrackerPushJS(t *testing.T) {
 	html := indexHTML(t)
 	script := strings.Join([]string{
@@ -235,8 +231,6 @@ func TestStageTrackerPushJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
-		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
-		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
 		jsFunc(t, html, "stageTrackerDecisionTriggerHtml"),
 		jsFunc(t, html, "stageTrackerDecisionPopHtml"),
@@ -261,41 +255,32 @@ const rereview = w({ state: 'pushed', login: 'zoe', since: iso(NOW - 2 * MIN), s
 // Without the field the pill is exactly what it was.
 assert.strictEqual(stageTrackerPushOf(base), null);
 assert.strictEqual(stageTrackerPushedBack(base), false);
-assert.strictEqual(stageTrackerPushWaitHtml(base, NOW), '');
-assert.strictEqual(stageTrackerPushChipHtml(base, NOW), '');
+assert.strictEqual(stageTrackerPushChipText(base, NOW), '');
 assert.strictEqual(stageTrackerPushTip(base, NOW), '');
-assert.ok(/>waiting on <span class="ham-presence[\s\S]*<\/span>@zoe to push<\/span>$/.test(stageTrackerPresenceChipHtml(base)), stageTrackerPresenceChipHtml(base));
+assert.strictEqual(stageTrackerPresenceChipText(base), 'waiting on @zoe to push');
 
-// Waiting: the wait's age rides last on the presence pill; amber once stale.
+// Waiting: the hover says since when.
 assert.strictEqual(stageTrackerPushedBack(waiting), false);
-assert.strictEqual(stageTrackerPushWaitHtml(waiting, NOW), ' · <span class="ham-push-age">38m</span>');
-assert.strictEqual(stageTrackerPushWaitHtml(stale, NOW), ' · <span class="ham-push-age ham-push-stale">5h</span>');
-const wchip = stageTrackerPresenceChipHtml(waiting);
-assert.ok(/@zoe to push · <span class="ham-push-age">38m<\/span><\/span>$/.test(wchip), wchip);
-assert.ok(wchip.includes('waiting for @zoe to push since 38m ago ('), wchip);
-assert.strictEqual(stageTrackerPushChipHtml(waiting, NOW), '', 'no second pill while waiting');
+assert.ok(stageTrackerPushTip(waiting, NOW).startsWith('waiting for @zoe to push since 38m ago ('), stageTrackerPushTip(waiting, NOW));
+assert.strictEqual(stageTrackerPushChipText(waiting, NOW), '', 'no push words while waiting');
 assert.match(stageTrackerPushTip(stale, NOW), /^waiting for @zoe to push since 5h ago \(.*\) · no push for a long time$/);
 
-// Pushed: the ball is back with the hive — the pill names the push and links the commit.
+// Pushed: the ball is back with the hive — the words name the push.
 assert.strictEqual(stageTrackerPushedBack(pushed), true);
 assert.strictEqual(stageTrackerPushChipText(pushed, NOW), '@zoe pushed abc1234 · 2m');
-const pchip = stageTrackerPushChipHtml(pushed, NOW);
-assert.match(pchip, /^<a class="ham-badge ham-badge-waiting ham-badge-push" title="@zoe pushed abc1234 2m ago \([^)]*\) · CI running" aria-label="@zoe pushed abc1234 2m ago \([^)]*\) · CI running" href="https:\/\/github\.com\/hivecommons\/hive\/commit\/abc1234def" target="_blank" rel="noopener">@zoe pushed abc1234 · 2m<\/a>$/);
+assert.match(stageTrackerPushTip(pushed, NOW), /^@zoe pushed abc1234 2m ago \([^)]*\) · CI running$/);
 assert.match(stageTrackerPushTip(rereview, NOW), / · re-review queued$/);
 assert.match(stageTrackerPushChipText(rereview, NOW), / · re-review pending · 2m$/);
-assert.strictEqual(stageTrackerPushWaitHtml(pushed, NOW), '');
-// No URL: a span, same words.
-assert.strictEqual(stageTrackerPushChipHtml(w({ state: 'pushed', since: iso(NOW - 2 * MIN), sha: 'abc1234' }), NOW).replace(/ title="[^"]*" aria-label="[^"]*"/, ''), '<span class="ham-badge ham-badge-waiting ham-badge-push">pushed abc1234 · 2m</span>');
+assert.strictEqual(stageTrackerPushChipText(w({ state: 'pushed', since: iso(NOW - 2 * MIN), sha: 'abc1234' }), NOW), 'pushed abc1234 · 2m');
 
-// Adopted row: the lineage chip carries the push; no pill of its own.
+// Adopted row: the lineage words carry the push.
 const adopted = Object.assign({}, pushed, { stage: 74, lineage: { kind: 'adopted', from_number: 15516, from_author: 'karibhou', at: iso(NOW - 3 * HOUR) } });
 assert.strictEqual(stageTrackerLineageText(Object.assign({}, adopted, { push: null }), NOW), "adopted from @karibhou's #15516 · 3h");
 assert.strictEqual(stageTrackerLineageText(adopted, NOW), "adopted from @karibhou's #15516 · pushed 2m ago");
-assert.strictEqual(stageTrackerPushChipHtml(adopted, NOW), '');
-// A superseded lineage is not the adopted kind: the pill stays.
+// A superseded lineage is not the adopted kind: the push has its own words.
 const sup = Object.assign({}, pushed, { lineage: { kind: 'superseded', to_number: 9, at: iso(NOW - HOUR) } });
 assert.strictEqual(stageTrackerLineageText(sup, NOW), 'superseded by #9 · 1h');
-assert.ok(stageTrackerPushChipHtml(sup, NOW).includes('@zoe pushed abc1234'));
+assert.ok(stageTrackerPushChipText(sup, NOW).includes('@zoe pushed abc1234'));
 // Issues never carry it.
 assert.strictEqual(stageTrackerPushOf(Object.assign({}, pushed, { kind: 'issue' })), null);
 `}, "\n")
@@ -323,26 +308,25 @@ const pushed = row({ stage_actor: { kind: 'hive', why: '@zoe pushed abc1234 — 
 assertTracks(pushed);
 assert.ok(!/ham-actor-ico[^>]*aria-label="Next move: human"/.test(pushed), 'the hive carries it: no person glyph on the chevron');
 assert.ok(!/Needs @zoe/.test(litWord(pushed)), litWord(pushed));
-assert.ok(pushed.includes('>@zoe pushed abc1234 · 2m</a>'), pushed);
+assert.ok(!pushed.includes('ham-badge-push') && !text(pushed).includes('pushed abc1234'), 'no push pill: ' + pushed);
 assert.ok(pushed.includes('Push: @zoe pushed abc1234 2m ago'), 'hover line');
 // 072 the same.
 const back = row({ stage: 72, caption: 'Returned to contributor', push: { state: 'pushed', login: 'zoe', since: new Date(now - 120000).toISOString(), sha: 'abc1234', next: 're-review' } });
 assertTracks(back);
-assert.ok(back.includes('pushed abc1234 · re-review pending · 2m'), back);
+assert.ok(!text(back).includes('re-review pending'), 'no re-review pill: ' + text(back));
 // The nudge names the old head, but no webhook booked a push time.
 // The canonical backend projection still releases the author wait.
 const reconciled = row({ stage_actor: { kind: 'hive', why: '@zoe pushed abc1234 — the re-review is queued for the new head' },
   head: 'abc1234', caption: 'new head observed → re-review pending',
   presence: null, rework: null, push: { state: 'pushed', login: 'zoe', sha: 'abc1234', next: 're-review' } });
 assertTracks(reconciled);
-assert.ok(reconciled.includes('pushed abc1234 · re-review pending'), reconciled);
 assert.ok(!/waiting on @zoe to push|Needs @zoe/.test(reconciled), reconciled);
 // A retry on the same head is not a fabricated push.
 const retry = row({ head: 'abc1234', stage_actor: { kind: 'hive', why: 'checks pending again — no new push requested' },
   caption: 'checks pending again on the current head — no new push requested', presence: null, rework: null,
   push: { state: 'checking', sha: 'abc1234', next: 'ci' } });
 assertTracks(retry);
-assert.ok(retry.includes('checks pending · no new push requested'), retry);
+assert.ok(!text(retry).includes('checks pending · no new push requested'), text(retry));
 assert.ok(!/waiting on @zoe to push|Needs @zoe|pushed abc1234/.test(retry), retry);
 // A single covering PR keeps the issue's row identity. Its via_pr view
 // must use the exact same push state rather than asking for another push.

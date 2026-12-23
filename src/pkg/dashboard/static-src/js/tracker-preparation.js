@@ -284,24 +284,20 @@
       const e = stageTrackerPreparationEntry(item);
       if (e) _stageTrackerPreparationRendered.set(stageTrackerPreparationKey(item.repo, e.ticket.number), e);
     }
-    function stageTrackerPreparationCommentHtml(item, ctx, key) {
+    // Pure: the ticket's caption, place and age in one sentence; '' for a
+    // row outside the merge train's base refresh.
+    function stageTrackerPreparationNoteText(item) {
       const e = stageTrackerPreparationEntry(item);
-      if (!e) return typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(key, ctx) : '';
-      stageTrackerPreparationMark(item);
-      const event = ctx && ctx.events && ctx.events[key];
-      const eventHtml = typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(key, ctx) : '';
-      const rawCaption = item.caption || item.reason || (e.state === 'current' ? e.ticket.pipeline : '') || '';
-      const caption = stageTrackerPreparationCaption(item) || rawCaption;
-      const captionVisible = rawCaption && event && event.text && event.text.includes(rawCaption)
-        && eventHtml && !eventHtml.includes('cue-event-tucked');
-      const parts = caption && !captionVisible ? [caption] : [];
+      if (!e) return '';
+      const caption = stageTrackerPreparationCaption(item) || item.caption || item.reason || (e.state === 'current' ? e.ticket.pipeline : '') || '';
+      const parts = [caption];
       const preparation = e.state === 'unverified'
         ? [stageTrackerPreparationPlace(e), stageTrackerPreparationPlainDetail(e)].filter(Boolean).join(' · ')
         : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : '');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
-      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.filter(Boolean).join(' · '))}</span></div>`;
+      return parts.filter(Boolean).join(' · ');
     }
     function stageTrackerPreparationSubRows(linked, issue, stages, nowMs, ctx) {
       linked = stageTrackerPreparationOrderLinked(linked, issue);
@@ -318,12 +314,4 @@
         if (info) seen.add(info.groupIndex);
         return heading + stageTrackerSubRowHtml(lp, issue, stages, nowMs, near);
       }).join('');
-    }
-    function stageTrackerPreparationRepresented(item) {
-      const p = item && item.preparation;
-      if (!p || p.state === 'inactive') return false;
-      if (item.kind === 'pr' ? Number(item.number) !== Number(p.number) : !item.via_pr) return false;
-      const shown = _stageTrackerPreparationRendered.get(stageTrackerPreparationKey(item.repo, p.number));
-      return !!(shown && item.head === shown.head && p.head_sha === shown.ticketHead && p.state === shown.ticketState
-        && p.role === shown.role && (!item.base_ref || item.base_ref === shown.base));
     }

@@ -12,7 +12,6 @@ func stageTrackerHumanGateJS(t *testing.T, html string) string {
 	t.Helper()
 	return strings.Join([]string{
 		jsConstLine(t, html, "STAGE_TRACKER_ASK_MODS"),
-		jsConstLine(t, html, "STAGE_TRACKER_GATE_MODS"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_WORD"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_SETTLING"),
 		jsConstLine(t, html, "STAGE_TRACKER_GATE_VISIBLE"),
@@ -155,11 +154,7 @@ assert.deepStrictEqual(verbs(row), ['Approve', 'Confirm safe', 'Request changesâ
 assert.ok(row.includes('data-ham-gate-more') && /<template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu"[^>]*>[\s\S]*?Let hive decide/.test(row), 'the fourth verb waits in the â€¦ menu template: ' + row);
 assert.ok(!/ham-gate-menu-tpl[\s\S]*Confirm safe/.test(row), 'the menu holds only the folded verbs, not copies of the inline ones');
 assert.ok(!row.includes('ham-mod-needs-decision') && !row.includes('ham-lead-pill'), 'no needs-decision pill or loose lead buttons beside the gate: ' + row);
-// The operator's #20376 row: the amber pill no longer repeats "sentinel";
-// the item draws one Sentinel pill in the badge position and the gate keeps
-// the reason for its verbs and hover.
-assert.strictEqual((row.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'exactly one Sentinel pill: ' + row);
-assert.ok(row.includes('aria-label="Sentinel">Sentinel</span>'), 'the pill is the one word, named for screen readers: ' + row);
+assert.ok(!row.includes('ham-badge-sentinel'), 'no Sentinel pill: the gate hover names the alert: ' + row);
 assert.ok(!row.includes('ham-plan-chip') && !row.includes('>sentinel<'), 'no second sentinel pill or word: ' + row);
 assert.ok(row.includes('<p class="ham-current-stage">') && row.includes('Needs human decision'), 'the expander line still names the decision');
 
@@ -181,7 +176,7 @@ assert.strictEqual(reasons(row), 'sentinel');
 assert.strictEqual(gateWord(row), 'Needs human');
 assert.ok(gateTip(row).includes('touches release signing'), 'the hover is the sentinel rule: ' + gateTip(row));
 assert.deepStrictEqual(verbs(row), ['Confirm safe', 'Let hive decide']);
-assert.strictEqual((row.match(/class="ham-badge ham-badge-sentinel/g) || []).length, 1, 'one Sentinel pill stays beside the gate: ' + row);
+assert.ok(!row.includes('ham-badge-sentinel'), 'no Sentinel pill beside the gate: ' + row);
 // The same PR with CI green: the Merge queue chevron is lit, amber, and still reads its own column word.
 const settled = stageTrackerRowHtml(Object.assign({}, row140, { ci_activity: { head: head140, state: 'passing', caption: 'CI green', checks_passed: 19, checks_total: 19, source: 'checks', observed_at: seen } }), stages, ctx);
 assert.ok(/<li class="ham-seg active[^"]*ham-human-gated"/.test(settled), 'the stage chevron wears the outline: ' + strip(settled));
@@ -247,8 +242,7 @@ assert.deepStrictEqual(stageTrackerHumanGateReasons(Object.assign({}, row17780, 
 assert.ok(!stageTrackerRowHtml({ repo: 'acme/console', number: 1, kind: 'pr', stage: 50 }, stages, ctx).includes('ham-human-gate'), 'a clean row has no gate');
 
 // (d) secondary rows #17463 / #17476 of the shared PR #17480 (primary row
-// #17451): no gate, no lit needs-human chevron of their own; the chip is
-// the link to the primary row.
+// #17451): no gate, no lit needs-human chevron and no control of their own.
 const prShared = Object.assign({}, row17480, { drawn_under: 17451, title: 'fix', url: 'https://x/17480' });
 const primary = { repo: 'hivecommons/hive', number: 17451, kind: 'issue', stage: 40, title: 'Issue 17451', linked_prs: [Object.assign({}, prShared, { also_closes: [{ number: 17463 }, { number: 17476 }] })] };
 const secondary = { repo: 'hivecommons/hive', number: 17463, kind: 'issue', stage: 40, title: 'Issue 17463', linked_prs: [prShared] };
@@ -260,11 +254,7 @@ assert.strictEqual(gates(headRow), 1, 'the primary carries the gate: ' + headRow
 assert.strictEqual(gates(childRow), 0, 'the secondary carries none: ' + childRow);
 assert.ok(!/Needs human/.test(visible(childRow)), 'no needs-human chevron on the secondary: ' + visible(childRow));
 assert.ok(!/ham-human-gated/.test(strip(childRow)), 'no amber outline on the secondary either: ' + strip(childRow));
-const link = /<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="([^"]*)" data-ham-scroll-row="([^"]*)"[^>]*>([^<]*)<\/button>/.exec(childRow);
-assert.ok(link, 'the chip is a link: ' + childRow);
-assert.strictEqual(link[1], 'hivecommons/hive/pr#17480');
-assert.strictEqual(link[2], 'hivecommons/hive/issue#17451');
-assert.strictEqual(link[3], 'decision pending on #17480');
+assert.ok(!childRow.includes('decision pending') && !childRow.includes('ham-lead-act'), 'no pill and no second control on the secondary: ' + childRow);
 `)
 }
 

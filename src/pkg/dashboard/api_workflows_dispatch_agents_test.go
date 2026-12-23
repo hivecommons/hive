@@ -212,8 +212,8 @@ func TestWorkflowDispatchVisibleReason(t *testing.T) {
 
 // The shipped page: the Settings → Repos workflow row draws one picker per
 // profile and warns when nothing fills it, the picker saves through PUT
-// /api/workflows/dispatch/profiles, and the Activity Monitor row wears the
-// reason.
+// /api/workflows/dispatch/profiles, and the Activity Monitor row's chevron
+// hover says the reason.
 func TestWorkflowDispatchGapUI(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
@@ -224,9 +224,6 @@ func TestWorkflowDispatchGapUI(t *testing.T) {
 		`async function setWorkflowProfileAgent(profile, value)`,
 		`fetch('/api/workflows/dispatch/profiles', {`,
 		`body: JSON.stringify({ profile: profile, agent: agent }),`,
-		`function stageTrackerWorkflowGapHtml(item, workflows)`,
-		`stageTrackerWorkflowGapHtml(item, ctx.workflows)`,
-		`.ham-badge-wf-gap {`,
 		`.wf-dispatch-gap {`,
 	} {
 		if !strings.Contains(html, want) {
@@ -242,7 +239,7 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 ` + jsConstLine(t, html, "WORKFLOW_DISPATCH_SOURCE_WORD") + "\n" +
 		jsFunc(t, html, "workflowDispatchProfilesFor") + jsFunc(t, html, "workflowDispatchProfileView") + jsFunc(t, html, "renderRepoWorkflowProfileRows") +
 		jsFunc(t, html, "stageTrackerWorkflowOf") + jsFunc(t, html, "stageTrackerWorkflowDispatchOf") + jsFunc(t, html, "stageTrackerWorkflowDispatchAction") +
-		jsFunc(t, html, "stageTrackerWorkflowGapOf") + jsFunc(t, html, "stageTrackerWorkflowGapHtml") + `
+		jsFunc(t, html, "stageTrackerWorkflowGapOf") + `
 const agents = ['guide', 'reviewer', 'scanner'];
 const dispatch = [
   { repo: 'cncf/techdocs', profile: 'techdocs-drafter', problem: 'no agent fills techdocs-drafter: this hive has no enabled writer agent' },
@@ -295,15 +292,12 @@ const g = stageTrackerWorkflowGapOf(accepted, workflows);
 assert.strictEqual(g.word, 'no agent for techdocs-drafter');
 assert.ok(g.tip.indexOf('Not handed off: no agent fills techdocs-drafter') === 0, g.tip);
 assert.ok(g.tip.indexOf('Settings → Repos') >= 0, g.tip);
-const badge = stageTrackerWorkflowGapHtml(accepted, workflows);
-assert.ok(badge.indexOf('class="ham-badge ham-badge-wf-gap"') >= 0 && badge.indexOf('no agent for techdocs-drafter') >= 0, badge);
 assert.strictEqual(stageTrackerWorkflowDispatchAction(accepted, workflows, { owner: true }).hint, 'no agent fills it');
 const draft = { repo: 'cncf/techdocs', kind: 'pr', number: 400, stage: 70 };
 assert.strictEqual(stageTrackerWorkflowGapOf(draft, workflows), null, 'a filled profile says nothing');
-assert.strictEqual(stageTrackerWorkflowGapHtml(draft, workflows), '');
 assert.strictEqual(stageTrackerWorkflowDispatchOf(draft, workflows).agent, 'reviewer');
-assert.strictEqual(stageTrackerWorkflowGapHtml({ repo: 'cncf/other', kind: 'issue', number: 1, stage: 20 }, workflows), '', 'unbound repo');
-assert.strictEqual(stageTrackerWorkflowGapHtml(accepted, null), '');
+assert.strictEqual(stageTrackerWorkflowGapOf({ repo: 'cncf/other', kind: 'issue', number: 1, stage: 20 }, workflows), null, 'unbound repo');
+assert.strictEqual(stageTrackerWorkflowGapOf(accepted, null), null);
 `
 	if out, err := runNodeStdin(node, script); err != nil {
 		t.Fatalf("node workflow dispatch gap fixture failed: %v\n%s", err, out)

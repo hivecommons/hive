@@ -318,9 +318,6 @@
       'rebasing': 'merge train · rebasing',
       'rebase-exhausted': 'merge train · rebase failed · needs a person',
     };
-    // States a person must resolve: the chip draws in the error colour so it
-    // reads as an ask, not a status.
-    const STAGE_TRACKER_TRAIN_STATE_PERSON = { 'rebase-exhausted': true };
     // merge_gate.state of a PR the queue holds because another open PR
     // fixes the same issue: "duplicate-of:15402" (merge_gate.duplicate_of
     // / duplicate_issue carry the numbers).
@@ -558,18 +555,6 @@
       if (!mt || !mt.state) return '';
       return STAGE_TRACKER_TRAIN_STATE_PHRASE[String(mt.state)] || '';
     }
-    // The row's stage-area chip: the plain state as visible text, so
-    // assistive tech reads it without a tooltip (the row's queue pill and
-    // strip hover already carry the train's lines — a chip adds no second
-    // hover), tinted by the rail accent and, for a state a person must
-    // resolve, by the error colour. '' for a row not in a train.
-    function stageTrackerTrainStateChipHtml(item) {
-      const mt = stageTrackerTrain(item);
-      const phrase = stageTrackerTrainStatePhrase(mt);
-      if (!phrase) return '';
-      const person = !!STAGE_TRACKER_TRAIN_STATE_PERSON[String(mt.state)];
-      return `<span class="ham-badge ham-train-state${person ? ' ham-train-state-person' : ''}" data-ham-train-state="${esc(String(mt.state))}">${esc(phrase)}</span>`;
-    }
     // Pure: the member's countdown target in ms (eta_at, else now+eta_s);
     // 0 with no estimate.
     function stageTrackerTrainEtaAt(mt, nowMs) {
@@ -687,18 +672,6 @@
       const lt = item && item.left_train;
       if (!lt || typeof lt !== 'object' || stageTrackerTrain(item)) return '';
       return String(lt.badge || '');
-    }
-    // Pure: the muted badge beside the row's chips; '' without a hint.
-    function stageTrackerOverlapBadgeHtml(item) {
-      const text = stageTrackerOverlapBadgeText(item);
-      if (!text) {
-        const left = stageTrackerLeftTrainBadgeText(item);
-        if (!left) return '';
-        const leftTip = 'Merge train: ' + stageTrackerLeftTrainNote(item);
-        return `<span class="ham-badge ham-badge-overlap" title="${esc(leftTip)}" aria-label="${esc(leftTip)}">${esc(left)}</span>`;
-      }
-      const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
-      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of

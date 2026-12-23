@@ -69,7 +69,7 @@ assert.ok(tooltip(row).includes('Open · hold (do-not-merge/hold) · No stage re
 // "triage needed" is the 015 stage's word in the Actionable column).
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 11, kind: 'issue', title: 'New report', stage: 0, caption: 'No stage recorded yet', labels: ['needs-triage'], modifiers: ['needs-triage'] }, stages, ctx);
 assert.deepStrictEqual(segStates(row), ['active', T, T, T, T, T, 'todo cap']);
-assert.ok(row.includes('ham-mod-needs-triage">triage needed</span>'), row);
+assert.ok(!row.includes('ham-badge-mod'), 'no triage pill: the hover says it: ' + row);
 assert.ok(/aria-current="step"><span class="ham-chevron-info config-info"[^>]*><svg class="ham-ico ham-active-ico"[^>]*>[\s\S]*?<\/svg><span class="ham-chevron-copy"><span class="ham-seg-t">Open<\/span><\/span>/.test(row), row);
 assert.ok(tooltip(row).startsWith('Open No stage recorded yet') && tooltip(row).includes('Flags: triage needed'), tooltip(row));
 
@@ -128,11 +128,11 @@ assert.ok(strip(row).includes(' — blocked on acme/api#7 — '), 'a known block
 assert.strictEqual(stageTrackerBlockedTip({ blocked_on: ['acme/api#7', 'acme/api#8'] }), 'blocked on acme/api#7, acme/api#8');
 assert.strictEqual(stageTrackerBlockedTip({}), 'carries the blocked label');
 // A review-backlog spin-off blocked on a PR (hive:blocked-on marker, hivecommons/hive#14863): the pill names
-// and links the PR, the tooltip says what lifts the block, the row title carries it too.
+// the PR in its hover, the tooltip says what lifts the block, the row title carries it too.
 const blockedOnPR = { repo: 'hivecommons/hive', number: 14862, url: 'https://github.com/hivecommons/hive/pull/14862', state: 'open' };
 row = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 14863, kind: 'issue', title: 'Review backlog: a', stage: 0, created_at: new Date(now - 7 * 3600000).toISOString(), labels: ['agent/reviewer', 'blocked'], modifiers: ['blocked'], caption: 'Blocked on PR #14862 — lifts when it merges', blocked_on_pr: blockedOnPR }, stages, ctx);
 assert.strictEqual(openWord(row), 'Open · blocked · since 7h');
-assert.ok(row.includes('<a class="ham-badge ham-badge-mod ham-mod-blocked" href="https://github.com/hivecommons/hive/pull/14862" target="_blank" rel="noopener" title="Blocked on PR hivecommons/hive#14862 (open) — lifts when it merges; re-triage if closed unmerged" aria-label="Blocked on PR hivecommons/hive#14862 (open) — lifts when it merges; re-triage if closed unmerged">blocked on #14862</a>'), 'pill links the blocker: ' + row);
+assert.ok(!row.includes('ham-badge-mod'), 'no blocked pill: the hover names the blocker: ' + row);
 assert.ok(strip(row).includes(' — blocked on hivecommons/hive#14862 — '), 'chevron names the blocker: ' + strip(row));
 assert.ok(tooltip(row).includes('Blocked on PR hivecommons/hive#14862 (open) — lifts when it merges; re-triage if closed unmerged'), 'row title carries the blocker: ' + tooltip(row));
 assert.ok(tooltip(row).includes('Blocked on PR #14862 — lifts when it merges'), 'caption in the row title: ' + tooltip(row));
@@ -143,8 +143,6 @@ assert.strictEqual(stageTrackerBlockedOnPR({ repo: 'console', blocked_on_pr: { r
 assert.strictEqual(stageTrackerBlockedOnPR({ blocked_on_pr: { repo: 'acme/api', number: 0 } }), null);
 assert.strictEqual(stageTrackerBlockedOnPR({}), null);
 assert.strictEqual(stageTrackerBlockedTip({ blocked_on_pr: blockedOnPR }), 'blocked on hivecommons/hive#14862');
-row = stageTrackerRowHtml({ repo: 'hivecommons/hive', number: 14868, kind: 'issue', title: 'No url', stage: 0, modifiers: ['blocked'], blocked_on_pr: { repo: 'hivecommons/hive', number: 14821 } }, stages, ctx);
-assert.ok(row.includes('<span class="ham-badge ham-badge-mod ham-mod-blocked" title="Blocked on PR hivecommons/hive#14821 — lifts when it merges; re-triage if closed unmerged">blocked on #14821</span>'), 'without a url the pill still names the PR, as a span: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 29, kind: 'issue', title: 'Blocked no since', stage: 0, created_at: new Date(now - 3 * 86400000).toISOString(), modifiers: ['blocked'] }, stages, ctx);
 assert.strictEqual(openWord(row), 'Open · blocked · since 3d', 'created_at fallback in the chevron');
 assert.ok(row.includes('<span class="ham-since">3d</span>'), 'created_at fallback in the since column: ' + row);
@@ -162,7 +160,7 @@ assert.ok(!row.includes('ham-open-blocked') && !row.includes('Open · blocked'),
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 14427, kind: 'pr', title: 'WIP: image scanner', stage: 0, stage_since: new Date(now - 18 * 3600000).toISOString(), labels: ['do-not-merge/work-in-progress'], modifiers: ['draft'] }, stages, ctx);
 assert.strictEqual(openWord(row), 'Draft · since 18h', row);
 assert.deepStrictEqual(segStates(row), ['active ham-open-draft', T, T, T, T, T, 'todo cap'], 'draft: its own class, no hold/blocked class');
-assert.ok(row.includes('ham-mod-draft" title="' + STAGE_TRACKER_DRAFT_TIP + '">draft</span>'), 'draft pill with tooltip: ' + row);
+assert.ok(!row.includes('ham-badge-mod'), 'no draft pill: ' + row);
 assert.ok(strip(row).includes(' — ' + STAGE_TRACKER_DRAFT_TIP + ' — open since '), 'chevron tooltip explains the draft: ' + strip(row));
 assert.ok(tooltip(row).includes('Open · draft'), tooltip(row));
 assert.ok(tooltip(row).includes('Flags: draft'), tooltip(row));
@@ -170,16 +168,15 @@ row = stageTrackerRowHtml({ repo: 'acme/console', number: 14428, kind: 'pr', tit
 assert.strictEqual(openWord(row), 'Draft · since 5d');
 assert.deepStrictEqual(segStates(row), ['active ham-open-draft', T, T, T, T, T, 'todo cap'], 'a long-lived draft is not stale: it is waiting on its author');
 assert.strictEqual(stageTrackerCurrentStageHtml({ stage: 0, stage_since: new Date(now - 18 * 3600000).toISOString(), modifiers: ['draft'] }, stages, null, now), '<p class="ham-current-stage">Draft · since 18h</p>', 'the compact caption carries it too');
-// Draft plus a human hold: hold leads the pill ("hold +1") and the Open word,
-// and the folded draft still explains itself on hover.
+// Draft plus a human hold: the hold marker and the Open word say hold.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 31, kind: 'pr', title: 'Held draft', stage: 0, stage_since: new Date(now - 3 * 86400000).toISOString(), labels: ['do-not-merge/hold'], modifiers: ['hold', 'draft'] }, stages, ctx);
 assert.strictEqual(openWord(row), 'Open · hold', 'hold wins the Open word over draft');
-// A draft is not a human gate, so the held draft keeps its chips and no gate pill.
+// A draft is not a human gate, so the held draft keeps its hold marker and no gate pill.
 assert.deepStrictEqual(segStates(row), ['active ham-open-hold', T, T, T, T, T, 'todo cap']);
-assert.ok(row.includes('ham-mod-hold" title="' + STAGE_TRACKER_DRAFT_TIP + '">hold +1</span>'), 'hold leads, draft folded: ' + row);
+assert.ok(row.includes('ham-mod-hold">hold</span>') && !row.includes('+1'), 'the hold marker alone: ' + row);
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 32, kind: 'pr', title: 'Still drafting', stage: 50, modifiers: ['draft'] }, stages, ctx);
-assert.ok(!row.includes('ham-open-draft') && !row.includes('>Draft'), 'draft past Open is a chip, not an Open word: ' + row);
-assert.ok(row.includes('ham-mod-draft"'), row);
+assert.ok(!row.includes('ham-open-draft') && !row.includes('>Draft'), 'draft past Open is not an Open word: ' + row);
+assert.ok(!row.includes('ham-badge-mod'), row);
 assert.strictEqual(stageTrackerHeadline({ stage: 0, modifiers: ['draft'] }), 'Open · draft');
 assert.strictEqual(stageTrackerHeadline({ stage: 0, modifiers: ['hold', 'draft'] }), 'Open · hold', 'hold leads the headline too');
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 24, kind: 'issue', title: 'Staged', stage: 10, stage_since: new Date(now - 3 * 86400000).toISOString() }, stages, ctx);
@@ -217,7 +214,7 @@ assert.ok(!stageTrackerRowHtml({ repo: 'acme/console', number: 30, kind: 'pr', t
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 8, kind: 'issue', stage: 40, linked_prs: [{ number: 102, title: 'Fix it', author_kind: 'human', author: 'bob', stage: 100, stage_since: new Date(now - 7200000).toISOString(), modifiers: ['stalled'], caption: 'Admitted, merging' }] }, stages, ctx);
 assert.deepStrictEqual(segStates(row), [D, D, D, D, D, 'active', 'todo cap']);
 assert.ok(row.includes('<span class="ham-seg-t">Merging</span></span><svg class="ham-ico ham-actor-ico"') && row.includes('aria-label="Next move: hive"'), row);
-assert.ok(row.includes('ham-mod-stalled">stalled</span>') && row.includes('<span class="ham-since ham-stalled">2h</span>'), 'chips + since come from the covering PR: ' + row);
+assert.ok(!row.includes('ham-badge-mod') && row.includes('<span class="ham-since ham-stalled">2h</span>'), 'no stalled pill; since comes from the covering PR: ' + row);
 assert.ok(tooltip(row).includes('Admitted, merging') && tooltip(row).includes('Covering PR: #102'), tooltip(row));
 assert.ok(prCol(row)[0].includes('ham-author-human') && prCol(row)[0].includes('<span class="ham-pr-title">Fix it</span>'), prCol(row)[0]);
 assert.strictEqual(subs(row).length, 0);
@@ -260,9 +257,8 @@ assert.ok(!/<a class="ham-ref"/.test(row), 'no #N link in the issue slot when th
 assert.ok(prCol(row)[0].includes('ham-author-ico ham-author-clanker') && prCol(row)[0].includes('aria-label="clanker · @karibhou"') && prCol(row)[0].includes('<span class="ham-pr-num">#102</span>') && !prCol(row)[0].includes('ham-pr-title'), 'coloured author icon and #102 in the PR column: ' + prCol(row)[0]);
 assert.match(row, /<div class="ham-row-title"><span class="ham-title" title="[^"]*">Fix flaky<\/span><\/div>/, 'the PR title rides the full-width title line');
 assert.strictEqual(titles(row, 'Fix flaky'), 1, 'title appears once');
-assert.strictEqual(chips(row), 1, 'author kind is an icon, not a chip');
-// needs-human moved into the gate pill, so the chip strip reads the remaining modifier alone.
-assert.ok(row.includes('ham-mod-needs-rebase">needs rebase</span>') && !row.includes('ham-mod-needs-human') && row.includes('ham-human-gate'), row);
+assert.strictEqual(chips(row), 0, 'no pill beside the gate');
+assert.ok(row.includes('ham-human-gate'), row);
 assert.ok(tooltip(row).includes('Flags: needs-rebase, needs-human') && tooltip(row).includes('Trail: CI / Review → Reviewed → Returned to contributor'), tooltip(row));
 
 // PR reviewed (060): pre-admission (CI pending or soak), so CI / Review stays lit; the merge gate starts at 080.
@@ -275,7 +271,7 @@ assert.ok(row.includes('<span class="ham-seg-t">Queued for merge</span>') && str
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 103, kind: 'pr', stage: 70, modifiers: ['regressed', 'needs-rebase'], history: [{number:80,slug:'awaiting-merge-admission'},{number:100,slug:'merge-queue'},{number:70,slug:'fixing',from:100,regressed:true}] }, stages, ctx);
 assert.deepStrictEqual(segStates(row), [D, D, D, D, 'active detoured', T, 'todo cap']);
 assert.ok(tooltip(row).startsWith('Sent back'));
-assert.ok(row.includes('ham-mod-regressed'), 'regressed outranks needs-rebase for the single chip');
+assert.ok(!row.includes('ham-badge-mod'), 'neither regressed nor needs-rebase draws a pill');
 
 // Stalled PR awaiting admission: since text turns red.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 104, kind: 'pr', stage: 80, stage_since: new Date(now - 3*3600000).toISOString(), modifiers: ['stalled'] }, stages, ctx);
@@ -412,45 +408,42 @@ assert.ok(/<a class="ham-pr-ref"[^>]*title="Fix sort · Waiting for review/.test
 assert.strictEqual(titles(row, 'Fix sort'), 1);
 // A PR whose only linked issue GitHub reports closed (a superseded PR whose
 // body still says Fixes #N): the issue slot keeps "#N title" as a link,
-// struck through under a "closed" chip, so the pairing reads at a glance.
+// struck through, so the pairing reads at a glance; the hover says it is closed.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 111, kind: 'pr', title: 'Docs', stage: 95, linked_issues: [{ number: 13409, state: 'closed', title: 'Usage on --help', url: 'https://x/13409' }] }, stages, ctx);
-assert.strictEqual(lead(row), '#13409 Usage on --help closed · this PR unmerged', lead(row));
+assert.strictEqual(lead(row), '#13409 Usage on --help', lead(row));
 assert.ok(/<div class="ham-head-main ham-issue-closed">/.test(row) && /<a class="ham-ref" href="https:\/\/x\/13409"[^>]*>#13409<\/a>/.test(row), 'closed issue stays a link in a struck-through slot: ' + row);
-assert.ok(/<span class="ham-title" title="Usage on --help">Usage on --help<\/span> <span class="ham-badge ham-issue-closed-chip" title="Issue #13409 is closed, but this PR is still open and unmerged[^"]*">closed · this PR unmerged<\/span>/.test(row), 'title then closed chip naming the unmerged PR: ' + row);
 assert.ok(!row.includes('ham-no-issue-t') && !/<a class="ham-ref"[^>]*title=/.test(row) && prCol(row).length === 1 && prCol(row)[0].includes('#111'), row);
 // The same with no title resolvable: a muted "(closed issue)" placeholder, never a blank.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 111, kind: 'pr', title: 'Docs', stage: 95, linked_issues: [{ number: 13409, state: 'closed', url: 'https://x/13409' }] }, stages, ctx);
-assert.strictEqual(lead(row), '#13409 (closed issue) closed · this PR unmerged', lead(row));
-assert.ok(/<span class="ham-title ham-no-issue-t">\(closed issue\)<\/span> <span class="ham-badge ham-issue-closed-chip" title="[^"]*">closed · this PR unmerged<\/span>/.test(row), row);
+assert.strictEqual(lead(row), '#13409 (closed issue)', lead(row));
+assert.ok(row.includes('<span class="ham-title ham-no-issue-t">(closed issue)</span>'), row);
 // hivecommons/hive#15232: a PR whose closing link names a closed issue
 // (closed_issue set by the server, hivecommons/hive#14655) still puts the
-// ISSUE in the left slot — struck through under its chip — and itself in the
+// ISSUE in the left slot — struck through — and itself in the
 // PR column, exactly like the soft-linked case above; the PR never leads.
-// When the server names the merged PR that closed the issue, the chip reads
-// "closed by #N" and links to that PR.
+// When the server names the merged PR that closed the issue, the hover says
+// "closed by #N".
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 15191, kind: 'pr', title: 'Let hive decide', url: 'https://x/acme/console/pull/15191', stage: 90, author: 'clubanderson', author_kind: 'human',
   linked_issues: [{ number: 15173, state: 'closed', state_reason: 'completed', title: 'Sweep merges approved PRs', url: 'https://x/acme/console/issues/15173', closed_by: 15181 }],
   closed_issue: { number: 15173, state: 'closed', state_reason: 'completed', title: 'Sweep merges approved PRs', url: 'https://x/acme/console/issues/15173', closed_by: 15181 } }, stages, ctx);
-assert.strictEqual(lead(row), '#15173 Sweep merges approved PRs closed by #15181', 'closed issue leads the row, with its closer: ' + lead(row));
+assert.strictEqual(lead(row), '#15173 Sweep merges approved PRs', 'closed issue leads the row: ' + lead(row));
 assert.ok(/<div class="ham-head-main ham-issue-closed">/.test(row) && /<a class="ham-ref" href="https:\/\/x\/acme\/console\/issues\/15173"[^>]*>#15173<\/a>/.test(row), 'struck-through issue link in the slot: ' + row);
-assert.ok(/<a class="ham-badge ham-issue-closed-chip ham-closed-by-chip" href="https:\/\/x\/acme\/console\/pull\/15181"[^>]*>closed by #15181<\/a>/.test(row), 'closed-by chip links the merged PR: ' + row);
 assert.ok(!row.includes('ham-head-pr-anchor') && !row.includes('closes <s>'), 'the PR no longer takes the issue slot: ' + row);
 assert.ok(prCol(row).length === 1 && prCol(row)[0].includes('#15191') && !prCol(row)[0].includes('ham-pr-title'), 'PR sits in the PR column: ' + prCol(row));
 assert.match(row, /<div class="ham-row-title"><span class="ham-title" title="[^"]*">Let hive decide<\/span><\/div>/, 'the PR title rides the full-width title line');
-assert.ok(!row.includes('ham-closed-not-planned'), 'completed close: no moot chip');
-// Closer unknown: the chip says the issue closed while this PR is unmerged
+assert.ok(!row.includes('ham-issue-closed-chip'), 'no closed pill: ' + row);
+assert.strictEqual(stageTrackerClosedIssueText({ number: 15191 }, { number: 15173, closed: true, closed_by: 15181 }), 'issue #15173 closed by #15181');
+// Closer unknown: the hover says the issue closed while this PR is unmerged
 // (never a bare "closed" that reads as closed-by-this-PR); a not-planned
-// close adds the moot chip.
+// close adds that the PR may be moot.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 15191, kind: 'pr', title: 'Let hive decide', stage: 90,
   linked_issues: [{ number: 15173, state: 'closed', state_reason: 'not_planned', title: 'Sweep', url: 'https://x/15173' }],
   closed_issue: { number: 15173, state: 'closed', state_reason: 'not_planned', title: 'Sweep', url: 'https://x/15173' } }, stages, ctx);
-assert.strictEqual(lead(row), '#15173 Sweep closed · this PR unmerged issue closed (not planned)', lead(row));
-assert.ok(/<span class="ham-badge ham-issue-closed-chip" title="[^"]*">closed · this PR unmerged<\/span> <span class="ham-badge ham-issue-closed-chip ham-closed-not-planned"/.test(row), row);
-// A closer equal to the row's own PR is not a duplicate: the unmerged chip.
-assert.ok(/^<span class="ham-badge ham-issue-closed-chip" title="Issue #496 is closed, but this PR is still open and unmerged[^"]*">closed · this PR unmerged<\/span>$/.test(stageTrackerClosedChipHtml({ repo: 'acme/console', number: 500 }, { number: 496, closed_by: 500, title: 'T' })));
+assert.strictEqual(lead(row), '#15173 Sweep', lead(row));
+assert.strictEqual(stageTrackerClosedIssueText({ number: 15191 }, { number: 15173, closed: true, state_reason: 'not_planned' }), 'issue #15173 closed · this PR unmerged · closed as not planned; the PR may be moot');
+// A closer equal to the row's own PR is not a duplicate: it reads unmerged.
+assert.strictEqual(stageTrackerClosedIssueText({ repo: 'acme/console', number: 500 }, { number: 496, closed: true, closed_by: 500, title: 'T' }), 'issue #496 closed · this PR unmerged');
 assert.deepStrictEqual(stageTrackerPRIssueSlot({ number: 500, linked_issues: [{ number: 496, state: 'closed', title: 'C', url: 'u', closed_by: 501 }] }), { number: 496, title: 'C', url: 'u', closed: true, placeholder: '', closed_by: 501 }, 'closed_by rides the slot');
-assert.strictEqual(stageTrackerItemURL('acme/console', 501, 'pull', 'https://ghe.example/acme/console/pull/500'), 'https://ghe.example/acme/console/pull/501', 'closer URL follows the sibling host');
-assert.strictEqual(stageTrackerItemURL('acme/console', 501, 'pull', ''), 'https://github.com/acme/console/pull/501');
 // A linked issue of unknown state that is not listed still goes in the issue slot as a link, no chip; a missing title is said so.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 112, kind: 'pr', title: 'Fix', stage: 50, linked_issues: [{ number: 77, url: 'https://x/77' }] }, stages, ctx);
 assert.strictEqual(lead(row), '#77 (title unavailable)', lead(row));
@@ -495,12 +488,12 @@ let sr = subs(row);
 assert.strictEqual(sr.length, 2, 'one sub-row per covering PR');
 assert.ok(prCol(sr[0])[0].includes('ham-author-human') && prCol(sr[0])[0].includes('#102') && prCol(sr[0])[0].includes('<span class="ham-pr-title">Fix it</span>'), prCol(sr[0])[0]);
 assert.deepStrictEqual(segStates(sr[0]), [B, B, B, D, 'active detoured', T, 'todo cap'], 'PR strip starts at PR in progress');
-assert.ok(sr[0].includes('Waiting for fixer') && !sr[0].includes('ham-actor-ico') && sr[0].indexOf('<span class="ham-since">1h</span>') > sr[0].indexOf('aria-label="Pipeline progress"') && sr[0].includes('ham-mod-needs-rebase">needs rebase</span>'), 'a rebase label and next mover cannot manufacture observed coding: ' + sr[0]);
+assert.ok(sr[0].includes('Waiting for fixer') && !sr[0].includes('ham-actor-ico') && sr[0].indexOf('<span class="ham-since">1h</span>') > sr[0].indexOf('aria-label="Pipeline progress"')  && !sr[0].includes('ham-badge-mod'), 'a rebase label and next mover cannot manufacture observed coding: ' + sr[0]);
 assert.ok(/^ data-ham-kind="pr" data-ham-stage="70" data-ham-sub-key="acme\/console\/pr#102">/.test(sr[0]) && /<a class="ham-pr-ref"[^>]*title="Fix it · Remediating CI or review findings Rebasing onto main/.test(sr[0]), 'sub-row tooltip rides the PR link, not the container: ' + sr[0].slice(0, 400));
 assert.ok(prCol(sr[1])[0].includes('ham-author-clanker') && prCol(sr[1])[0].includes('#103'));
 assert.deepStrictEqual(segStates(sr[1]), [B, B, B, 'active', T, T, 'todo cap'], 'a PR at 030 lights PR in progress on its own sub-row');
 assert.ok(!row.slice(0, row.indexOf('<div class="ham-sub"')).includes('ham-pr-ref'), 'the issue title line itself lists no PRs');
-// One-line sub-row header: connector, author icon + #N + title, lineage chip
+// One-line sub-row header: connector, author icon + #N + title
 // and base pill are direct siblings inside the single flex-row PR cell — no
 // block wrapper or <br> between them — and the title carries its full text
 // as hover for the ellipsis.
@@ -514,19 +507,17 @@ sr = subs(row);
   const cell = (head.match(/<li class="ham-seg ham-head-pr"[^>]*>([\s\S]*?)<\/li>/) || [])[1] || '';
   assert.ok(cell, 'sub-row header has one PR cell: ' + head);
   assert.ok(!/<br|<div|<p\b/.test(cell), 'no block-level element inside the PR cell: ' + cell);
-  const order = [cell.indexOf('class="ham-linked-ico"'), cell.indexOf('<span class="ham-base-pill" title="PR #15343 targets v5">v5</span>'), cell.indexOf('<a class="ham-pr-ref"'), cell.indexOf('class="ham-badge ham-lineage"')];
-  assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'connector, base pill, PR link, lineage chip in that order as siblings: ' + cell);
+  const order = [cell.indexOf('class="ham-linked-ico"'), cell.indexOf('<span class="ham-base-pill" title="PR #15343 targets v5">v5</span>'), cell.indexOf('<a class="ham-pr-ref"')];
+  assert.ok(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'connector, base pill, PR link in that order as siblings: ' + cell);
   assert.ok(!cell.includes('<span class="ham-badge">v5</span>'), 'the base is no longer a trailing badge: ' + cell);
   assert.ok(/<a class="ham-pr-ref"[^>]*title="docs: remove duplicate README run routes · /.test(cell), 'the PR link hover starts with the full title: ' + cell);
-  assert.ok(!head.includes('ham-lineage" title') || head.indexOf('ham-lineage') < head.indexOf('<span class="ham-badges">'), 'the lineage chip rides the PR cell ahead of the modifier chips, not the chip toolbar: ' + head);
-  assert.strictEqual((head.match(/ham-lineage/g) || []).length, 1, 'the lineage chip is drawn once');
+  assert.ok(!head.includes('ham-lineage'), 'no lineage pill: ' + head);
 }
-// The same order on an issue row with a single covering PR: lineage chip
-// after the PR link; the base pill leads the row by the repo chip instead.
+// An issue row with a single covering PR: the base pill leads the row by the repo chip instead.
 row = stageTrackerRowHtml({ repo: 'acme/console', number: 9, kind: 'issue', title: 'One PR', stage: 40, linked_prs: [{ number: 15343, title: 'T', stage: 50, base_ref: 'v5', lineage: { kind: 'adopted', from_number: 15226 } }] }, stages, ctx);
 {
   const cell = prCell(row);
-  assert.ok(cell.indexOf('<a class="ham-pr-ref"') < cell.indexOf('ham-lineage') && !cell.includes('>v5</span>'), 'PR link, lineage; no base pill in the PR cell: ' + cell);
+  assert.ok(cell.includes('<a class="ham-pr-ref"') && !cell.includes('ham-lineage') && !cell.includes('>v5</span>'), 'PR link alone in the PR cell: ' + cell);
   assert.ok(row.indexOf('<span class="ham-base-pill" title="PR #15343 targets v5">v5</span>') < row.indexOf('>#9</a>'), 'base pill ahead of the issue ref: ' + row);
 }
 // An incomplete lineage has no chip and must not add an extra separator.
@@ -628,7 +619,7 @@ assert.strictEqual((golden.match(/ham-head-wide/g) || []).length, 2, 'wide lead 
 assert.strictEqual((golden.match(/<span class="ham-pr-num">#40<\/span>/g) || []).length, 1, 'the standalone PR sits once in the PR column of its own row');
 assert.strictEqual((golden.match(/ham-no-issue-t">no linked issue</g) || []).length, 1, 'exactly one placeholder issue slot: the standalone PR');
 for (const r of golden.split('<div class="ham-row"').slice(1)) assert.ok(!/<li class="ham-seg ham-head-lead[^"]*">(?:(?!<\/li>)[\s\S])*ham-pr-ref/.test(r), 'a PR never sits in the issue slot: ' + r.slice(0, 300));
-assert.ok(golden.includes('ham-mod-needs-rebase">needs rebase</span>'), 'standalone PR keeps its chip on the title line');
+assert.ok(!golden.includes('ham-badge-mod'), 'no modifier pill on any row');
 assert.deepStrictEqual(stageTrackerVisible(g, { kind: 'issue', repo: '' }).map(it => it.kind), ['issue', 'issue', 'issue'], 'Issues filter never shows a PR');
 assert.deepStrictEqual(stageTrackerVisible(g, { kind: 'pr', repo: '' }).map(it => it.number), [21, 31, 32, 40], 'Pull requests filter flattens every PR once');
 
@@ -784,7 +775,7 @@ assert.ok(/<span class="ham-since( ham-stalled)?">[^<]*<\/span>/.test(row) && !/
   assert.deepStrictEqual(segStates(rerun), [D, D, D, D, 'active detoured', T, 'todo cap'], 'CI / Review lit, PR in progress passed, Merge queue empty: ' + strip(rerun));
   assert.ok(/<li class="ham-seg ham-activity-track active ham-stalled ham-human-gated ham-current" data-track="ci"/.test(rerun), 'the stalled CI track is lit and amber-marked for the person: ' + strip(rerun));
   assert.ok(!/<li class="ham-seg active[^"]*"[^>]*>[\s\S]*?(?:Awaiting human|Needs human|Waiting for @clubanderson)/.test(strip(rerun)), 'no "Needs human" stage chevron: ' + strip(rerun));
-  assert.ok(rerun.includes('ham-mod-unauthorized'), 'the ask rides as the pill: ' + strip(rerun));
+  assert.ok(!rerun.includes('ham-mod-unauthorized'), 'no permission pill: ' + rerun);
   const mergeSeg = Array.from(strip(rerun).matchAll(/<li class="ham-seg ([^"]*)"[^>]*>([\s\S]*?)<\/li>/g)).filter(m => !m[1].includes('ham-activity-track') && !m[1].includes('ham-head'))[4];
   assert.ok(mergeSeg && mergeSeg[1] === 'todo' && !/ham-chevron-copy/.test(mergeSeg[2]), 'the merge-queue chevron carries no words: ' + mergeSeg[0]);
   assert.strictEqual(litChevrons(strip(rerun)), 1, 'one lit chevron: ' + strip(rerun));

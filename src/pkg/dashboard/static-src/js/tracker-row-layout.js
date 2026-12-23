@@ -159,16 +159,6 @@
       if (state === 'open') return ' #' + number + ' is superseded and still open; it closes when this merges.';
       return '';
     }
-    function stageTrackerLineageChipHtml(item, nowMs) {
-      const text = stageTrackerLineageText(item, nowMs);
-      if (!text) return '';
-      const l = item.lineage;
-      const tip = stageTrackerLineageTip(item);
-      const icon = l.kind !== 'superseded' && l.from_author_kind ? stageTrackerIcon(l.from_author_kind, 'ham-author-ico ham-author-' + esc(l.from_author_kind), l.from_author_kind) : '';
-      const href = l.kind === 'superseded' ? l.to_url : l.from_url;
-      const attrs = `class="ham-badge ham-lineage" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}"`;
-      return href ? `<a ${attrs} href="${esc(href)}" target="_blank" rel="noopener">${icon}${esc(text)}</a>` : `<span ${attrs}>${icon}${esc(text)}</span>`;
-    }
     // Pure: the one clause a caption or preview adds after the PR number —
     // " (adopted from #15226)"; '' without lineage. An issue row reads its
     // single covering PR's lineage.
@@ -178,49 +168,26 @@
       if (!l || !(Number(l.from_number) > 0) || l.kind === 'superseded') return '';
       return (l.kind === 're-authored' ? ' (re-authored from #' : ' (adopted from #') + Number(l.from_number) + ')';
     }
-    // Pure: the "↳ adopted from #N · you let hive decide 17:51" chip on the
-    // hive's copy of an adopted PR (hivecommons/hive#15126).
-    function stageTrackerAdoptedFromChipHtml(pr, nowMs) {
-      const af = pr && pr.adopted_from;
-      if (!af || !af.number) return '';
-      let text = '↳ adopted from #' + af.number;
-      if (af.decided_at) {
-        const what = af.decided_action === 'let-hive-decide' ? 'you let hive decide' : 'you approved';
-        text += ' · ' + what + ' ' + agentNowClockTime(Date.parse(af.decided_at), typeof nowMs === 'number' ? nowMs : Date.now());
-      }
-      const tip = 'Hive re-authored #' + af.number + (af.author ? ' (by @' + af.author + ')' : '') + ' as this PR with the same commits and sign-off' + (af.decided_by ? '; the decision on #' + af.number + ' was ' + (af.decided_action || 'yours') + ' by @' + af.decided_by : '') + '.' + (stageTrackerSupersededOriginalClause(Number(af.number), af.state) || ' #' + af.number + ' is closed as superseded when this merges.');
-      return `<a class="ham-badge ham-adopted-from" href="${esc(af.url || '#')}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(text)}</a>`;
-    }
-    // Pure: the reciprocal of the "↳ #N · under #M" chip (hivecommons/
-    // hive#15806) — on the PR drawn here, "also closes #A, #B" naming the
-    // other listed open issues it resolves, every number a link; past
-    // three it reads "#A, #B, #C +N" and the hover names every title.
-    // With `group` ({ key, count, collapsed }: the primary row's key and how
-    // many secondary rows this list draws right under it), the pill is also
-    // the group's fold: a caret button ahead of the words (▾ expanded, ▸
-    // folded; hamSharedToggle(key), remembered in localStorage) — the
-    // secondaries' rows follow this one (stageTrackerSharedPRContiguous).
+    // Pure: the fold of a shared PR's group, "▾ also closes #A, #B" on the
+    // primary row, every number a link; past three it reads "#A, #B, #C +N"
+    // and the hover names every title. `group`: { key, count, collapsed },
+    // the primary row's key and how many secondary rows this list draws
+    // right under it; the caret (▾ expanded, ▸ folded; hamSharedToggle(key),
+    // remembered in localStorage) is the only way to fold them, so the
+    // control stays on the row. '' when no secondary row follows; the hover
+    // of the lit chevron then names the issues (stageTrackerAlsoClosesText).
     function stageTrackerAlsoClosesChipHtml(lp, group) {
       const list = Array.isArray(lp && lp.also_closes) ? lp.also_closes.filter(li => li && Number(li.number) > 0) : [];
-      if (!list.length) return '';
+      if (!list.length || !group || !(Number(group.count) > 0)) return '';
       const shown = list.slice(0, 3);
       const links = shown.map(li => `<a href="${esc(li.url || '#')}" target="_blank" rel="noopener">#${Number(li.number)}</a>`).join(', ');
       const more = list.length > shown.length ? ' +' + (list.length - shown.length) : '';
       let tip = 'this PR also resolves ' + list.map(li => '#' + Number(li.number) + (li.title ? ' (' + li.title + ')' : '')).join(', ');
-      if (!group || !(Number(group.count) > 0)) return `<span class="ham-badge ham-also-closes" title="${esc(tip)}">also closes ${links}${more}</span>`;
       const n = Number(group.count);
       const rows = n + (n === 1 ? ' issue row' : ' issue rows');
       tip += group.collapsed ? ' · ' + rows + ' folded under this row; click the caret to show' : ' · ' + rows + ' drawn under this row; click the caret to fold';
       const label = (group.collapsed ? 'Show ' : 'Fold ') + rows + ' this PR also closes';
       return `<span class="ham-badge ham-also-closes ham-shared-head-pill${group.collapsed ? ' ham-shared-folded' : ''}" title="${esc(tip)}"><button type="button" class="ham-shared-toggle" data-action="hamSharedToggle" data-arg0="${esc(group.key)}" data-stop="1" aria-expanded="${group.collapsed ? 'false' : 'true'}" aria-label="${esc(label)}"><span class="ham-group-caret" aria-hidden="true">${group.collapsed ? '▸' : '▾'}</span></button>also closes ${links}${more}${group.collapsed ? ` <span class="ham-shared-count">+${n}</span>` : ''}</span>`;
-    }
-    // Pure: the lineage-style chips of a covering PR drawn under an issue —
-    // its lineage / adopted-from chip, then the also-closes chip; null = none.
-    // `group`: see stageTrackerAlsoClosesChipHtml.
-    function stageTrackerLinkedChipsHtml(lp, lineage, group) {
-      const also = typeof stageTrackerAlsoClosesChipHtml === 'function' ? stageTrackerAlsoClosesChipHtml(lp, group) : '';
-      const out = [lineage || '', also].filter(Boolean).join(' ');
-      return out || null;
     }
     // The row's inline lead action (tracker-actions.js
     // stageTrackerLeadActionHtml), computed against the viewer's own
@@ -237,10 +204,10 @@
       ctx.rows = typeof _stageTrackerRows !== 'undefined' ? _stageTrackerRows : null;
       return stageTrackerLeadActionHtml(item, ctx, subRows);
     }
-    // PR link, then the lineage chip (null = none). The base pill sits by
+    // PR link, then the shared-group fold ('' = none). The base pill sits by
     // the repo chip at the row's head (stageTrackerBasePillHtml), not here.
     function stageTrackerPRPillsHtml(ref, lineage) {
-      return ref + (lineage == null ? '' : ' ' + lineage);
+      return ref + (lineage ? ' ' + lineage : '');
     }
     // Pure: the PR's base branch as a quiet sibling of the repo chip —
     // `[hive][v5] #16603 …` — so the target reads with the repo, not in the
@@ -255,14 +222,10 @@
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(pr);
       const superseded = typeof stageTrackerLinkedSupersededText === 'function' ? stageTrackerLinkedSupersededText(lp, issue) : '';
       let ref = stageTrackerPRRef(pr.number, pr.url, pr.author_kind, pr.author, pr.title, (pr.title ? pr.title + ' · ' : '') + (superseded ? superseded + ' · ' + stageTrackerLinkedSupersededTip(lp) : stageTrackerTooltip(pr, nowMs)) + ' · ' + stageTrackerLinkedTip(issue, pr.number, ctx));
-      // Connector, repo chip, author icon + #N + title, lineage /
-      // adopted-from chip and base pill share the wrapping PR-side cell.
-      // A superseded original wears neither pill — it closes as superseded,
-      // not as the closer of anything.
-      const lineage = superseded ? '' : ((typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(pr, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(pr, nowMs) : ''));
+      // Connector, repo chip, author icon + #N + title and base pill share
+      // the wrapping PR-side cell.
       const chip = (ctx && ctx.repoChips ? stageTrackerRepoChipHtml(pr.repo, ctx) : '') + stageTrackerBasePillHtml(lp.base_ref, pr.number);
       if (chip) ref = `<span class="ham-pr-line">${chip}${ref}</span>`;
-      ref = stageTrackerPRPillsHtml(ref, !superseded && typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage) : (lineage || null));
       ref = STAGE_TRACKER_LINKED_GLYPH + ref;
       if (superseded) {
         // The adopted original: one muted line, no chevron track, no row
@@ -271,25 +234,25 @@
         // hivecommons/hive#15511: "superseded · hive adopted → #15574").
         return `<div class="ham-sub ham-sub-superseded" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}" data-ham-superseded-by="${Number(lp.superseded_by || lp.adopted_by) || 0}">
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], '', stageTrackerActedBadgeHtml(pr, nowMs))}
+            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], '', '')}
           </div>
         </div>`;
       }
       const subKey = stageTrackerItemKey(pr);
-      const humanNote = typeof stageTrackerHumanContextHtml === 'function' ? stageTrackerHumanContextHtml(pr, stages, nowMs, undefined, ctx, subKey) : '';
-      const noteCtx = humanNote && typeof stageTrackerNoteTakenCtx === 'function' ? stageTrackerNoteTakenCtx(ctx, subKey) : ctx;
       const prGate = typeof stageTrackerHumanGateHtml === 'function' ? stageTrackerHumanGateHtml(pr, pr, nowMs) : '';
+      const facts = typeof stageTrackerRowFacts === 'function' ? stageTrackerRowFacts(pr, pr, nowMs, { lp, stages, ctx, key: subKey }) : '';
+      const stripCtx = facts ? Object.assign({}, ctx, { facts }) : ctx;
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
-            <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx)}</ol>
+            <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, stripCtx)}</ol>
             ${stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
           </div>
-          ${humanNote}${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(pr, noteCtx, subKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(subKey, noteCtx) : ''}${typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(pr) : ''}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
+          ${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
         </div>`;
     }
 

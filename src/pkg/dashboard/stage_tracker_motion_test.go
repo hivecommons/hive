@@ -411,7 +411,6 @@ func TestStageTrackerMotionRowStamp(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_TERMINAL"),
 		stageTrackerSentinelJS(t, html),
 		jsConstLine(t, html, "STAGE_TRACKER_TRAIL_HOPS"),
-		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
 		jsConstLine(t, html, "STAGE_TRACKER_MOD_TEXT"),
 		jsConstLine(t, html, "STAGE_TRACKER_DRAFT_TIP"),
 		jsConstLine(t, html, "STAGE_TRACKER_CAP_COLUMN"),
@@ -490,10 +489,8 @@ func TestStageTrackerMotionRowStamp(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRowToolsHtml"),
 		jsFunc(t, html, "stageTrackerRowHtml"),
 		jsFunc(t, html, "stageTrackerPRIssueSlot"),
-		jsFunc(t, html, "stageTrackerClosedChipHtml"),
 		jsFunc(t, html, "stageTrackerSplitTitleTag"),
 		jsFunc(t, html, "stageTrackerTitleHtml"),
-		jsFunc(t, html, "stageTrackerItemURL"),
 	}, "\n") + `
 const now = Date.parse('2026-01-01T12:00:00Z');
 const stages = [{ number: 10, label: 'Actionable', short: 'Actionable' }, { number: 20, label: 'Claimed', short: 'Claimed' }, { number: 30, label: 'PR in progress', short: 'PR in progress' }, { number: 50, label: 'Review pending', short: 'CI / Review' }, { number: 80, label: 'Awaiting merge admission', short: 'Merge gate' }, { number: 110, label: 'Merged', short: 'Merged' }];
@@ -547,7 +544,6 @@ func TestStageTrackerMotionPreviewSample(t *testing.T) {
 		jsConstLine(t, html, "STAGE_TRACKER_TERMINAL"),
 		stageTrackerSentinelJS(t, html),
 		jsConstLine(t, html, "STAGE_TRACKER_TRAIL_HOPS"),
-		jsConstLine(t, html, "STAGE_TRACKER_MOD_PRIORITY"),
 		jsConstBlock(t, html, "STAGE_TRACKER_ICONS"),
 		jsConstLine(t, html, "STAGE_TRACKER_LABEL_CHIP_LIMIT"),
 		jsConstLine(t, html, "STAGE_TRACKER_MS_PER_HOUR"),
@@ -636,10 +632,8 @@ func TestStageTrackerMotionPreviewSample(t *testing.T) {
 		jsFunc(t, html, "stageTrackerRowToolsHtml"),
 		jsFunc(t, html, "stageTrackerRowHtml"),
 		jsFunc(t, html, "stageTrackerPRIssueSlot"),
-		jsFunc(t, html, "stageTrackerClosedChipHtml"),
 		jsFunc(t, html, "stageTrackerSplitTitleTag"),
 		jsFunc(t, html, "stageTrackerTitleHtml"),
-		jsFunc(t, html, "stageTrackerItemURL"),
 		jsFunc(t, html, "stageTrackerItemKey"),
 		jsFunc(t, html, "stageTrackerMoveAttrs"),
 		jsFunc(t, html, "stageTrackerColIndex"),

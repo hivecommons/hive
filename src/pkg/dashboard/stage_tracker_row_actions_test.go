@@ -100,7 +100,6 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerClankerLabel"),
 		jsFunc(t, html, "stageTrackerRerouteOptions"),
 		jsFunc(t, html, "stageTrackerTakeoverActions"),
-		jsFunc(t, html, "stageTrackerReroutePillHtml"),
 		jsFunc(t, html, "stageTrackerTakeoverTarget"),
 		jsFunc(t, html, "stageTrackerAdoptNowConfirm"),
 		jsFunc(t, html, "stageTrackerRerouteConfirm"),

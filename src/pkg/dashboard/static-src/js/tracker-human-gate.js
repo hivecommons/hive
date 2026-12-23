@@ -367,24 +367,13 @@
       const reasons = fact && fact.gate ? fact.reasons : [];
       if (!reasons.length) return '';
       // A secondary row of a shared PR (drawn under another issue's row,
-      // hivecommons/hive#17333) never carries the gate: the primary row
-      // does, and this row's only control is the chip that links to it.
-      if (opts && opts.sharedUnder) {
-        if (typeof stageTrackerItemKey !== 'function') return '';
-        const under = Number(opts.sharedUnder);
-        const lp = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(x => x && Number(x.drawn_under) === under) || (shown.via_pr ? { number: shown.number } : null);
-        const prNum = Number(lp && lp.number) || 0;
-        const row = stageTrackerItemKey({ repo: item.repo, kind: 'issue', number: under });
-        const to = prNum ? stageTrackerItemKey({ repo: item.repo, kind: 'pr', number: prNum }) : row;
-        return `<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="${esc(to)}" data-ham-scroll-row="${esc(row)}" title="${esc('The human gate is settled on the row of #' + under + ', which draws ' + (prNum ? 'PR #' + prNum : 'the PR') + '. Click to go there.')}">decision pending on #${prNum || under}</button>`;
-      }
+      // hivecommons/hive#17333) never carries the gate: the primary row does.
+      if (opts && opts.sharedUnder) return '';
       const ctx = typeof stageTrackerActionCtx === 'function' ? stageTrackerActionCtx(item.repo) : null;
       if (ctx) { ctx.nowMs = typeof nowMs === 'number' ? nowMs : Date.now(); ctx.rows = typeof _stageTrackerRows !== 'undefined' ? _stageTrackerRows : null; }
       const leads = ctx && typeof stageTrackerLeadActionsOnRow === 'function' ? stageTrackerLeadActionsOnRow(item, ctx, subRows) : [];
-      // The decision lives on another listed row: that row carries the
-      // gate; this one only points at it.
-      const passive = leads.find(a => a && a.passive);
-      if (passive) return typeof stageTrackerLeadPillHtml === 'function' ? stageTrackerLeadPillHtml(item, passive) : '';
+      // The decision lives on another listed row: that row carries the gate.
+      if (leads.some(a => a && a.passive)) return '';
       // A gate owed on a PR drawn under this issue row renders on that sub-row.
       if (Array.isArray(subRows) && subRows.length && item.kind === 'issue' && !item.via_pr && !leads.length && subRows.some(s => stageTrackerHumanGateReasons(s).length)) return '';
       const workflows = opts && opts.workflows !== undefined ? opts.workflows : (typeof _stageTracker !== 'undefined' && _stageTracker ? _stageTracker.workflows : null);
@@ -414,13 +403,7 @@
       // stamped into the wrap the first time the … opens.
       const more = moreVerbs.length ? `<span class="ham-gate-more-wrap"><button type="button" class="ham-lead-act ham-gate-act ham-gate-more" data-ham-gate-more aria-haspopup="menu" aria-expanded="false" aria-label="More ways to settle this gate" title="${esc(moreVerbs.map(v => v.label).join(' · '))}">…</button><template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu" role="menu" aria-label="More ways to settle this gate" hidden>${moreVerbs.map(v => stageTrackerHumanGateVerbHtml(item, v, stageTrackerHumanGateVerbState(v.id, shown, ctx, leads), true)).join('')}</div></template></span>` : '';
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
-      // The real reason the verbs are not live yet: the head's CI or review
-      // is still running (hivecommons/hive#18889). The pill still names what
-      // parked the row; this says why nothing can be decided on it now.
-      const flightWhy = typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '';
-      const flightWord = flightWhy ? String(stageTrackerMidFlightOf(shown).text).trim() : '';
-      const wait = flightWhy ? `<span class="ham-gate-wait" data-ham-gate-wait="${esc(String(stageTrackerMidFlightOf(shown).kind || ''))}" title="${esc(flightWhy)}" role="status">waiting on ${esc(flightWord)}</span>` : '';
-      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + wait + acts + more);
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + acts + more);
     }
     // The pill's optimistic state after one of its verbs ran: the status
     // reads "settling…" until the next snapshot re-renders the row.

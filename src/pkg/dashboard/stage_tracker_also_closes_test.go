@@ -93,67 +93,33 @@ func TestStageTrackerLinkedPRAlsoCloses(t *testing.T) {
 	}
 }
 
-// The SPA side: the PR drawn here wears a gray "also closes #15503" pill in
-// the lineage slot, every number linking to its issue, truncated to three
-// numbers plus "+N" and the hover naming every issue's title; the "↳ …
-// under …" listing and a PR with nothing else to close get no pill. The
-// pill rides both the single-covering-PR issue row and the sub-row.
+// The SPA side: a PR drawn here names the other issues it closes in the hover
+// of its lit chevron, every issue with its title, and draws no pill; the pill
+// exists only as the fold of a shared PR's group
+// (stage_tracker_shared_pr_group_test.go).
 func TestStageTrackerLinkedPRAlsoClosesJS(t *testing.T) {
 	html := indexHTML(t)
-	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+"\n"+jsFunc(t, html, "stageTrackerLinkedSupersededText")+"\n"+stageTrackerActorIconJS(t, html)+stageTrackerRowsFixtureJS+`
+	runStageTrackerRowActionsScript(t, stageTrackerRowsPreludeJS(t, html)+"\n"+jsFunc(t, html, "stageTrackerAlsoClosesText")+"\n"+jsFunc(t, html, "stageTrackerLinkedSupersededText")+"\n"+stageTrackerActorIconJS(t, html)+stageTrackerRowsFixtureJS+`
 const since = new Date(now - 3600000).toISOString();
 const li = (n) => ({ number: n, title: 'Review backlog (correctness): item ' + n, url: 'https://x/issues/' + n });
 const lp = (n, under, extra) => Object.assign({ number: n, title: 'fix', url: 'https://x/' + n, author: 'hive-bot', author_kind: 'hive', stage: 50, stage_since: since, drawn_under: under }, extra || {});
 const issue = (n, prs) => ({ repo: 'hivecommons/hive', number: n, kind: 'issue', title: 'Issue ' + n, url: 'https://x/issues/' + n, stage: 40, stage_since: since, caption: 'open PR #15759 covers it', linked_prs: prs });
-const also = (html) => Array.from(html.matchAll(/<span class="ham-badge ham-also-closes" title="([^"]*)">([\s\S]*?)<\/span>/g)).map(m => ({ title: m[1], text: text(m[2]), links: Array.from(m[2].matchAll(/<a href="([^"]*)"[^>]*>#(\d+)<\/a>/g)).map(a => a[1]) }));
 
-// The pure chip.
-assert.strictEqual(stageTrackerAlsoClosesChipHtml(lp(15759, 15502)), '', 'no also_closes → no chip');
-assert.strictEqual(stageTrackerAlsoClosesChipHtml(lp(15759, 15502, { also_closes: [] })), '');
-let chip = stageTrackerAlsoClosesChipHtml(lp(15759, 15502, { also_closes: [li(15503)] }));
-assert.deepStrictEqual(also(chip), [{ title: 'this PR also resolves #15503 (Review backlog (correctness): item 15503)', text: 'also closes #15503', links: ['https://x/issues/15503'] }], chip);
-chip = stageTrackerAlsoClosesChipHtml(lp(15759, 15502, { also_closes: [li(15503), li(15504), li(15505), li(15506), li(15507)] }));
-assert.strictEqual(also(chip)[0].text, 'also closes #15503, #15504, #15505 +2', 'three numbers then +N: ' + chip);
-assert.deepStrictEqual(also(chip)[0].links, ['https://x/issues/15503', 'https://x/issues/15504', 'https://x/issues/15505']);
-assert.ok(also(chip)[0].title.includes('#15507 (Review backlog (correctness): item 15507)'), 'the hover names every issue: ' + also(chip)[0].title);
-chip = stageTrackerAlsoClosesChipHtml(lp(15759, 15502, { also_closes: [{ number: 15503, title: 'a "quoted" <title>' }] }));
-assert.ok(chip.includes('title="this PR also resolves #15503 (a &quot;quoted&quot; &lt;title&gt;)"'), 'the hover is escaped: ' + chip);
-assert.ok(chip.includes('href="#"'), 'no url → a harmless anchor: ' + chip);
+// The hover text.
+assert.strictEqual(stageTrackerAlsoClosesText(lp(15759, 15502)), '', 'no also_closes, no words');
+assert.strictEqual(stageTrackerAlsoClosesText(lp(15759, 15502, { also_closes: [] })), '');
+assert.strictEqual(stageTrackerAlsoClosesText(lp(15759, 15502, { also_closes: [li(15503)] })), 'this PR also resolves #15503 (Review backlog (correctness): item 15503)');
+assert.ok(stageTrackerAlsoClosesText(lp(15759, 15502, { also_closes: [li(15503), li(15504), li(15505), li(15506), li(15507)] })).includes('#15507 (Review backlog (correctness): item 15507)'), 'every issue is named');
 
-// The owning issue with one covering PR: the pill sits in the PR column beside the PR link.
+// The owning issue, the issue that lists the PR elsewhere, and two sub-rows: no pill.
 let row = stageTrackerRowHtml(issue(15502, [lp(15759, 15502, { also_closes: [li(15503)] })]), stages, ctx);
 assert.strictEqual(prCol(row).length, 1, row);
-const head = row.slice(0, row.indexOf('aria-label="Pipeline progress"'));
-assert.deepStrictEqual(also(head).map(a => a.text), ['also closes #15503'], 'the pill rides the PR column: ' + head);
-assert.ok(head.indexOf('ham-pr-ref') < head.indexOf('ham-also-closes'), 'PR link first, then the pill');
-
-// The other issue lists the PR as "↳ … under …" and never wears the reciprocal pill.
+assert.ok(!row.includes('ham-also-closes'), row);
 row = stageTrackerRowHtml(issue(15503, [lp(15759, 15502)]), stages, ctx);
 assert.strictEqual(prCol(row).length, 0);
-assert.ok(row.includes('↳ #15759 · under #15502'), row);
-assert.deepStrictEqual(also(row), []);
-
-// Two covering PRs drawn here: each sub-row carries its own pill (or none).
+assert.ok(row.includes('↳ #15759 · under #15502') && !row.includes('ham-also-closes'), row);
 row = stageTrackerRowHtml(issue(15502, [lp(15759, 15502, { also_closes: [li(15503)] }), lp(15761, 15502, { stage: 70 })]), stages, ctx);
 assert.strictEqual(subs(row).length, 2, row);
-const sub = (n) => subs(row).find(s => s.includes('data-ham-sub-key="hivecommons/hive/pr#' + n + '"'));
-assert.deepStrictEqual(also(sub(15759)).map(a => a.text), ['also closes #15503'], sub(15759));
-assert.deepStrictEqual(also(sub(15761)), [], 'a PR with nothing else to close wears no pill');
-
-// With a lineage chip too, both pills show: lineage first, then also-closes.
-const lineage = { kind: 'adopted', from_number: 15700, from_author: 'alice', from_author_kind: 'human', from_url: 'https://x/15700', at: since, reason: 'ci-red-contributor-offline' };
-row = stageTrackerRowHtml(issue(15502, [lp(15759, 15502, { also_closes: [li(15503)], lineage })]), stages, ctx);
-assert.ok(row.includes('ham-lineage') && row.includes('ham-also-closes'), row);
-assert.ok(row.indexOf('ham-lineage') < row.indexOf('ham-also-closes'), 'lineage chip before the also-closes pill');
-
-// A superseded adopted original (hive's copy #15762 listed open alongside it) draws as one muted line with neither pill; the copy keeps its own.
-row = stageTrackerRowHtml(issue(15502, [lp(15759, 15502, { also_closes: [li(15503)], lineage, adopted_by: 15762 }), lp(15762, 15502, { also_closes: [li(15503)] })]), stages, ctx);
-const allSubs = row.split('<div class="ham-sub').slice(1);
-assert.strictEqual(allSubs.length, 2, row);
-const anySub = (n) => allSubs.find(s => s.includes('data-ham-sub-key="hivecommons/hive/pr#' + n + '"'));
-assert.ok(anySub(15759).startsWith(' ham-sub-superseded"') && anySub(15759).includes('ham-superseded-note'), 'the original reads as superseded: ' + anySub(15759));
-assert.deepStrictEqual(also(anySub(15759)), [], 'a superseded original wears no also-closes pill: ' + anySub(15759));
-assert.ok(!anySub(15759).includes('ham-lineage'), 'nor a lineage chip');
-assert.deepStrictEqual(also(anySub(15762)).map(a => a.text), ['also closes #15503'], anySub(15762));
+assert.ok(!row.includes('ham-also-closes'), row);
 `)
 }

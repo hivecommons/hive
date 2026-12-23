@@ -683,11 +683,11 @@ test('phone card per row: clamped head boxes, badge line, one-line caption, full
   assert.match(card, /\.ham-row-head \.ham-repo-chip::after, \.ham-row-head \.ham-lead-act::before \{ content: ""; position: absolute; inset: calc\(-1 \* var\(--sp-6\)\) 0; \}/);
   assert.match(card, /\.ham-row > \.ham-strip-row > \.ham-pill, \.ham-sub > \.ham-strip-row > \.ham-pill \{ max-width: calc\(100% - 2 \* var\(--tap-target\) - var\(--sp-2\) - var\(--sp-3\)\); \}/);
   assert.doesNotMatch(card.slice(card.indexOf('{')), /#[0-9a-fA-F]{3,8}\b|\d+px/, 'card tier uses tokens only');
-  // The sheet exposes what the card clamps: the full title and the needs-human note.
+  // The sheet exposes what the card clamps: the full title and the chevron's hover text.
   const sheet = fn(strip, 'stageTrackerPillSheet');
   assert.match(sheet, /\.ham-title:not\(\.ham-no-issue-t\), :scope > \.ham-row-head \.ham-pr-title/);
   assert.match(sheet, /<p class="ham-pill-sheet-title">\$\{esc\(fullTitle\)\}<\/p>/);
-  assert.match(sheet, /<p class="ham-pill-sheet-note">\$\{esc\(note\.textContent\.trim\(\)\)\}<\/p>/);
+  assert.match(sheet, /<p class="ham-pill-sheet-tip">\$\{esc\(tip\)\}<\/p>/);
 });
 
 test('phone progress pill names the step, stage and age and opens the strip sheet (#17160)', () => {

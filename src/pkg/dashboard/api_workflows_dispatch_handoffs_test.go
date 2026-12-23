@@ -104,7 +104,7 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 ` + jsConstLine(t, html, "WORKFLOW_DISPATCH_SOURCE_WORD") + "\n" +
 		jsFunc(t, html, "workflowHandoffNote") + jsFunc(t, html, "workflowDispatchProfileView") + jsFunc(t, html, "renderRepoWorkflowProfileRows") +
 		jsFunc(t, html, "stageTrackerWorkflowOf") + jsFunc(t, html, "stageTrackerWorkflowDispatchOf") +
-		jsFunc(t, html, "stageTrackerWorkflowGapOf") + jsFunc(t, html, "stageTrackerWorkflowGapHtml") + `
+		jsFunc(t, html, "stageTrackerWorkflowGapOf") + `
 const agents = ['quality', 'scanner'];
 const drafter = { repo: 'cncf/techdocs', profile: 'techdocs-drafter', agent: 'quality', source: 'fallback', mode: 'ISSUES_AND_PRS',
   candidates: [
@@ -153,8 +153,6 @@ assert.strictEqual(g.word, 'not started: techdocs-drafter');
 assert.ok(g.tip.indexOf('Hand-off not started: scanner may not open pull requests in cncf/techdocs (mode ADVISORY). The hive hands it to another agent') === 0, g.tip);
 const w = stageTrackerWorkflowGapOf({ repo: 'cncf/techdocs', kind: 'issue', number: 396, stage: 20 }, workflows);
 assert.ok(w.tip.indexOf('It waits for an owner: use Send to techdocs-drafter') >= 0, w.tip);
-const badge = stageTrackerWorkflowGapHtml({ repo: 'cncf/techdocs', kind: 'issue', number: 395, stage: 20 }, workflows);
-assert.ok(badge.indexOf('class="ham-badge ham-badge-wf-gap"') >= 0 && badge.indexOf('not started: techdocs-drafter') >= 0, badge);
 // A hand-off recorded for another state of the item, an item with none,
 // and an item no longer in a dispatched state say nothing.
 assert.strictEqual(stageTrackerWorkflowGapOf({ repo: 'cncf/techdocs', kind: 'issue', number: 397, stage: 20 }, workflows), null);

@@ -76,7 +76,7 @@ func TestStageTrackerAdoptNoSecondVariant(t *testing.T) {
 		}
 	}
 	// One JS constant, one Go constant, and the shipped artifact carries the
-	// shared class family the four render locations emit.
+	// shared class family the render locations emit.
 	js, err := os.ReadFile("static-src/js/tracker-words.js")
 	if err != nil {
 		t.Fatalf("read tracker-words.js: %v", err)
@@ -93,7 +93,6 @@ func TestStageTrackerAdoptNoSecondVariant(t *testing.T) {
 	}
 	html := indexHTML(t)
 	for _, want := range []string{
-		".ham-badge.ham-adopt { color: var(--status-error);",
 		".ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error);",
 		".ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }",
 		"const STAGE_TRACKER_ADOPT_LABEL = 'Adopt now';",

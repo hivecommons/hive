@@ -1674,8 +1674,6 @@
     .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
     .ham-head-cols .ham-seg.ham-head-pr { grid-column: var(--ham-pr-start) / -2; grid-row: 1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; overflow: visible; padding: 0; }
     .ham-head-cols .ham-seg.ham-head-pr > .ham-linked-ico { flex: 0 0 auto; }
-    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage, .ham-head-cols .ham-seg.ham-head-pr > .ham-adopted-from { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
-    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage > .ham-author-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
     .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-ref, .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line { flex: 1 1 0; min-width: min(100%, 20em); }
     .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line > .ham-pr-ref { flex: 1 1 0; min-width: min(100%, 12em); }
     .ham-head-cols .ham-seg.ham-head-pr > .ham-badges { position: static; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; min-width: 0; max-width: 100%; }
@@ -1707,11 +1705,6 @@
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
     .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
-    .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
-    .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
-    .ham-producer-human .ham-producer-ico { color: var(--cyan); }
-    .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
-    .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
@@ -1725,16 +1718,8 @@
     .ham-issue-closed .ham-kind-ico { opacity: 0.55; }
     .ham-issue-closed .ham-ref, .ham-issue-closed .ham-title { color: var(--text-faint); text-decoration: line-through; }
     .ham-issue-closed .ham-no-issue-t { text-decoration: none; }
-    .ham-issue-closed-chip { flex: 0 0 auto; margin-left: var(--sp-1); }
-    .ham-issue-closed a.ham-issue-closed-chip { color: var(--text-faint); text-decoration: none; }
-    .ham-issue-closed a.ham-issue-closed-chip:hover { color: var(--text); }
-    .ham-issue-closed .ham-closed-not-planned { color: var(--text-faint); font-style: italic; }
     .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
     .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
-    .ham-credits { flex: 0 0 auto; display: inline-flex; align-items: baseline; white-space: nowrap; }
-    .ham-credit { font-family: var(--font-mono); }
-    .ham-credit-ico { margin-right: 0.25em; }
-    .ham-credit-sep { color: var(--text-muted); }
     .ham-repo-chip { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid color-mix(in srgb, var(--ham-repo-tint) 45%, transparent); background: color-mix(in srgb, var(--ham-repo-tint) 12%, transparent); color: var(--ham-repo-tint); cursor: pointer; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
     .ham-repo-chip:not(.ham-repo-chip-label):hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
     .ham-repo-chip-label { cursor: default; }
@@ -1766,8 +1751,6 @@
     .ham-row.ham-train-last::before { bottom: 50%; }
     .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
     .ham-row.ham-train-front::after { background: var(--text); }
-    .ham-badge.ham-train-state { color: var(--text); border-color: var(--ham-train-accent, var(--line-strong)); }
-    .ham-badge.ham-train-state.ham-train-state-person { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
     .ham-train-head + .ham-row.ham-train { border-top: 0; }
     .ham-preparation-head { flex-wrap: wrap; }
     .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
@@ -1784,8 +1767,6 @@
     .ham-preparation-node:focus-visible { outline: var(--focus-ring-width) solid var(--ham-train-accent); outline-offset: var(--sp-1); }
     .ham-row.ham-preparation-gap::before, .ham-sub.ham-preparation-member.ham-preparation-gap::before { border-left-style: dashed; }
     .ham-preparation-unverified > .ham-strip-row > .ham-preparation-node::after { background: var(--bg); box-shadow: 0 0 0 var(--line-width) var(--ham-train-accent); }
-    .cue-event.ham-preparation-comment { animation: none; }
-    .cue-event.ham-human-context { animation: none; }
     .ham-row > .ham-preparation-head { margin-left: calc(-1 * var(--sp-2)); }
     .ham-sub.ham-preparation-member { position: relative; --ham-train-accent: var(--amber); }
     .ham-sub.ham-preparation-member::before { content: ''; position: absolute; left: 2px; top: calc(-1 * var(--sp-3) - var(--sp-2)); bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
@@ -1807,7 +1788,6 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
-    .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
     .ham-gd { display: inline-block; width: 0.45em; height: 15%; border-radius: var(--sp-1); background: color-mix(in srgb, var(--text-faint) 35%, transparent); }
     .ham-gd-1 { height: 35%; background: color-mix(in srgb, var(--amber) 55%, transparent); }
@@ -1816,52 +1796,12 @@
     .ham-gd-4 { height: 100%; background: var(--amber); }
     .ham-badges { position: absolute; right: calc(4em + var(--sp-3)); top: 0; display: inline-flex; gap: var(--sp-2); }
     .ham-badge { display: inline-block; font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-3); border-radius: var(--r-pill); border: var(--line-width) solid var(--line-subtle); color: var(--text-faint); white-space: nowrap; }
-    a.ham-badge-mod { color: var(--text-faint); text-decoration: none; }
-    a.ham-badge-mod:hover { text-decoration: underline; }
-    .ham-badge-mod.ham-mod-stalled, .ham-badge-mod.ham-mod-regressed { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
-    .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
-    .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
-    .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
-    .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
-    .config-info.ham-acted:hover, .config-info.ham-acted:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
-    .config-info.ham-acted .ham-history-ico { width: 11px; height: 11px; stroke-width: 1.8; }
-    .ham-acted-n { font-variant-numeric: tabular-nums; line-height: 1; }
     .ham-seg.cap.todo .ham-history-ico { opacity: 0.9; }
     .ham-history-head { cursor: help; }
-    .config-info.ham-acted.ham-acted-stuck { background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
-    .config-info.ham-acted.ham-acted-stuck:hover, .config-info.ham-acted.ham-acted-stuck:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
-    .config-info.ham-acted.ham-acted-failed { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red); }
-    .config-info.ham-acted.ham-acted-failed:hover, .config-info.ham-acted.ham-acted-failed:focus-visible { background: var(--red); border-color: var(--red); color: var(--bg); }
-    .config-info.ham-acted.ham-acted-pending { border-style: dotted; color: var(--text-muted); background: transparent; }
-    .config-info.ham-acted.ham-acted-executing { border-style: dotted; }
-    .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
-    .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
-    .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
-    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
-    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
-    .ham-row-result-failed { color: var(--red); }
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
     .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
-    .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
-    .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
-    .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-    .ham-badge-supersedes:hover { color: var(--text-muted); }
-    .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
-    .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
-    .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
-    .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
-    .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
-    .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge-push { text-decoration: none; }
-    .ham-badge-push:hover { color: var(--text-muted); }
     .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
     .ham-presence-ico { stroke-width: 2; }
     .ham-presence-dot { display: inline-block; width: 6px; height: 6px; box-sizing: border-box; flex: none; background: var(--ham-presence-color); }
@@ -1872,9 +1812,6 @@
     @keyframes ham-presence-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
     @media (prefers-reduced-motion: reduce) { .ham-presence-online .ham-presence-dot { animation: none; } }
     .ham-decision-presence { font-size: var(--fs-xs); color: var(--muted); }
-    .ham-badge-reroute { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: var(--sp-1); }
-    .ham-badge-reroute .ham-presence-dot { width: 0.5em; height: 0.5em; border-radius: var(--r-pill); background: var(--text-faint); flex: 0 0 auto; }
-    .ham-badge-reroute.ham-reroute-online .ham-presence-dot { background: var(--status-ok); }
     .ham-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--ham-visible-columns), minmax(0, 1fr)) 4em; gap: var(--sp-1); min-height: 18px; flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); --ham-notch: 8px; --ham-visible-columns: 7; --ham-chevron-text-lines: 1; --ham-chevron-line-height: 1.3; }
     .ham-seg { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 0 var(--sp-4) 0 var(--sp-5); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%, var(--ham-notch) 50%); }
     .ham-track-state a { color: inherit; }
@@ -1948,7 +1885,6 @@
     .ham-seg.ham-seg.active.ham-settled-current { background: var(--surface-3); color: var(--text); }
     .ham-detour { white-space: normal; overflow-wrap: anywhere; }
     .ham-current-stage { display: none; margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-    .ham-current-stage.ham-review-conversation-blocker { display: block; }
     .ham-active-ico { display: none; }
     .cue-working .ham-seg.active:not(.cap) .ham-active-ico { display: inline-block; margin-right: var(--sp-1); }
     .ham-active-ico-wrap { display: contents; }
@@ -1991,7 +1927,6 @@
     .ham-notes-add { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-2); }
     .ham-notes-input { flex: 1 1 auto; min-width: 0; resize: vertical; padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-xs); }
     .ham-notes-submit { flex: 0 0 auto; white-space: nowrap; }
-    .ham-adopted-from { color: var(--muted); text-decoration: none; }
     .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
     .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); overflow-wrap: anywhere; }
     .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
@@ -2036,11 +1971,7 @@
     .ham-plan-error-rails { margin: 0 0 var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-plan-merge[hidden] { display: none; }
     .ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title { padding-right: var(--modal-sheet-close-size); }
-    .ham-decision-pending { font-family: inherit; font-size: var(--fs-xs); background: transparent; cursor: pointer; }
-    .ham-decision-pending:hover, .ham-decision-pending:focus-visible { color: var(--text); }
     .ham-human-reason { font-weight: normal; }
-    .ham-lineage { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-1); }
-    .ham-lineage:hover { color: var(--text); }
     .ham-also-closes { color: var(--muted); }
     .ham-also-closes a { color: inherit; text-decoration: none; }
     .ham-also-closes a:hover { color: var(--text); text-decoration: underline; }
@@ -2291,9 +2222,7 @@
     .ham-human-gate .ham-gate-more[aria-expanded="true"] { background: color-mix(in srgb, var(--amber) 22%, transparent); }
     .ham-human-gate.ham-gate-settling { opacity: 0.75; border-style: dashed; }
     .ham-human-gate.ham-gate-settling > .ham-gate-status { color: var(--cue-work); }
-    .ham-human-gate > .ham-gate-wait { display: inline-flex; align-items: center; min-width: 0; padding: 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-gate-menu[hidden] { display: none; }
-    .ham-decision-pending[data-ham-scroll-to] { text-decoration: underline dotted; text-underline-offset: var(--sp-1); }
     .ham-decision-details { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
     .ham-decision-details > summary { cursor: pointer; color: var(--text-faint); }
     .ham-decision-details > summary:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
@@ -2353,7 +2282,6 @@
     .ham-pill-sheet .ham-strip-row > .ham-strip, .ham-pill-sheet .ham-strip-row > .ham-since { display: flex; }
     .ham-pill-sheet .ham-strip-row > .ham-strip { display: grid; }
     .ham-pill-sheet .ham-pill-sheet-title { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
-    .ham-pill-sheet .ham-pill-sheet-note { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--amber); }
     .ham-pill-sheet .ham-pill-sheet-caption { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text); }
     .ham-pill-sheet .ham-pill-sheet-tip { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); white-space: pre-line; }
     @media (prefers-reduced-motion: reduce) { .ham-pill.ham-pill-moved { animation: none; } }
@@ -2370,7 +2298,7 @@
       .ham-row-head .ham-kind-ico, .ham-row-head .ham-active-ico { display: inline-block; vertical-align: calc(-1 * var(--sp-1)); }
       #activity-monitor-section .ham-row-head :is(.ham-repo-chip, .ham-base-pill, .ham-badge, .ham-lead-act) { position: relative; display: inline; min-height: 0; min-width: 0; height: auto; padding-block: 0; line-height: inherit; vertical-align: baseline; white-space: nowrap; }
       .ham-row-head .ham-repo-chip::after, .ham-row-head .ham-lead-act::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-6)) 0; }
-      .ham-row-head .ham-ref, .ham-row-head .ham-title, .ham-row-head .ham-pr-ref > *, .ham-row-head .ham-lineage, .ham-row-head .ham-adopted-from { display: inline; white-space: normal; overflow: visible; max-width: none; }
+      .ham-row-head .ham-ref, .ham-row-head .ham-title, .ham-row-head .ham-pr-ref > * { display: inline; white-space: normal; overflow: visible; max-width: none; }
       .ham-row-head .ham-ref, .ham-row-head .ham-pr-num, .ham-row-head .ham-repo-chip { margin-right: var(--sp-2); }
       .ham-row-head .ham-title { color: var(--text); }
       .ham-row-head .ham-no-issue-t, .ham-row-head .ham-linked-ico { display: none; }
@@ -2530,8 +2458,6 @@
       .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
-      .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
-      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -25302,9 +25228,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'rebasing': 'merge train · rebasing',
       'rebase-exhausted': 'merge train · rebase failed · needs a person',
     };
-    // States a person must resolve: the chip draws in the error colour so it
-    // reads as an ask, not a status.
-    const STAGE_TRACKER_TRAIN_STATE_PERSON = { 'rebase-exhausted': true };
     // merge_gate.state of a PR the queue holds because another open PR
     // fixes the same issue: "duplicate-of:15402" (merge_gate.duplicate_of
     // / duplicate_issue carry the numbers).
@@ -25542,18 +25465,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!mt || !mt.state) return '';
       return STAGE_TRACKER_TRAIN_STATE_PHRASE[String(mt.state)] || '';
     }
-    // The row's stage-area chip: the plain state as visible text, so
-    // assistive tech reads it without a tooltip (the row's queue pill and
-    // strip hover already carry the train's lines — a chip adds no second
-    // hover), tinted by the rail accent and, for a state a person must
-    // resolve, by the error colour. '' for a row not in a train.
-    function stageTrackerTrainStateChipHtml(item) {
-      const mt = stageTrackerTrain(item);
-      const phrase = stageTrackerTrainStatePhrase(mt);
-      if (!phrase) return '';
-      const person = !!STAGE_TRACKER_TRAIN_STATE_PERSON[String(mt.state)];
-      return `<span class="ham-badge ham-train-state${person ? ' ham-train-state-person' : ''}" data-ham-train-state="${esc(String(mt.state))}">${esc(phrase)}</span>`;
-    }
     // Pure: the member's countdown target in ms (eta_at, else now+eta_s);
     // 0 with no estimate.
     function stageTrackerTrainEtaAt(mt, nowMs) {
@@ -25671,18 +25582,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lt = item && item.left_train;
       if (!lt || typeof lt !== 'object' || stageTrackerTrain(item)) return '';
       return String(lt.badge || '');
-    }
-    // Pure: the muted badge beside the row's chips; '' without a hint.
-    function stageTrackerOverlapBadgeHtml(item) {
-      const text = stageTrackerOverlapBadgeText(item);
-      if (!text) {
-        const left = stageTrackerLeftTrainBadgeText(item);
-        if (!left) return '';
-        const leftTip = 'Merge train: ' + stageTrackerLeftTrainNote(item);
-        return `<span class="ham-badge ham-badge-overlap" title="${esc(leftTip)}" aria-label="${esc(leftTip)}">${esc(left)}</span>`;
-      }
-      const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
-      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
@@ -25991,27 +25890,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SENTINEL_CHIP = 'sentinel';
     const STAGE_TRACKER_SENTINEL_TIP = 'Sentinel flagged security-relevant changes';
     const STAGE_TRACKER_SENTINEL_TIP_FALLBACK = 'possible security override, privilege escalation or codebase damage — a maintainer must review before merge';
-    // The one Sentinel pill. Every item surface that shows the signal draws
-    // this markup in the row's badge position: one class and one word. The
-    // human-gate pill keeps the reason for its verbs and hover but does not
-    // repeat the word while this pill is drawn, the detail text says the
-    // finding in words, and the "Let hive decide" dialog carries the
-    // finding as plain text under Details. The trusted-author notice is the
-    // same pill with the info tint and its own accessible name, so the tint
-    // is not the only thing that tells it from a blocking alert.
-    const STAGE_TRACKER_SENTINEL_PILL = 'Sentinel';
-    const STAGE_TRACKER_SENTINEL_NOTICE_NAME = 'Sentinel notice';
     function stageTrackerSentinelAlertOpen(item) {
       return !!(item && item.sentinel_alert && !item.sentinel_notice);
-    }
-    // Pure: the pill markup from the payload's single sentinel_alert fact;
-    // '' without an alert or while the pill waits at the merge queue.
-    function stageTrackerSentinelPillHtml(item) {
-      if (!item || !item.sentinel_alert) return '';
-      if (typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0) return '';
-      const tip = typeof stageTrackerSentinelTipWithPaths === 'function' ? stageTrackerSentinelTipWithPaths(item) : (typeof stageTrackerSentinelTip === 'function' ? stageTrackerSentinelTip(item) : STAGE_TRACKER_SENTINEL_TIP);
-      const attr = String(tip).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      return '<span class="ham-badge ham-badge-sentinel' + (item.sentinel_notice ? ' ham-sentinel-notice' : '') + '" title="' + attr + '" aria-label="' + (item.sentinel_notice ? STAGE_TRACKER_SENTINEL_NOTICE_NAME : STAGE_TRACKER_SENTINEL_PILL) + '">' + STAGE_TRACKER_SENTINEL_PILL + '</span>';
     }
     // Merge-gate pills the server held back (payload deferred_modifiers:
     // sentinel, needs-human, needs-decision, a merge-time unauthorized
@@ -26886,41 +26766,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const text = 'waiting on ' + (a.author ? '@' + a.author : 'author');
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
     }
-    // The one adopt pill: drawn in the row's badge cluster, from the one
-    // presence predicate and the one word. It opens the Needs-human popover
-    // (whose option carries the same label) when there is one, otherwise it
-    // is a plain chip. Its hover keeps the offer's reason and consequence.
-    function stageTrackerAdoptPillHtml(item) {
-      if (!stageTrackerAdoptNowOffered(item)) return '';
-      // The server's adoption sentence ends "— adopt?"; the pill is already
-      // the offer, so the hover drops that second wording and keeps the why.
-      const what = stageTrackerAdoptionTip(item).replace(/\s*—\s*adopt\?$/, '');
-      const tip = [what, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE].filter(Boolean).join(' · ');
-      const cls = 'ham-badge ham-adopt';
-      const inner = typeof stageTrackerPresenceInPillHtml === 'function' ? stageTrackerPresenceInPillHtml(item, STAGE_TRACKER_ADOPT_LABEL) : esc(STAGE_TRACKER_ADOPT_LABEL);
-      const decisionNow = typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
-      if (decisionNow && typeof stageTrackerDecisionTriggerHtml === 'function') return stageTrackerDecisionTriggerHtml(decisionNow, inner, tip, cls);
-      return `<span class="${cls}" title="${esc(tip)}" aria-label="${esc(STAGE_TRACKER_ADOPT_LABEL + ' — ' + tip)}">${inner}</span>`;
-    }
-    function stageTrackerAdoptionChipHtml(item) {
-      // The offer is the one adopt pill; the words below describe a
-      // different fact (why the row waits) and keep the warn tint.
-      // A released PR needs nobody's click: its pill says who holds it, Adopt
-      // now stays in the row menu, and it steps aside for a real human gate.
-      const released = !!(item && item.adoption && item.adoption.pill);
-      if (released && typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item)) return '';
-      if (!released && stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
-      const tip = stageTrackerAdoptionTip(item);
-      if (!tip) return '';
-      const cls = 'ham-badge ham-badge-adoption';
-      // The presence indicator rides inside the pill, before the @login
-      // (hivecommons/hive#15051); its line joins the tooltip.
-      const ptip = stageTrackerPresenceTip(item, Date.now());
-      const inner = stageTrackerPresenceInPillHtml(item, stageTrackerAdoptionChipText(item));
-      const joined = ptip ? tip + ' · ' + ptip : tip;
-      const full = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(joined, item, Date.now()) : joined;
-      return `<span class="${cls}" title="${esc(full)}" aria-label="${esc('Adoption — ' + full)}">${inner}</span>`;
-    }
 
     // Presence on a waiting-on row (`presence`: {login, state, kind, since,
     // last_seen, next, adopt_at} — hivecommons/hive#15051): whether the
@@ -27019,18 +26864,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = stageTrackerPresenceTip(item, now);
       return `<span class="ham-holder-presence ham-presence ham-presence-${p.state} ham-presence-clanker" title="${esc(tip)}" aria-label="${esc(tip)}" data-ham-presence="${p.state}"> · <i class="ham-presence-dot" aria-hidden="true"></i>${esc(word)}</span>`;
     }
-    // Pill text with the indicator placed just before the @login (or
-    // leading, when the text names nobody): "waiting on [robot ●] @hanthor".
-    function stageTrackerPresenceInPillHtml(item, text) {
-      const t = String(text || '');
-      // The hive's own turn: no author presence glyph on the pill.
-      if (typeof stageTrackerReReviewOwedByHive === 'function' && stageTrackerReReviewOwedByHive(item)) return esc(t);
-      const dot = stageTrackerPresenceDotHtml(item, Date.now());
-      if (!dot) return esc(t);
-      const i = t.indexOf('@');
-      if (i < 0) return dot + esc(t);
-      return esc(t.slice(0, i)) + dot + esc(t.slice(i));
-    }
     // The waiting-on pill for a row with presence but no adoption line (071
     // Needs author, 072 before the first nudge, a human's PR): "waiting on
     // [person] @zoe" — the glyph says who, the title says the rest. A
@@ -27045,18 +26878,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const text = 'waiting on @' + p.login + (ownPR ? ' to push' : '');
       // Guarded: the test harnesses load helpers by name.
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
-    }
-    function stageTrackerPresenceChipHtml(item) {
-      const p = stageTrackerPresenceOf(item);
-      if (!p || stageTrackerAdoptionTip(item)) return '';
-      const ptip = stageTrackerPresenceTip(item, Date.now());
-      const rtip = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(ptip, item, Date.now()) : ptip;
-      // The wait's age rides last on the pill, muted-amber once stale
-      // (hivecommons/hive#15784). Guarded: the harnesses load by name.
-      const wait = typeof stageTrackerPushWaitHtml === 'function' ? stageTrackerPushWaitHtml(item, Date.now()) : '';
-      const wtip = typeof stageTrackerPushTip === 'function' ? stageTrackerPushTip(item, Date.now()) : '';
-      const tip = wtip ? rtip + ' · ' + wtip : rtip;
-      return `<span class="ham-badge ham-badge-waiting" title="${esc(tip)}" aria-label="${esc(tip)}">${stageTrackerPresenceInPillHtml(item, stageTrackerPresenceChipText(item))}${wait}</span>`;
     }
 
     // Push progress on a CI / Review row (`push`: {state, login, since, sha,
@@ -27088,15 +26909,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerPushSha(p) {
       return String((p && p.sha) || '').slice(0, 7);
-    }
-    // " · 38m" for the waiting pill, the age wrapped so a stale wait can take
-    // the muted-amber tone; '' unless the row waits.
-    function stageTrackerPushWaitHtml(item, nowMs) {
-      const p = stageTrackerPushOf(item);
-      if (!p || p.state !== 'waiting') return '';
-      const age = stageTrackerPushAge(p, nowMs);
-      if (!age) return '';
-      return ' · <span class="ham-push-age' + (p.stale ? ' ham-push-stale' : '') + '">' + esc(age) + '</span>';
     }
     // Pure: "@zoe pushed abc1234 · 2m"; '' unless the push landed.
     function stageTrackerPushChipText(item, nowMs) {
@@ -27132,14 +26944,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (p.state === 'waiting') return 'waiting for ' + who + ' to push' + (when ? ' since ' + when : '') + (p.stale ? ' · no push for a long time' : '');
       const next = STAGE_TRACKER_PUSH_NEXT[p.next] || STAGE_TRACKER_PUSH_NEXT.ci;
       return who + ' pushed' + (stageTrackerPushSha(p) ? ' ' + stageTrackerPushSha(p) : '') + (when ? ' ' + when : '') + ' · ' + next;
-    }
-    function stageTrackerPushChipHtml(item, nowMs) {
-      const text = stageTrackerPushChipText(item, nowMs);
-      if (!text || stageTrackerPushOnLineage(item)) return '';
-      const p = stageTrackerPushOf(item);
-      const tip = stageTrackerPushTip(item, nowMs);
-      const attrs = `class="ham-badge ham-badge-waiting ham-badge-push" title="${esc(tip)}" aria-label="${esc(tip)}"`;
-      return p.url ? `<a ${attrs} href="${esc(p.url)}" target="_blank" rel="noopener">${esc(text)}</a>` : `<span ${attrs}>${esc(text)}</span>`;
     }
 
     // Rework pickup on a returned PR (`rework`: {state, actor, requested_at,
@@ -27227,11 +27031,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }
     }
-    function stageTrackerReworkJoinTip(tip, item, nowMs) {
-      const rt = stageTrackerReworkTip(item, nowMs);
-      if (!rt) return tip || '';
-      return tip ? tip + ' · ' + rt : rt;
-    }
     /* Takeover (hivecommons/hive#15038): a PR waiting on a contributor's
        clanker (072 returned-to-contributor / 071 needs-author) carries
        `takeover` {author, author_online, adopt_now, adopt_now_reason,
@@ -27292,16 +27091,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (tk.release || tk.release_reason) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'], note: releaseOk ? 'puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR' : '', enabled: releaseOk, why: releaseWhy });
       out.push({ id: 'decide:reroute', label: STAGE_TRACKER_ACTION_LABELS['decide:reroute'], note: tk.rerouted && tk.rerouted.to ? 'rerouted → @' + tk.rerouted.to + ' already; pick again to move it' : (rerouteOk ? 'hands the reviewer\'s requested changes to another online clanker' : ''), enabled: rerouteOk, why: rerouteWhy, submenu: stageTrackerRerouteOptions(tk, rerouteOk, rerouteWhy, nowMs) });
       return out;
-    }
-    // Pure: the "rerouted → @x" pill with the target's presence dot; '' when
-    // the row is not rerouted.
-    function stageTrackerReroutePillHtml(item) {
-      const tk = stageTrackerTakeoverOf(item);
-      const r = tk && tk.rerouted && tk.rerouted.to ? tk.rerouted : null;
-      if (!r) return '';
-      const tip = r.text || ('Rerouted to @' + r.to + (r.by ? ' by @' + r.by : ''));
-      const presence = r.target_online ? 'online' : 'offline';
-      return `<span class="ham-badge ham-badge-reroute${r.target_online ? ' ham-reroute-online' : ''}" title="${esc(tip)}" aria-label="${esc('Rerouted — ' + tip + ' (@' + r.to + ' ' + presence + ')')}"><span class="ham-presence-dot" aria-hidden="true"></span>rerouted → @${esc(r.to)}</span>`;
     }
 
     // "Sentinel flagged security-relevant changes at <head short sha>:
@@ -27589,7 +27378,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return segs;
     }
 
-    const STAGE_TRACKER_MOD_PRIORITY = ['stalled', 'regressed', 'hold', 'unauthorized', 'needs-human', 'needs-decision', 'needs-triage', 'possible-dupe', 'needs-rebase', 'blocked', 'draft'];
     // hive:unauthorized reads "hive bot lacks permission", never "unauthorized": the App
     // installation is missing a permission, nobody did anything illegitimate (hivecommons/hive#16639).
     const STAGE_TRACKER_MOD_TEXT = { 'needs-decision': 'needs human decision', 'needs-triage': 'triage needed', 'possible-dupe': 'possible dupe', unauthorized: 'hive bot lacks permission' };
@@ -28659,7 +28447,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         (hold ? ' · ' + (hold.pill || 'Held by @' + hold.by) + (hold.reason ? ' · ' + hold.reason : '') : '') +
         (humanGated && item.decision_needed && item.decision_needed.question && !String(tip).includes(String(item.decision_needed.question)) ? ' · needs a person: ' + String(item.decision_needed.question) : '') +
         (waitLead ? ' · hive is waiting on ' + waitLead.waitingOn + (waitLead.newHead && sha7 ? ' for new head ' + sha7 : '') : '') +
-        (queuedNote ? ' · ' + queuedNote + ' behind ' + (lead === 'ci' ? 'CI' : 'Review') : '');
+        (queuedNote ? ' · ' + queuedNote + ' behind ' + (lead === 'ci' ? 'CI' : 'Review') : '') +
+        (lit && opts && opts.facts ? ' · ' + opts.facts : '');
       const tipID = 'ham-track-tip-' + [item.repo || '', item.kind || '', item.number || 0, kind].map(x => encodeURIComponent(String(x))).join('-');
       // The demoted track's note sits outside the copy span: inactive
       // chevrons carry no words, only this muted queued note.
@@ -28762,7 +28551,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const col50 = segs.find(sg => sg.number === 50);
       const leadTrack = col50 && typeof stageTrackerLeadTrack === 'function' ? stageTrackerLeadTrack(item, col50.state === 'active', stalledTrack) : '';
       return segs.map(sg => {
-        if (sg.number === 50) return ['ci', 'review'].map(kind => stageTrackerActivityTrackHtml(item, kind, sg, sg.number < from || sg.number > to, nowMs, { stalled: stalledTrack === kind, lead: leadTrack, gateElsewhere: !!(ctx && ctx.gateElsewhere) })).join('');
+        if (sg.number === 50) return ['ci', 'review'].map(kind => stageTrackerActivityTrackHtml(item, kind, sg, sg.number < from || sg.number > to, nowMs, { stalled: stalledTrack === kind, lead: leadTrack, gateElsewhere: !!(ctx && ctx.gateElsewhere), facts: (ctx && ctx.facts) || '' })).join('');
         if (sg.number < from || sg.number > to) return `<li class="ham-seg blank${sg.cap ? ' cap' : ''}" aria-hidden="true"></li>`;
         // The one bar-level sign of a human gate: the lit chevron's amber
         // outline. The reasons and verbs live in the human-gate pill; a
@@ -28817,6 +28606,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           }
           if (waitingOnTracks && !sg.cap) tip = (tracksRunning === 2 ? 'Waiting on CI and review, both running' : 'Waiting on ' + (stageTrackerTrackRunning(item, 'ci') ? 'CI' : 'review') + ', running') + ' — ' + tip;
         }
+        if (active && ctx && ctx.facts) tip += ' · ' + ctx.facts;
         let inner;
         const naTip = sg.na && !sg.cap ? 'Not applicable: waiting on a person (' + String((item.needs_human_why && item.needs_human_why.reason) || STAGE_TRACKER_NEEDS_HUMAN_WORD).trim() + ')' : '';
         // A lit chevron on a row parked on a person ("Needs human decision",
@@ -28910,11 +28700,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // full-width caption so detours and the next actor never need a hover.
     function stageTrackerCurrentStageHtml(item, stages, range, nowMs) {
       if (item.superseded && item.superseded.closer_pr) return `<p class="ham-current-stage">${esc(stageTrackerHeadline(item) + (item.superseded.keep_reason ? " · " + item.superseded.keep_reason : ""))}</p>`;
-      const blocker = item.review_conversation_blocker ? `<p class="ham-current-stage ham-review-conversation-blocker">${esc('Blocked: ' + item.review_conversation_blocker)}</p>` : '';
       const active = stageTrackerSegments(item, stages, nowMs).find(sg => sg.state === 'active'
         && (!range || range.from == null || sg.number >= range.from)
         && (!range || range.to == null || sg.number <= range.to));
-      if (!active) return blocker;
+      if (!active) return '';
       const actor = active.cap || active.number === 50 ? '' : stageTrackerActorTip(item);
       const by = active.cap && item.terminal_merge && typeof stageTrackerMergedByText === 'function' ? stageTrackerMergedByText(item.merged_by) : '';
       const regressed = stageTrackerRegressionText(item, Date.now());
@@ -28941,7 +28730,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const moving = a.active || ['running', 'reviewing', 'adjudicating'].includes(a.state);
         return (a.caption || noData).replace(/^(CI|Review) unknown(?= ·|$)/, noData) + (!Number.isFinite(observed) ? ' · observation time unknown' : !fresh ? ' · last observed ' + stageTrackerAgoWord(observed, clock) + (moving ? ' · refreshing' : '') : '');
       }).join(' · ') : '';
-      return `<p class="ham-current-stage">${esc(text + (tracks ? ' · ' + tracks : ''))}</p>` + blocker;
+      return `<p class="ham-current-stage">${esc(text + (tracks ? ' · ' + tracks : ''))}</p>`;
     }
 
     // Phone progress pill (hivecommons/hive#17160): "Step 7/9 · Merge queue ·
@@ -28991,14 +28780,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const head = row.querySelector(':scope > .ham-row-head .ham-ref, :scope > .ham-row-head .ham-pr-ref .ham-pr-num, .ham-phone-line .ham-ref');
       const active = stripRow && stripRow.querySelector('.ham-seg.active');
       const title = (head ? head.textContent.trim() + ' · ' : '') + (pill ? pill.querySelector('.ham-pill-label').textContent : 'Pipeline progress');
-      // The phone card clamps the head to two lines and the needs-human note
-      // to one (hivecommons/hive#17161); the sheet carries them in full.
+      // The phone card clamps the head to two lines (hivecommons/hive#17161);
+      // the sheet carries it in full.
       const fullTitle = ([...row.querySelectorAll(':scope > .ham-row-head .ham-title:not(.ham-no-issue-t), :scope > .ham-row-head .ham-pr-title')].map(n => n.textContent.trim()).filter(Boolean)
         .concat([...row.querySelectorAll(':scope > .ham-phone-title .ham-phone-title-text')].map(n => n.textContent.trim()).filter(Boolean))).join(' · ');
-      const note = row.querySelector(':scope > .ham-human-context .cue-event-text') || row.querySelector(':scope > .ham-human-context > span');
+      // A decision chevron keeps its hover text on its trigger, not in a title.
+      const trigger = active && active.querySelector('[data-ham-tip]');
+      const tip = active ? active.title || (trigger ? trigger.dataset.hamTip : '') : '';
       const overlay = document.createElement('div');
       overlay.className = 'hive-dialog-overlay';
-      overlay.innerHTML = `<div class="hive-dialog ham-pill-sheet" role="dialog" aria-modal="true" aria-label="Pipeline progress"><div class="hive-dialog-title">${esc(title)}</div><div class="hive-dialog-body long modal-scroll">${fullTitle ? `<p class="ham-pill-sheet-title">${esc(fullTitle)}</p>` : ''}<div class="ham-pill-sheet-strip"></div>${note ? `<p class="ham-pill-sheet-note">${esc(note.textContent.trim())}</p>` : ''}${caption ? `<p class="ham-pill-sheet-caption">${esc(caption.textContent)}</p>` : ''}${active && active.title ? `<p class="ham-pill-sheet-tip">${esc(active.title)}</p>` : ''}</div><div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-initial-focus>Close</button></div></div>`;
+      overlay.innerHTML = `<div class="hive-dialog ham-pill-sheet" role="dialog" aria-modal="true" aria-label="Pipeline progress"><div class="hive-dialog-title">${esc(title)}</div><div class="hive-dialog-body long modal-scroll">${fullTitle ? `<p class="ham-pill-sheet-title">${esc(fullTitle)}</p>` : ''}<div class="ham-pill-sheet-strip"></div>${caption ? `<p class="ham-pill-sheet-caption">${esc(caption.textContent)}</p>` : ''}${tip ? `<p class="ham-pill-sheet-tip">${esc(tip)}</p>` : ''}</div><div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-initial-focus>Close</button></div></div>`;
       const slot = overlay.querySelector('.ham-pill-sheet-strip');
       if (stripRow) {
         const copy = stripRow.cloneNode(true);
@@ -29027,11 +28818,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // carries none of these and sits on a hive-driven stage is the hive's
     // to work through, so the dashboard must not dress it as a human call.
     const STAGE_TRACKER_HUMAN_MODS = ['hold', 'unauthorized', 'needs-human', 'needs-decision', 'needs-rebase', 'blocked', 'stalled'];
-    // The modifiers the one human-gate pill absorbs when a row renders it.
     // The modifiers that only ever ride the one needs-human pill, never a
     // modifier pill of their own.
     const STAGE_TRACKER_ASK_MODS = ['needs-human', 'needs-decision'];
-    const STAGE_TRACKER_GATE_MODS = ['hold'].concat(STAGE_TRACKER_ASK_MODS);
     // The pill says what happened in words ("stage ↓" read as a sort glyph,
     // hivecommons/hive#17335); after a push it says what caused the fall.
     const STAGE_TRACKER_HANDLED_TEXT = 'stage reset', STAGE_TRACKER_HANDLED_PUSH_TEXT = 'stage reset by push';
@@ -29169,15 +28958,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (sp.open) return 'Replaces #' + Number(sp.number) + ' (left open with the note' + (ago ? ', ' + ago : '') + ')';
       return 'Replaces #' + Number(sp.number) + ' (closed' + (ago ? ' ' + ago : '') + ')';
     }
-    function stageTrackerSupersedesChipHtml(item, nowMs) {
-      const tip = stageTrackerSupersedesTip(item, nowMs);
-      if (!tip) return '';
-      const sp = item.supersedes;
-      const text = 'supersedes #' + Number(sp.number);
-      const attrs = `class="ham-badge ham-badge-supersedes" title="${esc(tip)}" aria-label="${esc(tip)}"`;
-      if (sp.url) return `<a ${attrs} href="${esc(sp.url)}" target="_blank" rel="noopener">${esc(text)}</a>`;
-      return `<span ${attrs}>${esc(text)}</span>`;
-    }
 
     // Pure: the hold pill text from the row's `hold` provenance ('' when the
     // pass could not attribute the hold, so the plain "hold" word stays).
@@ -29199,72 +28979,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // its hover saying how to lift (post a SHA, or waive) or restore.
     function stageTrackerSHAHoldChipHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
-      if (!h) return '';
+      if (!h || h.state !== 'held') return '';
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
-    }
-    // An issue the hive withholds from every contributor while its stage
-    // still reads as workable. The server words the pill (withheld.pill):
-    // what holds the issue, then what releases it. It is empty when the row
-    // already shows that, and a row that draws its covering PR never wears
-    // it (hivecommons/hive#26485). The hover carries the ladder's sentence
-    // plus the filtered key the relay prints for the same refusal.
-    function stageTrackerWithheldChipHtml(item) {
-      const w = item && item.withheld;
-      const text = String((w && w.pill) || '').trim();
-      if (!text || item.linked_pr || (Array.isArray(item.linked_prs) && item.linked_prs.length)) return '';
-      const tip = [w.detail || '', 'reason: ' + String(w.reason || ''), 'as the relay hears it: ' + String(w.filtered || '')].filter(Boolean).join(' · ');
-      return `<span class="ham-badge ham-badge-withheld" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
-    }
-    // Why a PR whose review is complete is not in the merge queue
-    // (merge_blocker, stage_tracker_merge_blocker.go): one pill that names
-    // the blocker and what clears it. The modifier each kind stands for is
-    // folded into it, so the row never says the same thing twice.
-    const STAGE_TRACKER_BLOCKER_MODS = { hold: 'hold', conflict: 'needs-rebase', permission: 'unauthorized', blocked: 'blocked', 'needs-human': 'needs-human' };
-    // Kinds whose own pill already names the blocker, with a link or the full
-    // permission text: while that pill leads the row, no second one is drawn.
-    const STAGE_TRACKER_BLOCKER_OWN_PILL = ['permission', 'blocked'];
-    // Pure: the blocker the row draws a pill for, or null. leadMod is the
-    // modifier whose own pill the row draws; a drawn Sentinel pill is itself
-    // the reason, so an alert gets this pill only while that one is deferred.
-    function stageTrackerMergeBlockerShown(item, leadMod) {
-      const b = item && item.merge_blocker;
-      if (!b || !String(b.text || '').trim()) return null;
-      if (b.kind === 'sentinel' && typeof stageTrackerSentinelPillHtml === 'function' && stageTrackerSentinelPillHtml(item)) return null;
-      if (STAGE_TRACKER_BLOCKER_OWN_PILL.indexOf(b.kind) >= 0 && leadMod === STAGE_TRACKER_BLOCKER_MODS[b.kind]) return null;
-      return b;
-    }
-    function stageTrackerMergeBlockerHtml(b) {
-      const text = String(b.text).trim();
-      const detail = String(b.detail || '').trim();
-      return `<span class="ham-badge ham-badge-merge-blocker" role="status" data-ham-merge-blocker="${esc(String(b.kind || ''))}" title="${esc(detail && detail !== text ? text + '\n' + detail : text)}" aria-label="${esc('Not merging: ' + text)}">${esc(text)}</span>`;
-    }
-    // An issue an end-user customer filed: the hive's own classification
-    // (customers `end-user` tag) arrives as `end_user_issue`, and the server
-    // orders these rows ahead of ordinary work. The chip carries the words,
-    // not colour alone: "end user" is legible at a glance and its accessible
-    // name says who filed it. It is non-interactive, so the phone tap-target
-    // rules leave it alone.
-    function stageTrackerEndUserChipHtml(item) {
-      if (!item || item.kind !== 'issue' || item.end_user_issue !== true) return '';
-      const who = item.author ? ' (@' + item.author + ')' : '';
-      const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
-      return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
-    }
-    // A priority item (hub.priority_items): the server's `priority_reasons`
-    // says why the hive hands this row out before others. One chip carries
-    // the word; its hover and accessible name list the reasons in plain
-    // words. An end-user issue whose only reason is `end_user` already wears
-    // the "end user" chip, which says the same thing, so it gets no second
-    // chip. The chip describes the offer order only: a held or withheld row
-    // keeps its own chip.
-    function stageTrackerPriorityChipHtml(item) {
-      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
-      if (!reasons.length) return '';
-      if (item.kind === 'issue' && item.end_user_issue === true && reasons.every(r => r === 'end_user')) return '';
-      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
-      const label = 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
-      return `<span class="ham-badge ham-badge-priority" title="${esc(label)}" aria-label="${esc(label)}">priority</span>`;
     }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
@@ -29299,90 +29016,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const parked = Number(lp.stage) === STAGE_TRACKER_NEEDS_DECISION || (Array.isArray(lp.modifiers) && lp.modifiers.indexOf('needs-decision') >= 0) || !!(lp.decision_needed && lp.decision_needed.question);
       return parked ? lp : null;
     }
+    // The markers a row still wears beside its title: the Needs human marker
+    // (when no gate pill carries it) and the hold. Everything else a row
+    // knows rides the lit chevron's hover (stageTrackerRowFacts).
     function stageTrackerChipsHtml(item, opts) {
       // opts.gate: the row renders the one human-gate pill, which carries the
-      // hold / needs-human reasons itself — those chips step aside. The one
-      // Sentinel pill stays beside it; the gate keeps the reason for its
-      // verbs and hover without repeating the word.
+      // hold / needs-human reasons itself, so those markers step aside.
       const gated = !!(opts && opts.gate);
-      // A row Hive cannot finish on its own: the server's finisher
-      // (item.finisher, from the status refresh rather than the current
-      // step) says a person must act, now or at a gate further on such as a
-      // required approval or a hand merge. When the row has no gate reason
-      // this draws the SAME .ham-human-gate pill (one word, one accessible
-      // name) instead of a second "🧑 needs a person" chip; when a gate pill
-      // is already on the row this fact folds into its hover, so the row
-      // never wears two needs-human pills.
-      const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
-      // The human pill leads, then the end-user mark (an issue a customer
-      // filed), then the sentinel and the other chips.
-      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      // The viewer's own watch on a PR (#25219): the eye badge beside the
-      // stage chip, only for the operator who watches it (the list is
-      // per-viewer, from GET /api/pr-follow).
-      const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
-      const withheldChip = typeof stageTrackerWithheldChipHtml === 'function' ? stageTrackerWithheldChipHtml(item) : '';
-      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
-      // needs-human / needs-decision are never a modifier pill: the one
-      // human pill above (or the gate pill beside these chips) is their only
-      // rendering (operator, 2026-12-21). A row that also carries another
-      // modifier keeps that modifier's own pill.
-      let mods = allMods.slice()
-        .filter(m => STAGE_TRACKER_ASK_MODS.indexOf(m) < 0)
-        .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
-        .sort((x, y) => STAGE_TRACKER_MOD_PRIORITY.indexOf(x) - STAGE_TRACKER_MOD_PRIORITY.indexOf(y));
-      const blocker = typeof stageTrackerMergeBlockerShown === 'function' ? stageTrackerMergeBlockerShown(item, mods[0]) : null;
-      if (blocker) mods = mods.filter(m => m !== STAGE_TRACKER_BLOCKER_MODS[blocker.kind]);
-      const lead = (blocker ? stageTrackerMergeBlockerHtml(blocker) : '') + person + endUser + priorityChip + withheldChip + sentinel + watch;
-      if (!mods.length) return lead;
-      // A regression the hive is working through yields the lead pill to any
-      // other modifier and, alone, draws muted as "stage reset" rather than red.
-      const handled = stageTrackerRegressionHandled(item);
-      if (handled && mods.length > 1) mods.push(mods.shift());
-      const pushReset = !!(item.push && item.push.state === 'pushed') || /\b(push|new head|head changed)\b/i.test(String(item.regressed_reason || ''));
-      let text = handled && mods[0] === 'regressed' ? (pushReset ? STAGE_TRACKER_HANDLED_PUSH_TEXT : STAGE_TRACKER_HANDLED_TEXT) : (STAGE_TRACKER_MOD_TEXT[mods[0]] || mods[0].replace(/-/g, ' '));
+      const lead = person + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      if (gated || !Array.isArray(item.modifiers) || item.modifiers.indexOf('hold') < 0) return lead;
       // A hold the stage-label pass could attribute names who set it and why
       // ("Held by hive · reporter trust (issue #N by @X, contributor)"), so the
-      // operator is not left reading "hold +1" (hivecommons/hive#15020).
+      // operator is not left reading a bare "hold" (hivecommons/hive#15020).
       // Guarded: the test harnesses load helpers by name, and this one is additive.
-      const holdPill = mods[0] === 'hold' && typeof stageTrackerHoldPill === 'function' ? stageTrackerHoldPill(item) : '';
-      if (holdPill) text = holdPill;
-      // A row the scheduler withholds for open GitHub "blocked by" dependencies names them (hivecommons/hive#14765);
-      // one blocked on a PR (hive:blocked-on marker) names it and links to it (hivecommons/hive#14952).
-      const blockedPR = mods[0] === 'blocked' ? stageTrackerBlockedOnPR(item) : null;
-      const decisionPR = mods[0] === 'blocked' && !blockedPR ? stageTrackerBlockedForDecisionPR(item) : null;
-      if (mods[0] === 'blocked' && Array.isArray(item.blocked_on) && item.blocked_on.length) text = stageTrackerBlockedTip(item);
-      else if (blockedPR) text = 'blocked on ' + blockedPR.short;
-      else if (decisionPR) text = 'decision on #' + Number(decisionPR.number);
-      // A blocked row with a hive:recheck-after deadline ("blocked until <RFC3339>") names when the sweep re-checks it.
-      const recheck = mods[0] === 'blocked' ? /^blocked until (\S+)/i.exec(String(item.bucket_reason || '')) : null;
-      const recheckMs = recheck ? Date.parse(recheck[1]) : NaN;
-      if (!isNaN(recheckMs)) text += ' · re-check at ' + agentNowClockTime(recheckMs, Date.now());
-      // The regressed pill (lead or folded into "+1") explains itself on
-      // hover; failing that, a draft pill (lead or folded) does.
-      const regressed = stageTrackerRegressionText(item, Date.now());
-      // A hive-bot-lacks-permission pill names the missing App permission and the human step;
-      // the regressed pill explains itself; a blocked pill names what it waits on;
-      // failing all three, a draft pill does.
-      const anyBlockedPR = mods.indexOf('blocked') >= 0 ? stageTrackerBlockedOnPR(item) : null;
-      const tip = (mods.indexOf('unauthorized') >= 0 && String(item.unauthorized || '').trim()) || regressed
-        || (decisionPR ? 'Blocked only because PR #' + Number(decisionPR.number) + ' waits on a human decision' + (decisionPR.decision_needed && decisionPR.decision_needed.question ? ' — ' + decisionPR.decision_needed.question : '') : '')
-        || (holdPill && typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '')
-        || (mods.indexOf('blocked') >= 0 && Array.isArray(item.blocked_on) && item.blocked_on.length ? 'Withheld from the scanner until ' + item.blocked_on.join(', ') + (item.blocked_on.length > 1 ? ' close' : ' closes') : '')
-        || (anyBlockedPR ? anyBlockedPR.tip : '')
-        || (mods.indexOf('draft') >= 0 ? STAGE_TRACKER_DRAFT_TIP : '');
-      const cls = 'ham-mod-' + mods[0] + (handled && mods[0] === 'regressed' ? ' ham-mod-handled' : '');
-      const inner = `${esc(text)}${mods.length > 1 ? ' +' + (mods.length - 1) : ''}`;
-      // The lead pill of a row blocked on a PR is the link to that PR.
-      if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
+      const holdPill = typeof stageTrackerHoldPill === 'function' ? stageTrackerHoldPill(item) : '';
+      const tip = holdPill && typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '';
+      const inner = esc(holdPill || STAGE_TRACKER_MOD_TEXT.hold || 'hold');
       // A hive-set hold is a decision too (release or keep): its pill opens
       // the one decision popover every parked row shares
       // (hivecommons/hive#24141 P1-1).
-      const popAsk = (decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
-      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, inner, tip, 'ham-badge ham-badge-mod ' + cls + ' ham-mod-ask');
-      return lead + `<span class="ham-badge ham-badge-mod ${esc(cls)}"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
+      const popAsk = holdPill && item.hold && item.hold.by === 'hive' && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
+      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, inner, tip, 'ham-badge ham-badge-mod ham-mod-hold ham-mod-ask');
+      return lead + `<span class="ham-badge ham-badge-mod ham-mod-hold"${tip ? ` title="${esc(tip)}"` : ''}>${inner}</span>`;
     }
 
     /* ---- "Did I act on this?" badge ------------------------------------
@@ -29518,10 +29174,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : 'It waits for an owner: use Send to ' + t.profile + ' in this row\'s ⋯ menu.';
       return { profile: t.profile, word: 'not started: ' + t.profile, tip: 'Hand-off not started: ' + String(h.reason || (String(h.agent || 'the agent') + ' did not act')) + '. ' + next };
     }
-    function stageTrackerWorkflowGapHtml(item, workflows) {
-      const g = stageTrackerWorkflowGapOf(item, workflows);
-      return g ? `<span class="ham-badge ham-badge-wf-gap" title="${esc(g.tip)}">${esc(g.word)}</span>` : '';
-    }
 
     // Pure: the ⋯ menu entry for that hand-off — owner only, since it
     // kicks an agent with a prompt.
@@ -29623,7 +29275,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Done and todo chevrons wear the column's icon alone (the label is
     // the header's and the hover's; in a chevron it only clipped); the
     // active one leads its word with the icon (hivecommons/hive#18033).
-    function stageTrackerWorkflowStripItems(item, wf, stages) {
+    function stageTrackerWorkflowStripItems(item, wf, stages, facts) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
       let at = stageTrackerWorkflowColumnIndex(wf, cur);
@@ -29639,20 +29291,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
           : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
+        const hover = state === 'active' && facts ? tip + ' · ' + facts : tip;
         const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
-        return `<li class="${cls}" title="${esc(tip)}">${inner}</li>`;
+        return `<li class="${cls}" title="${esc(hover)}">${inner}</li>`;
       }).join('');
     }
     const STAGE_TRACKER_ACTED_STATES = ['waiting', 'addressed', 'stuck', 'pending', 'failed', 'executing', 'blocked'];
     const STAGE_TRACKER_ACTED_FILTERS = ['any', 'awaiting', 'acted', 'stuck'];
     const STAGE_TRACKER_ACTED_STUCK_DEFAULT_S = 30 * 60;
-    // Every state wears the same history mark (the clock-and-arrow the
-    // column header uses): the badge is an audit affordance, never a "done"
-    // tick. Colour and border carry the state; the aria-label says it in words.
-    const STAGE_TRACKER_HISTORY_ICON = '<svg class="ham-ico ham-history-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + STAGE_TRACKER_ICONS.history + '</svg>';
-    const STAGE_TRACKER_ACTED_GLYPH = { waiting: STAGE_TRACKER_HISTORY_ICON, addressed: STAGE_TRACKER_HISTORY_ICON, stuck: STAGE_TRACKER_HISTORY_ICON, pending: STAGE_TRACKER_HISTORY_ICON, failed: STAGE_TRACKER_HISTORY_ICON, executing: STAGE_TRACKER_HISTORY_ICON, blocked: STAGE_TRACKER_HISTORY_ICON };
     function stageTrackerActedLabel(action) { return STAGE_TRACKER_ACTED_LABELS[action] || String(action || '').replace(/-/g, ' '); }
     // Pure: the record a row's badge reads — the item's own, else (an issue
     // row drawn over its single covering PR) that PR's; null when none.
@@ -29794,88 +29442,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (src.count > 1) lines.push((src.count - 1) + ' earlier action' + (src.count > 2 ? 's' : '') + ' on this item.');
       return lines.join('\n');
     }
-    // Pure: the badge HTML ('' when the row has no recorded action). An
-    // in-app tooltip (the shared .config-info portal: hover or focus),
-    // never a native title.
-    function stageTrackerActedBadgeHtml(item, nowMs) {
-      const src = stageTrackerActedSource(item);
-      if (!src) return '';
-      // While this client is still waiting on its own decision the pill's
-      // "Hive deciding…" caption is the one cue (#15126); a server-side
-      // pending action still wears the dotted history badge (#15200).
-      if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
-      let state = stageTrackerActedState(src.action, nowMs);
-      const dec = src.item.decided || item.decided;
-      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
-      const id = 'ham-acted-tip-' + String((src.item.repo || '') + '-' + (Number(src.item.number) || 0)).replace(/[^A-Za-z0-9_-]/g, '-');
-      const tip = stageTrackerActedTip(item, nowMs);
-      const short = dec ? (dec.word || stageTrackerActedLabel(src.action.action)) + ' — ' + (dec.verdict || '') : stageTrackerActedLabel(src.action.action);
-      const n = Math.max(1, Number(src.count) || 1);
-      const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
-      return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
-    }
-    // How long a row shows the one-line result of the last action taken on
-    // it (hivecommons/hive#25432). After that only the history badge
-    // remains. Ten minutes: well past the 15 s result toast, several
-    // tracker refreshes long, and under the 30 min stuck window.
-    const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = 10 * 60 * 1000;
-    // Pure: the one-line result under a row for the first ten minutes after
-    // an action, read from the same record and state the history badge
-    // uses. '' with no recorded action, outside the window, or while this
-    // client still waits on its own decision (the pill caption is the cue).
-    function stageTrackerRowResultHtml(item, nowMs) {
-      const src = stageTrackerActedSource(item);
-      if (!src) return '';
-      if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
-      nowMs = Number(nowMs) || Date.now();
-      const a = src.action;
-      // The window runs from the newest fact: the click, or what the hive
-      // reports happened to it later (progress_at, hivecommons/hive#26254).
-      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
-      if (!atMs) return '';
-      let state = stageTrackerActedState(a, nowMs);
-      const dec = src.item.decided || item.decided;
-      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
-      // A release that produced nothing stays on the row until something
-      // changes: it names what to press, and a line that expired left the
-      // row offering the same button with no reason (hivecommons/hive#26254).
-      const standing = stageTrackerRowResultStanding(a, state);
-      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
-      const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
-      const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
-      const stageNow = stageTrackerActedStageName(src.item.stage);
-      const inTheWay = stageTrackerActedPlain(src.item.caption || src.item.reason);
-      const words = stageTrackerActedOutcomeWords(a);
-      let text;
-      if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
-      else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
-      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
-      else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
-      else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
-      else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
-      else if (kind === 'executing') text = '✓ ' + label + ' · ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive is carrying it out…');
-      else if (kind === 'pending') text = '✓ ' + label + ' · ' + (a.outcome === 'pending' ? words : 'the hive is deciding…');
-      else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
-      const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
-      if (!me) text += ' (by @' + a.actor + ')';
-      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
-    }
-    // Pure: does this result stay on the row past the ten-minute window? Only
-    // a release to the fix queue that is stuck with something for the owner
-    // to press (hivecommons/hive#26254).
-    function stageTrackerRowResultStanding(action, state) {
-      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
-    }
-    // Drop row results whose window has passed: a quiet hive sends no new
-    // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
-    // them. Returns how many it removed.
-    function stageTrackerRowResultExpire(root, nowMs) {
-      if (!root || typeof root.querySelectorAll !== 'function') return 0;
-      let n = 0;
-      root.querySelectorAll('.ham-row-result[data-ham-row-result-until]').forEach(el => { if (Number(el.getAttribute('data-ham-row-result-until')) <= nowMs) { el.remove(); n++; } });
-      return n;
-    }
     // Pure: the Decisions filter. awaiting = parked on a person with no
     // action recorded yet (or the last one failed / was overtaken without
     // moving it); acted = any action recorded; stuck = acted and still at
@@ -29894,12 +29460,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Who produced this activity item - a person acting in the dashboard, or a
     // relay session (the clanker) running under the same contributor id. The
     // server records which one (actor_kind / actor_session, actor_kind.go);
-    // the row draws that and never re-derives it from the contributor login,
+    // the row's chevron hover says that and never re-derives it from the contributor login,
     // because one registration serves both. An item that recorded neither (an
-    // old payload, an old relay) draws nothing: never a confident guess, and
+    // old payload, an old relay) says nothing: never a confident guess, and
     // never a "?" that tells the reader nothing (hivecommons/hive#26485).
     const STAGE_TRACKER_PRODUCER_KINDS = ['human', 'clanker'];
-    const STAGE_TRACKER_PRODUCER_WORDS = { human: 'a person', clanker: 'a clanker session' };
     function stageTrackerProducerKind(item) {
       const raw = String((item && item.actor_kind) || '');
       return STAGE_TRACKER_PRODUCER_KINDS.indexOf(raw) >= 0 ? raw : '';
@@ -29911,14 +29476,149 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (kind === 'human') return 'Produced by a person acting in the dashboard under this contributor id';
       return '';
     }
-    function stageTrackerProducerBadgeHtml(item) {
-      const kind = stageTrackerProducerKind(item);
-      if (!kind) return '';
-      const session = kind === 'clanker' ? String((item && item.actor_session) || '') : '';
-      const label = 'Producer: ' + STAGE_TRACKER_PRODUCER_WORDS[kind];
-      const ico = typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, 'ham-producer-ico', label) : '';
-      const sess = session ? `<span class="ham-producer-session">${esc(session)}</span>` : '';
-      return `<span class="ham-producer ham-producer-${kind}" role="img" aria-label="${esc(label)}" title="${esc(stageTrackerProducerTip(item))}">${ico}${sess}</span>`;
+    // What an Activity Monitor row knows but does not draw. A row shows who
+    // and what it is, its chevrons, and the one control a person needs; the
+    // status words that used to be pills and lines around it ride the lit
+    // chevron's hover instead. Every function here returns plain text.
+    function stageTrackerPriorityText(item) {
+      const reasons = item && Array.isArray(item.priority_reasons) ? item.priority_reasons.filter(r => typeof r === 'string' && r) : [];
+      if (!reasons.length) return '';
+      const words = { starred: 'starred by a user whose stars count', end_user: 'filed by an end-user customer', high_priority: 'carries a high-priority label' };
+      return 'Priority item, handed out first: ' + reasons.map(r => (Object.prototype.hasOwnProperty.call(words, r) ? words[r] : r)).join('; ');
+    }
+    function stageTrackerEndUserText(item) {
+      if (!item || item.kind !== 'issue' || item.end_user_issue !== true) return '';
+      return 'Filed by an end-user customer' + (item.author ? ' (@' + item.author + ')' : '') + '; listed first for pickup';
+    }
+    // What keeps a fully reviewed PR out of the merge queue (merge_blocker,
+    // stage_tracker_merge_blocker.go).
+    function stageTrackerMergeBlockerText(item) {
+      const b = item && item.merge_blocker;
+      const text = String((b && b.text) || '').trim();
+      const detail = String((b && b.detail) || '').trim();
+      return text ? 'Not merging: ' + text + (detail && detail !== text ? ' · ' + detail : '') : '';
+    }
+    // A PR whose sign-off ask is answered: who approved, and what it waits on.
+    function stageTrackerGateWaitingText(item) {
+      if (typeof stageTrackerGateAnswered !== 'function' || !stageTrackerGateAnswered(item)) return '';
+      const g = stageTrackerServerGate(item);
+      const by = String((g && g.answered_by) || item.human_approver || '').replace(/^@/, '').trim();
+      const wait = stageTrackerGateWaitText(item);
+      return (by ? STAGE_TRACKER_GATE_APPROVED_BY + by : STAGE_TRACKER_GATE_NO_DECISION) + (wait ? ' · ' + STAGE_TRACKER_GATE_WAIT_WORD + wait : '');
+    }
+    // The hive's copy of an adopted PR (hivecommons/hive#15126).
+    function stageTrackerAdoptedFromText(pr, nowMs) {
+      const af = pr && pr.adopted_from;
+      if (!af || !af.number) return '';
+      const what = af.decided_action === 'let-hive-decide' ? 'let hive decide' : 'approved';
+      return 'adopted from #' + af.number + (af.author ? ' by @' + af.author : '')
+        + (af.decided_at ? ' · ' + (af.decided_by ? '@' + af.decided_by + ' ' : '') + what + ' ' + agentNowClockTime(Date.parse(af.decided_at), nowMs) : '')
+        + (af.state ? ' ·' + stageTrackerSupersededOriginalClause(Number(af.number), af.state) : '');
+    }
+    function stageTrackerAlsoClosesText(lp) {
+      const list = Array.isArray(lp && lp.also_closes) ? lp.also_closes.filter(li => li && Number(li.number) > 0) : [];
+      return list.length ? 'this PR also resolves ' + list.map(li => '#' + Number(li.number) + (li.title ? ' (' + li.title + ')' : '')).join(', ') : '';
+    }
+    // The closed issue in a PR row's issue slot: the merged PR that closed it
+    // when the server knows it (hivecommons/hive#15232), and whether it was
+    // closed as not planned (hivecommons/hive#14655).
+    function stageTrackerClosedIssueText(item, slot) {
+      if (!slot || !slot.closed) return '';
+      const by = Number(slot.closed_by) || 0;
+      return 'issue #' + Number(slot.number) + (by > 0 && by !== Number(item.number) ? ' closed by #' + by : ' closed · this PR unmerged')
+        + (String(slot.state_reason || '') === 'not_planned' ? ' · closed as not planned; the PR may be moot' : '');
+    }
+    // The actor trail of an item from a Spek pipeline (hivecommons/hive#22377).
+    function stageTrackerPipelineText(pipeline) {
+      const p = pipeline && typeof pipeline === 'object' ? pipeline : null;
+      const note = p && typeof p.note === 'string' ? p.note.trim() : '';
+      if (!note) return '';
+      const filer = [p.filer_role, p.filer].filter(Boolean).join(' ');
+      return [note, p.root ? 'root: ' + p.root : '', filer ? 'filed by: ' + filer : '', p.claimer ? 'claimed by: ' + p.claimer : '',
+        p.consolidator ? 'consolidated by: ' + p.consolidator : '', p.pr ? 'PR: ' + p.pr : ''].filter(Boolean).join(' · ');
+    }
+    // The modifiers' own words, less the hold the row still marks and the
+    // asks its Needs human marker stands for.
+    function stageTrackerModsText(item) {
+      const mods = (Array.isArray(item && item.modifiers) ? item.modifiers : []).filter(m => m !== 'hold' && STAGE_TRACKER_ASK_MODS.indexOf(m) < 0);
+      const handled = stageTrackerRegressionHandled(item);
+      const pushReset = !!(item.push && item.push.state === 'pushed') || /\b(push|new head|head changed)\b/i.test(String(item.regressed_reason || ''));
+      const words = mods.map(m => {
+        if (m === 'regressed' && handled) return pushReset ? STAGE_TRACKER_HANDLED_PUSH_TEXT : STAGE_TRACKER_HANDLED_TEXT;
+        if (m === 'unauthorized' && String(item.unauthorized || '').trim()) return STAGE_TRACKER_MOD_TEXT[m] + ': ' + String(item.unauthorized).trim();
+        return STAGE_TRACKER_MOD_TEXT[m] || m.replace(/-/g, ' ');
+      });
+      const regressed = mods.indexOf('regressed') >= 0 ? stageTrackerRegressionText(item, Date.now()) : '';
+      if (regressed) words.push(regressed);
+      if (mods.indexOf('blocked') >= 0) {
+        const pr = stageTrackerBlockedOnPR(item);
+        const decision = pr ? null : stageTrackerBlockedForDecisionPR(item);
+        if (pr) words.push(pr.tip);
+        if (decision) words.push('Blocked only because PR #' + Number(decision.number) + ' waits on a human decision');
+        const recheck = Date.parse((/^blocked until (\S+)/i.exec(String(item.bucket_reason || '')) || [])[1] || '');
+        if (!isNaN(recheck)) words.push('re-check at ' + agentNowClockTime(recheck, Date.now()));
+      }
+      return words.join(' · ');
+    }
+    // Every fact of one row, joined for the hover; '' when it has none. The
+    // row's #N hover keeps the longer sentences (adoption, presence, push,
+    // withheld, Sentinel). o: { lp, slot, stages, subRows, ctx, key }.
+    function stageTrackerRowFacts(item, shown, nowMs, o) {
+      o = o || {};
+      shown = shown || item;
+      const ctx = o.ctx || {};
+      const lp = o.lp || item;
+      const w = item.withheld;
+      const tk = stageTrackerTakeoverOf(shown);
+      const gap = stageTrackerWorkflowGapOf(item, ctx.workflows);
+      const ev = ctx.events && o.key ? ctx.events[o.key] : null;
+      const prep = shown.preparation;
+      const passive = stageTrackerPassivePR(item, o.subRows, nowMs);
+      const deferred = stageTrackerDeferredMods(shown);
+      const facts = [
+        stageTrackerHumanContextText(item, o.stages, nowMs, o.subRows),
+        stageTrackerMergeBlockerText(shown),
+        stageTrackerGateWaitingText(shown),
+        typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '',
+        passive ? 'decision pending on #' + passive : '',
+        shown.review_conversation_blocker ? 'Blocked: ' + shown.review_conversation_blocker : '',
+        shown.sentinel_alert && deferred.indexOf(STAGE_TRACKER_SENTINEL_CHIP) < 0 ? 'Sentinel: ' + stageTrackerSentinelTipWithPaths(shown) : '',
+        stageTrackerModsText(shown),
+        w && !(item.linked_prs || []).length ? String(w.pill || '') : '',
+        shown.adoption ? stageTrackerAdoptionChipText(shown) : stageTrackerPresenceChipText(shown),
+        stageTrackerPushChipText(shown, nowMs),
+        tk && tk.rerouted && tk.rerouted.to ? tk.rerouted.text || 'rerouted to @' + tk.rerouted.to : '',
+        stageTrackerLineageText(lp, nowMs) || stageTrackerAdoptedFromText(lp, nowMs),
+        stageTrackerLineageTip(lp),
+        stageTrackerAlsoClosesText(lp),
+        stageTrackerSupersedesTip(shown, nowMs),
+        stageTrackerClosedIssueText(item, o.slot),
+        stageTrackerTrainStatePhrase(stageTrackerTrain(shown)),
+        stageTrackerOverlapBadgeText(shown) || stageTrackerLeftTrainBadgeText(shown),
+        prep && prep.state !== 'inactive' ? stageTrackerPreparationNoteText(shown) || stageTrackerPreparationWord(prep) : '',
+        stageTrackerExecutionText(shown),
+        gap ? gap.word + ' · ' + gap.tip : '',
+        stageTrackerEndUserText(item),
+        stageTrackerPriorityText(item),
+        (item.credits || []).length ? 'credited: ' + item.credits.join(', ') : '',
+        stageTrackerPipelineText(item.pipeline),
+        stageTrackerProducerTip(item),
+        stageTrackerWatched(shown) ? 'you watch this PR' : '',
+        ev && ev.text ? (ev.who === 'you' ? 'You: ' : ev.who === 'merge' ? 'Merge: ' : 'Hive: ') + ev.text : '',
+        stageTrackerActedTip(item, nowMs)
+      ].map(t => String(t || '').replace(/\s*\n\s*/g, ' · ').trim());
+      return facts.filter((t, i) => t && facts.indexOf(t) === i).join(' · ');
+    }
+    // The PR whose own row carries this row's decision (the lead action is
+    // passive here), or 0.
+    function stageTrackerPassivePR(item, subRows, nowMs) {
+      if (typeof stageTrackerLeadActionOnRow !== 'function' || typeof stageTrackerActionCtx !== 'function') return 0;
+      const actx = stageTrackerActionCtx(item.repo);
+      if (!actx) return 0;
+      actx.nowMs = nowMs;
+      actx.rows = typeof _stageTrackerRows !== 'undefined' ? _stageTrackerRows : null;
+      const a = stageTrackerLeadActionOnRow(item, actx, subRows);
+      return a && a.passive ? Number(a.passive) || 0 : 0;
     }
     // A requirement is not an available action or the kind of a claim holder.
     // Only the finished server snapshot supplies human_attention; its identity
@@ -30045,34 +29745,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return out;
     }
-    // A human-requirement line is a hive note: it opens, then tucks into
-    // its ⬡ icon like the "Hive: …" line (stageTrackerHumanNoteHtml,
-    // tracker-motion). Lifted copies without tracker-motion (tests,
-    // previews) render the plain row instead.
-    function stageTrackerHumanContextLine(item, bodyHtml, text, nowMs) {
-      if (typeof stageTrackerHumanNoteHtml === 'function' && typeof stageTrackerItemKey === 'function') {
-        return stageTrackerHumanNoteHtml(stageTrackerItemKey(item), bodyHtml, text, nowMs);
-      }
-      return `<div class="cue-event ham-human-context"><span>${bodyHtml}</span></div>`;
-    }
-    /* ---- One note line per row -----------------------------------------
-       Owner (2026-11-05): "we don't need 2 hive comments — there should
-       always be only one." A row used to stack its "Needs human: …" line
-       over the "Hive: moved to …" stage note. Now every candidate is
-       ranked — needs-human / decision (0) > blocker (1) > next move /
-       claim (2) > optional delegation (3) > stage-transition note (4) —
-       and the row renders the winner alone. Same-rank human asks (an
-       issue's and its PR's) share the line, " · " apart, each with its
-       View link. A lower line's facts ride along as a trailing clause
-       only when they say something the row does not already: a stage
-       note that merely restates the lit chevron ("moved to Needs human
-       decision" under a strip lit at Needs human decision) is dropped. */
+    /* ---- What a person is wanted for, in one sentence ------------------
+       Every candidate is ranked: needs-human / decision (0) > blocker (1) >
+       next move / claim (2) > optional delegation (3); the winner alone is
+       the text the row's chevron hover leads with. Same-rank human asks (an
+       issue's and its PR's) share it, " · " apart. */
     const STAGE_TRACKER_NOTE_RANK_HUMAN = 0;
     const STAGE_TRACKER_NOTE_RANK_BLOCKER = 1;
     const STAGE_TRACKER_NOTE_RANK_NEXT = 2;
     const STAGE_TRACKER_NOTE_RANK_OPTIONAL = 3;
-    // Mod-change words (tracker-motion) a "Needs human:" line already says.
-    const STAGE_TRACKER_NOTE_HUMAN_RESTATES = ['waiting on a person', 'waiting on a decision'];
     function stageTrackerNoteRankOf(text) {
       const t = String(text || '');
       if (/(^|— )Needs human:|decision context unavailable/.test(t)) return STAGE_TRACKER_NOTE_RANK_HUMAN;
@@ -30080,16 +29761,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (/^Optional delegation:/.test(t)) return STAGE_TRACKER_NOTE_RANK_OPTIONAL;
       return STAGE_TRACKER_NOTE_RANK_NEXT;
     }
-    // Pure: the candidate human lines for the row, each { body, text, rank }.
+    // Pure: the candidate human lines for the row, each { text, rank }.
     function stageTrackerHumanContextEntries(item, stages, nowMs, subRows) {
       const required = stageTrackerHumanContextOf(item, stages, subRows);
-      const entry = (body, text) => ({ body, text, rank: stageTrackerNoteRankOf(text) });
-      const lines = required.map(e => {
-        const it = e.item;
-        const href = it.url || item.url;
-        const view = href ? 'View ' + (it.kind === 'pr' ? 'PR' : 'issue') + ' #' + Number(it.number) : '';
-        return entry(esc(e.text) + (view ? ` <a href="${esc(href)}" target="_blank" rel="noopener">${view}</a>` : ''), e.text + (view ? ' · ' + view : ''));
-      });
+      const entry = text => ({ text, rank: stageTrackerNoteRankOf(text) });
+      const lines = required.map(e => entry(e.text));
       if (lines.length || !item || item.advisory || (item.hold && !item.needs_human_why) || item.state === 'closed') return lines;
       const stale = item.human_attention && !stageTrackerHumanAttentionOf(item);
       const staleLinks = item.kind === 'issue' ? (item.linked_prs || []).filter(lp =>
@@ -30097,7 +29773,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (stale || staleLinks.length) {
         const refs = staleLinks.length ? staleLinks.map(lp => 'PR #' + lp.number).join(', ') : item.kind === 'pr' ? 'PR #' + item.number : 'Issue #' + item.number;
         const text = refs + ' · decision context unavailable for the displayed identity/head';
-        return [entry(esc(text) + (item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">View current item</a>` : ''), text)];
+        return [entry(text)];
       }
       const linked = item.kind === 'issue' ? stageTrackerLinkedSorted(item, stages) : [];
       if (linked.length > 1 || item.kind === 'issue' && (item.linked_prs || []).some(lp =>
@@ -30114,10 +29790,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const prNumber = item.kind === 'issue' && (item.linked_pr || ((item.linked_prs || []).length === 1 && item.linked_prs[0].number));
         const target = prNumber ? ' on PR #' + prNumber : '';
         const text = 'Next move: ' + who + target + (actor.why ? ' — ' + actor.why : ' · action reason unavailable');
-        lines.push(entry(esc(text), text));
+        lines.push(entry(text));
       } else if (claimant && claimant.kind === 'person' && claimant.login) {
         const text = 'Claimed by @' + claimant.login + ' · claim ownership, not a human decision request';
-        lines.push(entry(esc(text), text));
+        lines.push(entry(text));
       }
       if (typeof stageTrackerLeadActionOnRow === 'function' && typeof stageTrackerActionCtx === 'function') {
         const ctx = stageTrackerActionCtx(item.repo);
@@ -30127,62 +29803,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const action = stageTrackerLeadActionOnRow(item, ctx, subRows);
           if (action && (action.id === 'decide:delegate' || action.id === 'decide:delegate-all')) {
             const text = 'Optional delegation: Let hive decide is available; it does not itself mean human input is required.';
-            lines.push(entry(esc(text), text));
+            lines.push(entry(text));
           }
         }
       }
       return lines;
     }
-    // Pure: the row's current stage as the chevron names it ('' unknown).
-    function stageTrackerNoteStageName(item, stages) {
-      if (!item) return '';
-      const sg = (Array.isArray(stages) ? stages : []).find(x => Number(x.number) === (Number(item.stage) || 0));
-      if (typeof stageTrackerStageName === 'function') return stageTrackerStageName(sg) || stageTrackerStageName({ label: item.stage_label || '', short: '' });
-      return sg ? String(sg.short || sg.label || '') : String(item.stage_label || '');
-    }
-    // Pure: the stage note's words worth keeping under a human line, or
-    // '' when the line (or the lit chevron) already says it.
-    function stageTrackerNoteFoldText(evText, lineText, item, stages) {
-      const t = String(evText || '').trim();
-      if (!t) return '';
-      const line = String(lineText || '').toLowerCase();
-      if (line.indexOf(t.toLowerCase()) >= 0) return '';
-      if (/needs human:/i.test(line) && STAGE_TRACKER_NOTE_HUMAN_RESTATES.indexOf(t) >= 0) return '';
-      const m = /^(?:moved to|fell back to) (.+)$/.exec(t);
-      if (m) {
-        const name = stageTrackerNoteStageName(item, stages).toLowerCase();
-        const said = m[1].split(' — ')[0].trim().toLowerCase();
-        if (name && said === name && m[1].indexOf(' — ') < 0) return '';
-      }
-      return t;
-    }
-    // ctx / key (the row's events map and its key) let the human line
-    // absorb the row's stage note so the row shows one line, not two.
-    function stageTrackerHumanContextHtml(item, stages, nowMs, subRows, ctx, key) {
-      let entries = stageTrackerHumanContextEntries(item, stages, nowMs, subRows);
+    // Pure: the row's one human sentence, '' when nobody is wanted.
+    function stageTrackerHumanContextText(item, stages, nowMs, subRows) {
+      const entries = stageTrackerHumanContextEntries(item, stages, nowMs, subRows);
       if (!entries.length) return '';
       const best = Math.min.apply(null, entries.map(e => e.rank));
       // "Let hive decide is available" is a control the row shows anyway;
-      // it only earns the line when nothing else wants it.
-      if (best < STAGE_TRACKER_NOTE_RANK_OPTIONAL) entries = entries.filter(e => e.rank < STAGE_TRACKER_NOTE_RANK_OPTIONAL);
-      entries.sort((a, b) => a.rank - b.rank);
-      let body = entries.map(e => e.body).join(' · ');
-      let text = entries.map(e => e.text).join(' · ');
-      const ev = ctx && ctx.events && key ? ctx.events[key] : null;
-      const fold = ev ? stageTrackerNoteFoldText(ev.text, text, item, stages) : '';
-      if (fold) {
-        const who = ev.who === 'you' ? 'You: ' : ev.who === 'merge' ? 'Merge: ' : '';
-        body += ' · ' + esc(who + fold); text += ' · ' + who + fold;
-      }
-      return stageTrackerHumanContextLine(item, body, text, nowMs);
-    }
-    // Pure: ctx without the row's stage note once the human line has
-    // taken it (folded or dropped), so the event slot stays empty.
-    function stageTrackerNoteTakenCtx(ctx, key) {
-      if (!ctx || !ctx.events || !key || !ctx.events[key]) return ctx;
-      const events = Object.assign({}, ctx.events);
-      delete events[key];
-      return Object.assign({}, ctx, { events });
+      // it only earns the sentence when nothing else wants it.
+      return entries.filter(e => best === STAGE_TRACKER_NOTE_RANK_OPTIONAL || e.rank < STAGE_TRACKER_NOTE_RANK_OPTIONAL)
+        .sort((a, b) => a.rank - b.rank).map(e => e.text).join(' · ');
     }
 
     // Ghost strip for a title line: the lead cell (Open..Claimed) carries
@@ -30345,16 +29980,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state === 'open') return ' #' + number + ' is superseded and still open; it closes when this merges.';
       return '';
     }
-    function stageTrackerLineageChipHtml(item, nowMs) {
-      const text = stageTrackerLineageText(item, nowMs);
-      if (!text) return '';
-      const l = item.lineage;
-      const tip = stageTrackerLineageTip(item);
-      const icon = l.kind !== 'superseded' && l.from_author_kind ? stageTrackerIcon(l.from_author_kind, 'ham-author-ico ham-author-' + esc(l.from_author_kind), l.from_author_kind) : '';
-      const href = l.kind === 'superseded' ? l.to_url : l.from_url;
-      const attrs = `class="ham-badge ham-lineage" title="${esc(tip)}" aria-label="${esc(text + ' — ' + tip)}"`;
-      return href ? `<a ${attrs} href="${esc(href)}" target="_blank" rel="noopener">${icon}${esc(text)}</a>` : `<span ${attrs}>${icon}${esc(text)}</span>`;
-    }
     // Pure: the one clause a caption or preview adds after the PR number —
     // " (adopted from #15226)"; '' without lineage. An issue row reads its
     // single covering PR's lineage.
@@ -30364,49 +29989,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!l || !(Number(l.from_number) > 0) || l.kind === 'superseded') return '';
       return (l.kind === 're-authored' ? ' (re-authored from #' : ' (adopted from #') + Number(l.from_number) + ')';
     }
-    // Pure: the "↳ adopted from #N · you let hive decide 17:51" chip on the
-    // hive's copy of an adopted PR (hivecommons/hive#15126).
-    function stageTrackerAdoptedFromChipHtml(pr, nowMs) {
-      const af = pr && pr.adopted_from;
-      if (!af || !af.number) return '';
-      let text = '↳ adopted from #' + af.number;
-      if (af.decided_at) {
-        const what = af.decided_action === 'let-hive-decide' ? 'you let hive decide' : 'you approved';
-        text += ' · ' + what + ' ' + agentNowClockTime(Date.parse(af.decided_at), typeof nowMs === 'number' ? nowMs : Date.now());
-      }
-      const tip = 'Hive re-authored #' + af.number + (af.author ? ' (by @' + af.author + ')' : '') + ' as this PR with the same commits and sign-off' + (af.decided_by ? '; the decision on #' + af.number + ' was ' + (af.decided_action || 'yours') + ' by @' + af.decided_by : '') + '.' + (stageTrackerSupersededOriginalClause(Number(af.number), af.state) || ' #' + af.number + ' is closed as superseded when this merges.');
-      return `<a class="ham-badge ham-adopted-from" href="${esc(af.url || '#')}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(text)}</a>`;
-    }
-    // Pure: the reciprocal of the "↳ #N · under #M" chip (hivecommons/
-    // hive#15806) — on the PR drawn here, "also closes #A, #B" naming the
-    // other listed open issues it resolves, every number a link; past
-    // three it reads "#A, #B, #C +N" and the hover names every title.
-    // With `group` ({ key, count, collapsed }: the primary row's key and how
-    // many secondary rows this list draws right under it), the pill is also
-    // the group's fold: a caret button ahead of the words (▾ expanded, ▸
-    // folded; hamSharedToggle(key), remembered in localStorage) — the
-    // secondaries' rows follow this one (stageTrackerSharedPRContiguous).
+    // Pure: the fold of a shared PR's group, "▾ also closes #A, #B" on the
+    // primary row, every number a link; past three it reads "#A, #B, #C +N"
+    // and the hover names every title. `group`: { key, count, collapsed },
+    // the primary row's key and how many secondary rows this list draws
+    // right under it; the caret (▾ expanded, ▸ folded; hamSharedToggle(key),
+    // remembered in localStorage) is the only way to fold them, so the
+    // control stays on the row. '' when no secondary row follows; the hover
+    // of the lit chevron then names the issues (stageTrackerAlsoClosesText).
     function stageTrackerAlsoClosesChipHtml(lp, group) {
       const list = Array.isArray(lp && lp.also_closes) ? lp.also_closes.filter(li => li && Number(li.number) > 0) : [];
-      if (!list.length) return '';
+      if (!list.length || !group || !(Number(group.count) > 0)) return '';
       const shown = list.slice(0, 3);
       const links = shown.map(li => `<a href="${esc(li.url || '#')}" target="_blank" rel="noopener">#${Number(li.number)}</a>`).join(', ');
       const more = list.length > shown.length ? ' +' + (list.length - shown.length) : '';
       let tip = 'this PR also resolves ' + list.map(li => '#' + Number(li.number) + (li.title ? ' (' + li.title + ')' : '')).join(', ');
-      if (!group || !(Number(group.count) > 0)) return `<span class="ham-badge ham-also-closes" title="${esc(tip)}">also closes ${links}${more}</span>`;
       const n = Number(group.count);
       const rows = n + (n === 1 ? ' issue row' : ' issue rows');
       tip += group.collapsed ? ' · ' + rows + ' folded under this row; click the caret to show' : ' · ' + rows + ' drawn under this row; click the caret to fold';
       const label = (group.collapsed ? 'Show ' : 'Fold ') + rows + ' this PR also closes';
       return `<span class="ham-badge ham-also-closes ham-shared-head-pill${group.collapsed ? ' ham-shared-folded' : ''}" title="${esc(tip)}"><button type="button" class="ham-shared-toggle" data-action="hamSharedToggle" data-arg0="${esc(group.key)}" data-stop="1" aria-expanded="${group.collapsed ? 'false' : 'true'}" aria-label="${esc(label)}"><span class="ham-group-caret" aria-hidden="true">${group.collapsed ? '▸' : '▾'}</span></button>also closes ${links}${more}${group.collapsed ? ` <span class="ham-shared-count">+${n}</span>` : ''}</span>`;
-    }
-    // Pure: the lineage-style chips of a covering PR drawn under an issue —
-    // its lineage / adopted-from chip, then the also-closes chip; null = none.
-    // `group`: see stageTrackerAlsoClosesChipHtml.
-    function stageTrackerLinkedChipsHtml(lp, lineage, group) {
-      const also = typeof stageTrackerAlsoClosesChipHtml === 'function' ? stageTrackerAlsoClosesChipHtml(lp, group) : '';
-      const out = [lineage || '', also].filter(Boolean).join(' ');
-      return out || null;
     }
     // The row's inline lead action (tracker-actions.js
     // stageTrackerLeadActionHtml), computed against the viewer's own
@@ -30423,10 +30025,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.rows = typeof _stageTrackerRows !== 'undefined' ? _stageTrackerRows : null;
       return stageTrackerLeadActionHtml(item, ctx, subRows);
     }
-    // PR link, then the lineage chip (null = none). The base pill sits by
+    // PR link, then the shared-group fold ('' = none). The base pill sits by
     // the repo chip at the row's head (stageTrackerBasePillHtml), not here.
     function stageTrackerPRPillsHtml(ref, lineage) {
-      return ref + (lineage == null ? '' : ' ' + lineage);
+      return ref + (lineage ? ' ' + lineage : '');
     }
     // Pure: the PR's base branch as a quiet sibling of the repo chip —
     // `[hive][v5] #16603 …` — so the target reads with the repo, not in the
@@ -30441,14 +30043,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(pr);
       const superseded = typeof stageTrackerLinkedSupersededText === 'function' ? stageTrackerLinkedSupersededText(lp, issue) : '';
       let ref = stageTrackerPRRef(pr.number, pr.url, pr.author_kind, pr.author, pr.title, (pr.title ? pr.title + ' · ' : '') + (superseded ? superseded + ' · ' + stageTrackerLinkedSupersededTip(lp) : stageTrackerTooltip(pr, nowMs)) + ' · ' + stageTrackerLinkedTip(issue, pr.number, ctx));
-      // Connector, repo chip, author icon + #N + title, lineage /
-      // adopted-from chip and base pill share the wrapping PR-side cell.
-      // A superseded original wears neither pill — it closes as superseded,
-      // not as the closer of anything.
-      const lineage = superseded ? '' : ((typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(pr, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(pr, nowMs) : ''));
+      // Connector, repo chip, author icon + #N + title and base pill share
+      // the wrapping PR-side cell.
       const chip = (ctx && ctx.repoChips ? stageTrackerRepoChipHtml(pr.repo, ctx) : '') + stageTrackerBasePillHtml(lp.base_ref, pr.number);
       if (chip) ref = `<span class="ham-pr-line">${chip}${ref}</span>`;
-      ref = stageTrackerPRPillsHtml(ref, !superseded && typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage) : (lineage || null));
       ref = STAGE_TRACKER_LINKED_GLYPH + ref;
       if (superseded) {
         // The adopted original: one muted line, no chevron track, no row
@@ -30457,25 +30055,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // hivecommons/hive#15511: "superseded · hive adopted → #15574").
         return `<div class="ham-sub ham-sub-superseded" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}" data-ham-superseded-by="${Number(lp.superseded_by || lp.adopted_by) || 0}">
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], '', stageTrackerActedBadgeHtml(pr, nowMs))}
+            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], '', '')}
           </div>
         </div>`;
       }
       const subKey = stageTrackerItemKey(pr);
-      const humanNote = typeof stageTrackerHumanContextHtml === 'function' ? stageTrackerHumanContextHtml(pr, stages, nowMs, undefined, ctx, subKey) : '';
-      const noteCtx = humanNote && typeof stageTrackerNoteTakenCtx === 'function' ? stageTrackerNoteTakenCtx(ctx, subKey) : ctx;
       const prGate = typeof stageTrackerHumanGateHtml === 'function' ? stageTrackerHumanGateHtml(pr, pr, nowMs) : '';
+      const facts = typeof stageTrackerRowFacts === 'function' ? stageTrackerRowFacts(pr, pr, nowMs, { lp, stages, ctx, key: subKey }) : '';
+      const stripCtx = facts ? Object.assign({}, ctx, { facts }) : ctx;
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], '', stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
-            <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx)}</ol>
+            <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(pr), ctx)}>${stageTrackerStripItems(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, stripCtx)}</ol>
             ${stageTrackerSinceHtml(pr, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN }, nowMs, ctx) : ''}
           </div>
-          ${humanNote}${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(pr, noteCtx, subKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(subKey, noteCtx) : ''}${typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(pr) : ''}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
+          ${stageTrackerCurrentStageHtml(pr, stages, { from: STAGE_TRACKER_PR_COLUMN })}${typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(pr, hamNotesCtx(pr)) : ''}
         </div>`;
     }
 
@@ -30643,51 +30241,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const chip = tag ? `<span class="ham-badge ham-title-tag" title="${esc('Filed by [' + tag + ']')}">${esc(tag)}</span> ` : '';
       return `${chip}<span class="${cls}" title="${esc(full)}">${esc(text)}</span>`;
     }
-    // Role credit (hivecommons/hive#23629): every role that worked a
-    // hive-made item, in order, one badge each (`spektacular · decomposer:
-    // scanner · consolidator: bundle`). A role keeps its own glyph so "when
-    // did the decomposer work, when did the consolidator" reads at a glance;
-    // an unknown role still draws, with a neutral glyph.
-    const TRACKER_CREDIT_ROLES = {
-      spektacular: { glyph: '\u2726', tip: 'spektacular produced the plan and task this came from' },
-      decomposer: { glyph: '\u2442', tip: 'the decomposer split this out of its parent' },
-      consolidator: { glyph: '\u2295', tip: 'the consolidator folded this into one work package' },
-    };
-    function stageTrackerCreditHtml(credits) {
-      const list = Array.isArray(credits) ? credits.map(c => String(c || '').trim()).filter(Boolean) : [];
-      if (!list.length) return '';
-      const badges = list.map(entry => {
-        const cut = entry.indexOf(':');
-        const role = cut < 0 ? entry : entry.slice(0, cut);
-        const who = cut < 0 ? '' : entry.slice(cut + 1);
-        const known = Object.prototype.hasOwnProperty.call(TRACKER_CREDIT_ROLES, role) ? TRACKER_CREDIT_ROLES[role] : null;
-        const glyph = known ? known.glyph : '\u2022';
-        const tip = (known ? known.tip : 'credited role: ' + role) + (who ? ' (' + who + ')' : '');
-        const slug = /^[a-z0-9_-]+$/.test(role) ? role : 'other';
-        return `<span class="ham-badge ham-credit ham-credit-${esc(slug)}" data-credit-role="${esc(role)}" title="${esc(tip)}"><span class="ham-credit-ico" aria-hidden="true">${glyph}</span>${esc(role)}${who ? ': ' + esc(who) : ''}</span>`;
-      });
-      return `<span class="ham-credits" aria-label="${esc('Credited: ' + list.join(', '))}">${badges.join('<span class="ham-credit-sep" aria-hidden="true"> \u00b7 </span>')}</span>`;
-    }
-    // Actor trail (hivecommons/hive#22377 follow-up): the middle pipeline
-    // stages the claim ledger records, as one read-only note on the row. A
-    // consolidated PR says "consolidated 6 child issues filed by decomposer
-    // scanner"; a child issue names its root RFC and consolidating PR. An
-    // item outside a Spek pipeline has no pipeline object and draws nothing,
-    // so its row is exactly what it was before.
-    function stageTrackerPipelineNoteHtml(pipeline) {
-      const p = pipeline && typeof pipeline === 'object' ? pipeline : null;
-      const note = p && typeof p.note === 'string' ? p.note.trim() : '';
-      if (!note) return '';
-      const parts = [];
-      if (p.root) parts.push('root: ' + p.root);
-      if (p.filer) parts.push('filed by: ' + p.filer_role + (p.filer_role ? ' ' : '') + p.filer);
-      else if (p.filer_role) parts.push('filed by: ' + p.filer_role);
-      if (p.claimer) parts.push('claimed by: ' + p.claimer);
-      if (p.consolidator) parts.push('consolidated by: ' + p.consolidator);
-      if (p.pr) parts.push('PR: ' + p.pr);
-      const tip = parts.length ? parts.join(' \u00b7 ') : note;
-      return `<span class="ham-badge ham-pipeline" title="${esc(tip)}">${esc(note)}</span>`;
-    }
     // Column name for a group header's distribution tooltip (as the column header draws it).
     function stageTrackerColName(idx, stages) {
       if (idx >= STAGE_TRACKER_PATH.length) return 'Merged';
@@ -30823,6 +30376,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // metadata chips (owner, hivecommons/hive#23972): in the chip row a
       // crowded chip cluster squeezed it into a sliver, and break-anywhere
       // rules split words mid-word ("reques/ts", "reposi/tory").
+      let ridden = null;
       let titleLine = '', prRefs = [], shown = item, range = null, subs = '', subRows = null, prTargetKey = '', basePill = '';
       // Shared-PR group (stageTrackerSharedPRGroups in ctx.shared): the row
       // heads a group when secondaries are drawn right under it; it is a
@@ -30857,12 +30411,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const riding = linked.length === 1 ? linked[0] : (!linked.length && typeof stageTrackerLinkedRiding === 'function' ? stageTrackerLinkedRiding(item, stages) : null);
         if (riding) {
           const lp = riding;
+          ridden = lp;
           if (linked.length === 1) {
             const pr = stageTrackerLinkedPRItem(item, lp);
             prTargetKey = stageTrackerItemKey(pr);
             const who = (lp.author_kind || 'hive') + (lp.author ? ' · @' + lp.author : '');
-            const lineage = (lp.lineage && typeof stageTrackerLineageChipHtml === 'function' ? stageTrackerLineageChipHtml(lp, nowMs) : '') || (typeof stageTrackerAdoptedFromChipHtml === 'function' ? stageTrackerAdoptedFromChipHtml(lp, nowMs) : '');
-            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerLinkedChipsHtml === 'function' ? stageTrackerLinkedChipsHtml(lp, lineage, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : (lineage || null))];
+            prRefs = [STAGE_TRACKER_LINKED_GLYPH + stageTrackerPRPillsHtml(stageTrackerPRRef(lp.number, lp.url, lp.author_kind || '', lp.author, lp.title, (lp.title ? lp.title + '\n' : '') + 'Author: ' + who + ' · ' + stageTrackerLinkedTip(item, lp.number, ctx)), typeof stageTrackerAlsoClosesChipHtml === 'function' ? stageTrackerAlsoClosesChipHtml(lp, sharedGroup && ctx.shared.prs && ctx.shared.prs[sharedGroup.key] && ctx.shared.prs[sharedGroup.key][Number(lp.number)] ? sharedGroup : null) : '')];
           }
           const fin = lp.finisher ? lp : item;
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
@@ -30886,11 +30440,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // itself in the PR column, exactly where a covering PR sits on an
       // issue row. That holds when the issue is already closed too
       // (closed_issue set, hivecommons/hive#14655): the issue still leads,
-      // struck through with a `closed` chip — `closed by #N` when the
-      // server knows the merged PR that closed it, so a duplicate fix reads
-      // as one (hivecommons/hive#15232) — and the PR stays in the PR column
-      // rather than taking the issue slot. A not-planned close adds a chip
-      // saying the PR may be moot.
+      // struck through, and the PR stays in the PR column rather than taking
+      // the issue slot. Who closed it, and why, rides the chevron hover.
       // The repo chip (when on) leads the row, before the issue slot's #N;
       // the PR's base pill follows it as a quieter sibling.
       if (!isIssue) basePill = stageTrackerBasePillHtml(item.base_ref, item.number);
@@ -30900,8 +30451,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         leadHtml = `<div class="ham-head-main">
             ${typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}" aria-label="#${Number(item.number) || 0} (opens GitHub in a new tab)">#${Number(item.number) || 0}</a>
-            ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
-            ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
             ${item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
             ${typeof stageTrackerLinkedElsewhereHtml === 'function' ? stageTrackerLinkedElsewhereHtml(item) : ''}
             ${item.umbrella ? `<span class="ham-badge" title="${esc('Umbrella (' + String(item.umbrella) + '): the owner and the hive coordinate it; it is not offered to contributors and can still be closed')}">Umbrella · owner${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : item.is_tracker ? `<span class="ham-badge">tracker${item.children && item.children.total ? ' ' + Number(item.children.completed) + '/' + Number(item.children.total) : ''}</span>` : ''}
@@ -30914,7 +30463,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // PR cell keeps its identity (#N, author, lineage, credit) and the
         // full text stays in the link's title= tooltip.
         titleLine = title ? stageTrackerTitleHtml(title) : '';
-        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
+        prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false)];
         leadHtml = li.number
           // The linked issue's slot keeps the plain glyph: `item` here is the
           // PR, so its claimant and author are the PR's, not the issue's, and
@@ -30923,7 +30472,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(li.url || '#')}" target="_blank" rel="noopener" aria-label="#${li.number} (opens GitHub in a new tab)">#${li.number}</a>
-            ${li.title ? stageTrackerTitleHtml(li.title) : `<span class="ham-title ham-no-issue-t">${esc(li.placeholder)}</span>`}${li.soft ? ` <span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}${li.closed ? ' ' + stageTrackerClosedChipHtml(item, li) : ''}
+            ${li.title ? stageTrackerTitleHtml(li.title) : `<span class="ham-title ham-no-issue-t">${esc(li.placeholder)}</span>`}${li.soft ? ` <span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}
           </div>`
           : `<div class="ham-head-main ham-no-issue">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
@@ -30934,28 +30483,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const prs = typeof stageTrackerRowPRKeys === 'function' ? stageTrackerRowPRKeys(item) : '';
       const trainKey = typeof stageTrackerTrainKey === 'function' ? stageTrackerTrainKey(item) : '';
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(shown);
-      // One note line per row: the human line takes the stage note (folded
-      // or dropped), so the event slot below the caption renders nothing.
       const rowKey = stageTrackerItemKey(item);
       // A repository bound to a workflow model draws the model's columns
       // (tracker-workflows.js); null keeps the built-in strip byte for byte.
       const rowWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, item.repo) : null;
-      const humanNote = typeof stageTrackerHumanContextHtml === 'function' ? stageTrackerHumanContextHtml(item, stages, nowMs, subRows, ctx, rowKey) : '';
-      const noteCtx = humanNote && typeof stageTrackerNoteTakenCtx === 'function' ? stageTrackerNoteTakenCtx(ctx, rowKey) : ctx;
       // One human-gate pill per gated row (hivecommons/hive#17470): it
-      // absorbs the sentinel / hold / needs-human chips and the lead verbs;
-      // a secondary row of a shared PR gets only the chip that links to its
-      // primary. Guarded: the harnesses load helpers by name.
+      // absorbs the hold / needs-human markers and the lead verbs; a
+      // secondary row of a shared PR gets none, its primary carries it.
+      // Guarded: the harnesses load helpers by name.
       const gate = typeof stageTrackerHumanGateHtml === 'function' ? stageTrackerHumanGateHtml(item, shown, nowMs, subRows, { sharedUnder }) : '';
-      // The desktop row's tail (the human note, current-stage caption, event,
-      // execution/review notes, notes panel and nested PR sub-rows) is shared
-      // with the phone row, so a phone render keeps every panel the strip
-      // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
-        + humanNote
-        + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
-        + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
-        + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')
+      // A gate owed on the row of a shared PR's primary offers nothing here.
+      const gateElsewhere = !!sharedUnder && typeof stageTrackerHumanGateReasons === 'function' && stageTrackerHumanGateReasons(shown).length > 0;
+      const lead = !gate && !gateElsewhere && typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '';
+      // What the row knows but does not draw rides its lit chevron's hover.
+      const facts = typeof stageTrackerRowFacts === 'function' ? stageTrackerRowFacts(item, shown, nowMs, {
+        lp: ridden || item, slot: isIssue ? null : stageTrackerPRIssueSlot(item), stages, subRows, ctx, key: rowKey }) : '';
+      const stripCtx = facts || sharedUnder ? Object.assign({}, ctx, { facts }, sharedUnder ? { gateElsewhere: true } : {}) : ctx;
+      // The desktop row's tail (current-stage caption, folded review notes,
+      // notes panel and nested PR sub-rows) is shared with the phone row, so
+      // a phone render keeps every panel the strip layout has. The phone row
+      // itself is built by tracker-row-phone.js.
+      const rowTail = (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerReviewNotesHtml === 'function' ? stageTrackerReviewNotesHtml(item, ctx) : '')
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
@@ -30970,22 +30518,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // panels ride extra.tail, so the compact header, title, meta and verbs
       // are the same as an ordinary row's. Desktop never reaches this branch.
       if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
-        return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
+        return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, facts ? Object.assign({}, ctx, { facts }) : ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,
-          actionsHtml: typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : ''
+          actionsHtml: lead
         });
       }
+      const strip = rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages, facts) : stageTrackerStripItems(shown, stages, range, nowMs, stripCtx);
+      const stripTitle = facts && strip.indexOf('aria-current="step"') < 0 && !rowWorkflow ? ` title="${esc(facts)}"` : '';
       return `<div class="ham-row${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(shown, ctx) : ''}${trainClass}${prepClass}${sharedCls}${typeof stageTrackerRowTabClass === 'function' ? stageTrackerRowTabClass(item, ctx) : ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         ${stageTrackerRowToolsHtml(item)}
         <div class="ham-row-head">
-          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerActedBadgeHtml(item, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(item) : '') + (typeof stageTrackerWorkflowGapHtml === 'function' ? stageTrackerWorkflowGapHtml(item, ctx.workflows) : '') + stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(item, nowMs, subRows) : '')) + (!gate && !shown.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(shown) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
+          ${stageTrackerHeadColsHtml(prRefs, leadHtml, stageTrackerChipsHtml(shown, { gate: !!gate }) + (gate || lead) + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(item, hamNotesCtx(item)) : ''), prTargetKey, titleLine)}
         </div>
         <div class="ham-strip-row">
           ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(item, stages, ctx) : ''}
-          <ol class="ham-strip" aria-label="Pipeline progress"${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(shown, stages, range, nowMs, sharedUnder ? Object.assign({}, ctx, { gateElsewhere: true }) : ctx)}</ol>
-          ${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}
+          <ol class="ham-strip" aria-label="Pipeline progress"${stripTitle}${stageTrackerMoveAttrs(stageTrackerItemKey(item), ctx)}>${strip}</ol>
           ${stageTrackerSinceHtml(shown, nowMs)}${typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, range, nowMs, ctx) : ''}
         </div>${rowTail}
       </div>`;
@@ -31219,10 +30768,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the desktop pill ("Needs human"), never a second wording.
       const person = reasons.length || shown.finisher === 'person'
         ? `<span class="ham-phone-person" role="img" aria-label="${esc(typeof STAGE_TRACKER_GATE_WORD === 'string' ? STAGE_TRACKER_GATE_WORD : 'Needs human')}" title="${esc(typeof stageTrackerHumanGateTip === 'function' ? stageTrackerHumanGateTip(reasons, shown) : '')}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
-      // The same end-user mark the desktop strip shows; the phone card has no
-      // badges row, so it rides the state line.
-      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      const priorityChip = typeof stageTrackerPriorityChipHtml === 'function' ? stageTrackerPriorityChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -31260,8 +30805,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}${endUser}${priorityChip}
-          <span class="ham-strip-row ham-phone-strip">${strip}${pill}${typeof stageTrackerTrainStateChipHtml === 'function' ? stageTrackerTrainStateChipHtml(item) : ''}</span>
+          ${person}
+          <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
           ${age}${claim}
         </div>
         <div class="ham-phone-actions">${actionHtml}${tools}</div>
@@ -31760,7 +31305,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const next = stageTrackerStateMap(d && d.items);
       const ttl = typeof stageTrackerNoteTuckSetting === 'function' && stageTrackerNoteTuckSetting() ? Infinity : STAGE_TRACKER_EVENT_MS;
       _stageTrackerEvents = stageTrackerEventsNext(_stageTrackerEvents, _stageTrackerStates, next, d && d.stages, nowMs, ttl);
-      _stageTrackerHumanNotes = stageTrackerHumanNotesNext(_stageTrackerHumanNotes, next);
       _stageTrackerStates = next;
     }
     /* ---- Hive notes: show, then tuck ---------------------------------------
@@ -31832,7 +31376,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerNoteTitle(ev, nowMs) {
       if (!ev) return '';
       const age = stageTrackerAgoText(ev.at, nowMs);
-      if (ev.who === 'human') return ev.text + (age ? ' · ' + age : '');
       return (ev.who === 'you' ? 'You' : 'Hive') + ': ' + ev.text + (age ? ' · ' + age : '');
     }
     let _stageTrackerNoteTimer = 0;
@@ -31881,7 +31424,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       if (_stageTrackerNoteHiddenAt) {
         _stageTrackerEvents = stageTrackerNoteShift(_stageTrackerEvents, nowMs - _stageTrackerNoteHiddenAt);
-        _stageTrackerHumanNotes = stageTrackerNoteShift(_stageTrackerHumanNotes, nowMs - _stageTrackerNoteHiddenAt);
         _stageTrackerNoteHiddenAt = 0;
       }
       stageTrackerNoteSync(document.getElementById('activity-monitor-panel'), nowMs);
@@ -31916,55 +31458,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ico = `<button type="button" class="cue-event-ico" aria-label="${STAGE_TRACKER_NOTE_LABEL}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(stageTrackerNoteTitle(ev, nowMs))}" data-action="stageTrackerNoteToggle" data-arg0="${esc(key)}" data-stop="1">${STAGE_TRACKER_NOTE_ICON}</button>`;
       return `<p class="cue-event cue-event-tuckable${cls}${open ? '' : ' cue-event-tucked'}" data-cue-key="${esc(key)}">${ico}<span class="cue-event-body">${body}</span></p>`;
     }
-    /* ---- Human-requirement notes -------------------------------------
-       "Needs human: …" / "Current blocker: …" (tracker-human-attention)
-       are hive comments too. #16011 drew them as a static row under the
-       item so the ask stayed readable; the owner (2026-11-04): "these
-       things should be hive comments and they should hide (slide-left)
-       as they used to." They now ride the same show-then-tuck line as the
-       hive note — the row's Let hive decide / Sentinel alert controls keep
-       the decision state in view after the words tuck. Their own map,
-       keyed by row and words, remembers when this tab first showed each
-       line so a re-render never re-opens one already seen; a row leaving
-       the payload (or its words changing) drops the entry. */
-    let _stageTrackerHumanNotes = {};
-    function stageTrackerTextHash(text) {
-      let h = 5381;
-      for (let i = 0; i < text.length; i++) h = (h * 33 + text.charCodeAt(i)) >>> 0;
-      return h.toString(36);
-    }
-    function stageTrackerHumanNote(rowKey, text, nowMs) {
-      const key = 'human:' + rowKey + ':' + stageTrackerTextHash(text);
-      let ev = _stageTrackerHumanNotes[key];
-      if (!ev) { ev = { who: 'human', row: rowKey, text, at: nowMs }; _stageTrackerHumanNotes[key] = ev; }
-      return { key, ev };
-    }
-    // Pure: the human notes still backed by a row in nextStates.
-    function stageTrackerHumanNotesNext(notes, nextStates) {
-      const out = {};
-      for (const k of Object.keys(notes || {})) if (!nextStates || nextStates[notes[k].row]) out[k] = notes[k];
-      return out;
-    }
-    // bodyHtml is the line's already-escaped words (with its View link);
-    // text is the plain words the icon's tooltip and the key use.
-    function stageTrackerHumanNoteHtml(rowKey, bodyHtml, text, nowMs) {
-      nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
-      const { key, ev } = stageTrackerHumanNote(rowKey, text, nowMs);
-      const auto = typeof stageTrackerNoteTuckSetting === 'function' && stageTrackerNoteTuckSetting();
-      // Auto-collapse off: the old two-minute life and fade, like a hive line.
-      if (!auto && nowMs - stageTrackerEventShownAt(ev) >= STAGE_TRACKER_EVENT_MS) return '';
-      return stageTrackerNoteLineHtml(key, ev, { nowMs, noteTuck: auto }, `<span class="cue-event-text">${bodyHtml}</span> <span class="cue-event-age" data-at="${ev.at}"></span>`, 'ham-human-context');
-    }
-    // A note by key from either map; a toggle writes back to the map it
-    // came from.
     function stageTrackerNoteEventOf(key) {
-      return _stageTrackerEvents[key] || _stageTrackerHumanNotes[key] || null;
+      return _stageTrackerEvents[key] || null;
     }
     function stageTrackerNoteEventSet(key, ev) {
-      if (_stageTrackerEvents[key]) _stageTrackerEvents[key] = ev; else _stageTrackerHumanNotes[key] = ev;
+      _stageTrackerEvents[key] = ev;
     }
     function stageTrackerNoteEventsAll() {
-      return Object.assign({}, _stageTrackerHumanNotes, _stageTrackerEvents);
+      return _stageTrackerEvents;
     }
     const STAGE_TRACKER_CUE_TICK_MS = 15000;
     function stageTrackerCueAgeSync(el, nowMs) {
@@ -32562,38 +32063,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return slot;
       }
       return { number: 0, text: 'no linked issue' };
-    }
-    // Pure: the chip(s) beside a closed issue in a PR row's issue slot.
-    // `closed by #N` linking to the merged PR that closed it (GitHub's
-    // closedByPullRequestsReferences, else the server's merged ledger) when
-    // another PR delivered the issue — the open PR on this row is then a
-    // follow-up or a duplicate (hivecommons/hive#15232). When no merged
-    // closer is known the chip still says the issue closed while THIS PR is
-    // unmerged, so the row cannot read as the issue having been closed by
-    // an unmerged PR: the hive only ever closes an issue after its PR has
-    // merged. A not-planned close adds an "issue closed (not planned)"
-    // chip: the PR may be moot (hivecommons/hive#14655).
-    function stageTrackerClosedChipHtml(item, slot) {
-      // Inline (not a module const): the UI test lifts this function alone.
-      const unmergedTip = 'Issue #' + slot.number + ' is closed, but this PR is still open and unmerged: it did not close the issue. A person or another merged PR did (the hive closes an issue only after its PR merges); this hive could not name the closer.';
-      const notPlanned = String(slot.state_reason || '') === 'not_planned';
-      const by = Number(slot.closed_by) || 0;
-      let chip;
-      if (by > 0 && by !== Number(item.number)) {
-        const url = stageTrackerItemURL(item.repo, by, 'pull', item.url);
-        chip = `<a class="ham-badge ham-issue-closed-chip ham-closed-by-chip" href="${esc(url)}" target="_blank" rel="noopener" title="${esc('Issue #' + slot.number + ' was closed by the merge of #' + by + '; this PR is still open against it and merging it will not close anything')}">closed by #${by}</a>`;
-      } else {
-        chip = `<span class="ham-badge ham-issue-closed-chip" title="${esc(unmergedTip)}">closed · this PR unmerged</span>`;
-      }
-      return chip + (notPlanned ? ' <span class="ham-badge ham-issue-closed-chip ham-closed-not-planned" title="The issue this PR closes was closed as not planned; the PR may be moot.">issue closed (not planned)</span>' : '');
-    }
-    // Pure: the GitHub URL of #number in repo, derived from a sibling item's
-    // URL when one is at hand (same host, same owner/repo), else from the
-    // repo name on github.com.
-    function stageTrackerItemURL(repo, number, kind, siblingURL) {
-      const m = /^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/(?:pull|issues)\/\d+/.exec(String(siblingURL || ''));
-      const base = m ? m[1] : 'https://github.com/' + String(repo || '');
-      return base + '/' + (kind === 'pull' ? 'pull' : 'issues') + '/' + (Number(number) || 0);
     }
 
     function stageTrackerNeedsAttention(item) {
@@ -34292,24 +33761,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const e = stageTrackerPreparationEntry(item);
       if (e) _stageTrackerPreparationRendered.set(stageTrackerPreparationKey(item.repo, e.ticket.number), e);
     }
-    function stageTrackerPreparationCommentHtml(item, ctx, key) {
+    // Pure: the ticket's caption, place and age in one sentence; '' for a
+    // row outside the merge train's base refresh.
+    function stageTrackerPreparationNoteText(item) {
       const e = stageTrackerPreparationEntry(item);
-      if (!e) return typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(key, ctx) : '';
-      stageTrackerPreparationMark(item);
-      const event = ctx && ctx.events && ctx.events[key];
-      const eventHtml = typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(key, ctx) : '';
-      const rawCaption = item.caption || item.reason || (e.state === 'current' ? e.ticket.pipeline : '') || '';
-      const caption = stageTrackerPreparationCaption(item) || rawCaption;
-      const captionVisible = rawCaption && event && event.text && event.text.includes(rawCaption)
-        && eventHtml && !eventHtml.includes('cue-event-tucked');
-      const parts = caption && !captionVisible ? [caption] : [];
+      if (!e) return '';
+      const caption = stageTrackerPreparationCaption(item) || item.caption || item.reason || (e.state === 'current' ? e.ticket.pipeline : '') || '';
+      const parts = [caption];
       const preparation = e.state === 'unverified'
         ? [stageTrackerPreparationPlace(e), stageTrackerPreparationPlainDetail(e)].filter(Boolean).join(' · ')
         : e.role === 'owner' ? 'refreshing on the new base' : 'queued for base refresh' + (e.ticket.behind ? ' behind PR #' + e.ticket.behind : '');
       if (!caption.split(/\s+[·—]\s+/).includes(preparation)) parts.push(preparation);
       parts.push(stageTrackerPreparationIssued(e.ticket));
       if (e.row.nested) parts.push('shown under issue #' + e.row.host.number);
-      return eventHtml + `<div class="cue-event ham-preparation-comment"><span class="cue-event-body">${esc(parts.filter(Boolean).join(' · '))}</span></div>`;
+      return parts.filter(Boolean).join(' · ');
     }
     function stageTrackerPreparationSubRows(linked, issue, stages, nowMs, ctx) {
       linked = stageTrackerPreparationOrderLinked(linked, issue);
@@ -34326,14 +33791,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (info) seen.add(info.groupIndex);
         return heading + stageTrackerSubRowHtml(lp, issue, stages, nowMs, near);
       }).join('');
-    }
-    function stageTrackerPreparationRepresented(item) {
-      const p = item && item.preparation;
-      if (!p || p.state === 'inactive') return false;
-      if (item.kind === 'pr' ? Number(item.number) !== Number(p.number) : !item.via_pr) return false;
-      const shown = _stageTrackerPreparationRendered.get(stageTrackerPreparationKey(item.repo, p.number));
-      return !!(shown && item.head === shown.head && p.head_sha === shown.ticketHead && p.state === shown.ticketState
-        && p.role === shown.role && (!item.base_ref || item.base_ref === shown.base));
     }
     // Forge-owned queues are observations, not seats in Hive's preparation
     // train and not pipeline rows. This module never moves or mutates items.
@@ -34600,7 +34057,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : null;
     }
 
-    function stageTrackerExecutionHtml(item) {
+    function stageTrackerExecutionText(item) {
       const view = _stageTrackerExecution;
       if (!view || !item || item.kind !== 'pr' || !item.head || !item.base_ref) return '';
       const candidate = view.candidates.find(entry => {
@@ -34619,10 +34076,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const text = kind + ' ' + state + ' · ordered prefix ' + (candidate.members || []).length
         + (state === 'passed' ? ' · live merge guards still required' : '')
         + (view.mode === 'advisory' ? ' · advisory, no writer' : '');
-      const detail = text + ' · ' + members + ' · subject ' + candidate.subject_id
+      return text + ' · ' + members + ' · subject ' + candidate.subject_id
         + ' · tested ' + (candidate.tested_commit || 'unknown') + ' · ' + (candidate.reason || '')
         + ' · runtime ' + (view.runtime_version || 'unknown') + ' · source/image unknown';
-      return `<div class="cue-event" data-integration-subject="${esc(candidate.subject_id)}"><span class="cue-event-body" title="${esc(detail)}">${esc(text)}</span></div>`;
     }
     // The phone-only count line above the list: one button that is the Waiting
     // on you chip (same hamFilter action). '' when nothing is parked on anyone.
@@ -34717,7 +34173,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</span>';
     }
     function stageTrackerTickClock() {
-      if (typeof stageTrackerRowResultExpire === 'function') stageTrackerRowResultExpire(document, Date.now());
       // The line lives in the attention block on desktop and in the sticky
       // bar's slot on a phone; one class query covers both hosts.
       const fresh = document.querySelector('.ham-fresh-age');
@@ -35882,15 +35337,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ? { id: 'unwatch', label: 'Unwatch', hint: 'stop the notices for this PR', enabled: true, why: '' }
         : { id: 'watch', label: 'Watch', hint: 'notify me when this PR changes', enabled: true, why: '' };
     }
-    // Pure: the eye badge beside a row's chips on a PR this viewer watches.
-    // Its hover says how to stop, since the action lives in ⋯.
-    function stageTrackerWatchBadgeHtml(item) {
-      if (!stageTrackerWatched(item)) return '';
-      const ref = stageTrackerRefOf(item);
-      const tip = 'You watch ' + ref + ': Hive sends you its enabled PR notices for it until it merges or closes. Unwatch it from the row\'s ⋯ menu.';
-      const eye = typeof stageIconHtml === 'function' ? stageIconHtml('eye', 'ham-ico') : '';
-      return `<span class="ham-badge ham-watch-eye" role="img" title="${esc(tip)}" aria-label="${esc('Watching ' + ref)}">${eye}<span>watching</span></span>`;
-    }
     // Pure: where a PR's diff is reviewed on GitHub — the pull page's Files
     // tab when the row carries a pull URL, else the URL itself ('' when the
     // row has none). The 090 row's "Review on GitHub" target.
@@ -36190,17 +35636,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerLeadPillHtml(item, a) {
       if (!a) return '';
       // The covering PR has its own row (or is drawn under another listed
-      // issue): the decision — whatever its lead (Let hive decide, Merge
-      // now, Adopt…) — is taken there, so this row shows a passive chip
-      // that names that lead rather than a second button.
-      // Clicking it scrolls to the row that carries the button.
-      if (a.passive) {
-        const where = a.passiveUnder ? 'the row of #' + Number(a.passiveUnder) + ', which draws the PR' : 'its row';
-        const repo = (a.target && a.target.repo) || item.repo;
-        const to = stageTrackerItemKey({ repo, kind: 'pr', number: a.passive });
-        const via = a.passiveUnder ? ` data-ham-scroll-row="${esc(stageTrackerItemKey({ repo, kind: 'issue', number: a.passiveUnder }))}"` : '';
-        return `<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="${esc(to)}"${via} title="${esc('The decision is on PR #' + a.passive + ' — ' + String(a.label || a.id) + ' lives on ' + where + '. Click to go there.')}">decision pending on #${Number(a.passive) || 0}</button>`;
-      }
+      // issue): the decision is taken there, so this row offers no button.
+      // Its chevron hover names the PR (stageTrackerPassivePR).
+      if (a.passive) return '';
       const label = String(a.label || a.id);
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
@@ -36571,14 +36009,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           stageTrackerSelect(row.dataset.hamKey, { shift: e.shiftKey, meta: e.metaKey || e.ctrlKey });
         }
       });
-      // The covered issue's "decision pending on #N" chip goes to the row
-      // that carries the decision.
-      el.addEventListener('click', e => {
-        const c = e.target.closest ? e.target.closest('[data-ham-scroll-to]') : null;
-        if (!c) return;
-        e.preventDefault(); e.stopPropagation();
-        stageTrackerScrollToRow(el, c.getAttribute('data-ham-scroll-to'), c.getAttribute('data-ham-scroll-row'));
-      });
       // Revealing a row's Let hive decide (hover or focus) prefetches its plan.
       const prefetchLead = e => {
         const b = e.target.closest ? e.target.closest('.ham-lead-act[data-ham-act="decide:delegate"]') : null;
@@ -36803,19 +36233,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       </div>`;
     }
     // Run a popover action down the row context menu's path.
-    // Scroll the tracker row (or nested PR sub-row) with key into view and
-    // focus it; fallbackKey names the row that draws it when it is not a
-    // row of its own. False when neither is on the board.
-    function stageTrackerScrollToRow(el, key, fallbackKey) {
-      if (!el || typeof el.querySelector !== 'function' || !key) return false;
-      const sel = k => `[data-ham-key="${CSS.escape(k)}"], [data-ham-sub-key="${CSS.escape(k)}"]`;
-      const row = el.querySelector(sel(key)) || (fallbackKey ? el.querySelector(sel(fallbackKey)) : null);
-      if (!row) return false;
-      const reduced = typeof stageTrackerReducedMotion === 'function' && stageTrackerReducedMotion();
-      if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
-      if (typeof row.focus === 'function') row.focus({ preventScroll: true });
-      return true;
-    }
     function stageTrackerDecisionRun(item, act) {
       if (typeof runRowAction === 'function') return runRowAction(act, item);
       return stageTrackerDoAction([item], act);
@@ -38504,10 +37921,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return keys;
     }
     function stageTrackerDecisionTargetKey(row) { const t = typeof stageTrackerDecisionTarget === 'function' ? stageTrackerDecisionTarget(row) : null; return t ? stageTrackerItemKey(t) : ''; }
-    // Pure: is a row still waiting for the hive to decide (no verdict yet)?
-    function stageTrackerRowDeciding(key) {
-      return _stageTrackerPending.some(p => !p.decided && p.keys.indexOf(key) >= 0);
-    }
     // Once the verdict is in, the caption names it ("Adopting · opening hive
     // copy…"); the ✓ badge may show from here on (#15126).
     function stageTrackerDecidePending(pend, result, item) {
@@ -39304,24 +38717,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const reasons = fact && fact.gate ? fact.reasons : [];
       if (!reasons.length) return '';
       // A secondary row of a shared PR (drawn under another issue's row,
-      // hivecommons/hive#17333) never carries the gate: the primary row
-      // does, and this row's only control is the chip that links to it.
-      if (opts && opts.sharedUnder) {
-        if (typeof stageTrackerItemKey !== 'function') return '';
-        const under = Number(opts.sharedUnder);
-        const lp = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(x => x && Number(x.drawn_under) === under) || (shown.via_pr ? { number: shown.number } : null);
-        const prNum = Number(lp && lp.number) || 0;
-        const row = stageTrackerItemKey({ repo: item.repo, kind: 'issue', number: under });
-        const to = prNum ? stageTrackerItemKey({ repo: item.repo, kind: 'pr', number: prNum }) : row;
-        return `<button type="button" class="ham-badge ham-decision-pending" data-ham-scroll-to="${esc(to)}" data-ham-scroll-row="${esc(row)}" title="${esc('The human gate is settled on the row of #' + under + ', which draws ' + (prNum ? 'PR #' + prNum : 'the PR') + '. Click to go there.')}">decision pending on #${prNum || under}</button>`;
-      }
+      // hivecommons/hive#17333) never carries the gate: the primary row does.
+      if (opts && opts.sharedUnder) return '';
       const ctx = typeof stageTrackerActionCtx === 'function' ? stageTrackerActionCtx(item.repo) : null;
       if (ctx) { ctx.nowMs = typeof nowMs === 'number' ? nowMs : Date.now(); ctx.rows = typeof _stageTrackerRows !== 'undefined' ? _stageTrackerRows : null; }
       const leads = ctx && typeof stageTrackerLeadActionsOnRow === 'function' ? stageTrackerLeadActionsOnRow(item, ctx, subRows) : [];
-      // The decision lives on another listed row: that row carries the
-      // gate; this one only points at it.
-      const passive = leads.find(a => a && a.passive);
-      if (passive) return typeof stageTrackerLeadPillHtml === 'function' ? stageTrackerLeadPillHtml(item, passive) : '';
+      // The decision lives on another listed row: that row carries the gate.
+      if (leads.some(a => a && a.passive)) return '';
       // A gate owed on a PR drawn under this issue row renders on that sub-row.
       if (Array.isArray(subRows) && subRows.length && item.kind === 'issue' && !item.via_pr && !leads.length && subRows.some(s => stageTrackerHumanGateReasons(s).length)) return '';
       const workflows = opts && opts.workflows !== undefined ? opts.workflows : (typeof _stageTracker !== 'undefined' && _stageTracker ? _stageTracker.workflows : null);
@@ -39351,13 +38753,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // stamped into the wrap the first time the … opens.
       const more = moreVerbs.length ? `<span class="ham-gate-more-wrap"><button type="button" class="ham-lead-act ham-gate-act ham-gate-more" data-ham-gate-more aria-haspopup="menu" aria-expanded="false" aria-label="More ways to settle this gate" title="${esc(moreVerbs.map(v => v.label).join(' · '))}">…</button><template class="ham-gate-menu-tpl"><div class="ham-menu ham-gate-menu" role="menu" aria-label="More ways to settle this gate" hidden>${moreVerbs.map(v => stageTrackerHumanGateVerbHtml(item, v, stageTrackerHumanGateVerbState(v.id, shown, ctx, leads), true)).join('')}</div></template></span>` : '';
       const key = typeof stageTrackerItemKey === 'function' ? stageTrackerItemKey(item) : '';
-      // The real reason the verbs are not live yet: the head's CI or review
-      // is still running (hivecommons/hive#18889). The pill still names what
-      // parked the row; this says why nothing can be decided on it now.
-      const flightWhy = typeof stageTrackerMidFlightWhy === 'function' ? stageTrackerMidFlightWhy(shown) : '';
-      const flightWord = flightWhy ? String(stageTrackerMidFlightOf(shown).text).trim() : '';
-      const wait = flightWhy ? `<span class="ham-gate-wait" data-ham-gate-wait="${esc(String(stageTrackerMidFlightOf(shown).kind || ''))}" title="${esc(flightWhy)}" role="status">waiting on ${esc(flightWord)}</span>` : '';
-      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + wait + acts + more);
+      return stageTrackerGateWrapHtml(key, 'ham-human-gate', ` data-ham-gate-reasons="${esc(reasons.map(r => r.key).join(' '))}"`, text, status + acts + more);
     }
     // The pill's optimistic state after one of its verbs ran: the status
     // reads "settling…" until the next snapshot re-renders the row.
@@ -39734,19 +39130,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (ci.state === 'failing' && Array.isArray(ci.checks_failing) && ci.checks_failing.length) return 'required checks failing: ' + ci.checks_failing.join(', ');
       if (ci.state === 'missing' && Array.isArray(ci.checks_pending) && ci.checks_pending.length) return 'required checks not reported: ' + ci.checks_pending.join(', ');
       return ci.state === 'running' || ci.state === 'queued' ? 'CI running' + tally : '';
-    }
-    // Pure: the passive pill of a PR whose sign-off ask is answered: who
-    // approved (when the lane recorded it) and the real blocker. '' when
-    // the ask is still open or the row never had one.
-    function stageTrackerGateWaitingHtml(item) {
-      if (!stageTrackerGateAnswered(item)) return '';
-      const g = stageTrackerServerGate(item);
-      const by = String((g && g.answered_by) || item.human_approver || '').replace(/^@/, '').trim();
-      const wait = stageTrackerGateWaitText(item);
-      const lead = by ? STAGE_TRACKER_GATE_APPROVED_BY + by : STAGE_TRACKER_GATE_NO_DECISION;
-      const text = lead + (wait ? ' · ' + STAGE_TRACKER_GATE_WAIT_WORD + wait.replace(/ \(in progress [^)]*\)/, '') : '');
-      const tip = (by ? 'A person approved this head; the reviewer\'s sign-off question is answered.' : 'The reviewer\'s sign-off question is not open: the hive does not park this head on a person.') + (wait ? ' It is ' + STAGE_TRACKER_GATE_WAIT_WORD + wait + '.' : '') + ' Nothing here needs a decision.';
-      return `<span class="ham-badge ham-gate-waiting" role="status" data-ham-gate-waiting="${esc(String((g && g.waiting_on && g.waiting_on.kind) || ''))}" title="${esc(tip)}" aria-label="${esc(text)}">${esc(text)}</span>`;
     }
     // The toast of a verb clicked where nothing waits on it (a stale view):
     // it names what the item IS waiting on, and the tracker re-reads the
@@ -41511,14 +40894,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!Number.isFinite(since) || since <= 0 || since > nowMs) return 'age unknown';
       const minutes = Math.floor((nowMs - since) / 60000);
       return minutes < 1 ? 'less than 1m' : minutes + 'm';
-    }
-    function stageTrackerPreparationChipHtml(item) {
-      const p = item && item.preparation;
-      if (!p || p.state === 'inactive') return '';
-      if (typeof stageTrackerPreparationRepresented === 'function' && stageTrackerPreparationRepresented(item)) return '';
-      const word = stageTrackerPreparationWord(p);
-      const label = p.state === 'current' ? word : 'Base refresh · not yet confirmed';
-      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. The base refresh is not CI, review approval, or readiness.')}">${esc(label)}</span>`;
     }
     function stageTrackerPreparationPopHtml(queues, nowMs) {
       return (Array.isArray(queues) ? queues : []).map(q => {

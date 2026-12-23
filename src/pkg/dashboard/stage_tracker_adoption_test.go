@@ -554,8 +554,6 @@ func TestStageTrackerAdoptionJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
-		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
-		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		stageTrackerPresenceJS(t, html),
 		`
 const ask = { kind: 'pr', repo: 'hivecommons/hive', number: 14524, stage: 72, stage_label: 'stage/072-returned-to-contributor', author: 'hanthor', labels: [],
@@ -569,9 +567,7 @@ assert.strictEqual(stageTrackerAdoptOffered(ask), true);
 assert.strictEqual(stageTrackerAdoptOffered(plain), false);
 assert.strictEqual(stageTrackerAdoptionChipText(ask), 'Adopt now');
 assert.strictEqual(stageTrackerAdoptionChipText(plain), 'waiting on @zoe');
-assert.ok(stageTrackerAdoptionChipHtml(ask).includes('class="ham-badge ham-adopt"'));
-assert.ok(stageTrackerAdoptionChipHtml(ask).includes('offline 26h'));
-assert.strictEqual(stageTrackerAdoptionChipHtml(none), '');
+assert.strictEqual(stageTrackerAdoptionChipText(none), '');
 const ids = (item, ctx) => stageTrackerRowActions(item, ctx).map(a => a.id);
 const w = { write: true, user: 'owner' };
 assert.ok(ids(ask, w).includes('decide:adopt'), 'ask row offers Adopt: ' + ids(ask, w));

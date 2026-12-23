@@ -183,7 +183,6 @@
       const next = stageTrackerStateMap(d && d.items);
       const ttl = typeof stageTrackerNoteTuckSetting === 'function' && stageTrackerNoteTuckSetting() ? Infinity : STAGE_TRACKER_EVENT_MS;
       _stageTrackerEvents = stageTrackerEventsNext(_stageTrackerEvents, _stageTrackerStates, next, d && d.stages, nowMs, ttl);
-      _stageTrackerHumanNotes = stageTrackerHumanNotesNext(_stageTrackerHumanNotes, next);
       _stageTrackerStates = next;
     }
     /* ---- Hive notes: show, then tuck ---------------------------------------
@@ -255,7 +254,6 @@
     function stageTrackerNoteTitle(ev, nowMs) {
       if (!ev) return '';
       const age = stageTrackerAgoText(ev.at, nowMs);
-      if (ev.who === 'human') return ev.text + (age ? ' · ' + age : '');
       return (ev.who === 'you' ? 'You' : 'Hive') + ': ' + ev.text + (age ? ' · ' + age : '');
     }
     let _stageTrackerNoteTimer = 0;
@@ -304,7 +302,6 @@
       }
       if (_stageTrackerNoteHiddenAt) {
         _stageTrackerEvents = stageTrackerNoteShift(_stageTrackerEvents, nowMs - _stageTrackerNoteHiddenAt);
-        _stageTrackerHumanNotes = stageTrackerNoteShift(_stageTrackerHumanNotes, nowMs - _stageTrackerNoteHiddenAt);
         _stageTrackerNoteHiddenAt = 0;
       }
       stageTrackerNoteSync(document.getElementById('activity-monitor-panel'), nowMs);
@@ -339,55 +336,14 @@
       const ico = `<button type="button" class="cue-event-ico" aria-label="${STAGE_TRACKER_NOTE_LABEL}" aria-expanded="${open ? 'true' : 'false'}" title="${esc(stageTrackerNoteTitle(ev, nowMs))}" data-action="stageTrackerNoteToggle" data-arg0="${esc(key)}" data-stop="1">${STAGE_TRACKER_NOTE_ICON}</button>`;
       return `<p class="cue-event cue-event-tuckable${cls}${open ? '' : ' cue-event-tucked'}" data-cue-key="${esc(key)}">${ico}<span class="cue-event-body">${body}</span></p>`;
     }
-    /* ---- Human-requirement notes -------------------------------------
-       "Needs human: …" / "Current blocker: …" (tracker-human-attention)
-       are hive comments too. #16011 drew them as a static row under the
-       item so the ask stayed readable; the owner (2026-11-04): "these
-       things should be hive comments and they should hide (slide-left)
-       as they used to." They now ride the same show-then-tuck line as the
-       hive note — the row's Let hive decide / Sentinel alert controls keep
-       the decision state in view after the words tuck. Their own map,
-       keyed by row and words, remembers when this tab first showed each
-       line so a re-render never re-opens one already seen; a row leaving
-       the payload (or its words changing) drops the entry. */
-    let _stageTrackerHumanNotes = {};
-    function stageTrackerTextHash(text) {
-      let h = 5381;
-      for (let i = 0; i < text.length; i++) h = (h * 33 + text.charCodeAt(i)) >>> 0;
-      return h.toString(36);
-    }
-    function stageTrackerHumanNote(rowKey, text, nowMs) {
-      const key = 'human:' + rowKey + ':' + stageTrackerTextHash(text);
-      let ev = _stageTrackerHumanNotes[key];
-      if (!ev) { ev = { who: 'human', row: rowKey, text, at: nowMs }; _stageTrackerHumanNotes[key] = ev; }
-      return { key, ev };
-    }
-    // Pure: the human notes still backed by a row in nextStates.
-    function stageTrackerHumanNotesNext(notes, nextStates) {
-      const out = {};
-      for (const k of Object.keys(notes || {})) if (!nextStates || nextStates[notes[k].row]) out[k] = notes[k];
-      return out;
-    }
-    // bodyHtml is the line's already-escaped words (with its View link);
-    // text is the plain words the icon's tooltip and the key use.
-    function stageTrackerHumanNoteHtml(rowKey, bodyHtml, text, nowMs) {
-      nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
-      const { key, ev } = stageTrackerHumanNote(rowKey, text, nowMs);
-      const auto = typeof stageTrackerNoteTuckSetting === 'function' && stageTrackerNoteTuckSetting();
-      // Auto-collapse off: the old two-minute life and fade, like a hive line.
-      if (!auto && nowMs - stageTrackerEventShownAt(ev) >= STAGE_TRACKER_EVENT_MS) return '';
-      return stageTrackerNoteLineHtml(key, ev, { nowMs, noteTuck: auto }, `<span class="cue-event-text">${bodyHtml}</span> <span class="cue-event-age" data-at="${ev.at}"></span>`, 'ham-human-context');
-    }
-    // A note by key from either map; a toggle writes back to the map it
-    // came from.
     function stageTrackerNoteEventOf(key) {
-      return _stageTrackerEvents[key] || _stageTrackerHumanNotes[key] || null;
+      return _stageTrackerEvents[key] || null;
     }
     function stageTrackerNoteEventSet(key, ev) {
-      if (_stageTrackerEvents[key]) _stageTrackerEvents[key] = ev; else _stageTrackerHumanNotes[key] = ev;
+      _stageTrackerEvents[key] = ev;
     }
     function stageTrackerNoteEventsAll() {
-      return Object.assign({}, _stageTrackerHumanNotes, _stageTrackerEvents);
+      return _stageTrackerEvents;
     }
     const STAGE_TRACKER_CUE_TICK_MS = 15000;
     function stageTrackerCueAgeSync(el, nowMs) {

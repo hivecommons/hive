@@ -14,12 +14,12 @@ const esc = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<
 
 function load() {
   const ctx = vm.createContext({ esc });
-  vm.runInContext(pick(/function stageTrackerPipelineNoteHtml\([^\n]*\) \{[\s\S]*?\n    \}/, 'stageTrackerPipelineNoteHtml'), ctx);
+  vm.runInContext(pick(/function stageTrackerPipelineText\([^\n]*\) \{[\s\S]*?\n    \}/, 'stageTrackerPipelineText'), ctx);
   return ctx;
 }
 
 test('a consolidated PR row names the stages it assembled', () => {
-  const out = load().stageTrackerPipelineNoteHtml({
+  const out = load().stageTrackerPipelineText({
     children: 6,
     filer: 'scanner',
     filer_role: 'decomposer',
@@ -27,14 +27,13 @@ test('a consolidated PR row names the stages it assembled', () => {
     pr: 'o/r#201',
     note: 'consolidated 6 child issues filed by decomposer scanner',
   });
-  assert.match(out, /class="ham-badge ham-pipeline"/);
   assert.match(out, /consolidated 6 child issues filed by decomposer scanner/);
-  assert.match(out, /title="[^"]*filed by: decomposer scanner/);
+  assert.match(out, /filed by: decomposer scanner/);
   assert.match(out, /consolidated by: bundle/);
 });
 
 test('a child issue row names its root RFC and consolidating PR', () => {
-  const out = load().stageTrackerPipelineNoteHtml({
+  const out = load().stageTrackerPipelineText({
     root: 'o/r#100',
     pr: 'o/r#201',
     note: 'from RFC o/r#100; consolidated into PR o/r#201',
@@ -45,15 +44,13 @@ test('a child issue row names its root RFC and consolidating PR', () => {
 
 test('an ordinary row with no pipeline draws nothing', () => {
   const ctx = load();
-  assert.equal(ctx.stageTrackerPipelineNoteHtml(undefined), '');
-  assert.equal(ctx.stageTrackerPipelineNoteHtml(null), '');
-  assert.equal(ctx.stageTrackerPipelineNoteHtml({}), '');
-  assert.equal(ctx.stageTrackerPipelineNoteHtml({ note: '  ' }), '');
+  assert.equal(ctx.stageTrackerPipelineText(undefined), '');
+  assert.equal(ctx.stageTrackerPipelineText(null), '');
+  assert.equal(ctx.stageTrackerPipelineText({}), '');
+  assert.equal(ctx.stageTrackerPipelineText({ note: '  ' }), '');
 });
 
-test('issue and PR rows call the pipeline renderer with the row pipeline', () => {
-  const issue = pick(/function stageTrackerRowHtml\([\s\S]*?stageTrackerPipelineNoteHtml\(item\.pipeline\)/, 'issue row renderer uses pipeline');
-  assert.ok(issue.length > 0);
-  const pr = pick(/prRefs = \[stageTrackerPRRef\(item\.number[^\n]*stageTrackerPipelineNoteHtml\(item\.pipeline\)/, 'PR row renderer uses pipeline');
-  assert.ok(pr.length > 0);
+test('the row hover names the pipeline and the row draws no pipeline pill', () => {
+  assert.match(pick(/function stageTrackerRowFacts\([\s\S]*?\n    \}\n/, 'row facts'), /stageTrackerPipelineText\(item\.pipeline\)/);
+  assert.doesNotMatch(html, /ham-badge ham-pipeline/);
 });

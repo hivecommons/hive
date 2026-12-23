@@ -201,8 +201,6 @@ func TestStageTrackerReworkJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerTakeoverAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptNowOffered"),
 		jsFunc(t, html, "stageTrackerAdoptionChipText"),
-		jsFunc(t, html, "stageTrackerAdoptPillHtml"),
-		jsFunc(t, html, "stageTrackerAdoptionChipHtml"),
 		jsFunc(t, html, "stageTrackerDecisionOf"),
 		jsFunc(t, html, "stageTrackerDecisionTriggerHtml"),
 		jsFunc(t, html, "stageTrackerDecisionPopHtml"),
@@ -216,7 +214,6 @@ func TestStageTrackerReworkJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerHiveReviewerChipText"),
 		jsFunc(t, html, "stageTrackerReworkSuffix"),
 		jsFunc(t, html, "stageTrackerReworkTip"),
-		jsFunc(t, html, "stageTrackerReworkJoinTip"),
 		jsConstBlock(t, html, "STAGE_TRACKER_EVENT_MOD_WORDS"),
 		jsFunc(t, html, "stageTrackerStateMap"),
 		jsFunc(t, html, "stageTrackerStageFell"),
@@ -242,7 +239,6 @@ const pushed = w({ state: 'pushed', actor: 'Danathar', requested_at: iso(NOW - H
 // Without the field the pill is exactly what it was (hivecommons/hive#15051 tests).
 assert.strictEqual(stageTrackerPresenceChipText(base), 'waiting on @Danathar');
 assert.strictEqual(stageTrackerReworkTip(base, NOW), '');
-assert.strictEqual(stageTrackerReworkJoinTip('x', base, NOW), 'x');
 // The state word rides on the pill text after the login; the title says since when.
 assert.strictEqual(stageTrackerPresenceChipText(requested), 'waiting on @Danathar · no response');
 assert.strictEqual(stageTrackerPresenceChipText(queued), 'waiting on @Danathar · queued');
@@ -263,14 +259,9 @@ assert.strictEqual(stageTrackerReworkTip(nopush, NOW), 'rework waiting · no con
 assert.match(stageTrackerReworkTip(acked, NOW), /^@Danathar acknowledged · activity on the PR 20 min ago \(/);
 assert.match(stageTrackerReworkTip(working, NOW), /^@Danathar's clanker picked up the rework 5 min ago \(.*\) \(spawn\)$/);
 assert.match(stageTrackerReworkTip(pushed, NOW), /^@Danathar pushed a new head 1 min ago \(.*\) · hive reviewer owes the re-review of bbb$/);
-// The pill keeps its class, dot and login; title and aria carry the rework line after the presence line.
-const chip = stageTrackerPresenceChipHtml(acked);
-assert.ok(/^<span class="ham-badge ham-badge-waiting" title="Waiting on @Danathar&#39;s clanker \(online, last seen 2 min ago\) — hive is waiting for them · @Danathar acknowledged · activity on the PR 20 min ago[^"]*" aria-label="Waiting on @Danathar&#39;s clanker[^"]*acknowledged[^"]*">waiting on <span class="ham-presence ham-presence-online ham-presence-clanker"[^>]*>[\s\S]*<\/span>@Danathar · acknowledged<\/span>$/.test(chip), chip);
-// Same on the 072 adoption pill.
+// Same on a 072 adoption row.
 const adopt = Object.assign({}, working, { stage: 72, adoption: { author: 'Danathar', due: false, nudges: 1, author_online: true, author_registered: true, policy: 'adopt', text: 'waiting on @Danathar (online, 1 nudge)' } });
-const achip = stageTrackerAdoptionChipHtml(adopt);
-assert.ok(/@Danathar · working<\/span>$/.test(achip), achip);
-assert.ok(achip.includes("picked up the rework 5 min ago"), achip);
+assert.strictEqual(stageTrackerAdoptionChipText(adopt), 'waiting on @Danathar · working');
 assert.strictEqual(stageTrackerAdoptionChipText(Object.assign({}, adopt, { adoption: Object.assign({}, adopt.adoption, { blocked_by: 'x' }) })), 'adoption blocked', 'a blocked adoption keeps its own word');
 // Event line: the stage does not change, the pickup does.
 const states = (items) => stageTrackerStateMap(items);

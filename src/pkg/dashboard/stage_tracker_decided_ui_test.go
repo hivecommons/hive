@@ -37,10 +37,8 @@ func stageTrackerDecidedUIJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerLinkedSupersededText"),
 		jsFunc(t, html, "stageTrackerLinkedSupersededTip"),
 		jsFunc(t, html, "stageTrackerSupersededOriginalClause"),
-		jsFunc(t, html, "stageTrackerAdoptedFromChipHtml"),
-		// Pending entries as stageTrackerRowDeciding reads them.
+		jsFunc(t, html, "stageTrackerAdoptedFromText"),
 		"var _stageTrackerPending = [];",
-		jsFunc(t, html, "stageTrackerRowDeciding"),
 		jsFunc(t, html, "stageTrackerSetPending"),
 		jsFunc(t, html, "stageTrackerLeadBusySync"),
 		jsFunc(t, html, "stageTrackerPendingSync"),
@@ -89,14 +87,8 @@ const pill = (html) => text((/<li class="ham-seg active[^"]*"[\s\S]*?<\/li>/.exe
 {
   const pr = original({ last_operator_action: Object.assign({}, acted, { state: 'pending' }) });
   const row = stageTrackerRowHtml(issueOf([pr]), stages, ctx);
-  assert.ok(row.includes('ham-acted-pending'), 'pending history badge: ' + row.match(/ham-acted[^"]*/g));
-  assert.ok(!row.includes('ham-acted-decided'), 'no decided badge while the hive is still deciding');
+  assert.ok(!row.includes('ham-acted'), 'the row wears no history badge');
   const p = stageTrackerSetPending(['hivecommons/hive/pr#15029'], 'Hive deciding…', now);
-  assert.ok(stageTrackerRowDeciding('hivecommons/hive/pr#15029'), 'a pending entry without a verdict is "deciding"');
-  // The badge stays hidden while deciding even if the server already
-  // lists a waiting action for the row.
-  const row2 = stageTrackerRowHtml(issueOf([original({ last_operator_action: acted })]), stages, ctx);
-  assert.ok(!row2.includes('ham-acted'), 'the ✓ waits for the verdict');
   _stageTrackerPending.length = 0;
   // The caption lands inside the lit chevron, not beside the badge.
   const r = hamStubEl('div'); r.setAttribute('data-ham-sub-key', 'hivecommons/hive/pr#15029');
@@ -130,11 +122,11 @@ const pill = (html) => text((/<li class="ham-seg active[^"]*"[\s\S]*?<\/li>/.exe
   assert.ok(pill(strip(row)).includes('Adopted · hive rebases & merges next pass'), 'pill = the decision effect: ' + pill(strip(row)));
   assert.ok(pill(strip(row)).includes('in 7m'), 'countdown to the next pass: ' + pill(strip(row)));
   assert.ok(row.includes('data-ham-until-kind="decided"'), 'the countdown ticks live');
-  assert.ok(row.includes('ham-acted ham-acted-waiting ham-acted-decided'), 'the ✓ is the decision badge, not a merge celebration: ' + (row.match(/ham-acted[^"]*/g) || []).join(','));
+  assert.ok(!row.includes('ham-acted'), 'no history badge on the row');
   assert.ok(!row.includes('cue-merged') && !row.includes('ham-token-fly'), 'no celebration cues');
-  assert.ok(!row.includes('cue-acting') && !row.includes('toast-spinner'), 'no spinner coexists with the decision badge');
-  const tip = text((/<span id="ham-acted-tip-[^"]*" class="config-tooltip ham-acted-tip"[^>]*>([\s\S]*?)<\/span>/.exec(row) || ['', ''])[1]);
-  assert.ok(/^you · Let hive decide · hive chose adopt-supersede, 11:57( AM)? UTC/.test(tip), 'the badge names the decision and the trigger: ' + tip);
+  assert.ok(!row.includes('cue-acting') && !row.includes('toast-spinner'), 'no spinner coexists with the decision');
+  const tip = text(stageTrackerActedTip(issue, now));
+  assert.ok(/^you · Let hive decide · hive chose adopt-supersede, 11:57( AM)? UTC/.test(tip), 'the hover names the decision and the trigger: ' + tip);
   assert.ok(tip.includes('Your note: Let hive do that · previewed adopt-supersede'), 'the pressed button is on the trail: ' + tip);
   assert.ok(tip.includes('Hive decided 11:57 UTC — adopted (supersede)') && tip.includes('next: adoption pass in 7m'), tip);
   assert.ok(!/Approving/.test(row), '"Approving" never renders for an adopt decision');
@@ -144,7 +136,7 @@ const pill = (html) => text((/<li class="ham-seg active[^"]*"[\s\S]*?<\/li>/.exe
   const sub = subHtml(row2, 15029);
   assert.ok(sub, 'the PR sub-row renders');
   assert.ok(pill(sub).includes('Adopted · hive rebases & merges next pass') && pill(sub).includes('in 7m'), 'sub-row pill = the decision effect: ' + pill(sub));
-  assert.ok(sub.includes('ham-acted ham-acted-waiting ham-acted-decided'), 'the sub-row carries the decision badge');
+  assert.ok(!sub.includes('ham-acted'), 'no history badge on the sub-row');
   assert.ok(!/Ready for human merge|untrusted author|Approving/.test(text(row2)), text(row2));
 }
 
@@ -158,12 +150,11 @@ for (const a of ['adopted', 'directed', 'closed', 'merged', 'queued-for-merge', 
   assert.ok(!/Approving/.test(stageTrackerDecidedActing({ action: a }, null)), 'Approving never for ' + a);
 }
 
-// ── 2c. timed out: no effect past the window → amber, options via badge ─
+// ── 2c. timed out: no effect past the window ─────────────────────────
 {
   const timedOut = Object.assign({}, decidedPending, { effect: 'timed-out', next_at: undefined, text: 'Adopted · no effect yet' });
   const pr = original({ decided: timedOut, last_operator_action: Object.assign({}, acted, { state: 'stuck' }), operator_action_count: 1 });
   const row = stageTrackerRowHtml(issueOf([pr]), stages, ctx);
-  assert.ok(row.includes('ham-acted ham-acted-stuck ham-acted-decided'), 'amber badge once the effect timed out: ' + (row.match(/ham-acted[^"]*/g) || []).join(','));
   assert.ok(!row.includes('toast-spinner') && !row.includes('cue-acting'), 'no spinner on a timed-out decision');
   assert.ok(!/Approving/.test(row));
 }
@@ -199,9 +190,10 @@ for (const a of ['adopted', 'directed', 'closed', 'merged', 'queued-for-merge', 
   assert.ok(text(dim).includes('#15029') && text(dim).includes('fix: tracker pill'), 'greyed title stays: ' + text(dim));
   const cp = part(row, 15123);
   assert.ok(cp.includes('aria-current="step"'), 'the copy carries the active chevron');
-  assert.ok(cp.includes('class="ham-badge ham-adopted-from"') && /↳ adopted from #15029 · you let hive decide 11:57( AM)? UTC/.test(text(cp)), 'the adopted-from chip on the copy: ' + text(cp));
-  const chipTip = (/class="ham-badge ham-adopted-from"[^>]*title="([^"]*)"/.exec(cp) || [])[1] || '';
-  assert.ok(chipTip.includes('#15029 is superseded and still open; it closes when this merges.'), 'the chip tooltip names the superseded state: ' + chipTip);
+  assert.ok(!text(cp).includes('adopted from'), 'no adopted-from pill on the copy: ' + text(cp));
+  const from = stageTrackerAdoptedFromText(copy, now);
+  assert.ok(/^adopted from #15029 .*let hive decide 11:57( AM)? UTC/.test(from), 'the hover names the original and the decision: ' + from);
+  assert.ok(from.includes('#15029 is superseded and still open; it closes when this merges.'), 'and its state: ' + from);
   assert.ok(!text(cp).includes('untrusted author'), 'the copy is hive-authored');
   assert.strictEqual((row.match(/aria-current="step"/g) || []).length, 2, 'one current copy phase, represented by the parallel CI and Review tracks');
   assert.ok(row.includes('data-track="ci"') && row.includes('data-track="review"'), 'the current phase follows the copy as two independent tracks');
@@ -238,8 +230,8 @@ for (const a of ['adopted', 'directed', 'closed', 'merged', 'queued-for-merge', 
   assert.ok(!dim.includes('aria-label="Pipeline progress"'), 'no hollow chevrons');
   const noteTip = (/<span class="ham-superseded-note" title="([^"]*)"/.exec(dim) || [])[1] || '';
   assert.ok(noteTip.includes('This PR is closed as superseded.'), noteTip);
-  const chipTip = (/class="ham-badge ham-adopted-from"[^>]*title="([^"]*)"/.exec(part(row, 15123)) || [])[1] || '';
-  assert.ok(chipTip.includes('#15029 is closed as superseded.'), 'the chip tooltip says closed: ' + chipTip);
+  const from = stageTrackerAdoptedFromText(copy, now);
+  assert.ok(from.includes('#15029 is closed as superseded.'), 'the hover says closed: ' + from);
   assert.ok(!stageTrackerLinkedPROpen(stageTrackerLinkedPRItem(issueOf([closed]), closed)), 'a closed PR is not an open linked PR');
   // The issue row never shows a blank numbered sub-row.
   for (const s of row.split('<div class="ham-sub').slice(1)) assert.ok(text(s).replace(/^#\d+\s*$/, '') !== '', 'never a blank numbered row: ' + text(s));
@@ -263,11 +255,6 @@ assert.strictEqual(stageTrackerLinkedSupersededText({ adopted_by: 9, adopted_by_
 assert.strictEqual(stageTrackerLinkedSupersededText({}, null), '');
 assert.strictEqual(stageTrackerLinkedSupersededTip({ superseded_by: 9 }), 'Hive re-authored this PR as #9 with the same commits and sign-off. This PR closes as superseded when #9 merges.');
 assert.strictEqual(stageTrackerLinkedSupersededTip({ adopted_by: 9, state: 'closed' }), 'Hive re-authored this PR as #9 with the same commits and sign-off. This PR is closed as superseded.');
-// A record pill ("↳ adopted from #N") is a muted ham-badge, never the
-// filled inline-action class — the two must not look alike (hive#16456).
-{ const chip = stageTrackerAdoptedFromChipHtml({ adopted_from: { number: 16398, url: 'https://github.com/o/r/pull/16398' } }, 0);
-  assert.ok(chip.includes('class="ham-badge ham-adopted-from"'), chip);
-  assert.ok(!chip.includes('ham-lead-act') && !chip.includes('<button'), 'a record is not a button: ' + chip); }
 assert.strictEqual(stageTrackerSupersededOriginalClause(9, 'open'), ' #9 is superseded and still open; it closes when this merges.');
 assert.strictEqual(stageTrackerSupersededOriginalClause(9, 'closed'), ' #9 is closed as superseded.');
 assert.strictEqual(stageTrackerSupersededOriginalClause(9, ''), '');

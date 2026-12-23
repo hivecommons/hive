@@ -45,14 +45,6 @@
       const minutes = Math.floor((nowMs - since) / 60000);
       return minutes < 1 ? 'less than 1m' : minutes + 'm';
     }
-    function stageTrackerPreparationChipHtml(item) {
-      const p = item && item.preparation;
-      if (!p || p.state === 'inactive') return '';
-      if (typeof stageTrackerPreparationRepresented === 'function' && stageTrackerPreparationRepresented(item)) return '';
-      const word = stageTrackerPreparationWord(p);
-      const label = p.state === 'current' ? word : 'Base refresh · not yet confirmed';
-      return `<span class="ham-badge" title="${esc(word + ' · ticket head ' + p.head_sha + ' · ' + stageTrackerPreparationAge(p, Date.now()) + '. The base refresh is not CI, review approval, or readiness.')}">${esc(label)}</span>`;
-    }
     function stageTrackerPreparationPopHtml(queues, nowMs) {
       return (Array.isArray(queues) ? queues : []).map(q => {
         const recorded = (q.owner ? [q.owner] : []).concat(q.waiting || []);

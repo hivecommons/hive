@@ -47,7 +47,8 @@ const src = [
   // The two modules under test, as shipped.
   fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-human-gate.js'), 'utf8'),
   fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-gate-truth.js'), 'utf8'),
-  `return { reasons: stageTrackerHumanGateReasons, gateHtml: stageTrackerHumanGateHtml, waitingHtml: stageTrackerGateWaitingHtml, waitText: stageTrackerGateWaitText,
+  fn('stageTrackerGateWaitingText', 'item'),
+  `return { reasons: stageTrackerHumanGateReasons, gateHtml: stageTrackerHumanGateHtml, waitingText: stageTrackerGateWaitingText, waitText: stageTrackerGateWaitText,
     targets: stageTrackerGateTargets, accepts: stageTrackerGateAccepts, answered: stageTrackerGateAnswered, stuckWord: stageTrackerStuckChecksWord,
     nothing: stageTrackerNothingToActOn, VERBS: STAGE_TRACKER_GATE_VERBS, toasts, fetched: () => fetched, sig: () => _stageTrackerSig + _stageTrackerEtag };`,
 ].join('\n');
@@ -95,11 +96,7 @@ test('hive#18667: approved head, stuck required checks — no decision buttons, 
   const item = Object.assign({}, tc.item, { human_gate: { reasons: [], actions: [], answered: true, answered_by: 'clubanderson',
     waiting_on: { kind: 'checks-stuck', checks: ['PR Type', 'PR Issue'], text: 'required checks stuck: PR Type, PR Issue (in progress 3h, far longer than a normal run) · CI running (54/69)' } } });
   assert.strictEqual(api.gateHtml(item, item, Date.now()), '', 'no gate pill: nobody is asked to decide');
-  const pill = api.waitingHtml(item);
-  assert.ok(pill.includes('class="ham-badge ham-gate-waiting"') && pill.includes('data-ham-gate-waiting="checks-stuck"'), pill);
-  assert.ok(pill.includes('>Approved by @clubanderson · waiting on required checks stuck: PR Type, PR Issue · CI running (54/69)<'), 'the pill names the approver and the stuck checks: ' + pill);
-  assert.ok(!/data-ham-act=/.test(pill) && !/<button/.test(pill), 'the pill offers no action: ' + pill);
-  assert.ok(pill.includes('Nothing here needs a decision.') && pill.includes('in progress 3h'), 'the hover carries the full sentence: ' + pill);
+  assert.strictEqual(api.waitingText(item), 'Approved by @clubanderson · waiting on required checks stuck: PR Type, PR Issue (in progress 3h, far longer than a normal run) · CI running (54/69)', 'the hover names the approver and the stuck checks');
   for (const id of ['decide:approve', 'decide:delegate']) assert.strictEqual(api.accepts(item, id), false, id);
 
   // Without the server field (an older payload) the CI track's own words name the stuck checks.
@@ -112,7 +109,7 @@ test('hive#18667: approved head, stuck required checks — no decision buttons, 
   const row = api.gateHtml(parked, parked, Date.now());
   assert.deepStrictEqual(reasonsOf(row), ['review']);
   assert.deepStrictEqual(verbsOf(row), ['decide:approve', 'gate:request-changes', 'decide:delegate']);
-  assert.strictEqual(api.waitingHtml(parked), '', 'an open ask is the gate pill, never the waiting pill');
+  assert.strictEqual(api.waitingText(parked), '', 'an open ask is the gate pill, never the waiting text');
 });
 
 test('a verb clicked in a stale view says what the item is waiting on and refreshes the tracker', () => {

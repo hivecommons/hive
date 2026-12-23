@@ -34,9 +34,8 @@ func TestStageTrackerTakeoverMenu(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		`'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',`,
-		`.ham-badge-reroute {`, `.ham-badge-reroute .ham-presence-dot {`, `.ham-badge-reroute.ham-reroute-online .ham-presence-dot {`,
 		`.ham-menu-text {`, `.ham-menu-note {`,
-		`stageTrackerReroutePillHtml(item)`,
+		`tk.rerouted.text || 'rerouted to @' + tk.rerouted.to`,
 		`'decide:adopt-now': 'Adopting now…', 'decide:reroute': 'Rerouting…',`,
 	} {
 		if !strings.Contains(html, want) {
@@ -124,15 +123,6 @@ assert.strictEqual(req.body.to, 'any');
 req = stageTrackerActionRequest(waiting, 'decide:reroute', { to: 'Danathar' });
 assert.strictEqual(req.body.to, 'Danathar');
 
-// The rerouted pill: target + presence dot; nothing on a plain row.
-const pill = stageTrackerReroutePillHtml(rerouted);
-assert.ok(pill.indexOf('class="ham-badge ham-badge-reroute ham-reroute-online"') >= 0, pill);
-assert.ok(pill.indexOf('<span class="ham-presence-dot" aria-hidden="true"></span>rerouted → @bee2</span>') >= 0, pill);
-assert.ok(pill.indexOf('title="Rerouted to @bee2 by @clubanderson 5m ago') >= 0, pill);
-assert.ok(pill.indexOf('(@bee2 online)') >= 0, pill);
-assert.strictEqual(stageTrackerReroutePillHtml(waiting), '');
-const offline = stageTrackerReroutePillHtml(Object.assign({}, rerouted, { takeover: Object.assign({}, rerouted.takeover, { rerouted: Object.assign({}, rerouted.takeover.rerouted, { target_online: false }) }) }));
-assert.ok(offline.indexOf('ham-reroute-online') < 0 && offline.indexOf('(@bee2 offline)') >= 0, offline);
 // A rerouted row's Reroute item says so.
 assert.ok(stageTrackerRowActions(rerouted, ctx).find(a => a.id === 'decide:reroute').note.indexOf('rerouted → @bee2 already') === 0);
 

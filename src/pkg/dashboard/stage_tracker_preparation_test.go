@@ -194,7 +194,7 @@ func TestStageTrackerPreparationRendering(t *testing.T) {
 	var js strings.Builder
 	js.WriteString("const assert = require('assert'); function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;'); }\n")
 	js.WriteString(jsConstLine(t, html, "STAGE_TRACKER_TERMINAL") + "\n")
-	for _, name := range []string{"stageTrackerPreparationWord", "stageTrackerPreparationAge", "stageTrackerPreparationChipHtml", "stageTrackerPreparationPopHtml", "stageTrackerQueueTrains", "stageTrackerQueuePopHtml", "stageTrackerQueueSync", "stageTrackerQueueChip", "stageTrackerPRKey", "stageTrackerMergeState", "stageTrackerNewlyMerged"} {
+	for _, name := range []string{"stageTrackerPreparationWord", "stageTrackerPreparationAge", "stageTrackerPreparationPopHtml", "stageTrackerQueueTrains", "stageTrackerQueuePopHtml", "stageTrackerQueueSync", "stageTrackerQueueChip", "stageTrackerPRKey", "stageTrackerMergeState", "stageTrackerNewlyMerged"} {
 		js.WriteString(jsFunc(t, html, name) + "\n")
 	}
 	js.WriteString(`
@@ -207,8 +207,7 @@ assert.ok(pop.includes('Merge train · refreshing on the new base') && pop.inclu
 assert.ok(pop.includes('still running') && pop.includes('Waiting for verdict') && pop.includes('exact7') && pop.includes('10m'),pop);
 assert.ok(pop.includes('No merge train right now') && pop.includes('not GitHub native queue membership'),pop);
 assert.ok(pop.indexOf('#7') < pop.indexOf('#8'), 'persisted FIFO order');
-assert.ok(stageTrackerPreparationChipHtml({preparation:owner}).includes('Merge train · refreshing on the new base'));
-assert.strictEqual(stageTrackerPreparationChipHtml({preparation:{...owner,state:'inactive'}}),'');
+assert.strictEqual(stageTrackerPreparationWord(owner),'Merge train · refreshing on the new base');
 assert.ok(stageTrackerPreparationWord({...owner,state:'unverified',detail:'Head changed'}).includes('Head changed'));
 assert.ok(stageTrackerPreparationPopHtml([{repo:'acme/widget',state:'unavailable',message:'Merge train unknown: read failed'}],now).includes('Merge train unknown: read failed'));
 assert.ok(!stageTrackerPreparationPopHtml([{...queues[0],owner:{...owner,pipeline:'<script>'}}],now).includes('<script>'));
@@ -237,7 +236,7 @@ const previous = stageTrackerMergeState({items:[decision]});
 const next = stageTrackerMergeState({items:[waiting]});
 assert.strictEqual(next['hivecommons/hive/pr#15882'],false,'decision cleared is still open, not merged');
 assert.deepStrictEqual(stageTrackerNewlyMerged(previous,next),[],'no merge fact: no toast or bee');
-assert.ok(stageTrackerPreparationChipHtml(waiting).includes('Merge train · waiting behind #15820'));
+assert.strictEqual(stageTrackerPreparationWord(waiting.preparation),'Merge train · waiting behind #15820');
 `)
 	runStageTrackerRowActionsScript(t, js.String())
 }
