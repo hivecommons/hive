@@ -1116,6 +1116,9 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		`Get "https://api.github.com/repos/o/r": github pacing: request shed while rate-limit caution window is engaged (class low, queue 8.209s ahead, limit 5s)`,
 		"github pacing: low-priority work shed while rate-limit caution window is engaged",
 		`Get "https://api.github.com/repos/o/r/contents/a.sh?ref=abc": github pacing: slot would miss request deadline: context deadline exceeded`,
+		// The transport's critical-reserve refusal (hivecommons/hive#22866),
+		// logged live as a fetch error by the PR poller (hivecommons/hive#26336).
+		`Get "https://api.github.com/repos/o/r/pulls/2305": github pacing: request refused below the GitHub API critical reserve (caller hive:enrich_pr_ci, 248 core calls left, critical 250, reset in 1m54s)`,
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)

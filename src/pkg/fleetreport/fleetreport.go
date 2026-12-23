@@ -981,6 +981,14 @@ var rateLimitSubstrings = []string{
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",
 	"rate-limit caution window is engaged",
+	// The transport's critical-reserve refusal (apibudget_reserve.go,
+	// hivecommons/hive#22866): once the core bucket is below api_critical every
+	// non-enumeration call fails with ErrAPIBudgetReserve, whose full text any
+	// caller then logs as its own fetch error — e.g. the PR poller's "failed to
+	// fetch PR mergeability" (hivecommons/hive#26336). The refusal is the same
+	// self-limiting protection as a pacing shed: it ends at the rate-limit
+	// reset and the caller re-reads next tick.
+	"github pacing: request refused below the github api critical reserve",
 }
 
 // IsGitHubRateLimited reports whether s (a log message or an error string)

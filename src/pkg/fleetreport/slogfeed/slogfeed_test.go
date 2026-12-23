@@ -1205,6 +1205,13 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		{16784, "issue activity fetch skipped", []any{"repo", "xfce-linux", "error", "github REST budget below reserve 500; skipping issue activity for xfce-linux"}},
 		{16784, "CI trail fetch skipped", []any{"error", "github REST budget below reserve 500; skipping CI trail for org/repo#1"}},
 		{21714, "skipping MTTR issue fetch; GitHub REST budget below reserve", []any{"issue", 1639, "reserve", 500}},
+		// #26336: below api_critical the transport refuses non-enumeration
+		// calls with ErrAPIBudgetReserve; the PR poller logged that refusal as
+		// its own "failed to fetch PR mergeability" WARN 59 times in 10
+		// minutes and self-reported as unclassified_error_repeated. The
+		// refusal ends at the rate-limit reset and the poller re-reads the PR
+		// next tick, so it belongs with the rate-limited storms.
+		{26336, "failed to fetch PR mergeability", []any{"repo", "utah", "pr", 2305, "error", `Get "https://api.github.com/repos/projectbluefin/utah/pulls/2305": github pacing: request refused below the GitHub API critical reserve (caller hive:enrich_pr_ci, 248 core calls left, critical 250, reset in 1m54s)`}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
