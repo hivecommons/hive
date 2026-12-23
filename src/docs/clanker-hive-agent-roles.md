@@ -575,7 +575,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged: a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci`; and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -1669,28 +1669,66 @@ review:
     grants:
       - login: octocat
         role: reviewer
+```
+
+The block is off and empty by default. A grant names one login and the role
+`reviewer` (the only role a verdict grant may name). With no `repos`, as
+above, the grant covers every repository this hive manages (`project.repos`
+qualified with `project.org`): it is the scope `@managed`, resolved each time
+the grant is used, so a repository added to the hive later is covered with no
+grant edit and one removed from the hive is revoked
+([#26099](https://github.com/hivecommons/hive/issues/26099)). That default
+never reaches a repository the hive does not manage. This matches
+`hub.clanker_agent_grants`, whose entries carry no repository list and so
+cover every managed repository already.
+
+To narrow or widen a grant, give it a `repos` list. A list means exactly the
+scopes it names and is never widened by the hive:
+
+```yaml
+      - login: octocat
+        role: reviewer
         repos:
           - owner/name
 ```
 
-The block is off and empty by default. A grant names one login, the role
-`reviewer` (the only role a verdict grant may name), and a non-empty list of
-repository scopes. A scope is one of:
+A scope is one of:
 
 | Scope | Covers |
 | --- | --- |
 | `owner/name` | that one repository |
 | `owner/*` | every repository under that owner |
-| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time |
-| `*` | every repository the hive is asked about; use it only on a single-tenant hive |
+| `@managed` | every repository this hive manages (`project.repos` qualified with `project.org`), resolved at request time. An omitted or empty `repos` means this |
+| `*` | every repository the hive is asked about; use it only on a single-tenant hive. It is never implied |
 
 Matching is case-insensitive on the repository and exact on the login: a scope
 never widens which login holds a grant, and a login with no grant is still
 refused. A grant's scopes are tried exact first, then `owner/*`, then
-`@managed`, then `*`. Prefer `@managed` or `owner/*` over enumerating
-repositories: a repository added to the hive then extends review delivery with
-no grant edit, and removing it revokes delivery. An empty list authorises
-nothing. Turning `enabled` on with no grants still admits nobody.
+`@managed`, then `*`. Prefer the default (or `@managed`, or `owner/*`) over
+enumerating repositories. A malformed scope is refused when the config loads
+and when it is saved, and so is a `repos` list that holds only blank entries:
+only a missing or empty list takes the default. Turning `enabled` on with no
+grants still admits nobody. `PUT /api/config/review` stores a grant sent with
+no `repos` as `repos: ["@managed"]`, so the saved file says what it means.
+
+**Grant drift.** A grant that enumerates repositories falls behind when the
+hive starts managing another one: PRs there are withheld from the reviewer
+lane as `review_not_granted` and a verdict on them is refused. The hive never
+edits an explicit list, so it reports the gap instead.
+`GET /api/config/review` carries `external_verdicts.grant_coverage`, one entry
+per grant in the same order:
+
+| Field | Meaning |
+| --- | --- |
+| `login` | the grant's login |
+| `effective_repos` | the scopes the grant is matched with: its `repos`, or `["@managed"]` when it has none |
+| `covers_all_managed` | `true` when the grant carries `@managed` (written or defaulted) or `*`, so it cannot drift |
+| `uncovered_managed_repos` | the managed repositories the grant does not reach; empty when it reaches all of them |
+
+Settings, Features, Review Gate, *External review verdicts* shows the same gap
+under the grant's repositories ("Not covered: ..."). To close it, add the
+repositories, or add `@managed` (or remove the list) so the grant follows the
+managed set. `grant_coverage` is read-only: a `PUT` that carries it ignores it.
 
 Submit one perspective per request:
 
