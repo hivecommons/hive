@@ -159,6 +159,54 @@ sed '/^| v5 |/ s/|$/ See the [soak policy](stable-soak-policy.md). |/' \
 expect 0 "a non-owning row linking stable-soak-policy.md is not a stable claim" -- \
   "$REAL_MANIFEST" "$REAL_WORKFLOWS" "${TMP}/link-target.md" "$REAL_ROOT_ROADMAP"
 
+# ---------------------------------------------------------------------------
+# 11. The zombie form of the retirement drift: a v4 row that says "EOL" but
+#     pins the end of the window to a date still in the future. The substring
+#     match alone would pass it (#26031 review). The date is generated one
+#     year out so the case never rots.
+# ---------------------------------------------------------------------------
+future_eol="$(date -u -d '+1 year' +%F)"
+sed "s#^| v4 |.*#| v4 | Maintenance line | Security and critical fixes until EOL ${future_eol}. |#" \
+  "$REAL_DOCS_ROADMAP" > "${TMP}/zombie-window.md"
+expect 1 "a retired-worded row with a still-future EOL date fails" -- \
+  "$REAL_MANIFEST" "$REAL_WORKFLOWS" "${TMP}/zombie-window.md" "$REAL_ROOT_ROADMAP"
+expect_mentions "still names the future date ${future_eol}" "the failure quotes the zombie window's date"
+
+# ---------------------------------------------------------------------------
+# 12. The owning row that never names its channel: v6's row drops the word
+#     `candidate` (docker.yml still assigns candidate to v6). An operator
+#     reading the table could not tell what the line publishes.
+# ---------------------------------------------------------------------------
+sed 's/`candidate` is built from v6 and promoted to `stable`/Built from v6 and promoted to `stable`/' \
+  "$REAL_DOCS_ROADMAP" > "${TMP}/no-channel-word.md"
+expect 1 "an owning row that never names its channel fails" -- \
+  "$REAL_MANIFEST" "$REAL_WORKFLOWS" "${TMP}/no-channel-word.md" "$REAL_ROOT_ROADMAP"
+expect_mentions "never names its channel 'candidate'" "the failure names the missing channel word"
+
+# ---------------------------------------------------------------------------
+# 13. The root roadmap's allow-list can drift on its own: a stale backticked
+#     list inside ROADMAP.md's at-a-glance section must fail, not only the
+#     docs-tree table's.
+# ---------------------------------------------------------------------------
+sed '/^| v7 |/a\
+The release allowlist is `[v4, v5]`.
+' "$REAL_ROOT_ROADMAP" > "${TMP}/root-allowlist.md"
+expect 1 "a stale allow-list claim in ROADMAP.md fails" -- \
+  "$REAL_MANIFEST" "$REAL_WORKFLOWS" "$REAL_DOCS_ROADMAP" "${TMP}/root-allowlist.md"
+expect_mentions "claims the release allow-list is '[v4, v5]'" "the failure names the root file's stale list"
+
+# ---------------------------------------------------------------------------
+# 14. Guard rot on the ownership map: docker.yml assigning one channel to two
+#     release lines (v6 claiming edge as well as v7) must fail — a roadmap row
+#     cannot say which line owns the word.
+# ---------------------------------------------------------------------------
+mkdir -p "${TMP}/workflows-dup"
+sed 's/v6) CHANNELS=candidate/v6) CHANNELS=edge/' \
+  "$REAL_WORKFLOWS/docker.yml" > "${TMP}/workflows-dup/docker.yml"
+expect 1 "docker.yml assigning one channel to two release lines fails" -- \
+  "$REAL_MANIFEST" "${TMP}/workflows-dup" "$REAL_DOCS_ROADMAP" "$REAL_ROOT_ROADMAP"
+expect_mentions "assigns channel 'edge' to both" "the failure names the conflicting owners"
+
 echo
 if [[ $fail -ne 0 ]]; then
   echo "RESULT: FAIL — the roadmap drift guard no longer detects every drift class."

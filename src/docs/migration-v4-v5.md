@@ -40,7 +40,7 @@ What changes most operators must care about:
 | --- | --- | --- |
 | Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` was repointed to v5 at the cut-over; it now advances by digest after soak from the v6 candidate |
 | Candidate channel | v4 | v5 at the cut-over; v6 since the #23260 re-cut |
-| Edge channel | v5 before the cut-over | v6 active-development builds (the newest line) |
+| Edge channel | v5 before the cut-over | v7 active-development builds (v6 from the cut-over to the #23260 re-cut; the newest line) |
 | Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 stopped writing it with #25615); prefer `stable` or a digest for production |
 | v4 tags | `v4-latest`, short SHA, and release channels before the cut-over | `v4-latest` and short SHA only; no release channel |
 | v4 PR intake | normal stable-line intake before freeze | only `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` passes `freeze-gate` |
@@ -54,8 +54,9 @@ Migrate if any of these describe your deployment:
   or a local image built from the `v4` branch.
 - Your Kubernetes, Docker Compose, or Podman assets were copied from the v4
   branch and still point at v4 tags.
-- You were tracking `edge` only to get early v5 builds. `edge` is now v6, and
-  `stable` and `candidate` have followed v6 since the #23260 re-cut, so pin a
+- You were tracking `edge` only to get early v5 builds. `edge` now serves v7
+  active-development builds (v6 from the cut-over to the #23260 re-cut), and
+  `stable` and `candidate` have followed v6 since the re-cut, so pin a
   `v5-latest` tag or a v5 digest if you need to stay on v5.
 - You still send feature PRs to `v4`. Post-freeze v4 PRs need one of the
   freeze-gate labels named above and should be security/critical only; ordinary

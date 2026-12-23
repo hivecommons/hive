@@ -19,8 +19,10 @@
 #      docs-tree status table and ROADMAP.md's "Release lines at a glance"
 #      table. A cut that forgets the docs fails here.
 #   2. Retirement — a table row for a line NOT under `release_lines` must say
-#      so (retired / EOL / historical). A line silently presented as current
-#      is exactly the #26017 drift, in the other direction.
+#      so (retired / EOL / historical) and must not name a still-future date:
+#      a row that presents a live support window is the same drift in zombie
+#      form. A line silently presented as current is exactly the #26017
+#      drift, in the other direction.
 #   3. Allow-list claims — inside those two sections only, any backticked
 #      `[v4, v5]`-style list on a line that talks about the release
 #      allow-list or `release_lines` must equal the manifest's set. The
@@ -80,7 +82,7 @@ flow_items() {
   raw="${raw//,/ }"
   raw="${raw//\"/}"
   raw="${raw//\'/}"
-  echo $raw
+  printf '%s\n' "$raw"
 }
 
 RELEASE_LINES=()
@@ -197,16 +199,38 @@ for rl in "${RELEASE_LINES[@]}"; do
   fi
 done
 
-# 2. Retirement: a row for a line that is NOT a release line must say so.
+# 2. Retirement: a row for a line that is NOT a release line must say so —
+#    and must not still present a live support window. A row that pairs the
+#    retirement wording with a date in the future ("EOL 2027-06-01") is a
+#    zombie row: it passes a substring match for 'retired/EOL' while telling
+#    the operator the line is still served (#26031 review).
 check_retirement() { # <rows> <file> <title>
-  local rows="$1" file="$2" title="$3" cell row
+  local rows="$1" file="$2" title="$3" cell row date norm today future
+  today="$(date -u +%Y%m%d)"
   while IFS=$'\t' read -r cell row; do
     [[ -n "$cell" ]] || continue
     is_release_line "$cell" && continue
-    if grep -qiE 'retired|EOL|historical' <<< "$row"; then
-      note_ok "${file}: non-release line ${cell} row says it is retired/EOL"
-    else
+    if ! grep -qiE 'retired|EOL|historical' <<< "$row"; then
       note_fail "${file}: the ${cell} row in '${title}' is presented as a current line, but ${cell} is not in ${MANIFEST} release_lines [${expected_set}]. Say the line is retired (or cut it in the manifest) — a stale 'supported' row is the #26017 drift class."
+      continue
+    fi
+    # Every 19xx/20xx date in the row (YYYY, YYYY-MM or YYYY-MM-DD, not a
+    # digit inside an issue number) must already be past. A bare year or
+    # month counts from its first day, so only strictly-future windows fail.
+    future=""
+    while IFS= read -r date; do
+      [[ -n "$date" ]] || continue
+      norm="${date//-/}"
+      case "${#norm}" in
+        4) norm="${norm}0101" ;;
+        7) norm="${norm}01" ;;
+      esac
+      [[ "$norm" > "$today" ]] && future="$date"
+    done < <(grep -oE '\b(19|20)[0-9]{2}(-[0-9]{2}(-[0-9]{2})?)?\b' <<< "$row")
+    if [[ -n "$future" ]]; then
+      note_fail "${file}: the ${cell} row in '${title}' says the line is retired/EOL but still names the future date ${future} — a live support window on a non-release line is the #26017 drift class in zombie form. Close the window (past date) or cut the line in ${MANIFEST}."
+    else
+      note_ok "${file}: non-release line ${cell} row says it is retired/EOL, with no live window"
     fi
   done <<< "$rows"
 }
@@ -248,10 +272,21 @@ while IFS=$'\t' read -r cell row; do
 done <<< "$docs_rows"
 
 # Word-match channel names against the row's prose, not its markdown link
-# targets: `grep -w` treats hyphens as word boundaries, so a non-owning row
-# linking `stable-soak-policy.md` would otherwise false-fail as a `stable`
-# claim (#26031 review). Strip (...) parentheticals — link targets — first.
-row_prose() { sed 's/([^)]*)//g' <<< "$1"; }
+# syntax: `grep -w` treats hyphens as word boundaries, so a non-owning row
+# linking `stable-soak-policy.md` — or hyphenated prose like "pre-stable" —
+# would otherwise false-fail as a `stable` claim, and so would a channel word
+# that only survives inside [...] link text (#26031 review). Strip [...] link
+# text and (...) link targets first, and treat a hyphen-adjacent name as a
+# different word.
+row_prose() { sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' <<< "$1"; }
+
+# True when the prose names the channel as a standalone word: a hyphen on
+# either side ("pre-stable", "stable-soak") makes it a different word, not a
+# channel claim. Channel names come from docker.yml identifiers, so they carry
+# no ERE metacharacters.
+chan_word() { # <chan> <prose>
+  grep -qE "(^|[^[:alnum:]_-])$1([^[:alnum:]_-]|$)" <<< "$2"
+}
 
 for rl in "${RELEASE_LINES[@]}"; do
   row="${DOCS_ROW[$rl]:-}"
@@ -259,7 +294,7 @@ for rl in "${RELEASE_LINES[@]}"; do
   prose="$(row_prose "$row")"
   for chan in "${!OWNER_OF[@]}"; do
     owner="${OWNER_OF[$chan]}"
-    if grep -qwE -- "$chan" <<< "$prose"; then
+    if chan_word "$chan" "$prose"; then
       if [[ "$rl" == "$owner" ]]; then
         note_ok "${DOCS_ROADMAP}: the ${rl} row names its channel '${chan}'"
       else
@@ -271,12 +306,12 @@ for rl in "${RELEASE_LINES[@]}"; do
   done
   if [[ -n "$STABLE_OWNER" ]]; then
     if [[ "$rl" == "$STABLE_OWNER" ]]; then
-      if grep -qwE -- 'stable' <<< "$prose"; then
+      if chan_word stable "$prose"; then
         note_ok "${DOCS_ROADMAP}: the ${rl} row names the stable promotion it owns"
       else
         note_fail "${DOCS_ROADMAP}: the ${rl} row owns the stable/latest promotion (it publishes candidate) but never says so; an operator cannot tell which line stable follows."
       fi
-    elif grep -qwE -- 'stable' <<< "$prose"; then
+    elif chan_word stable "$prose"; then
       note_fail "${DOCS_ROADMAP}: the ${rl} row mentions 'stable', but stable is promoted from ${STABLE_OWNER}'s candidate (promote-stable.yml), not from ${rl}. This is the #26017 drift class: the pre-fix table told operators stable followed v5."
     fi
   fi
