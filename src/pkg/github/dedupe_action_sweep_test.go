@@ -66,8 +66,8 @@ type dedupeActionFixture struct {
 	mu sync.Mutex
 
 	checklist   daIssue
-	issues      map[int]daIssue
-	prs         map[int]daPR
+	issues      map[int]*daIssue
+	prs         map[int]*daPR
 	comments    map[int][]daComment
 	searchHits  []int
 	searchFails bool
@@ -95,8 +95,8 @@ func newDedupeActionFixture(t *testing.T) *dedupeActionFixture {
 			Body: "<!-- hive:dedupe-checklist repo=o/r -->\nDecision required: yes\n\n" +
 				"## Near-duplicates: close one\n\n| Keep | Merge into it | Reason |\n|---|---|---|\n\n",
 		},
-		issues:         map[int]daIssue{},
-		prs:            map[int]daPR{},
+		issues:         map[int]*daIssue{},
+		prs:            map[int]*daPR{},
 		comments:       map[int][]daComment{},
 		postedComments: map[int][]string{},
 		addedLabels:    map[int][]string{},
@@ -114,7 +114,7 @@ func (f *dedupeActionFixture) user(login, typ string) map[string]string {
 	return map[string]string{"login": login, "type": typ}
 }
 
-func (f *dedupeActionFixture) issueJSON(it daIssue) map[string]any {
+func (f *dedupeActionFixture) issueJSON(it *daIssue) map[string]any {
 	labels := make([]map[string]string, 0, len(it.Labels))
 	for _, l := range it.Labels {
 		labels = append(labels, map[string]string{"name": l})
@@ -138,7 +138,7 @@ func (f *dedupeActionFixture) issueJSON(it daIssue) map[string]any {
 	return out
 }
 
-func (f *dedupeActionFixture) prJSON(pr daPR) map[string]any {
+func (f *dedupeActionFixture) prJSON(pr *daPR) map[string]any {
 	labels := []map[string]any{}
 	if pr.Human {
 		labels = append(labels, map[string]any{"name": duplicateFixHumanLabel})
@@ -229,7 +229,7 @@ func (f *dedupeActionFixture) server() *httptest.Server {
 			switch {
 			case len(parts) == 1 && r.Method == http.MethodGet:
 				if n == f.checklist.Number {
-					_ = json.NewEncoder(w).Encode(f.issueJSON(f.checklist))
+					_ = json.NewEncoder(w).Encode(f.issueJSON(&f.checklist))
 					return
 				}
 				it, ok := f.issues[n]
@@ -388,9 +388,9 @@ func TestSweepDedupeChecklistActions_PRRowClosesThroughDuplicateFixPath(t *testi
 	f := newDedupeActionFixture(t)
 	f.checklist.Body += "## PR twins that name no common issue\n\n"
 	f.prRow(31, 30)
-	f.prs[30] = daPR{Number: 30, Author: "hive-app[bot]", Checks: "green",
+	f.prs[30] = &daPR{Number: 30, Author: "hive-app[bot]", Checks: "green",
 		Files: map[string]string{"src/a.go": "@@ -1 +1 @@\n+fix", "src/b.go": "@@ -1 +1 @@\n+also"}}
-	f.prs[31] = daPR{Number: 31, Author: "hive-app[bot]", Checks: "green",
+	f.prs[31] = &daPR{Number: 31, Author: "hive-app[bot]", Checks: "green",
 		Files: map[string]string{"src/a.go": "@@ -1 +1 @@\n+fix", "src/b.go": "@@ -1 +1 @@\n+also"}}
 
 	res := f.run(t, nil)
@@ -425,8 +425,8 @@ func TestSweepDedupeChecklistActions_PRRowWithOwnContentNotActedOn(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDedupeActionFixture(t)
 			f.prRow(31, 30)
-			f.prs[30] = daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"src/a.go": "+fix"}}
-			f.prs[31] = daPR{Number: 31, Author: "hive-app[bot]", Checks: "green", Files: tc.dup}
+			f.prs[30] = &daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"src/a.go": "+fix"}}
+			f.prs[31] = &daPR{Number: 31, Author: "hive-app[bot]", Checks: "green", Files: tc.dup}
 			res := f.run(t, nil)
 			if res.Closed != 0 || res.Actions != 0 || res.Skipped != 1 {
 				t.Fatalf("result = %+v, want the row left for a person", res)
@@ -458,8 +458,8 @@ func TestSweepDedupeChecklistActions_PRRowGuards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDedupeActionFixture(t)
 			f.prRow(31, 30)
-			f.prs[30] = daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
-			f.prs[31] = daPR{Number: 31, Author: "hive-app[bot]", Checks: "pending", Files: map[string]string{"a": "+1"}}
+			f.prs[30] = &daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
+			f.prs[31] = &daPR{Number: 31, Author: "hive-app[bot]", Checks: "pending", Files: map[string]string{"a": "+1"}}
 			tc.mutate(f)
 			res := f.run(t, nil)
 			if res.Rows != 1 {
@@ -511,8 +511,8 @@ func TestSweepDedupeChecklistActions_PRRowGuards(t *testing.T) {
 func TestSweepDedupeChecklistActions_IssueRowClosesHiveFiledIssue(t *testing.T) {
 	f := newDedupeActionFixture(t)
 	f.issueRow(51, 52)
-	f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake"}
-	f.issues[52] = daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake, broader"}
+	f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake"}
+	f.issues[52] = &daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake, broader"}
 
 	res := f.run(t, nil)
 	if res.Rows != 1 || res.Closed != 1 || res.Actions != 1 || res.Skipped != 0 {
@@ -536,10 +536,10 @@ func TestSweepDedupeChecklistActions_IssueRowGuards(t *testing.T) {
 		mutate func(*dedupeActionFixture)
 	}{
 		{"a person's issue is never closed", func(f *dedupeActionFixture) {
-			f.issues[51] = daIssue{Number: 51, State: "open", Author: "alice", AuthorType: "User"}
+			f.issues[51] = &daIssue{Number: 51, State: "open", Author: "alice", AuthorType: "User"}
 		}},
 		{"another bot's issue is never closed", func(f *dedupeActionFixture) {
-			f.issues[51] = daIssue{Number: 51, State: "open", Author: "renovate[bot]", AuthorType: "Bot"}
+			f.issues[51] = &daIssue{Number: 51, State: "open", Author: "renovate[bot]", AuthorType: "Bot"}
 		}},
 		{"assignee is a claim", func(f *dedupeActionFixture) {
 			f.issues[51].Assignees = []string{"alice"}
@@ -548,7 +548,7 @@ func TestSweepDedupeChecklistActions_IssueRowGuards(t *testing.T) {
 			f.issues[51].Labels = []string{claimedByHumanLabel}
 		}},
 		{"an open pull request", func(f *dedupeActionFixture) {
-			f.prs[60] = daPR{Number: 60, Author: "hive-app[bot]", Body: "Fixes #51"}
+			f.prs[60] = &daPR{Number: 60, Author: "hive-app[bot]", Body: "Fixes #51"}
 		}},
 		{"a hold label", func(f *dedupeActionFixture) {
 			f.issues[51].Labels = []string{"hold"}
@@ -573,8 +573,8 @@ func TestSweepDedupeChecklistActions_IssueRowGuards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDedupeActionFixture(t)
 			f.issueRow(51, 52)
-			f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake"}
-			f.issues[52] = daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "broader"}
+			f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "fix the flake"}
+			f.issues[52] = &daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot", Body: "broader"}
 			tc.mutate(f)
 			res := f.run(t, nil)
 			if f.wantClosed {
@@ -618,10 +618,10 @@ func TestSweepDedupeChecklistActions_ChecklistByAnyoneElseIsIgnored(t *testing.T
 			f := newDedupeActionFixture(t)
 			f.issueRow(51, 52)
 			f.prRow(31, 30)
-			f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
-			f.issues[52] = daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
-			f.prs[30] = daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
-			f.prs[31] = daPR{Number: 31, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
+			f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+			f.issues[52] = &daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+			f.prs[30] = &daPR{Number: 30, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
+			f.prs[31] = &daPR{Number: 31, Author: "hive-app[bot]", Checks: "green", Files: map[string]string{"a": "+1"}}
 			tc.mutate(f)
 			res := f.run(t, nil)
 			if res.Checklists != 0 || res.Rows != 0 || res.Actions != 0 {
@@ -638,7 +638,7 @@ func TestSweepDedupeChecklistActions_NonParsingRowStaysARecommendation(t *testin
 	f := newDedupeActionFixture(t)
 	f.checklist.Body += "- [ ] #51 looks like a duplicate of #52, consider closing\n" +
 		"- [ ] PR #31 and PR #30 say the same thing\n"
-	f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
 	res := f.run(t, nil)
 	if res.Rows != 0 || res.Actions != 0 || res.Skipped != 0 {
 		t.Fatalf("result = %+v, want no parsed rows", res)
@@ -651,7 +651,7 @@ func TestSweepDedupeChecklistActions_NonParsingRowStaysARecommendation(t *testin
 func TestSweepDedupeChecklistActions_TickedRowIsDone(t *testing.T) {
 	f := newDedupeActionFixture(t)
 	f.checklist.Body += "- [x] #51 — close as superseded by #52\n"
-	f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
 	res := f.run(t, nil)
 	if res.Rows != 0 || res.Actions != 0 {
 		t.Fatalf("result = %+v, want the ticked row to cost nothing", res)
@@ -662,9 +662,9 @@ func TestSweepDedupeChecklistActions_CapBoundsWritesPerSweep(t *testing.T) {
 	f := newDedupeActionFixture(t)
 	f.issueRow(51, 52)
 	f.issueRow(53, 52)
-	f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
-	f.issues[53] = daIssue{Number: 53, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
-	f.issues[52] = daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[53] = &daIssue{Number: 53, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[52] = &daIssue{Number: 52, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
 	res := f.run(t, func(opts *DedupeActionSweepOptions) { opts.MaxActions = 1 })
 	if res.Closed != 1 || res.Actions != 1 {
 		t.Fatalf("result = %+v, want exactly one action under the cap", res)
@@ -674,7 +674,7 @@ func TestSweepDedupeChecklistActions_CapBoundsWritesPerSweep(t *testing.T) {
 func TestSweepDedupeChecklistActions_SearchFailureSurfacesAndIsNoWrite(t *testing.T) {
 	f := newDedupeActionFixture(t)
 	f.issueRow(51, 52)
-	f.issues[51] = daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
+	f.issues[51] = &daIssue{Number: 51, State: "open", Author: "hive-app[bot]", AuthorType: "Bot"}
 	f.searchFails = true
 	srv := f.server()
 	defer srv.Close()
