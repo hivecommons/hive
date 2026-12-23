@@ -145,6 +145,15 @@ type IssueFacts struct {
 	Stalled         bool
 	CoveringPR      *Ref
 	CoveringPRStage stagelabels.Stage // from the Store; None when unknown
+	// CoveringPRNeverMerges says the covering pull request can never
+	// deliver the work: it is a draft, or it carries a never-merge marker
+	// (a do-not-merge label). Such a PR references the issue without being
+	// able to land, so it is not a cover (hivecommons/hive#25907): the
+	// issue derives its unclaimed stage — 010, not 040 — and stays
+	// workable. The enumeration reads it off the claiming PR (draft flag
+	// or label), and it clears itself the moment the PR is marked ready
+	// and the label comes off.
+	CoveringPRNeverMerges bool
 	// ClosedPR is the pull request whose unmerged close an Uncovered fact
 	// reports. The sink's enrichment never re-reads it as a still-open
 	// cover (stagelabels.Record.CoveringPR) for the issue.
@@ -458,6 +467,11 @@ type PRPassFacts struct {
 	// RecoveryUnauthorized is an observed exact-head CI recovery permission
 	// refusal. It parks the item without treating infrastructure as source work.
 	RecoveryUnauthorized string
+	// CIRerunParked is the 085 reason for a head whose bounded CI re-run was
+	// refused (unauthorized:rerun-ci), is spent (ci-rerun-exhausted:<runs>) or
+	// has only cancelled runs left (ci-rerun-cancelled:<runs>);
+	// "" when neither.
+	CIRerunParked string
 	// FixerExcluded is true when no fix job is active and the dispatcher
 	// bars one for any reason (exhausted, no enabled fixer, …): a stale
 	// answered decision on the same head must not pull the PR back from

@@ -977,6 +977,12 @@ var rateLimitSubstrings = []string{
 	"429 too many requests",
 	"github pacing: request shed",
 	"github pacing: slot would miss request deadline",
+	// The critical-reserve refusal the transport returns to every
+	// non-enumeration caller below github.api_critical
+	// (apibudget_reserve.go): the stage-label DCO check and the other sweeps
+	// log it as their error attribute once per pass until the reset, and it
+	// crossed the repeat threshold unclassified (hivecommons/hive#26218).
+	"github pacing: request refused below the github api critical reserve",
 	// No trailing space: the MTTR skip WARN ends at "reserve" and carries the
 	// floor as an attribute (hivecommons/hive#21714).
 	"github rest budget below reserve",

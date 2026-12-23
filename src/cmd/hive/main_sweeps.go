@@ -1238,6 +1238,12 @@ const supersessionSweepInterval = 15 * time.Minute
 // runs per pair, so it runs on the supersession cadence.
 const duplicateFixSweepInterval = 15 * time.Minute
 
+// dedupeActionSweepInterval is the minimum spacing between dedupe-action
+// sweeps (hivecommons/hive#26376). The dedupe agent files its checklists on
+// a daily cadence, so a half-hour sweep reacts well inside one agent pass
+// while keeping the per-repo checklist search cheap.
+const dedupeActionSweepInterval = 30 * time.Minute
+
 // overlapLabelSweepInterval is the minimum spacing between sweeps that clear
 // a stale conflicts-with-open-pr label (hivecommons/hive#21222). It reads only
 // PRs already carrying the label, so it is cheap enough to run on the
@@ -1542,7 +1548,15 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
 		opts.MergeForwardTrustedHuman = func(repo string) bool { return cfg.AutoMerge.MergeForwardTrustedHumanFor(repo) }
 		opts.MergeTrain = func() automerge.MergeTrainPolicy {
-			return automerge.MergeTrainPolicy{Enabled: cfg.AutoMerge.MergeTrain.IsEnabled(), MaxRebaseAttempts: cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts()}
+			return automerge.MergeTrainPolicy{
+				Enabled:                cfg.AutoMerge.MergeTrain.IsEnabled(),
+				MaxRebaseAttempts:      cfg.AutoMerge.MergeTrain.EffectiveMaxRebaseAttempts(),
+				FrontGreenWithin:       cfg.AutoMerge.MergeTrain.EffectiveFrontGreenWithin(),
+				MaxConcurrentRefreshes: cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
+				RefreshedSeatWindow:    cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
+				SkipDisjointRefresh:    cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
+				FrontMaxPasses:         cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
+			}
 		}
 		opts.TrustedBotSkipReview = func() bool { return cfg.AutoMerge.TrustedBotSkipsReview() }
 		opts.NativeMergeQueue = func() automerge.NativeMergeQueuePolicy {
@@ -1763,6 +1777,37 @@ func runDuplicateFixSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 	}
 	if result.Pairs > 0 {
 		logger.Info("duplicate-fix sweep complete", "pairs", result.Pairs, "closed", len(result.Closed), "commented", len(result.Commented), "escalated", len(result.Escalated), "skipped", result.Skipped)
+	}
+}
+
+// runDedupeActionSweepIfDue acts on the dedupe agent's verified findings
+// (hivecommons/hive#26376). Off unless scanner.act_on_dedupe_findings is
+// set: the agent's checklist stays a recommendation until the operator opts
+// in. On, it reads each open checklist the hive's own App wrote, re-verifies
+// every row itself (both PRs open on the same base with the subject adding
+// nothing the survivor lacks; an App-filed issue with no claim, open pull
+// request, hold label or newer person comment), and performs the write.
+func runDedupeActionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg *config.Config, dashSrv *dashboard.Server, logger *slog.Logger) {
+	if ghClient == nil || cfg == nil || !cfg.Scanner.IsActOnDedupeFindings() {
+		return
+	}
+	result, err := ghClient.SweepDedupeChecklistActions(ctx, github.DedupeActionSweepOptions{
+		MaxActions: github.DefaultDedupeActionSweepMaxActions,
+		Audit: func(event github.DedupeActionEvent) {
+			if dashSrv == nil {
+				return
+			}
+			detail := fmt.Sprintf("repo=%s, checklist=%d, row=%s, number=%d, survivor=%d, action=%s, reason=%s",
+				event.Repo, event.Checklist, event.RowKind, event.Number, event.Survivor, event.Action, event.Reason)
+			dashSrv.AuditLogRecord("system", github.DedupeActionSweepAuditPrefix+event.Action, detail, "", event.Repo, event.Number)
+		},
+	})
+	if err != nil {
+		logger.Warn("dedupe-action sweep failed", "error", err)
+		return
+	}
+	if result.Rows > 0 {
+		logger.Info("dedupe-action sweep complete", "checklists", result.Checklists, "rows", result.Rows, "closed", result.Closed, "commented", result.Commented, "escalated", result.Escalated, "suppressed", result.Suppressed, "skipped", result.Skipped)
 	}
 }
 
@@ -3233,7 +3278,7 @@ type reviewPlannerGitHub interface {
 }
 
 func planReviewDispatch(cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, logger *slog.Logger) review.DispatchPlan {
-	return planReviewDispatchWith(context.Background(), cfg, actionable, agentMgr, beadStores, nil, logger)
+	return planReviewDispatchWith(context.Background(), cfg, actionable, agentMgr, beadStores, nil, nil, logger)
 }
 
 // reviewBotAuthorRoute is review.bot_authors / bot_author_model /
@@ -3482,7 +3527,13 @@ func anyAnsweredReviewHead(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, logger *slog.Logger) review.DispatchPlan {
+// planReviewDispatchWith plans the cycle's review and fix kicks. fixerHeld,
+// when set, is the one-fixer rule's live read of who else is fixing a PR (a
+// lane worker's claim or a relay's fix dispatch, dashboard
+// Server.ReviewFixerHeld): the resident fixer yields to whoever it names
+// rather than pushing to one branch twice (hivecommons/hive#26253). Nil
+// keeps the old behaviour.
+func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable *github.ActionableResult, agentMgr crux.Runtime, beadStores map[string]*beads.Store, ghr reviewPlannerGitHub, fixerHeld func(repo string, number int) (holder string, held bool), logger *slog.Logger) review.DispatchPlan {
 	if cfg == nil || actionable == nil {
 		return review.DispatchPlan{}
 	}
@@ -3759,6 +3810,10 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		FixerAgent:           cfg.Review.FixerAgent,
 		FixerFallbackAgents:  cfg.Review.EffectiveFixerFallbackAgents(),
 		FixerAvailable:       reviewFixerAvailability(cfg, agentMgr),
+		// One PR, one fixer across the hive's own agents, relays and lane
+		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
+		// lane worker or a relay is fixing right now, read live.
+		FixerHeld: fixerHeld,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being
@@ -3816,6 +3871,15 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		} else if slices.Contains(cfg.Review.EffectiveFixerFallbackAgents(), k.Agent) {
 			logger.Info("review fix routed to fallback fixer", "repo", k.Repo, "pr", k.Number,
 				"primary", cfg.Review.FixerAgent, "agent", k.Agent)
+		}
+	}
+	for _, x := range plan.FixExclusions {
+		if x.Reason == review.FixDispatchExcludedHeldByWorker {
+			// The resident fixer yielded to another channel (a lane worker's
+			// claim or a relay's fix dispatch): worth its own line naming who
+			// holds the PR, next to the routing lines above.
+			logger.Info("review fix deferred: a lane worker or relay holds the PR",
+				"repo", x.Repo, "pr", x.Number, "head", x.HeadSHA, "held_by", x.HeldBy)
 		}
 	}
 	var carryPoster reviewCommentPoster
@@ -4294,8 +4358,16 @@ func auditWithheldReviewFixes(plan review.DispatchPlan, auditor reviewFixAuditor
 				level = slog.LevelInfo
 			}
 		}
+		if x.Reason == review.FixDispatchExcludedHeldByWorker {
+			// Another channel is fixing the PR (a lane worker's claim or a
+			// relay's fix dispatch), so the head is not unattended — not a
+			// fault either (hivecommons/hive#26253).
+			if level == slog.LevelWarn {
+				level = slog.LevelInfo
+			}
+		}
 		logger.Log(context.Background(), level, "review fix dispatch excluded",
-			"repo", x.Repo, "pr", x.Number, "head_sha", x.HeadSHA, "author", x.Author, "reason", x.Reason, "attempts", x.Attempts)
+			"repo", x.Repo, "pr", x.Number, "head_sha", x.HeadSHA, "author", x.Author, "reason", x.Reason, "attempts", x.Attempts, "held_by", x.HeldBy)
 	}
 	for _, w := range plan.WithheldFixes {
 		if w.CarriedFrom != "" {

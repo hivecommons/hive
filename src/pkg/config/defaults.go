@@ -35,15 +35,21 @@ const (
 	// MinClankerLaneClaimTTLS is the floor the loader accepts. Below it a
 	// single slow renewal round trip would lose a claim that is still being
 	// worked, which reads as duplicate work rather than as recovery.
-	MinClankerLaneClaimTTLS           = 15
-	DefaultEvalIntervalMaxS           = 1800
-	DefaultEvalIntervalWebhookS       = 900
-	DefaultWebhookWakeDebounceS       = 10
-	DefaultWebhookWakeMinGapS         = 30
-	DefaultCIFailureKickCooldownS     = 600
-	DefaultMergeTrainStallWarnS       = 3600
-	DefaultConserveIntervalMultiplier = 2
-	DefaultOptionalSweepEveryNCycles  = 1
+	MinClankerLaneClaimTTLS = 15
+	// DefaultClankerLaneHolderBootGraceS is how long after process start a
+	// lane claim holder's missing presence proves nothing, when
+	// hub.clanker_lane_holder_boot_grace_s is unset. Five minutes covers a
+	// relay's reconnect backoff and several worker heartbeats after a hive
+	// upgrade.
+	DefaultClankerLaneHolderBootGraceS = 300
+	DefaultEvalIntervalMaxS            = 1800
+	DefaultEvalIntervalWebhookS        = 900
+	DefaultWebhookWakeDebounceS        = 10
+	DefaultWebhookWakeMinGapS          = 30
+	DefaultCIFailureKickCooldownS      = 600
+	DefaultMergeTrainStallWarnS        = 3600
+	DefaultConserveIntervalMultiplier  = 2
+	DefaultOptionalSweepEveryNCycles   = 1
 )
 
 // DefaultDependencyBotRebaseAfterS is governor.dependency_bot_rebase_after_s

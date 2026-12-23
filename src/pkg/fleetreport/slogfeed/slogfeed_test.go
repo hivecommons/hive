@@ -1212,6 +1212,11 @@ func TestGitHubRateLimitStormLogsWithoutFleetReport(t *testing.T) {
 		// refusal ends at the rate-limit reset and the poller re-reads the PR
 		// next tick, so it belongs with the rate-limited storms.
 		{26336, "failed to fetch PR mergeability", []any{"repo", "utah", "pr", 2305, "error", `Get "https://api.github.com/repos/projectbluefin/utah/pulls/2305": github pacing: request refused below the GitHub API critical reserve (caller hive:enrich_pr_ci, 248 core calls left, critical 250, reset in 1m54s)`}},
+		// hivecommons/hive#26218: below github.api_critical the transport
+		// refuses the stage pass's commit read without reaching GitHub; the
+		// DCO check WARNs once per pass until the reset and self-reported as
+		// unclassified_error_repeated.
+		{26218, "stage labels: dco commit check failed", []any{"repo", "quorum", "pr", 297, "error", `listing commits for hivecommons/quorum#297: Get "https://api.github.com/repos/hivecommons/quorum/pulls/297/commits?per_page=100": github pacing: request refused below the GitHub API critical reserve (caller hive:stage_labels, 248 core calls left, critical 250, reset in 8m59s)`}},
 	}
 	for _, tc := range cases {
 		logger, seen, out := newFeed(t)
@@ -1776,6 +1781,34 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), tc.msg) || !strings.Contains((*seen)[0].diagnostics, tc.detail) {
 				t.Fatalf("lost detail: log=%s observation=%+v", out.String(), (*seen)[0])
+			}
+		})
+	}
+}
+
+// #26231: the issue-activity rollup losing its GitHub connection is a
+// transient fetch; HTTP failures and other hosts stay unclassified.
+func TestIssueActivityTransportDropFeedClass(t *testing.T) {
+	const msg = "issue activity fetch skipped"
+	const reset = `listing issues for flux since 2026-11-10T12:07:18-05:00: Get "https://api.github.com/repos/o/flux/issues?direction=desc&per_page=100&since=2026-11-10T17%3A07%3A18Z&sort=updated&state=all": read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer`
+	for _, tc := range []struct {
+		name, msg, err, class string
+	}{
+		{"connection reset", msg, reset, fleetreport.ClassGitHubFetchTransient},
+		{"unexpected eof", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "unexpected EOF", 1), fleetreport.ClassGitHubFetchTransient},
+		{"timeout", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "context deadline exceeded (Client.Timeout exceeded while awaiting headers)", 1), fleetreport.ClassGitHubFetchTransient},
+		{"other message", "other failure", reset, fleetreport.ClassUnclassifiedRepeated},
+		{"other host", msg, strings.ReplaceAll(reset, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated},
+		{"http status", msg, "listing issues: GET https://api.github.com/repos/o/flux/issues: 500 Internal Server Error []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "repo", "flux", "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) {
+				t.Fatalf("local log lost warning: %s", out.String())
 			}
 		})
 	}
@@ -2504,6 +2537,27 @@ func TestPRGateCanaryWriteTimeoutStaysInLog(t *testing.T) {
 		"error", "POST https://api.github.com/repos/o/r/statuses/abc: 422 No commit found for SHA: abc []")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout pr-gate canary write failure must stay reportable, observed %+v", *seen)
+	}
+}
+
+// #26039: a gate PR re-read that times out posts nothing, and the next event
+// or the backstop sweep covers the head; it is not a hive defect.
+func TestPRGateRereadTimeoutStaysInLog(t *testing.T) {
+	const msg = "pr-gate: could not re-read the PR head, nothing posted"
+	logger, seen, out := newFeed(t)
+	for range 10 {
+		logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035, "error", errors.New("context deadline exceeded"))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("pr-gate re-read timeout was observed for fleet reporting: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	logger.Warn(msg, "repo", "hivecommons/hive", "number", 26035,
+		"error", "GET https://api.github.com/repos/hivecommons/hive/pulls/26035: 404 Not Found []")
+	if len(*seen) != 1 {
+		t.Fatalf("non-timeout pr-gate re-read failure must stay reportable, observed %+v", *seen)
 	}
 }
 

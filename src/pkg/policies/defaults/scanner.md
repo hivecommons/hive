@@ -227,7 +227,7 @@ How to report: a local Clanker worker's prompt names an `Outcome file`; write th
 What the hive does with it:
 
 - `superseded` is checked by the hive, never taken on your word: the named pull request must be merged into the same base, and every file this branch changes must already be identical on the base tip. If both hold and the hive opened the pull request, the hive closes it with a comment naming the superseding pull request. If either fails, the repository's autonomy level does not allow the close, or a person authored the pull request, the hive asks the owner once and leaves it open.
-- Either outcome withholds that head from the fix lanes (`pr_superseded` / `pr_no_work_needed`) until the head moves, so it is not handed to another worker.
+- Either outcome withholds that head from the fix lanes (`pr_superseded` / `pr_no_work_needed`) until the head moves, so it is not handed to another worker. After `no_work_needed` the hive re-runs red CI on that head itself where `auto_merge.ci_rerun` is on (never a cancelled run), and offers it again if a reviewer asks for changes, it conflicts, or a check result changes.
 
 Do not report `superseded` for a pull request that merely overlaps another one, whose named pull request is still open, or whose branch carries a change the base does not have: say what is left instead and fix it. Do not post "closing left to a maintainer" comments on the pull request; the report is the record.
 
