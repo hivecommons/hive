@@ -3,11 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +203,35 @@ func TestOpenPRGuard_UnlinkedIssueIsAdmitted(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25907: a PR that can never merge — a draft, or one
+// carrying a do-not-merge marker — does not refuse a dispatch, exactly as
+// it does not cover the issue: blocking the claim under it would strand
+// the issue forever, the same way a 040 under it does.
+func TestOpenPRGuard_NeverMergePRDoesNotRefuse(t *testing.T) {
+	t0 := time.Now()
+	draft := openPRFixture(7, "Fixes #42", "someone", t0)
+	draft["draft"] = true
+	labelled := openPRFixture(8, "Fixes #42", "someone", t0.Add(time.Minute))
+	labelled["labels"] = []map[string]any{{"name": "do-not-merge/work-in-progress"}}
+	for name, prs := range map[string][]map[string]any{
+		"draft PR":           {draft},
+		"do-not-merge label": {labelled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, obs := newOpenPRGuardServer(t, prs, nil)
+			defer srv.Close()
+			c := newTestClient(t, srv, "o", []string{"r"})
+			got, err := c.IssueDispatchBlockReason(context.Background(), "o/r", 42)
+			if err != nil || got != "" {
+				t.Fatalf("reason = %q, %v; want admitted", got, err)
+			}
+			if len(obs.addedLabels) != 0 {
+				t.Fatalf("labels added = %v, want none", obs.addedLabels)
+			}
+		})
+	}
+}
+
 func TestOpenPRGuard_ConfigOffAdmitsWithoutListing(t *testing.T) {
 	srv, obs := newOpenPRGuardServer(t, []map[string]any{
 		openPRFixture(7, "Fixes #42", "someone", time.Now()),
@@ -342,6 +373,77 @@ func TestOpenPRGuard_NonTransientListingFailureIsNotRetried(t *testing.T) {
 	}
 	if obs.pullsCalls != 1 {
 		t.Fatalf("listing attempts = %d, want 1: a non-transient failure is not retried", obs.pullsCalls)
+	}
+}
+
+// A listing refused for want of time or GitHub API budget is a deferral, not
+// a listing failure: below the GitHub API critical floor the transport
+// refuses every repo's listing the same way, and that refusal warned once
+// per failure window — 16 self-reports in ten minutes on bluefin
+// (hivecommons/hive#26393). Anything else really is a failed listing.
+func TestOpenPRListingDeferred(t *testing.T) {
+	resp := func(code int) *http.Response {
+		return &http.Response{StatusCode: code, Request: &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/x"}}}
+	}
+	// The exact shape bluefin reported: go-github's *url.Error wrapping the
+	// transport's critical-reserve refusal.
+	reserve := &url.Error{Op: "Get", URL: "https://api.github.com/repos/projectbluefin/utah-packages/pulls",
+		Err: &apiBudgetReserveError{msg: "github pacing: request refused below the GitHub API critical reserve (caller hive:open_pr_links, 228 core calls left, critical 250, reset in 16s)"}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"critical reserve refusal", reserve, true},
+		{"transport shed", &url.Error{Op: "Get", URL: "https://api.github.com/x", Err: pacingShedError(PacingLow, time.Minute, 30*time.Second)}, true},
+		{"go-github rate limit", &gh.RateLimitError{Response: resp(http.StatusForbidden)}, true},
+		{"go-github abuse limit", &gh.AbuseRateLimitError{Response: resp(http.StatusForbidden)}, true},
+		{"wrapped reserve refusal", fmt.Errorf("listing open PRs linking o/r#42: %w", reserve), true},
+		{"not found", &gh.ErrorResponse{Response: resp(http.StatusNotFound)}, false},
+		{"permission denied", &gh.ErrorResponse{Response: resp(http.StatusForbidden)}, false},
+		{"server error", &gh.ErrorResponse{Response: resp(http.StatusBadGateway)}, false},
+		{"anything else", errors.New("boom"), false},
+	} {
+		if got := openPRListingDeferred(tc.err); got != tc.want {
+			t.Errorf("%s: openPRListingDeferred = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// hivecommons/hive#26393: below the GitHub API critical floor the transport
+// refuses the guard's listing in place of a response. The guard still fails
+// open — the ledger-backed guards downstream stand — and the deferral is a
+// Debug line, not the Warn that self-reported 16 times in ten minutes on
+// bluefin.
+func TestOpenPRGuard_APICriticalReserveDeferralIsDebugNotWarn(t *testing.T) {
+	shrinkOpenPRLinkRetry(t)
+	srv, obs := newOpenPRGuardServer(t, linkedIssueFixture(), nil)
+	defer srv.Close()
+	c := newTestClient(t, srv, "o", []string{"r"})
+	logs := captureGuardLog(c)
+
+	// A caution window an earlier test left on the shared pacer would pace
+	// the calls the reserve does not refuse.
+	ResetRateLimitPacingForTest()
+	// Arm the critical reserve exactly as bluefin hit it: 228 core calls
+	// left against a critical floor of 250, reset in 16 seconds.
+	now := time.Now()
+	resetRESTAccountingForTest(t, now)
+	armAPIBudgetFloorsForTest(t, 800, 250)
+	RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/o/r/issues", http.StatusOK, coreRateLimitHeader(228, 7200, now.Add(16*time.Second)))
+
+	if _, ok := c.OpenPRLinkGuard(context.Background(), "o/r", 42, nil); ok {
+		t.Fatal("guard refused; want fail-open below the critical reserve")
+	}
+	if obs.pullsCalls != 0 {
+		t.Fatalf("open-PR listings = %d, want 0: the transport refuses the request before the server", obs.pullsCalls)
+	}
+	out := logs.String()
+	if strings.Contains(out, "could not list open PRs") {
+		t.Fatalf("a pacing deferral must not warn:\n%s", out)
+	}
+	if !strings.Contains(out, "listing deferred by api pacing") {
+		t.Fatalf("the refused listing must be reported as a Debug deferral:\n%s", out)
 	}
 }
 

@@ -418,9 +418,9 @@ func (p *GitHubProxy) logUpstreamEvent(level slog.Level, msg string, err error, 
 // timeoutWarnWindow bounds how often the same timeout message logs at WARN.
 const timeoutWarnWindow = 5 * time.Minute
 
-// timeoutWarnMaxKeys bounds the throttle map. Most keys are fixed log
-// messages, but a CONNECT dial-failure key embeds the client-chosen host, so
-// an agent rotating hosts must not grow the map without limit.
+// timeoutWarnMaxKeys bounds the throttle map. Every current key is a fixed
+// string; the cap is a backstop so a future caller-derived key cannot grow
+// the map without limit.
 const timeoutWarnMaxKeys = 256
 
 // logTimeout warns on the first occurrence of a timeout message per window;
@@ -442,7 +442,8 @@ func (p *GitHubProxy) logTimeout(msg string, err error, attrs ...any) {
 // allowTimeoutWarn reports whether key may log at WARN now, and if so starts
 // its timeoutWarnWindow. Inserting a new key first drops entries whose window
 // has elapsed; if fresh entries still fill the map, the oldest is evicted, so
-// a caller-supplied key (the CONNECT host) cannot grow it without bound.
+// the map stays bounded even if a future caller derives keys from request
+// input (every current key is a fixed string; see timeoutWarnMaxKeys).
 func (p *GitHubProxy) allowTimeoutWarn(key string) bool {
 	now := time.Now()
 	p.timeoutWarnMu.Lock()
@@ -550,22 +551,31 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 	return upstream, true
 }
 
+// connectDialTimeoutWarnKey is the single throttle key shared by every CONNECT
+// dial timeout. Keying by host let a spoke whose outbound path was down emit
+// one WARN per host per window, so an agent CLI that dials several hosts
+// reached the self-report threshold anyway (#26274).
+const connectDialTimeoutWarnKey = "proxy: CONNECT dial failed (timeout)"
+
 // logConnectDialFailed logs a failed CONNECT dial. A name that does not
 // resolve is operator configuration (a placeholder or unreachable host), not a
 // proxy defect, so it logs at Debug rather than tripping WARN consumers such as
-// the fleet self-reporter on every attempt. Dial timeouts to one host are
-// throttled the same way: one WARN per timeoutWarnWindow, the rest at Debug, so
-// a burst against one unreachable upstream cannot trip the self-reporter on
-// its own (#22772).
+// the fleet self-reporter on every attempt. Dial timeouts are throttled the
+// same way: one WARN per timeoutWarnWindow across every CONNECT host, the rest
+// at Debug. A timeout says the spoke's network path is down, not that the proxy
+// is broken, and a burst against one unreachable upstream (#22772) or against
+// the several hosts one agent CLI dials (#26274: chatgpt.com and its siblings)
+// must not trip the self-reporter on its own.
 func (p *GitHubProxy) logConnectDialFailed(host string, err error) {
 	class := classifyDialError(err)
 	level := slog.LevelWarn
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
 		level = slog.LevelDebug
-	} else if class == dialErrTimeout && !p.allowTimeoutWarn("proxy: CONNECT dial failed "+host) {
-		// A burst of dial timeouts to one host is an unreachable upstream,
-		// not a proxy defect: one WARN per window, the rest at Debug (#22772).
+	} else if class == dialErrTimeout && !p.allowTimeoutWarn(connectDialTimeoutWarnKey) {
+		// A burst of dial timeouts is an unreachable network path, not a
+		// proxy defect: one WARN per window for all hosts, the rest at Debug
+		// (#22772, #26274).
 		level = slog.LevelDebug
 	}
 	p.logger.Log(context.Background(), level, "proxy: CONNECT dial failed", "host", host, "error_class", class, "error", err)

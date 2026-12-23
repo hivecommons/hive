@@ -1,11 +1,21 @@
 package automerge
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -350,5 +360,77 @@ func TestCommentApprovalSurvivesReviewDismissal(t *testing.T) {
 	}
 	if c.humanChangesRequestedForHead(context.Background(), "acme", "widget", 7, "sha7") {
 		t.Fatal("durable approval read as a change request")
+	}
+}
+
+// hivecommons/hive#26377: below the GitHub API critical floor the transport
+// refuses the self lane's review read without reaching GitHub. That is a
+// budget stand-down, not a defect: it logs at Debug, not Warn (the Warn
+// self-reported 14 times in ten minutes as unclassified_error_repeated), and
+// answers readOK=false so no caller memoises "no change request" for the head.
+func TestSelfLaneReviewReadBelowCriticalReserveIsQuietDeferral(t *testing.T) {
+	hgithub.SetAPIBudgetFloors(800, 250)
+	t.Cleanup(func() {
+		hgithub.SetAPIBudgetFloors(0, 0)
+		hgithub.ResetRateLimitPacingForTest()
+	})
+	now := time.Now()
+	h := http.Header{}
+	h.Set("X-RateLimit-Resource", "core")
+	h.Set("X-RateLimit-Remaining", "244")
+	h.Set("X-RateLimit-Limit", "7200")
+	h.Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(4*time.Minute).Unix(), 10))
+	hgithub.RecordRESTRequest("hive:stage_labels", http.MethodGet, "/repos/acme/widget/pulls/7", http.StatusOK, h)
+
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer srv.Close()
+	c := newAutoMergeSweepClient(srv.URL)
+	var logs bytes.Buffer
+	c.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	reviews, readOK := c.standingTrustedHumanReviewsRead(context.Background(), "acme", "widget", 7)
+	if readOK || len(reviews) != 0 {
+		t.Fatalf("read = (%d reviews, ok=%v), want nothing known below the reserve", len(reviews), readOK)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("refused review read reached GitHub %d times, want 0", n)
+	}
+	out := logs.String()
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("reserve refusal logged at Warn:\n%s", out)
+	}
+	if !strings.Contains(out, "deferred by api pacing") {
+		t.Fatalf("reserve refusal not logged as a deferral:\n%s", out)
+	}
+}
+
+// The deferral classification behind #26377: a pacing shed, a critical-reserve
+// refusal, a GitHub rate limit and a spent deadline are budget stand-downs;
+// anything else is a read the sweep could not explain and must still warn
+// about.
+func TestReviewReadDeferred(t *testing.T) {
+	wrapped := fmt.Errorf("Get %q: %w", "https://api.github.com/repos/acme/widget/pulls/7/reviews?per_page=100", hgithub.ErrPacingShed)
+	reserve := fmt.Errorf("Get %q: %w", "https://api.github.com/repos/acme/widget/pulls/7/reviews?per_page=100", hgithub.ErrAPIBudgetReserve)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"pacing shed", wrapped, true},
+		{"critical reserve refusal", reserve, true},
+		{"github rate limit", &gh.RateLimitError{}, true},
+		{"github abuse rate limit", &gh.AbuseRateLimitError{}, true},
+		{"spent deadline", context.DeadlineExceeded, true},
+		{"cancelled context", context.Canceled, true},
+		{"ordinary failure", errors.New("connection reset by peer"), false},
+	} {
+		if got := reviewReadDeferred(tc.err); got != tc.want {
+			t.Errorf("%s: reviewReadDeferred = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

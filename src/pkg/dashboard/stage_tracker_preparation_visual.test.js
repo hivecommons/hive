@@ -99,15 +99,15 @@ test('original compact pill and connector decorate actual rows with FIFO help an
   assert.deepEqual(rootKeys(rows), [45, 9, 2].map(n => REPO + '/pr#' + n));
   assert.equal(rows[0].key, 'preparation:' + REPO + '/pr#45');
   assert.match(rows[0].html, /ham-train-head ham-train-k3 ham-preparation-head/);
-  assert.match(rows[0].html, /ham-train-chip.*Preparation train · 3 PRs · front: #45/);
+  assert.match(rows[0].html, /ham-train-chip.*Merge train · 3 PRs · front: #45/);
   assert.match(rows[1].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member ham-train-front"/);
   assert.match(rows[2].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member"/);
   assert.match(rows[3].html, /ham-train-last/);
   assert.match(rows[1].html, /data-ham-stage="70"/);
   assert.match(rows[2].html, /data-ham-stage="50"/);
   assert.match(rows[2].html, /CI · checks pending · queued for base refresh behind PR #45 · ticket issued 30m ago/);
-  assert.match(rows[1].html, /Review swarm requested; waiting for a verdict on the current head · preparing base/);
-  assert.match(rows[3].html, /Waiting 2nd for preparation/);
+  assert.match(rows[1].html, /Review swarm requested; waiting for a verdict on the current head · refreshing on the new base/);
+  assert.match(rows[3].html, /merge train · 3rd of 3/);
   assert.doesNotMatch(html, /<li class="ham-preparation|<section|ham-preparation-rail|Preparation owner · unverified|data-ham-train=|overlapping files|Ready for merge/);
   assert.deepEqual(plain(f.data), before);
 });
@@ -201,7 +201,7 @@ test('unrelated rows terminate rails; filtered FIFO gaps use dashed continuation
   rows = render(ctx, f, [f.owner, f.second], [f.owner, f.second]);
   assert.match(rootRow(rows, 2).html, /ham-preparation-gap/);
   assert.match(rows[0].html, /2 of 3 PRs here/);
-  assert.match(rows[0].html, /#9 · Waiting 1st for preparation · hidden by filters/);
+  assert.match(rows[0].html, /#9 · merge train · 2nd of 3 · hidden by filters/);
   assert.deepEqual(rootKeys(rows), [45, 2].map(n => REPO + '/pr#' + n));
 });
 
@@ -209,8 +209,8 @@ test('off-page owner remains truthful in compact header/help with real waiting o
   const { ctx } = load(), f = fixture();
   const rows = render(ctx, f, [f.second], [f.owner, f.second]);
   assert.match(rows[0].html, /1 of 3 PRs here · front: #45/);
-  assert.match(rows[0].html, /#45 · Preparing · another page or collapsed repo/);
-  assert.match(rows[1].html, /Waiting 2nd for preparation/);
+  assert.match(rows[0].html, /#45 · merge train · 1st of 3 · refreshing on the new base · another page or collapsed repo/);
+  assert.match(rows[1].html, /merge train · 3rd of 3/);
   assert.equal(rootKeys(rows).length, 1);
 });
 
@@ -289,7 +289,7 @@ test('unknown predecessor and exact repo/base/head mismatches never fabricate co
     const group = model(ctx, f)[0];
     assert.ok(group.unverified.some(e => e.ticket.number === 9));
     assert.equal(group.waiting[0].position, 0);
-    assert.match(content(render(ctx, f)), /Waiting for preparation · position not yet confirmed/);
+    assert.match(content(render(ctx, f)), /merge train · position not yet confirmed/);
   }
 });
 
@@ -368,7 +368,7 @@ test('real ready/native train attributes and rails remain untouched rather than 
   assert.match(owner.html, /class="ham-row ham-train ham-train-k0"/);
   assert.match(owner.html, /data-ham-train="real-ready"/);
   assert.doesNotMatch(owner.html, /ham-train-k3|ham-preparation-member/);
-  assert.match(owner.html, /preparing base/);
+  assert.match(owner.html, /refreshing on the new base/);
   assert.deepEqual(plain(f.data), before);
   const filter = source('tracker-filter-render');
   assert.match(filter, /stageTrackerNativeQueueSync/);
@@ -401,7 +401,7 @@ test('a lone ticket draws no train header: the owner row keeps its comment and r
   f.data.items = [f.owner];
   let rows = render(ctx, f), html = content(rows);
   assert.deepEqual(rootKeys(rows), [REPO + '/pr#45']);
-  assert.doesNotMatch(html, /ham-preparation-head|Preparation train|0 confirmed PRs/);
+  assert.doesNotMatch(html, /ham-preparation-head|Merge train|0 confirmed PRs/);
   assert.match(html, /ham-preparation-member/);
   assert.match(html, /Recorded first for the base refresh · ticket matches the current open PR snapshot/i);
   rows = render(ctx, f, [], []);
@@ -410,7 +410,7 @@ test('a lone ticket draws no train header: the owner row keeps its comment and r
   f.data.items = [f.owner, f.first];
   html = content(render(ctx, f));
   assert.equal((html.match(/ham-preparation-head/g) || []).length, 1);
-  assert.match(html, /Preparation train · 1 confirmed PRs · recorded front: #45/);
+  assert.match(html, /Merge train · 1 confirmed PRs · recorded front: #45/);
   const issue = { kind: 'issue', repo: REPO, number: 500, stage: 40, linked_prs: [f.owner] };
   f.q.waiting = []; f.data.items = [issue];
   assert.doesNotMatch(content(render(ctx, f)), /ham-preparation-head/);
@@ -421,12 +421,12 @@ test('policy omission adds no preparation; read errors and missing snapshots exp
   render(ctx, f);
   f.data.base_preparation = [];
   assert.doesNotMatch(content(render(ctx, f)), /ham-preparation-head|ham-preparation-member/);
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Waiting for preparation/);
+  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
   delete f.data.base_preparation;
   assert.deepEqual(plain(model(ctx, f)), []);
   f.data.base_preparation = [{ repo: REPO, base_ref: 'v5', state: 'unavailable', message: 'durable snapshot read failed' }];
   const html = content(render(ctx, f));
-  assert.match(html, /Preparation train · unavailable/);
+  assert.match(html, /Merge train · unavailable/);
   assert.match(html, /durable snapshot read failed/);
   assert.doesNotMatch(html, /0 PRs/);
   ctx.stageTrackerPreparationVisualSync(null, [], [], [], NOW);
@@ -436,12 +436,12 @@ test('policy omission adds no preparation; read errors and missing snapshots exp
 test('suppression starts only on actual rendered context, clears on handoff, and rejects changed heads', () => {
   const { ctx } = load(), f = fixture();
   ctx.stageTrackerPreparationVisualSync(f.data, f.data.items, [f.first], [], NOW);
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Waiting for preparation/);
+  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
   ctx.stageTrackerRowHtml(f.first, [], { nowMs: NOW });
   assert.equal(ctx.stageTrackerPreparationChipHtml(f.first), '');
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.second), /Waiting for preparation/);
+  assert.match(ctx.stageTrackerPreparationChipHtml(f.second), /Merge train · waiting behind/);
   f.first.head = 'changed-after-render';
-  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Waiting for preparation/);
+  assert.match(ctx.stageTrackerPreparationChipHtml(f.first), /Merge train · waiting behind/);
 });
 
 test('old CSS/token geometry and accessible styled help are reused; no external prep region, polling or animation', () => {

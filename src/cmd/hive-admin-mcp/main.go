@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -220,28 +221,83 @@ func loadRosterFromEnv() (*roster, error) {
 
 func (p readProvider) handler(name string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := map[string]any{}
-		if req != nil && req.Params != nil && len(req.Params.Arguments) > 0 {
-			if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-				return nil, err
-			}
+		start := time.Now()
+		res, err := p.serveTool(ctx, name, req)
+		logToolCall(name, res, err, time.Since(start))
+		return res, err
+	}
+}
+
+// serveTool is the body of handler: one admin MCP tool call, answered as an
+// MCP result. Failures are answered as IsError results rather than Go errors
+// so the caller sees the scrubbed reason, which is why logToolCall inspects
+// the result and not only the error.
+func (p readProvider) serveTool(ctx context.Context, name string, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	args := map[string]any{}
+	if req != nil && req.Params != nil && len(req.Params.Arguments) > 0 {
+		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+			return nil, err
 		}
-		if name == adminmcp.ToolWritePreview || name == adminmcp.ToolWriteConfirm {
-			data, err := p.callWrite(ctx, name, args)
-			if refusal, ok := adminmcp.HiveRefusalFromError(err); ok {
-				return dataResult(refusal, true)
-			}
-			if err != nil {
-				return textResult(map[string]any{"error": adminmcp.Scrub(err.Error())}, true)
-			}
-			return dataResult(data, false)
+	}
+	if name == adminmcp.ToolWritePreview || name == adminmcp.ToolWriteConfirm {
+		data, err := p.callWrite(ctx, name, args)
+		if refusal, ok := adminmcp.HiveRefusalFromError(err); ok {
+			return dataResult(refusal, true)
 		}
-		data, err := p.Read(ctx, name, args)
 		if err != nil {
-			return textResult(map[string]any{"error": adminmcp.Scrub(p.roster.annotateSkew(err).Error())}, true)
+			return textResult(map[string]any{"error": adminmcp.Scrub(err.Error())}, true)
 		}
 		return dataResult(data, false)
 	}
+	data, err := p.Read(ctx, name, args)
+	if err != nil {
+		return textResult(map[string]any{"error": adminmcp.Scrub(p.roster.annotateSkew(err).Error())}, true)
+	}
+	return dataResult(data, false)
+}
+
+// logToolCall records every tool call the binary answers (#26057): Warn with
+// the scrubbed reason when the call failed — the result carries failures as
+// IsError results, so both shapes count — and Info otherwise. Arguments are
+// never logged; they can carry write payloads. slog's default handler writes
+// to stderr, the channel the stdio transport leaves to the process.
+func logToolCall(tool string, res *mcp.CallToolResult, err error, d time.Duration) {
+	level, msg := slog.LevelInfo, "admin mcp tool call"
+	attrs := []slog.Attr{slog.String("tool", tool), slog.Float64("duration_ms", float64(d.Microseconds())/1000)}
+	if err != nil || (res != nil && res.IsError) {
+		level, msg = slog.LevelWarn, "admin mcp tool call failed"
+		attrs = append(attrs, slog.String("error", callFailureText(res, err)))
+	}
+	slog.Default().LogAttrs(context.Background(), level, msg, attrs...)
+}
+
+// callFailureText is the bounded, scrubbed reason a tool call failed: the Go
+// error when the SDK path raised one, else the IsError result's text (which
+// serveTool already scrubbed).
+func callFailureText(res *mcp.CallToolResult, err error) string {
+	if err != nil {
+		return clipLogText(fmt.Sprint(adminmcp.Scrub(err.Error())))
+	}
+	if res == nil {
+		return ""
+	}
+	for _, c := range res.Content {
+		if text, ok := c.(*mcp.TextContent); ok && text.Text != "" {
+			return clipLogText(text.Text)
+		}
+	}
+	return ""
+}
+
+// logTextMax bounds the reason recorded in one log line; the text is already
+// scrubbed, but a refused payload can still be long.
+const logTextMax = 512
+
+func clipLogText(s string) string {
+	if len(s) <= logTextMax {
+		return s
+	}
+	return s[:logTextMax] + "..."
 }
 
 // unsupportedToolError is raised by the binary itself for a tool its compiled

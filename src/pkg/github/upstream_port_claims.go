@@ -93,6 +93,7 @@ func upstreamPortMentionFromPR(pr *gh.PullRequest, repo string, identity HiveIde
 		ObservedAt:      now,
 		FirstObservedAt: now,
 		ExternalAuthor:  !identity.Matches(author),
+		NeverMerges:     prNeverMerges(pr),
 	}
 	return UpstreamPortMention{Claim: claim, Refs: refs}, true
 }

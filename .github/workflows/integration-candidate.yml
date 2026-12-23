@@ -159,66 +159,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
-      run: |
-        set -euo pipefail
-        if [ "${{ true }}" = true ] &&
-           { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [[ "$GITHUB_REF" != refs/tags/hive-integration/* ]]; }; then
-          echo "::error::Integration candidates require an explicitly dispatched immutable candidate tag"
-          exit 1
-        fi
-        if [ "${{ github.event_name }}" != "pull_request" ]; then
-          echo "run-ci=true" >> "$GITHUB_OUTPUT"
-          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        : > changed-files.txt
-        page=1
-        api_root="${GITHUB_API_URL:-https://api.github.com}"
-        while :; do
-          curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
-          python3 - <<'PYFILES' >> changed-files.txt
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            for item in json.load(f):
-                print(item['filename'])
-        PYFILES
-          count=$(python3 - <<'PYCOUNT'
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            print(len(json.load(f)))
-        PYCOUNT
-        )
-          [ "$count" -lt 100 ] && break
-          page=$((page + 1))
-        done
-        rm -f changed-files-page.json
-        run=false
-        while IFS= read -r path; do
-          case "$path" in
-            CHANGELOG.md|changelog.d/*|src/*|bin/*|config/*|README.md|docs/*|.github/scripts/*|.github/workflows/*|.github/integration-candidate.template.yml)
-              run=true
-              ;;
-          esac
-        done < changed-files.txt
-        echo "run-ci=${run}" >> "$GITHUB_OUTPUT"
-        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
-        # the same kill switch the affected-package selection honors: it
-        # forces the full suite, so it also disables this narrowing.
-        non_code=false
-        if [ "${SELECTION_SWITCH:-}" != off ] &&
-           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
-          non_code=true
-        fi
-        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
-        if [ "$run" = true ]; then
-          if [ "$non_code" = true ]; then
-            echo "Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Push and scheduled runs test it in full."
-          else
-            echo "v2 build-and-test will run."
-          fi
-        else
-          echo "No v2 CI paths changed; build-and-test will be reported as skipped/success."
-        fi
+      run: "set -euo pipefail\nif [ \"${{ true }}\" = true ] &&\n   { [ \"$GITHUB_EVENT_NAME\" != workflow_dispatch ] || [[ \"$GITHUB_REF\" != refs/tags/hive-integration/* ]]; }; then\n  echo \"::error::Integration candidates require an explicitly dispatched immutable candidate tag\"\n  exit 1\nfi\nif [ \"${{ github.event_name }}\" != \"pull_request\" ] && [ \"${{ github.event_name }}\" != \"push\" ]; then\n  echo \"run-ci=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  # The push trigger is unfiltered (see `on:` above) so a\n  # hive-train/** stack ref always gets its required contexts.\n  # Scope comes from the push payload's own per-commit file lists.\n  # Anything the payload cannot prove \u2014 more commits than it\n  # carries (GitHub caps the list), or an update that reports no\n  # commit list at all \u2014 fails toward running the lane; only a ref\n  # created at an already-existing commit (no new commits, nothing\n  # truncated) counts as out of scope.\n  push_classified=0\n  python3 - <<'PYPUSH' > changed-files.txt || push_classified=1\nimport json, os\nwith open(os.environ[\"GITHUB_EVENT_PATH\"], encoding=\"utf-8\") as f:\n    event = json.load(f)\ncommits = event.get(\"commits\") or []\nsize = event.get(\"size\")\nif not isinstance(size, int) or size > len(commits):\n    raise SystemExit(1)\nif not commits and (event.get(\"before\") or \"\").strip(\"0\"):\n    raise SystemExit(1)\nfiles = set()\nfor commit in commits:\n    for key in (\"added\", \"modified\", \"removed\"):\n        files.update(commit.get(key) or [])\nfor path in sorted(files):\n    print(path)\nPYPUSH\n  if [ \"$push_classified\" != 0 ]; then\n    echo \"run-ci=true\" >> \"$GITHUB_OUTPUT\"\n    echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n    exit 0\n  fi\nelse\n  : > changed-files.txt\n  page=1\n  api_root=\"${GITHUB_API_URL:-https://api.github.com}\"\n  while :; do\n    curl -fsSL               -H \"Authorization: Bearer ${GITHUB_TOKEN}\"               -H \"Accept: application/vnd.github+json\"               \"${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}\"               -o changed-files-page.json\n    python3 - <<'PYFILES' >> changed-files.txt\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    for item in json.load(f):\n        print(item['filename'])\nPYFILES\n    count=$(python3 - <<'PYCOUNT'\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    print(len(json.load(f)))\nPYCOUNT\n)\n    [ \"$count\" -lt 100 ] && break\n    page=$((page + 1))\n  done\n  rm -f changed-files-page.json\nfi\nrun=false\nwhile IFS= read -r path; do\n  case \"$path\" in\n    CHANGELOG.md|changelog.d/*|src/*|bin/*|config/*|README.md|docs/*|.github/scripts/*|.github/workflows/*|.github/integration-candidate.template.yml)\n      run=true\n      ;;\n  esac\ndone < changed-files.txt\necho \"run-ci=${run}\" >> \"$GITHUB_OUTPUT\"\n# Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is\n# the same kill switch the affected-package selection honors: it\n# forces the full suite, so it also disables this narrowing.\n# Pull requests only: the classifier is checked out above for PRs,\n# and a push run reports every context through the run-ci verdict\n# above instead (scheduled and merge-queue runs test in full).\nnon_code=false\nif [ \"${{ github.event_name }}\" = \"pull_request\" ] && [ \"${SELECTION_SWITCH:-}\" != off ] &&\n   [ \"$(bash \"$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh\" < changed-files.txt)\" = non-code ]; then\n  non_code=true\nfi\necho \"non-code-diff=${non_code}\" >> \"$GITHUB_OUTPUT\"\nif [ \"$run\" = true ]; then\n  if [ \"$non_code\" = true ]; then\n    echo \"Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Scheduled runs test it in full.\"\n  else\n    echo \"v2 build-and-test will run.\"\n  fi\nelse\n  echo \"No v2 CI paths changed; build-and-test will be reported as skipped/success.\"\nfi\n"
     needs:
     - subject
     if: ${{ always() && needs.subject.result == 'success' && (success()) }}
@@ -243,7 +184,7 @@ jobs:
         NON_CODE: ${{ needs.ci-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push and scheduled runs test it in full."
+          echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -411,20 +352,28 @@ jobs:
       run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
+    - name: create-lxc.sh does not echo the root password (#26048)
+      run: bash deploy/test_create_lxc_secret_hygiene.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
     - name: The hive is the only source of the PR-contents gate (#19040)
       run: bash deploy/test_pr_verifier_advisory.sh
     - name: Supply-chain pin guard
       run: bash deploy/test_supply_chain_pins.sh
+    - name: Clanker autoscaler rules (#26122)
+      run: bash deploy/test_clanker_autoscaler.sh
     - name: Docker release-tag publication policy (#4804)
       run: bash scripts/test-publish-image-tags.sh
     - name: Stable soak promotion policy (#5974)
       run: bash scripts/test-promote-stable.sh
     - name: Issue co-author trailer helper (#6588)
       run: bash scripts/test-issue-coauthor.sh
+    - name: hive-open-pr coauthor seam (#26015)
+      run: bash scripts/test-hive-open-pr-coauthors.sh
     - name: Issue confirm-fixed command (#9746)
       run: bash scripts/test-issue-confirm-fixed.sh
+    - name: Post-merge Refs sweep comments (#26015)
+      run: bash scripts/test-comment-merged-refs.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
     - name: Release merge commit carries a sign-off (#24045)
@@ -433,12 +382,16 @@ jobs:
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
       run: bash scripts/test-compile-changelog.sh
+    - name: Release version derivation (#26015)
+      run: bash scripts/test-derive-release-version.sh
     - name: Changelog fragment guard names the fragment (#24596)
       run: bash scripts/test-check-changelog-fragment.sh
     - name: Release notes extraction fallback (#5934)
       run: bash scripts/test-extract-release-notes.sh
     - name: Release notes size cap under GitHub's body limit
       run: bash scripts/test-release-notes-cap.sh
+    - name: gh quota report formatting (#26015)
+      run: bash scripts/test-gh-quota-report.sh
     - name: Standalone image-reference source of truth (#4206)
       run: bash deploy/test_standalone_image_refs.sh
     - name: Docker-socket containment guard (#3865)
@@ -586,6 +539,9 @@ jobs:
     - name: Every bin/ node test suite is wired into a workflow (#24949)
       working-directory: .
       run: bash bin/test_bin_js_suites_wired.sh
+    - name: Every src/scripts/ test suite is wired into something (#26015)
+      working-directory: .
+      run: bash src/scripts/test-scripts-suites-wired.sh
     name: contract-tests
     env:
       ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
@@ -957,7 +913,7 @@ jobs:
         NON_CODE: ${{ needs.ci-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1047,7 +1003,7 @@ jobs:
         NON_CODE: ${{ needs.ci-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1159,86 +1115,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
-      run: |
-        set -euo pipefail
-        if [ "${{ true }}" = true ] &&
-           { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [[ "$GITHUB_REF" != refs/tags/hive-integration/* ]]; }; then
-          echo "::error::Integration candidates require an explicitly dispatched immutable candidate tag"
-          exit 1
-        fi
-        if [ "${{ github.event_name }}" != "pull_request" ]; then
-          echo "run-tests=true" >> "$GITHUB_OUTPUT"
-          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
-          echo "dashboard-shuffle=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        : > changed-files.txt
-        page=1
-        api_root="${GITHUB_API_URL:-https://api.github.com}"
-        while :; do
-          curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
-          python3 - <<'PYFILES' >> changed-files.txt
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            for item in json.load(f):
-                print(item['filename'])
-        PYFILES
-          count=$(python3 - <<'PYCOUNT'
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            print(len(json.load(f)))
-        PYCOUNT
-        )
-          [ "$count" -lt 100 ] && break
-          page=$((page + 1))
-        done
-        rm -f changed-files-page.json
-        run=false
-        while IFS= read -r path; do
-          case "$path" in
-            src/*|bin/*|config/*|Justfile|dashboard/openapi.json|CHANGELOG.md|changelog.d/*|.github/workflows/*|.github/scripts/*)
-              run=true
-              ;;
-          esac
-        done < changed-files.txt
-        echo "run-tests=${run}" >> "$GITHUB_OUTPUT"
-        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
-        # the same kill switch the affected-package selection honors: it
-        # forces the full suite, so it also disables this narrowing.
-        non_code=false
-        if [ "${SELECTION_SWITCH:-}" != off ] &&
-           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
-          non_code=true
-        fi
-        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
-        # The dashboard shuffle lane exists to catch order-dependence a
-        # change to pkg/dashboard (or the shared harness it runs on) can
-        # introduce. A PR touching none of those paths cannot move it, and
-        # every push, merge-queue and scheduled run still shuffles in full.
-        # Non-Go assets (html/js/css/json) cannot change test order; the
-        # normal dashboard shards still run them via affected selection.
-        shuffle=false
-        if [ "${SELECTION_SWITCH:-}" = off ]; then
-          shuffle=true
-        else
-          while IFS= read -r path; do
-            case "$path" in
-              src/pkg/dashboard/*.go|src/pkg/dashboard/*/*.go|src/pkg/dashboard/testdata/*|dashboard/*.go|dashboard/*/*.go|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml)
-                shuffle=true
-                ;;
-            esac
-          done < changed-files.txt
-        fi
-        echo "dashboard-shuffle=${shuffle}" >> "$GITHUB_OUTPUT"
-        if [ "$run" = true ]; then
-          if [ "$non_code" = true ]; then
-            echo "Diff touches only non-code paths; the Go test and coverage lanes will report success without running. Push and scheduled runs test it in full."
-          else
-            echo "v2 test/coverage gates will run real shards."
-          fi
-        else
-          echo "No v2 test paths changed; required test/coverage contexts will report success without shards."
-        fi
+      run: "set -euo pipefail\nif [ \"${{ true }}\" = true ] &&\n   { [ \"$GITHUB_EVENT_NAME\" != workflow_dispatch ] || [[ \"$GITHUB_REF\" != refs/tags/hive-integration/* ]]; }; then\n  echo \"::error::Integration candidates require an explicitly dispatched immutable candidate tag\"\n  exit 1\nfi\nif [ \"${{ github.event_name }}\" != \"pull_request\" ] && [ \"${{ github.event_name }}\" != \"push\" ]; then\n  echo \"run-tests=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n  echo \"dashboard-shuffle=true\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  # The push trigger is unfiltered (see `on:` above) so a\n  # hive-train/** stack ref always gets its required contexts.\n  # Scope comes from the push payload's own per-commit file lists.\n  # Anything the payload cannot prove \u2014 more commits than it\n  # carries (GitHub caps the list), or an update that reports no\n  # commit list at all \u2014 fails toward running the suite; only a\n  # ref created at an already-existing commit (no new commits,\n  # nothing truncated) counts as out of scope.\n  push_classified=0\n  python3 - <<'PYPUSH' > changed-files.txt || push_classified=1\nimport json, os\nwith open(os.environ[\"GITHUB_EVENT_PATH\"], encoding=\"utf-8\") as f:\n    event = json.load(f)\ncommits = event.get(\"commits\") or []\nsize = event.get(\"size\")\nif not isinstance(size, int) or size > len(commits):\n    raise SystemExit(1)\nif not commits and (event.get(\"before\") or \"\").strip(\"0\"):\n    raise SystemExit(1)\nfiles = set()\nfor commit in commits:\n    for key in (\"added\", \"modified\", \"removed\"):\n        files.update(commit.get(key) or [])\nfor path in sorted(files):\n    print(path)\nPYPUSH\n  if [ \"$push_classified\" != 0 ]; then\n    echo \"run-tests=true\" >> \"$GITHUB_OUTPUT\"\n    echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n    echo \"dashboard-shuffle=true\" >> \"$GITHUB_OUTPUT\"\n    exit 0\n  fi\nelse\n  : > changed-files.txt\n  page=1\n  api_root=\"${GITHUB_API_URL:-https://api.github.com}\"\n  while :; do\n    curl -fsSL               -H \"Authorization: Bearer ${GITHUB_TOKEN}\"               -H \"Accept: application/vnd.github+json\"               \"${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}\"               -o changed-files-page.json\n    python3 - <<'PYFILES' >> changed-files.txt\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    for item in json.load(f):\n        print(item['filename'])\nPYFILES\n    count=$(python3 - <<'PYCOUNT'\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    print(len(json.load(f)))\nPYCOUNT\n)\n    [ \"$count\" -lt 100 ] && break\n    page=$((page + 1))\n  done\n  rm -f changed-files-page.json\nfi\nrun=false\nwhile IFS= read -r path; do\n  case \"$path\" in\n    src/*|bin/*|config/*|Justfile|dashboard/openapi.json|CHANGELOG.md|changelog.d/*|.github/workflows/*|.github/scripts/*)\n      run=true\n      ;;\n  esac\ndone < changed-files.txt\necho \"run-tests=${run}\" >> \"$GITHUB_OUTPUT\"\n# Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is\n# the same kill switch the affected-package selection honors: it\n# forces the full suite, so it also disables this narrowing.\n# Pull requests only: the classifier is checked out above for PRs,\n# and a push run reports every context through the run-tests\n# verdict above instead (scheduled and merge-queue runs test in\n# full).\nnon_code=false\nif [ \"${{ github.event_name }}\" = \"pull_request\" ] && [ \"${SELECTION_SWITCH:-}\" != off ] &&\n   [ \"$(bash \"$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh\" < changed-files.txt)\" = non-code ]; then\n  non_code=true\nfi\necho \"non-code-diff=${non_code}\" >> \"$GITHUB_OUTPUT\"\n# The dashboard shuffle lane exists to catch order-dependence a\n# change to pkg/dashboard (or the shared harness it runs on) can\n# introduce. A PR touching none of those paths cannot move it, and\n# every merge-queue and scheduled run still shuffles in full.\n# Non-Go assets (html/js/css/json) cannot change test order; the\n# normal dashboard shards still run them via affected selection.\n# Push runs shuffle in full too: the shuffle question is about the\n# tree under test, and a push that reaches here is in scope.\nshuffle=false\nif [ \"${{ github.event_name }}\" != \"pull_request\" ] || [ \"${SELECTION_SWITCH:-}\" = off ]; then\n  shuffle=true\nelse\n  while IFS= read -r path; do\n    case \"$path\" in\n      src/pkg/dashboard/*.go|src/pkg/dashboard/*/*.go|src/pkg/dashboard/testdata/*|dashboard/*.go|dashboard/*/*.go|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml)\n        shuffle=true\n        ;;\n    esac\n  done < changed-files.txt\nfi\necho \"dashboard-shuffle=${shuffle}\" >> \"$GITHUB_OUTPUT\"\nif [ \"$run\" = true ]; then\n  if [ \"$non_code\" = true ]; then\n    echo \"Diff touches only non-code paths; the Go test and coverage lanes will report success without running. Scheduled runs test it in full.\"\n  else\n    echo \"v2 test/coverage gates will run real shards.\"\n  fi\nelse\n  echo \"No v2 test paths changed; required test/coverage contexts will report success without shards.\"\nfi\n"
     needs:
     - subject
     if: ${{ always() && needs.subject.result == 'success' && (success()) }}
@@ -1278,10 +1155,10 @@ jobs:
         NON_CODE: ${{ needs.tests-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: pkg/hub is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Non-code diff: pkg/hub is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
-          echo "Affected-package selection: pkg/hub is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Affected-package selection: pkg/hub is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1526,10 +1403,10 @@ jobs:
           *) RUN_LANE=true ;;
         esac
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: $PKG is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Non-code diff: $PKG is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
-          echo "Affected-package selection: $PKG is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Affected-package selection: $PKG is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -1719,10 +1596,10 @@ jobs:
         NON_CODE: ${{ needs.tests-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: crux/agent is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Non-code diff: crux/agent is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
-          echo "Affected-package selection: crux/agent is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Affected-package selection: crux/agent is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -2005,7 +1882,7 @@ jobs:
         # has anything to test regardless of what the dependency analysis
         # selected (it fails closed to the full suite for out-of-src paths).
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no Go package is affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Non-code diff: no Go package is affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         # When selection is partial and this bucket has no packages, the shard
         # has nothing to do; report success without running tests. This is the
@@ -2013,7 +1890,7 @@ jobs:
         # affected packages in this bucket (e.g. a workflow-only or docs-only PR
         # whose changed files map to other lanes).
         elif [ "$SELECTION" = partial ] && [ -z "$PKGS" ]; then
-          echo "Affected-package selection: no affected package landed in this bucket; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Affected-package selection: no affected package landed in this bucket; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           # Any other case runs the lane. This includes:
@@ -2208,10 +2085,10 @@ jobs:
         SHUFFLE_SCOPE: ${{ needs.tests-required-context-scope.outputs.dashboard-shuffle }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Non-code diff: pkg/dashboard is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         elif [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
-          echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
+          echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         elif [ "$SHUFFLE_SCOPE" = false ]; then
           echo "Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; reporting success without the shuffled run. Push, merge-queue and scheduled runs shuffle in full."
@@ -2401,7 +2278,7 @@ jobs:
         RUN_DASHBOARD: ${{ needs.tests-list-packages.outputs.run-dashboard }}
         RUN_SCHEDULER: ${{ needs.tests-list-packages.outputs.run-scheduler }}
         RUN_GITHUB: ${{ needs.tests-list-packages.outputs.run-github }}
-      run: "set -euo pipefail\n\nif [ \"${SCOPE_RESULT:-}\" != success ]; then\n  echo \"::error::required-context-scope failed; refusing to report test success without a diff verdict\"\n  exit 1\nfi\n\nif [ \"${RUN_TESTS:-}\" != true ]; then\n  echo \"No v2 test paths changed; reporting required test context success without running shards.\"\n  exit 0\nfi\n\n# Non-code diff classification: every shard above still ran and\n# reported success (the skip happens at step level inside each\n# shard, never at job level), so the fail-closed result check below\n# is unchanged. This line makes the skip auditable from the\n# aggregate log.\nif [ \"${NON_CODE_DIFF:-}\" = true ]; then\n  echo \"Non-code diff: every Go shard reported success without testing; push and scheduled runs test it in full.\"\nfi\n\nif [ \"${SHUFFLE_SCOPE:-}\" = false ]; then\n  echo \"Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; test-dashboard-shuffle reported success without running. Push, merge-queue and scheduled runs shuffle in full.\"\nfi\n\n# Lanes with nothing selected still ran (and succeeded) \u2014 see the\n# Affected-package selection step in each shard \u2014 so the fail-closed\n# result check below is unchanged by selection.\necho \"Go test selection: ${SELECTION:-<missing>} (partial = affected packages only on this PR; push and scheduled runs are always full)\"\n# Crux boundary filter (#13536): the lanes allowed to report success\n# without testing are exactly those whose run flag list-packages set\n# to false. Print that allowlist here so the verdict is auditable\n# from the aggregate log; a lane absent from it that did not test\n# would have failed its own selection step logic, and any shard\n# result other than success still fails this job below.\nif [ \"${SELECTION:-}\" = partial ]; then\n  allow=()\n  [ \"${RUN_HUB:-true}\" = false ] && allow+=(test-hub)\n  [ \"${RUN_AGENT:-true}\" = false ] && allow+=(test-agent)\n  [ \"${RUN_DASHBOARD:-true}\" = false ] && allow+=(test-dashboard-shuffle \"test-sliced (dashboard)\")\n  [ \"${RUN_SCHEDULER:-true}\" = false ] && allow+=(\"test-sliced (scheduler)\")\n  [ \"${RUN_GITHUB:-true}\" = false ] && allow+=(\"test-sliced (github)\")\n  echo \"Crux scope: ${CRUX_SCOPE:-<missing>}; lanes allowed to succeed without testing: ${allow[*]:-<none>}\"\nfi\n\nshard_names=(\n  list-packages\n  test-hub\n  test-sliced\n  test-agent\n  test-rest\n  test-dashboard-shuffle\n)\nshard_results=(\n  \"${LIST_PACKAGES_RESULT:-}\"\n  \"${TEST_HUB_RESULT:-}\"\n  \"${TEST_SLICED_RESULT:-}\"\n  \"${TEST_AGENT_RESULT:-}\"\n  \"${TEST_REST_RESULT:-}\"\n  \"${TEST_DASHBOARD_SHUFFLE_RESULT:-}\"\n)\n\nfailures=()\nskipped=()\ncancelled=()\nunknown=()\n\nfor i in \"${!shard_names[@]}\"; do\n  name=${shard_names[$i]}\n  result=${shard_results[$i]}\n  printf '%-23s %s\\n' \"${name}:\" \"${result:-<missing>}\"\n  case \"$result\" in\n    success) ;;\n    failure) failures+=(\"$name\") ;;\n    skipped) skipped+=(\"$name\") ;;\n    cancelled) cancelled+=(\"$name\") ;;\n    *) unknown+=(\"$name=${result:-<missing>}\") ;;\n  esac\ndone\n\njoin_by_comma() {\n  local IFS=', '\n  echo \"$*\"\n}\n\nappend_summary() {\n  if [ -n \"${GITHUB_STEP_SUMMARY:-}\" ]; then\n    {\n      echo \"## v2 shard aggregate\"\n      echo \"\"\n      echo \"$1\"\n    } >> \"$GITHUB_STEP_SUMMARY\"\n  fi\n}\n\nif [ \"${#failures[@]}\" -gt 0 ] || [ \"${#skipped[@]}\" -gt 0 ] || [ \"${#unknown[@]}\" -gt 0 ]; then\n  if [ \"${#failures[@]}\" -gt 0 ]; then\n    echo \"::error::Failing shard(s): $(join_by_comma \"${failures[@]}\")\"\n  fi\n  if [ \"${#skipped[@]}\" -gt 0 ]; then\n    echo \"::error::Skipped shard(s): $(join_by_comma \"${skipped[@]}\"). A skipped shard means tests may not have run.\"\n  fi\n  if [ \"${#unknown[@]}\" -gt 0 ]; then\n    echo \"::error::Unknown shard result(s): $(join_by_comma \"${unknown[@]}\")\"\n  fi\n  if [ \"${#cancelled[@]}\" -gt 0 ]; then\n  echo \"::error::Candidate shards must all complete\"; exit 1\n    echo \"Cancelled shard(s) were also present: $(join_by_comma \"${cancelled[@]}\"). They are not treated as infrastructure-only because another shard failed, skipped, or reported an unknown state.\"\n  fi\n  append_summary \"\u274C At least one shard failed, skipped, or reported an unknown state. Cancelled shards, if any, were not allowed to mask that result.\"\n  exit 1\nfi\n\nif [ \"${#cancelled[@]}\" -gt 0 ]; then\n  echo \"::error::Candidate shards must all complete\"; exit 1\n  message=\"Infrastructure cancellation: shard(s) did not complete: $(join_by_comma \"${cancelled[@]}\"). No test failure was observed, but this run is not complete test evidence for those shard(s).\"\n  echo \"::warning title=Infrastructure cancellation::$message\"\n  append_summary \"\u26A0\uFE0F $message\"\n  exit 0\nfi\n\nappend_summary \"\u2705 All shards succeeded.\"\necho \"All shards succeeded.\"\n"
+      run: "set -euo pipefail\n\nif [ \"${SCOPE_RESULT:-}\" != success ]; then\n  echo \"::error::required-context-scope failed; refusing to report test success without a diff verdict\"\n  exit 1\nfi\n\nif [ \"${RUN_TESTS:-}\" != true ]; then\n  echo \"No v2 test paths changed; reporting required test context success without running shards.\"\n  exit 0\nfi\n\n# Non-code diff classification: every shard above still ran and\n# reported success (the skip happens at step level inside each\n# shard, never at job level), so the fail-closed result check below\n# is unchanged. This line makes the skip auditable from the\n# aggregate log.\nif [ \"${NON_CODE_DIFF:-}\" = true ]; then\n  echo \"Non-code diff: every Go shard reported success without testing; scheduled runs test it in full.\"\nfi\n\nif [ \"${SHUFFLE_SCOPE:-}\" = false ]; then\n  echo \"Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; test-dashboard-shuffle reported success without running. Push, merge-queue and scheduled runs shuffle in full.\"\nfi\n\n# Lanes with nothing selected still ran (and succeeded) \u2014 see the\n# Affected-package selection step in each shard \u2014 so the fail-closed\n# result check below is unchanged by selection.\necho \"Go test selection: ${SELECTION:-<missing>} (partial = affected packages only on this PR; push and scheduled runs are always full)\"\n# Crux boundary filter (#13536): the lanes allowed to report success\n# without testing are exactly those whose run flag list-packages set\n# to false. Print that allowlist here so the verdict is auditable\n# from the aggregate log; a lane absent from it that did not test\n# would have failed its own selection step logic, and any shard\n# result other than success still fails this job below.\nif [ \"${SELECTION:-}\" = partial ]; then\n  allow=()\n  [ \"${RUN_HUB:-true}\" = false ] && allow+=(test-hub)\n  [ \"${RUN_AGENT:-true}\" = false ] && allow+=(test-agent)\n  [ \"${RUN_DASHBOARD:-true}\" = false ] && allow+=(test-dashboard-shuffle \"test-sliced (dashboard)\")\n  [ \"${RUN_SCHEDULER:-true}\" = false ] && allow+=(\"test-sliced (scheduler)\")\n  [ \"${RUN_GITHUB:-true}\" = false ] && allow+=(\"test-sliced (github)\")\n  echo \"Crux scope: ${CRUX_SCOPE:-<missing>}; lanes allowed to succeed without testing: ${allow[*]:-<none>}\"\nfi\n\nshard_names=(\n  list-packages\n  test-hub\n  test-sliced\n  test-agent\n  test-rest\n  test-dashboard-shuffle\n)\nshard_results=(\n  \"${LIST_PACKAGES_RESULT:-}\"\n  \"${TEST_HUB_RESULT:-}\"\n  \"${TEST_SLICED_RESULT:-}\"\n  \"${TEST_AGENT_RESULT:-}\"\n  \"${TEST_REST_RESULT:-}\"\n  \"${TEST_DASHBOARD_SHUFFLE_RESULT:-}\"\n)\n\nfailures=()\nskipped=()\ncancelled=()\nunknown=()\n\nfor i in \"${!shard_names[@]}\"; do\n  name=${shard_names[$i]}\n  result=${shard_results[$i]}\n  printf '%-23s %s\\n' \"${name}:\" \"${result:-<missing>}\"\n  case \"$result\" in\n    success) ;;\n    failure) failures+=(\"$name\") ;;\n    skipped) skipped+=(\"$name\") ;;\n    cancelled) cancelled+=(\"$name\") ;;\n    *) unknown+=(\"$name=${result:-<missing>}\") ;;\n  esac\ndone\n\njoin_by_comma() {\n  local IFS=', '\n  echo \"$*\"\n}\n\nappend_summary() {\n  if [ -n \"${GITHUB_STEP_SUMMARY:-}\" ]; then\n    {\n      echo \"## v2 shard aggregate\"\n      echo \"\"\n      echo \"$1\"\n    } >> \"$GITHUB_STEP_SUMMARY\"\n  fi\n}\n\nif [ \"${#failures[@]}\" -gt 0 ] || [ \"${#skipped[@]}\" -gt 0 ] || [ \"${#unknown[@]}\" -gt 0 ]; then\n  if [ \"${#failures[@]}\" -gt 0 ]; then\n    echo \"::error::Failing shard(s): $(join_by_comma \"${failures[@]}\")\"\n  fi\n  if [ \"${#skipped[@]}\" -gt 0 ]; then\n    echo \"::error::Skipped shard(s): $(join_by_comma \"${skipped[@]}\"). A skipped shard means tests may not have run.\"\n  fi\n  if [ \"${#unknown[@]}\" -gt 0 ]; then\n    echo \"::error::Unknown shard result(s): $(join_by_comma \"${unknown[@]}\")\"\n  fi\n  if [ \"${#cancelled[@]}\" -gt 0 ]; then\n  echo \"::error::Candidate shards must all complete\"; exit 1\n    echo \"Cancelled shard(s) were also present: $(join_by_comma \"${cancelled[@]}\"). They are not treated as infrastructure-only because another shard failed, skipped, or reported an unknown state.\"\n  fi\n  append_summary \"\u274C At least one shard failed, skipped, or reported an unknown state. Cancelled shards, if any, were not allowed to mask that result.\"\n  exit 1\nfi\n\nif [ \"${#cancelled[@]}\" -gt 0 ]; then\n  echo \"::error::Candidate shards must all complete\"; exit 1\n  message=\"Infrastructure cancellation: shard(s) did not complete: $(join_by_comma \"${cancelled[@]}\"). No test failure was observed, but this run is not complete test evidence for those shard(s).\"\n  echo \"::warning title=Infrastructure cancellation::$message\"\n  append_summary \"\u26A0\uFE0F $message\"\n  exit 0\nfi\n\nappend_summary \"\u2705 All shards succeeded.\"\necho \"All shards succeeded.\"\n"
     name: test
     env:
       CGO_ENABLED: '1'
@@ -2410,7 +2287,7 @@ jobs:
       ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   tests-coverage:
-    if: ${{ always() && needs.subject.result == 'success' && (always() && (true || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-gate/')))) }}
+    if: ${{ always() && needs.subject.result == 'success' && (always() && (true || github.event_name == 'merge_group' || (github.event_name == 'push' && startsWith(github.ref_name, 'hive-train/')) || (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-gate/')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
@@ -2444,10 +2321,10 @@ jobs:
         NON_CODE: ${{ needs.tests-required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no Go code changed, so no shard produced a profile; no coverage to score. Push and scheduled runs score the full suite."
+          echo "Non-code diff: no Go code changed, so no shard produced a profile; no coverage to score. Scheduled runs score the full suite."
           echo "score=false" >> "$GITHUB_OUTPUT"
         elif [ "$SELECTION" = partial ] && [ -z "${SELECTED// /}" ]; then
-          echo "Affected-package selection chose no Go package; no coverage to score. Push and scheduled runs score the full suite."
+          echo "Affected-package selection chose no Go package; no coverage to score. Scheduled runs score the full suite."
           echo "score=false" >> "$GITHUB_OUTPUT"
         else
           echo "Coverage scoring: ${SELECTION:-<missing>} selection."
@@ -2562,76 +2439,7 @@ jobs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
         PER_JOB_SCOPE: ${{ '' }}
-      run: |
-        set -euo pipefail
-        if [ "${{ true }}" = true ] &&
-           { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [[ "$GITHUB_REF" != refs/tags/hive-integration/* ]]; }; then
-          echo "::error::Integration candidates require an explicitly dispatched immutable candidate tag"
-          exit 1
-        fi
-        if [ "${{ github.event_name }}" != "pull_request" ]; then
-          echo "run-go-security=true" >> "$GITHUB_OUTPUT"
-          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        : > changed-files.txt
-        : > changed-files-status.txt
-        page=1
-        api_root="${GITHUB_API_URL:-https://api.github.com}"
-        while :; do
-          curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
-          python3 - <<'PYFILES' >> changed-files.txt
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            for item in json.load(f):
-                print(item['filename'])
-                with open('changed-files-status.txt', 'a', encoding='utf-8') as g:
-                    g.write(item['status'] + '\t' + item['filename'] + '\n')
-        PYFILES
-          count=$(python3 - <<'PYCOUNT'
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            print(len(json.load(f)))
-        PYCOUNT
-        )
-          [ "$count" -lt 100 ] && break
-          page=$((page + 1))
-        done
-        rm -f changed-files-page.json
-        run=false
-        while IFS= read -r path; do
-          case "$path" in
-            CHANGELOG.md|changelog.d/*|src/*|NOTICE|.github/workflows/*|.github/scripts/*|.github/release-lines.yml)
-              run=true
-              ;;
-          esac
-        done < changed-files.txt
-        echo "run-go-security=${run}" >> "$GITHUB_OUTPUT"
-        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
-        # the same kill switch the affected-package selection honors: it
-        # forces the full suite, so it also disables this narrowing.
-        non_code=false
-        if [ "${SELECTION_SWITCH:-}" != off ] &&
-           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
-          non_code=true
-        fi
-        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
-        # Per-job scope: same kill switch, fail closed (any error leaves the
-        # outputs empty, which runs every job).
-        if [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
-           verdicts=$(python3 "$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py" < changed-files-status.txt); then
-          while IFS== read -r job verdict; do
-            echo "scope-${job}=${verdict}" >> "$GITHUB_OUTPUT"
-            echo "scope ${job}: ${verdict}"
-          done <<< "$verdicts"
-        fi
-        if [ "$non_code" = true ]; then
-          echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
-        elif [ "$run" = true ]; then
-          echo "Go security checks will run real scans."
-        else
-          echo "No Go security paths changed; required scan contexts will be skipped/success."
-        fi
+      run: "set -euo pipefail\nif [ \"${{ true }}\" = true ] &&\n   { [ \"$GITHUB_EVENT_NAME\" != workflow_dispatch ] || [[ \"$GITHUB_REF\" != refs/tags/hive-integration/* ]]; }; then\n  echo \"::error::Integration candidates require an explicitly dispatched immutable candidate tag\"\n  exit 1\nfi\nif [ \"${{ github.event_name }}\" != \"pull_request\" ] && [ \"${{ github.event_name }}\" != \"push\" ]; then\n  echo \"run-go-security=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  # The push trigger is unfiltered (see `on:` above) so a\n  # hive-train/** stack ref always gets its required contexts.\n  # Scope comes from the push payload's own per-commit file lists.\n  # Anything the payload cannot prove \u2014 more commits than it\n  # carries (GitHub caps the list), or an update that reports no\n  # commit list at all \u2014 fails toward running the scans; only a\n  # ref created at an already-existing commit (no new commits,\n  # nothing truncated) counts as out of scope.\n  push_classified=0\n  python3 - <<'PYPUSH' > changed-files.txt || push_classified=1\nimport json, os\nwith open(os.environ[\"GITHUB_EVENT_PATH\"], encoding=\"utf-8\") as f:\n    event = json.load(f)\ncommits = event.get(\"commits\") or []\nsize = event.get(\"size\")\nif not isinstance(size, int) or size > len(commits):\n    raise SystemExit(1)\nif not commits and (event.get(\"before\") or \"\").strip(\"0\"):\n    raise SystemExit(1)\nfiles = set()\nfor commit in commits:\n    for key in (\"added\", \"modified\", \"removed\"):\n        files.update(commit.get(key) or [])\nfor path in sorted(files):\n    print(path)\nPYPUSH\n  if [ \"$push_classified\" != 0 ]; then\n    echo \"run-go-security=true\" >> \"$GITHUB_OUTPUT\"\n    echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n    exit 0\n  fi\nelse\n  : > changed-files.txt\n  : > changed-files-status.txt\n  page=1\n  api_root=\"${GITHUB_API_URL:-https://api.github.com}\"\n  while :; do\n    curl -fsSL               -H \"Authorization: Bearer ${GITHUB_TOKEN}\"               -H \"Accept: application/vnd.github+json\"               \"${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}\"               -o changed-files-page.json\n    python3 - <<'PYFILES' >> changed-files.txt\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    for item in json.load(f):\n        print(item['filename'])\n        with open('changed-files-status.txt', 'a', encoding='utf-8') as g:\n            g.write(item['status'] + '\\t' + item['filename'] + '\\n')\nPYFILES\n    count=$(python3 - <<'PYCOUNT'\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    print(len(json.load(f)))\nPYCOUNT\n)\n    [ \"$count\" -lt 100 ] && break\n    page=$((page + 1))\n  done\n  rm -f changed-files-page.json\nfi\nrun=false\nwhile IFS= read -r path; do\n  case \"$path\" in\n    CHANGELOG.md|changelog.d/*|src/*|NOTICE|.github/workflows/*|.github/scripts/*|.github/release-lines.yml)\n      run=true\n      ;;\n  esac\ndone < changed-files.txt\necho \"run-go-security=${run}\" >> \"$GITHUB_OUTPUT\"\n# Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is\n# the same kill switch the affected-package selection honors: it\n# forces the full suite, so it also disables this narrowing.\n# Pull requests only: the classifier is checked out above for PRs,\n# and a push run reports every context through the run-go-security\n# verdict above instead (scheduled and merge-queue runs scan in\n# full).\nnon_code=false\nif [ \"${{ github.event_name }}\" = \"pull_request\" ] && [ \"${SELECTION_SWITCH:-}\" != off ] &&\n   [ \"$(bash \"$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh\" < changed-files.txt)\" = non-code ]; then\n  non_code=true\nfi\necho \"non-code-diff=${non_code}\" >> \"$GITHUB_OUTPUT\"\n# Per-job scope: same kill switch, fail closed (any error leaves the\n# outputs empty, which runs every job). Pull requests only, like the\n# non-code classification above: a push run leaves the outputs\n# empty, which runs every scan job.\nif [ \"${{ github.event_name }}\" = \"pull_request\" ] && [ \"$non_code\" != true ] && [ \"${SELECTION_SWITCH:-}\" != off ] && [ \"${PER_JOB_SCOPE:-}\" != off ] &&\n   verdicts=$(python3 \"$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py\" < changed-files-status.txt); then\n  while IFS== read -r job verdict; do\n    echo \"scope-${job}=${verdict}\" >> \"$GITHUB_OUTPUT\"\n    echo \"scope ${job}: ${verdict}\"\n  done <<< \"$verdicts\"\nfi\nif [ \"$non_code\" = true ]; then\n  echo \"Diff touches only non-code paths; the Go scan jobs will be skipped/success. Scheduled runs scan it in full.\"\nelif [ \"$run\" = true ]; then\n  echo \"Go security checks will run real scans.\"\nelse\n  echo \"No Go security paths changed; required scan contexts will be skipped/success.\"\nfi\n"
     needs:
     - subject
     if: ${{ always() && needs.subject.result == 'success' && (success()) }}
