@@ -224,6 +224,9 @@ jobs:
     - name: Vet
       if: steps.select.outputs.run == 'true'
       run: go vet ./... ./crux/...
+    - name: Vet the integration-tagged e2e suite (#26082)
+      if: steps.select.outputs.run == 'true'
+      run: go vet -tags integration ./test/...
     - name: Price table staleness guard
       if: steps.select.outputs.run == 'true'
       run: go run ./internal/tools/pricetable --check-age 60
@@ -268,20 +271,28 @@ jobs:
       run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
+    - name: create-lxc.sh does not echo the root password (#26048)
+      run: bash deploy/test_create_lxc_secret_hygiene.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
     - name: The hive is the only source of the PR-contents gate (#19040)
       run: bash deploy/test_pr_verifier_advisory.sh
     - name: Supply-chain pin guard
       run: bash deploy/test_supply_chain_pins.sh
+    - name: Clanker autoscaler rules (#26122)
+      run: bash deploy/test_clanker_autoscaler.sh
     - name: Docker release-tag publication policy (#4804)
       run: bash scripts/test-publish-image-tags.sh
     - name: Stable soak promotion policy (#5974)
       run: bash scripts/test-promote-stable.sh
     - name: Issue co-author trailer helper (#6588)
       run: bash scripts/test-issue-coauthor.sh
+    - name: hive-open-pr coauthor seam (#26015)
+      run: bash scripts/test-hive-open-pr-coauthors.sh
     - name: Issue confirm-fixed command (#9746)
       run: bash scripts/test-issue-confirm-fixed.sh
+    - name: Post-merge Refs sweep comments (#26015)
+      run: bash scripts/test-comment-merged-refs.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
     - name: Release merge commit carries a sign-off (#24045)
@@ -290,12 +301,16 @@ jobs:
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
       run: bash scripts/test-compile-changelog.sh
+    - name: Release version derivation (#26015)
+      run: bash scripts/test-derive-release-version.sh
     - name: Changelog fragment guard names the fragment (#24596)
       run: bash scripts/test-check-changelog-fragment.sh
     - name: Release notes extraction fallback (#5934)
       run: bash scripts/test-extract-release-notes.sh
     - name: Release notes size cap under GitHub's body limit
       run: bash scripts/test-release-notes-cap.sh
+    - name: gh quota report formatting (#26015)
+      run: bash scripts/test-gh-quota-report.sh
     - name: Standalone image-reference source of truth (#4206)
       run: bash deploy/test_standalone_image_refs.sh
     - name: Docker-socket containment guard (#3865)
@@ -443,6 +458,9 @@ jobs:
     - name: Every bin/ node test suite is wired into a workflow (#24949)
       working-directory: .
       run: bash bin/test_bin_js_suites_wired.sh
+    - name: Every src/scripts/ test suite is wired into something (#26015)
+      working-directory: .
+      run: bash src/scripts/test-scripts-suites-wired.sh
   runtime-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -480,13 +498,19 @@ jobs:
         echo "::error::npm is not on PATH after actions/setup-node on $RUNNER_NAME (half-written shared tool cache, see #10518); marker removed, re-run this job"
         exit 1
     - name: Proxy Tests
-      run: cd proxy && npm ci && npm test
+      run: |
+        set -o pipefail
+        cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
     - name: Dashboard helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
     - name: Commons web page tests
       working-directory: .
-      run: node --test src/pkg/hivectl/commands/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/hivectl/commands/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
     - name: Integration candidate materializer contracts
       working-directory: .
       run: node --test .github/scripts/integration-*.test.cjs
@@ -519,7 +543,45 @@ jobs:
         node bin/vibe-kanban-mirror.test.js
     - name: Dashboard inline JS helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: JavaScript test coverage summary
+      working-directory: .
+      if: ${{ !cancelled() }}
+      run: |
+        cover_section() {
+          title="$1" log="$2"
+          [ -f "$log" ] || return 0
+          {
+            echo "### $title"
+            echo '```'
+            awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+        }
+        {
+          echo "## JavaScript test coverage (report-only)"
+          echo
+          echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
+        cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
+        cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
+        cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: Upload JavaScript test coverage logs
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: js-test-coverage-logs
+        path: |
+          js-coverage-proxy.log
+          js-coverage-dashboard-helpers.log
+          js-coverage-hivectl-commands.log
+          js-coverage-dashboard-inline.log
+        if-no-files-found: ignore
     - name: Backend smoke failure-issue attribution
       working-directory: .
       run: bash bin/test_backend_smoke_attribution.sh

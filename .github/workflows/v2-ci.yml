@@ -351,6 +351,23 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: go vet ./... ./crux/...
 
+      # #26082: every file of the inception e2e suite (./test, the
+      # runs_e2e*/e2e_helpers tests) carries //go:build integration, so the
+      # Vet step above type-checks none of it and no CI lane ever passed
+      # -tags integration for this package — the suite could stop compiling
+      # (a helper rename, a broken import, API drift in a package it uses)
+      # with every check green, surfacing only when someone next ran the
+      # manual `just e2e-runs` targets against a live hive. go vet compiles
+      # the tagged test files without running a single test, so this stays
+      # hermetic — no network, no HIVE_URL, no live endpoint — and the #4402
+      # rationale (a plain `go test ./...` never blocks on an unreachable
+      # endpoint) is untouched. extwork/* needs a second tag the flue/omp
+      # smoke lanes own, and mock_vllm is untagged, so `integration` alone
+      # compiles exactly the suite the Vet step cannot see.
+      - name: Vet the integration-tagged e2e suite (#26082)
+        if: steps.select.outputs.run == 'true'
+        run: go vet -tags integration ./test/...
+
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
       # If that stops happening the Cost panel silently drifts from reality,
@@ -472,6 +489,17 @@ jobs:
       - name: Entrypoint token-access audit log not agent-writable (#6287)
         run: bash deploy/test_entrypoint_token_access_audit.sh
 
+      # #26048: create-lxc.sh echoed the container's root SSH password to the
+      # operator's terminal and suggested a ready-to-paste `sshpass -p <pw>`
+      # line, so the credential landed in scrollback, session capture, shell
+      # history and the Proxmox host's process list. The script needs a real
+      # Proxmox host to execute, so this pins the invariants statically: no
+      # printed line interpolates ${PASSWORD}, sshpass is only ever suggested
+      # in its -f (0600 file) form, and the warning steers to the key-only
+      # mode the script already implements.
+      - name: create-lxc.sh does not echo the root password (#26048)
+        run: bash deploy/test_create_lxc_secret_hygiene.sh
+
       # #5370: the arm64 lane probed the PUBLISHED image, so on a PR it
       # validated code already on v4 rather than the change proposed — a PR
       # fixing a startup bug stayed red, one introducing a startup bug went
@@ -501,6 +529,17 @@ jobs:
       - name: Supply-chain pin guard
         run: bash deploy/test_supply_chain_pins.sh
 
+      # #26122: the clanker autoscaler ran only as a ConfigMap on a cluster, so
+      # none of its rules were tested and five of them were wrong in one night:
+      # a second scaler (KEDA) owned the same Deployments, a fixed lane bound of
+      # 200 rejected a real backlog, an unavailable lane scaled the fleet UP on
+      # raw board counts, one decision could jump 20 -> 100, and idle workers
+      # were ignored. This runs the script against fakes of the hive and the
+      # Kubernetes API, with the logged lines as fixtures, and asserts the
+      # shipped manifests carry no second scaler. Needs the PyYAML step above.
+      - name: Clanker autoscaler rules (#26122)
+        run: bash deploy/test_clanker_autoscaler.sh
+
       # #4804: HEAD-only tagging made every completed build in a merge burst
       # exit green without publishing anything. Exercise the real publisher
       # against a fake registry and pin both halves of the replacement policy:
@@ -523,12 +562,34 @@ jobs:
       - name: Issue co-author trailer helper (#6588)
         run: bash scripts/test-issue-coauthor.sh
 
+      # The coauthor seam of the helper agents use INSTEAD of `gh pr create`
+      # (bin/hive-open-pr.sh): when a PR resolves somebody else's issue, the
+      # request it hands the watcher must carry the Co-authored-by trailer
+      # src/scripts/issue-coauthor.sh computes — a PR opened through the
+      # wrapper without the trailer credits nobody, silently. Pins the seam
+      # against a stubbed gh; identity-resolution coverage stays with its
+      # sibling suite above. Wired here because nothing ran it (#26015): the
+      # suite passed by hand while CI stayed green never having named it.
+      - name: hive-open-pr coauthor seam (#26015)
+        run: bash scripts/test-hive-open-pr-coauthors.sh
+
       # #9746: an open issue closes when its reporter or a maintainer confirms
       # the fix in a comment (/fixed, or plain language on a likely-done
       # issue). Drives the grammar, negation guard and authorisation against a
       # stubbed API so a false-positive close cannot land unnoticed.
       - name: Issue confirm-fixed command (#9746)
         run: bash scripts/test-issue-confirm-fixed.sh
+
+      # The post-merge half of the same loop: refs-sweep.yml and
+      # issue-confirm-fixed.yml both call scripts/comment-merged-refs.sh to
+      # tell a commenter which merge fixed the issue they confirmed, and to
+      # auto-close a parent issue once every GitHub sub-issue it links to is
+      # closed (#9449). src/docs/notifications.md says this suite pins that
+      # behaviour — but until #26015 nothing ran it, so a regression in the
+      # sweep would have landed green and only surfaced as broken automation
+      # on the next merge. Drives the real script against a stubbed gh.
+      - name: Post-merge Refs sweep comments (#26015)
+        run: bash scripts/test-comment-merged-refs.sh
 
       # #5142: v4.0.1 failed to publish twice in a row inside tagged-release.yml's
       # final push — once on GH006 propagation lag (branch protection had not
@@ -571,6 +632,18 @@ jobs:
       - name: Changelog fragment compiler properties (#5675)
         run: bash scripts/test-compile-changelog.sh
 
+      # tagged-release.yml and v2-ci.yml both call
+      # scripts/derive-release-version.sh to decide whether a merge warrants a
+      # tagged release and what number it gets — an immutable, published,
+      # GitHub-Release-noted version. A regression here ships a wrong-shaped
+      # release or no release at all, and nothing downstream fails loudly. The
+      # compiler suite above already asserts one end-to-end property of this
+      # script; this suite drives its full release-worthiness and bump-type
+      # inference over fixture CHANGELOG.md files and a scratch git repo
+      # carrying tags. Wired in #26015 after it was found orphaned.
+      - name: Release version derivation (#26015)
+        run: bash scripts/test-derive-release-version.sh
+
       # #24596: changelog-fragment-guard.yml's autofix creates exactly the file
       # the guard names from the PR title and branch, so pin the naming (title,
       # then branch, then `changed`), the slug sanitising that keeps a hostile
@@ -589,6 +662,16 @@ jobs:
         run: bash scripts/test-extract-release-notes.sh
       - name: Release notes size cap under GitHub's body limit
         run: bash scripts/test-release-notes-cap.sh
+
+      # Operator-facing quota report: scripts/gh-quota-report.sh summarises
+      # remaining GitHub REST quota and the busiest one-hour consumers across
+      # hosted hives from a saved /api/gh-rate-limits aggregate. A formatting
+      # or exit-code regression here surfaces as a wrong or alarm-silent
+      # operator report, not a red CI lane — until #26015 wired this suite,
+      # nothing ran it. Table math and smoke-check exits are covered from a
+      # fixture aggregate, no Kubernetes cluster needed.
+      - name: gh quota report formatting (#26015)
+        run: bash scripts/test-gh-quota-report.sh
 
       # #4206: the standalone stack's image references live in exactly one
       # place, src/deploy/standalone-images.sh, so the Docker Compose assets
@@ -1089,6 +1172,16 @@ jobs:
         working-directory: .
         run: bash bin/test_bin_js_suites_wired.sh
 
+      # The src/scripts/ sibling of the same rule (#26015): four suites there
+      # — including the one that pins the post-merge Refs sweep the automation
+      # above relies on — were never run by anything, and neither bin/ guard
+      # could notice because both stop at bin/. Every src/scripts/test-* suite
+      # must now be named by at least one workflow, the Justfile or a hook.
+      # Registered here, which is also what makes it pass its own check.
+      - name: Every src/scripts/ test suite is wired into something (#26015)
+        working-directory: .
+        run: bash src/scripts/test-scripts-suites-wired.sh
+
   runtime-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -1132,19 +1225,34 @@ jobs:
           exit 1
 
       - name: Proxy Tests
-        run: cd proxy && npm ci && npm test
+        # test:coverage runs the same suites through `node --test
+        # --experimental-test-coverage` (Node 22's built-in runner coverage,
+        # report-only — no floors yet, #26063); the plain `npm test` chain
+        # stays the local entry point. node --test runs test files
+        # CONCURRENTLY by default (one per available core), and several
+        # suites bind the same fixed ports (health_probe and
+        # csp_script_src_elem both listen on 19062), so the script pins
+        # --test-concurrency 1 to keep the sequential semantics of the
+        # npm test chain.
+        run: |
+          set -o pipefail
+          cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
 
       # src/pkg/dashboard/*.test.js are node:test helper suites that the
       # dashboard/ npm test does not cover (#13566).
       - name: Dashboard helper tests
         working-directory: .
-        run: node --test src/pkg/dashboard/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
 
       # The Commons web page script (src/pkg/hivectl/commands/hives_web_tree.js)
       # runs in a vm against a fake DOM; keyboard-focus regressions live here.
       - name: Commons web page tests
         working-directory: .
-        run: node --test src/pkg/hivectl/commands/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/hivectl/commands/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
 
       - name: Integration candidate materializer contracts
         working-directory: .
@@ -1193,7 +1301,56 @@ jobs:
       # executes them, so run the whole glob here.
       - name: Dashboard inline JS helper tests
         working-directory: .
-        run: node --test src/pkg/dashboard/*.test.js
+        run: |
+          set -o pipefail
+          node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+
+      # node:test's built-in coverage for the JavaScript suites above
+      # (#26063): the Go tree answers "which paths do the tests execute" per
+      # package, per PR and hourly, while these suites ran green with no
+      # coverage signal at all — including src/proxy, the authentication and
+      # session boundary. The flags above only add reporting: the coverage
+      # tables land in the run summary here and the full logs ship as an
+      # artifact, mirroring how the Go side ships coverage.out and
+      # race-run.log. Deliberately no thresholds — floors need a few runs of
+      # baseline first and belong to a later ratchet, so this cannot turn CI
+      # red on coverage.
+      - name: JavaScript test coverage summary
+        working-directory: .
+        if: ${{ !cancelled() }}
+        run: |
+          cover_section() {
+            title="$1" log="$2"
+            [ -f "$log" ] || return 0
+            {
+              echo "### $title"
+              echo '```'
+              awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
+              echo '```'
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          {
+            echo "## JavaScript test coverage (report-only)"
+            echo
+            echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
+          cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
+          cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
+          cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+      - name: Upload JavaScript test coverage logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-test-coverage-logs
+          path: |
+            js-coverage-proxy.log
+            js-coverage-dashboard-helpers.log
+            js-coverage-hivectl-commands.log
+            js-coverage-dashboard-inline.log
+          if-no-files-found: ignore
 
       # backend-smoke.yml's failure-issue script runs only on a scheduled
       # failure, in production, and its output is an issue somebody acts on —

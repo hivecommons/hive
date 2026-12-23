@@ -134,7 +134,11 @@ func (c *Engine) ownsBasePreparation(owner, repo, base string, number int) bool 
 		return false
 	}
 	snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, base))
-	return err == nil && snapshot.Owner.Number == number
+	if err != nil {
+		return false
+	}
+	_, _, holds := snapshot.front(number)
+	return holds
 }
 
 // waitDestinationMergeForOwner retries a busy destination guard for a

@@ -3222,6 +3222,54 @@ if [[ "$(printf '%s' "$tier_orders" | sort -u | grep -c .)" -ge 3 ]]; then
 else
   bad "six workers produced fewer than three distinct orders: $(printf '%s' "$tier_orders" | tr '\n' '|')"
 fi
+# 12i2. Priority items (hub.priority_items, hivecommons/hive#26224) are a run
+#      of their own. A reviewer lane row carries neither end_user nor
+#      priority_tier, so before `priority` was part of the run key the whole
+#      lane was one run and a starred head was walked in hashed order with the
+#      rest. The hive lists P P P o P o o (its starvation guard puts one
+#      ordinary row after three priority rows): every worker must walk the
+#      first three priority rows first, then row 34, then row 35, then the
+#      two ordinary rows, whatever its instance.
+cat >"$tmp/herd-priority.json" <<'JSON'
+{"role":"reviewer","total":7,"items":[
+  {"repo":"acme/widget","number":31,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":32,"priority":true,"priority_reasons":["high_priority"]},
+  {"repo":"acme/widget","number":33,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":34},
+  {"repo":"acme/widget","number":35,"priority":true,"priority_reasons":["starred"]},
+  {"repo":"acme/widget","number":36},
+  {"repo":"acme/widget","number":37}
+]}
+JSON
+prio_bad=""
+prio_orders=""
+for inst in pod-a-worker-1 pod-b-worker-1 pod-c-worker-1 pod-d-worker-2 pod-e-worker-3 pod-f-worker-1; do
+  order="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE="$3" lane_claims_order <"$2" | jq -r "[.items[].number] | join(\" \")"' _ "$LANE_LIB" "$tmp/herd-priority.json" "$inst")"
+  prio_orders+="$order"$'\n'
+  # shellcheck disable=SC2086
+  set -- $order
+  [[ "$#" == "7" ]] || prio_bad+=" $inst:count=$#"
+  [[ "$(printf '%s\n' "$1" "$2" "$3" | sort -n | tr '\n' ' ')" == "31 32 33 " ]] || prio_bad+=" $inst:first=$1,$2,$3"
+  [[ "$4" == "34" && "$5" == "35" ]] || prio_bad+=" $inst:guard=$4,$5"
+  [[ "$(printf '%s\n' "$6" "$7" | sort -n | tr '\n' ' ')" == "36 37 " ]] || prio_bad+=" $inst:rest=$6,$7"
+done
+if [[ -z "$prio_bad" ]]; then
+  ok "priority rows are walked before ordinary rows by every worker, in the hive's order"
+else
+  bad "a worker walked an ordinary row before a priority row:$prio_bad"
+fi
+if [[ "$(printf '%s' "$prio_orders" | sort -u | grep -c .)" -ge 2 ]]; then
+  ok "workers still spread inside a run of priority rows"
+else
+  bad "six workers walked the priority rows in one order: $(printf '%s' "$prio_orders" | tr '\n' '|')"
+fi
+# A hive too old to send `priority` lists none: the order is what it was.
+legacy_a="$(jq -c 'del(.items[].priority, .items[].priority_reasons)' "$tmp/herd-priority.json" | HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order | jq -r "[.items[].number] | sort | join(\" \")"' _ "$LANE_LIB")"
+if [[ "$legacy_a" == "31 32 33 34 35 36 37" ]]; then
+  ok "a listing without priority marks keeps every row"
+else
+  bad "a listing without priority marks lost rows: '$legacy_a'"
+fi
 # A listing the filter cannot read passes through untouched, so the caller's
 # own error handling still sees it.
 garbled="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; printf "not json" | LANE_CLAIMS_INSTANCE=pod-a-worker-1 lane_claims_order' _ "$LANE_LIB")"

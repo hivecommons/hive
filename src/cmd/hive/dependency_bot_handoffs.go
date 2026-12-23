@@ -82,14 +82,16 @@ type depBotHold struct {
 
 // dependencyBotRedCI reports a red required check on the PR's current head
 // that the bot PR itself must answer for: CI has settled, and the failure was
-// not triaged as an upstream or shared-CI incident. A failure triaged as
+// not triaged as an upstream or shared-CI incident, and is not the base
+// branch's (every failing check also red on the base tip,
+// github.PullRequest.AllFailuresBaseRed: hivecommons/hive#26104). A failure triaged as
 // transient (TransientCITriaged) is a red-CI reason too, but on a trusted-bot
 // PR the sweep holds the hand-off while the hive's one re-run of the head is
 // owed (dependency_bot_transient_rerun.go), and dependencyBotRedCIComment
 // then says whether that re-run happened and failed again or was not
 // allowed, instead of blaming the bump (hivecommons/hive#12977).
 func dependencyBotRedCI(pr github.PullRequest) bool {
-	return pr.HasFailingRequiredCheck() && !pr.CIChecksRunning && !pr.ExternalCIDeferred && pr.SharedCIIncident == 0
+	return pr.HasFailingRequiredCheck() && !pr.CIChecksRunning && !pr.ExternalCIDeferred && pr.SharedCIIncident == 0 && !pr.AllFailuresBaseRed()
 }
 
 // dependencyBotHandoffReason picks the one reason a candidate PR needs a
@@ -112,10 +114,11 @@ func dependencyBotHandoffReason(pr github.PullRequest, heldReason string) (strin
 func depBotHandoffResolved(rec depBotConflictRecord, pr github.PullRequest) bool {
 	switch rec.Reason {
 	case depBotHandoffRedCI:
-		// A red deferred to an open shared-CI incident is not the bot PR's
+		// A red deferred to an open shared-CI incident, or one whose every
+		// failing check is also red on the base branch, is not the bot PR's
 		// to answer for (dependencyBotRedCI never hands it off), so a
-		// hand-off posted before the incident was found is over too.
-		return strings.EqualFold(strings.TrimSpace(pr.CIStatus), "success") || pr.SharedCIIncident > 0
+		// hand-off posted before that was found is over too.
+		return strings.EqualFold(strings.TrimSpace(pr.CIStatus), "success") || pr.SharedCIIncident > 0 || pr.AllFailuresBaseRed()
 	case depBotHandoffHeld:
 		// A new head re-creates the checks; a check that completes green
 		// lets automerge merge (closed is handled by the caller).

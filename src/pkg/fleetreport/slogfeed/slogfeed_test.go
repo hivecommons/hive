@@ -1774,6 +1774,34 @@ func TestSentinelListingTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+// #26231: the issue-activity rollup losing its GitHub connection is a
+// transient fetch; HTTP failures and other hosts stay unclassified.
+func TestIssueActivityTransportDropFeedClass(t *testing.T) {
+	const msg = "issue activity fetch skipped"
+	const reset = `listing issues for flux since 2026-11-10T12:07:18-05:00: Get "https://api.github.com/repos/o/flux/issues?direction=desc&per_page=100&since=2026-11-10T17%3A07%3A18Z&sort=updated&state=all": read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer`
+	for _, tc := range []struct {
+		name, msg, err, class string
+	}{
+		{"connection reset", msg, reset, fleetreport.ClassGitHubFetchTransient},
+		{"unexpected eof", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "unexpected EOF", 1), fleetreport.ClassGitHubFetchTransient},
+		{"timeout", msg, strings.Replace(reset, "read tcp 10.0.0.2:49750->140.82.112.6:443: read: connection reset by peer", "context deadline exceeded (Client.Timeout exceeded while awaiting headers)", 1), fleetreport.ClassGitHubFetchTransient},
+		{"other message", "other failure", reset, fleetreport.ClassUnclassifiedRepeated},
+		{"other host", msg, strings.ReplaceAll(reset, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated},
+		{"http status", msg, "listing issues: GET https://api.github.com/repos/o/flux/issues: 500 Internal Server Error []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			logger.Warn(tc.msg, "repo", "flux", "error", tc.err)
+			if len(*seen) != 1 || (*seen)[0].class != tc.class {
+				t.Fatalf("observations = %+v, want class %s", *seen, tc.class)
+			}
+			if !strings.Contains(out.String(), tc.msg) {
+				t.Fatalf("local log lost warning: %s", out.String())
+			}
+		})
+	}
+}
+
 func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
 	const msg = "open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone"
 	for _, tc := range []struct {
@@ -1836,6 +1864,55 @@ func TestSentinelUpstreamUnavailableSkipLogsWithoutFleetReport(t *testing.T) {
 	logger.Warn("sentinel sweep: PR skipped", "detail", "o/r#503: permission denied")
 	if len(*seen) != 2 {
 		t.Fatalf("other skips must remain reportable: %+v", *seen)
+	}
+}
+
+// #26236: the worker-route guard logs a route's 5xx with the underlying error
+// under detail, so a GitHub pacing refusal or a gateway 502/503/504 behind the
+// verdict route's 502 stays in local logs; a panic or another 5xx cause still
+// reports. The pacing detail is the one the guard logged live (502 answers in
+// 10 minutes during one caution window).
+func TestWorkerRouteTransientFailureLogsWithoutFleetReport(t *testing.T) {
+	const pacing = `could not read the PR: Get "https://api.github.com/repos/hivecommons/pluk/pulls/712": github pacing: slot would miss request deadline: context deadline exceeded`
+	const gateway = `could not read the PR: Get "https://api.github.com/repos/hivecommons/pluk/pulls/712": 502 Bad Gateway []`
+	for _, tc := range []struct{ name, detail string }{
+		{"pacing refusal", pacing},
+		{"gateway 502", gateway},
+		{"gateway 503", strings.Replace(gateway, ": 502 ", ": 503 ", 1)},
+		{"gateway 504", strings.Replace(gateway, ": 502 ", ": 504 ", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger, seen, out := newFeed(t)
+			for range 16 {
+				logger.Error("worker route answered 5xx",
+					"route", "POST /api/contribute/review-verdict", "status", 502,
+					"reason", "record_failed", "detail", tc.detail,
+					"instance", "clanker-reviewer-worker-1", "login", "someone", "duration_ms", 0.319)
+			}
+			if len(*seen) != 0 {
+				t.Fatalf("transient %s answers produced observations: %+v", tc.name, *seen)
+			}
+			if n := strings.Count(out.String(), "\n"); n != 16 {
+				t.Fatalf("%s: wrapped handler saw %d records, want 16", tc.name, n)
+			}
+		})
+	}
+	logger, seen, _ := newFeed(t)
+	logger.Error("worker route answered 5xx",
+		"route", "POST /api/contribute/review-verdict", "status", 502,
+		"reason", "record_failed", "detail", "no PR reader configured",
+		"instance", "clanker-reviewer-worker-1", "login", "someone", "duration_ms", 0.1)
+	logger.Error("worker route answered 5xx",
+		"route", "POST /api/contribute/worker-presence", "status", 500,
+		"reason", "internal_error", "detail", "panic: runtime error: index out of range [3] with length 1",
+		"instance", "clanker-reviewer-worker-1", "login", "someone", "duration_ms", 1.2)
+	logger.Error("worker route answered 5xx",
+		"route", "GET /api/contribute/role-work", "status", 500,
+		"reason", "review_state_unreadable", "detail", "review-verdicts.json: permission denied",
+		"instance", "clanker-reviewer-worker-1", "login", "someone", "duration_ms", 2.5)
+	logger.Error("another error", "detail", pacing)
+	if len(*seen) != 4 {
+		t.Fatalf("other worker-route failures must remain reportable: %+v", *seen)
 	}
 }
 

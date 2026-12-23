@@ -59,12 +59,20 @@ type delegatedPriorState struct {
 // prior decision under rule and its stalled follow-up. A listing failure
 // reads as "no prior decision": deciding twice is the cheaper mistake.
 func (s *Server) delegatedPriorDecisionState(ctx context.Context, repoFull string, number int, rule string) delegatedPriorState {
+	if rule == "" {
+		return delegatedPriorState{}
+	}
+	return delegatedPriorStateFrom(s.delegatedCommentsOnce(ctx, repoFull, number), rule)
+}
+
+// delegatedPriorStateFrom is delegatedPriorDecisionState over a listing the
+// caller already holds (delegatedCommentsOnce).
+func delegatedPriorStateFrom(list delegatedCommentsFn, rule string) delegatedPriorState {
 	var st delegatedPriorState
-	if rule == "" || s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
+	if rule == "" {
 		return st
 	}
-	owner, repoName, _ := strings.Cut(repoFull, "/")
-	comments, _, err := s.deps.GHClient.GoGitHub().Issues.ListComments(ctx, owner, repoName, number, &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: delegatedDecisionGatherLimit}})
+	comments, err := list()
 	if err != nil {
 		return st
 	}
@@ -130,11 +138,12 @@ func reparkFromEvents(events []ghpkg.IssueEvent) (delegatedRepark, bool) {
 // for the blocker ledger; nil when the client is missing or the read
 // fails (the ledger then answers from what it already knows).
 func (s *Server) delegatedCommentTexts(ctx context.Context, repoFull string, number int) []commentText {
-	if s.deps == nil || s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
-		return nil
-	}
-	owner, repoName, _ := strings.Cut(repoFull, "/")
-	comments, _, err := s.deps.GHClient.GoGitHub().Issues.ListComments(ctx, owner, repoName, number, &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: delegatedDecisionGatherLimit}})
+	return delegatedCommentTextsFrom(s.delegatedCommentsOnce(ctx, repoFull, number)())
+}
+
+// delegatedCommentTextsFrom is delegatedCommentTexts over a listing the
+// caller already holds; nil when that listing failed.
+func delegatedCommentTextsFrom(comments []*gh.IssueComment, err error) []commentText {
 	if err != nil {
 		return nil
 	}

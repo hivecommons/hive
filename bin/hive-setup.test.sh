@@ -126,5 +126,77 @@ else
   bad "parse-only output leaked a secret value: $(tr '\n' ' ' <<<"$out")"
 fi
 
+# ── 8. dashboard-token generation never downgrades (#26059) ────────────────
+# The generator is extracted from the shipped script (sed, not a copy). The
+# old fallback, `openssl rand -hex 16 2>/dev/null || echo "hive-$(date +%s)"`,
+# yielded a token guessable from the install time on a host without openssl,
+# and the discarded stderr hid the downgrade. Assertions check shape, never
+# values.
+gen_src="$(sed -n '/^generate_dashboard_token() {/,/^}/p' "$SCRIPT")"
+if [[ -z "$gen_src" ]]; then
+  echo "FATAL: generate_dashboard_token() not found in $SCRIPT" >&2
+  exit 1
+fi
+eval "$gen_src"
+
+is_strong_token() { [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
+
+# gen_with_path PATH — runs the generator under PATH in a subshell; sets
+# GEN_OUT / GEN_ERR / GEN_RC.
+gen_with_path() {
+  GEN_RC=0
+  GEN_OUT="$( (PATH="$1"; generate_dashboard_token) 2>"$tmp/gen.err")" || GEN_RC=$?
+  GEN_ERR="$(cat "$tmp/gen.err")"
+}
+
+gen_with_path "$PATH"
+if [[ "$GEN_RC" -eq 0 ]] && is_strong_token "$GEN_OUT"; then
+  ok "default environment generates a 32-hex-char dashboard token"
+else
+  bad "default environment did not generate a strong token (rc=$GEN_RC, ${#GEN_OUT} chars)"
+fi
+
+nossl_bin="$tmp/nossl-bin"
+mkdir -p "$nossl_bin"
+for c in head od tr; do ln -s "$(command -v "$c")" "$nossl_bin/$c"; done
+gen_with_path "$nossl_bin"
+if [[ "$GEN_RC" -eq 0 ]] && is_strong_token "$GEN_OUT"; then
+  ok "openssl absent: /dev/urandom fallback still yields a strong token"
+else
+  bad "openssl absent: no strong token (rc=$GEN_RC, ${#GEN_OUT} chars)"
+fi
+if [[ -n "$GEN_ERR" ]]; then
+  ok "openssl absent: the degraded path is surfaced on stderr"
+else
+  bad "openssl absent: stderr empty, a silent downgrade"
+fi
+first_token="$GEN_OUT"
+gen_with_path "$nossl_bin"
+if [[ "$GEN_OUT" != "$first_token" ]]; then
+  ok "successive generated tokens differ"
+else
+  bad "successive generated tokens are identical"
+fi
+
+# No openssl and a failing random reader must be refused, not downgraded.
+fail_bin="$tmp/fail-bin"
+mkdir -p "$fail_bin"
+for c in od tr; do ln -s "$(command -v "$c")" "$fail_bin/$c"; done
+printf '#!/usr/bin/env bash\nexit 1\n' >"$fail_bin/head"
+chmod +x "$fail_bin/head"
+gen_with_path "$fail_bin"
+if [[ "$GEN_RC" -ne 0 && -z "$GEN_OUT" ]]; then
+  ok "no strong random source: generation fails closed"
+else
+  bad "no strong random source: rc=$GEN_RC, emitted ${#GEN_OUT} chars"
+fi
+
+# Comment lines are excluded: the fix's own explanation quotes the old code.
+if grep -vE '^[[:space:]]*#' "$SCRIPT" | grep -qE 'date \+%s|2>/dev/null \|\| echo'; then
+  bad "installer still derives the dashboard token from the clock"
+else
+  ok "installer no longer derives the dashboard token from the clock"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
