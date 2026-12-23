@@ -130,19 +130,17 @@ func (s *Server) handoutPolicy() ghpkg.MergeTrainHandoutPolicy {
 
 // mergeTrainConflictReasons are the lane reasons that say a pull request's
 // problem is its base.
-var mergeTrainConflictReasons = []string{"conflicting", "not-mergeable", "label:needs-rebase", "behind"}
-
-// mergeTrainReasonOnlyStage is no stage at all: it asks
-// stageTrackerTrainUnderRepair about the reason alone, because a member at a
-// repair stage may still have nothing but its base to fix.
-const mergeTrainReasonOnlyStage = 0
+var mergeTrainConflictReasons = []string{stagelabels.LaneReasonConflicting, reworkReasonNotMergeable, reworkReasonNeedsRebaseLabel, "behind"}
 
 // stageTrackerBaseOnly reports whether a row's only problem is its base: it
 // is behind or conflicting, and it has no failing check of its own and no
-// changes requested.
+// changes requested. A member at a repair stage may still have nothing but
+// its base to fix, so the stage itself says nothing here; only the reason
+// does, through the shared reasonNamesRedCheck and
+// stageReasonChangesRequested vocabularies.
 func stageTrackerBaseOnly(it *StageTrackerItem) bool {
 	reason := strings.ToLower(strings.TrimSpace(it.Reason))
-	if it.ciRed || stageReasonChangesRequested(reason) || strings.HasPrefix(reason, reworkReasonOptionalCheckPrefix) || stageTrackerTrainUnderRepair(mergeTrainReasonOnlyStage, reason) != "" {
+	if it.ciRed || stageReasonChangesRequested(reason) || reasonNamesRedCheck(reason) {
 		return false
 	}
 	if slices.Contains(mergeTrainConflictReasons, reason) || slices.Contains(it.Modifiers, modNeedsRebase) {

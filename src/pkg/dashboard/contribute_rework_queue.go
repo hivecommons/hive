@@ -483,6 +483,20 @@ func stageReasonChangesRequested(reason string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(reason)), reviewerVerdictReasonPrefix) || reasonNamesChangesRequested(reason)
 }
 
+// reasonNamesRedCheck reports whether a recorded lane reason names a red
+// check on the current head, in any spelling the hive writes: the
+// check-failing:, required-check-failing: and optional-check-failing:
+// prefixes, and the bare ci-red token. The optional prefix is included even
+// though it does not make the row's CI red: it still names a check of the
+// pull request's own. stageTrackerTrainUnderRepair is deliberately narrower
+// (no optional prefix: an optional check does not put a row under repair),
+// so a caller that wants both reads this helper too.
+func reasonNamesRedCheck(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	return strings.HasPrefix(lower, reworkReasonCheckPrefix) || strings.HasPrefix(lower, reworkReasonRequiredCheckPrefix) ||
+		strings.HasPrefix(lower, reworkReasonOptionalCheckPrefix) || lower == "ci-red"
+}
+
 // reworkWhy classifies the lane's reason for sending the PR back. Checks
 // carries the failing checks on the current head whenever CI is red there.
 func reworkWhy(it StageTrackerItem) (code, text string, checks []string) {
@@ -499,8 +513,7 @@ func reworkWhy(it StageTrackerItem) (code, text string, checks []string) {
 		return reworkWhySignoff, "Commit sign-off missing", checks
 	case stageReasonChangesRequested(lower):
 		return reworkWhyChanges, "Changes requested", checks
-	case strings.HasPrefix(lower, "check-failing:") || strings.HasPrefix(lower, "required-check-failing:") ||
-		strings.HasPrefix(lower, "optional-check-failing:") || lower == "ci-red" || len(checks) > 0:
+	case reasonNamesRedCheck(lower) || len(checks) > 0:
 		return reworkWhyCIFailed, "CI failed", checks
 	case slices.Contains(it.Modifiers, modNeedsRebase):
 		return reworkWhyRebase, "Needs rebase", checks

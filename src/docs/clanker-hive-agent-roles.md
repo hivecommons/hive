@@ -1523,7 +1523,9 @@ hive-authored row, since there is no author relay to keep it for.
   requests outside trains are ready or up for rework in the same repository,
   and no member waits for ever: one that has been in its stage for
   `train_member_max_wait_minutes` (default 240) is handed out like a pull
-  request outside trains. The whole rule, its settings and where else it
+  request outside trains — a member with no stage record is counted from when
+  the hive first saw it in a train, a time kept in memory, so a restart
+  starts it again. The whole rule, its settings and where else it
   applies are [outside merge trains first](hive-merge.md#outside-merge-trains-first).
 - **What the board shows.** A row a worker holds reads `Remediating` and names
   the worker (login, role and instance) through the live-holder rule every
