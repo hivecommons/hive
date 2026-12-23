@@ -295,6 +295,7 @@ project capabilities, deployment requirements and recovery.
 | `HIVE_LANES_GROUP` | Yes when `HIVE_LANES_ADDRESS` is set | none | Registered delivery-group ID for Hive's claim loop; the configured project must have that group's work capability. |
 | `HIVE_LANES_TOKEN` | Yes when `HIVE_LANES_ADDRESS` is set | none | Secret bearer token bound to Hive's ordinary project principal in the Crux registry. Supply it through Hive's launch environment/secret configuration; never print it or use the agent-control/admin token as an implicit lane grant. |
 | `HIVE_LANES_SNAPSHOT_PROJECTS` | No | none (no snapshot handler registered) | Comma-separated explicit publisher-project allowlist for read-only `hive-governor-snapshot-request-v1` work. Use subject-safe IDs without surrounding whitespace. Requests must contain `{}`; this does not mirror events, execute prompts/tools or grant forge writes. |
+| `HIVE_SUBSTRATE_BRIDGE_PORT` | No | `8477` | Port the `crux substrate-bridge` subcommand listens on when `-listen` is not given. The Substrate actor template exports it from `sandbox.substrate.bridge_port`. Read in `src/crux/cli/substrate_bridge.go`; a value outside 1-65535 is rejected. |
 
 | `HIVE_ADVISOR_ENDPOINT` | No | `http://127.0.0.1:18447` | Advise endpoint base URL carried to advised agents, the way `HIVE_JEV_ENDPOINT` carries the Jev endpoint. |
 

@@ -1,1 +1,0 @@
-- An agent that filed an issue for outside help can no longer open its own pull request for the same fix by leaving the issue number out: while someone else holds that issue, the agent's pull request is refused when it changes a file the issue cites, so a contributor's work is not overtaken by the agent that asked for it (#26434).

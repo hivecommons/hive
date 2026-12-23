@@ -39,8 +39,8 @@ type bootConfigDeps struct {
 	getenv      func(key string) string
 	// beginStart records this start and how the previous run ended
 	// (#11945); it runs only after the singleton lock is held. nil records
-	// nothing.
-	beginStart func(id string, getenv func(string) string) (*startrec.Recorder, error)
+	// nothing. The logger is the recorder's heartbeat failure log (#26098).
+	beginStart func(id string, logger *slog.Logger, getenv func(string) string) (*startrec.Recorder, error)
 	// exit terminates the process. In production it never returns; a fake
 	// must stop the phase some other way (panic with a sentinel), because the
 	// code after each exit call assumes it did not come back.

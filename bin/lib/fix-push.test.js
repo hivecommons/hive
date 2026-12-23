@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
-const { writeRecord, readResult, deleteRecord, deleteLeftovers } = require('./fix-push.js');
+const { rejectedField, writeRecord, readResult, deleteRecord, deleteLeftovers } = require('./fix-push.js');
 
 const token = 'ghs_test_not_a_real_secret';
 const taskID = 'task/123';
@@ -50,6 +50,32 @@ process.exit(result.status ?? 1);
   });
   return { root, checkout, home, dir, git, head, persist, run, dummyGit, realGit };
 }
+
+// testdata/fix-push-credential.golden.json is the hub's own frame:
+// TestFixPushCredentialGolden compares what the hub sends with it.
+test('#26510 the record built from the hub\'s frame is accepted, and a rejection names only the field', t => {
+  const { task_assign: task, fix_push_credential: frame } = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'testdata', 'fix-push-credential.golden.json'), 'utf8'));
+  const [pr] = task.fix_prs;
+  const record = {
+    task_id: frame.task_id, task_gen: frame.task_gen, host: task.host, repo: pr.repo, number: pr.number,
+    head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+    token: frame.github_token, expires_at: frame.token_expires_at,
+  };
+  assert.match(record.token, /\..*-|-.*\./, 'the golden token must keep the dots and hyphens of a real one');
+  assert.equal(rejectedField(record), '');
+  assert.equal(rejectedField({ ...record, token }), '', 'the older token shape still works');
+  const { dir } = fixture(t);
+  assert.equal(writeRecord(dir, record), true);
+  for (const [field, bad] of Object.entries({
+    host: 'https://github.com', repo: 'org', head_repo: 'org/..', number: 0, head_sha: '0123456',
+    head_ref: '', token: 'two\nlines', expires_at: 'soon',
+  })) {
+    assert.equal(rejectedField({ ...record, [field]: bad }), field);
+    assert.equal(writeRecord(dir, { ...record, [field]: bad }), false);
+  }
+  for (const bad of ['', 'has space', undefined]) assert.equal(rejectedField({ ...record, token: bad }), 'token');
+});
 
 test('lent push records are private, task-scoped, and removable', t => {
   const { dir, persist, run } = fixture(t);

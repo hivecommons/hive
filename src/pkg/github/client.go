@@ -7036,7 +7036,7 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // remaining hive-filed backlog last. Inside tier 0 issues are ordered by
 // governor.labels.priority_order (#21461) or, when governor.labels.priority
 // is set, by mapped priority (#22215). Counts are unchanged; oldest-first
-// order is preserved otherwise.
+// order is preserved otherwise. Priority items then lead (priority_items.go).
 //
 // An end-user issue leads every other row, whatever its labels: a person
 // outside the project reporting a problem is the case the priority chain
@@ -7048,6 +7048,7 @@ func RankActionableIssues(issues []Issue) {
 	sort.SliceStable(issues, func(i, j int) bool {
 		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+	arrangeActionablePriorityItems(issues)
 }
 
 // ActionableIssueRank is one issue's position in the operator's claim order:

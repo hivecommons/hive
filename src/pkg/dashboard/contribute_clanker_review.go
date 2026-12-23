@@ -265,7 +265,7 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		if _, held := claims.liveClaim(clankerReviewRole, entry.Repo, entry.Number); held {
 			continue
 		}
-		if _, status, _ := claims.Claim(clankerReviewRole, entry.Repo, entry.Number, string(clankerLaneReviewQueue), login); status != "claimed" {
+		if !h.server.claimRelayReview(entry.Repo, entry.Number, login) {
 			continue
 		}
 		chosen = &entry
