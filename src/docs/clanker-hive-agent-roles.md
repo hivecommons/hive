@@ -1591,7 +1591,11 @@ hive-authored row, since there is no author relay to keep it for.
   queued behind the fixer's one session holds nothing), a maintainer's
   rebase-then-merge follow-through, a head
   the hive deferred to an open incident, and the resident fixer working the
-  head.
+  head. A head whose lane turns ended without a push is withheld as
+  `no_progress` by the same bound an author-owned row follows
+  ([#25999](https://github.com/hivecommons/hive/issues/25999)): the release
+  answer reports the bound for this lane too, so its listing and claim
+  refuse the head the answer says the lane stopped offering.
 - **One worker per pull request, the resident fixer included.** See
   [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
 - **The credential.** Nothing new is lent. A relay takes the row when its

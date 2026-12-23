@@ -2748,9 +2748,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	}
 	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneIssues {
 		// A pull request on an issue role's lane is fixing work: remember
-		// the head this turn starts from, so a release without a head is
-		// counted against it (hivecommons/hive#25999). The reviewer and CI
-		// lanes record their results elsewhere and are not counted.
+		// the head this turn starts from (lanePRHead, the one head reader
+		// the lanes share, clanker_lane_no_work.go), so a release without
+		// a head is counted against it (hivecommons/hive#25999). The
+		// reviewer and CI lanes record their results elsewhere and are not
+		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
 	}
 	writeClaimResult(w, status, claim, blocked, extra)

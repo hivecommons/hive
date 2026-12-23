@@ -145,6 +145,47 @@ func TestNoProgressBoundsReofferOfTheMeasuredRow(t *testing.T) {
 	}
 }
 
+// The same bound holds a hive-authored rework row (the release answer reports
+// it for every issue role's lane, so the verdict the listing and the claim
+// re-check read must withhold what the answer says the lane withholds): the
+// head leaves the lane by name and a claim on it is refused with that reason,
+// exactly as an author-owned row is.
+func TestNoProgressBoundsHiveAuthoredReworkToo(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	claims := s.clankerLaneClaims()
+	head := hiveReworkHead(hiveReworkRedCheck)
+
+	// Two scanner turns end without a push on the hive-authored row.
+	for i, holder := range []string{"clubanderson#farm-1", "clubanderson#farm-2"} {
+		if _, status, _ := claims.Claim("scanner", oneFixerRepo, hiveReworkRedCheck, string(clankerLaneIssues), holder); status != "claimed" {
+			t.Fatalf("claim %d by %s = %q, want claimed", i+1, holder, status)
+		}
+		claims.bindClaimHead("scanner", oneFixerRepo, hiveReworkRedCheck, holder, head)
+		if status, _, settled := claims.ReleaseWithOutcome("scanner", oneFixerRepo, hiveReworkRedCheck, holder, clankerLaneOutcomeCompleted, "", ""); status != "released" || settled {
+			t.Fatalf("release by %s = %q settled=%v, want released and not settled", holder, status, settled)
+		}
+	}
+
+	hiveReworkRefreshBoard(s)
+	items, held, _ := hiveReworkLane(t, s)
+	if _, offered := items[hiveReworkRedCheck]; offered {
+		t.Fatal("the lane still offers a hive-authored head its turns were spent on")
+	}
+	row, ok := held[hiveReworkRedCheck]
+	if !ok || row.Reason != withheldReasonNoProgress {
+		t.Fatalf("withheld row for #%d = %+v ok=%v, want reason %q", hiveReworkRedCheck, row, ok, withheldReasonNoProgress)
+	}
+	// The claim-time re-check refuses the head by the same reason, so the
+	// release answer's no_progress_withheld and the lane cannot disagree.
+	code, body := oneFixerLaneClaim(t, s, "farm-w3", hiveReworkRedCheck)
+	if code == http.StatusOK || body["ok"] != false || body["withheld_reason"] != withheldReasonNoProgress {
+		t.Fatalf("claim on the spent hive-authored head = %d %v, want a refusal with withheld_reason %q", code, body, withheldReasonNoProgress)
+	}
+	if reason, _ := body["reason"].(string); !strings.Contains(reason, "without a push") {
+		t.Fatalf("refusal reason = %q, want the no-progress detail", reason)
+	}
+}
+
 // The row exactly as measured is held by the rebase loop the hive still
 // counts as in hand; the no-progress reason must not replace that hold.
 func TestNoProgressDoesNotReplaceAnInHandHold(t *testing.T) {

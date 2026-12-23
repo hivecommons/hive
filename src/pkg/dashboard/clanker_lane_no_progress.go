@@ -248,11 +248,6 @@ func clankerLaneNoProgressDetail(rec clankerLaneNoProgress) string {
 	return fmt.Sprintf("%s ended on head %s without a push: the lane stopped offering this head, and it comes back when the head moves or a person decides", plural(rec.Turns, "clanker turn"), head)
 }
 
-// lanePRHead (clanker_lane_no_work.go, #25998) is the one head reader for the
-// lanes: the fix queue's head, else the stage tracker's. The no-progress bound
-// uses it for what a claim records, so a turn released without a head is
-// counted against the head it worked.
-
 // stageTrackerLaneNoProgressText is the row's sentence for a head the shared
 // lane gave up on.
 func stageTrackerLaneNoProgressText(rec clankerLaneNoProgress) string {
