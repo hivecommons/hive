@@ -490,6 +490,9 @@ type HubConfig struct {
 	// be lent a push key: contributor (default), trusted or merger. Resolved
 	// by FixLentPushMinTier.
 	ContributeFixLentPushMinTier string `yaml:"contribute_fix_lent_push_min_tier,omitempty"`
+	// WorkflowMode is the issue-to-merge workflow: detailed (default) or
+	// simple. Resolved by EffectiveWorkflowMode (workflow_mode.go).
+	WorkflowMode string `yaml:"workflow_mode,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`

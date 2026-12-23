@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -295,7 +295,7 @@ func (p *Proxy) wrapSSEBody(orig io.ReadCloser, path string, status int) io.Read
 			}
 		}
 		if err := scanner.Err(); err != nil {
-			log.Printf("[apiproxy] SSE scanner error: %v", err)
+			slog.Warn("apiproxy: SSE scanner error", "error", err)
 		}
 	}()
 
@@ -303,16 +303,41 @@ func (p *Proxy) wrapSSEBody(orig io.ReadCloser, path string, status int) io.Read
 }
 
 func (p *Proxy) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
-	log.Printf("[apiproxy] upstream error: %v", err)
+	slog.Error("apiproxy: upstream error", "error", err, "method", r.Method)
 	http.Error(w, "proxy upstream error", http.StatusBadGateway)
 }
 
 // ServeHTTP implements http.Handler.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	rec := &statusRecorder{ResponseWriter: w}
+	var out http.ResponseWriter = rec
+	if f, ok := w.(http.Flusher); ok {
+		out = flushRecorder{rec, f}
+	}
+	// A handler panic unwinds through here (net/http recovers it further
+	// up), so record in a defer and count it as a 5xx; the panic then
+	// continues untouched. Every normal exit — including the gate's early
+	// refusals — must set returned so its own status class is recorded
+	// instead of the panic fallback.
+	returned := false
+	defer func() {
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if !returned {
+			status = http.StatusInternalServerError
+		}
+		recordRequest(r.Context(), time.Since(start), r.Method, status)
+	}()
+
 	// Fail closed when no gate token is configured: an unauthenticated relay
 	// would let any co-resident loopback process spend the host upstream key.
 	if p.clientAuthToken == "" {
-		http.Error(w, "proxy misconfigured: client auth token required", http.StatusServiceUnavailable)
+		recordAuthRejection(r.Context(), rejectNoTokenConfigured)
+		http.Error(out, "proxy misconfigured: client auth token required", http.StatusServiceUnavailable)
+		returned = true
 		return
 	}
 
@@ -321,7 +346,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// credential for anyone who can reach this listener. Rejected requests are
 	// neither logged nor forwarded upstream.
 	if !validateClientAuth(r, p.clientAuthToken) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		recordAuthRejection(r.Context(), rejectInvalidToken)
+		http.Error(out, "unauthorized", http.StatusUnauthorized)
+		returned = true
 		return
 	}
 	// The gate token is proxy-local and must never reach the upstream. Once
@@ -356,5 +383,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	p.reverseProxy.ServeHTTP(w, r)
+	p.reverseProxy.ServeHTTP(out, r)
+	returned = true
 }

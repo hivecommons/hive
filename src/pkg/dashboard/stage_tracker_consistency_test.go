@@ -1,0 +1,267 @@
+package dashboard
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+const consistencyHead = "aaa1111"
+
+func consistencyActivity(state string) *StageTrackerActivity {
+	return &StageTrackerActivity{Head: consistencyHead, State: state}
+}
+
+func consistencyPR(stage int, ci, review string) StageTrackerItem {
+	return StageTrackerItem{Repo: "acme/api", Number: 7, Kind: "pr", Stage: stage, Head: consistencyHead,
+		CIActivity: consistencyActivity(ci), ReviewActivity: consistencyActivity(review)}
+}
+
+var simpleStages = []string{simpleStageOpen, simpleStageActionable, simpleStageClaimed, simpleStagePR, simpleStageCI, simpleStageReview, simpleStageMerge}
+
+// consistencyInvariants are the promises every resolved row keeps.
+func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
+	t.Helper()
+	s := it.Simple
+	if s == nil || !slices.Contains(simpleStages, s.Stage) {
+		t.Fatalf("%s: resolved to %+v, want one of the seven columns", name, s)
+	}
+	if s.NeedsDecision && (s.Stage == simpleStagePR || s.Stage == simpleStageClaimed || s.Marker != "") {
+		t.Fatalf("%s: a decision is asked while a worker or a hold has the item: %+v", name, *s)
+	}
+	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "") {
+		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
+	}
+	if s.PR == 0 && it.WaitingOnYou != s.NeedsDecision {
+		t.Fatalf("%s: waiting_on_you=%v, needs_decision=%v", name, it.WaitingOnYou, s.NeedsDecision)
+	}
+	if it.Kind == "pr" && it.Stage < stageTrackerHumanGateTerminal && !slices.Contains(it.Modifiers, "merged") &&
+		(it.baseConflict || slices.Contains(it.Modifiers, modNeedsRebase)) && s.Stage != simpleStagePR {
+		t.Fatalf("%s: a PR that conflicts with its base reads %q, want %q", name, s.Stage, simpleStagePR)
+	}
+}
+
+func consistencyApply(items ...StageTrackerItem) StageTrackerResponse {
+	resp := StageTrackerResponse{Items: items}
+	(&Server{}).stageTrackerApplyConsistency(&resp)
+	return resp
+}
+
+func TestStageTrackerResolveRow(t *testing.T) {
+	person := &Ownership{YourTurn: true, ReasonCode: "verified_done", Reason: "Hive verified this is done but could not close it"}
+	question := "@owner should confirm that the site declines analytics?"
+	cases := []struct {
+		name     string
+		item     StageTrackerItem
+		stage    string
+		decision bool
+		fact     string
+		marker   string
+		rule     string
+	}{
+		{name: "CI unknown with every check passed is green, so the review's approval stands",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "approved")
+				it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal = 98, 98
+				return it
+			}(), stage: simpleStageMerge, rule: conflictRuleCIUnknownPassed},
+		{name: "needs human with nothing to press gets a decision (hivecommons.github.io#495)",
+			item:  StageTrackerItem{Repo: "acme/site", Number: 495, Kind: "issue", NeedsHuman: true, WaitingOnYou: true, WaitKind: waitKindOther, Ownership: person},
+			stage: simpleStageOpen, decision: true, rule: conflictRuleNoDecisionControl},
+		{name: "needs human while a worker owes the fix",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "passing", "changes_requested")
+				it.NeedsHuman, it.WaitingOnYou, it.Ownership, it.CodeActivity = true, true, person, consistencyActivity(codeStateUnassigned)
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed, rule: conflictRuleHumanAndWorker},
+		{name: "waiting on you, though ownership says it is not your turn",
+			item: func() StageTrackerItem {
+				it := consistencyPR(72, "passing", "changes_requested")
+				it.WaitingOnYou, it.WaitKind, it.Ownership = true, waitKindReturned, &Ownership{}
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed, rule: conflictRuleNotYourTurn},
+		{name: "approved while a fix is owed",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "passing", "approved")
+				it.CodeActivity = consistencyActivity(codeStateUnassigned)
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed, rule: conflictRuleApprovedFixOwed},
+		{name: "approved with a red check",
+			item: consistencyPR(60, "failing", "approved"), stage: simpleStagePR, fact: simpleFactRed, rule: conflictRuleApprovedRed},
+		{name: "conflicts with its base and reads Review 5/5 approved (hive#25807)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "unknown", "approved")
+				it.baseConflict, it.NeedsHuman, it.Ownership = true, true, person
+				it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerConflict, Text: "conflicts with v6 · rebase it to merge"}
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactConflicts, rule: conflictRuleConflictInReview},
+		{name: "stalled in review stays in review",
+			item: func() StageTrackerItem {
+				it := consistencyPR(50, "passing", "unassigned")
+				it.Modifiers = []string{modStalled}
+				return it
+			}(), stage: simpleStageReview, rule: conflictRuleStalledInReview},
+		{name: "a question for the owner is not a fix owed (hivecommons.github.io#483)",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "passing", "changes_requested")
+				it.ReviewActivity.Source, it.ReviewActivity.Blocker = "verified-review-bundle"+reviewSourceAdoptedDecision, question
+				it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}
+				it.NeedsHuman, it.Ownership, it.AuthorKind, it.CodeActivity = true, person, authorKindClanker, consistencyActivity(codeStateUnassigned)
+				it.Decided = &StageTrackerDecided{Action: "let-hive-decide", Verdict: "direction", Rule: delegatedecision.RuleReturnToAuthor, Effect: decidedEffectAdoptable, StageBefore: 85, Stage: 70}
+				return it
+			}(), stage: simpleStageReview, decision: true, fact: simpleFactPassed, rule: conflictRuleHumanAndWorker},
+		{name: "the same question beside a real finding is a fix",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "passing", "changes_requested")
+				it.ReviewActivity.Source, it.ReviewActivity.Blocker = "verified-review-bundle"+reviewSourceAdoptedDecision, question
+				it.ReviewActivity.Perspectives = []StageTrackerPerspective{{Verdict: "requires_human"}, {Verdict: "changes_requested"}}
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
+		{name: "a fix the hive gave up on is a person's, not a worker's",
+			item: func() StageTrackerItem {
+				it := consistencyPR(70, "failing", "changes_requested")
+				it.hiveFixStalled, it.hiveFixStalledHead, it.NeedsHuman, it.Ownership = "The fixer ran out of attempts", consistencyHead, true, person
+				return it
+			}(), stage: simpleStageReview, decision: true, rule: conflictRuleHumanAndWorker},
+		{name: "returned to a contributor who went offline",
+			item: func() StageTrackerItem {
+				it := consistencyPR(72, "passing", "changes_requested")
+				it.WaitingOnYou, it.WaitKind, it.DecisionNeeded = true, waitKindReturnedOffline, &StageTrackerDecision{Question: "Adopt it?"}
+				return it
+			}(), stage: simpleStageReview, decision: true},
+		{name: "offline contributor, but the wait is settled another way",
+			item: func() StageTrackerItem {
+				it := consistencyPR(72, "passing", "changes_requested")
+				it.WaitingOnYou, it.WaitKind = true, waitKindReturnedOffline
+				return it
+			}(), stage: simpleStagePR, fact: simpleFactFixOwed},
+		{name: "a bot's dependency dashboard waits on nobody",
+			item: StageTrackerItem{Repo: "acme/api", Number: 50, Kind: "issue", Bucket: repoWorkBucketDependencyDashboard, NeedsHuman: true}, stage: simpleStageOpen, rule: conflictRuleNoDecisionControl},
+		{name: "CI running outranks a review", item: consistencyPR(50, "running", "reviewing"), stage: simpleStageCI},
+		{name: "a hold outranks the decision",
+			item: func() StageTrackerItem {
+				it := consistencyPR(85, "passing", "human_decision")
+				it.Modifiers, it.HumanGate = []string{modHold, modNeedsDecision}, &StageTrackerHumanGate{Reasons: []string{gateReasonReview, gateReasonHold}}
+				return it
+			}(), stage: simpleStageReview, fact: simpleFactPassed, marker: simpleMarkerHold},
+		{name: "a claimed issue is the worker's",
+			item: StageTrackerItem{Repo: "acme/api", Number: 8, Kind: "issue", Stage: 20, NeedsHuman: true}, stage: simpleStageClaimed, rule: conflictRuleNoDecisionControl},
+		{name: "blocked on another issue",
+			item: StageTrackerItem{Repo: "acme/api", Number: 9, Kind: "issue", Stage: 5, Modifiers: []string{modBlocked}, BlockedOn: []string{"acme/api#194"}}, stage: simpleStageOpen, marker: simpleMarkerBlocked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, rules := stageTrackerResolveRow(tc.item)
+			if got.Stage != tc.stage || got.NeedsDecision != tc.decision || got.Fact != tc.fact || got.Marker != tc.marker {
+				t.Fatalf("got %+v, want stage %q decision %v fact %q marker %q", got, tc.stage, tc.decision, tc.fact, tc.marker)
+			}
+			if tc.rule != "" && !slices.Contains(rules, tc.rule) {
+				t.Fatalf("rules = %v, want %q named", rules, tc.rule)
+			}
+			resp := consistencyApply(tc.item)
+			consistencyInvariants(t, tc.name, resp.Items[0])
+			if tc.rule != "" && resp.Consistency.ByRule[tc.rule] != 1 {
+				t.Fatalf("consistency = %+v, want %q counted", resp.Consistency, tc.rule)
+			}
+			if resp.WaitingOnHuman.Count != len(resp.WaitingOnHuman.Items) || (resp.WaitingOnHuman.Count == 1) != tc.decision {
+				t.Fatalf("waiting_on_human = %+v, want the row listed exactly when a decision is owed", resp.WaitingOnHuman)
+			}
+		})
+	}
+}
+
+// Every stage, wait kind and finisher the server can send resolves to one
+// column and a yes/no decision, whatever CI and the review say.
+func TestStageTrackerResolveRowCoversEveryState(t *testing.T) {
+	stages := []int{0, stageTrackerHumanGateTerminal}
+	for _, d := range stagelabels.Table {
+		stages = append(stages, d.Number)
+	}
+	waits := []string{"", waitKindNeedsDecision, waitKindReadyForHumanMerge, waitKindReturnedOffline, waitKindReturned, waitKindApproveNeeded, waitKindTriage, waitKindOther, waitKindReReview}
+	finishers := []string{"", finisherHive, finisherPerson, finisherElsewhere}
+	ciStates := []string{"", "passing", "failing", "running", "queued", "missing", "unknown"}
+	reviews := append([]string{"", "approved", "changes_requested", "human_decision", "not_requested", "unverified"}, simpleReviewOwed...)
+	for _, kind := range []string{"pr", "issue"} {
+		for _, stage := range stages {
+			for _, wait := range waits {
+				for _, finisher := range finishers {
+					for _, ci := range ciStates {
+						for _, review := range reviews {
+							for _, conflict := range []bool{false, true} {
+								if conflict && kind == "issue" {
+									continue
+								}
+								it := consistencyPR(stage, ci, review)
+								it.Kind, it.baseConflict = kind, conflict
+								it.WaitKind, it.WaitingOnYou, it.Finisher, it.NeedsHuman = wait, wait != "", finisher, finisher == finisherPerson
+								it.Ownership = &Ownership{YourTurn: finisher == finisherPerson}
+								name := fmt.Sprintf("%s stage=%d wait=%q finisher=%q ci=%q review=%q conflict=%v", kind, stage, wait, finisher, ci, review, conflict)
+								resp := consistencyApply(it)
+								consistencyInvariants(t, name, resp.Items[0])
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// The rows of the shared gate table keep the same promises.
+func TestStageTrackerResolveRowGateFixtures(t *testing.T) {
+	for _, tc := range loadGateStateCases(t) {
+		items := []StageTrackerItem{tc.Item}
+		stageTrackerResolveHumanGates(items, time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
+		stageTrackerResolveMergeBlockers(items)
+		resp := consistencyApply(items...)
+		consistencyInvariants(t, tc.Name, resp.Items[0])
+	}
+}
+
+func TestStageTrackerIssueRidesItsPR(t *testing.T) {
+	ready := consistencyPR(80, "passing", "approved")
+	ask := consistencyPR(85, "passing", "human_decision")
+	ask.Number, ask.HumanGate = 8, &StageTrackerHumanGate{Reasons: []string{gateReasonReview}}
+	issue := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40, Mirrored: true,
+		LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 80}, {Number: 8, Stage: 85}}}
+	second := issue
+	second.Number, second.LinkedPRs = 4, []StageTrackerLinkedPR{{Number: 8, Stage: 85, DrawnUnder: 3}}
+	resp := consistencyApply(issue, second, ready, ask)
+	if s := resp.Items[0].Simple; s.PR != 8 || !s.NeedsDecision || s.Stage != simpleStageReview {
+		t.Fatalf("issue = %+v, want the state of the PR that needs a decision", s)
+	}
+	if s := resp.Items[1].Simple; s.PR != 8 || s.NeedsDecision {
+		t.Fatalf("second issue = %+v, want no second ask for a PR drawn under #3", s)
+	}
+}
+
+// A decision the resolver has to add carries both answers the row offers.
+func TestStageTrackerOwedDecisionHasBothAnswers(t *testing.T) {
+	d := decisionForOwed(StageTrackerItem{Kind: "issue"}, "why")
+	for _, action := range []string{decisionActionApprove, decisionActionDelegate} {
+		if !hasAction(d.Options, action) {
+			t.Fatalf("options %v lack %q", optionActions(d.Options), action)
+		}
+	}
+	if !strings.Contains(d.Question, "why") {
+		t.Fatalf("question = %q", d.Question)
+	}
+}
+
+// A decision with nothing left to press keeps its question and the option
+// that says why it is off.
+func TestStageTrackerOwedDecisionKeepsTheQuestionAsked(t *testing.T) {
+	asked := &StageTrackerDecision{Question: "Adopt it?", Options: []StageTrackerDecisionOption{decisionOption(decisionActionAdopt, "Adopt now", false, "edits a workflow")}}
+	d := decisionForOwed(StageTrackerItem{Kind: "issue", DecisionNeeded: asked}, "why")
+	if d.Question != asked.Question || !stageTrackerOffersDecision(d) || !hasAction(d.Options, decisionActionAdopt) {
+		t.Fatalf("decision = %+v", d)
+	}
+	if len(asked.Options) != 1 {
+		t.Fatalf("the original decision was changed: %+v", asked)
+	}
+}

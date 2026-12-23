@@ -257,13 +257,14 @@ func TestWithStandingDirectionNilStore(t *testing.T) {
 }
 
 // The reply the hive posts for a recorded decision dates the direction, and
-// the cached read returns the same instant; a maintainer comment after it
-// voids both the text and the instant.
+// the cached read returns the same instant; a maintainer comment that changes
+// the direction (a new decision command, an explicit withdrawal,
+// hivecommons/hive#26503) voids both the text and the instant.
 func TestStandingUnparkDecisionRecordDatesTheDirection(t *testing.T) {
 	command := personWire(2, "Danathar", "OWNER", "/hive decision ship it in one PR", 6)
 	reply := personWire(3, "hive-app[bot]", "NONE", renderLiftedParkDecisionReply("Danathar", "ship it in one PR", ""), 6)
 	reply.CreatedAt = personDay(6).Add(time.Minute)
-	laterMaintainer := personWire(6, "Danathar", "OWNER", "Wait, hold on.", 9)
+	laterMaintainer := personWire(6, "Danathar", "OWNER", "/hive decision never mind, split it in two", 9)
 
 	t.Run("standing", func(t *testing.T) {
 		server, _, _ := personCommentServer(t, []personWireComment{command, reply})
@@ -277,7 +278,7 @@ func TestStandingUnparkDecisionRecordDatesTheDirection(t *testing.T) {
 			}
 		}
 	})
-	t.Run("voided by a later maintainer comment", func(t *testing.T) {
+	t.Run("voided by a later maintainer decision command", func(t *testing.T) {
 		server, _, _ := personCommentServer(t, []personWireComment{command, reply, laterMaintainer})
 		c := newTestClient(t, server, "acme", []string{"server"})
 		c.appBotLogin = "hive-app[bot]"

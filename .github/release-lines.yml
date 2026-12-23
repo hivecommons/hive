@@ -164,11 +164,11 @@ pinned:
   # lines and nothing else: it is a pull_request-only path-gated check, and a
   # testutil regression can only reach a release line through a PR targeting
   # one.
-  # Open-PR overlap/conflict report and post-merge branch refresh (#8762).
-  # They react to PRs into, and pushes to, the lines that take feature PRs:
-  # v5 (stable + candidate) and v6 (edge). v4 is feature-frozen and takes no
-  # new PRs, so there is nothing there to order or refresh.
-  pr-overlap.yml: []
+  # Post-merge branch refresh (#8762) reacts to PRs into, and pushes to,
+  # the lines that take feature PRs: v5 (stable + candidate) and v6 (edge).
+  # v4 is feature-frozen and takes no new PRs, so there is nothing to
+  # refresh. (The open-PR overlap workflow that shared this entry is
+  # retired, #26264.)
   pr-auto-update.yml: []
   pr-auto-update-test.yml: []
   # Native queue admission is available on the active feature lines only.

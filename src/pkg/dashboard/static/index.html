@@ -371,6 +371,13 @@
     .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
     .oc-clanker-item-state { color: var(--muted); }
     .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    .oc-clanker-item-head, .oc-clanker-item-since, .oc-clanker-item-claim, .oc-clanker-seen { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-unclaimed { color: var(--yellow); }
+    .oc-clanker-seen { flex: 0 0 auto; margin-left: auto; }
+    .oc-clanker-mismatch { flex: 0 0 auto; color: var(--yellow); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 0 var(--sp-1); }
+    .oc-clanker-freshness { padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
+    .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
@@ -1713,8 +1720,9 @@
     .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
     .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
-    .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    .ham-simple-more { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
     .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
@@ -2323,7 +2331,7 @@
       .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
       .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-row .ham-seg.cap { flex-basis: 2em; }
-      .ham-since { width: 3em; }
+      .ham-since, .ham-simple-age { width: 3em; }
       .ham-cols .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
       .ham-cols .ham-seg.cap { flex-basis: 2em; }
     }
@@ -2334,6 +2342,9 @@
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
       .ham-row > .ham-strip-row > .ham-anim-layer, .ham-sub > .ham-strip-row > .ham-anim-layer { display: none; }
       .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
+      .ham-simple.ham-row > .ham-strip-row > .ham-strip { display: flex; }
+      .ham-simple > .ham-strip-row > .ham-strip > .ham-seg:not(.active):not(.cap) { flex: 0 1 1.5em; min-width: 0; padding: 0; }
+      .ham-simple-more { min-width: var(--tap-target); min-height: var(--tap-target); justify-content: center; }
       .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
       .ham-pill::before { content: ""; position: absolute; inset: calc((var(--control-compact-min-h) - var(--tap-target)) / 2 - var(--sp-1)) 0; }
       .ham-pill > span { min-width: 0; white-space: nowrap; }
@@ -2623,6 +2634,16 @@
     .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
     .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
     .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
+    .ham-simple .ham-seg.active { animation: none; }
+    .ham-simple .ham-seg.active.ham-simple-go { background: var(--green); }
+    .ham-simple .ham-seg .ham-chevron-copy { margin-left: var(--sp-1); }
+    .ham-simple-more:hover, .ham-simple-more:focus-visible, .ham-simple-more[aria-expanded="true"] { color: var(--text); }
+    .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
+    .ham-simple-act::after { content: none; }
+    .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
+    .ham-simple-toast-more { font-size: var(--fs-xs); }
+    .ham-simple-toast-more > summary { cursor: pointer; }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) calc(var(--ham-tab-w) + var(--sp-5)); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--ham-tab-w) + var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -9136,9 +9157,11 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     body.display-mode.display-stale .ham-display-dot { color: var(--amber); }
     body.display-mode.display-stale .ham-display-stale:not([hidden]) { display: block; margin-bottom: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: var(--line-width) solid var(--amber); border-radius: var(--r-sm); background: color-mix(in srgb, var(--amber) 14%, var(--panel)); color: var(--amber); font-size: var(--fs-md); font-weight: 600; }
     body.display-mode #activity-monitor-panel, body.display-mode #activity-monitor-meta,
-    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue { transition: opacity .6s ease, filter .6s ease; }
+    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue,
+    body.display-mode #activity-monitor-head-trains { transition: opacity .6s ease, filter .6s ease; }
     body.display-mode.display-stale #activity-monitor-panel, body.display-mode.display-stale #activity-monitor-meta,
-    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue { opacity: .45; filter: grayscale(.7); }
+    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue,
+    body.display-mode.display-stale #activity-monitor-head-trains { opacity: .45; filter: grayscale(.7); }
 
     body.display-density-tv #activity-monitor-section {
       --fs-2xs: .9rem;
@@ -9148,7 +9171,8 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
       --fs-md: 1.4rem;
     }
     body.display-density-tv #activity-monitor-toolbar, body.display-density-tv #activity-monitor-labels,
-    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-section .ham-pager,
+    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
+    body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
     body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key],
     body.display-density-tv #activity-monitor-section .cue-event, body.display-density-tv #activity-monitor-section .ham-review-notes { display: none !important; }
@@ -12209,6 +12233,10 @@ html[data-ff="phone"] .hive-row-menu {
     </div>
     <div class="section-body">
       <div class="ham-toolbar" id="activity-monitor-toolbar">
+        <span class="ham-chips" role="group" aria-label="Row view">
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="simple" data-action="hamView" data-arg0="simple" aria-pressed="true" title="Where each item is, whether it needs your decision, and its age">Simple</button>
+          <button type="button" class="ham-chip" data-ux-tier="beginner" data-ham-view="detailed" data-action="hamView" data-arg0="detailed" aria-pressed="false" title="Everything the hive knows about each item">Detailed</button>
+        </span>
         <span class="ham-chips" role="group" aria-label="Item kind">
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="all" aria-pressed="true">All</button>
           <button type="button" class="ham-chip" data-action="hamFilter" data-arg0="kind" data-arg1="pr" aria-pressed="false">Pull requests</button>
@@ -12255,6 +12283,7 @@ html[data-ff="phone"] .hive-row-menu {
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
+      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="Early merge trains" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
@@ -20533,7 +20562,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // must clear; fall back to the snapshot only when nothing assigned it, so
     // the section still fills from a status payload the fast stream never
     // reached (hivecommons/hive#25349).
+    //
+    // The live roster poll (clankerRoster*, below) outranks both once it has
+    // answered: it is read from the hub at request time on its own short
+    // interval, while a status payload is only as new as the last status
+    // answer this tab received (hivecommons/hive#26140). A hub without the
+    // roster route leaves the two older channels in charge.
     function _sidebarClankerAgents() {
+      const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
+      if (live) return live;
       if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
       const status = window._lastStatus || {};
       return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
@@ -20552,6 +20589,206 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
       const status = window._lastStatus || {};
       return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
+    // ── Live roster: its own poll and its own freshness ────────────────────
+    // "All agents" must be current with what the clankers are doing, and must
+    // say so when it is not (hivecommons/hive#26140). The rows used to arrive
+    // only inside /api/status, so a slow or failing status read left the last
+    // rows on screen with no sign of their age. GET /api/clankers/roster is
+    // the same rows read from the hub at request time (presence table, live
+    // sockets, claim ledger) and is cheap enough to poll every few seconds.
+    //
+    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
+    // gives up on one request before the next is due; after
+    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
+    // or as soon as a poll fails, the rows are greyed and the panel says
+    // since when they are stale.
+    const CLANKER_ROSTER_URL = '/api/clankers/roster';
+    const CLANKER_ROSTER_POLL_MS = 5000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TICK_MS = 1000;
+    const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
+    // Characters of a head shown on a row; the hover carries the whole value.
+    const CLANKER_ROSTER_HEAD_CHARS = 7;
+    // agents is null until the first answer. receivedAtMs and failedAtMs are
+    // this tab's clock; generatedAtMs is the hub's, and only ever compared
+    // with the hub's own row times.
+    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+
+    // The roster's rows, or null while the status channels are still the
+    // source (no answer yet, or a hub that does not serve the route).
+    function clankerRosterAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents)) return null;
+      return state.agents;
+    }
+
+    function clankerRosterNoteSuccess(state, payload, nowMs) {
+      state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      const generated = Date.parse(String((payload && payload.generated_at) || ''));
+      state.generatedAtMs = isNaN(generated) ? nowMs : generated;
+      state.receivedAtMs = nowMs;
+      state.failure = '';
+    }
+
+    // A failed poll keeps the rows it had: dropping them would read as "no
+    // clankers". The freshness line and the greyed rows say they are old.
+    function clankerRosterNoteFailure(state, reason, nowMs) {
+      state.failedAtMs = nowMs;
+      state.failure = String(reason || 'the request failed');
+    }
+
+    // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
+    // last seen, claim expiry): the answer's generated_at plus the time this
+    // tab has held it. A tab whose clock is minutes off still prints the
+    // right ages. Without a roster answer the tab's clock is all there is.
+    function clankerRosterNowMs(state, nowMs) {
+      if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
+      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
+    }
+
+    function clankerRosterClock(ms) {
+      const d = new Date(ms);
+      const two = function(n) { return (n < 10 ? '0' : '') + n; };
+      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+    }
+
+    // A short age: 12s, 4m, 1h 5m. Never negative.
+    function clankerRosterAge(ms) {
+      const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+      if (sec < 60) return sec + 's';
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + 'm';
+      const rest = min % 60;
+      return Math.floor(min / 60) + 'h' + (rest ? ' ' + rest + 'm' : '');
+    }
+
+    // What the panel says about its own data. show is false while the roster
+    // poll is not the source. stale is true when the last poll failed or the
+    // newest answer is older than staleAfterMs; the text then names the time
+    // of the last good answer instead of an age that keeps looking alive.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+      const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
+      if (!state || state.unsupported) return out;
+      const got = Number(state.receivedAtMs) || 0;
+      const failedAt = Number(state.failedAtMs) || 0;
+      if (!got && !failedAt) return out;
+      out.show = true;
+      out.failed = failedAt > got;
+      if (!got) {
+        out.stale = true;
+        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        return out;
+      }
+      const age = Math.max(0, nowMs - got);
+      out.ageSec = Math.floor(age / 1000);
+      out.stale = out.failed || age > staleAfterMs;
+      if (!out.stale) {
+        out.text = 'updated ' + out.ageSec + 's ago';
+        return out;
+      }
+      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      return out;
+    }
+
+    // One poll. A request that fails or times out never throws: every
+    // outcome is recorded on the state and the section is repainted from it. A 404 means this hub has no roster route
+    // (an older hub): the poll stops and the status channels stay the source.
+    async function ocPollClankerRoster() {
+      const state = _clankerRoster;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = abort ? setTimeout(function() { abort.abort(); }, CLANKER_ROSTER_TIMEOUT_MS) : null;
+      try {
+        const resp = await fetch(CLANKER_ROSTER_URL, abort ? { cache: 'no-store', signal: abort.signal } : { cache: 'no-store' });
+        if (resp.status === CLANKER_ROSTER_HTTP_NOT_FOUND) {
+          state.unsupported = true;
+        } else if (!resp.ok) {
+          clankerRosterNoteFailure(state, 'HTTP ' + resp.status, Date.now());
+        } else {
+          clankerRosterNoteSuccess(state, await resp.json(), Date.now());
+        }
+      } catch (err) {
+        clankerRosterNoteFailure(state, err && err.name === 'AbortError' ? 'no answer in ' + clankerRosterAge(CLANKER_ROSTER_TIMEOUT_MS) : (err && err.message) || err, Date.now());
+      } finally {
+        if (timer) clearTimeout(timer);
+        state.inFlight = false;
+      }
+      ocUpdateSidebarAgents();
+    }
+
+    // Once a second: keep "updated Ns ago" counting, and repaint the section
+    // the moment the rows cross into (or out of) stale so they grey without
+    // waiting for the next poll, which may never answer.
+    function ocTickClankerRosterFreshness() {
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      if (!fresh.show) return;
+      if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
+      const el = document.getElementById('oc-clanker-freshness');
+      if (el && el.textContent !== fresh.text) el.textContent = fresh.text;
+    }
+
+    // Started once from the page bootstrap. A hidden tab does not poll; it
+    // asks again the moment it is shown, so the first thing an operator sees
+    // on returning is a fresh roster or an honest stale line.
+    function ocStartClankerRosterPoll() {
+      // Keyed timers, so a second start replaces the first instead of
+      // stacking a second poller.
+      const every = dashboardSetInterval;
+      const visible = function() { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; };
+      ocPollClankerRoster();
+      every('clanker-roster-poll', function() { if (visible()) ocPollClankerRoster(); }, CLANKER_ROSTER_POLL_MS);
+      every('clanker-roster-freshness', ocTickClankerRosterFreshness, CLANKER_ROSTER_TICK_MS);
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', function() { if (visible()) ocPollClankerRoster(); });
+      }
+    }
+
+    // The detail behind one held item: the head it is at, how long the
+    // instance has had it, and the state of the claim behind it. Each part
+    // appears only when the hub sent it, so a row from an older hub is
+    // unchanged. nowMs is the hub's clock (clankerRosterNowMs).
+    function _clankerItemMetaHTML(item, nowMs) {
+      const parts = [];
+      const head = String((item && item.headSha) || '');
+      if (head) {
+        parts.push('<span class="oc-clanker-item-head" title="' + esc('head ' + head) + '">@' + esc(head.slice(0, CLANKER_ROSTER_HEAD_CHARS)) + '</span>');
+      }
+      const since = Date.parse(String((item && item.since) || ''));
+      if (!isNaN(since)) {
+        parts.push('<span class="oc-clanker-item-since" title="' + esc('since ' + item.since) + '">for ' + esc(clankerRosterAge(nowMs - since)) + '</span>');
+      }
+      const claimState = String((item && item.claimState) || '');
+      const expires = Date.parse(String((item && item.claimExpiresAt) || ''));
+      if (claimState === 'live' && !isNaN(expires)) {
+        const left = expires - nowMs;
+        parts.push('<span class="oc-clanker-item-claim" title="' + esc('claim held by ' + String(item.claimHolder || 'this instance') + ', expires ' + item.claimExpiresAt) + '">' +
+          (left > 0 ? 'claim ' + esc(clankerRosterAge(left)) + ' left' : 'claim expiring') + '</span>');
+      } else if (claimState === 'none') {
+        const holder = String((item && item.claimHolder) || '');
+        parts.push('<span class="oc-clanker-item-claim oc-clanker-item-unclaimed" title="' +
+          esc(holder ? 'the claim ledger says ' + holder + ' holds this item' : 'no live claim in the ledger backs this item') + '">' +
+          (holder ? 'claimed by another' : 'no live claim') + '</span>');
+      }
+      return parts.length ? ' ' + parts.join(' ') : '';
+    }
+
+    // The instance-level detail: when it was last heard from, and the flag
+    // for a heartbeat and a claim ledger that disagree (the hub's own
+    // sentence rides the hover).
+    function _clankerInstanceMetaHTML(instance, nowMs) {
+      let html = '';
+      const seen = Date.parse(String((instance && instance.lastSeen) || ''));
+      if (!isNaN(seen)) {
+        html += '<span class="oc-clanker-seen" title="' + esc('last heard from ' + instance.lastSeen) + '">seen ' + esc(clankerRosterAge(nowMs - seen)) + ' ago</span>';
+      }
+      const mismatch = String((instance && instance.mismatch) || '');
+      if (mismatch) {
+        html += '<span class="oc-clanker-mismatch" role="img" aria-label="Heartbeat and claim ledger disagree" title="' + esc(mismatch) + '">mismatch</span>';
+      }
+      return html;
     }
 
     // ── Clanker instances (expandable rows) ────────────────────────────────
@@ -20592,9 +20829,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
       const title = String((item && item.title) || '');
       const state = String((item && item.state) || '');
+      const meta = typeof _clankerItemMetaHTML === 'function'
+        ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
-        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
       const url = _clankerActiveItemURL(item);
       if (!url) return '<span class="oc-clanker-active-item">' + inner + '</span>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
@@ -20613,7 +20853,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
-      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
+      // The hub's one word for the instance (reviewing, delivering, claiming,
+      // connecting, ...) is what the row prints. With a single item it
+      // replaces the item's own word, which for a farm worker is always
+      // "working"; with none it replaces a bare "idle".
+      const rowState = String((instance && instance.state) || '');
+      const items = rowState && rawItems.length === 1
+        ? [Object.assign({}, rawItems[0], { state: rowState })]
+        : rawItems;
+      const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
+        ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
+        : '';
       const transportBadge = transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
@@ -20626,13 +20877,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : '';
       const body = items.length
         ? items.map(_clankerActiveItemHTML).join('<span class="oc-clanker-instance-sep" aria-hidden="true">,</span> ')
-        : '<span class="oc-clanker-idle">idle</span>';
-      return '<div class="oc-clanker-instance">' +
+        : (rowState && rowState !== 'idle'
+          ? '<span class="oc-clanker-idle">' + esc(rowState) + '</span>'
+          : '<span class="oc-clanker-idle">idle</span>');
+      return (rowState
+        ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
+        : '<div class="oc-clanker-instance">') +
         '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
-        body + '</div>';
+        body + rowMeta + '</div>';
     }
 
     // Toggle one aggregated row, persist the choice and keep aria-expanded in
@@ -20751,8 +21006,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
       const roleCadences = _sidebarRoleCadences();
+      // The section's own freshness: "updated Ns ago", or, when the last poll
+      // failed or no answer has come for too long, "stale since HH:MM:SS"
+      // with the rows greyed. Old rows are never shown as if they were live.
+      const rosterFresh = typeof clankerRosterFreshness === 'function'
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        : null;
+      if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
+        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+          ' title="' + esc(rosterFresh.stale
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
+          esc(rosterFresh.text) + '</div>';
+      }
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
+        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
@@ -25684,6 +25953,60 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = 'Not in the merge queue yet: ' + stageTrackerOverlapTip(item);
       return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
+
+    /* ---- head overlap chip (the early comparison) -------------------------
+       head_overlap is the EARLY view of the same collisions the merge train
+       settles at the merge queue: every open PR whose head has been compared
+       carries which other open PRs change the same code, its place in the
+       train those relations form, and which merge will force it to rebase —
+       before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
+       that already rides a merge train, or carries the planner's overlap
+       hint, has the queue's own words for the same collision, so the chip is
+       for everyone else: "head train · 2nd of 3" (hover: the server's one
+       line, "overlaps #12, #15; position 2 of 3 in merge train v6#12;
+       merging #12 will require this PR to rebase"), or, when no relation
+       groups it with another PR yet, "overlaps #12, #15". */
+    // The chip's lead words, kept apart from the merge-queue train's own.
+    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'head train · ';
+    // Pure: the row's early head comparison, or null. A row riding a merge
+    // train or carrying the planner's overlap hint keeps those words.
+    function stageTrackerHeadOverlap(item) {
+      const o = item && item.head_overlap;
+      if (!o || typeof o !== 'object' || stageTrackerTrain(item) || stageTrackerOverlap(item)) return null;
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      if (!withPRs.length && !o.train) return null;
+      return o;
+    }
+    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
+    // early train), else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a train yet).
+    function stageTrackerHeadOverlapBadgeText(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      const t = o.train;
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
+    }
+    // Pure: the hover sentence — the server's note, else built from the
+    // parts the same way.
+    function stageTrackerHeadOverlapTip(item) {
+      const o = stageTrackerHeadOverlap(item);
+      if (!o) return '';
+      if (o.note) return String(o.note);
+      const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
+      const t = o.train;
+      const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      return parts.join('; ');
+    }
+    // Pure: the muted badge beside the row's chips; '' without a comparison.
+    function stageTrackerHeadOverlapBadgeHtml(item) {
+      const text = stageTrackerHeadOverlapBadgeText(item);
+      if (!text) return '';
+      const tip = 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(item);
+      return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
+    }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
     // PR that left its train, the one muted note — or, for a PR short of
     // the merge queue, the overlap hint.
@@ -29315,7 +29638,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // never wears two needs-human pills.
       const allMods = Array.isArray(item.modifiers) ? item.modifiers : [];
       const person = !gated && typeof stageTrackerNeedsHumanOnlyHtml === 'function' ? stageTrackerNeedsHumanOnlyHtml(item) : '';
-      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
+      const sentinel = (typeof stageTrackerSentinelPillHtml === 'function' ? stageTrackerSentinelPillHtml(item) : '') + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerHeadOverlapBadgeHtml === 'function' ? stageTrackerHeadOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
       // The human pill leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
@@ -30266,7 +30589,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage: lp.stage || 0, stage_since: lp.stage_since || '', stage_slug: lp.stage_slug || '', modifiers: lp.modifiers || [], deferred_modifiers: lp.deferred_modifiers || [], caption: lp.caption || '', reason: lp.reason || '', preparation: lp.preparation || null, human_attention: lp.human_attention || null,
         human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', base_ref: lp.base_ref || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '',
         adoption: lp.adoption || null, takeover: lp.takeover || null, superseded: !!lp.superseded, supersedes: lp.supersedes || null, parent: Number(issue.number) || 0, siblings: open.map(x => Number(x.number) || 0),
-        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null,
+        last_operator_action: lp.last_operator_action || null, operator_action_count: lp.operator_action_count || 0, hold: lp.hold || null, stage_actor: lp.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null,
         decided: lp.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null, adopted_by: Number(lp.adopted_by) || 0, adopted_by_state: lp.adopted_by_state || '', adopted_from: lp.adopted_from || null, lineage: lp.lineage || null, state: lp.state || '', superseded_by: Number(lp.superseded_by) || 0,
         finisher: lp.finisher || '', finisher_verb: lp.finisher_verb || '', finisher_reason: lp.finisher_reason || '' };
     }
@@ -30868,7 +31191,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           shown = Object.assign({}, item, { via_pr: true, stage: stageTrackerLeadStage(lp), stage_since: lp.stage_since || item.stage_since, modifiers: lp.modifiers || item.modifiers, deferred_modifiers: lp.deferred_modifiers || item.deferred_modifiers || [], caption: lp.caption || item.caption, reason: lp.reason || item.reason, preparation: lp.preparation || null,
             ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
             terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',
-            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null,
+            human_approver: lp.human_approver || '', manual_merge: !!lp.manual_merge, human_merge_reason: lp.human_merge_reason || '', human_merge_reason_text: lp.human_merge_reason_text || '', sentinel_alert: !!lp.sentinel_alert, sentinel_reason: lp.sentinel_reason || '', sentinel_details: lp.sentinel_details || [], sentinel_notice: !!lp.sentinel_notice, head: lp.head || '', decision_needed: lp.decision_needed || null, unauthorized_step: lp.unauthorized_step || '', hold: lp.hold || null, adoption: lp.adoption || null, stage_actor: lp.stage_actor || item.stage_actor || null, claimant: lp.claimant || null, presence: lp.presence || null, rework: lp.rework || null, push: lp.push || null, merge_gate: lp.merge_gate || null, merge_train: lp.merge_train || null, left_train: lp.left_train || null, overlap: lp.overlap || null, head_overlap: lp.head_overlap || null, decided: lp.decided || item.decided || null, human_gate: lp.human_gate || null, merge_blocker: lp.merge_blocker || null, mid_flight: lp.mid_flight || null,
             finisher: fin.finisher || '', finisher_verb: fin.finisher_verb || '', finisher_reason: fin.finisher_reason || '' });
         } else if (linked.length) {
           // Several covering PRs: the issue strip ends at Claimed, all passed
@@ -31298,6 +31621,285 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (phoneRowQuery && typeof phoneRowQuery.addEventListener === 'function') {
         phoneRowQuery.addEventListener('change', function () { stageTrackerPhoneBarSync(); if (typeof renderStageTracker === 'function') renderStageTracker(); });
       }
+    }
+    /* ---- Simple view -----------------------------------------------------
+       One row answers three things: which column the item is in, whether it
+       needs a person's decision, and how old it is. The server settles the
+       first two (item.simple, stage_tracker_consistency.go); this file draws
+       them and derives nothing. Everything else the Detailed row draws
+       (tracker-row-render.js) is behind the history icon at the end of the
+       chevrons. */
+    const STAGE_TRACKER_VIEW_KEY = 'hive.tracker.view';
+    const STAGE_TRACKER_VIEW_SIMPLE = 'simple';
+    const STAGE_TRACKER_VIEW_DETAILED = 'detailed';
+    // The seven chevrons in order; name is the server's simple.stage.
+    const STAGE_TRACKER_SIMPLE_COLUMNS = [
+      { name: 'Open', icon: 0, sort: '0' },
+      { name: 'Actionable', icon: 10, sort: '10' },
+      { name: 'Claimed', icon: 20, sort: '20' },
+      { name: 'PR in progress', icon: 30, sort: '30' },
+      { name: 'CI', icon: 'ci', sort: 'ci' },
+      { name: 'Review', icon: 50, sort: 'review' },
+      { name: 'Merge queue', icon: 80, sort: '80' },
+    ];
+    const STAGE_TRACKER_SIMPLE_MERGE = 'Merge queue';
+    // Merge queue stages whose own name says more than the column's.
+    const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
+    const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
+    const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
+    const STAGE_TRACKER_SIMPLE_WHY_MAX = 90;
+    const STAGE_TRACKER_SIMPLE_TRAIN_MIN = 2;
+    const STAGE_TRACKER_SIMPLE_DATE_CHARS = 10;
+
+    // ---- which view ----
+    function stageTrackerSimpleOn() {
+      let v = '';
+      try { v = localStorage.getItem(STAGE_TRACKER_VIEW_KEY) || ''; } catch { v = ''; }
+      if (v !== STAGE_TRACKER_VIEW_SIMPLE && v !== STAGE_TRACKER_VIEW_DETAILED) {
+        const settings = typeof _stageTracker !== 'undefined' && _stageTracker && _stageTracker.settings;
+        v = (settings && settings.view) || STAGE_TRACKER_VIEW_SIMPLE;
+      }
+      return v !== STAGE_TRACKER_VIEW_DETAILED;
+    }
+    function hamView(view) {
+      const v = view === STAGE_TRACKER_VIEW_DETAILED ? STAGE_TRACKER_VIEW_DETAILED : STAGE_TRACKER_VIEW_SIMPLE;
+      try { localStorage.setItem(STAGE_TRACKER_VIEW_KEY, v); } catch { /* private mode */ }
+      _stageTrackerFilter.page = 1;
+      // A view change, not rows arriving and leaving: nothing flashes.
+      _stageTrackerViewSig = 'view:' + v;
+      renderStageTracker();
+    }
+    // The toggle's pressed state, and the default sort under its real name:
+    // "Furthest along" orders the Simple view by age.
+    function stageTrackerSimpleSyncToolbar(simple) {
+      document.querySelectorAll('[data-ham-view]').forEach(b => b.setAttribute('aria-pressed', (b.getAttribute('data-ham-view') === STAGE_TRACKER_VIEW_SIMPLE) === simple ? 'true' : 'false'));
+      const sort = document.getElementById('activity-monitor-sort');
+      const def = sort && sort.querySelector('option[value="furthest"]');
+      const want = simple ? 'Oldest first' : 'Furthest along';
+      if (def && def.textContent !== want) def.textContent = want;
+    }
+    // Settings: the view every browser without a choice of its own opens in.
+    function stageTrackerSimpleSettingsHtml(view) {
+      const option = (v, label) => `<option value="${v}"${v === view ? ' selected' : ''}>${label}</option>`;
+      return `<section class="overview-settings-section" id="sts-view" aria-labelledby="sts-view-title">
+          <div class="overview-settings-card-title" id="sts-view-title">Rows</div>
+          <p class="sts-hint">Simple shows the column an item is in, whether it needs a decision, and its age. Detailed shows everything. The Simple / Detailed buttons above the list choose for this browser; this is the default for everyone else (dashboard.stage_tracker.view).</p>
+          <div class="sts-row"><label class="overview-settings-field">Default view <select class="ham-select" id="sts-view-default" data-ux-tier="intermediate" data-change-action="stageTrackerSimpleDefaultChange" data-arg-types="v">${option(STAGE_TRACKER_VIEW_SIMPLE, 'Simple')}${option(STAGE_TRACKER_VIEW_DETAILED, 'Detailed')}</select></label></div>
+        </section>`;
+    }
+    async function stageTrackerSimpleDefaultChange(view) {
+      let saved = false;
+      try {
+        const r = await fetch('/api/config/dashboard', { method: 'PUT', headers: stageTrackerTimingHeaders(), body: JSON.stringify({ stage_tracker: { view } }) });
+        saved = !!(r && r.ok);
+      } catch { saved = false; }
+      if (saved && _stageTracker) _stageTracker.settings = Object.assign({}, _stageTracker.settings, { view });
+      stageTrackerRenderSettings();
+      renderStageTracker();
+      showToast(saved ? 'Default view saved' : 'Could not save the default view', saved ? 'success' : 'error');
+      return saved;
+    }
+
+    // ---- what a row says ----
+    // Pure: the item a row speaks for: an issue's covering PR (simple.pr), or
+    // the item itself. rows is the payload's item list, whose PR entries carry
+    // more than the issue's nested copy.
+    function stageTrackerSimpleSubject(item, rows) {
+      const n = Number(item.simple && item.simple.pr) || 0;
+      if (item.kind !== 'issue' || !n) return item;
+      const listed = (rows || []).find(x => x && x.kind === 'pr' && x.repo === item.repo && Number(x.number) === n);
+      const nested = (Array.isArray(item.linked_prs) ? item.linked_prs : []).find(lp => lp && Number(lp.number) === n);
+      return listed || (nested ? stageTrackerLinkedPRItem(item, nested) : item);
+    }
+    // Pure: the resolved state. A payload from a server without it (a cached
+    // one, right after an upgrade) reads as Open and asks for nothing.
+    function stageTrackerSimpleState(item) {
+      return (item && item.simple) || { stage: STAGE_TRACKER_SIMPLE_COLUMNS[0].name, needs_decision: false };
+    }
+    // Pure: the lit chevron's words: the column and at most one short fact.
+    function stageTrackerSimpleWords(state, subject, place) {
+      if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return state.stage + (state.fact ? ' · ' + state.fact : '');
+      const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      const fact = soak || (place && !word ? stageTrackerOrdinal(place) : '');
+      return (word || state.stage) + (fact ? ' · ' + fact : '');
+    }
+    // Pure: one plain line, cut at a word, without the login it opens with.
+    function stageTrackerSimpleClip(text) {
+      const t = String(text || '').replace(/\s+/g, ' ').replace(/^@[\w-]+[,:]?\s+/, '').trim();
+      return t.length > STAGE_TRACKER_SIMPLE_WHY_MAX ? t.slice(0, STAGE_TRACKER_SIMPLE_WHY_MAX - 1).replace(/\s+\S*$/, '') + '…' : t;
+    }
+
+    // ---- age ----
+    // Pure: { ms, tip }: an issue's age runs from when it was opened, a PR's
+    // from its first commit, or from when it was opened when the hive has not
+    // read its commits. Never the time in the current stage.
+    function stageTrackerSimpleAge(subject) {
+      const first = subject.kind === 'pr' ? Date.parse(subject.first_commit_at || '') : NaN;
+      const ms = first || Date.parse(subject.created_at || '') || 0;
+      const what = subject.kind !== 'pr' ? 'issue opened ' : first ? 'PR first commit ' : 'PR opened ';
+      return { ms, tip: ms ? what + new Date(ms).toISOString().slice(0, STAGE_TRACKER_SIMPLE_DATE_CHARS) : '' };
+    }
+    // Pure: oldest first; rows on hold after the rest, unknown ages last.
+    function stageTrackerSimpleSort(items, rows, dir) {
+      const sign = dir === 'asc' ? -1 : 1;
+      const keyed = (items || []).map(item => ({
+        item, held: stageTrackerSimpleState(item).marker === 'hold' ? 1 : 0,
+        at: stageTrackerSimpleAge(stageTrackerSimpleSubject(item, rows)).ms || Infinity,
+      }));
+      return keyed.sort((a, b) => (a.held - b.held) || (a.at === b.at ? 0 : sign * (a.at < b.at ? -1 : 1)) || (a.item.number - b.item.number)).map(k => k.item);
+    }
+
+    // ---- the row ----
+    var _stageTrackerSimpleExpanded = new Set();
+    function hamSimpleToggle(key) {
+      if (_stageTrackerSimpleExpanded.has(key)) _stageTrackerSimpleExpanded.delete(key); else _stageTrackerSimpleExpanded.add(key);
+      renderStageTracker();
+    }
+    function stageTrackerSimpleHeaderHtml() {
+      const cols = STAGE_TRACKER_SIMPLE_COLUMNS.map(c => `<li class="ham-seg" data-ham-sort-col="${c.sort}"><span class="ham-seg-t">${esc(c.name)}</span></li>`).join('');
+      return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap"></li></ol><span class="ham-simple-age">age</span></div></div>`;
+    }
+    // The only pill of a Simple row, and the only two buttons. They come and
+    // go together: a decision nobody can press would say nothing.
+    function stageTrackerSimpleMarkerHtml(subject, state) {
+      const why = esc(stageTrackerSimpleClip(state.why));
+      if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>`;
+      if (!state.needs_decision) return '';
+      const ref = stageTrackerRefOf(subject);
+      const button = (id, label) => `<button type="button" class="ham-lead-act ham-simple-act" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}">${esc(label)}</button>`;
+      return `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_DECISION_WORD)}</span>${button(state.approve || 'decide:approve', 'Approve')}${button('decide:delegate', 'Let hive decide')}`;
+    }
+    function stageTrackerSimpleStripHtml(state, words, key, open) {
+      const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
+      const cells = STAGE_TRACKER_SIMPLE_COLUMNS.map((c, i) => {
+        const icon = stageTrackerIcon(c.icon, 'ham-ico', i === lit ? '' : c.name);
+        if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}">${icon}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step">${icon}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span></li>`;
+      }).join('');
+      const label = open ? 'Hide details' : 'Show details';
+      return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
+    }
+    // Line 1: the issue on the left, its PR on the right. Line 2: the title.
+    function stageTrackerSimpleHeadHtml(item, subject, ctx, chips) {
+      const issue = item.kind === 'issue';
+      const slot = issue ? { number: item.number, url: item.url, soft: !!item.claim_reference } : stageTrackerPRIssueSlot(item);
+      const base = subject.kind === 'pr' ? subject : null;
+      const others = issue && base ? (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && Number(lp.number) !== Number(base.number) && stageTrackerLinkedPROpen(lp, item)) : [];
+      const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
+      const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
+      const number = Number(slot.number) || 0;
+      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
+      const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
+      const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
+      const link = (pr, title) => stageTrackerPRRef(pr.number, pr.url, pr.author_kind || '', pr.author, pr.title, pr.title || '', title);
+      const links = base ? [link(base, issue)].concat(others.map(lp => link(lp, false))) : [];
+      return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+    }
+    function stageTrackerSimpleRowHtml(item, stages, ctx) {
+      ctx = ctx || {};
+      const nowMs = Number(ctx.nowMs) || Date.now();
+      const subject = stageTrackerSimpleSubject(item, ctx.items);
+      const state = stageTrackerSimpleState(item);
+      const key = stageTrackerItemKey(item);
+      const open = _stageTrackerSimpleExpanded.has(key);
+      const age = stageTrackerSimpleAge(subject);
+      const words = stageTrackerSimpleWords(state, subject, stageTrackerSimpleTrain(item, stages).place);
+      const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
+      const prKeys = stageTrackerRowPRKeys(item);
+      return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
+        ${stageTrackerRowToolsHtml(item)}
+        <div class="ham-row-head">${stageTrackerSimpleHeadHtml(item, subject, ctx, stageTrackerSimpleMarkerHtml(subject, state) + notes)}</div>
+        <div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>
+        ${open ? stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
+      </div>`;
+    }
+    // The Detailed row, under the reason and the time in the current stage.
+    function stageTrackerSimpleDetailHtml(item, subject, state, stages, ctx, nowMs) {
+      const since = Date.parse(subject.stage_since || '');
+      const facts = [state.why, since ? 'In this stage for ' + stageTrackerShortAgo(nowMs - since) : ''].filter(Boolean).join(' · ');
+      return `<div class="ham-simple-detail">${facts ? `<p class="ham-simple-facts">${esc(facts)}</p>` : ''}${stageTrackerRowHtml(item, stages, ctx)}</div>`;
+    }
+
+    // ---- merge trains ----
+    // The train a row belongs to: a merge train, or the recorded base-refresh
+    // group (tracker-preparation.js). place is its 1-based slot, 0 unknown.
+    function stageTrackerSimpleTrain(item, stages) {
+      const rt = stageTrackerRowTrain(item);
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number(rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      const info = stageTrackerPreparationRowInfo(item, stages);
+      if (!info) return { key: '', size: 0, front: 0, place: 0 };
+      const group = _stageTrackerPreparationInline[info.groupIndex];
+      const e = info.members[0];
+      const owner = group.queue.owner;
+      const place = e.state !== 'current' ? 0 : e.role === 'owner' ? 1 : e.position > 0 ? e.position + 1 : 0;
+      return { key: 'preparation:' + info.groupIndex, size: group.members.length, front: Number(owner && owner.number) || group.members[0].ticket.number, place };
+    }
+    // Rows with one header line above each run of train members. rowOf draws
+    // entry i; its third argument is the rail class for a member.
+    function stageTrackerSimpleRows(entries, rowOf, stages) {
+      const trains = entries.map(e => {
+        const it = e && e.group ? e.item : e;
+        const t = it ? stageTrackerSimpleTrain(it, stages) : null;
+        return t && t.key && t.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? t : null;
+      });
+      const out = [], runs = {};
+      entries.forEach((e, i) => {
+        const t = trains[i], prev = trains[i - 1], next = trains[i + 1];
+        if (t && (!prev || prev.key !== t.key)) {
+          runs[t.key] = (runs[t.key] || 0) + 1;
+          out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row"><span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc('Merge train · ' + t.size + ' PRs · front #' + t.front)}</span></div>` });
+        }
+        out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
+      });
+      return out;
+    }
+
+    // ---- actions and toasts ----
+    // Pure: what a Simple row's button acts on: the item the row speaks for.
+    // null when the click did not come from a row that asks for a decision,
+    // so the Detailed view's own mapping stands.
+    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
+    function stageTrackerSimpleActionItems(items, id) {
+      if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
+      const rows = _stageTracker && _stageTracker.items;
+      return items.every(it => stageTrackerSimpleState(it).needs_decision) ? items.map(it => stageTrackerSimpleSubject(it, rows)) : null;
+    }
+    const STAGE_TRACKER_SIMPLE_UNREACHABLE = 'could not reach GitHub, try again';
+    const STAGE_TRACKER_SIMPLE_FAILED = 'not done, try again';
+    const STAGE_TRACKER_SIMPLE_NETWORK_RE = /HTTP 5\d\d|gateway|network|failed to fetch|load failed|timed? ?out|rate limit/i;
+    // What happened, by the action the server says it took.
+    const STAGE_TRACKER_SIMPLE_OUTCOMES = {
+      approved: 'approved', 'queued-for-merge': 'approved, merging', merged: 'merged', 'rebase-queued': 'approved, rebasing first', 'sentinel-confirmed': 'approved', 'triage-accepted': 'approved',
+      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
+      recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
+    };
+    // Pure: "crux#299: approved". A failure is a person's old change request,
+    // or an error worth a retry; status codes stay behind "details".
+    function stageTrackerSimpleToastLine(result, item) {
+      const t = result.target || {};
+      const repo = String(t.repo || item.repo || '');
+      const who = Array.isArray(item.changes_requested_by) ? item.changes_requested_by.map(w => String(w).replace(/^@/, '')).filter(Boolean).join(', ') : '';
+      const failed = result.action === 'error' || result.action === 'refused';
+      const what = failed && who ? 'not approved, old change request from ' + who + ' is still open'
+        : result.action === 'error' ? (STAGE_TRACKER_SIMPLE_NETWORK_RE.test(String(result.outcome || '')) ? STAGE_TRACKER_SIMPLE_UNREACHABLE : STAGE_TRACKER_SIMPLE_FAILED)
+          : STAGE_TRACKER_SIMPLE_OUTCOMES[result.action] || STAGE_TRACKER_ACTION_WORDS[result.action] || 'done';
+      return repo.split('/').pop() + '#' + (Number(t.number) || Number(item.number) || 0) + ': ' + what;
+    }
+    // The toast's one line, and the element its long text goes into.
+    function stageTrackerSimpleToastBody(el, line) {
+      const head = document.createElement('div');
+      head.className = 'ham-result-head';
+      head.textContent = line;
+      const more = document.createElement('details');
+      more.className = 'ham-simple-toast-more';
+      const summary = document.createElement('summary');
+      summary.textContent = 'details';
+      more.appendChild(summary);
+      more.addEventListener('click', e => e.stopPropagation());
+      el.appendChild(head);
+      el.appendChild(more);
+      return more;
     }
     /* ---- tracker-people: per-person clanker counts (hivecommons/hive#22383)
        Count-on-demand, never count-per-row: the counts ride the native
@@ -34590,6 +35192,132 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.hidden = !html;
       setIfChanged(root, html);
     }
+
+    /* ---- early merge trains rail ------------------------------------------
+       The per-train view of the early head comparison (hivecommons/hive
+       #26250, drawn by #26260): the payload's head_overlap.repos[].trains[],
+       members in merge order with their heads, the rebases a sibling's merge
+       caused and the time since the first head, the consolidation signal,
+       and the merged_in_train / merged_solo comparison behind the two
+       numbers the trains exist to cut — heads per merged PR and minutes
+       from first head to merge. Beside the GitHub merge queues it says what
+       the queue cannot yet: which PRs still at CI or review will force each
+       other to rebase. Pure, like the queue rail above it. */
+    // Pure: one number at one decimal, trailing zero dropped.
+    function stageTrackerHeadTrainsNum(x) {
+      const n = Number(x);
+      if (!Number.isFinite(n)) return '0';
+      return String(Math.round(n * 10) / 10);
+    }
+    // Pure: the repos of the payload's head_overlap the repo filter keeps.
+    // A train's repo is the qualified name; the filter may carry the short
+    // one the rows use.
+    function stageTrackerHeadTrainsRepos(data, repoFilter) {
+      const summary = data && data.head_overlap;
+      const repos = summary && Array.isArray(summary.repos) ? summary.repos.filter(r => r && typeof r === 'object') : [];
+      const want = String(repoFilter || '').toLowerCase();
+      return repos.filter(r => !want || !r.repo || String(r.repo).toLowerCase() === want || String(r.repo).toLowerCase().endsWith('/' + want));
+    }
+    // Pure: one train's member line — "#12 · ready · priority · 2 heads ·
+    // 1 rebase after a sibling merged · first head 3h ago".
+    function stageTrackerHeadTrainsMemberLine(m, url, nowMs) {
+      const parts = [];
+      if (m.ready) parts.push('ready');
+      if (Number(m.priority) > 0) parts.push('priority');
+      parts.push((Number(m.heads) || 0) + (Number(m.heads) === 1 ? ' head' : ' heads'));
+      const rebases = Number(m.sibling_rebases) || 0;
+      if (rebases) parts.push(rebases + (rebases === 1 ? ' rebase' : ' rebases') + ' after a sibling merged');
+      if (m.first_head_at) parts.push('first head ' + stageTrackerNativeAge(m.first_head_at, nowMs) + ' ago');
+      const label = '#' + (Number(m.number) || 0);
+      const name = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+      return `<li><span class="ham-native-entry">${name}</span><span class="ham-merged-meta">${esc(parts.join(' · '))}</span></li>`;
+    }
+    // Pure: a train's consolidation signal in words — "consolidation
+    // candidate: same issue #45 · same author kind hive · 62% of files
+    // shared (5 of 8) · 2 of 3 pairs change the same lines".
+    function stageTrackerHeadTrainsConsolidation(c) {
+      if (!c || typeof c !== 'object') return '';
+      const parts = [];
+      const issues = (Array.isArray(c.same_issues) ? c.same_issues : []).map(n => '#' + Number(n)).join(', ');
+      if (issues) parts.push('same issue ' + issues);
+      if (c.same_author_kind) parts.push('same author kind ' + String(c.same_author_kind));
+      if (Number(c.files) > 0) parts.push(Number(c.shared_file_share_pct) + '% of files shared (' + Number(c.shared_files) + ' of ' + Number(c.files) + ')');
+      if (Number(c.pairs) > 0) parts.push(Number(c.same_line_pairs) + ' of ' + Number(c.pairs) + ' pairs change the same lines');
+      if (!parts.length) return '';
+      return 'consolidation ' + (c.candidate ? 'candidate: ' : 'signal: ') + parts.join(' · ');
+    }
+    // Pure: one repo's merged_in_train / merged_solo comparison — "merged
+    // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
+    // 9 PRs · 1.2 heads/PR · 18m".
+    function stageTrackerHeadTrainsOutcomes(repo) {
+      const line = (o, lead) => {
+        if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
+        return lead + ': ' + Number(o.merged) + (Number(o.merged) === 1 ? ' PR' : ' PRs') + ' · ' + stageTrackerHeadTrainsNum(o.heads_per_pr) + ' heads/PR'
+          + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
+          + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
+      };
+      const train = line(repo.merged_in_train, 'merged from a train'), solo = line(repo.merged_solo, 'solo');
+      return [train, solo].filter(Boolean).join(' — ');
+    }
+    // Pure: the rail — a header chip and summary, then one block per repo:
+    // its trains with members in order, and the merged comparison. Members
+    // link to their PR when a row of the same payload names one.
+    function stageTrackerHeadTrainsHtml(data, nowMs, repoFilter) {
+      const repos = stageTrackerHeadTrainsRepos(data, repoFilter).filter(r => Array.isArray(r.trains) && r.trains.length);
+      if (!repos.length) return '';
+      // repo#number → PR url, both spellings of the repo name indexed.
+      const urls = {};
+      ((data || {}).items || []).forEach(it => {
+        if (it && it.kind === 'pr' && Number(it.number) > 0 && it.url) {
+          urls[String(it.repo || '').toLowerCase() + '#' + Number(it.number)] = it.url;
+          const slash = String(it.repo || '').lastIndexOf('/');
+          if (slash >= 0) urls[String(it.repo).slice(slash + 1).toLowerCase() + '#' + Number(it.number)] = it.url;
+        }
+      });
+      const url = (repo, number) => urls[String(repo || '').toLowerCase() + '#' + Number(number)] || '';
+      const trainCount = repos.reduce((n, r) => n + r.trains.length, 0);
+      const members = repos.reduce((n, r) => n + r.trains.reduce((m, t) => m + (Array.isArray(t.members) ? t.members.length : 0), 0), 0);
+      const candidates = repos.reduce((n, r) => n + r.trains.filter(t => t.consolidation && t.consolidation.candidate).length, 0);
+      const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
+      const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
+        candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
+        merged ? merged + ' merged from a train' : ''].filter(Boolean).join(' · ');
+      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">🚂 Early merge trains</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
+      const blocks = repos.map(repo => {
+        const rows = repo.trains.map(t => {
+          const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];
+          const front = ms[0];
+          const parts = [(ms.length || 1) + (ms.length === 1 ? ' PR' : ' PRs') + ' to ' + String(t.base || 'the base')];
+          if (front) parts.push('front #' + Number(front.number) + (front.ready ? ' (ready)' : ''));
+          const badges = t.consolidation && t.consolidation.candidate ? '<span class="ham-badge ham-native-badge-notice">consolidation candidate</span>' : '';
+          const totals = [];
+          if (Number(t.heads) > 0) totals.push(Number(t.heads) + ' heads');
+          if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
+          if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
+          const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
+          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+            + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
+            + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
+            + '</details>';
+          return `<li class="ham-native-row"><span class="ham-native-scope">${esc(String(t.id || 'train'))}</span><span class="ham-native-line">${esc(parts.join(' · '))}</span>${badges}${details}</li>`;
+        }).join('');
+        const outcomes = stageTrackerHeadTrainsOutcomes(repo);
+        const pending = Number(repo.pending) > 0 ? ' · ' + Number(repo.pending) + ' head' + (Number(repo.pending) === 1 ? '' : 's') + ' not compared yet' : '';
+        const outcomesLine = outcomes ? ' — ' + outcomes : '';
+        return `<div class="ham-native-scope">${esc(repo.repo || '')}${esc(pending)}${esc(outcomesLine)}</div>`
+          + `<ol class="ham-merged-list ham-queue-list ham-native-list">${rows}</ol>`;
+      }).join('');
+      return head + blocks;
+    }
+
+    function stageTrackerHeadTrainsSync(data, nowMs, repoFilter) {
+      const root = document.getElementById('activity-monitor-head-trains');
+      if (!root) return;
+      const html = stageTrackerHeadTrainsHtml(data, nowMs, repoFilter);
+      root.hidden = !html;
+      setIfChanged(root, html);
+    }
     let _stageTrackerExecution = null;
     function stageTrackerExecutionSync(data, nowMs) {
       const view = data && data.integration_execution;
@@ -34766,6 +35494,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
+        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
@@ -34788,6 +35517,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
+      // Simple view: one-answer rows, oldest first (tracker-row-simple.js).
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (typeof stageTrackerSimpleSyncToolbar === 'function') stageTrackerSimpleSyncToolbar(simple);
       const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
@@ -34808,7 +35540,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       ctx.starred = _hamStars;
       const visible = stageTrackerVisible(d.items, f, ctx);
-      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const sorted = simple && f.sort === 'furthest' ? stageTrackerTrainContiguous(stageTrackerSimpleSort(visible, d.items, f.dir)) : stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
       const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
       // Starred rows lead the list without narrowing filters or grouping.
       // Shared-PR contiguity still keeps secondary rows with their primary.
@@ -34842,7 +35574,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -34855,6 +35587,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
+      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
       // Attention is counted over the filtered set, nested PRs included.
       const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
@@ -34932,18 +35665,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Every train on the page, so a queue word can name its train when
       // there is more than one and each train's rows share a rail accent.
       const trains = typeof stageTrackerTrainIndex === 'function' ? stageTrackerTrainIndex(pageItems) : { count: 0, index: {} };
-      const itemRow = (it, i) => {
-        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index });
-        return { key: stageTrackerItemKey(it), html: stageTrackerRowHtml(it, stages, near) };
+      const drawRow = simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml;
+      const itemRow = (it, i, rail) => {
+        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index, simpleTrain: rail });
+        return { key: stageTrackerItemKey(it), html: drawRow(it, stages, near) };
       };
-      const rowOf = (e, i) => grouping && !e.item
+      const rowOf = (e, i, rail) => grouping && !e.item
         ? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }
-        : itemRow(pageItems[i], i);
-      const trainRows = stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
-      const inlineRows = typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
+        : itemRow(pageItems[i], i, rail);
+      const trainRows = simple ? stageTrackerSimpleRows(grouping ? page.rows : pageItems, rowOf, stages) : stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
+      const inlineRows = !simple && typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
-      const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
-      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
+      const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
+      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
@@ -37348,7 +38082,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const sum = stageTrackerActionSummary(label, results, id);
       // One item that succeeded: its result toast says it all. A batch or
       // a failure keeps the summary line beside the per-item toasts.
-      if (toasts.length === 1 && results.length === 1 && results[0].ok) prog.done(null); else prog.done(sum.msg, sum.type);
+      // The Simple view's one line is the result toast, failed or not.
+      const simple = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn();
+      if (toasts.length === 1 && results.length === 1 && (results[0].ok || simple)) prog.done(null); else prog.done(sum.msg, sum.type);
       stageTrackerAfterActions();
       results.toasts = toasts;
       results.pending = pending;
@@ -38437,11 +39173,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const container = document.getElementById('toast-container');
       const el = document.createElement('div');
       el.className = 'toast ' + text.type + ' ham-result-toast';
-      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; el.appendChild(head);
-      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; el.appendChild(o); }
-      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; el.appendChild(w); }
-      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; el.appendChild(n); }
-      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; el.appendChild(p); }
+      // Simple view: one line, the rest of the text behind "details".
+      const body = typeof stageTrackerSimpleOn === 'function' && stageTrackerSimpleOn() ? stageTrackerSimpleToastBody(el, stageTrackerSimpleToastLine(result, item)) : el;
+      const head = document.createElement('div'); head.className = 'ham-result-head'; head.textContent = text.head; body.appendChild(head);
+      if (text.outcome) { const o = document.createElement('div'); o.className = 'ham-result-outcome'; o.textContent = text.outcome; body.appendChild(o); }
+      if (text.warn) { const w = document.createElement('div'); w.className = 'ham-result-warn'; w.textContent = text.warn; body.appendChild(w); }
+      if (text.next) { const n = document.createElement('div'); n.className = 'ham-result-next'; n.textContent = text.next; body.appendChild(n); }
+      if (text.posted) { const p = document.createElement('div'); p.className = 'ham-result-posted'; p.textContent = text.posted; body.appendChild(p); }
       if (text.options && text.options.length) {
         // The stuck decision's next actions (#14822): each runs the row
         // action on the toast's target; "open:github" is a link.
@@ -38460,12 +39198,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           });
           acts.appendChild(b);
         }
-        el.appendChild(acts);
+        body.appendChild(acts);
       }
       if (text.url) {
         const a = document.createElement('a'); a.className = 'ham-result-link'; a.href = text.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text.linkText + ' ↗';
         a.addEventListener('click', e => e.stopPropagation());
-        el.appendChild(a);
+        body.appendChild(a);
       }
       if (container) container.appendChild(el);
       makeToastSticky(el);
@@ -38642,6 +39380,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const id = action;
       const rows = items.slice();
       if (!items.length) return { toasts: [], pending: [] };
+      // A Simple row's button acts on the item the row speaks for; the server
+      // already said a decision is owed on it (tracker-row-simple.js).
+      const simpleItems = typeof stageTrackerSimpleActionItems === 'function' ? stageTrackerSimpleActionItems(items, id) : null;
+      if (simpleItems) items = simpleItems;
       if (id === 'decide:close-issue') {
         // Never remap an issue close through its covering PR or fan it out.
         if (items.length !== 1 || !stageTrackerActionRequest(items[0], id)) {
@@ -38778,7 +39520,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // parent and its sub-rows run each PR once, with every PR named in
         // the shared confirmation. A parent with one parked PR keeps
         // deciding just that PR ("Decide PR #N › Let hive decide").
-        items = [].concat(...items.map(it => stageTrackerGateTargets(it, id)))
+        items = [].concat(...(simpleItems ? [items] : items.map(it => stageTrackerGateTargets(it, id))))
           .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
         if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
         // A decision on a head whose CI or review is still running is not
@@ -39094,6 +39836,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (held) {
         const tip = typeof stageTrackerHoldTip === 'function' ? stageTrackerHoldTip(item, Date.now()) : '';
         out.push({ key: 'hold', tip: tip || 'A hold label keeps the hive off this item until a person releases it.' });
+      }
+      // The ownership fallback (hivecommons/hive#26500): the row's ownership
+      // decision and its decision_needed are two more rule ladders that can
+      // say a person is owed something. A row the ownership pass marks your
+      // turn, or one whose decision has an enabled option, keeps at least
+      // the Decide control even when no stage rule above matched, so the
+      // pill and the server's human_gate cannot disagree. A row whose ask
+      // has its own pill (an unauthorized step, a structured blocker) keeps
+      // that pill instead.
+      if (!out.length && !String(item.unauthorized_step || '').trim() && !(item.blocker && String(item.blocker.short || '').trim())) {
+        // A row the server's gate already names a wait for — a nothing to
+        // change withhold names the hive's CI re-run (its wait is the ask's
+        // own pill; the server carves those rows out of its fallback too,
+        // stage_tracker_gate_ownership.go) — keeps that wait instead of a
+        // Decide control that would contradict the row's wording.
+        const server = typeof stageTrackerServerGate === 'function' ? stageTrackerServerGate(item) : null;
+        const waitedOn = !!(server && server.waiting_on && String(server.waiting_on.text || '').trim());
+        const own = item && item.ownership;
+        const dec = item && item.decision_needed;
+        const enabled = !!(dec && Array.isArray(dec.options) && dec.options.some(o => o && o.enabled));
+        if (!waitedOn && ((own && own.your_turn) || enabled)) {
+          const tip = String((own && own.your_turn && own.reason) || (dec && dec.question) || '').trim() || 'Hive says this is your turn.';
+          out.push({ key: 'decision', tip: tip });
+        }
       }
       out.sort((x, y) => STAGE_TRACKER_GATE_ORDER.indexOf(x.key) - STAGE_TRACKER_GATE_ORDER.indexOf(y.key));
       return out;
@@ -42035,6 +42801,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + `<p class="ham-sound-help text-muted">Sounds play for every repo this hive governs when the tab is visible. Replace either with your own WAV (or any audio the browser decodes, up to ${Math.round(STAGE_TRACKER_CLIP_MAX_BYTES / (1024 * 1024))} MB); files stay in this browser.</p>`
         + rows
         + `<div class="overview-settings-links"><button type="button" class="hv-btn btn-sm" data-action="stageTrackerPlayTest" data-arg-types="t" data-stop="1">▶ Play both</button></div></div>`
+        + (typeof stageTrackerSimpleSettingsHtml === 'function' ? stageTrackerSimpleSettingsHtml(state.view) : '')
         + stageTrackerRepoSectionHtml(state.repoChip, state.group)
         + stageTrackerConfirmSectionHtml(state.skippedConfirms)
         + stageTrackerCelebrateSectionHtml(state.celebrate !== false, state.celebrateGlyph)
@@ -42192,7 +42959,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!body) return;
       const names = {};
       for (const kind of Object.keys(STAGE_TRACKER_SOUND_KINDS)) names[kind] = stageTrackerClipStatusText(kind);
-      setIfChanged(body, stageTrackerSettingsHtml({ on: _stageTrackerSoundOn, volume: _stageTrackerVolume, clips: _stageTrackerClips, names, motion: stageTrackerMotionSetting(), stages: (_stageTracker && _stageTracker.stages) || [], celebrate: stageTrackerCelebrateSetting(), noteTuck: stageTrackerNoteTuckSetting(), celebrateGlyph: stageTrackerCelebrateGlyphId((() => { try { return localStorage.getItem(STAGE_TRACKER_CELEBRATE_GLYPH_KEY); } catch { return null; } })()), skippedConfirms: stageTrackerSkippedConfirms(), timing: stageTrackerTimingState(), repoChip: stageTrackerRepoChipSetting(), group: _stageTrackerGroup }));
+      setIfChanged(body, stageTrackerSettingsHtml({ on: _stageTrackerSoundOn, volume: _stageTrackerVolume, clips: _stageTrackerClips, names, motion: stageTrackerMotionSetting(), stages: (_stageTracker && _stageTracker.stages) || [], celebrate: stageTrackerCelebrateSetting(), noteTuck: stageTrackerNoteTuckSetting(), celebrateGlyph: stageTrackerCelebrateGlyphId((() => { try { return localStorage.getItem(STAGE_TRACKER_CELEBRATE_GLYPH_KEY); } catch { return null; } })()), skippedConfirms: stageTrackerSkippedConfirms(), timing: stageTrackerTimingState(), view: ((_stageTracker && _stageTracker.settings) || {}).view, repoChip: stageTrackerRepoChipSetting(), group: _stageTrackerGroup }));
       const rm = document.getElementById('sts-rm-preview');
       if (rm) rm.checked = document.body.classList.contains('ham-rm-preview');
     }
@@ -87376,6 +88143,9 @@ function burnAreaChart() {
     dashboardSetInterval('navbar-clock', tickNavbarClock, NAVBAR_CLOCK_TICK_MS);
     dashboardSetInterval('run-activity-timers', updateRunActivityTimers, 1000);
     fetch('/api/status').then(r => r.json()).then(render).catch(console.error);
+    // The "All agents" clanker rows have their own short poll, so they stay
+    // current (and say so when they are not) while a status read is slow.
+    if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);
