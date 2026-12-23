@@ -5113,6 +5113,7 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.4); line-height: 1.4;
       pointer-events: none;
     }
+    .config-tip-host .config-tooltip { display: none; }
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip {
@@ -5331,7 +5332,12 @@
     .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
-    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .contrib-clanker-locked { cursor: not-allowed; }
+    .contrib-clanker-locked input[type="checkbox"] { pointer-events: none; opacity: 0.4; filter: grayscale(1); }
+    .contrib-clanker-locked label { cursor: not-allowed; color: var(--muted); opacity: 0.7; }
+    .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
+    .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
@@ -75337,12 +75343,18 @@ function burnAreaChart() {
        clanker_agent block of /api/contributors, and every write goes through
        the settings panel's own PUT /api/config/governor/hub, which is
        owner-only on the server. A role that hub.clanker_agent_roles does not
-       permit is shown disabled with the reason; ticking it there is refused
-       and nothing else is offered, so the card points at Settings -> Hub
-       instead of failing silently. The trust floor is stated up front: a tick
+       permit is locked on purpose: permitting a role is a hive-wide decision
+       made in Settings, never a side effect of a tick here. The row looks
+       locked, and its tooltip and hint say where to turn the role on. The
+       trust floor is stated up front: a tick
        for a below-floor identity saves (the grant is real) but admission
        still refuses the claim until the tier reaches the floor. */
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    // Where a role is permitted, in the words Settings uses for it, and the
+    // link that opens Settings on that control (handleSettingHash).
+    const CLANKER_ROLES_SETTING_PATH = 'Settings > Hub > ClankeR-run hive agent roles';
+    const CLANKER_ROLES_SETTING_HREF = '#settings/hub.clanker_agent_roles';
 
     function contributorCanGrantClankerRole() {
       return _clankerAgent !== null &&
@@ -75408,7 +75420,8 @@ function burnAreaChart() {
         const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
         let note;
         if (!isPermitted) {
-          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+          note = 'Not permitted on this hive yet. Turn it on in <a href="' + CLANKER_ROLES_SETTING_HREF + '">' +
+            esc(CLANKER_ROLES_SETTING_PATH) + '</a>.';
         } else if (belowFloor) {
           note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
             ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
@@ -75428,15 +75441,25 @@ function burnAreaChart() {
             ' data-change-action="setContributorClankerMaxRunners" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,N">' +
             ' runners, running ' + running + '</span>'
           : '';
-        return '<div class="clanker-role-option contrib-clanker-row">' +
+        // A locked row is one tooltip trigger, so the box, its label and the
+        // hint all explain the lock. It takes focus itself because a disabled
+        // checkbox cannot; title is the fallback for the shared tooltip.
+        const lockTip = isPermitted ? '' : 'Not permitted on this hive yet. Turn it on in ' + CLANKER_ROLES_SETTING_PATH +
+          (isGranted ? ' and save. The grant is already here.' : ', save, then tick it here.');
+        return '<div class="clanker-role-option contrib-clanker-row' +
+          (lockTip
+            ? ' contrib-clanker-locked config-tip-host" role="group" tabindex="0" aria-label="' + roleEsc + ', not permitted"' +
+              ' aria-describedby="' + inputId + '-note" title="' + esc(lockTip) + '">'
+            : '">') +
           '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
           (isGranted ? ' checked' : '') +
-          (isPermitted ? '' : ' disabled') +
+          (isPermitted ? '' : ' disabled aria-disabled="true"') +
           ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
           ' aria-describedby="' + inputId + '-note">' +
           '<label for="' + inputId + '">' + roleEsc + '</label>' +
           '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
           capControl +
+          (lockTip ? '<span class="config-tooltip" role="tooltip">' + esc(lockTip) + '</span>' : '') +
           '</div>';
       }).join('');
       const chips = Array.from(granted).sort()
@@ -81817,7 +81840,8 @@ function burnAreaChart() {
     dashboardSetInterval('security-advisories', refreshSecurityAdvisories, SECURITY_ADVISORIES_POLL_MS);
     // ── Shared help-tooltip helper ──
     // Every `.config-info` trigger (card "?" marks, settings help marks, Overview
-    // ⓘ terms) renders its `.config-tooltip` into one body-level fixed portal.
+    // ⓘ terms), and every `.config-tip-host` (an element that explains itself
+    // without a mark), renders its `.config-tooltip` into one body-level fixed portal.
     // Contract: hover opens after a short delay, focus opens immediately, moving
     // into the portal keeps it open (some tooltips carry buttons/links), leaving
     // both trigger and portal hides after a short grace, and Escape / outside
@@ -81895,6 +81919,12 @@ function burnAreaChart() {
       portal.innerHTML = sourceTip.innerHTML;
       portal.hidden = false;
       info.setAttribute('aria-describedby', portal.id);
+      // A host's title is its fallback; drop it while the portal shows, or the
+      // browser draws the same text a second time.
+      if (info.classList.contains('config-tip-host') && info.title) {
+        info.dataset.tipTitle = info.title;
+        info.removeAttribute('title');
+      }
       const rect = info.getBoundingClientRect();
       const tipW = portal.offsetWidth || CONFIG_TOOLTIP_DEFAULT_WIDTH_PX;
       let left = rect.left + rect.width / 2 - tipW / 2;
@@ -81931,6 +81961,10 @@ function burnAreaChart() {
       if (info) {
         if (_configTooltipOriginalDescribedBy) info.setAttribute('aria-describedby', _configTooltipOriginalDescribedBy);
         else info.removeAttribute('aria-describedby');
+        if (info.dataset && info.dataset.tipTitle) {
+          info.title = info.dataset.tipTitle;
+          delete info.dataset.tipTitle;
+        }
       }
       _configTooltipTrigger = null;
       _configTooltipOriginalDescribedBy = '';
@@ -81949,7 +81983,7 @@ function burnAreaChart() {
     }
 
     function configTooltipPointerOver(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { scheduleConfigTooltipOpen(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       // Pointer is over something else: a sibling, a modal overlay that now
@@ -81959,13 +81993,13 @@ function burnAreaChart() {
 
     function configTooltipPointerOut(target, relatedTarget) {
       if (configTooltipOwns(relatedTarget)) return;
-      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger')) return;
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      if (relatedTarget && relatedTarget.closest && relatedTarget.closest('.config-info, .contributor-online-trigger, .config-tip-host')) return;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info || configTooltipOwns(target)) scheduleConfigTooltipHide();
     }
 
     function configTooltipFocusIn(target) {
-      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger') : null;
+      const info = target && target.closest ? target.closest('.config-info, .contributor-online-trigger, .config-tip-host') : null;
       if (info) { positionConfigTooltip(info); return; }
       if (configTooltipOwns(target)) { cancelConfigTooltipClose(); return; }
       if (configTooltipIsOpen()) hideConfigTooltip();
@@ -93608,7 +93642,7 @@ function burnAreaChart() {
           </div>
         </div>
 
-        <div class="config-field">
+        <div class="config-field" data-setting-key="hub.clanker_agent_roles">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
           <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
@@ -93618,6 +93652,7 @@ function burnAreaChart() {
               const lane = clankerLanes[r] || {};
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -93634,6 +93669,12 @@ function burnAreaChart() {
             }).join('')}
             ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
+        </div>
+
+        <div class="config-toggle">
+          <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">

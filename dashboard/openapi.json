@@ -27952,7 +27952,7 @@
           "Contribute"
         ],
         "summary": "List work for a local Clanker role",
-        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), the escalated hive-authored pull requests awaiting a verdict for the adjudication_queue lane (the adjudicator role; empty with a reason below ACMM level 5), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
         "parameters": [
           {
             "name": "role",
@@ -27994,6 +27994,7 @@
                       "enum": [
                         "review_queue",
                         "ci_queue",
+                        "adjudication_queue",
                         "issue_lane",
                         "none"
                       ]
@@ -28351,13 +28352,13 @@
           "Contribute"
         ],
         "summary": "Release the caller's Clanker role-work claim",
-        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work. One lane is the exception: on the adjudication_queue lane a release whose outcome is repair, de-escalate, recommend-close or hand-off IS the result. The hive records the verdict on the pull request with its own identity (comment, then labels) before it frees the claim, needs the evidence in reason and, for hand-off, the one maintainer action in next_step. A repair or de-escalate lifts needs-human only when hub.clanker_adjudicator_lifts_needs_human is on (default off) and the hive applied the label itself; otherwise the verdict is recorded, needs-human stays and the pull request is handed to a maintainer, and the answer's adjudication object carries needs_human_lifted false with needs_human_kept (setting_off, person_applied or applier_unknown). It answers 409 when the caller does not hold the live claim, another release of that claim is already recording a verdict, or the lane is dormant, 400 for an incomplete verdict, and 502 with the claim kept when the forge write fails.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
         "responses": {
           "200": {
-            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read."
+            "description": "Status is released or not_held; includes the echoed outcome and the result path. A released superseded or no_work_needed outcome on an issue lane's pull request adds no_work: outcome, withheld, withheld_reason (pr_superseded or pr_no_work_needed), head_sha and, for superseded, superseded_by, resolution, resolution_reason and verified, or error with withheld false when the forge could not be read. A delivered adjudication verdict adds adjudication: outcome, labels_added, labels_removed, closed (always false), needs_human_lifted and, when needs-human stayed, needs_human_kept, awaiting and setting."
           },
           "400": {
             "description": "Invalid claim request."
@@ -28376,6 +28377,9 @@
           },
           "500": {
             "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "502": {
+            "description": "adjudication_queue lane only: the verdict could not be fully recorded on the forge. The claim is kept."
           },
           "503": {
             "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
@@ -65537,7 +65541,15 @@
                 },
                 "outcome": {
                   "type": "string",
-                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. Ignored for claim and renew."
+                  "description": "Release outcome, e.g. completed, failed or abandoned (advisory on most lanes). On an issue lane's pull request two outcomes are acted on: superseded (with superseded_by; the hive verifies it, then closes its own pull request or asks the owner once) and no_work_needed (with reason). Either withholds that head from the fix lanes until it moves. On the adjudication_queue lane the outcome is the verdict and is acted on: repair, de-escalate, recommend-close or hand-off (with the evidence in reason and, for hand-off, next_step); the hive records it on the pull request before it frees the claim. Ignored for claim and renew."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "On a release: the releasing worker's account of how the task ended. Required with no_work_needed, and the evidence for an adjudication verdict."
+                },
+                "next_step": {
+                  "type": "string",
+                  "description": "With outcome hand-off on the adjudication_queue lane: the one action a maintainer must take, on a single line. Required for hand-off."
                 },
                 "superseded_by": {
                   "type": "string",

@@ -1651,7 +1651,8 @@ one of its pull requests is reported `behind`; setting
 restores the opt-out. Only one pull request can merge per tip of such a
 base: each merge leaves every other open pull request behind again, so an
 update for anything but the next pull request to merge buys a CI run that is
-thrown away. Before, the lanes updated every behind pull request they listed,
+thrown away. Why this limit stands until a base runs the native queue is
+decided in [ADR-0103](adr/0103-merge-throughput-native-queue.md). Before, the lanes updated every behind pull request they listed,
 newest first and reviewed or not, and approved pull requests at the back of
 the list waited behind a spent budget. Now a behind pull request there is
 updated only once it is approved and green, one per base at a time, and the

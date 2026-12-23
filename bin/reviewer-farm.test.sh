@@ -698,9 +698,11 @@ else
     fi
   done
   # A role with no reviewer lane keeps reading the review queue as before.
+  # Its one role-work read is the lane-kind probe (limit=1) that tells an
+  # adjudicator role apart; it never lists the lane to pick work from.
   lane_http 74 "HIVE_REVIEWER_FARM_ROLE=auditor"
   if grep -q '^/api/contribute/review-queue?limit=' "$lane_paths" \
-    && ! grep -q '^/api/contribute/role-work' "$lane_paths"; then
+    && ! grep '^/api/contribute/role-work' "$lane_paths" | grep -qv '^/api/contribute/role-work?role=auditor&limit=1$'; then
     ok "a non-reviewer role still reads the review queue"
   else
     bad "a non-reviewer role read: $(tr '\n' ' ' <"$lane_paths")"
@@ -4001,6 +4003,80 @@ for renew_want in \
     bad "renew: $renew_name (got '$renew_got', want '$renew_expect')"
   fi
 done
+
+# ── an adjudicator role is handed to the lane worker ───────────────────────
+# The adjudicator's lane is the adjudication queue, not the review queue: a
+# farm worker started with that role must not run review turns. It asks the
+# hive for the role's lane kind and becomes scanner-worker.sh for that role.
+adj_dir="$tmp/adjudicator-handover"
+mkdir -p "$adj_dir"
+cat >"$adj_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+port_file, paths_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body):
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        with open(paths_file, "a") as f: f.write("GET " + self.path + "\n")
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "adjudicator", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "adjudicator", "lane": "adjudication_queue", "total": 0, "items": []})
+        else:
+            self._send({})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        with open(paths_file, "a") as f: f.write("POST " + self.path + "\n")
+        self._send({"ok": True})
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+: >"$adj_dir/paths"
+python3 -I "$adj_dir/stub.py" "$adj_dir/port" "$adj_dir/paths" &
+adj_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$adj_dir/port" ]] && break; sleep 0.1; done
+if [[ ! -s "$adj_dir/port" ]]; then
+  bad "the adjudicator hand-over stub did not start"
+else
+  HIVE_URL="http://127.0.0.1:$(cat "$adj_dir/port")" \
+    HIVE_REVIEWER_FARM_ROLE=adjudicator HIVE_REVIEWER_TOKEN=test-token \
+    HIVE_REVIEWER_FARM_STATE="$adj_dir/state" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
+    HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
+    "$FARM" worker adj1 --once >"$adj_dir/out.log" 2>&1 || true
+  if grep -q 'role adjudicator works the adjudication lane, not the review queue; handing over to scanner-worker.sh' "$adj_dir/out.log"; then
+    ok "a farm worker whose role has the adjudication lane hands over to the lane worker"
+  else
+    bad "the adjudicator farm worker did not hand over: $(tail -3 "$adj_dir/out.log" | tr '\n' ' ')"
+  fi
+  if grep -q 'starting (role=adjudicator' "$adj_dir/state/lane-worker-adj1/logs/worker.log" 2>/dev/null; then
+    ok "the lane worker runs under the farm's role"
+  else
+    bad "the lane worker did not start under role adjudicator"
+  fi
+  # The lane read is the lane worker's own idle poll, so it carries the
+  # instance and sources query parameters every idle poll names for the
+  # round-robin hand-out (#26265): pin the role and the limit, not the bare
+  # URL.
+  if grep -q '^GET /api/contribute/role-work?role=adjudicator&limit=50&instance=' "$adj_dir/paths" \
+     && ! grep -q 'review-queue\|review-verdict' "$adj_dir/paths"; then
+    ok "the adjudicator reads its own lane and never the review queue"
+  else
+    bad "the adjudicator did not read its own lane, or touched the review queue: $(tr '\n' ' ' <"$adj_dir/paths")"
+  fi
+fi
+kill "$adj_stub_pid" 2>/dev/null || true
+wait "$adj_stub_pid" 2>/dev/null || true
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

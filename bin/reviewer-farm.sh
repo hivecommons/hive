@@ -73,7 +73,11 @@
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner; `start`
 #                                   embeds the resolved role in every worker
 #                                   it spawns, so `start --role scanner` and
-#                                   this variable are equivalent entry points
+#                                   this variable are equivalent entry points.
+#                                   A role whose lane the hive reports as
+#                                   adjudication_queue (adjudicator) is
+#                                   handed to scanner-worker.sh, which runs
+#                                   the adjudication contract.
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
 #                                   (owner/name). Empty (default) means every
 #                                   repo in the queue.
@@ -1680,8 +1684,52 @@ on_worker_signal() {
   exit 143
 }
 
+# The lane kind the hive reports for an adjudicator role (role-work `lane`).
+ADJUDICATION_LANE_KIND="adjudication_queue"
+FARM_LANE_KIND=""
+
+# farm_lane_kind prints the lane kind the hive resolves for this farm's role,
+# or nothing when the hive did not answer 200 (unreachable, or the role is not
+# permitted yet).
+farm_lane_kind() {
+  auth_curl "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=1" 2>/dev/null | jq -r '.lane // empty' 2>/dev/null
+}
+
+# hand_over_to_lane_worker <id> replaces this worker with scanner-worker.sh
+# running the farm's role. exec keeps the PID, so the pid file this worker
+# wrote (and anything probing it) stays true; the traps are dropped first so
+# the pid file is not removed on the way out. The token is handed over through
+# the environment or its file, never on a command line.
+hand_over_to_lane_worker() {
+  local id="$1" once_arg=()
+  log "worker $id: role $ROLE works the adjudication lane, not the review queue; handing over to scanner-worker.sh"
+  trap - EXIT INT TERM
+  export HIVE_SCANNER_ROLE="$ROLE"
+  export HIVE_SCANNER_WORKER_ID="$id"
+  export HIVE_SCANNER_WORKER_STATE="$STATE/lane-worker-$id"
+  export HIVE_SCANNER_LEDGER="$STATE/lane-ledger"
+  export HIVE_SCANNER_POLL_SEC="$POLL_SEC"
+  # The farm's repo allowlist bounds the lane worker too.
+  export HIVE_SCANNER_REPOS="${REPOS:-${HIVE_SCANNER_REPOS:-}}"
+  export HIVE_SCANNER_CONFIG="${HIVE_SCANNER_CONFIG:-/dev/null}"
+  if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+    export HIVE_SCANNER_TOKEN="$HIVE_REVIEWER_TOKEN"
+  else
+    export HIVE_SCANNER_TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+  fi
+  if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
+    export HIVE_SCANNER_AGENT_CMD="$HIVE_REVIEWER_FARM_AGENT_CMD"
+  fi
+  if [[ -n "${HIVE_REVIEWER_FARM_AGENT_BIN:-}" ]]; then
+    export HIVE_SCANNER_AGENT_BIN="$HIVE_REVIEWER_FARM_AGENT_BIN"
+  fi
+  [[ -n "${FARM_WORKER_ONCE:-}" ]] && once_arg=(--once)
+  exec "$BIN_DIR/scanner-worker.sh" run ${once_arg[@]+"${once_arg[@]}"}
+}
+
 run_worker() {
   local id="$1" once="${2:-}"
+  FARM_WORKER_ONCE="$once"
   WORKER_ID="$id"
   WORKER_PID_FILE="$PID_DIR/worker-$id.pid"
   CURRENT_REPO=""
@@ -1729,6 +1777,16 @@ run_worker() {
       [[ -n "$once" ]] && return 1
       nap "$POLL_SEC"
       continue
+    fi
+    # A role whose lane is the adjudication queue does not review: it is
+    # handed to the lane worker, which runs the adjudication contract. Asked
+    # once the hive answers (a refused gate answers nothing, so it is asked
+    # again next cycle); never asked for the reviewer role itself.
+    if [[ "$ROLE" != "reviewer" && -z "$FARM_LANE_KIND" ]]; then
+      FARM_LANE_KIND="$(farm_lane_kind || true)"
+      if [[ "$FARM_LANE_KIND" == "$ADJUDICATION_LANE_KIND" ]]; then
+        hand_over_to_lane_worker "$id"
+      fi
     fi
     # Start the presence heartbeat once the token exists: every beat carries
     # the worker's current item, so the hive lists the runner whether it is
