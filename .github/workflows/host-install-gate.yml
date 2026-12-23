@@ -1,20 +1,24 @@
 name: Host Install Gate
 
 # The host-side install path (#26016): install.sh / uninstall.sh at the
-# repository root and the systemd units — the root systemd/ tree the installer
-# copies, plus src/deploy/systemd/, which the podman suites exercise as
-# scripts but never hand to systemd.
+# repository root and the systemd units around them. install.sh copies
+# exactly two units out of the root systemd/ tree — hive.service, or the
+# hive@.service template, one per install mode; the rest of that tree and
+# src/deploy/systemd/ reach hosts through the container/quadlet path, which
+# the podman suites exercise as scripts but never hand to systemd.
 #
 # Every other deploy surface already has a gate: quadlet-gate.yml and
 # podman-contract.yml for the container path, kustomize-render.yml for k8s,
-# prometheusrule-check.yml for monitoring rules. The plain host installer had
-# nothing, so a typo'd directive or broken path in a unit, or a shell defect
-# in an installer, shipped green and failed on an operator's machine at
-# install time or first start.
+# prometheusrule-check.yml for monitoring rules, and install-scripts.yml
+# (#26090) for the installers themselves — shellcheck plus a hermetic
+# functional test. What no lane covered was the units: nothing ever handed
+# them to systemd, so a typo'd directive or broken path in a unit shipped
+# green and failed on an operator's machine at install time or first start.
 #
-# WHAT RUNS: shellcheck over both installers (stream-image.yml already
-# shellchecks the stream supervisor scripts, so the precedent exists), and
-# `systemd-analyze verify` over every unit. Both tools ship in the ubuntu
+# WHAT RUNS: `systemd-analyze verify` over every unit — the coverage no
+# other lane provides — plus shellcheck over both installers, duplicating
+# install-scripts.yml's lint deliberately so this lane stays self-contained
+# on its own path filter. Both tools ship in the ubuntu
 # hosted image, and the job asserts their presence before using them: a gate
 # that runs a tool only when it happens to be there reports green while
 # testing nothing (the #4211 trap quadlet-gate.yml names). Unlike
@@ -76,11 +80,17 @@ permissions:
 jobs:
   host-install-gate:
     name: shellcheck installers + systemd-analyze verify units
+    # GitHub-hosted on purpose, the deliberate opt-out stream-image.yml uses:
+    # the staging steps below sudo-install units into the live systemd
+    # search path and stub system binaries, and the stubs and the dev user
+    # are only safe on a runner that is recycled after the job.
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Presence is a fact this job asserts, not one it assumes (#4211).
       - name: Verify shellcheck and systemd-analyze are present
@@ -133,10 +143,14 @@ jobs:
           done
 
           # hive.service reads /etc/hive/supervisor.env and the verified
-          # hive@check instance reads /etc/hive/check.env. install.sh's own
-          # preflight makes the operator create the env file before install,
-          # so the gate stages empty ones rather than fail on config a fresh
-          # host never had.
+          # hive@check instance reads /etc/hive/check.env, matching the
+          # %i.env naming install.sh uses for named instances. supervisor.env
+          # is a known drift, not a preflight guarantee: install.sh's
+          # preflight enforces /etc/hive/agent.env, while the
+          # single-instance hive.service reads supervisor.env, and nothing
+          # on a fresh host creates it (flagged out of scope in #26027).
+          # The gate stages empty env files so verify judges the units
+          # rather than fail on config a fresh host never had.
           sudo mkdir -p /etc/hive
           sudo touch /etc/hive/supervisor.env /etc/hive/check.env
 
