@@ -275,29 +275,36 @@ func TestWithoutTrainWaitingFixes(t *testing.T) {
 		return out
 	}
 	keys := func(numbers ...int) map[string]fixTake { return all(numbers...) }
-	if got := h.withoutTrainWaitingFixes(all(10, 11, 12, 13, 20), queued); !reflect.DeepEqual(got, keys(10, 11, 12, 13, 20)) {
+	if got := h.withoutTrainWaitingFixes(all(10, 11, 12, 13, 20), queued, handoutTestNow); !reflect.DeepEqual(got, keys(10, 11, 12, 13, 20)) {
 		t.Fatalf("before any tracker build = %v, want everything takeable", got)
 	}
 	s.stageTrackerApplyTrainHandout(handoutTracker(true), handoutIdentity, handoutTestNow)
-	s.mergeTrains.handoutAt = time.Now() // the relay reads the wall clock
-	if got := h.withoutTrainWaitingFixes(all(10, 11, 12, 13, 20), queued); !reflect.DeepEqual(got, keys(13, 20)) {
+	if got := h.withoutTrainWaitingFixes(all(10, 11, 12, 13, 20), queued, handoutTestNow); !reflect.DeepEqual(got, keys(13, 20)) {
 		t.Fatalf("takeable = %v, want the starred member #13 and the outside fix #20", got)
 	}
 	// Only train members can be taken: they are, except the one waiting for
 	// the front.
-	if got := h.withoutTrainWaitingFixes(all(10, 11, 12), queued); !reflect.DeepEqual(got, keys(10, 12)) {
+	if got := h.withoutTrainWaitingFixes(all(10, 11, 12), queued, handoutTestNow); !reflect.DeepEqual(got, keys(10, 12)) {
 		t.Fatalf("train members only = %v, want #10 and #12 taken, #11 withheld", got)
 	}
+	// The clock is the caller's: past the longest wait the same members are
+	// handed out like fixes outside trains.
+	late := handoutTestNow.Add(4 * time.Hour)
+	s.mergeTrains.handoutAt = late
+	if got := h.withoutTrainWaitingFixes(all(10, 11, 12, 13, 20), queued, late); !reflect.DeepEqual(got, keys(10, 11, 12, 13, 20)) {
+		t.Fatalf("past the longest wait = %v, want every member takeable", got)
+	}
+	s.mergeTrains.handoutAt = handoutTestNow
 	// Changes requested on a waiting member is its own defect, not its base.
 	queued[1].HumanChangesRequested = true
-	if got := h.withoutTrainWaitingFixes(all(11), queued); !reflect.DeepEqual(got, keys(11)) {
+	if got := h.withoutTrainWaitingFixes(all(11), queued, handoutTestNow); !reflect.DeepEqual(got, keys(11)) {
 		t.Fatalf("waiting member with changes requested = %v, want takeable", got)
 	}
-	if got := h.withoutTrainWaitingFixes(map[string]fixTake{}, queued); len(got) != 0 {
+	if got := h.withoutTrainWaitingFixes(map[string]fixTake{}, queued, handoutTestNow); len(got) != 0 {
 		t.Fatalf("nothing takeable = %v", got)
 	}
 	var none *ContributeWSHub
-	if got := none.withoutTrainWaitingFixes(all(10), queued); len(got) != 1 {
+	if got := none.withoutTrainWaitingFixes(all(10), queued, handoutTestNow); len(got) != 1 {
 		t.Fatalf("nil hub = %v", got)
 	}
 }

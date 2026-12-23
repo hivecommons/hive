@@ -1515,7 +1515,8 @@ hive-authored row, since there is no author relay to keep it for.
   waiting member is not offered at all: it is on the lane's `withheld` list
   with reason `merge_train_waits_for_front` and the line "merge train · 3rd
   of 5 · rebased when it reaches the front", and the relay's fix selection
-  leaves it out too. A waiting member with a defect of its own is still
+  leaves it out too. A priority item is exempt and is offered, to be rebased,
+  even while it waits. A waiting member with a defect of its own is still
   offered, marked `merge_train_no_rebase`: fix the defect, do not rebase or
   update the branch. Train members come after the pull requests outside
   trains only while more than `outside_trains_threshold` (default 0) pull

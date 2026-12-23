@@ -2311,7 +2311,9 @@ reads "merge train · 3rd of 5 · rebased when it reaches the front". A
 waiting member with a defect of its own is still offered and carries
 `merge_train_no_rebase`: fix the defect, do not rebase or update the branch.
 That mark is information for the worker; the hive does not refuse a push
-that rebases.
+that rebases. A priority item is exempt from the withhold: a waiting member
+that is one is offered even when its base is its only problem, and then
+without the mark, because the rebase is the work.
 
 **No member waits for ever.** A member that has been in its current stage
 for `train_member_max_wait_minutes` (default 240) is handed out like a pull

@@ -219,8 +219,10 @@ type clankerRoleWorkItem struct {
 	Priority        bool     `json:"priority,omitempty"`
 	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// MergeTrainNoRebase is true on a pull request that is a member of a
-	// merge train and not its front: it may be fixed, but its branch must
-	// not be rebased or updated before its turn. MergeTrainNote says where
+	// merge train, not its front, and has a defect of its own: it may be
+	// fixed, but its branch must not be rebased or updated before its turn.
+	// A member offered with only its base to fix (a priority item, or one
+	// past the longest wait) is not marked. MergeTrainNote says where
 	// it stands (merge_train_handout.go, hivecommons/hive#26263).
 	MergeTrainNoRebase bool   `json:"merge_train_no_rebase,omitempty"`
 	MergeTrainNote     string `json:"merge_train_note,omitempty"`

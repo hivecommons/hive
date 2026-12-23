@@ -120,12 +120,17 @@ func (s *Server) handoutPolicy() ghpkg.MergeTrainHandoutPolicy {
 // problem is its base.
 var mergeTrainConflictReasons = []string{"conflicting", "not-mergeable", "label:needs-rebase", "behind"}
 
+// mergeTrainReasonOnlyStage is no stage at all: it asks
+// stageTrackerTrainUnderRepair about the reason alone, because a member at a
+// repair stage may still have nothing but its base to fix.
+const mergeTrainReasonOnlyStage = 0
+
 // stageTrackerBaseOnly reports whether a row's only problem is its base: it
 // is behind or conflicting, and it has no failing check of its own and no
 // changes requested.
 func stageTrackerBaseOnly(it *StageTrackerItem) bool {
 	reason := strings.ToLower(strings.TrimSpace(it.Reason))
-	if it.ciRed || strings.Contains(reason, "changes-requested") || stageTrackerTrainUnderRepair(0, reason) != "" {
+	if it.ciRed || strings.Contains(reason, "changes-requested") || stageTrackerTrainUnderRepair(mergeTrainReasonOnlyStage, reason) != "" {
 		return false
 	}
 	if slices.Contains(mergeTrainConflictReasons, reason) || slices.Contains(it.Modifiers, modNeedsRebase) {
@@ -349,12 +354,11 @@ func laneItemIsPullRequest(it clankerRoleWorkItem) bool {
 // selection: of the queued fixes this relay could take, the train members
 // that wait for the front with nothing but their base to fix are left out,
 // and while any other takeable fix remains the train members that come
-// after the others are left out too.
-func (h *ContributeWSHub) withoutTrainWaitingFixes(takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
+// after the others are left out too. now is the caller's clock.
+func (h *ContributeWSHub) withoutTrainWaitingFixes(takeable map[string]fixTake, queued []fixqueue.Item, now time.Time) map[string]fixTake {
 	if h == nil || h.server == nil || len(takeable) == 0 {
 		return takeable
 	}
-	now := time.Now()
 	facts := h.server.mergeTrainHandoutFacts(now)
 	if len(facts) == 0 {
 		return takeable

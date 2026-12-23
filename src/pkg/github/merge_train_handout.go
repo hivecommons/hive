@@ -15,7 +15,7 @@ import "time"
 //     rework whose only cause is its base (behind, or in conflict with a
 //     member ahead of it): a waiting member is rebased when it reaches the
 //     front, because any rebase before that is undone by the next merge
-//     ahead of it.
+//     ahead of it. A priority item is exempt (rule 1).
 //
 // Train members come after the others only while more than
 // MergeTrainHandoutPolicy.OutsideThreshold pull requests outside trains are waiting in
@@ -27,7 +27,10 @@ import "time"
 // the base-only withhold. They never make an item offerable that a lane's
 // own admission refused.
 
-// Defaults of the hand-out mode.
+// Defaults of the hand-out mode. They mirror
+// config.DefaultPROverlapOutsideTrainsThreshold and
+// config.DefaultPROverlapTrainMemberMaxWaitMinutes (240 minutes): change them
+// together.
 const (
 	// DefaultMergeTrainHandoutOutsideThreshold is how many pull requests outside
 	// trains may wait in a repository before train members are put after
