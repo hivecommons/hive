@@ -804,6 +804,50 @@ func TestVerifyReportedPR_GraphQLFallbackBelowCriticalReserve(t *testing.T) {
 	}
 }
 
+// The fallback is the common verification path below the critical reserve,
+// so it must fill the fields the stale-PR guard reads (#19985): a GraphQL
+// pull request's createdAt, body and headRefName reach the completion path
+// as CreatedAt, Body and HeadRef, not as zero values that silently disable
+// the guard (unrelatedReportedPR bails on a zero CreatedAt, and
+// prTextReferencesIssue reads the body and head branch).
+func TestVerifyReportedPR_GraphQLFallbackCarriesCreatedAtBodyHead(t *testing.T) {
+	gqfIsolateRateLimitState(t)
+	armAPIBudgetFloorsForTest(t, 800, 250)
+	RecordRESTRequest("hive:eval_cycle", http.MethodGet, "/repos/o/r/issues", http.StatusOK,
+		coreRateLimitHeader(246, 7200, time.Now().Add(3*time.Minute)))
+
+	pr := gqfPR{"acme/widgets", 7, "alice", "User", "Fix the widget", "OPEN", ""}
+	srv := gqfServe(t, "/", "/graphql",
+		func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected REST request %s %s: below the critical reserve the read must be refused locally", r.Method, r.URL.Path)
+			gqfRESTOK(pr)(w, r)
+		},
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":`+
+				`{"state":"OPEN","merged":false,"mergedAt":null,"title":"Fix the widget",`+
+				`"createdAt":"2026-12-01T00:00:00Z","body":"Fixes #9","headRefName":"fix-9",`+
+				`"author":{"__typename":"User","login":"alice"},`+
+				`"baseRepository":{"nameWithOwner":"acme/widgets"}}}}}`)
+		})
+	c := NewClientForTest(srv.URL, "acme", []string{"widgets"}, verifyTestLogger())
+
+	res := c.VerifyReportedPR(context.Background(), "acme/widgets", pr.url(), "alice")
+
+	if !res.Verified || res.Err != nil {
+		t.Fatalf("Verified=%v Reason=%q Err=%v, want the fallback to settle the lookup", res.Verified, res.Reason, res.Err)
+	}
+	if !res.CreatedAt.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("CreatedAt = %v, want 2026-12-01T00:00:00Z: a zero value silently disables the stale-PR guard", res.CreatedAt)
+	}
+	if res.Body != "Fixes #9" {
+		t.Errorf("Body = %q, want %q", res.Body, "Fixes #9")
+	}
+	if res.HeadRef != "fix-9" {
+		t.Errorf("HeadRef = %q, want %q", res.HeadRef, "fix-9")
+	}
+}
+
 // Below the critical reserve with a GraphQL read that cannot settle the
 // lookup, the caller must see exactly the REST failure it sees today: the
 // reserve refusal, the lookup-failed reason, and no pull request fields.
