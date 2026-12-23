@@ -180,7 +180,10 @@ func TestAuthorOwnedReworkClaimPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			repo, ok := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", tc.number)
+			repo, ok, known := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", tc.number)
+			if !known {
+				t.Fatalf("claim(%d): the lane could not be read", tc.number)
+			}
 			if ok != tc.want {
 				t.Fatalf("claim(%d) = %q,%v, want %v (%s)", tc.number, repo, ok, tc.want, tc.why)
 			}
@@ -212,7 +215,10 @@ func TestAuthorOwnedReworkClaimRefusesSettledItem(t *testing.T) {
 				t.Fatal("claim refused")
 			}
 			claims.ReleaseWithOutcome("scanner", "hivecommons/hive", 25724, "alice", clankerLaneReleaseHeadPushed, "", tc.releasedSHA)
-			_, ok := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", 25724)
+			_, ok, known := s.claimInAuthorOwnedReworkLane(context.Background(), "scanner", "hivecommons/hive", 25724)
+			if !known {
+				t.Fatal("the lane could not be read")
+			}
 			if ok != tc.want {
 				t.Fatalf("claim accepted = %v, want %v (released at head %q)", ok, tc.want, tc.releasedSHA)
 			}

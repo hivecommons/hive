@@ -369,6 +369,23 @@ func humanizeStageReason(reason string) string {
 		}
 		return "queued for base refresh behind PR #" + front
 	}
+	if passed, ok := strings.CutPrefix(r, "base-refresh:preparing:passed#"); ok {
+		// The front of a merge train, refreshed again because pull requests
+		// outside its train merged first (hivecommons/hive#26258).
+		times, limit, _ := strings.Cut(passed, "/")
+		if limit == "" || limit == "0" {
+			return "merge train front: refreshing on the new base again, passed " + times + " time(s) by pull requests outside its train"
+		}
+		return "merge train front: refreshing on the new base again, passed " + times + " of at most " + limit + " time(s) by pull requests outside its train"
+	}
+	switch r {
+	case "base-refresh:refresh-slots-in-use":
+		// In no train with the pull request that is refreshing: it waits for
+		// the limit, not for that pull request (hivecommons/hive#26258).
+		return "merge train of one: waiting for a refresh slot, every slot on this base is in use by other merge trains"
+	case "base-refresh:github-requires-current-branch":
+		return "merge train of one: GitHub requires an up-to-date branch on this base, so one pull request refreshes per base tip"
+	}
 	if r == "base-refresh:preparing" {
 		return "preparing the current base; current-head CI and review must complete"
 	}

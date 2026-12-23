@@ -41,15 +41,21 @@ const (
 	// that head, when hub.clanker_lane_no_progress_cap is unset. Two leaves
 	// room for one turn lost to a transient failure and still stops the
 	// third identical turn.
-	DefaultClankerLaneNoProgressCap   = 2
-	DefaultEvalIntervalMaxS           = 1800
-	DefaultEvalIntervalWebhookS       = 900
-	DefaultWebhookWakeDebounceS       = 10
-	DefaultWebhookWakeMinGapS         = 30
-	DefaultCIFailureKickCooldownS     = 600
-	DefaultMergeTrainStallWarnS       = 3600
-	DefaultConserveIntervalMultiplier = 2
-	DefaultOptionalSweepEveryNCycles  = 1
+	DefaultClankerLaneNoProgressCap = 2
+	// DefaultClankerLaneHolderBootGraceS is how long after process start a
+	// lane claim holder's missing presence proves nothing, when
+	// hub.clanker_lane_holder_boot_grace_s is unset. Five minutes covers a
+	// relay's reconnect backoff and several worker heartbeats after a hive
+	// upgrade.
+	DefaultClankerLaneHolderBootGraceS = 300
+	DefaultEvalIntervalMaxS            = 1800
+	DefaultEvalIntervalWebhookS        = 900
+	DefaultWebhookWakeDebounceS        = 10
+	DefaultWebhookWakeMinGapS          = 30
+	DefaultCIFailureKickCooldownS      = 600
+	DefaultMergeTrainStallWarnS        = 3600
+	DefaultConserveIntervalMultiplier  = 2
+	DefaultOptionalSweepEveryNCycles   = 1
 )
 
 // DefaultDependencyBotRebaseAfterS is governor.dependency_bot_rebase_after_s

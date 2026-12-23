@@ -555,7 +555,7 @@ func TestAuthorOwnedReworkWithheldReasonOnClaim(t *testing.T) {
 			if got := s.authorOwnedReworkWithheldReason(context.Background(), "scanner", tc.repo, tc.number); got != tc.want {
 				t.Fatalf("withheld reason = %q, want %q", got, tc.want)
 			}
-			if _, withheld, inLane, laneErr := s.claimInLane(context.Background(), "alice", "scanner", tc.repo, tc.number); laneErr != nil || withheld != tc.want || (inLane && withheld != "") {
+			if _, withheld, inLane, _, laneErr := s.claimInLane(context.Background(), "alice", "scanner", tc.repo, tc.number); laneErr != nil || withheld != tc.want || (inLane && withheld != "") {
 				t.Fatalf("claimInLane withheld=%q inLane=%v err=%v, want %q", withheld, inLane, laneErr, tc.want)
 			}
 		})

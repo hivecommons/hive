@@ -87,10 +87,16 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		}
 		queued[key] = true
 		if verdict.withheldReason != "" {
-			withheld = append(withheld, clankerWithheldRow(AdmissionWithheldItem{
+			row := AdmissionWithheldItem{
 				Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL,
 				Reason: verdict.withheldReason, Detail: verdict.detail,
-			}))
+			}
+			// An in-flight rework names its holder structurally too, not only
+			// in the detail sentence.
+			if it.Rework != nil && it.Rework.State == reworkStateInProgress {
+				row.ClaimedBy = it.Rework.Actor
+			}
+			withheld = append(withheld, clankerWithheldRow(row))
 			continue
 		}
 		if !verdict.admitted {
@@ -121,7 +127,8 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
 				item.ClaimedBy = claim.Holder
-				item.ClaimExpiresAt = claim.ExpiresAt
+				item.ClaimedSince = laneClaimWireTime(claim.ClaimedAt)
+				item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
 			}
 		}
 		items = append(items, item)
@@ -143,11 +150,14 @@ func authorOwnedLaneAgeMinutes(it StageTrackerItem, now time.Time) int {
 
 // claimInAuthorOwnedReworkLane re-reads the tracker at CLAIM time: the item
 // must still be an author-owned rework row the shared lane offers, at the same
-// stage set the listing read, and not one a live owner is working.
-func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo string, number int) (string, bool) {
+// stage set the listing read, and not one a live owner is working. known is
+// false when the tracker itself could not be read (a build failure, or a
+// caller whose context ended while the build was in flight): the lane then
+// carries no answer either way.
+func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo string, number int) (string, bool, bool) {
 	trackerItems, ok := s.contributeTrackerItems(ctx)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	want := normalizeClankerLaneRepo(repo)
 	presence := s.stageTrackerPresence()
@@ -157,16 +167,19 @@ func (s *Server) claimInAuthorOwnedReworkLane(ctx context.Context, role, repo st
 			continue
 		}
 		if s.authorOwnedReworkLaneVerdict(it, role, presence, claims).admitted {
-			return it.Repo, true
+			return it.Repo, true, true
 		}
 	}
-	return "", false
+	return "", false, true
 }
 
 // authorOwnedReworkWithheldReason is the claim answer's withheld_reason for an
 // author-owned rework row the lane lists as withheld (owner_working, in_flight,
 // no_progress): the same verdict, so the refusal names the code the listing's
-// withheld row carries. Empty when the item is not such a row.
+// withheld row carries. Empty when the item is not such a row — and empty for a
+// hive-authored row on purpose: the claim handler's own refusal for those names
+// who holds the head (the resident fixer with its agent, the rebase loop),
+// words a bare withheld code would drop (hivecommons/hive#26253).
 func (s *Server) authorOwnedReworkWithheldReason(ctx context.Context, role, repo string, number int) string {
 	trackerItems, ok := s.contributeTrackerItems(ctx)
 	if !ok {
@@ -177,6 +190,9 @@ func (s *Server) authorOwnedReworkWithheldReason(ctx context.Context, role, repo
 	claims := s.clankerLaneClaims()
 	for _, it := range trackerItems {
 		if it.Number != number || it.Kind != "pr" || !laneRepoMatches(it.Repo, want) {
+			continue
+		}
+		if s.hiveAuthoredLaneRow(it) {
 			continue
 		}
 		if reason := s.authorOwnedReworkLaneVerdict(it, role, presence, claims).withheldReason; reason != "" {
@@ -237,7 +253,7 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		// (stageTrackerAdoptOfferHeld); the lane must too, or a second clanker
 		// is handed a mid-work head and pushes onto it
 		// (#24915/#24917/#24922).
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: hold}
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: stageTrackerReworkHoldDetail(it, hold)}
 	}
 	if stageTrackerAuthorOwnedOwnerWorking(it, presence) {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonOwnerWorking, detail: withheldReasonLabel(withheldReasonOwnerWorking)}
@@ -254,6 +270,23 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonNoProgress, detail: clankerLaneNoProgressDetail(rec)}
 	}
 	return authorOwnedLaneVerdict{admitted: true}
+}
+
+// stageTrackerReworkHoldDetail names the holder behind an in-flight rework
+// hold, and since when, so a withheld row says WHO is working the head
+// instead of only that somebody is. The holder is the dispatch holder the
+// tracker recorded (a live one: FixWorkFor no longer reports a dispatch whose
+// holder's presence lapsed); a pushed head or an unsettled CI run has no
+// holder and keeps the plain hold sentence.
+func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
+	if it.Rework == nil || it.Rework.State != reworkStateInProgress || strings.TrimSpace(it.Rework.Actor) == "" {
+		return hold
+	}
+	detail := hold + " · held by @" + it.Rework.Actor
+	if it.Rework.Since != nil && !it.Rework.Since.IsZero() {
+		detail += " since " + it.Rework.Since.UTC().Format(time.RFC3339)
+	}
+	return detail
 }
 
 // stageTrackerPoolOffered is the board's answer to "does the shared lane offer
