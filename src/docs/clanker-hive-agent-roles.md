@@ -373,6 +373,15 @@ More on the relay itself, including every environment variable it reads, is in
 
 ## Work lanes: what a role may take
 
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on, the
+lane of a role whose queue effect is `produces` (and which is not on the Drain
+exempt list) offers nothing: the listing
+answers `200` with no `items`, `offerable_total: 0`, `refusal:
+"producer_drain"`, a `reason` naming the deadline and a `drain` block, and a
+new claim is refused with status `drained` (`409`). Renew and release are
+unaffected, so a worker finishes what it holds. Lanes of roles that resolve or
+gate work are not touched.
+
 `GET /api/contribute/role-work?role=<role>&limit=<n>` returns the items the
 role's lane currently offers, each with its claim state.
 
@@ -2048,6 +2057,247 @@ contribute websocket with `role: ci-maintainer` is refused issue work with
 handed CI-labelled issues by keyword. Operator guidance on how many CI
 Clankers to run at once is in [Pointing a ClankeR at CI
 work](contributor-relay.md#pointing-a-clanker-at-ci-work).
+
+## Producer turns and Drain mode
+
+Some roles are run as a one-shot **producer turn** instead of a relay: a
+scheduler (for example one Kubernetes CronJob per role) starts
+`bin/producer-entrypoint.sh`, which runs one bounded agent turn that files
+issues and exits. The turn files on GitHub with the contributor's own token,
+so the hive never sees the write and cannot stop the scheduler. The entry
+point is the control point, and it asks the hive two questions before it
+stages a credential or starts a turn:
+
+1. `GET /api/contribute/role-trust?role=<role>`: may this identity run the
+   role at all.
+2. `GET /api/contribute/producer-allowed?role=<role>`: may a turn of this
+   role start now.
+
+```bash
+curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  "$HIVE_URL/api/contribute/producer-allowed?role=quality"
+```
+
+While [Drain mode](agent-configuration.md#drain-mode-producer-hold) is on:
+
+```json
+{
+  "role": "quality",
+  "allowed": false,
+  "refusal": "producer_drain",
+  "reason": "Drain mode is on until 2026-12-22T16:30:00Z: the quality producer turn is paused so the backlog can empty. It resumes by itself when Drain mode ends.",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "drain": { "engaged": true, "until": "2026-12-22T16:30:00Z" }
+}
+```
+
+The `drain` block carries the deadline but never the operator's free-text
+reason: that reason is owner-only (it stays behind `GET /api/producers/hold`
+and the owner's status payload, as for every other Drain answer), so a
+contributor holding a grant learns when Drain mode lifts, not why the
+operator engaged it.
+
+Like `role-trust`, the route answers `200` with `allowed:false` rather than a
+`403`. Anything other than `allowed:true` means do not start a turn.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` | Runs the turn. |
+| `allowed: false`, `refusal: "producer_drain"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=drained until=<deadline>` and exits `0`, so the scheduler records a clean run and does not retry. The next scheduled run asks again, so producers resume by themselves when Drain mode ends. |
+| `allowed: false`, any other refusal | Logs `status=refused` with the hive's reason and exits `2`. |
+| `404` | The hive predates the check and has no Drain answer to give: the turn runs, with a log line saying Drain mode cannot be honoured. |
+| Any other failure | Exits `2` without a turn. A hive that cannot answer may be the stalled hive Drain mode is for, so the turn is not started blind. |
+
+The hive answers from the role's class, not from the fact that the entry point
+was the launcher. A role that produces work (`strategist`, `outreach`,
+`architect`, `quality`, `sec-check`, `redteam`, `telemetry`, `guide`,
+`operations`) is refused while Drain mode is on. A role that resolves or gates
+work is allowed: the `dedupe` consolidation sweep and an `adjudicator` turn
+keep running through Drain mode, even though they are scheduled through the
+same entry point as the producers, and nothing has to be set on the job to
+say so. An allowed answer during Drain mode still carries the `drain` block,
+and the entry point logs that the turn ran while Drain mode was on and the
+role's class.
+
+A role on the hive's Drain exempt list (`governor.drain_exempt_roles`,
+`brainstorm` by default) is never refused. While Drain mode is on, its answer
+is `allowed: true` with `exemption: "drain_exempt"`, the `drain` block and a
+`reason` saying it is exempt, and the entry point runs the turn.
+
+The entry point reads its settings from the environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_PRODUCER_ROLE` | The role to run. Required. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
+| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
+| `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
+| `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
+| `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
+| `HIVE_PRODUCER_SECRETS_DIR` | Directory holding `contributor.env`, `litellm.env` and `reviewer-token`. Default `/opt/clanker-secrets`. |
+| `HIVE_PRODUCER_WORK_DIR` | Working directory. Default `/work`. |
+
+A deployment that mounts its own copy of the script (a ConfigMap, for
+example) honours Drain mode only once that copy is replaced with this one:
+the check is in the script, not in the image. A job already running when the
+copy is replaced finishes on the old script; every run started afterwards
+reads the new one.
+
+A relay holding a producer role is held by the hive directly and needs no
+change: its request for work is answered `task_unavailable` with reason
+`producer_drain`, which every relay prints with its message. The producer
+roles are `strategist`, `outreach`, `architect`, `quality`, `sec-check`,
+`redteam`, `telemetry`, `guide` and `operations` unless the hive overrides a
+role's `queue_effect`. This includes fix-PR rework: an `architect` relay, or
+any other producer relay, takes none while Drain mode is on, and the rework
+goes to the contributor's relays that resolve work instead. A `brainstorm`
+relay is exempt and keeps being served.
+
+## Producer turns and the governor's cadence
+
+The same answer paces producer turns by the governor's mode
+([#26195](https://github.com/hivecommons/hive/issues/26195)). The hive's own
+agents follow a cadence per governor mode (`surge`, `busy`, `quiet`, `idle`);
+a Clanker-run producer role follows the cadence of the same role, resolved the
+same way. How it is resolved, and the `governor.clanker_cadence_classes`
+switch, are in [Governor cadence for Clanker-run
+roles](agent-configuration.md#governor-cadence-for-clanker-run-roles).
+
+**The scheduler's schedule is only a polling tick.** Schedule the job every 5
+or 10 minutes. Each run asks the hive, and the hive allows a turn only when
+the role's cadence in the current mode has elapsed since its last turn. A
+role whose cadence is `2h` in `quiet` runs once every two hours however often
+the job fires; when the governor moves to a mode that pauses producers, the
+next tick is told so and runs nothing. A tick that is told to wait exits in
+about a second and stages no GitHub credential.
+
+When it is not time:
+
+```json
+{
+  "role": "quality",
+  "allowed": false,
+  "refusal": "governor_cadence",
+  "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+  "github_username": "octocat",
+  "queue_effect": "produces",
+  "mode": "busy",
+  "next_allowed_at": "2026-12-22T15:30:00Z",
+  "cadence": {
+    "role": "quality",
+    "mode": "busy",
+    "queue_effect": "produces",
+    "enforced": true,
+    "cadence": "30m",
+    "source": "mode_cadence",
+    "interval_seconds": 1800,
+    "paused": false,
+    "due": false,
+    "refusal": "governor_cadence",
+    "reason": "the governor cadence for role quality in busy mode is 30m (governor.modes.busy cadence); its last turn started 2026-12-22T15:00:00Z; the next turn is due 2026-12-22T15:30:00Z",
+    "next_allowed_at": "2026-12-22T15:30:00Z",
+    "last_turn": {
+      "turn_id": "quality-20261222T150000-9f2c41d07a1b",
+      "transport": "one_shot",
+      "by": "octocat",
+      "started_at": "2026-12-22T15:00:00Z",
+      "finished_at": "2026-12-22T15:12:40Z",
+      "status": "ok",
+      "issues_filed": 2,
+      "issues_verified": 2,
+      "reported": true
+    },
+    "last_asked_at": "2026-12-22T15:20:03Z"
+  }
+}
+```
+
+When it is time, the answer is `allowed: true` with the same `mode` and
+`cadence` block (`due: true`) and a `turn_id`. **An allowed answer is the
+start of the turn**: the hive records it then, so the next ask inside the
+interval is refused even if the worker never reports anything, and two jobs
+asking in the same minute cannot both run. To read the answer without
+starting a turn (a dashboard, an autoscaler), add `peek=true`.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
+| `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
+| `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
+| `allowed: true` with no `turn_id` | A hive older than the cadence fields: the turn runs as it always did and nothing is reported. |
+
+Drain mode is decided first: a drained producer is answered `producer_drain`,
+whatever its cadence, and the answer still carries the `cadence` block.
+
+A turn report is accounting, not permission:
+
+```bash
+curl -sS -X POST -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"role":"quality","turn_id":"quality-20261222T153000-5d0e8a13c7f2","phase":"finished","status":"ok","issues_filed":2,"issues_verified":2}' \
+  "$HIVE_URL/api/contribute/role-turn"
+```
+
+It applies the same identity and grant gate as the producer check. A failed
+report never fails the run, and the role is paced the same without it: the
+dashboard then shows the turn as allowed by the hive and not reported by the
+worker.
+
+`HIVE_PRODUCER_MAX_ISSUES` stays the cap on issues per turn. The governor has
+no per-mode issue cap; it decides how often a turn runs, not how much one
+turn files. An external autoscaler that changes this cap from its own backlog
+thresholds is a second opinion about the same question and is not needed once
+producers follow the governor: slow producers down by setting the cadence of
+the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
+
+### Relays
+
+A relay holding a producer role is paced by the same decision. When the role
+is not due, a request for work is answered `task_unavailable` with reason
+`governor_cadence` or `governor_paused` and the same sentence the producer
+check gives; a fix is not pushed to it either. One task handed to the relay
+is one turn: the role's cadence clock restarts when a task actually goes out,
+so asking against an empty queue never spends a turn. A task the relay already
+holds is not revoked. The turn is closed when the relay reports the task
+complete or failed.
+
+### Upgrading
+
+| Running | Behaviour |
+| --- | --- |
+| This hive, this entry point | Paced by the governor; turns reported. |
+| This hive, the entry point from before turn reports | Paced by the governor from the moment each turn is allowed. The dashboard shows the turn as not reported, with no finish time or issue count. Its log says `status=refused` and it exits `2` on a cadence refusal, because it does not know the new refusal codes; replace it to get a clean `cadence_wait`. |
+| This hive, an entry point that never asks `producer-allowed` | Not paced: the hive is never asked. Replace the copy with `bin/producer-entrypoint.sh`. |
+| An older hive, this entry point | The answer has no `turn_id` and no governor refusal, so every run that is not drained runs a turn, as before. |
+
+The hive does not infer a turn from the issues a role files on GitHub: that
+would cost a search per role per ask, and the allowed answer already marks
+the start of every turn of a worker that asks.
+
+### Drainers
+
+The gate is written by role, not for producers. Every role's cadence is
+resolved, its turns are recorded and its row shows them; only the classes in
+`governor.clanker_cadence_classes` are refused. To hold drainers
+(`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
+`resolves` to that list. Know what that does before enabling it:
+
+- **Relay selection.** A drainer relay would be handed one task per cadence
+  interval for the whole role, not per relay: with a `15m` scanner cadence, a
+  fleet of ten scanner relays would take one issue every fifteen minutes
+  between them. The hive agent's cadence is the interval between kicks of an
+  agent that then works its whole queue; a relay turn is one task. A drainer
+  cadence meant for the hive agent is therefore far too slow for a fleet, and
+  the role needs a cadence chosen for relays (or `continuous`).
+- **Lane claims.** `GET /api/contribute/role-work` and
+  `POST /api/contribute/role-work/claim` are not gated by cadence today, for
+  any class: a lane worker claims items, and a claim is not a turn. Holding
+  drainers to a cadence would need a decision about what a turn is for a lane
+  worker (one claim, or one polling pass) before the lane can refuse on it.
+- **Scheduled turns.** A scheduled drainer turn (`dedupe`, through the same
+  entry point) is paced exactly like a producer turn as soon as its class is
+  listed; nothing else changes.
 
 ## Run a hive doctor
 
