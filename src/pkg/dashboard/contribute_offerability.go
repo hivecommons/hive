@@ -432,6 +432,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "reported superseded"
 	case withheldReasonPRNoWorkNeeded:
 		return "nothing to push at this head"
+	case withheldReasonMergeTrainWaits:
+		return "waiting member of a merge train"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:

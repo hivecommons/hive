@@ -33,11 +33,9 @@ import (
 
 // withheldReasonMergeTrainWaits is the lane's code for a train member that
 // is not the front and whose only problem is its base.
+// Its label, Held back tag and short phrase are beside the rest of the
+// vocabulary (contribute_withheld.go, contribute_offerability.go).
 const withheldReasonMergeTrainWaits = proverlap.HandoutWaitsForFront
-
-func init() {
-	withheldReasonLabels[withheldReasonMergeTrainWaits] = "Waiting member of a merge train; rebased when it reaches the front"
-}
 
 // mergeTrainHandoutMaxAge bounds how old the tracker's train facts may be
 // before a hand-out point stops using them. Past it the points hand out as

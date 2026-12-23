@@ -2008,8 +2008,10 @@ in it only once it is green and approved. `auto_merge.pr_overlap.*`
 ([#26250](https://github.com/hivecommons/hive/issues/26250)) compares the
 heads of **all** open pull requests of a repository as soon as each head is
 listed, so the same trains are visible while their members are still at CI or
-review. It reads and reports. It changes no merge gate, no review gate and
-no hand-out; the lanes merge exactly as before.
+review. The comparison itself reads and reports: it changes no merge gate
+and no review gate, and the lanes merge exactly as before. The hand-out
+order that is built on it is described under
+[Outside merge trains first](#outside-merge-trains-first).
 
 **Cost: one read per head, none per pair.** Each automerge lane pass reports
 every pull request it lists to the comparison (`observePROverlap` in
@@ -2097,10 +2099,10 @@ or retarget pull requests because of it.
 
 **Limits.** Repositories with auto-merge off are not compared, because no
 lane lists them. A file list longer than 300 files is cut there and the row
-says `truncated`. Nothing yet acts on the order: which member is reworked,
-rebased or updated first is unchanged
-([#26258](https://github.com/hivecommons/hive/issues/26258),
-[#26263](https://github.com/hivecommons/hive/issues/26263)). The board's
+says `truncated`. The hand-out of rework and review follows the trains
+([Outside merge trains first](#outside-merge-trains-first)); which member
+gets the branch update and the merge slot first is unchanged
+([#26258](https://github.com/hivecommons/hive/issues/26258)). The board's
 drawing of these fields is
 [#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
 [#26264](https://github.com/hivecommons/hive/issues/26264).
@@ -2143,7 +2145,11 @@ now".
 **Where it applies.** The role-work lanes of
 `GET /api/contribute/role-work` (rework for the issue lanes, review order
 for the reviewer lane, where nothing is withheld) and the fix selection of
-connected relays. The rule is one function, `proverlap.Decide` with
+connected relays. The rework an idle relay is handed from its lane
+([#26249](https://github.com/hivecommons/hive/issues/26249)) and the
+hive-authored rework offered to scanner workers
+([#26253](https://github.com/hivecommons/hive/issues/26253)) are read from
+that same lane, so they follow it too. The rule is one function, `proverlap.Decide` with
 `proverlap.ArrangeHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes hands
 out as before. It does not yet order the hive's own fixer, the fix queue's
