@@ -1211,6 +1211,122 @@ All agents as a runner with no active items, exactly as a reviewer farm
 worker does. Presence is display only; it is never a claim or a liveness
 signal.
 
+## New work is shared round-robin across contributors
+
+New work used to go to whichever worker asked first. Both hand-out paths are
+pulls (a relay's `ready`, a lane worker's claim), so the contributor with the
+most workers asked most often and took nearly all of it: one login's 50
+scanner workers were busy while a second login's 2 scanners sat idle for hours
+([#26265](https://github.com/hivecommons/hive/issues/26265)). With
+`contribute.contributor_round_robin` on (the default) new work is dealt in
+turn to **contributors** (GitHub logins), not to workers.
+
+**What is rotated.** An unclaimed actionable issue, and PR rework nobody holds
+(a fix-queue item served at a `ready`, a lane rework row, a lane claim on a PR
+row). A renewal of a claim the worker already holds, a resumed task, an issue
+the contributor's own unexpired lease or claim still names, a fix pushed to a
+connected relay and an author's own recorded direction are not hand-outs of
+new work and are not rotated. The rotation is kept per role lane,
+so the scanner lane has one rotation whatever mix of relays and lane workers
+serves it.
+
+**Who counts.** A contributor is *waiting* while one of its workers asked for
+work within `contribute.round_robin_turn_pass_after` (90s), passed every
+worker-level gate, and was given nothing. Eligibility is not changed: the role
+grant, the tier limits, a quota hold, a failure streak, the repository scope
+and every per-item hold and cooldown decide exactly as before. A relay asks
+with its `ready`; a relay that closes or is handed work stops counting at
+once. A `ready` with `fix_only` — the steady state of a relay that has used
+up its task batch — is an ask for rework only: its contributor waits on
+rework alone, so only a rework item can be reserved for it, and its queued
+fixes are filtered by whose turn it is like any other hand-out. A lane worker
+asks when it lists the lane with its `instance`
+(`bin/scanner-worker.sh` sends `instance` and `sources` on its idle poll); a
+worker that holds a claim, or whose login is at the grant's `max_runners`, is
+not waiting. A listing without an instance is not an ask, so an older worker
+is never reserved anything, and is still refused an item reserved for another
+contributor.
+
+**Whose turn.** Among the waiting contributors, the one whose last turn is
+oldest is next. When a worker asks about an item and such a contributor was
+served less recently than the asker's, the item is **reserved** for that
+contributor, its turn is spent, and the asker goes on to its next candidate.
+A contributor is reserved at most one item per idle worker, so nobody is ever
+kept from the rest of the queue: a login with 50 idle workers and a login with
+2 are dealt items alternately until the smaller one's two workers are spoken
+for, and the larger one takes everything after that at once.
+
+**Which item.** The rotation never reorders anything. Each path walks its own
+order (the operator pin, end-user, priority tier, age; the priority-items
+arrangement of [#26224](https://github.com/hivecommons/hive/issues/26224)
+where it applies) and asks about each item in that order, so the items are
+dealt highest priority first: the contributor whose turn it is gets the higher
+item, and an asker out of turn is never handed it. A **priority item** is
+never reserved for anybody: the first eligible worker takes it. "Priority
+item" is the verdict of the hive's one priority-items classifier
+(`hub.priority_items`, [#26224](https://github.com/hivecommons/hive/issues/26224)):
+a star from a counted role, an end-user customer's issue, or a high-priority
+label. The rotation holds no definition of its own, so with
+`hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
+a lane claim on a PR carry no labels at that point, so a star is what marks
+those; a lane rework row uses the verdict the lane already stamped on it.
+
+**A reservation is bounded twice.** It is released at once when a worker of
+that contributor asks and takes nothing (a relay's `ready` that ends
+empty-handed; a lane worker's second listing since the reservation), and it
+lapses `contribute.round_robin_turn_pass_after` after it was made, whoever is
+waiting. Either way the turn passed on, is counted as `passed`, and the item
+is anybody's. Nothing waits on an absent worker.
+
+**Continuity.** Rework on a PR is kept for the contributor who opened it or
+last worked it on this lane, for `contribute.round_robin_continuity_window`
+(unset: the value of `contribute.rework_author_first_window`, 10m) from the
+moment the PR came back, and only while that contributor is waiting. That
+contributor takes it without spending a turn (`continued`). After the window,
+when that contributor has no idle worker, or once its worker asked and did not
+take it, the rework is shared in turn like any new work. It is a preference
+with a time limit, never a lock.
+
+**What a withheld worker sees.**
+
+- A relay goes on to its next candidate. One that ends with nothing is
+  answered `no_matching_work` whose `filtered` counts carry
+  `contributor_turn` or `contributor_continuity`, with the reason in
+  `message` and `retry_after_s` (a third of the turn bound, 30s by default).
+  A relay that reads `retry_after_s` asks again then instead of backing off to
+  five minutes; a fix-only relay's `fix_only_no_fix` answer carries the same
+  `message` and `retry_after_s`, and the relay honours the hint over its batch
+  poll interval. The hive also sends it to an idle relay while an item is
+  reserved for its contributor, or while another contributor is waiting on a
+  lane that handed out work in the last ten turn bounds, because an item
+  reserved for a relay that comes back in five minutes has lapsed long before;
+  on a quiet lane relays back off as before.
+- A lane claim is answered `409` with `status: "withheld"`,
+  `withheld_reason` (`contributor_turn` or `contributor_continuity`), `turn`
+  (the contributor it is reserved for), `turn_until` and a plain `reason`
+  ("another contributor's turn: ..."). The worker takes its next candidate.
+  The lane page carries a `rotation` object: `enabled`, `turn`, `your_turn`,
+  `waiting`, `turn_pass_after_s`, `retry_after_s`. A worker whose
+  `HIVE_SCANNER_POLL_SEC` is not below `turn_pass_after_s` polls every
+  `retry_after_s` instead, so it still counts as waiting.
+
+**Where the state lives.** Per lane: the hand-out sequence, each
+contributor's place in it, its `given` / `continued` / `passed` counts and who
+last worked each PR, in `contributor-rotation.json` in the contributors data
+directory beside the lane claim ledger. It is read back at start, so a restart
+resumes the rotation where it stopped. Who is waiting and what is reserved is
+not stored: every idle worker says so again on its next ask, within one poll,
+and the next ask about an item reserves it again.
+
+**Where to see it.** `GET /api/status` carries `contributorRotation` beside
+`clankerAgents` (the All agents rows): `enabled`, `turnPassAfterS`,
+`continuityWindowS` and `lanes[]`, each with `role`, `turn` and
+`contributors[]` of `login`, `given`, `continued`, `passed`, `inFlight`,
+`idleWorkers`, `reserved`, `turn` and `lastGivenAt`.
+
+The reviewer lane is not rotated; see
+[#26271](https://github.com/hivecommons/hive/issues/26271).
+
 ## Deliver an outside review verdict
 
 A reviewer outside the hive can post a GitHub comment, but the Activity
