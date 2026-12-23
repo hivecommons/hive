@@ -5316,6 +5316,58 @@ test('#25022 lent credentials stay bound to the task and issuing hub', () => {
   } finally { teardown(relay); }
 });
 
+function goldenLentPush() {
+  const golden = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'testdata', 'fix-push-credential.golden.json'), 'utf8'));
+  return { task: { ...golden.task_assign, prompt: 'Run $HIVE_FIX_PUSH --pr org/r#7' }, frame: golden.fix_push_credential };
+}
+
+test('#26510 the relay stores the push key exactly as the hub sends it', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  try {
+    const { task, frame } = goldenLentPush();
+    relay.setCurrentTask(task);
+    relay.handleMessage(JSON.stringify(frame), relay.getHubs()[0]);
+    const stored = JSON.parse(fs.readFileSync(path.join(relay.FIX_PUSH_DIR, `hive-fix-push-${task.task_id}.json`), 'utf8'));
+    assert.strictEqual(stored.token, frame.github_token);
+    assert.strictEqual(relay.getCurrentTask(), task, 'the run goes on');
+    // A bad renewal keeps the key already stored, and the run.
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try { relay.handleMessage(JSON.stringify({ ...frame, github_token: 'bad key' }), relay.getHubs()[0]); }
+    finally { console.warn = origWarn; }
+    assert.strictEqual(relay.getCurrentTask(), task);
+    assert.ok(!relay.__sent.some(m => m.type === 'task_failed'));
+  } finally { teardown(relay); }
+});
+
+test('#26510 a push key the relay cannot use hands the task back and names only the field', () => {
+  for (const waiting of [false, true]) {
+    const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+    const origWarn = console.warn; const origError = console.error;
+    const lines = [];
+    console.warn = console.error = (...a) => { lines.push(a.join(' ')); };
+    try {
+      const { task, frame } = goldenLentPush();
+      const hub = relay.getHubs()[0];
+      if (waiting) relay.deferredFixes.push({ task, hub }); else relay.setCurrentTask(task);
+      relay.handleMessage(JSON.stringify({ ...frame, github_token: 'CANARY key' }), hub);
+      const failed = relay.__sent.filter(m => m.type === 'task_failed');
+      assert.strictEqual(failed.length, 1);
+      assert.strictEqual(failed[0].task_id, task.task_id);
+      assert.strictEqual(failed[0].task_gen, task.task_gen);
+      assert.strictEqual(failed[0].lent_push_result, 'unusable');
+      assert.strictEqual(failed[0].lent_push_detail, 'token');
+      assert.strictEqual(relay.getCurrentTask(), null);
+      assert.strictEqual(relay.deferredFixes.length, 0);
+      assert.ok(lines.some(l => /unusable token/.test(l)), `the log must name the field: ${lines}`);
+      assert.ok(!lines.concat(JSON.stringify(relay.__sent)).some(l => l.includes('CANARY')), 'the value must never be logged or sent');
+    } finally {
+      console.warn = origWarn; console.error = origError;
+      teardown(relay);
+    }
+  }
+});
+
 function withImmediateTimers(fn) {
   const origSetTimeout = global.setTimeout;
   global.setTimeout = (cb) => { cb(); return 0; };

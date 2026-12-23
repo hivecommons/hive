@@ -361,7 +361,7 @@ func TestF9_UnauthenticatedConnectionsCountTowardCap(t *testing.T) {
 			c.Close()
 		}
 	}()
-	for i := 0; i < maxWSConnections; i++ {
+	for i := 0; i < config.DefaultMaxRelayConnections; i++ {
 		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 		if err != nil {
 			t.Fatalf("dial %d (below the cap) failed: %v", i, err)
@@ -374,7 +374,7 @@ func TestF9_UnauthenticatedConnectionsCountTowardCap(t *testing.T) {
 	// once Dial has returned for all of them the count is exactly the cap — no
 	// polling needed. Anything less would make the over-cap assertion below
 	// vacuous (and was the race behind the #3908 flake).
-	if got := hub.pendingConns.Load(); got != maxWSConnections {
+	if got := hub.pendingConns.Load(); got != config.DefaultMaxRelayConnections {
 		t.Fatalf("test is vacuous: %d unauthenticated sockets are open but pendingConns is %d", len(open), got)
 	}
 	// None of them authenticated, so the authenticated map must still be empty.
@@ -393,6 +393,52 @@ func TestF9_UnauthenticatedConnectionsCountTowardCap(t *testing.T) {
 	}
 	if resp != nil && resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("rejected with %d, want 503", resp.StatusCode)
+	}
+}
+
+// TestRelayConnectionCapIsConfigurable pins hivecommons/hive#26297: the cap
+// comes from contribute.max_relay_connections and the refusal names the
+// setting. The config is set before the server starts so no handler goroutine
+// reads it concurrently with the write.
+func TestRelayConnectionCapIsConfigurable(t *testing.T) {
+	hub, s := covK2Hub(t)
+	if got := hub.maxWSConnections(); got != config.DefaultMaxRelayConnections {
+		t.Fatalf("unset cap = %d, want default %d", got, config.DefaultMaxRelayConnections)
+	}
+	const limit = 3
+	s.deps.Config.Contribute.MaxRelayConnections = limit
+	if got := hub.maxWSConnections(); got != limit {
+		t.Fatalf("configured cap = %d, want %d", got, limit)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(hub.HandleWS))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+
+	var open []*websocket.Conn
+	defer func() {
+		for _, c := range open {
+			c.Close()
+		}
+	}()
+	for i := 0; i < limit; i++ {
+		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("dial %d (below the configured cap %d) failed: %v", i, limit, err)
+		}
+		open = append(open, c)
+	}
+	c, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err == nil {
+		c.Close()
+		t.Fatalf("dial past the configured cap %d was accepted", limit)
+	}
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("dial past the cap: resp=%v err=%v, want 503", resp, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "contribute.max_relay_connections") {
+		t.Errorf("refusal body %q does not name contribute.max_relay_connections", body)
 	}
 }
 

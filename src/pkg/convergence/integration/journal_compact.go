@@ -105,6 +105,10 @@ type JournalStatus struct {
 	SupersededRecords int    `json:"superseded_records,omitempty"`
 	SupersededHead    bool   `json:"superseded_head,omitempty"`
 	LockGeneration    uint64 `json:"lock_generation,omitempty"`
+	// OwnerWriteFailures counts the times this process took the journal's
+	// lock and could not write its holder record into the lock file. The
+	// lock was held each time; each one is also a warning in the log.
+	OwnerWriteFailures int `json:"owner_write_failures,omitempty"`
 }
 
 func (s *Store) JournalStatus() JournalStatus {
@@ -114,6 +118,7 @@ func (s *Store) JournalStatus() JournalStatus {
 		Bytes: s.offset, ByteLimit: maxJournalBytes, LastCompaction: s.compaction}
 	out.SupersededRecords, out.SupersededHead, out.LockGeneration = s.supersededRecords, s.supersededHead, s.lockGen
 	out.TornTailBytes = s.tornTail
+	out.OwnerWriteFailures = s.ownerWriteFailures
 	if s.compactErr != nil {
 		out.CompactionError = s.compactErr.Error()
 	}

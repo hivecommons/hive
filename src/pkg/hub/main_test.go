@@ -98,6 +98,20 @@ func TestMain(m *testing.M) {
 	}
 	commitOrderMu.Unlock()
 
+	// rolloutHubToSHA starts the hub rollout watcher in a goroutine that
+	// probes kubectl (and reads scale settings, PATH) for
+	// hubRolloutWatchTimeout — minutes past the end of whichever test
+	// triggered it. Roughly twenty tests reach a successful rollout
+	// (handleHubSelfUpgrade, handleHubAutoUpgrade, the SHA poller, drain and
+	// recovery paths); only one stubbed the watcher, so a leaked watcher from
+	// TestHandleHubSelfUpgrade_Edge raced scaleSettingsPath writes in
+	// TestCurrentHiveClearsStaggerHold and turned v6 coverage red
+	// (hivecommons/hive#26495, same class as #25121). Default it to a no-op
+	// for the whole package. The watcher's own behaviour is tested directly
+	// through watchHubRolloutWithInterval, and stubHubRolloutWatch still
+	// swaps in a counting stub where a test needs one.
+	hubRolloutWatch = func(*HubServer, string, string) {}
+
 	code := m.Run()
 	// Finish the agent-pane guard: probe the run and remove its private
 	// TMUX_TMPDIR (hivecommons/hive#24949).
