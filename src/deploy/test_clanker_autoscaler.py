@@ -580,14 +580,13 @@ class BoundedSteps(Harness):
         self.assertEqual(kube.replicas["clanker-scanner"], 32, "25 + ceil(25 x 25%)")
 
     def test_creating_the_adjudicator_deployment_is_bounded_by_one_step_too(self):
-        # Creation is a scale-up from zero: 40 rows wanting adjudication ask
-        # for 14 replicas, the ceiling clamps that to 12, and the step limit
-        # must still bound the created Deployment to one step (4) rather than
+        # Creation is a scale-up from zero: 40 offerable pull requests ask for
+        # 40 replicas, the ceiling clamps that to 12, and the step limit must
+        # still bound the created Deployment to one step (4) rather than
         # jumping straight to the ceiling.
         mod = load({"ROLES": "adjudicator"})
-        rows = [{"stage_label": "stage/050-review-pending",
-                 "review_activity": {"state": "adjudication-pending"}} for _ in range(40)]
-        mod.hive_get = FakeHive(stages={"items": rows, "merged": {"velocity_per_hour": 27.0}})
+        mod.hive_get = FakeHive(lanes={"adjudicator": {
+            "lane": "adjudication_queue", "offerable_total": 40, "generated_at": FRESH}})
         mod.adjudicator_manifest = lambda kube, replicas: {"spec": {"replicas": replicas}}
         kube = FakeKube({})
         out = io.StringIO()
