@@ -723,7 +723,7 @@ always resolved server-side from the validated token.
 | `DELETE` | `/api/shared-agent-pool/leases` | Hub handler-specific | Release a shared CLI session lease | `pkg/hub/server.go:1914` |
 | `POST` | `/api/heartbeat` | Hub handler-specific | Heartbeat | `pkg/hub/server.go:1915` |
 | `POST` | `/api/task-status` | Hub handler-specific | Task Status | `pkg/hub/server.go:1929` |
-| `GET` | `/api/registry` | Hub handler-specific | Registry. Per-hive rows carry the spoke charter ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1): `charter` (the effective scope statement), `charterSource` (`spoke` or `hub`), `charterSpoke` (the spoke-reported `project.charter`) and `charterOverride` (`{value, updated_at, updated_by}` when a hub operator set an override) | `pkg/hub/server.go:1941` |
+| `GET` | `/api/registry` | Hub handler-specific | Registry. Per-hive rows carry the spoke charter ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 1): `charter` (the effective scope statement), `charterSource` (`spoke` or `hub`), `charterSpoke` (the spoke-reported `project.charter`) and `charterOverride` (`{value, updated_at}` when a hub operator set an override; the `updated_by` provenance is admin-only and withheld here) | `pkg/hub/server.go:1941` |
 | `GET` | `/api/hub/leaderboard` | Hub handler-specific | Leaderboard | `pkg/hub/server.go:1942` |
 | `GET` | `/api/hub/stats` | Hub handler-specific | Stats | `pkg/hub/server.go:1943` |
 | `GET` | `/api/fleet-stats` | Hub handler-specific | Fleet Stats | `pkg/hub/server.go:1944` |
