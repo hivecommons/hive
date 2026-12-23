@@ -1456,12 +1456,12 @@ func (l *Ledger) LastAttempt(repo string, issue int) (Attempt, bool) {
 	return list[len(list)-1], true
 }
 
-// Stall reports the most recent run of threshold claims one agent made on the
-// issue, when the issue has no live claim. Of several agents with such a run
-// it returns the one whose run began last: if anything moved since that run
-// began, it moved during every other agent's run too. threshold <= 0, a live
-// claim, or no agent with threshold remembered claims reports false. Lapsed
-// claims are expired first, so the run's last attempt carries its end.
+// Stall reports the most recent run of threshold claims one agent lane made on
+// the issue, when it has no live claim. Replicas of a lane (scanner, scanner-2)
+// count as one holder, named by ReplicaBase. Of several lanes with such a run
+// it returns the one whose run began last: anything that moved since then moved
+// during every other lane's run too. threshold <= 0, a live claim, or no lane
+// with threshold claims reports false. Lapsed claims are expired first.
 func (l *Ledger) Stall(repo string, issue, threshold int) (Stall, bool) {
 	if l == nil || threshold <= 0 {
 		return Stall{}, false
@@ -1486,7 +1486,7 @@ func (l *Ledger) Stall(repo string, issue, threshold int) (Stall, bool) {
 func (l *Ledger) stallLocked(repo string, issue, threshold int) Stall {
 	byHolder := map[string][]Attempt{}
 	for _, a := range l.attempts[Key(repo, issue)] {
-		byHolder[a.Holder] = append(byHolder[a.Holder], a)
+		byHolder[ReplicaBase(a.Holder)] = append(byHolder[ReplicaBase(a.Holder)], a)
 	}
 	var best Stall
 	for holder, list := range byHolder {
