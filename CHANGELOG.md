@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.386.2)
+
+### Fixed
+
+- The contribute-ws fix queue logs a GitHub API pacing refusal of its PR reads (title/URL/head, base ref, state and queued-reason recheck) at Debug instead of Warn: below the API critical reserve every read is refused until the reset while the dispatch loops keep asking, which logged one Warn per pass (1968 in ten minutes on the reporting hive) and self-reported as an unclassified repeated error (hivecommons/hive#26465) — the same stand-down the verify-close sweep and the open-PR guard already apply.
+- **"Let hive decide" previews pull requests again, also while GitHub's rate limit is used up** ([#26489](https://github.com/hivecommons/hive/issues/26489)). On a hive with a long review history every preview of a pull request waited about 30 seconds for a stage-tracker build, well past the preview's 3-second budget, so the dialog ended in "still reading it from GitHub" and its button stayed off. The build read the prose of every stored review verdict again for each pull request on the board; it now reads only that pull request's verdicts, which also takes a large share of CPU load off such a hive. The preview uses the tracker rows already published instead of building its own. When GitHub refuses the read or is slower than `decisions.delegate.preview_budget`, a click is answered from the hive's own board: the dialog says why, when a rate limit resets and what was not read, and offers no merge button. When there is no board row to preview from, the message names a rate limit only if one is in force, and says until when the hive goes on reading.
+
 ## 2026-12-23 (v6.386.1)
 
 ### Fixed
