@@ -689,6 +689,9 @@
     .hive-menu-card:focus-within .hive-menu-dropdown { display: block !important; }
     .hive-menu-item--disabled { opacity: 0.45; cursor: not-allowed; }
     .hive-menu-item { display: block; padding: var(--sp-3) var(--sp-5); color: var(--text); text-decoration: none; font-size: var(--fs-sm); cursor: pointer; }
+    .digest-chip { display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-2xs); white-space: nowrap; }
+    .digest-chip.is-verified { color: var(--green); border: 1px solid color-mix(in srgb, var(--green) 36%, transparent); background: color-mix(in srgb, var(--green) 12%, transparent); }
+    .digest-chip.is-drifted { color: var(--warn, var(--orange)); border: 1px solid color-mix(in srgb, var(--warn, var(--orange)) 36%, transparent); background: color-mix(in srgb, var(--warn, var(--orange)) 12%, transparent); }
     .hive-menu-sep { border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) var(--sp-0); }
     .hive-menu-dropdown a:hover, .hive-menu-dropdown div[onclick]:hover { background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); border-radius: var(--r-sm); }
     .table-wrap::-webkit-scrollbar { height: 10px; display: block; }
@@ -11329,9 +11332,9 @@
             for (var vti = 0; vti < _channelTargets.length; vti++) {
               if (_channelTargets[vti] && _channelTargets[vti].channel === versionSel) { vT = _channelTargets[vti]; break; }
             }
-            digestChip = ' <span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(88,166,255,0.10);color:var(--green);border:1px solid rgba(88,166,255,0.35);white-space:nowrap" title="' + escAttr('Running image digest ' + shortDigest(h.imageDigest) + ' matches the ' + versionSel + ' channel digest ' + (vT && vT.digest ? shortDigest(vT.digest) : 'the hub resolved') + ' — what this hive runs is proven, not inferred from its tag (#26127)') + '">✓ verified</span>';
+            digestChip = ' <span class="digest-chip is-verified" title="' + escAttr('Running image digest ' + shortDigest(h.imageDigest) + ' matches the ' + versionSel + ' channel digest ' + (vT && vT.digest ? shortDigest(vT.digest) : 'the hub resolved') + ' — what this hive runs is proven, not inferred from its tag (#26127)') + '">✓ verified</span>';
           } else if (h.channelDigestVerdict === 'drifted') {
-            digestChip = ' <span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(239,108,0,0.12);color:var(--orange,#f59e0b);border:1px solid rgba(239,108,0,0.35);white-space:nowrap" title="' + escAttr(h.channelDigestReason || ('Running image digest ' + shortDigest(h.imageDigest) + ' does not match the ' + versionSel + ' channel digest the hub resolved')) + '">✗ drifted</span>';
+            digestChip = ' <span class="digest-chip is-drifted" title="' + escAttr(h.channelDigestReason || ('Running image digest ' + shortDigest(h.imageDigest) + ' does not match the ' + versionSel + ' channel digest the hub resolved')) + '">✗ drifted</span>';
           }
           var shaLine = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(shaMsg) + '">' + esc(sha) + '</span>' + status + behindBadge + digestChip + (driftDot ? ' ' + driftDot : '');
           /* The interrupt action is offered on the same terms as Upgrade
