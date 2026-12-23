@@ -505,6 +505,75 @@ for example an unreadable key file, builds no REST client and names
     an error that names `forgejo.login`. If Forgejo refuses `read:user` on
     an integration limited to repositories, set `forgejo.login`.
 
+#### The queue identity: merge queue admission after an approve
+
+The automerge sweep releases a merge only on a change request that carries
+the automerge label, added by someone other than its author with write
+access, and the hive's DCO reading comes from its own `dco` label. The queue
+pass above applies both to an approved, green, signed-off change request
+through the hive's own service identity — but never to one the hive authored
+itself: the sweep refuses a label the author added, and the hive's REST
+identity is the author of the pull requests its relays open, so those change
+requests are the gap this identity fills
+([#25939](https://github.com/hivecommons/hive/issues/25939)).
+
+The fix is a second identity. Create one more authorized integration, this
+time for a user that is NOT the hive's own — a non-author write identity such
+as the repository or site admin:
+
+```sh
+forgejo admin user create-authorized-integration --username <admin user> --name hive-queue \
+  --issuer https://keys.example.com \
+  --scope write:repository,write:issue,read:user \
+  --repo <owner/repo1> --repo <owner/repo2> --claim-eq sub=hive:queue
+```
+
+```yaml
+forgejo:
+  integration:
+    queue_audience: "<audience>"   # queue integration, sub=hive:queue
+```
+
+With `queue_audience` set, a queue-admission pass runs before the automerge
+sweep on every sweep tick. When a change request's recorded review verdict
+approves its head (the same review aggregate the merge-eligibility gate
+reads), the combined commit status at that head is green and every non-merge
+commit carries a `Signed-off-by` trailer, the pass applies the automerge
+label and the hive's own `dco` label (derived from those trailers, never on
+trust) through a one-hour JWT with `sub` `hive:queue` for that integration.
+The sweep's own admission checks stay exactly as they are and keep judging
+the release: the label adder (the queue identity) is not the author, a push
+after the label still refuses the merge, and the label write goes through
+the mutation boundary and the write-back gate. The verdict is head-pinned,
+so a push after admission leaves the new head unadmitted until it is
+reviewed again, and the pass re-reads the head inside the label write
+itself, so a push that lands between the listing and the write is not
+labelled either.
+
+- The queue integration must be created for a different Forgejo user than
+  the hive's own (`--username` above): a queue identity that authors a
+  change request leaves it unadmitted, exactly as a person self-labelling
+  their own pull request releases nothing.
+- Keep `read:user` in the scope: the pass reads the queue identity's login
+  through `GET /user` to tell its own change requests apart, and skips the
+  repository with a WARN when it cannot.
+- The sweep still reads the label adder's permission, so either the hive's
+  own user needs repository admin to read the queue identity's permission,
+  or the queue identity appears on the repo's assignee list (the
+  write-but-not-admin fallback, [#19914](https://github.com/hivecommons/hive/issues/19914)).
+- `queue_audience` must differ from every tier, `rest_audience` and
+  contributor audience; `hive validate` refuses a repeated one.
+- The hive's own `dco` label is derived from the change request's commit
+  trailers, exactly as the queue pass above derives it and as the GitHub DCO
+  stage pass does — never applied on trust: an unsigned non-merge commit or
+  the `no-dco` label keeps the change request out of the queue until it is
+  signed off. Like any label it persists across a later head change; the
+  head-pinned verdict still leaves the new head unadmitted until it is
+  reviewed again, and a person removing the stale automerge label lets the
+  next pass re-admit the new head once it is approved.
+- Without `queue_audience` the pass is off and an approved pull request
+  waits for a person to add the labels, as before.
+
 #### Contributor task credentials
 
 Contributor tasks use a **separate Forgejo user** and a separate authorized
@@ -1053,3 +1122,4 @@ links to its tracker under [#22066](https://github.com/hivecommons/hive/issues/2
 - [Getting started](getting-started.md) — first-session setup, including Step 0.
 - [Troubleshooting](troubleshooting.md) — Forge App and credential symptoms.
 - [Operator reference](operator-reference.md) — the full configuration surface.
+- [Forge operation readiness bar](forge-readiness.md) — the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision ([#26029](https://github.com/hivecommons/hive/issues/26029)) it feeds.

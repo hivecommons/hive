@@ -245,7 +245,9 @@ In sidecar mode hive decides who keeps `crux serve` alive:
 The child inherits hive's environment plus `CRUX_TOKEN`; its listen flags
 are derived from `CRUX_SERVER` (`unix://` → `--socket`, host:port →
 `--listen`). `/v1/health` now carries `started_at` and `uptime_seconds`
-next to `hive_callback`.
+next to `hive_callback`, and a `lanes` member (`state`, `connected`) when the
+server serves lanes (`--lanes-config`; absent otherwise). A disconnected lane
+broker degrades lane requests but does not fail health.
 
 When the socket is gone, whichever way it is supervised:
 

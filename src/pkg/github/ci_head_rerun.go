@@ -90,6 +90,19 @@ func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, n
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
 }
 
+// ciRerunCauseUnassignedRunner is the cause of RerunUnassignedRunnerHead.
+var ciRerunCauseUnassignedRunner = ciHeadRerunCause{label: "optional run never got a runner", caller: "hive:unassigned_runner_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true, unassignedRunnerRed: true}
+
+// RerunUnassignedRunnerHead re-runs the failed jobs of the workflow runs on a
+// head that ended `failure` only because GitHub never gave their jobs a runner
+// (runRedOnUnassignedRunner), at most maxPerHead times, together with any
+// timed-out or stale run beside them. A cancelled run is left as it is, and so
+// is a whole head with any other failure among its red runs: that needs a fix.
+// It never pushes (hivecommons/hive#26444).
+func (c *Client) RerunUnassignedRunnerHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
+	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnassignedRunner)
+}
+
 func (c *Client) rerunHeadBounded(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int, cause ciHeadRerunCause) (CIShutdownRerunOutcome, error) {
 	if c == nil || c.client == nil {
 		return CIShutdownRerunOutcome{}, ErrNoGitHubClient

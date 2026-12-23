@@ -22,37 +22,42 @@ import (
 type fakeSubstrate struct {
 	mu sync.Mutex
 
-	templates       []*substrateapi.ActorTemplate
-	actors          []*substrateapi.Actor
-	policies        []*substrateapi.EgressPolicy
-	calls           []string
-	templateErr     error
-	actorErr        error
-	policyErr       error
-	resumeErr       error
-	suspendErr      error
-	deleteErr       error
-	getErr          error
-	states          []substrateapi.ActorState
-	crashMsg        string
-	spiffeID        string
-	getCancels      context.CancelFunc
-	waitReadyErr    error
-	pushErr         error
-	runErr          error
-	runResp         substratebridge.RunResponse
-	runCancels      context.CancelFunc
-	pullErr         error
-	runReq          substratebridge.RunRequest
-	pushedWorkspace string
-	pulledWorkspace string
-	workers         []*substrateapi.Worker
-	listErr         error
-	deleted         []string
-	closed          bool
-	cleanupCtxDead  bool
-	// actorUID is the UID CreateActor assigns, as ate-api-server does.
+	templates        []*substrateapi.ActorTemplate
+	actors           []*substrateapi.Actor
+	policies         []*substrateapi.EgressPolicy
+	calls            []string
+	templateErr      error
+	actorErr         error
+	policyErr        error
+	resumeErr        error
+	suspendErr       error
+	deleteErr        error
+	getErr           error
+	states           []substrateapi.ActorState
+	crashMsg         string
+	spiffeID         string
+	getCancels       context.CancelFunc
+	waitReadyErr     error
+	pushErr          error
+	runErr           error
+	runResp          substratebridge.RunResponse
+	runCancels       context.CancelFunc
+	pullErr          error
+	runReq           substratebridge.RunRequest
+	pushedWorkspace  string
+	pulledWorkspace  string
+	workers          []*substrateapi.Worker
+	listErr          error
+	deleted          []string
+	deletedTemplates []string
+	closed           bool
+	cleanupCtxDead   bool
+	// actorUID is the UID CreateActor and GetActor report, as ate-api-server
+	// does.
 	actorUID string
+	// getErrOnce fails only the first GetActor call, standing in for the
+	// NotFound a deleted retained actor returns.
+	getErrOnce error
 	// onRun and onPull run inside Run and Pull, for checks mid-kick.
 	onRun, onPull func()
 }
@@ -79,8 +84,11 @@ func (f *fakeSubstrate) CreateActorTemplate(ctx context.Context, tpl *substratea
 	return tpl, nil
 }
 
-func (f *fakeSubstrate) DeleteActorTemplate(ctx context.Context, _ *substrateapi.ObjectRef) error {
+func (f *fakeSubstrate) DeleteActorTemplate(ctx context.Context, ref *substrateapi.ObjectRef) error {
 	f.note("DeleteActorTemplate", ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletedTemplates = append(f.deletedTemplates, ref.GetName())
 	return nil
 }
 
@@ -98,18 +106,28 @@ func (f *fakeSubstrate) CreateActor(ctx context.Context, a *substrateapi.Actor) 
 
 func (f *fakeSubstrate) GetActor(ctx context.Context, ref *substrateapi.ObjectRef) (*substrateapi.Actor, error) {
 	f.note("GetActor", ctx)
+	if f.getErrOnce != nil {
+		f.mu.Lock()
+		err := f.getErrOnce
+		f.getErrOnce = nil
+		f.mu.Unlock()
+		return nil, err
+	}
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
 	state := substrateapi.ActorState_ACTOR_STATE_RUNNING
 	if len(f.states) > 0 {
-		state, f.states = f.states[0], f.states[1:]
+		f.mu.Lock()
+		state = f.states[0]
+		f.states = f.states[1:]
+		f.mu.Unlock()
 	}
 	if f.getCancels != nil {
 		f.getCancels()
 	}
 	return &substrateapi.Actor{
-		Metadata: &substrateapi.ResourceMetadata{Name: ref.GetName()},
+		Metadata: &substrateapi.ResourceMetadata{Name: ref.GetName(), Uid: f.actorUID},
 		Status: &substrateapi.ActorStatus{
 			State: state, Crash: &substrateapi.ActorCrash{Message: f.crashMsg},
 			WorkerAssignment: &substrateapi.WorkerAssignment{WorkerSpiffeId: f.spiffeID},
@@ -453,8 +471,8 @@ func TestSubstrateRunSnapshotOnIdle(t *testing.T) {
 	if !fake.saw("SuspendActor") || !fake.saw("mode=DURABILITY_MODE_ASYNCHRONOUS") || fake.saw("DeleteActor") {
 		t.Errorf("snapshot_on_idle must suspend asynchronously instead of deleting: %v", fake.calls)
 	}
-	if !fake.saw("DeleteActorTemplate") {
-		t.Error("per-kick template must still be removed")
+	if fake.saw("DeleteActorTemplate") {
+		t.Error("the template must stay with the suspended actor so the next kick can resume it")
 	}
 
 	// A failed suspend falls back to delete so no actor is left running.
@@ -464,13 +482,16 @@ func TestSubstrateRunSnapshotOnIdle(t *testing.T) {
 	if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !fake.saw("SuspendActor") || !fake.saw("DeleteActor") {
+	if !fake.saw("SuspendActor") || !fake.saw("DeleteActor") || !fake.saw("DeleteActorTemplate") {
 		t.Errorf("suspend failure must fall back to delete: %v", fake.calls)
 	}
 }
 
-func TestSubstrateSnapshotOnIdleDeletesSupersededActor(t *testing.T) {
-	fake := &fakeSubstrate{}
+// The agent's next kick resumes the retained snapshot instead of cold-booting
+// a new actor: no template or actor is created, the same actor runs the kick
+// and is suspended again (#26155).
+func TestSubstrateSnapshotOnIdleResumesSuspendedActor(t *testing.T) {
+	fake := &fakeSubstrate{runResp: substratebridge.RunResponse{Stdout: "warm\n", ExitCode: 0}}
 	l := newTestSubstrate(fake)
 	l.Options.SnapshotOnIdle = true
 	spec := substrateTestSpec()
@@ -483,12 +504,126 @@ func TestSubstrateSnapshotOnIdleDeletesSupersededActor(t *testing.T) {
 	}
 
 	l.now = func() time.Time { return time.Unix(1_700_003_600, 0) }
+	before := len(fake.calls)
+	fake.states = []substrateapi.ActorState{substrateapi.ActorState_ACTOR_STATE_SUSPENDED}
+	if _, err := l.Run(context.Background(), spec); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	want := []string{"GetActor", "CreateActorEgressPolicy", "ResumeActor", "GetActor", "WaitReady", "Push", "Run", "Pull", "SuspendActor", "mode=DURABILITY_MODE_ASYNCHRONOUS"}
+	if got := strings.Join(fake.calls[before:], " "); got != strings.Join(want, " ") {
+		t.Fatalf("second kick calls = %s\nwant              = %s", got, strings.Join(want, " "))
+	}
+	if len(fake.templates) != 1 || len(fake.actors) != 1 {
+		t.Errorf("resume must not create a template or actor: %d templates, %d actors", len(fake.templates), len(fake.actors))
+	}
+	if len(fake.deleted) != 0 || len(fake.deletedTemplates) != 0 {
+		t.Errorf("deleted = %v %v, want nothing", fake.deleted, fake.deletedTemplates)
+	}
+	history, _ := substrateStates(t, l.kicks, spec.Name)
+	final := history[len(history)-1]
+	if !final.Resumed || final.Name != first || !final.Suspended || !final.Done || final.ExitCode != 0 {
+		t.Errorf("resumed kick final = %+v (want actor %s, resumed, suspended)", final, first)
+	}
+	if states := substrateStateNames(history); states != "RESUMING,RUNNING,RUNNING,SUSPENDED" {
+		t.Errorf("resumed kick states = %s", states)
+	}
+}
+
+// A rotated image refuses the resume (the snapshot still runs the old one)
+// and the superseded snapshot is reclaimed: the old actor and its template
+// are deleted, the new actor's are kept.
+func TestSubstrateSnapshotOnIdleColdBootsAndReclaimsOnImageRotation(t *testing.T) {
+	fake := &fakeSubstrate{}
+	l := newTestSubstrate(fake)
+	l.Options.SnapshotOnIdle = true
+	spec := substrateTestSpec()
+	if _, err := l.Run(context.Background(), spec); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	first := substrateActorName(spec.Name, l.now())
+	if len(fake.deleted) != 0 {
+		t.Fatalf("first suspend deleted %v, want nothing", fake.deleted)
+	}
+
+	l.Options.Image = "registry.example/hive/sandbox@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	l.now = func() time.Time { return time.Unix(1_700_003_600, 0) }
 	if _, err := l.Run(context.Background(), spec); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
 	second := substrateActorName(spec.Name, l.now())
 	if len(fake.deleted) != 1 || fake.deleted[0] != first || first == second {
 		t.Errorf("deleted = %v, want only the first actor %s (second %s survives)", fake.deleted, first, second)
+	}
+	if len(fake.deletedTemplates) != 1 || fake.deletedTemplates[0] != first {
+		t.Errorf("deleted templates = %v, want the first actor's", fake.deletedTemplates)
+	}
+	if _, ok := l.kicks.suspendedFor(spec.Name); !ok {
+		t.Error("the new actor must be retained for the next resume")
+	}
+}
+
+// A retained record whose actor is no longer suspended (deleted or reclaimed
+// between kicks) must not fail the kick: it cold-boots a fresh actor.
+func TestSubstrateResumeFallsBackToColdBoot(t *testing.T) {
+	fake := &fakeSubstrate{runResp: substratebridge.RunResponse{ExitCode: 0}}
+	l := newTestSubstrate(fake)
+	l.Options.SnapshotOnIdle = true
+	l.kicks.swapSuspended("deps-sandbox", SubstrateActorInfo{Name: "hive-kick-deps-gone", Atespace: "hive", Image: substrateTestImage})
+	// The resume check finds the actor in a state that is not SUSPENDED.
+	fake.states = []substrateapi.ActorState{substrateapi.ActorState_ACTOR_STATE_RUNNING}
+	if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !fake.saw("CreateActorTemplate") || !fake.saw("CreateActor") {
+		t.Errorf("a non-suspended retained actor must fall back to a cold boot: %v", fake.calls)
+	}
+	// The stale record is reclaimed at the suspend, not left behind.
+	if len(fake.deleted) != 1 || fake.deleted[0] != "hive-kick-deps-gone" {
+		t.Errorf("deleted = %v, want the stale retained actor", fake.deleted)
+	}
+
+	// An unreachable retained actor (a NotFound, say) is the same fallback.
+	fake = &fakeSubstrate{runResp: substratebridge.RunResponse{ExitCode: 0}}
+	l = newTestSubstrate(fake)
+	l.Options.SnapshotOnIdle = true
+	l.kicks.swapSuspended("deps-sandbox", SubstrateActorInfo{Name: "hive-kick-deps-gone", Atespace: "hive", Image: substrateTestImage})
+	fake.getErrOnce = errors.New("rpc error: actor not found")
+	if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !fake.saw("CreateActorTemplate") || !fake.saw("CreateActor") {
+		t.Errorf("an unreachable retained actor must fall back to a cold boot: %v", fake.calls)
+	}
+	if len(fake.deleted) != 1 || fake.deleted[0] != "hive-kick-deps-gone" {
+		t.Errorf("deleted = %v, want the stale retained actor", fake.deleted)
+	}
+}
+
+// A resume that fails before the actor has left SUSPENDED must not destroy
+// the snapshot: the actor, its template and the record survive for the next
+// kick, and the kick itself fails loudly.
+func TestSubstrateFailedResumeKeepsSuspendedActor(t *testing.T) {
+	fake := &fakeSubstrate{resumeErr: errors.New("worker pool drained")}
+	l := newTestSubstrate(fake)
+	l.Options.SnapshotOnIdle = true
+	retained := SubstrateActorInfo{Name: "hive-kick-deps-1700000000", Atespace: "hive", Image: substrateTestImage}
+	l.kicks.swapSuspended("deps-sandbox", retained)
+	fake.states = []substrateapi.ActorState{substrateapi.ActorState_ACTOR_STATE_SUSPENDED}
+	_, err := l.Run(context.Background(), substrateTestSpec())
+	if err == nil || !strings.Contains(err.Error(), "resuming actor") {
+		t.Fatalf("err = %v, want a resume failure", err)
+	}
+	for _, c := range []string{"DeleteActor", "DeleteActorTemplate", "SuspendActor"} {
+		if fake.saw(c) {
+			t.Errorf("%s ran: a failed resume must leave the suspended actor alone: %v", c, fake.calls)
+		}
+	}
+	if info, ok := l.kicks.suspendedFor("deps-sandbox"); !ok || info.Name != retained.Name {
+		t.Errorf("retained record = %+v %v, want it kept for the next kick", info, ok)
+	}
+	history, _ := substrateStates(t, l.kicks, "deps-sandbox")
+	if final := history[len(history)-1]; final.Resumed || !final.Suspended || !final.Done || final.State != SubstrateStateSuspended {
+		t.Errorf("failed-resume final = %+v, want the actor still suspended and done, not resumed", final)
 	}
 }
 
@@ -544,8 +679,13 @@ func TestSubstrateSnapshotOnIdleDeleteErrorLogsStructured(t *testing.T) {
 	l.Options.SnapshotOnIdle = true
 	var logs bytes.Buffer
 	l.Options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	for _, unix := range []int64{1_700_000_000, 1_700_003_600} {
+	for i, unix := range []int64{1_700_000_000, 1_700_003_600} {
 		l.now = func() time.Time { return time.Unix(unix, 0) }
+		if i == 1 {
+			// Rotate the image so the second kick cold-boots and the first
+			// actor is superseded (a resume would keep it).
+			l.Options.Image = "registry.example/hive/sandbox@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+		}
 		if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
 			t.Fatalf("Run: %v", err)
 		}
@@ -560,8 +700,13 @@ func TestSubstrateSnapshotOnIdleDeleteErrorDoesNotFailRun(t *testing.T) {
 	fake := &fakeSubstrate{deleteErr: errors.New("not found")}
 	l := newTestSubstrate(fake)
 	l.Options.SnapshotOnIdle = true
-	for _, unix := range []int64{1_700_000_000, 1_700_003_600} {
+	for i, unix := range []int64{1_700_000_000, 1_700_003_600} {
 		l.now = func() time.Time { return time.Unix(unix, 0) }
+		if i == 1 {
+			// Rotate the image so the second kick cold-boots and the first
+			// actor is superseded (a resume would keep it).
+			l.Options.Image = "registry.example/hive/sandbox@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+		}
 		if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
 			t.Fatalf("Run: %v (a failed GC delete must not fail the kick)", err)
 		}
