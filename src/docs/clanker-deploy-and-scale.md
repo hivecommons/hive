@@ -124,6 +124,30 @@ has returned to their author for rework are offered only over HTTP, so a fleet
 of scanner relays usually runs a few `bin/scanner-worker.sh` workers beside
 them, with `HIVE_SCANNER_REST_SOURCES` left at its default.
 
+### Different roles under one login
+
+One login can run several relays at once, each in its own role, for example a
+`scanner` relay and a `reviewer` relay. Three things make it work:
+
+- Each relay asks for its own role with `HIVE_AGENT_ROLE`.
+- Each relay has its own name on the hive: a named relay saved with
+  `hivectl hives add <hive> --relay <name> --backend <backend> --model <model>`,
+  or a different `HIVE_SESSION` label per relay.
+- On the hive, the owner sets **Acting as** on the contributor's card to
+  **relay decides**. A role chosen there applies to every relay of that login
+  and overrides `HIVE_AGENT_ROLE`.
+
+```bash
+HIVE_AGENT_ROLE=scanner  hivectl relay start <scan-relay>
+HIVE_AGENT_ROLE=reviewer hivectl relay start <review-relay>
+```
+
+A relay that asks for `reviewer` needs the `reviewer` grant from step 1 of the
+quick start. The full steps for the owner and the contributor, the Kubernetes
+form, and the refusals a relay can print are in the section "Run two or more
+ClankeRs with different roles under one login" of
+[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
+
 ## Scale up
 
 More replicas only help until one of these limits is reached. Check them in
