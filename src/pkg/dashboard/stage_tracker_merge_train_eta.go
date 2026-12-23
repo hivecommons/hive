@@ -46,6 +46,13 @@ func mergeTrainHeadState(head *StageTrackerItem, now time.Time) (state, reason s
 	if head == nil {
 		return mergeTrainHeadUnknown, "the head of the train is not in this view", 0, false
 	}
+	// A standing change request outranks whatever the lane thinks the head
+	// is doing: GitHub refuses the merge at any stage, so a front the pool
+	// shows as "merging" is really waiting on its reviewer
+	// (hivecommons/hive#26394).
+	if cr := stageTrackerChangeRequestBlockerText(*head); cr != "" {
+		return mergeTrainHeadNeedsHuman, cr, 0, false
+	}
 	mg := head.MergeGate
 	if mg != nil && mg.State == MergeGateStateMerging {
 		return mergeTrainHeadMerging, "merging now", 0, true

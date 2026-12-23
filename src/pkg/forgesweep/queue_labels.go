@@ -75,8 +75,8 @@ type QueueOutcome struct {
 }
 
 // queueWarned remembers the repo/kind/state keys whose misconfiguration
-// warning the queue pass already logged. A Sweeper is rebuilt for every pass,
-// so, like selfWriteWarned, the memory lives at package level: a stable
+// warning the queue passes already logged. A Sweeper is rebuilt for every
+// pass, so, like selfWriteWarned, the memory lives at package level: a stable
 // misconfiguration warns once per state per process instead of on every
 // sweep (#25478). The check still runs each pass, and a changed state warns
 // again.
@@ -92,9 +92,23 @@ const (
 
 var queueWarnKinds = []string{queueWarnCommits, queueWarnLogin, queueWarnPermission}
 
+// The warn-once kinds of the queue-admission pass
+// (queue_admission.go). They live in the same map under their own kinds, so
+// the two passes warn and clear independently: the queue pass's healthy
+// clear must not forget an admission misconfiguration that still stands, and
+// the admission pass's must not forget the queue pass's. clearAdmitWarned
+// forgets exactly this list.
+const (
+	queueWarnAdmitCommits    = "admit-commits"
+	queueWarnAdmitLogin      = "admit-login"
+	queueWarnAdmitSweepLogin = "admit-sweep-login"
+)
+
+var admitWarnKinds = []string{queueWarnAdmitCommits, queueWarnAdmitLogin, queueWarnAdmitSweepLogin}
+
 // warnQueueOnce logs a stable-state warning once per distinct state for the
-// repo and kind; clearQueueWarned forgets the repo's kinds once the state is
-// healthy, so a later regression warns again.
+// repo and kind; clearQueueWarned and clearAdmitWarned forget the repo's
+// kinds once the state is healthy, so a later regression warns again.
 func (s *Sweeper) warnQueueOnce(repo, kind, state, msg string, args ...any) {
 	key := repo + "\x00" + kind
 	if prev, _ := queueWarned.Swap(key, state); prev != state {
@@ -106,6 +120,14 @@ func (s *Sweeper) warnQueueOnce(repo, kind, state, msg string, args ...any) {
 // regresses after recovering warns again.
 func clearQueueWarned(repo string) {
 	for _, k := range queueWarnKinds {
+		queueWarned.Delete(repo + "\x00" + k)
+	}
+}
+
+// clearAdmitWarned forgets every queue-admission warn-once kind for the repo,
+// so a state that regresses after recovering warns again.
+func clearAdmitWarned(repo string) {
+	for _, k := range admitWarnKinds {
 		queueWarned.Delete(repo + "\x00" + k)
 	}
 }

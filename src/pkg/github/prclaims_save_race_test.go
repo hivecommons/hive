@@ -35,7 +35,9 @@ func TestClaimLedgerSaveConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("expected only the ledger file, got %d entries", len(entries))
+	for _, e := range entries {
+		if e.Name() != "pr-claims.json" && e.Name() != "pr-claims.json.lock" {
+			t.Fatalf("unexpected leftover %q: expected only the ledger and its lock file", e.Name())
+		}
 	}
 }

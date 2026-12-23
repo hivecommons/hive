@@ -21,7 +21,9 @@ import (
 // creates an Actor from it, attaches the egress policy, resumes the actor,
 // drives the kick through the in-actor bridge (substratebridge) over the
 // atenet-router CONNECT tunnel, and deletes — or, with snapshot_on_idle,
-// suspends — the actor afterwards. Substrate owns the gVisor/microVM sandbox,
+// suspends — the actor afterwards. With snapshot_on_idle the agent's next
+// kick resumes that suspended actor instead of cold-booting a new one (same
+// atespace and image). Substrate owns the gVisor/microVM sandbox,
 // the snapshot store and the egress gateway; hive's part is the spec, the
 // policy and the same cleanup and timeout semantics the Job launcher has.
 //
@@ -282,6 +284,7 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	if l.now != nil {
 		now = l.now
 	}
+	kicks := l.kickRecord()
 	name := substrateActorName(spec.Name, now())
 	ref := &substrateapi.ObjectRef{Atespace: l.Options.atespace(), Name: name}
 
@@ -303,39 +306,88 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		return fresh
 	}
 
-	tpl := l.actorTemplate(ref, image)
-	brokerTemplate(tpl, spec.Broker)
-	if _, err := control.CreateActorTemplate(ctx, tpl); err != nil {
-		return res, fmt.Errorf("substrate: creating actor template %s: %w", name, err)
+	// Resume (#26155): a previous kick that ran with snapshot_on_idle left
+	// this agent's actor suspended with a snapshot instead of deleting it.
+	// Reuse it when it is still there, still suspended, in this launcher's
+	// atespace and pinned to the image this kick resolved — anything else
+	// (deleted by hand, another state, a rotated image) cold-boots below.
+	// The record survives a refused resume, so the superseded-snapshot GC in
+	// cleanupActor still reclaims the old actor once the next suspend
+	// replaces it.
+	var (
+		uid     string
+		resumed bool
+		kick    *substrateKick
+	)
+	if s, ok := kicks.suspendedFor(spec.Name); ok && s.Atespace == ref.Atespace && s.Image == image {
+		prevRef := &substrateapi.ObjectRef{Atespace: s.Atespace, Name: s.Name}
+		actor, err := control.GetActor(ctx, prevRef)
+		switch {
+		case err != nil:
+			l.Options.logger().Warn("substrate: retained suspended actor unreachable; cold-booting",
+				"agent", spec.Name, "actor", s.Name, "error", err)
+		case actor.GetStatus().GetState() == substrateapi.ActorState_ACTOR_STATE_SUSPENDED:
+			name, ref, uid, resumed = s.Name, prevRef, actor.GetMetadata().GetUid(), true
+		}
 	}
+
+	// The per-kick template shares its actor's name, so cleanup deletes it
+	// by the actor's ref on both paths: a cold boot creates it here, while a
+	// resumed actor keeps the one its original kick created (the suspend in
+	// cleanupActor no longer deletes it — a resumed actor still references
+	// its template).
 	cleanupTemplate := func() { _ = control.DeleteActorTemplate(live(), ref) }
 
-	created, err := control.CreateActor(ctx, &substrateapi.Actor{
-		Metadata:       &substrateapi.ResourceMetadata{Atespace: ref.Atespace, Name: name},
-		ActorTemplate:  ref,
-		WorkerSelector: substrateSelector(l.Options.WorkerSelector),
-	})
-	if err != nil {
-		cleanupTemplate()
-		return res, fmt.Errorf("substrate: creating actor %s: %w", name, err)
+	if resumed {
+		kick = kicks.begin(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, State: SubstrateStateResuming, Resumed: true})
+	} else {
+		tpl := l.actorTemplate(ref, image)
+		brokerTemplate(tpl, spec.Broker)
+		if _, err := control.CreateActorTemplate(ctx, tpl); err != nil {
+			return res, fmt.Errorf("substrate: creating actor template %s: %w", name, err)
+		}
+		created, err := control.CreateActor(ctx, &substrateapi.Actor{
+			Metadata:       &substrateapi.ResourceMetadata{Atespace: ref.Atespace, Name: name},
+			ActorTemplate:  ref,
+			WorkerSelector: substrateSelector(l.Options.WorkerSelector),
+		})
+		if err != nil {
+			cleanupTemplate()
+			return res, fmt.Errorf("substrate: creating actor %s: %w", name, err)
+		}
+		uid = created.GetMetadata().GetUid()
+		kick = kicks.begin(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, State: SubstrateStateCreated})
+		kicks.observe(kick, created)
 	}
-	kicks := l.kickRecord()
-	kick := kicks.begin(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, State: SubstrateStateCreated})
-	kicks.observe(kick, created)
 	// Delete is the default: a kick is a one-shot and keeping a snapshot
 	// around costs object storage. snapshot_on_idle keeps the actor
-	// suspended instead. Nothing resumes it yet (the next kick is a cold
-	// boot), so only the latest snapshot per agent is retained: the one it
-	// replaces is deleted. The Control API has no ListActors, so actors left
-	// by an earlier hive process are not reclaimed.
+	// suspended instead, and the agent's next kick resumes it above, so only
+	// the latest snapshot per agent is retained: the one it replaces is
+	// deleted, together with its template. The Control API has no
+	// ListActors, so actors left by an earlier hive process are not
+	// reclaimed.
+	resumeTook := false
 	cleanupActor := func() {
+		if resumed && !resumeTook {
+			// The resume never took: the actor is still suspended with its
+			// snapshot and its template, so leave both — and the record —
+			// for the next kick instead of destroying what snapshot_on_idle
+			// kept. An actor that did leave SUSPENDED despite the error is
+			// caught by the record check above on the next kick and by the
+			// superseded-snapshot GC once one succeeds. Resumed is cleared so
+			// the terminal pane reports the actor as suspended, which is
+			// what it is.
+			kicks.update(kick, func(i *SubstrateActorInfo) {
+				i.State, i.Suspended, i.Resumed, i.Done = SubstrateStateSuspended, true, false, true
+			})
+			return
+		}
 		if l.Options.SnapshotOnIdle && ctx.Err() == nil {
 			if err := control.SuspendActor(live(), ref, substrateapi.DurabilityMode_DURABILITY_MODE_ASYNCHRONOUS); err == nil {
 				kicks.update(kick, func(i *SubstrateActorInfo) {
 					i.State, i.Suspended, i.Done = SubstrateStateSuspended, true, true
 				})
-				cleanupTemplate()
-				prev := kicks.swapSuspended(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace})
+				prev := kicks.swapSuspended(spec.Name, SubstrateActorInfo{Name: name, Atespace: ref.Atespace, Image: image})
 				switch {
 				case prev.Name == "" || prev.Name == name:
 				case prev.Atespace != ref.Atespace:
@@ -348,6 +400,9 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 					if err := control.DeleteActor(live(), prevRef); err != nil {
 						l.Options.logger().Warn("substrate: deleting superseded suspended actor",
 							"agent", spec.Name, "actor", prev.Name, "atespace", prev.Atespace, "error", err)
+					} else {
+						// Its per-kick template went with it.
+						_ = control.DeleteActorTemplate(live(), prevRef)
 					}
 				}
 				return
@@ -355,13 +410,14 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		}
 		_ = control.DeleteActor(live(), ref)
 		kicks.update(kick, func(i *SubstrateActorInfo) { i.State, i.Done = SubstrateStateDeleting, true })
+		kicks.forgetSuspended(spec.Name, name)
 		cleanupTemplate()
 	}
 
 	// Phase 3 (#17933): bind the broker to this incarnation of the actor
 	// before it can run. The registration ends when the kick's command
 	// returns (below) or on any failure path; release is idempotent.
-	releaseBroker, err := registerBroker(spec.Broker, ref.Atespace, name, created.GetMetadata().GetUid())
+	releaseBroker, err := registerBroker(spec.Broker, ref.Atespace, name, uid)
 	if err != nil {
 		cleanupActor()
 		return res, err
@@ -376,7 +432,11 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		addBrokerRule(policy, spec.Broker)
 	}
 	// The Control API requires the singleton policy's atespace to match the
-	// actor's (egress_policy.metadata.atespace is a required field).
+	// actor's (egress_policy.metadata.atespace is a required field), and
+	// CreateActorEgressPolicy is its only policy RPC, so every kick applies
+	// the policy it resolved — a resumed actor's is replaced, not
+	// duplicated, which is what carries a per-kick allowlist and broker rule
+	// onto a warm actor.
 	policy.Metadata.Atespace = ref.Atespace
 	if err := control.CreateActorEgressPolicy(ctx, ref, policy); err != nil {
 		cleanupActor()
@@ -386,6 +446,7 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 		cleanupActor()
 		return res, fmt.Errorf("substrate: resuming actor %s: %w", name, err)
 	}
+	resumeTook = true
 	kicks.update(kick, func(i *SubstrateActorInfo) { i.State = SubstrateStateResuming })
 	observe := func(a *substrateapi.Actor) { kicks.observe(kick, a) }
 	if err := substrateWaitRunning(ctx, control, ref, substrateReadyPoll, observe); err != nil {
