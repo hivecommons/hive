@@ -98,6 +98,11 @@ type StageTrackerResponse struct {
 	// the same Items slice, never a second computation, so the two cannot
 	// diverge.
 	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
+	// HeadOverlap summarises the early head comparison per repository: how
+	// many open PRs are compared, the early trains with their metrics and
+	// consolidation signal, and the merged PRs' outcomes
+	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
+	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.
 	Engine *stageengine.Status `json:"engine,omitempty"`
@@ -432,8 +437,8 @@ type StageTrackerItem struct {
 	// a live claim, an open covering PR, a tracker, a cooldown — while the
 	// row's stage still reads as workable (labels lag the ledger;
 	// measured live 2026-12-20). The board must not claim an item is workable
-	// when the hive withholds it: the row wears a "held back · …" chip and
-	// its tooltip names the reason. Absent on rows that already say why they
+	// when the hive withholds it: the row's pill says what holds it and what
+	// releases it, unless the row already draws its covering PR. Absent on rows that already say why they
 	// are parked (a hold pill, a needs-human gate, an enumeration bucket, a
 	// dependency refusal whose caption names its blockers).
 	Withheld *StageTrackerWithheld `json:"withheld,omitempty"`
@@ -448,6 +453,13 @@ type StageTrackerItem struct {
 	// shows a chip for it and the payload orders it ahead of ordinary work
 	// within the same stage and attention tier. It is never set on a PR.
 	EndUserIssue bool `json:"end_user_issue,omitempty"`
+	// PriorityReasons says why the hive hands this item out before others
+	// (hub.priority_items, hivecommons/hive#26224): "starred" (a user whose
+	// role counts starred it - not necessarily the viewer), "end_user" (an
+	// end-user customer's issue) and/or "high_priority" (a label that counts
+	// as high priority). Absent on an ordinary item. It describes the offer
+	// order only: a held, withheld or gated row keeps its hold.
+	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
 	// adoptable only when its author allowed maintainer edits. Adoptable is
 	// true for a red contributor PR parked at 085 that the stage-074 adoption
@@ -665,6 +677,9 @@ type StageTrackerItem struct {
 	// owed something now, the verbs that would act, and what the item
 	// waits on when nothing is owed (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
+	// MergeBlocker is what keeps a PR whose review is complete out of the
+	// merge queue, and what clears it (stage_tracker_merge_blocker.go).
+	MergeBlocker *StageTrackerMergeBlocker `json:"merge_blocker,omitempty"`
 	// MidFlight is what a PR's CURRENT head still waits on (CI running,
 	// review queued or in progress, or activity on file for an earlier
 	// head): while set, no decision is offered on the row and the server's
@@ -697,6 +712,11 @@ type StageTrackerItem struct {
 	// so a run that has not settled cannot be taken over mid-run
 	// (hivecommons/hive#24922).
 	ciUnsettled bool
+	// baseConflict is GitHub's conflict with the base (or the needs-rebase
+	// label); noChangeWait is what a row withheld as "nothing to change" waits
+	// for (stage_tracker_real_blocker.go).
+	baseConflict bool
+	noChangeWait string
 	// hiveAuthored is true when the PR is one of this hive's own posting
 	// identities (the App bot, the configured ai_author), not only what the
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
@@ -772,6 +792,19 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// changesRequestedOnOlderCommit records that the newest trusted human
+	// change request standing on the PR was submitted against an older
+	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
+	// blocking after the push, so the merge-queue wait names it as the
+	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
+	// the fact, is the payload.
+	changesRequestedOnOlderCommit bool
+	// mergePoolBlockedNote is the clause naming the labelled PRs in this
+	// repository's merge pool a standing change request blocks, for the
+	// rows queued behind them (stageTrackerResolveHumanGates fills it):
+	// "waits behind #N, which a change request from @x blocks". Empty when
+	// no pool member is blocked (hivecommons/hive#26394).
+	mergePoolBlockedNote string
 	// HumanMergeReason is, at 090, the compact code naming why a person
 	// and not the hive merges this PR (prstage.HumanMergeReason*:
 	// "workflow-files", "untrusted-author", "branch-protection", …;
@@ -839,6 +872,10 @@ type StageTrackerItem struct {
 	// not in the queue yet. No train, no ordinal — one hint naming the PR
 	// it will queue behind (stageTrackerOverlapHint).
 	Overlap *StageTrackerOverlap `json:"overlap,omitempty"`
+	// HeadOverlap is the early comparison of this PR's head with every other
+	// open PR's (stage_tracker_head_overlap.go): absent until the head's
+	// file list has been read.
+	HeadOverlap *StageTrackerHeadOverlap `json:"head_overlap,omitempty"`
 	// BlockedOn lists the open GitHub "blocked by" dependencies ("repo#N")
 	// of an issue the scheduler withholds from every kick until they close
 	// (scheduler.partitionBlockedIssues). Without it a sequenced sub-issue
@@ -1110,6 +1147,8 @@ type StageTrackerLinkedPR struct {
 	MergeTrain           *StageTrackerMergeTrain `json:"merge_train,omitempty"`
 	// HumanGate mirrors the nested PR's own row gate (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
+	// MergeBlocker mirrors the nested PR's own row field.
+	MergeBlocker *StageTrackerMergeBlocker `json:"merge_blocker,omitempty"`
 	// MidFlight mirrors the nested PR's own row field (stage_tracker_midflight.go).
 	MidFlight *StageTrackerMidFlight `json:"mid_flight,omitempty"`
 	// LeftTrain mirrors the nested PR's own row field so the sub-row's

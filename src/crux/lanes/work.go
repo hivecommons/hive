@@ -150,6 +150,8 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.La
 			canFresh = reserved <= maxStateBytes
 		}
 		if !canClaim || (!canFresh && len(ready) == 0) {
+			recordLaneOp(ctx, lane, opCapacity)
+			b.logger().Warn("crux lanes: claim rejected, group capacity exhausted", "lane", lane, "group", group)
 			return api.LaneClaim{}, ErrCapacity
 		}
 		freshTurn := canFresh && (len(ready) == 0 || !state.RetryTurn)
@@ -200,6 +202,8 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.La
 			}
 			previous = state.Leases[seq]
 			if previous.Attempt == ^uint64(0) {
+				recordLaneOp(ctx, lane, opCapacity)
+				b.logger().Warn("crux lanes: claim rejected, retry attempt limit reached", "lane", lane, "group", group, "sequence", seq)
 				return api.LaneClaim{}, ErrCapacity
 			}
 			state.RetryCursor = seq
@@ -226,8 +230,15 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.La
 		} else if err != nil {
 			return api.LaneClaim{}, err
 		}
+		operation := opClaim
+		if retried {
+			operation = opClaimRetry
+		}
+		recordLaneOp(ctx, lane, operation)
 		return api.LaneClaim{LaneRecord: record, Receipt: l.Receipt, Expires: l.Expires, Attempt: l.Attempt}, nil
 	}
+	recordLaneOp(ctx, lane, opConflict)
+	b.logger().Warn("crux lanes: claim exhausted compare-and-set attempts", "lane", lane, "group", group)
 	return api.LaneClaim{}, ErrConflict
 }
 
@@ -291,6 +302,8 @@ func (b *Broker) receipt(ctx context.Context, project, lane, group, operation st
 		}
 		return l.Expires, nil
 	}
+	recordLaneOp(ctx, lane, opConflict)
+	b.logger().Warn("crux lanes: receipt operation exhausted compare-and-set attempts", "lane", lane, "group", group, "operation", operation)
 	return time.Time{}, ErrConflict
 }
 
@@ -320,12 +333,22 @@ func (b *Broker) retryDelay(attempt uint64) time.Duration {
 
 func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
 	_, err := b.receipt(ctx, project, lane, group, "ack", in)
+	if err == nil {
+		recordLaneOp(ctx, lane, opAck)
+	}
 	return err
 }
 func (b *Broker) Nack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
 	_, err := b.receipt(ctx, project, lane, group, "nack", in)
+	if err == nil {
+		recordLaneOp(ctx, lane, opNack)
+	}
 	return err
 }
 func (b *Broker) Renew(ctx context.Context, project, lane, group string, in api.LaneReceipt) (time.Time, error) {
-	return b.receipt(ctx, project, lane, group, "renew", in)
+	expires, err := b.receipt(ctx, project, lane, group, "renew", in)
+	if err == nil {
+		recordLaneOp(ctx, lane, opRenew)
+	}
+	return expires, err
 }

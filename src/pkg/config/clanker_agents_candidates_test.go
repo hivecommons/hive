@@ -38,7 +38,9 @@ agents:
 func TestClankerAgentRoleCandidates(t *testing.T) {
 	cfg := clankerAgentsConfig(t)
 	got := cfg.ClankerAgentRoleCandidates()
-	want := []string{"helper", "quality", "scanner"}
+	// quality-lab is offered under its own name as well as its Role: the name
+	// is what a Clanker puts in its role claim.
+	want := []string{"helper", "quality", "quality-lab", "scanner"}
 	if len(got) != len(want) {
 		t.Fatalf("candidates = %v, want %v", got, want)
 	}

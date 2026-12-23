@@ -113,10 +113,13 @@
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
+      // The server says who holds a released PR and until when.
+      if (a.pill) return String(a.pill);
       if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
-          case 'author-is-person': return 'author-owned';
+          case 'author-is-person': return 'waiting on ' + (a.author ? '@' + a.author : 'author');
+          case 'released-to-workers': return 'not on offer yet';
           case 'author-is-maintainer': return 'maintainer-owned';
           case 'operator-admission': return 'contributor-managed';
           // A fork head the hive cannot finish on the fork: not adopted in
@@ -149,7 +152,11 @@
     function stageTrackerAdoptionChipHtml(item) {
       // The offer is the one adopt pill; the words below describe a
       // different fact (why the row waits) and keep the warn tint.
-      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
+      // A released PR needs nobody's click: its pill says who holds it, Adopt
+      // now stays in the row menu, and it steps aside for a real human gate.
+      const released = !!(item && item.adoption && item.adoption.pill);
+      if (released && typeof stageTrackerItemNeedsHuman === 'function' && stageTrackerItemNeedsHuman(item)) return '';
+      if (!released && stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
       const cls = 'ham-badge ham-badge-adoption';

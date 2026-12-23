@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -90,6 +89,10 @@ type delegatedDecisionPlan struct {
 	// Unchecked names what the plan did not read before it proposed an
 	// approval or a merge, so "as it is" is not read as a clean bill.
 	Unchecked string `json:"unchecked,omitempty"`
+	// Source is "board" when GitHub could not be read in time and the plan
+	// was built from the hive's own board instead; empty for a plan read
+	// live. Unchecked then says why and what was not read.
+	Source string `json:"source,omitempty"`
 	// Clankers is every contributor the hive can prove touched this item,
 	// newest first and one entry per contributor, so the dialog can show whose
 	// relays have already been on it (2026-12). It is computed per request and
@@ -97,6 +100,10 @@ type delegatedDecisionPlan struct {
 	// the cache TTL, and a contributor who just reviewed should appear on the
 	// next open. See delegated_actors.go for the four records it reads.
 	Clankers []delegatedActor `json:"clankers,omitempty"`
+	// unread names the optional signals the gather gave up on inside its
+	// per-read bound (delegatedPlanOptionalReadTimeout). Unchecked says so
+	// to the reader; a plan with any is never cached.
+	unread []string
 }
 
 // delegatedPlanAlternativeLabel is the preview's merge button: the
@@ -132,32 +139,77 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	}
 	mergerRole := config.RoleAtLeast(r.Header.Get("X-Hive-Role"), config.RoleMerger) &&
 		(!isOwnerRole(r.Header.Get("X-Hive-Role")) || r.Header.Get(ownerRoleVerifiedHeader) == "true")
-	ctx := r.Context()
+	// The gather must outlive a request whose budget runs out, so it never
+	// hangs off the request's own context.
+	ctx := context.WithoutCancel(r.Context())
 	if s.deps.Ctx != nil {
 		ctx = s.deps.Ctx
 	}
-	// The plan gathers the item live from GitHub (2–6 s for a PR). A
-	// prefetch fired when the row's decision options are revealed and the
-	// click that follows share one answer for delegatedPlanCacheTTL
-	// (hivecommons/hive#15773).
+	// The plan gathers the item live from GitHub. A prefetch fired when the
+	// row's decision options are revealed and the click that follows share
+	// one answer (hivecommons/hive#15773), and that answer stays good while
+	// the board still shows the row as it was read, so a row whose state is
+	// already on the board is answered without a forge call
+	// (api_repo_item_decide_delegated_plan_cache.go).
 	start := time.Now()
 	key := delegatedPlanCacheKey(repoFull, number, itemType, mergerRole, body)
-	cache := "hit"
-	plan, ok := s.delegatedJobs.plans.get(key, start)
+	board := s.delegatedPlanBoardState(repoFull, number)
+	cache := delegatedPlanCacheHit
+	plan, ok := s.delegatedJobs.plans.getFor(key, board, start)
 	if !ok {
-		cache = "miss"
-		var err error
-		var attempts int
-		plan, attempts, err = s.planDelegatedDecisionWithRetry(ctx, repoFull, number, itemType, mergerRole, body)
-		if err != nil {
-			failure := delegatedPlanFailureFor(err, repoFull, number, attempts, time.Since(start), s.publicHiveName())
+		cache = delegatedPlanCacheMiss
+		epoch := s.delegatedJobs.plans.epoch(repoFull, number)
+		flight, joined := s.delegatedJobs.plans.flight(key, func() (*delegatedDecisionPlan, int, error) {
+			gctx, cancel := context.WithTimeout(ctx, delegatedPlanGatherTimeout)
+			defer cancel()
+			plan, attempts, err := s.planDelegatedDecisionWithRetry(gctx, repoFull, number, itemType, mergerRole, body)
+			// A plan that left a signal unread is good for this answer only:
+			// the next request reads it again. So is one a decision
+			// overtook while it was being read.
+			if err == nil && len(plan.unread) == 0 {
+				s.delegatedJobs.plans.keep(repoFull, number, epoch, key, board, plan, time.Now())
+			}
+			return plan, attempts, err
+		})
+		if joined {
+			cache = delegatedPlanCacheJoin
+		}
+		budget := s.delegatedPlanBudget()
+		timer := time.NewTimer(budget)
+		defer timer.Stop()
+		delegatedPlanWaitNote(joined)
+		select {
+		case <-flight.done:
+		case <-timer.C:
+			// The forge is slow or the pacer is holding the reads back: say
+			// so inside the budget instead of holding the dialog on a
+			// spinner. The gather goes on and fills the cache; a click is
+			// answered from the board meanwhile, and a prefetch (or a click
+			// on an item the board cannot preview) asks again and joins it.
 			if s.logger != nil {
-				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+				s.logger.Info("decide-delegated plan: still reading past the preview budget", "repo", repoFull, "number", number, "type", itemType, "budget_ms", budget.Milliseconds(), "joined", joined)
+			}
+			if s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, fmt.Sprintf("the live read had not finished within %s", budget), start) {
+				return
+			}
+			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheSlow, time.Since(start)))
+			writeDelegatedPlanFailure(w, delegatedPlanSlowFailure(repoFull, number, budget, time.Since(start), s.publicHiveName(), flight.started))
+			return
+		case <-r.Context().Done():
+			return
+		}
+		if err := flight.err; err != nil {
+			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
+			if s.logger != nil {
+				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
+			}
+			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
+				return
 			}
 			writeDelegatedPlanFailure(w, failure)
 			return
 		}
-		s.delegatedJobs.plans.put(key, plan, time.Now())
+		plan = flight.plan
 	}
 	dur := time.Since(start)
 	w.Header().Add("Server-Timing", delegatedPlanServerTiming(cache, dur))
@@ -181,6 +233,15 @@ const (
 	delegatedPlanCacheTTL = 45 * time.Second
 	// delegatedPlanCacheMax caps the entries kept; the oldest goes first.
 	delegatedPlanCacheMax = 256
+	// The Server-Timing descriptions: the cache answered, this request ran
+	// the gather, it joined one already running, or its budget ran out.
+	delegatedPlanCacheHit  = "hit"
+	delegatedPlanCacheMiss = "miss"
+	delegatedPlanCacheJoin = "join"
+	delegatedPlanCacheSlow = "slow"
+	// delegatedPlanCacheBoard: the live read was refused or too slow and the
+	// board answered (serveDelegatedPlanFromBoard).
+	delegatedPlanCacheBoard = "board"
 	// delegatedPlanPrefetchHeader marks the SPA's prefetch (log only).
 	delegatedPlanPrefetchHeader = "X-Hive-Prefetch"
 	// delegatedPlanRetries is how many more times the plan re-reads the
@@ -194,6 +255,13 @@ const (
 	delegatedPlanRetries      = 2
 	delegatedPlanRetryBackoff = 750 * time.Millisecond
 )
+
+// delegatedPlanWaitNote is called with joined just before the handler waits
+// on a gather inside its budget. A request that joins a gather in flight
+// writes nothing its caller can observe, so this note is the one place a
+// test can learn the join happened before the gather answers; nothing else
+// assigns it.
+var delegatedPlanWaitNote = func(joined bool) {}
 
 // delegatedPlanRetrySleep is the retry pause; tests replace it.
 var delegatedPlanRetrySleep = func(ctx context.Context, d time.Duration) error {
@@ -253,6 +321,9 @@ const (
 	delegatedPlanReasonGitHub  = "github"
 	delegatedPlanReasonConfig  = "config"
 	delegatedPlanReasonPlan    = "plan"
+	// delegatedPlanReasonSlow: the preview budget ran out with the gather
+	// still reading. The SPA asks again on its own and joins that gather.
+	delegatedPlanReasonSlow = "slow"
 )
 
 // delegatedPlanFailure is the wire shape of a failed POST
@@ -353,89 +424,30 @@ func delegatedPlanServerTiming(cache string, d time.Duration) string {
 	return fmt.Sprintf("decide_plan;desc=%q;dur=%.1f", cache, float64(d.Microseconds())/1000)
 }
 
-// delegatedPlanCacheKey is (repo, number, type, head, request): every
-// input planDelegatedDecision reads from the request, plus the caller's
-// merge role (it decides the merge alternatives). Chosen and Force never
-// reach a plan.
-func delegatedPlanCacheKey(repo string, number int, itemType string, mergerRole bool, req delegatedDecisionRequest) string {
-	parts := []string{delegatedJobKey(repo, number), itemType, strings.TrimSpace(req.Head), strconv.FormatBool(mergerRole), req.Reason, req.Caption, req.SentinelReason}
-	for _, n := range req.PRs {
-		parts = append(parts, strconv.Itoa(n))
-	}
-	return strings.Join(parts, "\x00")
-}
-
-type delegatedPlanCacheEntry struct {
-	plan *delegatedDecisionPlan
-	at   time.Time
-}
-
-// delegatedPlanCache is the bounded, short-TTL cache of previews.
-type delegatedPlanCache struct {
-	mu      sync.Mutex
-	entries map[string]delegatedPlanCacheEntry
-}
-
-func (c *delegatedPlanCache) get(key string, now time.Time) (*delegatedDecisionPlan, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.entries[key]
-	if !ok {
-		return nil, false
-	}
-	if now.Sub(e.at) >= delegatedPlanCacheTTL {
-		delete(c.entries, key)
-		return nil, false
-	}
-	return e.plan, true
-}
-
-func (c *delegatedPlanCache) put(key string, plan *delegatedDecisionPlan, now time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = make(map[string]delegatedPlanCacheEntry)
-	}
-	for k, e := range c.entries {
-		if now.Sub(e.at) >= delegatedPlanCacheTTL {
-			delete(c.entries, k)
-		}
-	}
-	for len(c.entries) >= delegatedPlanCacheMax {
-		oldest, at := "", now
-		for k, e := range c.entries {
-			if oldest == "" || e.at.Before(at) {
-				oldest, at = k, e.at
-			}
-		}
-		delete(c.entries, oldest)
-	}
-	c.entries[key] = delegatedPlanCacheEntry{plan: plan, at: now}
-}
-
-// forget drops every cached preview of repo#number.
-func (c *delegatedPlanCache) forget(repo string, number int) {
-	prefix := delegatedJobKey(repo, number) + "\x00"
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for k := range c.entries {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.entries, k)
-		}
-	}
-}
+// delegatedDecideFn decides on a gathered input; the notes say how.
+type delegatedDecideFn func(ctx context.Context, in delegatedecision.Input) (delegatedecision.Decision, []string)
 
 // planDelegatedDecision runs the same gather + decide as
 // decideDelegatedOne and stops there: nothing is executed, commented,
 // audited or recorded.
 func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, number int, itemType string, mergerRole bool, req delegatedDecisionRequest) (*delegatedDecisionPlan, error) {
-	in, err := s.gatherDelegatedInput(ctx, repoFull, number, itemType, req)
+	in, report, err := s.gatherDelegatedInputWith(ctx, repoFull, number, itemType, req, delegatedGatherOpts{readTimeout: delegatedPlanReadTimeout, optionalTimeout: delegatedPlanOptionalReadTimeout, trackerMaxAge: delegatedPlanBoardTTL})
 	if err != nil {
 		return nil, err
 	}
-	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts()}
+	// The blocker ledger, the orphaned-adoption check and the prior
+	// decision each read the item's comments: one listing serves all three.
+	return s.delegatedPlanFromInput(ctx, in, report.Unread, s.delegatedCommentsOnce(ctx, repoFull, number), s.decideDelegated, itemType, mergerRole, req), nil
+}
+
+// delegatedPlanFromInput is the preview of the decision decide makes on in.
+// comments lists the item's comments; a lister that fails reads as an item
+// with none. It writes nothing.
+func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision.Input, unread []string, comments delegatedCommentsFn, decide delegatedDecideFn, itemType string, mergerRole bool, req delegatedDecisionRequest) *delegatedDecisionPlan {
+	repoFull, number := in.Repo, in.Number
+	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
 	if in.Kind == delegatedecision.KindIssue {
-		if b := s.delegatedBlocker(ctx, repoFull, number, s.delegatedCommentTexts(ctx, repoFull, number)); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
+		if b := s.delegatedBlocker(ctx, repoFull, number, delegatedCommentTextsFrom(comments())); b != nil && blocker.Kind(b.Kind) == blocker.CapabilityWorkflowsPermission {
 			held := len(holdLabels(in.Labels, s.delegateHiveID())) > 0
 			if !held {
 				if lane, _ := s.workflowsHandoffState(ctx, repoFull, in.Labels); lane != "" {
@@ -444,7 +456,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 					plan.Summary = "Hand the workflow change to `" + lane + "`."
 					plan.Why = "That lane can push workflow files in this repository."
 					plan.Consequences = []string{"Record the decision and unpark the issue.", "Route it to `" + lane + "` on the next scheduler pass."}
-					return plan, nil
+					return plan
 				}
 			}
 		}
@@ -460,13 +472,13 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		}
 	} else {
 		var notes []string
-		d, notes = s.decideDelegated(ctx, in)
+		d, notes = decide(ctx, in)
 		plan.Notes = notes
-		if o, ok := s.delegatedOrphanedAdoption(ctx, repoFull, number, in, time.Now()); ok {
+		if o, ok := s.delegatedOrphanedAdoptionFrom(ctx, repoFull, number, in, time.Now(), comments); ok {
 			d = o.decision("#" + strconv.Itoa(number))
 			plan.Notes = append(plan.Notes, "adoption orphaned: hive's copy #"+strconv.Itoa(o.Dead)+" is closed without merging")
 		}
-		if prior := s.delegatedPriorDecisionState(ctx, repoFull, number, d.Rule); prior.Found {
+		if prior := delegatedPriorStateFrom(comments, d.Rule); prior.Found {
 			at := prior.At
 			plan.Prior = &at
 		}
@@ -484,7 +496,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
-	plan.Unchecked = delegatedPlanUnchecked(in, d, plan.MergeableAsIs)
+	plan.Unchecked = delegatedPlanUncheckedWith(delegatedPlanUnchecked(in, d, plan.MergeableAsIs), plan.unread)
 	kept := plan.Alternatives[:0]
 	for _, alt := range plan.Alternatives {
 		if alt.Action == decisionActionMergeNow || alt.Action == decisionActionQueueMerge {
@@ -498,7 +510,7 @@ func (s *Server) planDelegatedDecision(ctx context.Context, repoFull string, num
 		kept = append(kept, alt)
 	}
 	plan.Alternatives = kept
-	return plan, nil
+	return plan
 }
 
 // delegatedPlanOptionName names the chosen option for the plan sentence.

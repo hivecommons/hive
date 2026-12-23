@@ -1,6 +1,11 @@
 # Capability-aware contributor task assignment: the hub/relay decision boundary
 
-Status: **Proposed — awaiting maintainer sign-off on [#6825](https://github.com/hivecommons/hive/issues/6825).**
+Status: **Parked (2026-12-22, [#26067](https://github.com/hivecommons/hive/issues/26067)).**
+RFC [#6825](https://github.com/hivecommons/hive/issues/6825) closed with its
+five design decisions unsettled and no owner advancing them, so the proposal
+stays proposal-only until multi-spoke fleets report capability-mismatch pain;
+revisit means settling those decisions in the open and opening a fresh
+implementation-decomposition issue that cites the merged RFC directly.
 
 This design records how [RFC #6825](https://github.com/hivecommons/hive/blob/v5/docs/rfc-6825-capability-aware-contributor-task-assignment.md)
 lands on the contributor protocol that already exists on `v5`. The RFC is the

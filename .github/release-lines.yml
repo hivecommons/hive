@@ -99,7 +99,12 @@ pinned:
   # exist on the feature-frozen v4 line, so there is nothing there to test.
   # v6 carries its own action unit gate (hive-action-tests.yml, v6 only).
   hive-action-smoke-tests.yml: [ -v6]
-  go-security-analysis.yml: []
+  # Static security scanning also push-triggers on the merge train's
+  # throwaway hive-train/** stack refs (#26340): the train proves a stack by
+  # reading the scan checks on the ref tip, so a push there must always start
+  # a run. The push trigger carries no paths filter for the same reason;
+  # required-context-scope classifies the push payload instead.
+  go-security-analysis.yml: ['hive-train/**']
   # Unit gate for the reusable hive action's app-handle helper (#9707). The
   # action and its smoke wiring live only on the v6 line, so the push filter
   # watches v6 alone; v4 is feature-frozen and v5 never carried the action,
@@ -117,11 +122,25 @@ pinned:
   # Renders every kustomize overlay, plus the monitoring component (#15503).
   # Same v6-only reasoning as prometheusrule-check.yml.
   kustomize-render.yml: [ -v5]
+  # Path-filtered validation of the macOS launchd example plists (#26119):
+  # every launchd/*.plist.example must parse as an XML plist and every
+  # repository-relative path it references must exist, so a rename like
+  # bin/agent-supervisor.sh -> bin/supervisor.sh cannot leave the examples
+  # pointing at a file install.sh deletes. Like the other path-filtered
+  # check lanes, it covers every release line that takes feature PRs.
+  launchd-plist-check.yml: []
   podman-arm64-lane.yml: []
   podman-contract.yml: []
   podman-rootful-lane.yml: []
   podman-rootless-lane.yml: []
   quadlet-gate.yml: []
+  # shellcheck + systemd-analyze verify over the host-install path (#26016):
+  # install.sh/uninstall.sh and the systemd unit trees they install. The
+  # installers and units exist on every release line, but the gate lane
+  # itself lives on the v6/v7 lines only (v7 carries it through v7-sync):
+  # v5 sits upstream of the v6 top-up, so the workflow file never reaches
+  # it, and the exclusion records that gap rather than claiming v5 cover.
+  host-install-gate.yml: [ -v5]
   # scorecard.yml also runs on `main`, which is not a release line and does not
   # fit a `v*` pattern — this is why the guard asserts a set rather than
   # replacing the pins with a wildcard. It has also never run on `v2`; that is
@@ -166,9 +185,15 @@ pinned:
   # PRs; v4 is feature-frozen and does not carry the rules.
   static-security.yml: []
   testutil-guard.yml: []
-  # The merge queue validates each batch on a disposable buzzsaw/queue/** branch, so both also push-trigger there.
-  v2-ci.yml: ['buzzsaw/queue/**']
-  v2-tests.yml: ['buzzsaw/queue/**']
+  # The merge queue validates each batch on a disposable buzzsaw/queue/**
+  # branch, so both also push-trigger there. The merge train's throwaway
+  # hive-train/** stack refs (#26340) need the same: the train proves a stack
+  # by reading these workflows' checks on the ref tip, so a push there must
+  # always start a run — which is why neither push trigger carries a paths
+  # filter any more (a filtered-out push starts no run and proves nothing);
+  # required-context-scope classifies the push payload instead.
+  v2-ci.yml: ['buzzsaw/queue/**', 'hive-train/**']
+  v2-tests.yml: ['buzzsaw/queue/**', 'hive-train/**']
   # Automated v4 -> v5 forward-merge cadence (#7297). Its only branch filter is
   # the `workflow_run` trigger, which names the line whose RELEASES it reacts
   # to — v4, the source of every top-up. v2 is sunset and cuts no releases to
@@ -204,6 +229,10 @@ pinned:
   # v6 only: that is the one line still developing src/crux in-tree — v7
   # deleted it for the external module, and v5 reaches v7 through v6.
   crux-port-reminder.yml: [-v5, -v7]
+  # Lint + hermetic functional test for the root install.sh/uninstall.sh
+  # (#26090). The workflow and its test were added on v6 and reach v7 through
+  # v7-sync; v5 never carried them, hence the exclusion.
+  install-scripts.yml: [ -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

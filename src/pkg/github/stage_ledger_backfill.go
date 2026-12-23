@@ -55,7 +55,9 @@ func (c *Client) BackfillCoveredByLedger(ctx context.Context, ledger *ClaimLedge
 		// reason. A record left at 010 under such a claim is exactly the
 		// disagreement this pass exists to close (hivecommons/pluk#611);
 		// CoversOpenIssue is the narrower agent-side suppression predicate.
-		if !claim.OpenPRClaim() || claim.Issue <= 0 || strings.TrimSpace(claim.Repo) == "" {
+		// A never-merge (draft / do-not-merge) claim is not a cover: the sweep
+		// derives 010 for it, so covering it here would oscillate (#25907).
+		if !claim.OpenPRClaim() || claim.NeverMerges || claim.Issue <= 0 || strings.TrimSpace(claim.Repo) == "" {
 			continue
 		}
 		if _, live := ledger.Lookup(claim.Repo, claim.Issue); !live {
@@ -90,6 +92,10 @@ func (c *Client) BackfillCoveredByLedger(ctx context.Context, ledger *ClaimLedge
 		}
 		if strings.EqualFold(live.GetState(), "closed") || live.GetMerged() || !live.GetMergedAt().IsZero() {
 			res.SkippedNotOpen++
+			continue
+		}
+		// The ledger may predate the PR turning draft / gaining do-not-merge.
+		if prNeverMerges(live) {
 			continue
 		}
 		if err := c.EnsureCoveredByPRLabel(ctx, issue.FullRepo()); err != nil {

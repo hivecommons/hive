@@ -368,6 +368,16 @@ soak, `hold` / `do-not-merge` and the verdict gates are unchanged. The reply
 to every `/hive approve` on a PR says whether a `needs-human` label still
 blocks it.
 
+A recorded `/hive decision` also takes `needs-human` and
+`stage/085-needs-decision` off, whoever added them, as the dashboard's Approve
+does: an approval sends the PR to its merge path and an instruction sends it to
+the fix queue. The hive does not add `needs-human` again on that head for a
+stall reason that was already on record when the head was approved. If GitHub
+refuses the label removal, the reply says the decision was **not applied** and
+why, and nothing is recorded
+([#26560](https://github.com/hivecommons/hive/issues/26560)). `hold`-class
+labels and a sentinel alert stay on.
+
 The dashboard's **Approve, let hive merge** (queue-merge) does not queue a PR
 that changes a path listed in `auto_merge.human_merge_paths` for its repo: the
 merge sweeps never merge such a PR, so the click answers 409 and points at

@@ -1,6 +1,6 @@
 # RFC #21408: Betty's audio and turn-taking, with parts borrowed from Meetily and Pipecat
 
-Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. Spike B has a first scorecard (2026-12-08): Parakeet beats `base.en` in noise and through laptop speakers, as an opt-in server that needs no quorum change. See [Status by spike](#status-by-spike).
+Status: accepted with changes on [#21408](https://github.com/hivecommons/hive/issues/21408) (decisions 2026-12-04, direction update and correction 2026-12-05). Spike A and the Discord noise suppression have shipped; the smart-turn sidecar (C1) is merged as tooling but not wired in, because its first scorecard was negative. Spike B has a first scorecard (2026-12-08): Parakeet beats `base.en` in noise and through laptop speakers, as an opt-in server that needs no quorum change. Spike C's Q2 placement costs are measured (2026-12-20) and keep the Q2 ruling: companion `ort` for the Zoom path, the sidecar for the cloud path. See [Status by spike](#status-by-spike).
 Target: Hive v5 meetings. Most of the code lands in [hivecommons/quorum](https://github.com/hivecommons/quorum) and [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion), not in this repository.
 Scope: the audio front end (voice activity detection, noise suppression), the transcription model, end-of-turn detection and barge-in.
 Out of scope: Betty's policy (consent first, voice rules, chat rate limits, research caps, the meeting budget); Vexa and its Meet, Teams and Zoom bots; replacing Quorum or Betty with a framework or hosted voice platform; any code, prompt or config from Natively.
@@ -212,6 +212,60 @@ quorum-companion in Rust (`ort`, with the ONNX Runtime library bundled and
 loaded on macOS, Windows and Linux), hooked at the companion's early
 transcription point (`QUORUM_COMPANION_EARLY_MS`). Waits on C1 clearing the
 false-cut-in bar on a real fixture. It matters for Betty on Zoom.
+
+### C: Q2 placement costs (measured)
+
+The maintainer's 2026-12-12 decision on
+[#21411](https://github.com/hivecommons/hive/issues/21411) ruled that the Q2
+production host is chosen from a measured cost comparison, run on a branch or
+draft PR that is never merged. That comparison exists:
+[hivecommons/quorum#197](https://github.com/hivecommons/quorum/pull/197)
+(`spike/21411-smart-turn-cost`), whose `smart-turn-cost` workflow benches all
+three Q2 placements on the same deterministic synthetic fixture (eight
+phrases, 240 calls each) and uploads the raw JSON as artifacts. The numbers
+below are from its run of 2026-12-20 (`ubuntu-latest` x64, head `c6f858ba`);
+the methodology and reading guide are in `tools/smart-turn/cost/README.md` on
+that branch, and the packaging half of the comparison in the Q2 section of
+`tools/smart-turn/README.md` in quorum.
+
+| Placement | Startup | Per-call p50 | Per-call p95 | CPU per call | Peak RSS |
+|---|---|---|---|---|---|
+| C1 sidecar (Python `onnxruntime` 1.32.0, HTTP) | 765 ms to the first `/healthz` (model load 30 ms of it) | 38 ms round trip; 36 ms server-side | 45 ms | 154 ms | 171 MB |
+| `onnxruntime-node@1.31.1` in quorum | 7 ms `require()` plus 41 ms session create | 23 ms, inference only | 25 ms | 23 ms | 164 MB |
+| Companion `ort` (`=2.0.0-rc.15`, ONNX Runtime 1.24.4, one thread) | 102 ms | 108 ms (front end 32 ms plus inference 76 ms) | 109 ms | 109 ms | 74 MB |
+
+Reading it: the Node bench scores inference only, because the Whisper front
+end has no JavaScript port in the spike — porting it is extra, unmeasured work
+that only that placement needs. The sidecar's per-call is an HTTP round trip;
+the server-side figure beside it is the comparable one. The companion numbers
+are the companion's own `smart_turn.rs` and `ort_runtime.rs` at a pinned
+commit, so they are its real code. One x64 runner, so differences under about
+20% are noise. The workflow also builds the sidecar's Docker image
+(`python:3.12-slim` plus the pinned model and `onnxruntime`/`transformers`)
+and records its size in the job step summary.
+
+- **Verdict.** The measurements keep the Q2 ruling. Per-call latency does not
+  separate the placements — 23 to 108 ms, against the 500 ms silence window
+  the classifier would replace — but packaging and process placement do. The
+  companion `ort` is the cheapest to ship on the Zoom path: 74 MB peak RSS,
+  less than half either alternative, no new service, no quorum change, and
+  the in-process inference already exists
+  ([quorum-companion#94](https://github.com/hivecommons/quorum-companion/pull/94)).
+  Its 108 ms per call is the slowest — mostly int8 inference through the
+  older pinned ONNX Runtime 1.24.4 build — but the same front end plus
+  inference takes 36 ms through the sidecar's newer runtime, so there is
+  measured headroom if that figure ever matters. The sidecar stays the cloud
+  path: no quorum bundle cost and the transcription box's Python dependencies
+  reused, at the price of one more always-on service and the highest CPU per
+  call of the three. `onnxruntime-node` is the fastest and leanest on CPU,
+  and the only option that changes quorum's packaging — about 48 MB of
+  glibc-only native binaries per platform beside `quorum.mjs`, outside the
+  single-file bundle, as a second native exception — so it stays out, as Q2
+  already ruled.
+- **Nothing is wired.** The quality gate is unchanged: the additive turn
+  route and barge-in wait on the Q4 consented fixture scored with `score.py`
+  and a live `persona_timings` run, because C1's synthetic scorecard was
+  negative.
 
 ### Barge-in (blocked)
 

@@ -33,66 +33,7 @@ jobs:
         GITHUB_TOKEN: ${{ github.token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         SELECTION_SWITCH: ${{ 'false' }}
-      run: |
-        set -euo pipefail
-        if [ "${{ true }}" = true ] &&
-           { [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [[ "$GITHUB_REF" != refs/tags/hive-integration/* ]]; }; then
-          echo "::error::Integration candidates require an explicitly dispatched immutable candidate tag"
-          exit 1
-        fi
-        if [ "${{ github.event_name }}" != "pull_request" ]; then
-          echo "run-ci=true" >> "$GITHUB_OUTPUT"
-          echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        : > changed-files.txt
-        page=1
-        api_root="${GITHUB_API_URL:-https://api.github.com}"
-        while :; do
-          curl -fsSL               -H "Authorization: Bearer ${GITHUB_TOKEN}"               -H "Accept: application/vnd.github+json"               "${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}"               -o changed-files-page.json
-          python3 - <<'PYFILES' >> changed-files.txt
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            for item in json.load(f):
-                print(item['filename'])
-        PYFILES
-          count=$(python3 - <<'PYCOUNT'
-        import json
-        with open('changed-files-page.json', encoding='utf-8') as f:
-            print(len(json.load(f)))
-        PYCOUNT
-        )
-          [ "$count" -lt 100 ] && break
-          page=$((page + 1))
-        done
-        rm -f changed-files-page.json
-        run=false
-        while IFS= read -r path; do
-          case "$path" in
-            CHANGELOG.md|changelog.d/*|src/*|bin/*|config/*|README.md|docs/*|.github/scripts/*|.github/workflows/*|.github/integration-candidate.template.yml)
-              run=true
-              ;;
-          esac
-        done < changed-files.txt
-        echo "run-ci=${run}" >> "$GITHUB_OUTPUT"
-        # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
-        # the same kill switch the affected-package selection honors: it
-        # forces the full suite, so it also disables this narrowing.
-        non_code=false
-        if [ "${SELECTION_SWITCH:-}" != off ] &&
-           [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
-          non_code=true
-        fi
-        echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
-        if [ "$run" = true ]; then
-          if [ "$non_code" = true ]; then
-            echo "Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Push and scheduled runs test it in full."
-          else
-            echo "v2 build-and-test will run."
-          fi
-        else
-          echo "No v2 CI paths changed; build-and-test will be reported as skipped/success."
-        fi
+      run: "set -euo pipefail\nif [ \"${{ true }}\" = true ] &&\n   { [ \"$GITHUB_EVENT_NAME\" != workflow_dispatch ] || [[ \"$GITHUB_REF\" != refs/tags/hive-integration/* ]]; }; then\n  echo \"::error::Integration candidates require an explicitly dispatched immutable candidate tag\"\n  exit 1\nfi\nif [ \"${{ github.event_name }}\" != \"pull_request\" ] && [ \"${{ github.event_name }}\" != \"push\" ]; then\n  echo \"run-ci=true\" >> \"$GITHUB_OUTPUT\"\n  echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\nif [ \"${{ github.event_name }}\" = \"push\" ]; then\n  # The push trigger is unfiltered (see `on:` above) so a\n  # hive-train/** stack ref always gets its required contexts.\n  # Scope comes from the push payload's own per-commit file lists.\n  # Anything the payload cannot prove \u2014 more commits than it\n  # carries (GitHub caps the list), or an update that reports no\n  # commit list at all \u2014 fails toward running the lane; only a ref\n  # created at an already-existing commit (no new commits, nothing\n  # truncated) counts as out of scope.\n  push_classified=0\n  python3 - <<'PYPUSH' > changed-files.txt || push_classified=1\nimport json, os\nwith open(os.environ[\"GITHUB_EVENT_PATH\"], encoding=\"utf-8\") as f:\n    event = json.load(f)\ncommits = event.get(\"commits\") or []\nsize = event.get(\"size\")\nif not isinstance(size, int) or size > len(commits):\n    raise SystemExit(1)\nif not commits and (event.get(\"before\") or \"\").strip(\"0\"):\n    raise SystemExit(1)\nfiles = set()\nfor commit in commits:\n    for key in (\"added\", \"modified\", \"removed\"):\n        files.update(commit.get(key) or [])\nfor path in sorted(files):\n    print(path)\nPYPUSH\n  if [ \"$push_classified\" != 0 ]; then\n    echo \"run-ci=true\" >> \"$GITHUB_OUTPUT\"\n    echo \"non-code-diff=false\" >> \"$GITHUB_OUTPUT\"\n    exit 0\n  fi\nelse\n  : > changed-files.txt\n  page=1\n  api_root=\"${GITHUB_API_URL:-https://api.github.com}\"\n  while :; do\n    curl -fsSL               -H \"Authorization: Bearer ${GITHUB_TOKEN}\"               -H \"Accept: application/vnd.github+json\"               \"${api_root}/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${page}\"               -o changed-files-page.json\n    python3 - <<'PYFILES' >> changed-files.txt\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    for item in json.load(f):\n        print(item['filename'])\nPYFILES\n    count=$(python3 - <<'PYCOUNT'\nimport json\nwith open('changed-files-page.json', encoding='utf-8') as f:\n    print(len(json.load(f)))\nPYCOUNT\n)\n    [ \"$count\" -lt 100 ] && break\n    page=$((page + 1))\n  done\n  rm -f changed-files-page.json\nfi\nrun=false\nwhile IFS= read -r path; do\n  case \"$path\" in\n    CHANGELOG.md|changelog.d/*|src/*|bin/*|config/*|README.md|docs/*|.github/scripts/*|.github/workflows/*|.github/integration-candidate.template.yml)\n      run=true\n      ;;\n  esac\ndone < changed-files.txt\necho \"run-ci=${run}\" >> \"$GITHUB_OUTPUT\"\n# Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is\n# the same kill switch the affected-package selection honors: it\n# forces the full suite, so it also disables this narrowing.\n# Pull requests only: the classifier is checked out above for PRs,\n# and a push run reports every context through the run-ci verdict\n# above instead (scheduled and merge-queue runs test in full).\nnon_code=false\nif [ \"${{ github.event_name }}\" = \"pull_request\" ] && [ \"${SELECTION_SWITCH:-}\" != off ] &&\n   [ \"$(bash \"$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh\" < changed-files.txt)\" = non-code ]; then\n  non_code=true\nfi\necho \"non-code-diff=${non_code}\" >> \"$GITHUB_OUTPUT\"\nif [ \"$run\" = true ]; then\n  if [ \"$non_code\" = true ]; then\n    echo \"Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Scheduled runs test it in full.\"\n  else\n    echo \"v2 build-and-test will run.\"\n  fi\nelse\n  echo \"No v2 CI paths changed; build-and-test will be reported as skipped/success.\"\nfi\n"
   build-go:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -109,7 +50,7 @@ jobs:
         NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push and scheduled runs test it in full."
+          echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -224,6 +165,9 @@ jobs:
     - name: Vet
       if: steps.select.outputs.run == 'true'
       run: go vet ./... ./crux/...
+    - name: Vet the integration-tagged e2e suite (#26082)
+      if: steps.select.outputs.run == 'true'
+      run: go vet -tags integration ./test/...
     - name: Price table staleness guard
       if: steps.select.outputs.run == 'true'
       run: go run ./internal/tools/pricetable --check-age 60
@@ -268,20 +212,28 @@ jobs:
       run: bash deploy/test_entrypoint_reserved_agent_names.sh
     - name: Entrypoint token-access audit log not agent-writable (#6287)
       run: bash deploy/test_entrypoint_token_access_audit.sh
+    - name: create-lxc.sh does not echo the root password (#26048)
+      run: bash deploy/test_create_lxc_secret_hygiene.sh
     - name: arm64 lane probes PR code, not the published image (#5370)
       run: bash deploy/test_arm64_lane_probes_pr_code.sh
     - name: The hive is the only source of the PR-contents gate (#19040)
       run: bash deploy/test_pr_verifier_advisory.sh
     - name: Supply-chain pin guard
       run: bash deploy/test_supply_chain_pins.sh
+    - name: Clanker autoscaler rules (#26122)
+      run: bash deploy/test_clanker_autoscaler.sh
     - name: Docker release-tag publication policy (#4804)
       run: bash scripts/test-publish-image-tags.sh
     - name: Stable soak promotion policy (#5974)
       run: bash scripts/test-promote-stable.sh
     - name: Issue co-author trailer helper (#6588)
       run: bash scripts/test-issue-coauthor.sh
+    - name: hive-open-pr coauthor seam (#26015)
+      run: bash scripts/test-hive-open-pr-coauthors.sh
     - name: Issue confirm-fixed command (#9746)
       run: bash scripts/test-issue-confirm-fixed.sh
+    - name: Post-merge Refs sweep comments (#26015)
+      run: bash scripts/test-comment-merged-refs.sh
     - name: Release push retry/deferral state machine (#5142)
       run: bash scripts/test-release-push-retry.sh
     - name: Release merge commit carries a sign-off (#24045)
@@ -290,12 +242,16 @@ jobs:
       run: bash scripts/test-check-release-sha-ancestry.sh
     - name: Changelog fragment compiler properties (#5675)
       run: bash scripts/test-compile-changelog.sh
+    - name: Release version derivation (#26015)
+      run: bash scripts/test-derive-release-version.sh
     - name: Changelog fragment guard names the fragment (#24596)
       run: bash scripts/test-check-changelog-fragment.sh
     - name: Release notes extraction fallback (#5934)
       run: bash scripts/test-extract-release-notes.sh
     - name: Release notes size cap under GitHub's body limit
       run: bash scripts/test-release-notes-cap.sh
+    - name: gh quota report formatting (#26015)
+      run: bash scripts/test-gh-quota-report.sh
     - name: Standalone image-reference source of truth (#4206)
       run: bash deploy/test_standalone_image_refs.sh
     - name: Docker-socket containment guard (#3865)
@@ -308,6 +264,8 @@ jobs:
       run: bash deploy/test_standalone_service_contract.sh
     - name: Quadlet published-port boundary (#4375)
       run: bash deploy/test_quadlet_port_boundary.sh
+    - name: Setup-script published-port boundary (#26078)
+      run: bash deploy/test_setup_script_port_boundary.sh
     - name: Quadlet config-coupling contract (#4367)
       run: bash deploy/test_quadlet_config_contract.sh
     - name: Documented Compose quick start contract (#4477)
@@ -420,6 +378,9 @@ jobs:
     - name: multi-role local Clanker launcher tests
       working-directory: .
       run: bash bin/clanker-run.test.sh
+    - name: hive-setup secret-ingestion tests (#26058)
+      working-directory: .
+      run: bash bin/hive-setup.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
@@ -438,6 +399,9 @@ jobs:
     - name: Every bin/ node test suite is wired into a workflow (#24949)
       working-directory: .
       run: bash bin/test_bin_js_suites_wired.sh
+    - name: Every src/scripts/ test suite is wired into something (#26015)
+      working-directory: .
+      run: bash src/scripts/test-scripts-suites-wired.sh
   runtime-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -475,13 +439,19 @@ jobs:
         echo "::error::npm is not on PATH after actions/setup-node on $RUNNER_NAME (half-written shared tool cache, see #10518); marker removed, re-run this job"
         exit 1
     - name: Proxy Tests
-      run: cd proxy && npm ci && npm test
+      run: |
+        set -o pipefail
+        cd proxy && npm ci && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-proxy.log"
     - name: Dashboard helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
     - name: Commons web page tests
       working-directory: .
-      run: node --test src/pkg/hivectl/commands/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/hivectl/commands/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
     - name: Integration candidate materializer contracts
       working-directory: .
       run: node --test .github/scripts/integration-*.test.cjs
@@ -514,7 +484,45 @@ jobs:
         node bin/vibe-kanban-mirror.test.js
     - name: Dashboard inline JS helper tests
       working-directory: .
-      run: node --test src/pkg/dashboard/*.test.js
+      run: |
+        set -o pipefail
+        node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: JavaScript test coverage summary
+      working-directory: .
+      if: ${{ !cancelled() }}
+      run: |
+        cover_section() {
+          title="$1" log="$2"
+          [ -f "$log" ] || return 0
+          {
+            echo "### $title"
+            echo '```'
+            awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
+            echo '```'
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+        }
+        {
+          echo "## JavaScript test coverage (report-only)"
+          echo
+          echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
+        cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
+        cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
+        cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+    - name: Upload JavaScript test coverage logs
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: js-test-coverage-logs
+        path: |
+          js-coverage-proxy.log
+          js-coverage-dashboard-helpers.log
+          js-coverage-hivectl-commands.log
+          js-coverage-dashboard-inline.log
+        if-no-files-found: ignore
     - name: Backend smoke failure-issue attribution
       working-directory: .
       run: bash bin/test_backend_smoke_attribution.sh
@@ -751,7 +759,7 @@ jobs:
         NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
@@ -836,7 +844,7 @@ jobs:
         NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
       run: |
         if [ "$NON_CODE" = true ]; then
-          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+          echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push runs scope the same way (required-context-scope above); scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
