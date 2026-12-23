@@ -154,7 +154,7 @@ func TestUnclaimedOrderPrefersWorkOutsideTrains(t *testing.T) {
 	}
 	// The demotion never crosses a priority tier.
 	items = []clankerRoleWorkItem{
-		{Source: clankerLaneSourceIssue, Repo: "hivecommons/hive", Number: 26310, PriorityTier: prPriorityTier, AgeMinutes: 5, EndUser: true},
+		{Source: clankerLaneSourceIssue, Repo: "hivecommons/hive", Number: 26310, PriorityTier: prPriorityTier, AgeMinutes: 5},
 		{Source: clankerLaneSourceFixCI, Repo: "hivecommons/hive", Number: 26311, PriorityTier: 0, AgeMinutes: 100, OverlapsOpenPR: true},
 	}
 	sortUnclaimedItems(items)
