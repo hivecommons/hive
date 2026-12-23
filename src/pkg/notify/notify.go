@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
@@ -41,24 +42,6 @@ type Notifier struct {
 	// webhookLimits holds the per-provider (slack, discord) 429 cooldown,
 	// keyed by provider name (hivecommons/hive#24081).
 	webhookLimits map[string]*webhookLimit
-
-	// channelDelivery counts per-channel outcomes so notification delivery
-	// has a failure signal beyond the deduped log lines
-	// (hivecommons/hive#26056). Keyed by channel name (ntfy, slack,
-	// discord); guarded by mu.
-	channelDelivery map[string]*channelDelivery
-}
-
-// channelDelivery is one notification channel's cumulative outcome tally
-// since process start. The label set is deliberately just the channel name
-// and a fixed outcome vocabulary, so the exported series cannot grow with
-// traffic.
-type channelDelivery struct {
-	sent              int64
-	failed            int64
-	rateLimited       int64
-	consecutiveFailed int
-	lastSent          time.Time
 }
 
 // webhookLimit is one webhook provider's rate-limit state. A 429 starts a
@@ -121,14 +104,31 @@ func (n *Notifier) Send(title, message string, priority Priority) {
 	// Fan-out ignores each channel's outcome: Send reports nothing and keeps
 	// its fire-and-forget behaviour. A targeted caller uses SendTo.
 	if n.cfg.Ntfy != nil {
-		go func() { _ = n.sendNtfy(title, message, priority) }()
+		go func() { _ = recordOutcome("ntfy", n.sendNtfy(title, message, priority)) }()
 	}
 	if n.cfg.Slack != nil {
-		go func() { _ = n.sendSlack(title, message) }()
+		go func() { _ = recordOutcome("slack", n.sendSlack(title, message)) }()
 	}
 	if n.cfg.Discord != nil && n.cfg.Discord.Webhook != "" {
-		go func() { _ = n.sendDiscordWebhook(title, message) }()
+		go func() { _ = recordOutcome("discord", n.sendDiscordWebhook(title, message)) }()
 	}
+}
+
+// recordOutcome counts one delivery in the process-wide delivery health
+// registry, so a webhook that keeps failing shows in /metrics and the health
+// check rather than only in deduplicated Warn lines (hivecommons/hive#26056).
+// An unconfigured channel never reaches it. The reason is fixed text: the
+// webhook URL is a secret and is never recorded.
+func recordOutcome(channel string, o Outcome) Outcome {
+	switch o {
+	case OutcomeSent:
+		deliveryhealth.RecordSend(deliveryhealth.PathNotify, channel, deliveryhealth.OutcomeSent, "")
+	case OutcomeRateLimited:
+		deliveryhealth.RecordSend(deliveryhealth.PathNotify, channel, deliveryhealth.OutcomeRateLimited, "")
+	default:
+		deliveryhealth.RecordSend(deliveryhealth.PathNotify, channel, deliveryhealth.OutcomeDropped, "send failed or rejected by the channel")
+	}
+	return o
 }
 
 // SendTo delivers title and message to one named channel only (#25214).
@@ -148,30 +148,23 @@ func (n *Notifier) SendTo(kind, name, title, message string, priority Priority) 
 		if n.cfg.Ntfy == nil {
 			return OutcomeFailed
 		}
-		return n.sendNtfy(title, message, priority)
+		return recordOutcome("ntfy", n.sendNtfy(title, message, priority))
 	case config.NotifyChannelSlack:
 		if n.cfg.Slack == nil {
 			return OutcomeFailed
 		}
-		return n.sendSlack(title, message)
+		return recordOutcome("slack", n.sendSlack(title, message))
 	case config.NotifyChannelDiscord:
 		if n.cfg.Discord == nil || n.cfg.Discord.Webhook == "" {
 			return OutcomeFailed
 		}
-		return n.sendDiscordWebhook(title, message)
+		return recordOutcome("discord", n.sendDiscordWebhook(title, message))
 	default:
 		return OutcomeFailed
 	}
 }
 
-// sendNtfy records its outcome and delegates to deliverNtfy.
 func (n *Notifier) sendNtfy(title, message string, priority Priority) Outcome {
-	out := n.deliverNtfy(title, message, priority)
-	n.recordDelivery("ntfy", out)
-	return out
-}
-
-func (n *Notifier) deliverNtfy(title, message string, priority Priority) Outcome {
 	n.mu.Lock()
 	coolingDown := time.Now().Before(n.ntfyRetryAt)
 	n.mu.Unlock()
@@ -446,14 +439,7 @@ func (n *Notifier) webhookDelivered(provider string) {
 	}
 }
 
-// sendSlack records its outcome and delegates to deliverSlack.
 func (n *Notifier) sendSlack(title, message string) Outcome {
-	out := n.deliverSlack(title, message)
-	n.recordDelivery("slack", out)
-	return out
-}
-
-func (n *Notifier) deliverSlack(title, message string) Outcome {
 	if !strings.HasPrefix(n.cfg.Slack.Webhook, "http://") && !strings.HasPrefix(n.cfg.Slack.Webhook, "https://") {
 		return OutcomeFailed
 	}
@@ -474,14 +460,7 @@ func (n *Notifier) deliverSlack(title, message string) Outcome {
 // carries a URL. Alerts are one-liners; the preview card only adds noise.
 const DiscordSuppressEmbeds = 1 << 2
 
-// sendDiscordWebhook records its outcome and delegates to deliverDiscordWebhook.
 func (n *Notifier) sendDiscordWebhook(title, message string) Outcome {
-	out := n.deliverDiscordWebhook(title, message)
-	n.recordDelivery("discord", out)
-	return out
-}
-
-func (n *Notifier) deliverDiscordWebhook(title, message string) Outcome {
 	if !strings.HasPrefix(n.cfg.Discord.Webhook, "http://") && !strings.HasPrefix(n.cfg.Discord.Webhook, "https://") {
 		return OutcomeFailed
 	}

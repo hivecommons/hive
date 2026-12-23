@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/agentaudit"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/persona"
 )
 
@@ -168,9 +169,6 @@ type Service struct {
 	personaLearning   func() persona.LearningConfig
 	audit             agentaudit.AuditSink
 	now               func() time.Time
-	// health tracks this service's delivery outcomes for the dashboard's
-	// failure signal (hivecommons/hive#26056); see delivery.go.
-	health *DeliveryHealth
 
 	msgQueue           chan msgItem
 	lastState          *statusSnapshot
@@ -214,14 +212,6 @@ func NewService(backend Backend, cfg Config, logger *slog.Logger) *Service {
 	if personaStore == nil {
 		personaStore = newLocalPersonaStore()
 	}
-	// Delivery health is registered per backend name so the dashboard can
-	// read it without a wiring change in every transport (#26056). A nil
-	// backend (tests) gets no tracker; the recording methods are nil-safe.
-	var health *DeliveryHealth
-	if backend != nil {
-		health = newDeliveryHealth(backend.Name())
-		registerDeliveryHealth(health)
-	}
 	return &Service{
 		backend:        backend,
 		dashboardURL:   cfg.DashboardURL,
@@ -244,7 +234,6 @@ func NewService(backend Backend, cfg Config, logger *slog.Logger) *Service {
 		personaLearning:    cfg.PersonaLearning,
 		audit:              cfg.AuditSink,
 		now:                time.Now,
-		health:             health,
 		msgQueue:           make(chan msgItem, 100),
 		pendingPersonas:    make(map[pendingPersonaKey]*pendingPersonaSetup),
 		pendingCheckpoints: make(map[pendingCheckpointKey]*pendingCheckpoint),
@@ -369,21 +358,15 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// DeliveryHealth returns the tracker this service records delivery outcomes
-// on. Transports whose backends run their own inbound loop (Discord's poll)
-// report poll outcomes through it; it is nil only for a Service built without
-// a backend, and its recording methods are nil-safe.
-func (s *Service) DeliveryHealth() *DeliveryHealth {
-	return s.health
-}
-
 func (s *Service) enqueue(content string) {
 	content = logscrub.ScrubString(content)
 	select {
 	case s.msgQueue <- msgItem{content: content}:
 	default:
-		s.health.RecordQueueDrop()
 		s.logger.Warn("chat: message queue full, dropping message")
+		if s.backend != nil {
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeQueueFull, "outbound queue full")
+		}
 	}
 }
 

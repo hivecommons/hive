@@ -71,8 +71,6 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
-| `hive_chat_delivery_*`, `hive_chat_poll_failures_total` | Chat transport delivery per backend: chunks sent, retried and dropped, inbound poll failures (`reason="auth_rejected"` means a bad bot token or missing permissions), and the last-success timestamps. |
-| `hive_notify_delivery_*` | Webhook notification outcomes per channel (`sent`, `failed`, `rate_limited`) and the last accepted send. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
 

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 )
 
 // Outbound delivery contract (hivecommons/hive#9127).
@@ -62,28 +64,28 @@ func Retryable(err error, after time.Duration) error {
 }
 
 // sendChunk delivers one already-split chunk, retrying on *RetryableError.
-// It returns false only when ctx ended while waiting to retry. Every outcome
-// is recorded on the service's delivery health so a dropping transport stays
-// visible beyond the deduped log lines (hivecommons/hive#26056).
+// It returns false only when ctx ended while waiting to retry.
 func (s *Service) sendChunk(ctx context.Context, content string) bool {
 	for attempt := 1; ; attempt++ {
 		err := s.backend.Send(content)
 		if err == nil {
-			s.health.RecordSendSuccess()
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeSent, "")
 			return true
 		}
 		var retryable *RetryableError
 		if !errors.As(err, &retryable) || attempt >= maxSendAttempts {
-			s.health.RecordSendDrop()
 			s.logger.Warn("chat send failed; message dropped",
 				"backend", s.backend.Name(), "attempt", attempt, "error", err)
+			// The Warn above is the only log line; the counter and the
+			// failure streak are what /metrics and the health check read
+			// (hivecommons/hive#26056).
+			deliveryhealth.RecordSend(deliveryhealth.PathChat, s.backend.Name(), deliveryhealth.OutcomeDropped, err.Error())
 			return true
 		}
 		wait := retryable.RetryAfter
 		if wait <= 0 {
 			wait = s.sendInterval
 		}
-		s.health.RecordSendRetry()
 		s.logger.Warn("chat send failed; retrying",
 			"backend", s.backend.Name(), "attempt", attempt, "retry_after", wait, "error", err)
 		if !sleepContext(ctx, wait) {

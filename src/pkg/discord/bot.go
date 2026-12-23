@@ -17,6 +17,7 @@ import (
 
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/chat"
+	"github.com/hivecommons/hive/pkg/deliveryhealth"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 )
@@ -90,10 +91,6 @@ type discordBackend struct {
 	client    *http.Client
 	// pollInterval is the Listen ticker period; zero means pollIntervalS seconds.
 	pollInterval time.Duration
-	// health records poll outcomes for the dashboard's delivery-failure
-	// signal (hivecommons/hive#26056). Set by NewBot from the service's
-	// tracker; nil (tests building a bare backend) records nothing.
-	health *chat.DeliveryHealth
 }
 
 type discordMessage struct {
@@ -148,9 +145,6 @@ func NewBot(cfg Config, logger *slog.Logger) *Bot {
 		PersonaLearning: cfg.PersonaLearning,
 		AuditSink:       cfg.AuditSink,
 	}, logger)
-	// The backend's poll loop reports into the same tracker the spine's send
-	// path uses, so one snapshot covers both directions (#26056).
-	backend.health = service.DeliveryHealth()
 	return &Bot{discordBackend: backend, service: service}
 }
 
@@ -639,15 +633,18 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 				nextAttempt = time.Now().Add(delay)
 
 				var apiErr *discordAPIError
-				if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
+				authRejected := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
+				// Recorded on every failure, unlike the log below: the
+				// counter and the auth-rejected state keep /metrics and
+				// /api/health honest after the log drops to Debug
+				// (hivecommons/hive#26056).
+				deliveryhealth.RecordPoll(deliveryhealth.PathChat, b.Name(), err, authRejected)
+				if authRejected {
 					// A bad token or missing permissions will not clear on its
 					// own; logging every 5s forever (~17k lines/day) drowns
 					// out everything else, so only the first occurrence is an
 					// Error and later ones are Debug while backoff still
-					// grows to the cap. The delivery-health tracker keeps the
-					// failure countable for /api/health and /metrics even
-					// while the logs stay deduped (#26056).
-					b.health.RecordPollFailure(true)
+					// grows to the cap.
 					if !authErrorLogged {
 						b.logger.Error("discord poll failed: authorization rejected (check bot token / channel permissions)", "error", err, "next_retry", delay)
 						authErrorLogged = true
@@ -655,14 +652,13 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 						b.logger.Debug("discord poll still failing: authorization rejected", "error", err, "next_retry", delay)
 					}
 				} else {
-					b.health.RecordPollFailure(false)
 					b.logger.Warn("discord poll failed", "error", err, "next_retry", delay)
 				}
 				continue
 			}
 			consecutiveFailures = 0
 			authErrorLogged = false
-			b.health.RecordPollSuccess()
+			deliveryhealth.RecordPoll(deliveryhealth.PathChat, b.Name(), nil, false)
 
 			for i := len(messages) - 1; i >= 0; i-- {
 				msg := messages[i]

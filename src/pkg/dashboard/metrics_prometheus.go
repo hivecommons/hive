@@ -77,14 +77,14 @@ func metricsToken() string {
 //	hive_github_comments_total{hive_id,op}                — hive comments created / edited / suppressed
 //	hive_github_notification_<metric>_total{hive_id,producer,class} — github.notifications.shadow counters
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
-//	hive_chat_delivery_sent_total{hive_id,backend}         — chat chunks the transport accepted (#26056)
-//	hive_chat_delivery_dropped_total{hive_id,backend,reason} — chat messages never delivered (#26056)
-//	hive_chat_poll_failures_total{hive_id,backend,reason}  — inbound chat poll failures (#26056)
-//	hive_chat_delivery_last_success_timestamp_seconds{hive_id,backend,kind} — last accepted chat send/poll (#26056)
-//	hive_notify_delivery_total{hive_id,channel,outcome}    — webhook notification outcomes (#26056)
-//	hive_notify_delivery_last_success_timestamp_seconds{hive_id,channel} — last accepted notification (#26056)
 //	hive_stacked_dispatch_total{hive_id,repo,mode}         — dependent issues promoted to a stacked dispatch (#22849)
 //	hive_stack_refresh_heads_total{hive_id,repo,mode}      — hive-initiated update-branch refresh heads (#22849)
+//	hive_notification_delivery_total{hive_id,path,backend,outcome} — chat/notify deliveries by outcome (#26056)
+//	hive_notification_last_success_timestamp_seconds{hive_id,path,backend,direction} — last good send/poll
+//	hive_notification_auth_rejected{hive_id,path,backend}  — 1 while the bot token/permissions are rejected
+//	hive_sse_subscribers{hive_id}                          — live contribute SSE subscribers (#26075)
+//	hive_sse_events_dropped_total{hive_id}                 — contribute SSE events discarded for full buffers (#26075)
+//	hive_sse_streams_ended_total{hive_id,reason}           — contribute SSE streams ended, by close reason (#26075)
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -198,14 +198,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		stackCfg = s.deps.Config
 	}
 	writeStackedMetrics(&b, hiveID, writeHeader, ghpkg.DefaultStackCounters(), stackCfg)
+	writeDeliveryHealthMetrics(&b, hiveID, writeHeader, currentDeliveryHealth())
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
-	// Chat and webhook-notification delivery (#26056): a dead bot or a
-	// dropping channel must be countable here, not only in deduped logs.
-	chatStatuses, notifyStatuses := s.chatDeliverySnapshot()
-	writeChatDeliveryMetrics(&b, hiveID, writeHeader, chatStatuses)
-	writeNotifyDeliveryMetrics(&b, hiveID, writeHeader, notifyStatuses)
+	writeSSEMetrics(&b, hiveID, writeHeader, s.contributeHub)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))

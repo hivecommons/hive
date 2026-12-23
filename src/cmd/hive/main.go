@@ -94,6 +94,7 @@ import (
 	"github.com/hivecommons/hive/pkg/slack"
 	"github.com/hivecommons/hive/pkg/snapshot"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/startrec"
 	"github.com/hivecommons/hive/pkg/telegram"
 	"github.com/hivecommons/hive/pkg/tokens"
@@ -648,6 +649,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	if deps.getenv("HIVE_MODE") == "hub" {
+		// The hub gets the spoke's runtime signals and tracing too (#26087):
+		// this branch returns before the wiring at the bottom of the phase.
+		b.wireHubRuntimeObservability(deps)
 		deps.runHub(b.logger, b.configPath)
 		return false
 	}
@@ -1221,14 +1225,6 @@ func (b *boot) wireBootClosures() {
 					return dashboard.ChatPoll{}
 				}
 				return dashboardChatPoll(b.dashChat, since)
-			},
-			// Delivery-health adapters (#26056): the dashboard defines the
-			// consumer shapes (pkg/chat's own tests import pkg/dashboard, so
-			// the dependency cannot point the other way); this composition
-			// root is the only place that names both packages.
-			ChatDeliveryStatus: chatDeliveryStatuses,
-			NotifyChannelStatus: func() []dashboard.NotifyChannelStatus {
-				return notifyChannelStatuses(b.notifier)
 			},
 			Governor: b.gov,
 			GHClient: b.ghClient,
@@ -3026,6 +3022,16 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// pod's remaining entries go to its spill file for the new holder to merge.
 	b.preShutdownHooks.add("release-audit-writer", func() {
 		b.dashSrv.ReleaseAuditWriter()
+	})
+	// Flush the shared stage-label store before the process goes away
+	// (#25959): a pod roll runs two pods over one ReadWriteMany /data, and
+	// the sweeps save at their own cadence — anything recorded since the
+	// last save would otherwise be lost to the replacement pod. The save
+	// merges with the file, so it cannot drop the replacement's records.
+	b.preShutdownHooks.add("flush-stage-label-store", func() {
+		if err := stagelabels.Shared().Save(); err != nil {
+			b.logger.Warn("stage labels: flushing state at shutdown failed", "error", err)
+		}
 	})
 	// Monthly per-repo complexity/static-analysis snapshot (RFC #12062,
 	// #12363). Report-only: it writes evidence files and never touches merge
@@ -5413,53 +5419,6 @@ func dashboardChatPoll(bot *dashchat.Bot, since uint64) dashboard.ChatPoll {
 			Text:     msg.Text,
 			Role:     msg.Role,
 			AuthorID: msg.AuthorID,
-		})
-	}
-	return out
-}
-
-// chatDeliveryStatuses adapts the chat spine's per-backend delivery snapshots
-// into the dashboard's consumer-defined shape (hivecommons/hive#26056). The
-// registry read is the whole call: every transport registers itself when its
-// Service is built, so a transport added here needs no wiring change.
-func chatDeliveryStatuses() []dashboard.ChatDeliveryStatus {
-	snaps := chat.DeliverySnapshots()
-	out := make([]dashboard.ChatDeliveryStatus, 0, len(snaps))
-	for _, s := range snaps {
-		out = append(out, dashboard.ChatDeliveryStatus{
-			Backend:                 s.Backend,
-			SentTotal:               s.SentTotal,
-			RetriedTotal:            s.RetriedTotal,
-			DroppedTotal:            s.DroppedTotal,
-			QueueDroppedTotal:       s.QueueDroppedTotal,
-			PollFailureTotal:        s.PollFailureTotal,
-			PollAuthFailureTotal:    s.PollAuthFailureTotal,
-			ConsecutiveSendFailures: s.ConsecutiveSendFailures,
-			ConsecutivePollFailures: s.ConsecutivePollFailures,
-			PollAuthRejected:        s.PollAuthRejected,
-			LastSendSuccess:         s.LastSendSuccess,
-			LastPollSuccess:         s.LastPollSuccess,
-		})
-	}
-	return out
-}
-
-// notifyChannelStatuses adapts the webhook notifier's per-channel outcome
-// tallies into the dashboard's consumer-defined shape (#26056).
-func notifyChannelStatuses(n *notify.Notifier) []dashboard.NotifyChannelStatus {
-	if n == nil {
-		return nil
-	}
-	snaps := n.DeliverySnapshots()
-	out := make([]dashboard.NotifyChannelStatus, 0, len(snaps))
-	for _, s := range snaps {
-		out = append(out, dashboard.NotifyChannelStatus{
-			Channel:           s.Channel,
-			Sent:              s.Sent,
-			Failed:            s.Failed,
-			RateLimited:       s.RateLimited,
-			ConsecutiveFailed: s.ConsecutiveFailed,
-			LastSent:          s.LastSent,
 		})
 	}
 	return out

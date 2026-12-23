@@ -455,16 +455,6 @@ type Dependencies struct {
 	ActionsClock         func() time.Time
 	DashboardChatSubmit  func(user, role, text string) (uint64, error)
 	DashboardChatPoll    func(since uint64) ChatPoll
-	// ChatDeliveryStatus reports each chat backend's delivery health for the
-	// deep-health check and /metrics (hivecommons/hive#26056). Nil or empty
-	// omits the chat_delivery check and series: no chat transport, no
-	// delivery to lose. Consumer-defined shape; the composition root adapts
-	// pkg/chat's snapshots.
-	ChatDeliveryStatus func() []ChatDeliveryStatus
-	// NotifyChannelStatus reports each notification channel's (ntfy, slack,
-	// discord webhook) outcome tally for the same surfaces. Nil or empty
-	// omits the notify_delivery check and series.
-	NotifyChannelStatus func() []NotifyChannelStatus
 	// LinearStoredViewerID reports the persisted Linear install's viewer id
 	// ("" when none) plus the store path, for the assigned_only validation
 	// message. Nil disables the check's install probe.
