@@ -27,17 +27,16 @@ The boundary an operator crosses is the channel re-base, not the v6.0.0 tag.
 |---|---|---|
 | `candidate` | `v5` builds | `v6` builds — 2026-12-11 ([#23193](https://github.com/hivecommons/hive/pull/23193)) |
 | `stable` | `v5` builds | `v6` builds, promoted by digest from the `v6` candidate after the soak gate — 2026-12-12 ([#23216](https://github.com/hivecommons/hive/pull/23216)) |
-| `latest` | `v5` builds | `v6` `stable` digest, moved by stable promotion since 2026-12-20 ([#25338](https://github.com/hivecommons/hive/pull/25338)); see the note below |
-| `edge` | `v6` builds | `v7` builds (v6 plus crux) — 2026-12-13 ([#23623](https://github.com/hivecommons/hive/pull/23623)) |
+| `latest` | `v5` builds | `v6` `stable` digest, moved by stable promotion since 2026-12-20 ([#25245](https://github.com/hivecommons/hive/issues/25245), [#25244](https://github.com/hivecommons/hive/issues/25244)); see the note below |
+| `edge` | `v6` builds | `v7` builds (v6 plus crux) — 2026-12-11, in the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut |
 
 **`latest` transition is over.** v5 stopped publishing `latest` on 2026-12-21
 ([#25615](https://github.com/hivecommons/hive/pull/25615), closing
 [#25245](https://github.com/hivecommons/hive/issues/25245)); since then `latest`
 is written only by v6 stable promotion. Before that, `latest` could be a v5
 build between promotions, so a `latest` image pulled before 2026-12-21 may
-still be v5; track `stable` if you need v6-only builds. Prefer
-`src/docs/release-channels.md` for the current channel policy, though its
-`latest` wording may lag [#25615](https://github.com/hivecommons/hive/pull/25615).
+still be v5; track `stable` if you need v6-only builds. See
+`src/docs/release-channels.md` for the current channel policy.
 
 **No operator action was or is required to cross the boundary on a floating
 channel.** The project re-pointed the tags; a channel-tracking hive picked up a
@@ -48,6 +47,14 @@ you run with the dashboard version pill (`stable (v6)`) or the image's
 deciding whether to move can switch to `stable` (or pin a `v6.x.y` tag) with
 the usual rollout procedure; nothing in the v6.0.0 entry requires a config
 change to boot a v6 build on a v5-era `hive.yaml`.
+
+One self-hosted caveat: v6.0.0 moved `HIVE_METRICS_TOKEN` from the
+`hive-secrets` Secret to a dedicated `hive-metrics-token` Secret. If you
+re-apply the v6 manifests, copy the existing value into the new Secret first
+(the command is in the v6.0.0 entry of `CHANGELOG.md`). The reference is
+optional, so a hive boots without it, but `/metrics` then answers 403 and
+scraping stops. Floating-channel crossings that keep the old manifest are
+unaffected.
 
 ### New v6-era configuration
 
@@ -106,8 +113,8 @@ note for an explicit downgrade step.
 > current at the time (see `CHANGELOG.md` for the latest v5.x.y entry). The release
 > channels were re-based the same day (`latest` and `candidate` followed v5,
 > `edge` followed v6); they have since moved again — `candidate` follows
-> v6, `edge` follows v7 builds, and `latest` follows the v6 `stable` digest; v5 now publishes only
-> `v5-latest` (#23194, #25615; see `src/docs/release-channels.md`). v4 reached
+> v6, `edge` follows v7 builds, and `latest` follows the v6 `stable`
+> digest; v5 now publishes only `v5-latest` (#23194, #25615; see `src/docs/release-channels.md`). v4 reached
 > its EOL on 2026-12-21 and is closed — retired from CI on 2026-12-11, no
 > further releases, retags, or fixes. For the operator runbook, see the
 > [v4 → v5 migration guide](src/docs/migration-v4-v5.md). The v5.0.0 changelog

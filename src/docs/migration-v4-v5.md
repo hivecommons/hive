@@ -11,7 +11,7 @@ Helm chart — this guide says so rather than inventing one.
 
 v5 was the stable line after the 2026-09-21 cut-over, when `stable`,
 `candidate`, and `latest` resolved to v5 builds. Since the #23260 re-cut,
-`stable`, `candidate`, and `edge` serve v6 builds and `latest` follows the `v6`
+`stable` and `candidate` serve v6 builds, `edge` serves v7 builds, and `latest` follows the `v6`
 `stable` digest (v5 stopped writing it with #25615, #25245); v4 publishes only `v4-latest` plus immutable short-SHA tags
 ([#7721](https://github.com/hivecommons/hive/issues/7721),
 [release channels](release-channels.md)).
@@ -38,7 +38,7 @@ What changes most operators must care about:
 | --- | --- | --- |
 | Production channel | `stable` pointed at v4 before 2026-09-21 | `stable` was repointed to v5 at the cut-over; it now advances by digest after soak from the v6 candidate |
 | Candidate channel | v4 | v5 at the cut-over; v6 since the #23260 re-cut |
-| Edge channel | v5 before the cut-over | v6 active-development builds (the newest line) |
+| Edge channel | v5 before the cut-over | v7 active-development builds (the newest line) |
 | Global `latest` tag | v4 before the cut-over | follows the `stable` digest (v6 since the re-cut; v5 stopped writing it with #25615); prefer `stable` or a digest for production |
 | v4 tags | `v4-latest`, short SHA, and release channels before the cut-over | `v4-latest` and short SHA only; no release channel |
 | v4 PR intake | normal stable-line intake before freeze | only `security`, `agent/security`, `priority/critical-urgent`, or `v4-freeze-exempt` passes `freeze-gate` |
