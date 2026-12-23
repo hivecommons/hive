@@ -92,15 +92,19 @@ jobs:
           # runs have no inputs context at all (it is empty, not defaulted).
           QUOTA_TARGET_MB: ${{ inputs.quota_target_mb || '8192' }}
           MIN_BLOB_AGE_DAYS: ${{ inputs.min_blob_age_days || '3' }}
+          # Passed through env rather than interpolated into the run block:
+          # zizmor's template-injection audit (static-security.yml) flags any
+          # ${{ ... }} expanded inside run:, even a repository field.
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
 
           # Refs that must NEVER be pruned even if a branch lookup hiccups.
           # The default branch (v6 since the #23260 re-cut) arrives via the
-          # runtime expression below; v4 (retired from CI 2026-12-11) and v5
-          # (supported until its 2027-02-05 EOL) stay listed explicitly.
+          # DEFAULT_BRANCH env var above; v4 (retired from CI 2026-12-11) and
+          # v5 (supported until its 2027-02-05 EOL) stay listed explicitly.
           # These caches are the ones we are trying to PROTECT, not reclaim.
-          protected_branches="v4 v5 ${{ github.event.repository.default_branch }}"
+          protected_branches="v4 v5 ${DEFAULT_BRANCH}"
 
           echo "::group::Collecting cache entries"
           # Paginate explicitly rather than with --paginate: the caches API
