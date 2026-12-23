@@ -72,17 +72,17 @@ func TestRowsNameTheRealBlocker(t *testing.T) {
 		if !s.clankerLaneClaims().recordNoWork("hivecommons/hive", 25724, clankerLaneNoWork{HeadSHA: "aaa", Outcome: clankerLaneOutcomeNoWorkNeeded, Reason: "flaky test in a package this PR does not touch"}) {
 			t.Fatal("record refused")
 		}
+		if it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure"); !strings.Contains(it.Caption, noChangeWaitPerson) || it.Actor != "maintainer" {
+			t.Fatalf("with re-runs off, the default: %q, actor %q", it.Caption, it.Actor)
+		}
+		on := true
+		s.deps.Config.AutoMerge.CIRerun.Enabled = &on
 		it := realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure")
 		if !strings.HasPrefix(it.Caption, "Nothing to change at this head") || !strings.Contains(it.Caption, noChangeWaitRerun) || !strings.Contains(it.Caption, "flaky test") {
 			t.Fatalf("caption = %q", it.Caption)
 		}
 		if it.HumanGate == nil || it.HumanGate.WaitingOn == nil || !strings.Contains(it.HumanGate.WaitingOn.Text, noChangeWaitRerun) {
 			t.Fatalf("waiting on = %+v", it.HumanGate)
-		}
-		off := false
-		s.deps.Config.AutoMerge.CIRerun.Enabled = &off
-		if it = realBlockerRow(t, s, pr, stagelabels.ReturnedToContributor, "check-failure"); !strings.Contains(it.Caption, noChangeWaitPerson) || it.Actor != "maintainer" {
-			t.Fatalf("with re-runs off: %q, actor %q", it.Caption, it.Actor)
 		}
 	})
 	t.Run("required check that never reports", func(t *testing.T) {
@@ -95,8 +95,15 @@ func TestRowsNameTheRealBlocker(t *testing.T) {
 	})
 }
 
+func TestCancelledRunReasonNamesTheRun(t *testing.T) {
+	got := humanizeStageReason(prstage.StageReasonCIRerunCancelledPrefix + "Link check")
+	if !strings.HasPrefix(got, "Link check was cancelled") || !strings.Contains(got, "a maintainer must re-run it") {
+		t.Fatalf("caption clause = %q", got)
+	}
+}
+
 func TestFrontLeftReasonNamesNoPullRequest(t *testing.T) {
-	if got := humanizeStageReason(basePreparationFrontLeft); got != "the PR ahead of it merged or closed; next in line for a base refresh" {
+	if got := humanizeStageReason(prstage.StageReasonBaseRefreshFrontLeft); got != "the PR ahead of it merged or closed; next in line for a base refresh" {
 		t.Fatalf("caption clause = %q", got)
 	}
 }

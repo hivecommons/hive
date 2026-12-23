@@ -101,6 +101,10 @@ type ciHeadRerunCause struct {
 	// attemptBound bounds the re-runs by GitHub's run_attempt instead of the
 	// in-memory ledger (ci_head_rerun.go).
 	attemptBound bool
+	// keepCancelled leaves every cancelled run alone and re-runs only the
+	// others: nothing tells a person's cancel from any other
+	// (ci_head_rerun.go).
+	keepCancelled bool
 }
 
 var (
@@ -142,7 +146,8 @@ type CIShutdownRerunOutcome struct {
 	// carries this PR), "no-failed-runs" (no Actions run backs the red
 	// check: external CI, or already resolved - the nudge proceeds),
 	// "not-shutdown" (a real failure is among the red runs),
-	// "already-rerun" (the per-head budget is spent), "queue-saturated"
+	// "already-rerun" (the per-head budget is spent), "cancelled-run" (only
+	// cancelled runs are left, bounded re-runs only), "queue-saturated"
 	// (the repository's runner queue is saturated), "rerun-forbidden",
 	// or the write-back gate's reason.
 	Skipped string
@@ -280,6 +285,13 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		// resolved. Nothing for the re-run to act on and nothing to wait
 		// on: the normal nudge proceeds.
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
+	}
+	if cause.keepCancelled {
+		rest, cancelled := splitCancelledRuns(runs)
+		if len(rest) == 0 {
+			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedCancelled, Detail: ciHeadRerunDetail(cancelled)}, nil
+		}
+		runs = rest
 	}
 	var detail *CIHeadRerunDetail
 	if cause.attemptBound {

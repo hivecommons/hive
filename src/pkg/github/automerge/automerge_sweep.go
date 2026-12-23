@@ -262,7 +262,7 @@ type Options struct {
 	// (automerge_unattended_ci_rerun.go). nil means off.
 	CIRerun func() CIRerunPolicy
 	// RequeueTurnsPerPass returns auto_merge.merge_train.requeue_turns_per_pass
-	// (automerge_stranded_queue.go). nil means the default.
+	// (automerge_stranded_queue.go); config holds its default. nil means off.
 	RequeueTurnsPerPass func() int
 	// ForkPRAutomation returns the live fork-PR automation policy
 	// (auto_merge.fork_prs.*). nil means both actions are off.

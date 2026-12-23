@@ -56,14 +56,46 @@ func TestRerunHeadBoundedByRunAttempt(t *testing.T) {
 	}
 }
 
-// An unfinished optional run is re-run; a head with a real failure is not.
+// A timed-out or stale optional run is re-run; a head with a real failure is
+// not.
 func TestRerunUnfinishedOptionalHead(t *testing.T) {
-	for conclusion, want := range map[string]bool{"cancelled": true, "timed_out": true, "failure": false} {
+	for conclusion, want := range map[string]bool{"timed_out": true, "stale": true, "cancelled": false, "failure": false} {
 		c, _ := boundedRerunFixture(t, sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: conclusion})
 		got, err := c.RerunUnfinishedOptionalHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
 		if err != nil || got.Rerun != want {
 			t.Fatalf("%s: outcome = %+v, %v, want rerun=%v", conclusion, got, err, want)
 		}
+	}
+}
+
+// Nothing in the Actions API tells a person's cancel from any other, so no
+// bounded re-run touches a cancelled run, whichever way it was asked for. A
+// failed run beside it is still re-run, on its own.
+func TestBoundedRerunNeverTouchesACancelledRun(t *testing.T) {
+	cancelled := sharedCIRerunRun{ID: 21, WorkflowID: 1, RunNumber: 1, Attempt: 1, Status: "completed", Conclusion: "cancelled"}
+	for name, rerun := range map[string]func(*Client) (CIShutdownRerunOutcome, error){
+		"no change": func(c *Client) (CIShutdownRerunOutcome, error) {
+			return c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+		},
+		"unfinished optional": func(c *Client) (CIShutdownRerunOutcome, error) {
+			return c.RerunUnfinishedOptionalHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2)
+		},
+	} {
+		c, fake := boundedRerunFixture(t, cancelled)
+		got, err := rerun(c)
+		if err != nil || got.Rerun || got.Skipped != CIRerunSkippedCancelled || got.Detail == nil || got.Detail.RunID != 21 {
+			t.Fatalf("%s: outcome = %+v, %v, want %s naming run 21", name, got, err, CIRerunSkippedCancelled)
+		}
+		if reruns, _, _ := fake.snap(); len(reruns) != 0 {
+			t.Fatalf("%s: re-run calls = %v, want none", name, reruns)
+		}
+	}
+	c, fake := boundedRerunFixture(t, cancelled, failedRun(22, 2))
+	if got, err := c.RerunNoChangeHead(context.Background(), "org/repo", 1, "aaaaaaaaaa", "contributor", 2); err != nil || !got.Rerun {
+		t.Fatalf("failed run beside a cancelled one: %+v, %v, want a re-run", got, err)
+	}
+	if reruns, _, _ := fake.snap(); len(reruns) != 1 || reruns[0] != 22 {
+		t.Fatalf("re-run calls = %v, want the failed run 22 alone", reruns)
 	}
 }
 

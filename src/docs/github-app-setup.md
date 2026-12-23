@@ -220,8 +220,9 @@ files the fleet report above.
 
 ### Optional shared-CI recovery
 
-The bounded re-run of `auto_merge.ci_rerun` (unfinished optional runs, and red
-runs on a head a worker found nothing to change on) needs the same permission.
+The bounded re-run of `auto_merge.ci_rerun` (off by default; optional runs that
+timed out, and red runs on a head a worker found nothing to change on, never a
+cancelled run) needs the same permission.
 Without it the pull request is parked as `unauthorized:rerun-ci` with one note,
 and a person re-runs the jobs.
 

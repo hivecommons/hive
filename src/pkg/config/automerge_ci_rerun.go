@@ -10,14 +10,17 @@ import (
 // CI needs a person to press a button (hivecommons/hive#26368,
 // hivecommons/hive#26370).
 //
-// It re-runs, through the Actions API and a bounded number of times per head,
-// the red runs on a head a worker reported as needing no change, and the runs
-// of an optional check that ended cancelled or timed out. It never pushes.
-// Where the re-run cannot happen, or did not help, the pull request is parked
-// for a person with the reason on its row. It also names a required check
-// that no run on the head produces.
+// The re-runs are an opt-in. On, the hive re-runs, through the Actions API and
+// a bounded number of times per head, the red runs on a head a worker reported
+// as needing no change, and the runs of an optional check that timed out (and
+// any stale run beside it). It never re-runs a cancelled run, because GitHub does not say
+// whether a person cancelled it, and it never pushes. Where the re-run cannot
+// happen, or did not help, the pull request is parked for a person with the
+// reason on its row. Separately, and with the re-runs off too, it names a
+// required check that no run on the head produces.
 type CIRerunConfig struct {
-	// Enabled turns the re-runs off when explicitly false. nil means on.
+	// Enabled turns the re-runs on when explicitly true. nil means off: a
+	// write to GitHub Actions nobody asked for is the operator's to allow.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxPerHead bounds the re-runs of one workflow run, counted by GitHub's
 	// run attempt, so a restart does not reset it. 0/unset means
@@ -40,8 +43,8 @@ const (
 	DefaultRequiredCheckReportGrace = time.Hour
 )
 
-// IsEnabled reports whether the re-runs are on (the default).
-func (c CIRerunConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+// IsEnabled reports whether the re-runs are on; unset is off.
+func (c CIRerunConfig) IsEnabled() bool { return c.Enabled != nil && *c.Enabled }
 
 // EffectiveMaxPerHead applies the default re-run bound.
 func (c CIRerunConfig) EffectiveMaxPerHead() int {
@@ -75,18 +78,4 @@ func (c CIRerunConfig) Validate() error {
 		}
 	}
 	return nil
-}
-
-// DefaultMergeTrainRequeueTurnsPerPass is
-// auto_merge.merge_train.requeue_turns_per_pass when unset: enough to put a
-// line of stranded pull requests back in a few passes without turning one
-// lane's pass into a full sweep of another's.
-const DefaultMergeTrainRequeueTurnsPerPass = 5
-
-// EffectiveRequeueTurnsPerPass applies the default; an explicit 0 is off.
-func (m MergeTrainAutoMergeConfig) EffectiveRequeueTurnsPerPass() int {
-	if m.RequeueTurnsPerPass == nil {
-		return DefaultMergeTrainRequeueTurnsPerPass
-	}
-	return *m.RequeueTurnsPerPass
 }

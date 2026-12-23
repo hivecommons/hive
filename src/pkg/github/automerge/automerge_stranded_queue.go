@@ -32,6 +32,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -40,10 +41,7 @@ const (
 	// basePreparationFrontLeft is the reason of a pull request whose recorded
 	// front merged, closed or gave its slot up while no other pull request
 	// holds one: it waits for its next evaluation, not for a pull request.
-	basePreparationFrontLeft = basePreparationPrefix + "front-left"
-	// DefaultMergeTrainRequeueTurnsPerPass mirrors
-	// config.DefaultMergeTrainRequeueTurnsPerPass.
-	DefaultMergeTrainRequeueTurnsPerPass = 5
+	basePreparationFrontLeft = prstage.StageReasonBaseRefreshFrontLeft
 )
 
 // queuedBehindFront reads the front out of a queued-behind reason. ok is also
@@ -140,11 +138,10 @@ func (c *Engine) releaseGoneFront(ctx context.Context, owner, repo, base, prep s
 // auto_merge.merge_train.requeue_turns_per_pass of them. prs is the
 // repository's whole open list. Admission itself still orders the line.
 func (c *Engine) addStrandedQueueTurns(targets SweepTargets, owner, repo string, prs []*gh.PullRequest) {
-	limit := DefaultMergeTrainRequeueTurnsPerPass
-	if c.requeueTurnsPerPass != nil {
-		limit = c.requeueTurnsPerPass()
+	if c.requeueTurnsPerPass == nil {
+		return
 	}
-	store := c.stageStoreOrShared()
+	limit, store := c.requeueTurnsPerPass(), c.stageStoreOrShared()
 	if targets == nil || limit <= 0 || store == nil {
 		return
 	}

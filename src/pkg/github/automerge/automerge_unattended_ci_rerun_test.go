@@ -141,15 +141,51 @@ func TestRefusedCIRerunParksWithThePermission(t *testing.T) {
 	}
 }
 
-// hivecommons.github.io#558: every required check green, review approved, one
-// optional run cancelled by its time limit.
+// The report lifts while CI stays red: the missing permission no longer blocks
+// the pull request, so its mark goes.
+func TestLiftedNoChangeReportClearsTheRefusedRerunMark(t *testing.T) {
+	f := newCIRerunFixture(t, 9110, "failure", 1)
+	f.noChange, f.refuse = true, true
+	f.pass(t, "check-failure", nil)
+	if !hasLabelFold(f.labels, unauthorizedLabel) {
+		t.Fatalf("labels = %v, want %s after the refusal", f.labels, unauthorizedLabel)
+	}
+	f.noChange = false
+	f.pass(t, "check-failure", nil)
+	if hasLabelFold(f.labels, unauthorizedLabel) {
+		t.Fatalf("labels = %v: the mark outlived the report", f.labels)
+	}
+}
+
+// hivecommons/hive#26379: GitHub does not say who cancelled a run, so none is
+// re-run. The pull request goes to a person with the run named.
+func TestCancelledRunIsNeverRerun(t *testing.T) {
+	optional := newCIRerunFixture(t, 9111, "cancelled", 1)
+	noChange := newCIRerunFixture(t, 9112, "cancelled", 1)
+	noChange.noChange = true
+	for i := 0; i < 2; i++ {
+		for name, rec := range map[string]stagelabels.Record{
+			"optional":  optional.pass(t, "ci-failed-run:Link check=cancelled", &ciRerunApproved),
+			"no change": noChange.pass(t, "check-failure", nil),
+		} {
+			if rec.Stage != stagelabels.NeedsDecision || rec.Reason != prstage.StageReasonCIRerunCancelledPrefix+"Link check" {
+				t.Fatalf("%s, pass %d: %v %q, want 085 naming the cancelled run", name, i, rec.Stage, rec.Reason)
+			}
+		}
+	}
+	if optional.reruns != 0 || noChange.reruns != 0 {
+		t.Fatalf("re-runs: optional %d, no change %d, want none", optional.reruns, noChange.reruns)
+	}
+}
+
+// Every required check green, review approved, one optional run timed out.
 func TestUnfinishedOptionalRunIsRerun(t *testing.T) {
-	f := newCIRerunFixture(t, 9104, "cancelled", 1)
-	if rec := f.pass(t, "ci-failed-run:Link check=cancelled", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
+	f := newCIRerunFixture(t, 9104, "timed_out", 1)
+	if rec := f.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); rec.Reason != prstage.StageReasonCIRerunRunning || f.reruns != 1 {
 		t.Fatalf("%v %q, %d re-runs, want one re-run", rec.Stage, rec.Reason, f.reruns)
 	}
-	spent := newCIRerunFixture(t, 9105, "cancelled", 3)
-	if rec := spent.pass(t, "ci-failed-run:Link check=cancelled", &ciRerunApproved); rec.Stage != stagelabels.NeedsDecision || !strings.HasSuffix(rec.Reason, "Link check") {
+	spent := newCIRerunFixture(t, 9105, "timed_out", 3)
+	if rec := spent.pass(t, "ci-failed-run:Link check=timed_out", &ciRerunApproved); rec.Stage != stagelabels.NeedsDecision || !strings.HasSuffix(rec.Reason, "Link check") {
 		t.Fatalf("%v %q, want 085 naming the job", rec.Stage, rec.Reason)
 	}
 	failed := newCIRerunFixture(t, 9106, "failure", 1)

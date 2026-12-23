@@ -10,12 +10,15 @@ package automerge
 //   - A worker looked at a red head and reported that nothing needs to
 //     change. Its finding hid the pull request from the fix lanes, and the
 //     re-run it recommended was nobody's job.
-//   - An optional check ended cancelled or timed out. The merge gate holds on
-//     it (auto_merge.ci_awareness.block_on_failed_runs) and nothing re-ran it.
+//   - An optional check timed out. The merge gate holds on it
+//     (auto_merge.ci_awareness.block_on_failed_runs) and nothing re-ran it.
 //   - A required check name no job produces, for example after a matrix rename.
 //     The head read "required check missing" forever, as if CI were slow.
 //
-// The first two are re-run at most auto_merge.ci_rerun.max_per_head times.
+// The first two are re-run at most auto_merge.ci_rerun.max_per_head times, and
+// only where auto_merge.ci_rerun.enabled is set: it is off by default. A
+// cancelled run is never re-run, since GitHub does not say whether a person
+// cancelled it; a head only cancelled runs hold back is parked with them named.
 // While a re-run is going the pull request reads as CI pending. Once the
 // budget is spent, or where GitHub refuses the re-run, it is parked at 085
 // with the reason. An unfinished optional run keeps blocking the merge
@@ -67,7 +70,7 @@ func (c *Engine) currentCIRerunPolicy() CIRerunPolicy {
 // rerunUnattendedCI re-runs the red CI on obs's head when nobody will push to
 // it. running means a re-run is going: obs.Reason then says so and the pull
 // request reads as CI pending. parked is the 085 reason when the re-run was
-// refused or its budget is spent.
+// refused, its budget is spent, or only cancelled runs are left.
 func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, verdict stageVerdict) (running bool, parked string) {
 	policy := c.currentCIRerunPolicy()
 	if !policy.Enabled || obs == nil || c.transport == nil || verdict.Terminal || verdict.Human ||
@@ -85,9 +88,9 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 		(red || strings.HasPrefix(obs.Reason, prstage.CIAwarenessReasonFailedRun+":")) &&
 		policy.NoChangeReported(fullRepo, obs.Number, obs.HeadSHA)
 	if !isUnfinished && !noChange {
-		if !red {
-			c.clearRerunUnauthorized(ctx, obs)
-		}
+		// Also on a red head: once a no-change record lifts, the red is a
+		// fixer's again and the missing permission is not what blocks it.
+		c.clearRerunUnauthorized(ctx, obs)
 		return false, ""
 	}
 	// The red belongs to somebody already: an incident, the base branch, or a
@@ -121,12 +124,17 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 			fullRepo, obs.Number)
 		return false, c.markUnauthorized(ctx, obs.Display, obs.Owner, obs.Repo, observationPR(obs), obs.Number, obs.HeadSHA,
 			prstage.UnauthorizedStepRerunCI, unauthorizedPermissionActionsWrite, action)
-	case out.Skipped == hgithub.CIRerunSkippedExhausted:
+	case out.Skipped == hgithub.CIRerunSkippedExhausted, out.Skipped == hgithub.CIRerunSkippedCancelled:
 		names := unfinished
 		if out.Detail != nil && len(out.Detail.Runs) > 0 {
 			names = out.Detail.Runs
 		}
-		return false, prstage.StageReasonCIRerunExhaustedPrefix + ciJoinNames(names)
+		prefix := prstage.StageReasonCIRerunExhaustedPrefix
+		if out.Skipped == hgithub.CIRerunSkippedCancelled {
+			c.clearRerunUnauthorized(ctx, obs)
+			prefix = prstage.StageReasonCIRerunCancelledPrefix
+		}
+		return false, prefix + ciJoinNames(names)
 	}
 	c.debug("stage labels: CI re-run not taken", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "cause", cause, "skipped", out.Skipped)
 	return false, ""

@@ -1716,7 +1716,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		// (CI pending), so the PR stays at 060 progressing instead of going
 		// to 07x for a check no one failed (hivecommons/forager#145).
 		// The same for a head a worker found nothing to change on, and for an
-		// optional run that was cut off; and a required check no run on the
+		// optional run that timed out, where
+		// auto_merge.ci_rerun is on; and a required check no run on the
 		// head produces is named (automerge_unattended_ci_rerun.go).
 		rewritten, ciRerunParked := c.rerunCancelledRequiredCheck(ctx, &obs, verdict), ""
 		if !rewritten {

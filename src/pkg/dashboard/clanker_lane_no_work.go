@@ -95,7 +95,7 @@ func (rec clankerLaneNoWork) withheldReason() string {
 func (rec clankerLaneNoWork) detail() string {
 	const lifts = " It is offered again when its head moves."
 	if rec.Outcome != clankerLaneOutcomeSuperseded {
-		const or = " It is also offered again when a reviewer asks for changes, it conflicts with its base, or a check on this head ends differently. If its CI is red the hive re-runs it."
+		const or = " It is also offered again when a reviewer asks for changes, it conflicts with its base, or a check on this head ends differently. If its CI is red, the hive re-runs it where `auto_merge.ci_rerun` is on; otherwise a person does."
 		if rec.Reason != "" {
 			return "A fixer found nothing to change at this head: " + rec.Reason + "." + lifts + or
 		}

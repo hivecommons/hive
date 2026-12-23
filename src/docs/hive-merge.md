@@ -1868,9 +1868,10 @@ When a front merges, closes or gives its slot up, a pull request recorded as
 queued behind it is pointed at the front that holds the slot now, or reads
 `base-refresh:front-left` when none does, in the next stage pass, also when its
 own lane had no opinion on it in that pass. The hive's own pull requests in that
-state are also evaluated from the other lanes' full passes, longest-open first,
-at most `auto_merge.merge_train.requeue_turns_per_pass` per pass, because their
-own lane's full pass comes round far less often
+state are also evaluated from the other lanes' full passes, in priority class
+order and then oldest first, at most
+`auto_merge.merge_train.requeue_turns_per_pass` per pass, because their own
+lane's full pass comes round far less often
 ([#26371](https://github.com/hivecommons/hive/issues/26371)).
 
 Ownership and first-admission FIFO tickets live in `/data/base-preparation/`,
@@ -2969,14 +2970,26 @@ so the several merge-step checks of one sweep share it. Run-time statistics are
 cached for six hours per repository (a failed read for 15 minutes). The gate
 only runs for PRs that passed every other gate of their lane.
 
-**An unfinished optional run blocks the merge, and the hive re-runs it.** A run
-that ended `cancelled` or `timed_out` never said the head is good, so with
+**An unfinished optional run blocks the merge, and the hive can re-run it.** A
+run that ended `cancelled` or `timed_out` never said the head is good, so with
 `block_on_failed_runs` on it holds the merge even when every required check is
-green. The stage pass re-runs it through the Actions API, at most
+green. By default a person re-runs it. With `auto_merge.ci_rerun.enabled: true`
+the stage pass re-runs a `timed_out` run, and any `stale` run on the same head,
+through the Actions API, at most
 `auto_merge.ci_rerun.max_per_head` times per run (counted by GitHub's run
-attempt, so a restart does not reset it). The same re-run answers a red head a
-worker released as `no_work_needed`. While it runs the row reads as CI pending
-(`ci-rerun:running`). If it is still not green after that, the pull request is
+attempt, so a restart does not reset it). The same switch lets it re-run the red
+runs on a head a worker released as `no_work_needed`.
+
+This re-run never touches a `cancelled` run. The Actions API says who started a
+run, not who or what cancelled it: a person, a concurrency group and a job's own
+`timeout-minutes` all end `cancelled`. So that a person's cancel stands, every
+cancelled run is left alone, and once only cancelled runs hold the head back the
+pull request is parked at 085 as `ci-rerun-cancelled:<workflow>`. The separate
+one-time re-run of a cancelled *required* check on an approved head
+(`check-cancelled:rerun`) is not governed by this switch.
+
+While a re-run is going the row reads as CI pending (`ci-rerun:running`). If the
+run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called

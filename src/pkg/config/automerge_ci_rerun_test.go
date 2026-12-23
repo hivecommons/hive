@@ -7,13 +7,17 @@ import (
 
 func TestCIRerunConfigDefaultsAndValidation(t *testing.T) {
 	var c CIRerunConfig
-	if !c.IsEnabled() || c.EffectiveMaxPerHead() != DefaultCIRerunMaxPerHead || c.EffectiveRequiredCheckReportGrace() != DefaultRequiredCheckReportGrace {
+	if c.IsEnabled() || c.EffectiveMaxPerHead() != DefaultCIRerunMaxPerHead || c.EffectiveRequiredCheckReportGrace() != DefaultRequiredCheckReportGrace {
 		t.Fatalf("defaults = %v %d %v", c.IsEnabled(), c.EffectiveMaxPerHead(), c.EffectiveRequiredCheckReportGrace())
 	}
 	off := false
 	c = CIRerunConfig{Enabled: &off, MaxPerHead: 1, RequiredCheckReportGrace: "0"}
 	if c.IsEnabled() || c.EffectiveMaxPerHead() != 1 || c.EffectiveRequiredCheckReportGrace() != 0 || c.Validate() != nil {
 		t.Fatalf("explicit values not kept: %+v", c)
+	}
+	on := true
+	if !(CIRerunConfig{Enabled: &on}).IsEnabled() {
+		t.Fatal("enabled: true does not turn the re-runs on")
 	}
 	if got := (CIRerunConfig{RequiredCheckReportGrace: "90m"}).EffectiveRequiredCheckReportGrace(); got != 90*time.Minute {
 		t.Fatalf("grace = %v, want 90m", got)

@@ -781,7 +781,7 @@ type AutoMergeConfig struct {
 	// CIAwarenessConfig.
 	CIAwareness CIAwarenessConfig `yaml:"ci_awareness,omitempty" json:"ci_awareness,omitempty"`
 	// CIRerun re-runs CI a bounded number of times on heads nobody will push
-	// to, and names a required check that never reports. Default ON; see
+	// to (default OFF), and names a required check that never reports; see
 	// CIRerunConfig.
 	CIRerun CIRerunConfig `yaml:"ci_rerun,omitempty" json:"ci_rerun,omitempty"`
 	// ForkPRs governs the two automatic actions Hive takes on a pull request
@@ -1033,7 +1033,7 @@ type MergeTrainAutoMergeConfig struct {
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
 	// RequeueTurnsPerPass is how many of the hive's own pull requests whose
 	// recorded front is gone one lane pass over a repository evaluates again,
-	// longest waiting first (hivecommons/hive#26371). Unset is
+	// priority class first, then oldest (hivecommons/hive#26371). Unset is
 	// DefaultMergeTrainRequeueTurnsPerPass; 0 is off.
 	RequeueTurnsPerPass *int `yaml:"requeue_turns_per_pass,omitempty" json:"requeue_turns_per_pass,omitempty"`
 	// FrontGreenWithin bounds how long the front of a merge train may hold
@@ -1085,6 +1085,10 @@ const (
 	// DefaultMergeTrainFrontMaxPasses: three unrelated merges in a row cost
 	// a front three extra CI runs; the fourth waits for it.
 	DefaultMergeTrainFrontMaxPasses = 3
+	// DefaultMergeTrainRequeueTurnsPerPass is enough to put a line of
+	// stranded pull requests back in a few passes without turning one lane's
+	// pass into a full sweep of another's.
+	DefaultMergeTrainRequeueTurnsPerPass = 5
 )
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
@@ -1123,6 +1127,14 @@ func (m MergeTrainAutoMergeConfig) EffectiveFrontMaxPasses() int {
 		return DefaultMergeTrainFrontMaxPasses
 	}
 	return *m.FrontMaxPasses
+}
+
+// EffectiveRequeueTurnsPerPass applies the default; an explicit 0 is off.
+func (m MergeTrainAutoMergeConfig) EffectiveRequeueTurnsPerPass() int {
+	if m.RequeueTurnsPerPass == nil {
+		return DefaultMergeTrainRequeueTurnsPerPass
+	}
+	return *m.RequeueTurnsPerPass
 }
 
 // SkipDisjointRefreshEnabled reports auto_merge.merge_train.skip_disjoint_refresh;

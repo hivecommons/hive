@@ -15,18 +15,27 @@ import (
 //
 // Two kinds of red head have no one to fix them. A worker reported that the
 // pull request needs no change and the red run is noise, and an optional
-// check was cut off by its own time limit or a cancel. Both used to wait for
-// a person to press "Re-run jobs". The stage pass now asks for the re-run
-// here, behind the same write-back gate, stack-carry, in-flight and
+// check timed out. Both used to wait for a person to press
+// "Re-run jobs". Where auto_merge.ci_rerun is on, the stage pass asks for the
+// re-run here, behind the same write-back gate, stack-carry, in-flight and
 // runner-queue checks as the other re-runs (rerunRedCIHead).
 //
 // The bound is GitHub's own run_attempt, not process memory: a hive restart
 // does not hand a head a fresh budget, and a re-run a person started counts.
+//
+// A cancelled run is never re-run here. The Actions API gives a run's actor and
+// triggering_actor, which name who started it, and nothing that names who or
+// what cancelled it: a person, a concurrency group and a job's own
+// timeout-minutes all read `cancelled`. A person's cancel must stand, so every
+// cancelled run is left to a person.
 
 const (
 	// CIRerunSkippedExhausted is the Skipped reason of a head whose re-run
 	// budget is spent: a person has to look at the run.
 	CIRerunSkippedExhausted = "already-rerun"
+	// CIRerunSkippedCancelled is the Skipped reason of a head whose only red
+	// runs left were cancelled, by a person for all the hive can tell.
+	CIRerunSkippedCancelled = "cancelled-run"
 	// CIRerunSkippedForbidden is the Skipped reason when GitHub refused the
 	// re-run because the App installation lacks Actions write.
 	CIRerunSkippedForbidden = "rerun-forbidden"
@@ -44,8 +53,8 @@ const (
 )
 
 var (
-	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true}
-	ciRerunCauseUnfinishedOptional = ciHeadRerunCause{label: "unfinished optional check", caller: "hive:unfinished_check_rerun", staleRed: true, timedOutRed: true, attemptBound: true}
+	ciRerunCauseNoChange           = ciHeadRerunCause{label: "a worker found nothing to change", caller: "hive:no_change_rerun", anyRed: true, staleRed: true, attemptBound: true, keepCancelled: true}
+	ciRerunCauseUnfinishedOptional = ciHeadRerunCause{label: "unfinished optional check", caller: "hive:unfinished_check_rerun", staleRed: true, timedOutRed: true, attemptBound: true, keepCancelled: true}
 )
 
 // CIHeadRerunDetail describes the red runs a bounded re-run judged.
@@ -67,15 +76,16 @@ var (
 )
 
 // RerunNoChangeHead re-runs the red workflow runs on a head a worker reported
-// as needing no change, whatever their conclusion, at most maxPerHead times.
-// It never pushes.
+// as needing no change, at most maxPerHead times each. A cancelled run is left
+// as it is. It never pushes.
 func (c *Client) RerunNoChangeHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseNoChange)
 }
 
 // RerunUnfinishedOptionalHead re-runs the workflow runs on a head that ended
-// cancelled, stale or timed out, at most maxPerHead times. A head with a real
-// failure among its red runs is left alone: that needs a fix. It never pushes.
+// timed out or stale, at most maxPerHead times. A cancelled run is left as it
+// is, and so is a whole head with a real failure among its red runs: that needs
+// a fix. It never pushes.
 func (c *Client) RerunUnfinishedOptionalHead(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
 	return c.rerunHeadBounded(ctx, repo, number, headSHA, author, maxPerHead, ciRerunCauseUnfinishedOptional)
 }
@@ -131,6 +141,18 @@ func ciRunsWithinAttempts(runs []*gh.WorkflowRun, maxPerHead int) []*gh.Workflow
 		}
 	}
 	return out
+}
+
+// splitCancelledRuns separates the runs that ended cancelled from the rest.
+func splitCancelledRuns(runs []*gh.WorkflowRun) (rest, cancelled []*gh.WorkflowRun) {
+	for _, run := range runs {
+		if strings.EqualFold(run.GetConclusion(), sharedCIConclusionCancelled) {
+			cancelled = append(cancelled, run)
+			continue
+		}
+		rest = append(rest, run)
+	}
+	return rest, cancelled
 }
 
 func ciHeadRerunDetail(runs []*gh.WorkflowRun) *CIHeadRerunDetail {

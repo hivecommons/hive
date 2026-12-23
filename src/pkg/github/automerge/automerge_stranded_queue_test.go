@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -115,6 +116,7 @@ func strandedTurnFixture(t *testing.T) (*preparationAPI, *Engine, []*gh.PullRequ
 	c.preparationOwnerTurns = &preparationOwnerTurns{}
 	c.stageStore = stagelabels.NewStore("", c.now)
 	c.branchUpdatePolicy = func() BranchUpdatePolicy { return BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: true} }
+	c.requeueTurnsPerPass = config.MergeTrainAutoMergeConfig{}.EffectiveRequeueTurnsPerPass
 	for n := 1; n <= 3; n++ {
 		c.stageStore.ObserveHead(stageKey("acme", "widget", n), api.prs[n].GetHead().GetSHA(), stagelabels.ReviewPending, preparationQueued(9))
 	}

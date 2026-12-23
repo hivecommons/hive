@@ -18,11 +18,6 @@ import (
 const (
 	mergeGateReasonConflicting = "conflicting"
 
-	// basePreparationFrontLeft is the reason once the front a PR was queued
-	// behind is gone and no other PR holds the slot
-	// (automerge_stranded_queue.go).
-	basePreparationFrontLeft = "base-refresh:front-left"
-
 	noChangeWaitRunning = "CI is running again"
 	noChangeWaitRerun   = "waiting for the hive to re-run its CI"
 	noChangeWaitPerson  = "waiting for a person to re-run or look at its CI"
@@ -34,10 +29,13 @@ func humanizeRealBlockerReason(reason string) string {
 	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunExhaustedPrefix); ok {
 		return "the hive re-ran " + runs + " as often as it may and it is still not green; a maintainer must look at the run"
 	}
+	if runs, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonCIRerunCancelledPrefix); ok {
+		return runs + " was cancelled on this head and the hive does not re-run a cancelled run; a maintainer must re-run it or look at why it was cancelled"
+	}
 	switch reason {
 	case stageengineprstage.StageReasonCIRerunRunning:
 		return "the hive re-ran CI on this head and waits for the result"
-	case basePreparationFrontLeft:
+	case stageengineprstage.StageReasonBaseRefreshFrontLeft:
 		return "the PR ahead of it merged or closed; next in line for a base refresh"
 	}
 	return ""
@@ -76,7 +74,7 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 			stageTrackerHoldMergeGate(it, it.Reason)
 		}
 	case stagelabels.ReviewPending, stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor:
-		if it.Reason == basePreparationFrontLeft && stageTrackerActivityOnHead(it, it.ReviewActivity) && it.ReviewActivity.State == "approved" {
+		if it.Reason == stageengineprstage.StageReasonBaseRefreshFrontLeft && stageTrackerActivityOnHead(it, it.ReviewActivity) && it.ReviewActivity.State == "approved" {
 			it.Caption = stageTrackerApprovedWord(it.ReviewActivity) + " · " + humanizeRealBlockerReason(it.Reason)
 			it.Actor = "automerge lane"
 			return
