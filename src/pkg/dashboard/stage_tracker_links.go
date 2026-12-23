@@ -357,6 +357,7 @@ func stageTrackerResolveLinkedPRs(items []StageTrackerItem, open func(repo strin
 				lp.UnauthorizedStep = pr.UnauthorizedStep
 				lp.SoakRemainingSeconds, lp.MergeGate = pr.SoakRemainingSeconds, pr.MergeGate
 				lp.MergeTrain, lp.LeftTrain, lp.Overlap = pr.MergeTrain, pr.LeftTrain, pr.Overlap
+				lp.HeadOverlap = pr.HeadOverlap
 				lp.Preparation = pr.Preparation
 				lp.Soak = pr.Soak
 				lp.NoteChangedAt = pr.NoteChangedAt

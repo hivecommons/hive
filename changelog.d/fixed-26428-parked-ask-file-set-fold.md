@@ -1,0 +1,1 @@
+- An agent that parks a problem for a maintainer no longer files the same ask again while its earlier parked issue over the same files is still open: the repeated ask is added to that issue as a comment, so one failing job is one issue and not a new one every few days (#26428).

@@ -1085,6 +1085,11 @@ agents.<key>.sandbox.substrate.broker.require_gateway_svid # TODO #17933 (phase-
 agents.<key>.sandbox.substrate.broker.tls_cert_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.tls_key_file # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
 agents.<key>.sandbox.substrate.broker.token_lifetime_s # TODO #17933 (phase-3 broker: operator-only TLS/issuer settings, edited in hive.yaml)
+tokens.source.mode # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.path # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.version # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.backends[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
+tokens.source.ccusage.parallel_diff[] # TODO #26111 (token-metering source: operator-only, edited in hive.yaml; validated only until the stage-3 parallel run consumes it, no Settings control yet)
 tokens.wire_ledger.enabled # TODO #21093 (ADR-0027 P1 observation ledger: operator-only, edited in hive.yaml or HIVE_WIRE_USAGE_LEDGER; no Settings control yet)
 meetings.llm.backend_fallback # config/env-only until a Settings control lands; rate-limit fallback hardening (hivecommons/hive#21249)
 meetings.llm.rate_limit_cooldown_s # see meetings.llm.backend_fallback

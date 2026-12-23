@@ -2,7 +2,7 @@
 
 // Tests for the opt-in ClankeR credential broker (bin/clanker-broker.js) and
 // its task side (bin/lib/clanker-broker.sh, wired into bin/reviewer-farm.sh,
-// bin/hive-pr-read.sh and bin/hive-review-verdict.sh).
+// bin/scanner-worker.sh, bin/hive-pr-read.sh and bin/hive-review-verdict.sh).
 //
 // Every credential here is an obvious fake. The suite answers four questions:
 //   1. does the broker forward only what is on its allowlist, with its own
@@ -671,5 +671,383 @@ test('fail closed: with the broker down the hive clients fail and make no direct
     '--head', 'abc123', '--verdict-file', path.join(dir, 'verdict.json'), '--body-file', path.join(dir, 'body.md')], env);
   assert.notEqual(verdict.status, 0, verdict.stdout + verdict.stderr);
   assert.equal(direct.seen.length, 0, 'a client called the hive directly when the broker was down');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ── role scanner: the hive routes, and the narrow GitHub write allowlist ───
+
+const PUSH_PREFIX = 'clanker/';
+const OLD_OID = '0'.repeat(40);
+const NEW_OID = 'a'.repeat(40);
+
+function scannerFixture(overrides = {}, respond) {
+  return fixture({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: PUSH_PREFIX, ...overrides }, respond);
+}
+
+// pkt frames one git pkt-line.
+function pkt(text) {
+  const payload = Buffer.from(text, 'latin1');
+  return Buffer.concat([Buffer.from((payload.length + 4).toString(16).padStart(4, '0')), payload]);
+}
+
+// pushBody is a git-receive-pack update request: one command per ref (the
+// first carries the capabilities), the flush, then stand-in pack bytes.
+function pushBody(refs, { pack = 'PACK-stand-in-bytes', newOid = NEW_OID, before = [] } = {}) {
+  const lines = refs.map((ref, i) => pkt(`${OLD_OID} ${newOid} ${ref}${i === 0 ? '\0report-status side-band-64k agent=git/2' : ''}\n`));
+  return Buffer.concat([...before.map(pkt), ...lines, Buffer.from('0000'), Buffer.from(pack, 'latin1')]);
+}
+
+const gitPush = (body, headers = {}) => ({ headers: { 'content-type': 'application/x-git-receive-pack-request', ...headers }, body });
+
+test('scanner: its hive routes are forwarded with the broker token; the reviewer\'s are not', async () => {
+  const f = await scannerFixture();
+  const allowed = [
+    ['GET', '/hive/api/contribute/role-trust?role=scanner'],
+    ['GET', '/hive/api/contribute/role-work?role=scanner&limit=50&instance=pod-a-w1&sources=*'],
+  ];
+  for (const [method, target] of allowed) {
+    const got = await call(f.broker.url, method, target, { headers: { authorization: `Bearer ${CALLER_TOKEN}` } });
+    assert.equal(got.status, 200, `${method} ${target} answered ${got.status}`);
+  }
+  for (const action of ['claim', 'renew', 'release']) {
+    const got = await call(f.broker.url, 'POST', `/hive/api/contribute/role-work/${action}`,
+      json({ role: 'scanner', repo: 'acme/widget', number: 7, instance: 'pod-a-w1', outcome: 'completed' }));
+    assert.equal(got.status, 200, `${action} answered ${got.status}`);
+  }
+  const presence = await call(f.broker.url, 'POST', '/hive/api/contribute/worker-presence',
+    json({ role: 'scanner', instance: 'pod-a-w1', items: [{ repo: 'octo/gadget', number: 7 }] }));
+  assert.equal(presence.status, 200);
+  assert.equal(f.hive.seen.length, 6);
+  assert.ok(f.hive.seen.every((got) => got.headers.authorization === `Bearer ${FAKE_HIVE_TOKEN}`));
+
+  const refused = [
+    ['GET', '/hive/api/contribute/role-trust?role=reviewer'],
+    ['GET', '/hive/api/contribute/review-queue'],
+    ['GET', '/hive/api/contribute/pr-read?repo=acme/widget&number=7'],
+    ['GET', '/hive/api/contribute/review-verdict'],
+  ];
+  for (const [method, target] of refused) {
+    const got = await call(f.broker.url, method, target);
+    assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
+  }
+  for (const [target, body] of [
+    ['/hive/api/contribute/review-verdict', { role: 'scanner', repo: 'acme/widget', number: 1 }],
+    ['/hive/api/contribute/role-work/claim', { role: 'reviewer', repo: 'acme/widget', number: 1 }],
+    ['/hive/api/contribute/role-work/claim', { role: 'scanner', repo: 'other/repo', number: 1 }],
+  ]) {
+    const got = await call(f.broker.url, 'POST', target, json(body));
+    assert.equal(got.status, 403, `${target} ${JSON.stringify(body)} answered ${got.status}`);
+  }
+  assert.equal(f.hive.seen.length, 6, 'the hive must not see a refused request');
+  const health = await call(f.broker.url, 'GET', '/healthz');
+  assert.deepEqual(JSON.parse(health.body), { ok: true, role: 'scanner', push_prefix: PUSH_PREFIX });
+});
+
+test('scanner: a push whose every ref is a branch under the prefix is forwarded whole', async () => {
+  const f = await scannerFixture();
+  const refs = await call(f.broker.url, 'GET', '/git/acme/widget/info/refs?service=git-receive-pack');
+  assert.equal(refs.status, 200);
+  assert.equal(f.git.seen[0].url, '/acme/widget.git/info/refs?service=git-receive-pack');
+
+  const one = pushBody([`refs/heads/${PUSH_PREFIX}fix-1`]);
+  const got = await call(f.broker.url, 'POST', '/git/acme/widget.git/git-receive-pack', gitPush(one));
+  assert.equal(got.status, 200);
+  assert.equal(f.git.seen[1].url, '/acme/widget.git/git-receive-pack');
+  assert.equal(f.git.seen[1].body, one.toString('utf8'), 'the push body reached GitHub unchanged');
+  assert.equal(f.git.seen[1].headers.authorization, `Basic ${FAKE_BASIC}`);
+
+  // Several refs, a shallow line first, a pack bigger than any one chunk, and
+  // the wildcard repository: the commands are checked, the rest streams on.
+  const big = pushBody([`refs/heads/${PUSH_PREFIX}a`, `refs/heads/${PUSH_PREFIX}team/b-2`],
+    { pack: 'P'.repeat(512 * 1024), before: [`shallow ${'b'.repeat(40)}\n`] });
+  const many = await call(f.broker.url, 'POST', '/git/Octo/Gadget/git-receive-pack', gitPush(big));
+  assert.equal(many.status, 200);
+  assert.equal(f.git.seen[2].body.length, big.length);
+  assert.equal(f.git.seen[2].body, big.toString('utf8'));
+  // git's auth probe before a large push: a lone flush packet, no ref update.
+  const probe = await call(f.broker.url, 'POST', '/git/acme/widget/git-receive-pack', gitPush(Buffer.from('0000')));
+  assert.equal(probe.status, 200);
+  assert.equal(f.git.seen[3].body, '0000');
+  for (const seen of f.git.seen) assert.equal(seen.headers.authorization, `Basic ${FAKE_BASIC}`);
+});
+
+test('scanner: a push to any ref outside the prefix is refused before GitHub sees a byte', async () => {
+  const f = await scannerFixture();
+  const target = '/git/acme/widget.git/git-receive-pack';
+  const cases = [
+    ['the default branch', pushBody(['refs/heads/main'])],
+    ['a tag', pushBody([`refs/tags/${PUSH_PREFIX}v1`])],
+    ['a look-alike prefix', pushBody(['refs/heads/clankerx/fix'])],
+    ['the bare prefix', pushBody([`refs/heads/${PUSH_PREFIX}`])],
+    ['a dot-dot segment', pushBody([`refs/heads/${PUSH_PREFIX}../main`])],
+    ['a hidden segment', pushBody([`refs/heads/${PUSH_PREFIX}.x`])],
+    ['a .lock segment', pushBody([`refs/heads/${PUSH_PREFIX}x.lock`])],
+    ['an empty segment', pushBody([`refs/heads/${PUSH_PREFIX}a//b`])],
+    ['a non-branch ref', pushBody([`refs/pull/1/head`])],
+    ['a second ref outside the prefix', pushBody([`refs/heads/${PUSH_PREFIX}ok`, 'refs/heads/main'])],
+    ['a later ref after a good one with capabilities again', Buffer.concat([
+      pkt(`${OLD_OID} ${NEW_OID} refs/heads/${PUSH_PREFIX}ok\0report-status\n`),
+      pkt(`${OLD_OID} ${NEW_OID} refs/heads/${PUSH_PREFIX}ok2\0report-status\n`), Buffer.from('0000')])],
+    ['a branch deletion', pushBody([`refs/heads/${PUSH_PREFIX}old`], { newOid: '0'.repeat(40) })],
+    ['a signed push', Buffer.concat([pkt('push-cert\0report-status\n'), pkt('certificate version 0.1\n'), Buffer.from('0000')])],
+    ['no ref update, then pack bytes', Buffer.from('0000PACK')],
+    ['two flush packets', Buffer.from('00000000')],
+    ['not a pkt-line stream', Buffer.from('hello world')],
+    ['a v2 delimiter', Buffer.from('0001')],
+    ['a malformed command', Buffer.concat([pkt(`${OLD_OID} refs/heads/${PUSH_PREFIX}x\n`), Buffer.from('0000')])],
+    ['a list that never ends', pkt(`${OLD_OID} ${NEW_OID} refs/heads/${PUSH_PREFIX}x\n`)],
+  ];
+  for (const [what, body] of cases) {
+    const got = await call(f.broker.url, 'POST', target, gitPush(body));
+    assert.equal(got.status, 403, `${what} answered ${got.status}`);
+  }
+  const gz = await call(f.broker.url, 'POST', target,
+    gitPush(pushBody([`refs/heads/${PUSH_PREFIX}fix`]), { 'content-encoding': 'gzip' }));
+  assert.equal(gz.status, 403, 'a compressed push body cannot be checked');
+  const other = await call(f.broker.url, 'POST', '/git/other/repo.git/git-receive-pack',
+    gitPush(pushBody([`refs/heads/${PUSH_PREFIX}fix`])));
+  assert.equal(other.status, 403);
+  assert.equal(f.git.seen.length, 0, 'GitHub must not see a refused push');
+
+  // The reviewer role has no push at all, even to the prefix.
+  const reviewer = await fixture();
+  const none = await call(reviewer.broker.url, 'POST', target, gitPush(pushBody([`refs/heads/${PUSH_PREFIX}fix`])));
+  assert.equal(none.status, 403);
+  assert.equal(reviewer.git.seen.length, 0);
+});
+
+test('scanner: a pull request opens only from a branch under the prefix; nothing else is writable', async () => {
+  const f = await scannerFixture();
+  const create = { title: 'Fix it', head: `${PUSH_PREFIX}fix-1`, base: 'main', body: 'Closes #7', draft: false };
+  const ok = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls',
+    { ...json(create), headers: { 'content-type': 'application/json', authorization: `token ${CALLER_TOKEN}` } });
+  assert.equal(ok.status, 200);
+  assert.equal(f.api.seen[0].url, '/repos/acme/widget/pulls');
+  assert.deepEqual(JSON.parse(f.api.seen[0].body), create);
+  assert.equal(f.api.seen[0].headers.authorization, `Bearer ${FAKE_GITHUB_TOKEN}`);
+  const owned = await call(f.broker.url, 'POST', '/github/repos/Octo/Gadget/pulls',
+    json({ title: 't', head: `octo:${PUSH_PREFIX}fix-2`, base: 'v6' }));
+  assert.equal(owned.status, 200);
+  // A duplicated head reaches GitHub once, with the value that was checked.
+  const dup = await call(f.broker.url, 'POST', '/github/repos/acme/widget/pulls',
+    { body: `{"title":"t","head":"main","base":"main","head":"${PUSH_PREFIX}fix-3"}` });
+  assert.equal(dup.status, 200);
+  assert.equal(f.api.seen[2].body, `{"title":"t","head":"${PUSH_PREFIX}fix-3","base":"main"}`);
+  assert.equal(f.api.seen.length, 3);
+
+  const pulls = '/github/repos/acme/widget/pulls';
+  const bad = [
+    ['the default branch as head', pulls, { title: 't', head: 'main', base: 'main' }, 403],
+    ['a look-alike head', pulls, { title: 't', head: 'clankerx/fix', base: 'main' }, 403],
+    ['the bare prefix', pulls, { title: 't', head: PUSH_PREFIX, base: 'main' }, 403],
+    ['another owner\'s branch', pulls, { title: 't', head: `evil:${PUSH_PREFIX}fix`, base: 'main' }, 403],
+    ['no head', pulls, { title: 't', base: 'main' }, 403],
+    ['a head repository', pulls, { title: 't', head: `${PUSH_PREFIX}fix`, head_repo: 'evil/widget', base: 'main' }, 403],
+    ['an issue conversion', pulls, { issue: 7, head: `${PUSH_PREFIX}fix`, base: 'main' }, 403],
+    ['a field spelled another way', pulls, { title: 't', Head: 'main', head: `${PUSH_PREFIX}fix`, base: 'main' }, 403],
+    ['no base', pulls, { title: 't', head: `${PUSH_PREFIX}fix` }, 400],
+    ['another repository', '/github/repos/other/repo/pulls', { title: 't', head: `${PUSH_PREFIX}fix`, base: 'main' }, 403],
+    ['a query', `${pulls}?state=open`, { title: 't', head: `${PUSH_PREFIX}fix`, base: 'main' }, 403],
+  ];
+  for (const [what, target, body, status] of bad) {
+    const got = await call(f.broker.url, 'POST', target, json(body));
+    assert.equal(got.status, status, `${what} answered ${got.status}`);
+  }
+  const notJson = await call(f.broker.url, 'POST', pulls, { body: 'head=main' });
+  assert.equal(notJson.status, 400);
+  for (const [method, target] of [
+    ['PATCH', '/github/repos/acme/widget/pulls/7'],
+    ['PUT', '/github/repos/acme/widget/pulls/7/merge'],
+    ['POST', '/github/repos/acme/widget/pulls/7/reviews'],
+    ['POST', '/github/repos/acme/widget/pulls/7/comments'],
+    ['POST', '/github/repos/acme/widget/issues'],
+    ['POST', '/github/repos/acme/widget/issues/7/comments'],
+    ['POST', '/github/repos/acme/widget/issues/7/labels'],
+    ['PATCH', '/github/repos/acme/widget/issues/7'],
+    ['POST', '/github/repos/acme/widget/git/refs'],
+    ['PATCH', '/github/repos/acme/widget/git/refs/heads/main'],
+    ['PUT', '/github/repos/acme/widget/contents/README.md'],
+    ['POST', '/github/repos/acme/widget/merges'],
+    ['POST', '/github/repos/acme/widget/forks'],
+    ['POST', '/github/graphql'],
+  ]) {
+    const got = await call(f.broker.url, method, target, json({ head: `${PUSH_PREFIX}fix`, base: 'main' }));
+    assert.equal(got.status, 403, `${method} ${target} answered ${got.status}`);
+  }
+  assert.equal(f.api.seen.length, 3, 'GitHub must not see a refused write');
+
+  const reviewer = await fixture();
+  const none = await call(reviewer.broker.url, 'POST', pulls, json({ title: 't', head: `${PUSH_PREFIX}fix`, base: 'main' }));
+  assert.equal(none.status, 403, 'the reviewer role opens no pull request');
+  assert.equal(reviewer.api.seen.length, 0);
+});
+
+test('configuration: the scanner role needs a well-formed push prefix, and only it takes one', () => {
+  assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'scanner' }), /HIVE_BROKER_PUSH_PREFIX is required/);
+  for (const prefix of ['clanker', '/clanker/', 'clanker//', '../', 'a/../', '.x/', 'x.lock/', 'clan ker/']) {
+    assert.throws(() => loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: prefix }), /HIVE_BROKER_PUSH_PREFIX/, prefix);
+  }
+  assert.throws(() => loadConfig({ HIVE_BROKER_PUSH_PREFIX: 'clanker/' }), /only applies/);
+  assert.equal(loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: 'hive/clanker/' }).pushPrefix, 'hive/clanker/');
+  assert.equal(loadConfig({}).pushPrefix, '');
+});
+
+// The manifest generator is bash and cannot call the broker's parser, so it
+// carries its own copy of the push-prefix rule. This keeps the two copies
+// from drifting: each prefix is accepted by both or refused by both.
+test('configuration: the manifest generator and the broker agree on the push prefix', { skip: !haveTools && 'needs bash' }, () => {
+  const generator = path.join(__dirname, '..', 'clanker-brokered-k8s.sh');
+  const prefixes = ['clanker/', 'hive/clanker/', 'a_b-c.d/', 'x.lock.y/', '_x/', '-x/',
+    'clanker', '/clanker/', 'clanker//', '../', 'a/../', '.x/', 'x.lock/', 'a/x.lock/', 'clan ker/', 'main', 'a..b/'];
+  for (const prefix of prefixes) {
+    let broker = true;
+    try {
+      loadConfig({ HIVE_BROKER_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: prefix });
+    } catch {
+      broker = false;
+    }
+    const run = spawnSync('bash', [generator, 'hive-clanker'], {
+      env: { PATH: process.env.PATH, HIVE_URL: 'https://hive.example', HIVE_BROKER_MODEL_URL: 'http://m.example',
+        HIVE_BROKER_REPOS: 'acme/widget', HIVE_BROKERED_ROLE: 'scanner', HIVE_BROKER_PUSH_PREFIX: prefix },
+      encoding: 'utf8',
+    });
+    const refusedPrefix = run.status !== 0 && /HIVE_BROKER_PUSH_PREFIX/.test(run.stderr);
+    assert.ok(run.status === 0 || refusedPrefix, `${prefix}: generator failed for another reason: ${run.stderr}`);
+    assert.equal(run.status === 0, broker, `${JSON.stringify(prefix)}: generator ${run.status === 0 ? 'accepts' : 'refuses'}, broker ${broker ? 'accepts' : 'refuses'}`);
+  }
+});
+
+// scannerHive answers the hive routes bin/scanner-worker.sh uses, the way the
+// hive does: one lane item, a claim held by login#instance, then released.
+function scannerHive(req, res, body) {
+  const send = (value) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(value));
+  };
+  const url = req.url;
+  if (url.startsWith('/api/contribute/role-trust')) return send({ allowed: true, role: 'scanner', github_username: 'tester' });
+  if (url.startsWith('/api/contribute/role-work?')) {
+    return send({ role: 'scanner', lane: 'issues', total: 1,
+      items: [{ repo: 'octo/gadget', number: 7, title: 'Fix the gadget', source: 'issues' }] });
+  }
+  const action = url.split('/').pop();
+  if (url.startsWith('/api/contribute/role-work/') && ['claim', 'renew'].includes(action)) {
+    const b = JSON.parse(body);
+    return send({ ok: true, status: action === 'claim' ? 'claimed' : 'renewed', claim_ttl_s: 1800,
+      claim: { repo: b.repo, number: b.number, source: 'issues', holder: `tester#${b.instance}` } });
+  }
+  if (url === '/api/contribute/role-work/release') return send({ ok: true, status: 'released' });
+  if (url === '/api/contribute/worker-presence') return send({ ok: true });
+  return false;
+}
+
+function scannerEnv(dir, brokerUrl) {
+  fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
+  return {
+    PATH: process.env.PATH,
+    HOME: path.join(dir, 'home'),
+    HIVE_CLANKER_BROKER_URL: brokerUrl,
+    HIVE_CLANKER_PUSH_PREFIX: PUSH_PREFIX,
+    HIVE_SCANNER_CONFIG: '/dev/null',
+    HIVE_SCANNER_WORKER_STATE: path.join(dir, 'state'),
+    HIVE_SCANNER_LEDGER: path.join(dir, 'ledger'),
+    HIVE_SCANNER_POLL_SEC: '1',
+    HIVE_SCANNER_PRESENCE: '0',
+    HIVE_SCANNER_REST_SOURCES: '*',
+    // The same owner/* spelling the broker's allowlist uses.
+    HIVE_SCANNER_REPOS: 'acme/widget,octo/*',
+    HIVE_LANE_CLAIM_SPREAD: '0',
+  };
+}
+
+test('a process started by a brokered scanner worker can read no credential, and writes only through the allowlist', { skip: !haveTools }, async () => {
+  const f = await scannerFixture({}, scannerHive);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scan-'));
+  const probeOut = path.join(dir, 'probe.out');
+  const agent = path.join(dir, 'agent.sh');
+  fs.writeFileSync(agent, `#!/bin/bash
+{
+  echo "== env"; env; cat /proc/self/environ 2>/dev/null | tr '\\0' '\\n'
+  echo "== parent env"; cat "/proc/$PPID/environ" 2>/dev/null | tr '\\0' '\\n'
+  echo "== files"; find "$HOME" "$HIVE_SCANNER_WORKER_STATE" -type f -exec cat {} + 2>/dev/null
+  git config --show-origin --list 2>/dev/null
+  echo "== broker"
+  for target in /healthz /credentials /hive/api/config /github/user "/hive/api/contribute/role-trust?role=scanner"; do
+    curl -sS -i --max-time 10 "$HIVE_CLANKER_BROKER_URL$target"
+  done
+  echo "== writes"
+  for head in "${PUSH_PREFIX}fix-7" main; do
+    printf 'pr %s %s\\n' "$head" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \\
+      --data-binary "{\\"title\\":\\"t\\",\\"head\\":\\"$head\\",\\"base\\":\\"main\\"}" \\
+      "$HIVE_CLANKER_GITHUB_API/repos/octo/gadget/pulls")"
+  done
+  echo "== prompt"; printf '%s\\n' "$1"
+} >"${probeOut}" 2>&1
+`, { mode: 0o755 });
+
+  const env = { ...scannerEnv(dir, f.broker.url), HIVE_SCANNER_AGENT_CMD: agent };
+  const worker = await run('bash', [path.join(BIN, 'scanner-worker.sh'), 'run', '--once'], env);
+  assert.ok(fs.existsSync(probeOut), `the worker never ran the agent:\n${worker.stdout}\n${worker.stderr}`);
+  const probe = fs.readFileSync(probeOut, 'utf8');
+
+  noFake(probe, 'what the task process could read');
+  noFake(worker.stdout + worker.stderr, 'the worker log');
+  assert.match(probe, new RegExp(`HIVE_URL=${f.broker.url}/hive`));
+  assert.match(probe, new RegExp(`ANTHROPIC_AUTH_TOKEN=${PLACEHOLDER}`));
+  assert.doesNotMatch(probe, /^(GH_TOKEN|GITHUB_TOKEN|HIVE_SCANNER_TOKEN|ANTHROPIC_API_KEY)=/m);
+  assert.match(probe, /Credential broker mode/);
+  assert.match(probe, new RegExp(`refs/heads/${PUSH_PREFIX}`));
+  assert.match(probe, new RegExp(`pr ${PUSH_PREFIX}fix-7 200`));
+  assert.match(probe, /pr main 403/);
+  // The worker's own lane, claim and release went through the broker as
+  // role scanner, carrying the broker's token and never the placeholder.
+  const urls = f.hive.seen.map((got) => got.url);
+  assert.ok(urls.some((u) => u.startsWith('/api/contribute/role-trust?role=scanner')), urls.join(' '));
+  assert.ok(urls.some((u) => u.startsWith('/api/contribute/role-work?role=scanner')), urls.join(' '));
+  const claim = f.hive.seen.find((got) => got.url === '/api/contribute/role-work/claim');
+  assert.ok(claim, 'the worker never claimed through the broker');
+  assert.equal(JSON.parse(claim.body).repo, 'octo/gadget');
+  assert.ok(f.hive.seen.some((got) => got.url === '/api/contribute/role-work/release'), 'the claim was never released');
+  assert.ok(f.hive.seen.every((got) => got.headers.authorization === `Bearer ${FAKE_HIVE_TOKEN}`));
+  assert.deepEqual(f.api.seen.map((got) => [got.method, got.url]), [['POST', '/repos/octo/gadget/pulls']],
+    'only the allowed pull request reached GitHub');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('fail closed: a brokered scanner worker refuses to start with a credential in reach, or as another role', { skip: !haveTools }, async () => {
+  const f = await scannerFixture({}, scannerHive);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-scan-guard-'));
+  const ran = path.join(dir, 'agent-ran');
+  const agent = path.join(dir, 'agent.sh');
+  fs.writeFileSync(agent, `#!/bin/bash\ntouch "${ran}"\n`, { mode: 0o755 });
+  const base = { ...scannerEnv(dir, f.broker.url), HIVE_SCANNER_AGENT_CMD: agent };
+  const leaked = 'FAKE-LEAKED-VALUE-not-a-secret';
+  const worker = path.join(BIN, 'scanner-worker.sh');
+
+  for (const [name, extra] of [
+    ['GH_TOKEN', { GH_TOKEN: leaked }],
+    ['HIVE_SCANNER_TOKEN', { HIVE_SCANNER_TOKEN: leaked }],
+    ['GITHUB_TOKEN', { GITHUB_TOKEN: leaked }],
+    ['ANTHROPIC_API_KEY', { ANTHROPIC_API_KEY: leaked }],
+    ['HIVE_CLANKER_BROKER_URL', { HIVE_CLANKER_BROKER_URL: `http://user:${leaked}@127.0.0.1:1` }],
+  ]) {
+    const got = await run('bash', [worker, 'run', '--once'], { ...base, ...extra });
+    assert.equal(got.status, 78, `${name}: exit ${got.status}\n${got.stderr}`);
+    assert.match(got.stderr, new RegExp(name));
+    assert.match(got.stderr, /fail closed/);
+    assert.ok(!(got.stdout + got.stderr).includes(leaked), `${name}: the refusal printed the value`);
+  }
+  const role = await run('bash', [worker, 'run', '--once'], { ...base, HIVE_SCANNER_ROLE: 'adjudicator' });
+  assert.equal(role.status, 78, role.stderr);
+  assert.match(role.stderr, /role scanner only/);
+
+  const tokenFile = path.join(base.HOME, '.config', 'hive', 'scanner-token');
+  fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+  fs.writeFileSync(tokenFile, `${leaked}\n`);
+  const filed = await run('bash', [worker, 'run', '--once'], base);
+  assert.equal(filed.status, 78);
+  assert.match(filed.stderr, /scanner-token/);
+  assert.ok(!fs.existsSync(ran), 'a refused worker still ran the agent');
+  assert.equal(f.hive.seen.length, 0);
   fs.rmSync(dir, { recursive: true, force: true });
 });

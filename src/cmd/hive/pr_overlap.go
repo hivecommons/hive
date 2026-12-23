@@ -60,6 +60,9 @@ func prOverlapPolicy(cfg config.PROverlapAutoMergeConfig) automerge.PROverlapPol
 type prOverlapDashSource struct {
 	store *proverlap.Store
 	cfg   func() config.PROverlapAutoMergeConfig
+	// hub resolves hub.priority_items for the train order's starvation
+	// guard (ordinary_after); nil keeps the plain sort.
+	hub func() config.HubConfig
 }
 
 // prOverlapTime is t for the wire, nil when unset.
@@ -68,6 +71,15 @@ func prOverlapTime(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+// ordinaryAfter is hub.priority_items.ordinary_after as the train order's
+// starvation guard; 0 (the plain sort) without a hub config.
+func (d prOverlapDashSource) ordinaryAfter() int {
+	if d.hub == nil {
+		return 0
+	}
+	return d.hub().PriorityItemsOrdinaryAfter()
 }
 
 // HeadOverlaps implements dashboard.HeadOverlapSource.
@@ -90,6 +102,11 @@ func (d prOverlapDashSource) HeadOverlaps(repo string, prs []dashboard.HeadOverl
 		AdjacentLines:                cfg.EffectiveAdjacentLines(),
 		GroupBy:                      cfg.EffectiveGroupBy(),
 		ConsolidationMinFileSharePct: cfg.EffectiveConsolidationMinFileSharePct(),
+		// The starvation guard the hand-out lanes use (hub.priority_items.
+		// ordinary_after): among a train's not-ready members one ordinary
+		// member follows every ordinaryAfter priority ones
+		// (hivecommons/hive#26260).
+		OrdinaryAfter: d.ordinaryAfter(),
 		Standing: func(number int) proverlap.Standing {
 			pr := facts[number]
 			return proverlap.Standing{Ready: pr.Ready, Priority: pr.Priority, CreatedAt: pr.CreatedAt, Issues: pr.Issues, AuthorKind: pr.AuthorKind}
