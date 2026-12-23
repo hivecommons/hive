@@ -1632,6 +1632,41 @@ owner per canonical repository and destination branch**, across App,
 trusted-author and contributor lanes. Repository names are case-insensitive;
 branch names remain case-sensitive. Unrelated destinations progress independently.
 
+The same holds for a repository whose base branch **GitHub** requires
+up-to-date branches for, without listing it
+(`auto_merge.branch_updates.merge_ready_only_on_strict_base`, default on,
+[#26219](https://github.com/hivecommons/hive/issues/26219)). GitHub reports a
+pull request `behind` only for such a base, so the first `behind` answer a
+lane reads puts the repository under this section's rules for an hour. While
+it is under the rule the lanes no longer ask, so later `behind` answers do
+not renew the note: it runs out after an hour and the next `behind` answer a
+lane reads puts the repository back under the rule within the same
+evaluation, so only a base that stopped requiring up-to-date branches (or
+one with nothing open against it) drops out. The rule outranks
+`auto_merge.skip_current_base`: GitHub itself refuses the stale head, so a
+repository opted out of the current-base gate by list is still gated once
+one of its pull requests is reported `behind`; setting
+`auto_merge.branch_updates.merge_ready_only_on_strict_base: false` is what
+restores the opt-out. Only one pull request can merge per tip of such a
+base: each merge leaves every other open pull request behind again, so an
+update for anything but the next pull request to merge buys a CI run that is
+thrown away. Before, the lanes updated every behind pull request they listed,
+newest first and reviewed or not, and approved pull requests at the back of
+the list waited behind a spent budget. Now a behind pull request there is
+updated only once it is approved and green, one per base at a time, and the
+others wait in the order they became ready (the sweep evaluates the pull
+requests already waiting for an update first, longest-open first). Three
+details differ from a listed repository, all because GitHub itself refuses
+the stale head: a head the App cannot update parks instead of merging as
+tested, a changelog-only base move still refreshes, and a ready successor
+never passes the preparing head.
+
+Each lane's updates are also bounded per repository and sweep by
+`auto_merge.branch_updates.max_per_repo_per_sweep` (default 5); a pull
+request past it waits as `behind-update-budget-exhausted`. The merge train's
+update of a front-merged sibling is not counted: it is the train's own
+overlap repair, not a lane's behind update.
+
 A behind head enters final preparation only after its existing CI, review
 and lane admission gates pass, **without first requiring an up-to-date base**.
 The owner refreshes with an expected-head SHA and then waits for CI and review
@@ -1949,6 +1984,126 @@ header counts seated members only — a candidate or an ejected row never
 adds to "merge train · N PRs" — and a seated row always reads its seat
 ("Merge train · 2nd of 2 · behind #15771"); "checking now" is said only
 of the PR the sweep is evaluating at that moment.
+
+**A seat survives the hive's own base update**
+([#26252](https://github.com/hivecommons/hive/issues/26252)). The head move
+that ejects a member is a push by someone else. When the lane itself brings
+a seated head up to date with its base (the front it found `behind`, or the
+members the train updates after the front merges), the seat follows the
+refreshed head and keeps its place while CI runs on it, for at most 30
+minutes after the update. The members behind it keep waiting and are not
+updated in turn. A red check, a review owed on the refreshed head, another
+push, or CI still running past that window ejects it with that reason, as
+above. Before this, on a base branch that requires up-to-date branches,
+where every front is behind after any merge, each sweep updated the front,
+ejected it as `head-moved` on the next one and handed the front to the next
+member, which was behind too: the train rotated one update and one CI run
+per sweep and nothing merged, and the refreshed head, green and current,
+was held as `merge-train:admitted#N` behind a front that could not merge.
+
+### Merge trains seen early: every open head compared
+
+The merge train above starts at the merge queue: a pull request has a place
+in it only once it is green and approved. `auto_merge.pr_overlap.*`
+([#26250](https://github.com/hivecommons/hive/issues/26250)) compares the
+heads of **all** open pull requests of a repository as soon as each head is
+listed, so the same trains are visible while their members are still at CI or
+review. It reads and reports. It changes no merge gate, no review gate and
+no hand-out; the lanes merge exactly as before.
+
+**Cost: one read per head, none per pair.** Each automerge lane pass reports
+every pull request it lists to the comparison (`observePROverlap` in
+`src/pkg/github/automerge/automerge_pr_overlap.go`). For a head it has not
+compared it reads `GET /pulls/{n}/files` once, at most
+`max_file_reads_per_pass` (default 10) per pass and repository. That is the
+read the merge-train planner makes, and the two share it through the
+planner's per-head cache. The answer carries each changed path and its
+patch; the hunk headers of the patch are the base-side line ranges. Heads
+are then related in memory through an index from path to the heads that
+change it (`pkg/proverlap`). A repository with 100 open pull requests costs
+100 reads once, spread over ten passes, and one read per push afterwards.
+
+**Three levels.** Two heads on the same base relate at the strongest of:
+
+| Level | Meaning | Predicts a rebase |
+| --- | --- | --- |
+| `same-lines` | They change the same lines of a file, or lines within `adjacent_lines` (default 3) of each other. | Yes: git cannot merge both, so the one that merges second must rebase. Line numbers are counted against each pull request's own merge base, so the answer is off when the base gained lines in that file between the two. |
+| `same-file-unknown-lines` | Same file, and the hunks of one side are not known: a binary file, a patch too large for the API to return, the old path of a rename. | Possibly. |
+| `same-file` | Same file, hunks apart. | No. Git merges both; on a base that requires up-to-date branches the second needs a branch update, not a rebase. |
+
+A trial merge (`git merge-tree`) is the only exact answer and is not made
+here: the hive keeps no local mirror of the repositories it watches.
+
+**Merge trains.** A merge train is a set of pull requests on one base
+connected by these relations: the connected components of the relation
+`group_by` selects (`lines`, the default: the two levels that can force a
+rebase; `files`: all three). Pull requests with disjoint file sets are in
+separate trains, and a repository has as many trains as it has such sets. A
+new pull request that relates to members of two trains joins them into one,
+which keeps the lower id; when a merge or a push removes the only relation
+between two parts of a train they are two trains again on the next
+evaluation. A pull request that relates to no other is in no train and
+waits behind nothing. A train's id is `<base>#<lowest member number>`.
+
+**Order.** The members of a train, and the trains among themselves by their
+fronts, are ordered by one rule:
+
+1. a member at the merge gate on its current head (stage 080 or beyond, not
+   under repair, checks not red) before one that is not: it needs no rework,
+   and merging it first costs no extra head;
+2. a priority item before an ordinary one;
+3. the older pull request before the newer;
+4. the lower number.
+
+"Priority item" is the hive's one definition
+(`github.PriorityItemClassifier`,
+[#26224](https://github.com/hivecommons/hive/issues/26224): starred by a user
+whose stars count, opened by a listed end user, or carrying a high-priority
+label). The three reasons are one class: a starred item and an end-user item
+rank the same and the older goes first. The order is recomputed on every
+stage-tracker build, so a new star, a label change, a merge or a close is
+reflected on the next one.
+
+**What a row says.** `head_overlap` on the PR row of `GET /api/stage-tracker`
+names the pull requests it overlaps with and at which level, its position in
+its train, the members ahead whose merge will (`rebase_after`) or may
+(`may_rebase_after`) force it to rebase, and the members behind that its own
+merge will force to rebase (`forces_rebase_of`). `note` says the same in one
+line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
+will require this PR to rebase".
+
+**Measuring a train.** The comparison counts, per pull request, the heads the
+hive has listed for it (`heads`), how many of those followed the merge of a
+pull request changing the same lines (`sibling_rebases`), and when the first
+head was listed (`first_head_at`). When a pull request merges, these become
+one outcome, kept for 14 days. The payload's
+`head_overlap.repos[].merged_in_train` and `merged_solo` give, for the pull
+requests merged out of a train and for the rest: how many merged, their mean
+heads per pull request, the rebases sibling merges caused, and the mean
+minutes from first head to merge. These are the hive's own counts: a head
+pushed and replaced between two lane passes is not counted, and the minutes
+are wall-clock time, not runner minutes.
+
+**Consolidation signal.** Each train carries `consolidation`: the number of
+members, the files they change between them and how many of those two or
+more members change (`shared_file_share_pct`), how many member pairs change
+the same lines, the issues every member closes, the author kind every
+member has, and `trial_merge` (`not-run`: no trial merge of the members
+together is made). `candidate` is true when every member closes the same
+issue, or every member has the same kind of author and at least
+`consolidation_min_file_share_pct` (default 50) of the train's files are
+shared. It is a signal for a person. The hive does not consolidate, close
+or retarget pull requests because of it.
+
+**Limits.** Repositories with auto-merge off are not compared, because no
+lane lists them. A file list longer than 300 files is cut there and the row
+says `truncated`. Nothing yet acts on the order: which member is reworked,
+rebased or updated first is unchanged
+([#26258](https://github.com/hivecommons/hive/issues/26258),
+[#26263](https://github.com/hivecommons/hive/issues/26263)). The board's
+drawing of these fields is
+[#26260](https://github.com/hivecommons/hive/issues/26260); trial merges are
+[#26264](https://github.com/hivecommons/hive/issues/26264).
 
 ### Trusted-author auto-merge
 

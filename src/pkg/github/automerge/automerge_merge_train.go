@@ -14,6 +14,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/proverlap"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -155,6 +156,11 @@ type mergeTrainMember struct {
 	// that left the train and came back ready rides at the back
 	// (hivecommons/hive#15825).
 	SeatedSince time.Time
+	// Refreshing marks a seated head the hive itself brought up to date
+	// with its base, with CI still running on the refresh: it keeps its
+	// seat and its place instead of being ejected for the head move
+	// (hivecommons/hive#26252, automerge_merge_train_refresh.go).
+	Refreshing bool
 }
 
 // mergeTrainSeated reports whether a member may take a train seat: items
@@ -163,9 +169,10 @@ type mergeTrainMember struct {
 // head the lane last saw ready — green on the current head, every
 // required verdict recorded for it, mergeable — rides; the rest are
 // candidates: they share the train's files but hold no position and never
-// front it.
+// front it. A seated head the hive refreshed onto its base rides on while
+// CI runs on the refresh (Refreshing, hivecommons/hive#26252).
 func mergeTrainSeated(m mergeTrainMember) bool {
-	return !m.Blocked && m.Readiness == mergeTrainReadinessReady
+	return !m.Blocked && (m.Readiness == mergeTrainReadinessReady || m.Refreshing)
 }
 
 // Readiness tiers. The zero value is unknown; mergeTrainReadinessRank
@@ -539,6 +546,7 @@ func mergeTrainCandidate(prefilterReason string) bool {
 // train, so a failed read never blocks a merge the lane would have made.
 func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, repo string, prs []*gh.PullRequest, prefilter func(*gh.PullRequest) string) *mergeTrainPlan {
 	plan := &mergeTrainPlan{lane: lane, displayRepo: displayRepo, owner: owner, repo: repo, byNumber: map[int]*mergeTrainGroup{}, candidates: map[int]*mergeTrainGroup{}}
+	c.observePROverlap(ctx, displayRepo, owner, repo, prs)
 	if !c.mergeTrainPolicyNow().Enabled || c == nil || c.gh == nil || c.observeOnly {
 		return plan
 	}
@@ -635,11 +643,20 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 			m.Number = 0
 		}
 	}
+	seatNow := c.mergeTrainClock()
 	for i := range members {
 		m := &members[i]
-		if seat, ok := c.mergeTrainSeatFor(lane, owner, repo, m.Number); ok && seat.sha == m.HeadSHA {
+		seat, ok := c.mergeTrainSeatFor(lane, owner, repo, m.Number)
+		if !ok {
+			continue
+		}
+		// The hive's own base update of the seated head keeps the seat
+		// (hivecommons/hive#26252); any other head move gives it up.
+		carried := mergeTrainSeatCarried(seat, m.HeadSHA, seatNow)
+		if seat.sha == m.HeadSHA || carried {
 			m.SeatedSince = seat.since
 		}
+		m.Refreshing = carried && c.mergeTrainRefreshPending(lane, owner, repo, m.Number, m.HeadSHA)
 	}
 	plan.groups = groupMergeTrains(members)
 	for i := range plan.groups {
@@ -713,47 +730,20 @@ func (c *Engine) mergeTrainSkipLogged(owner, repo, displayRepo string, number in
 	}
 }
 
-// mergeTrainFiles lists a PR's changed paths, cached by head SHA.
+// mergeTrainFiles lists a PR's changed paths, cached by head SHA
+// (mergeTrainHeadFiles, automerge_pr_overlap.go).
 func (c *Engine) mergeTrainFiles(ctx context.Context, owner, repo string, number int, headSHA string) ([]string, error) {
-	key := owner + "/" + repo + "#" + strconv.Itoa(number)
-	c.mergeTrainMu.Lock()
-	if c.mergeTrainFilesCache == nil {
-		c.mergeTrainFilesCache = map[string]mergeTrainFilesEntry{}
-	}
-	if e, ok := c.mergeTrainFilesCache[key]; ok && e.sha == headSHA {
-		c.mergeTrainMu.Unlock()
-		return e.files, nil
-	}
-	c.mergeTrainMu.Unlock()
-	var files []string
-	opts := &gh.ListOptions{PerPage: 100}
-	for page := 0; page < mergeTrainFilesPages; page++ {
-		list, resp, err := c.gh.PullRequests.ListFiles(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), owner, repo, number, opts)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range list {
-			if name := f.GetFilename(); name != "" {
-				files = append(files, name)
-			}
-			if prev := f.GetPreviousFilename(); prev != "" {
-				files = append(files, prev)
-			}
-		}
-		if resp == nil || resp.NextPage == 0 {
-			break
-		}
-		opts.Page = resp.NextPage
-	}
-	c.mergeTrainMu.Lock()
-	c.mergeTrainFilesCache[key] = mergeTrainFilesEntry{sha: headSHA, files: files}
-	c.mergeTrainMu.Unlock()
-	return files, nil
+	entry, err := c.mergeTrainHeadFiles(ctx, owner, repo, number, headSHA)
+	return entry.files, err
 }
 
 type mergeTrainFilesEntry struct {
 	sha   string
 	files []string
+	// changes and truncated feed the early head comparison
+	// (automerge_pr_overlap.go).
+	changes   []proverlap.FileChange
+	truncated bool
 }
 
 // logMergeTrainTransition logs one INFO line when a train's order changes
@@ -1034,12 +1024,21 @@ type mergeTrainState struct {
 	mergeTrainIssueWinners map[string]int
 	// mergeTrainNow is the planner's clock (tests inject one).
 	mergeTrainNow func() time.Time
+	// prOverlapPolicy and prOverlap are the early head comparison's policy
+	// and recorder (automerge_pr_overlap.go).
+	prOverlapPolicy func() PROverlapPolicy
+	prOverlap       PROverlapRecorder
 }
 
 // mergeTrainSeat is one PR's train seat: the head seated and since when.
+// refreshedFrom and refreshedAt record the hive's last base update of the
+// seated head (automerge_merge_train_refresh.go): the head it was updated
+// from and when.
 type mergeTrainSeat struct {
-	sha   string
-	since time.Time
+	sha           string
+	since         time.Time
+	refreshedFrom string
+	refreshedAt   time.Time
 }
 
 // Ejection reasons: why a seated member left the train
@@ -1134,7 +1133,13 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		key := mergeTrainVerdictKey(lane, owner, repo, n)
 		sha := g.members[n].HeadSHA
 		if seat, ok := c.mergeTrainSeats[key]; !ok || seat.sha != sha {
-			c.mergeTrainSeats[key] = mergeTrainSeat{sha: sha, since: now}
+			next := mergeTrainSeat{sha: sha, since: now}
+			if ok && mergeTrainSeatCarried(seat, sha, now) {
+				// The hive's refresh moved the head: the seat follows it
+				// and keeps its place (hivecommons/hive#26252).
+				next.since, next.refreshedFrom, next.refreshedAt = seat.since, seat.refreshedFrom, seat.refreshedAt
+			}
+			c.mergeTrainSeats[key] = next
 		}
 		seatedNow = append(seatedNow, n)
 	}
@@ -1158,8 +1163,12 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 // train itself dissolved (the front merged and one PR remains), so the PR
 // simply merges on its own.
 func (c *Engine) mergeTrainEjectWhyLocked(lane, owner, repo string, number int, sha string, seat mergeTrainSeat, pr *gh.PullRequest, plan *mergeTrainPlan) string {
+	// A head the hive's own refresh moved is ejected for what the lane
+	// found on the refresh (hivecommons/hive#26252); only when it found
+	// nothing to name does the move itself stand as the reason.
+	refreshed := sha != seat.sha && mergeTrainSeatRefreshMove(seat, sha)
 	switch {
-	case sha != seat.sha:
+	case sha != seat.sha && !refreshed:
 		return mergeTrainEjectHeadMoved
 	case mergeTrainDirty(pr.GetMergeableState()):
 		return mergeTrainEjectConflicting
@@ -1178,6 +1187,9 @@ func (c *Engine) mergeTrainEjectWhyLocked(lane, owner, repo string, number int, 
 	}
 	if c.mergeTrainUnderRepair(owner, repo, pr) != "" {
 		return mergeTrainEjectUnderRepair
+	}
+	if refreshed {
+		return mergeTrainEjectHeadMoved
 	}
 	if _, candidate := plan.candidates[number]; candidate {
 		return mergeTrainEjectVerdictOwed

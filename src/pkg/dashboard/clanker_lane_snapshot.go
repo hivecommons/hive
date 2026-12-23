@@ -265,7 +265,7 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	copy(items, page)
 	records := s.clankerLaneClaims().claimRecords(role)
 	for i := range items {
-		items[i].ClaimedBy, items[i].ClaimExpiresAt = "", time.Time{}
+		items[i].ClaimedBy, items[i].ClaimExpiresAt, items[i].residentFixer = "", time.Time{}, false
 		if claim, ok := records[items[i].ClaimKey]; ok {
 			items[i].ClaimedBy = claim.Holder
 			items[i].ClaimExpiresAt = claim.ExpiresAt
@@ -274,6 +274,10 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 			s.markFixQueueHolders(items[i : i+1])
 		}
 	}
+	// A PR the hive's resident fixer is working names that fixer, read live
+	// like the relay above: the snapshot is up to its TTL old, and the claim
+	// on such a row is refused as held (hivecommons/hive#26253).
+	s.markResidentFixerHolders(items)
 	withheld = snap.withheld
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]

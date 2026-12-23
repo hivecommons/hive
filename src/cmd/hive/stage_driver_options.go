@@ -169,6 +169,15 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	opts.HumanMergeOwnerApproval = func(repo string) bool { return cfg.AutoMerge.HumanMergeOwnerApprovalFor(repo) }
 	opts.HumanMergeRule = func() prstage.HumanMergeRule { return humanMergeRuleFor(cfg) }
 	opts.RequireCurrentBase = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseFor(repo) }
+	// Branch updates (#26219): the per-repository budget, and the
+	// current-base discipline on a base GitHub requires up-to-date branches
+	// for. Read on every evaluation so a reload applies.
+	opts.BranchUpdates = func() automerge.BranchUpdatePolicy {
+		return automerge.BranchUpdatePolicy{
+			MaxPerRepoPerSweep:         cfg.AutoMerge.BranchUpdates.EffectiveMaxPerRepoPerSweep(),
+			MergeReadyOnlyOnStrictBase: cfg.AutoMerge.BranchUpdates.MergeReadyOnlyOnStrictBaseEnabled(),
+		}
+	}
 	opts.ReviewRequestChanges = func(repo string) bool { return cfg.RepoRequestsChanges(repo) }
 }
 
