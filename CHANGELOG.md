@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.369.2)
+
+### Fixed
+
+- The standby-configuration comments no longer claim the `standby:` block is unread: `src/pkg/config/standby.go` and `src/crux/config/agent_config.go` still described the S2 state ("NOTHING reads it to make a decision") long after manual dispatch, the qualified-count tile and automatic dispatch (#8633) shipped, so an operator reading the config source after S0–S8 landed got the opposite of the recorded truth. The comments now name where the block is read and where the per-lane `StandbyConfig` type lives ([#26053](https://github.com/hivecommons/hive/issues/26053)).
+
+## 2026-12-23 (v6.369.1)
+
+### Fixed
+
+- Activity monitor: the **Let hive decide** preview no longer sits on its skeleton while the hive reads the item from the forge one call after another. The plan's forge reads now run side by side (13 calls with 9 in flight took 0.61 s against a 150 ms forge where the same preview took 2.15 s for 14 sequential calls), every request for a row joins the one read in flight, and a kept plan is served for as long as the board still shows the row unchanged (head, labels, mergeability, CI, `updated_at`, stage reason; up to 5 minutes, was a flat 45 s), so a row whose state is already on the board is previewed with no forge call. The preview answers inside the new `decisions.delegate.preview_budget` (default 3s): past it the dialog says **GitHub is answering slowly. The hive is still reading…** and asks again while the read goes on, instead of waiting without a bound; a slow changed-files or author-permission read no longer holds the preview and is named as **Not read in time** (#26153).
+- A GitHub pacing refusal or 502/503/504 behind a worker route's 5xx answer (the review-verdict route's PR read, say) no longer files an `unclassified_error_repeated` fleet report; the error stays in local logs while the verdict client holds its review across the outage and redelivers (#26236).
+- Idle relay scanners are handed the PR rework their lane offers. A relay was only ever given actionable issues and fix-queue items, and the role-work lane's `rework_author_owned` rows are exactly the returned PRs that are not in the fix queue, so relays answered `no_matching_work` while the lane listed unclaimed rework (measured: 14 of 22 scanner relays idle, 53 unclaimed rows). With `contribute.relay_lane_rework` on (default) an idle relay with an issue-lane role is offered those rows as ordinary `fix-pr` tasks, under the existing one-fixer rule, push-access check, holds and the lane's own verdict. Another contributor's relay may take the rework over (`contribute.rework_takeover`, default on; the author's relays get first refusal for `contribute.rework_author_first_window`, 10m), and the board's `rework.actor` and row holder now name the contributor whose relay is working it. A relay that still gets nothing is told why in `filtered` (`rework_claimed`, `rework_cannot_push`, ...). The lost-delivery requeue limits are now settings: `contribute.rework_requeue_max` (3), `contribute.rework_requeue_interval` (15m), plus `contribute.relay_rework_max_handouts` (6) (#26249).
+
 ## 2026-12-23 (v6.369.0)
 
 ### Added
