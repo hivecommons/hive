@@ -529,6 +529,15 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, comment)
 			return
 		}
+		// An approval of an issue the board says needs a person, although no
+		// parking label is on it, is recorded the same way: the row offers
+		// Approve, so Approve must act.
+		if errors.Is(err, ghpkg.ErrIssueNotParked) {
+			if it, ok := s.stageTrackerItemFor(repoFull, number); ok && it.Kind == "issue" && it.Simple != nil && it.Simple.NeedsDecision {
+				s.handleUnparkedIssueDirection(ctx, w, repoFull, number, user, unparkedIssueApproval)
+				return
+			}
+		}
 		switch {
 		case errors.Is(err, ghpkg.ErrIssueNotParked):
 			jsonError(w, "issue is not waiting on a decision", http.StatusConflict)

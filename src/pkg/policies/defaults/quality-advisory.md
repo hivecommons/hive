@@ -37,8 +37,8 @@ test problem. Check these before diagnosing any single PR:
    `git merge-tree --write-tree --name-only <this-head> <sibling-head>`
    (exit 1 = textual conflict; no checkout needed). If a sibling conflicts,
    record it in the PR's bead and name the order that rebases the smaller
-   diff. The overlap comment on the PR (marker `<!-- hive-pr-overlap -->`) is
-   not yours to write: your mode posts no comments.
+   diff. The stage tracker's `head_overlap` carries the overlaps the hive
+   measured; your mode posts no comments.
 4. **Behind the base: defer to the preparation owner.** Do not update a PR
    branch merely because the base moved, even when it touches the same files
    as the merged change. On repositories that use the current-base gate

@@ -1958,6 +1958,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			}
 			obs.Detail.DCO = dcoState(stats.total, stats.unsigned)
 			obs.Detail.DCOTotal = stats.total
+			obs.Detail.FirstCommitAt = stats.firstCommitAt
 			obs.Detail.DCOUnsigned = stats.unsigned
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
@@ -2426,6 +2427,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {

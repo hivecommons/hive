@@ -56,6 +56,18 @@ func prOverlapPolicy(cfg config.PROverlapAutoMergeConfig) automerge.PROverlapPol
 	return automerge.PROverlapPolicy{Enabled: cfg.IsEnabled(), MaxFileReadsPerPass: cfg.EffectiveMaxFileReadsPerPass()}
 }
 
+// prOverlapAnalyzeOptions is the comparison's own reading of
+// auto_merge.pr_overlap: the gap, the grouping and the consolidation share
+// the tracker's answer and the trial-merge pass both use. The standing and
+// the trial hooks are the caller's.
+func prOverlapAnalyzeOptions(cfg config.PROverlapAutoMergeConfig) proverlap.Options {
+	return proverlap.Options{
+		AdjacentLines:                cfg.EffectiveAdjacentLines(),
+		GroupBy:                      cfg.EffectiveGroupBy(),
+		ConsolidationMinFileSharePct: cfg.EffectiveConsolidationMinFileSharePct(),
+	}
+}
+
 // prOverlapDashSource adapts the store to dashboard.HeadOverlapSource.
 type prOverlapDashSource struct {
 	store *proverlap.Store
@@ -98,19 +110,43 @@ func (d prOverlapDashSource) HeadOverlaps(repo string, prs []dashboard.HeadOverl
 		facts[pr.Number] = pr
 		want[pr.Number] = pr.Head
 	}
-	opts := proverlap.Options{
-		AdjacentLines:                cfg.EffectiveAdjacentLines(),
-		GroupBy:                      cfg.EffectiveGroupBy(),
-		ConsolidationMinFileSharePct: cfg.EffectiveConsolidationMinFileSharePct(),
-		// The starvation guard the hand-out lanes use (hub.priority_items.
-		// ordinary_after): among a train's not-ready members one ordinary
-		// member follows every ordinaryAfter priority ones
-		// (hivecommons/hive#26260).
-		OrdinaryAfter: d.ordinaryAfter(),
-		Standing: func(number int) proverlap.Standing {
-			pr := facts[number]
-			return proverlap.Standing{Ready: pr.Ready, Priority: pr.Priority, CreatedAt: pr.CreatedAt, Issues: pr.Issues, AuthorKind: pr.AuthorKind}
-		},
+	opts := prOverlapAnalyzeOptions(cfg)
+	// The starvation guard the hand-out lanes use (hub.priority_items.
+	// ordinary_after), hivecommons/hive#26260.
+	opts.OrdinaryAfter = d.ordinaryAfter()
+	opts.Standing = func(number int) proverlap.Standing {
+		pr := facts[number]
+		return proverlap.Standing{Ready: pr.Ready, Priority: pr.Priority, CreatedAt: pr.CreatedAt, Issues: pr.Issues, AuthorKind: pr.AuthorKind}
+	}
+	// The trial merges the pass measured, against the base tip the mirror
+	// last fetched: exact where they exist, prediction elsewhere.
+	opts.TrialMerge = func(a, b int) (bool, bool) {
+		fa, fb := facts[a], facts[b]
+		if fa.Head == "" || fb.Head == "" || fa.Base != fb.Base {
+			return false, false
+		}
+		tip, ok := d.store.BaseTip(repo, fa.Base)
+		if !ok {
+			return false, false
+		}
+		t, ok := d.store.PairTrial(repo, tip.SHA, fa.Head, fb.Head)
+		return t.Conflict, ok
+	}
+	opts.TrainTrial = func(members []int) (bool, bool) {
+		if len(members) == 0 {
+			return false, false
+		}
+		base := facts[members[0]].Base
+		tip, ok := d.store.BaseTip(repo, base)
+		if !ok {
+			return false, false
+		}
+		memberSHAs := make(map[int]string, len(members))
+		for _, n := range members {
+			memberSHAs[n] = facts[n].Head
+		}
+		t, ok := d.store.TrainTrial(repo, tip.SHA, memberSHAs)
+		return t.Conflict, ok
 	}
 	for _, m := range merged {
 		if _, open := want[m.Number]; !open {
@@ -151,7 +187,7 @@ func (d prOverlapDashSource) HeadOverlaps(repo string, prs []dashboard.HeadOverl
 			if len(files) > prOverlapFilesShown {
 				files = files[:prOverlapFilesShown]
 			}
-			row.With = append(row.With, dashboard.StageTrackerHeadOverlapPair{Number: pair.With, Level: pair.Level, Files: append([]string(nil), files...), FilesTotal: len(pair.Files)})
+			row.With = append(row.With, dashboard.StageTrackerHeadOverlapPair{Number: pair.With, Level: pair.Level, Measured: pair.Measured, Files: append([]string(nil), files...), FilesTotal: len(pair.Files)})
 		}
 		if pr.Train != nil {
 			row.Train = &dashboard.StageTrackerHeadOverlapSeat{ID: pr.Train.ID, Position: pr.Train.Position, Size: pr.Train.Size, ConsolidationCandidate: candidates[pr.Train.ID]}

@@ -388,10 +388,10 @@ type clankerRoleWorkResponse struct {
 	// read per request and are not. Absent on the review and CI lanes.
 	LaneSnapshotAt time.Time `json:"lane_snapshot_at,omitzero"`
 	// Rotation tells the caller where it stands in the contributor
-	// round-robin on an issue lane (hivecommons/hive#26265): whose turn it
-	// is, whether this listing registered the caller's worker as waiting,
-	// and how soon to list again. Absent when the round-robin is off and on
-	// the review and CI lanes.
+	// round-robin on an issue lane (hivecommons/hive#26265) or the reviewer
+	// lane (hivecommons/hive#26271): whose turn it is, whether this listing
+	// registered the caller's worker as waiting, and how soon to list
+	// again. Absent when the round-robin is off and on the CI lane.
 	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
 }
 
@@ -1755,6 +1755,10 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = offerableTotal + withheldTotal
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
+		// A reviewer worker that lists with its instance is idle and asking
+		// (hivecommons/hive#26271): that is what makes its contributor count
+		// in the round-robin on this lane too.
+		resp.Rotation = s.laneReviewRotationAsk(role, username, r.URL.Query().Get("instance"), time.Now())
 	case clankerLaneAdjudication:
 		// A dormant lane answers 200 with nothing and says why: the role is
 		// real and granted, the hive's level is what keeps it idle.
@@ -2964,7 +2968,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
 	// "who is next" of its own: every worker lists the same rows and the
 	// first claim used to win, so the login with the most workers took
-	// nearly everything. A new claim on an issue lane is granted only when
+	// nearly everything. A new claim on an issue lane or the reviewer lane
+	// (hivecommons/hive#26271) is granted only when
 	// it is the caller's contributor's turn; otherwise it is answered
 	// `withheld` with the reason, and the turn passes on by itself at
 	// contribute.round_robin_turn_pass_after. A renewal of the caller's own
@@ -2972,10 +2977,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	var turnItem rotationItem
 	turn := rotationVerdict{}
 	rotated := false
-	if lane.Kind == clankerLaneIssues {
+	if lane.Kind == clankerLaneIssues || lane.Kind == clankerLaneReviewQueue {
 		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
 			rotated = true
-			turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			if lane.Kind == clankerLaneReviewQueue {
+				// A review is never kept for the pull request's author
+				// (hivecommons/hive#26271).
+				turnItem = s.laneReviewRotationItem(canonicalRepo, req.Number)
+			} else {
+				turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			}
 			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
 		}
 	}

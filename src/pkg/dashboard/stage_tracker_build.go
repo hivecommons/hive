@@ -165,6 +165,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
 		}
 		if hasRec && rec.LabelsSuppressed && rec.Stage != stagelabels.None {
 			it.LabelsSuppressed = nonEmpty(rec.LabelsSuppressedReason, "write-back gate")
@@ -461,7 +462,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {
-			applyStageTrackerNew(&it, stageTrackerNewState(it, ok, issueFilter, status.Governor, sweep, now))
+			applyStageTrackerIssueNew(&it, ok, issueFilter, status.Governor, sweep, now)
 		}
 		if it.Stage == trackerNumberClaimed {
 			it.ClaimantKind = s.stageTrackerClaimantKind(repoName, issue.Number)
@@ -871,6 +872,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveHumanAttention(resp.Items)
 	stageTrackerResolveHumanGates(resp.Items, now)
 	stageTrackerResolveMergeBlockers(resp.Items)
+	s.stageTrackerApplyConsistency(&resp)
 	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	// Identity facts (relay id, tier, live role/admission, current load) are

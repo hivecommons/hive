@@ -451,7 +451,12 @@ in order: **triage** (reporter gate, skipped for admitted reporters and the
 hive's own filings) → **actionable** (`010`, written by the stage-label pass)
 → **claimed** (`020`, the scanner). `triage/accepted` plus `help wanted` on
 a human-filed issue is actionable work at every level: once the label lands
-the next pass writes `010` and the scanner may claim it. The dashboard
+the next pass writes `010` and the scanner may claim it. An issue the hive
+marked likely done (`hive/likely-done` without `hive/verified-open`) never
+reads `000-new`: the stage engine leaves it without a stage on purpose
+while its merged pull request awaits a person's confirmation, and its row
+says that instead ([#26579](https://github.com/hivecommons/hive/issues/26579)).
+The dashboard
 legend is in [dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor).
 
 `000-new` lasts one pass for an ordinary pull request, not several: when no

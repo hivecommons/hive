@@ -263,8 +263,15 @@ func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnH
 		}
 		out.Items = append(out.Items, StageTrackerWaitingItem{Repo: it.Repo, Number: it.Number, Type: it.Kind, Kind: it.WaitKind, Since: stageTrackerWaitSince(*it), Who: whos[i]})
 	}
-	sort.SliceStable(out.Items, func(a, b int) bool {
-		sa, sb := out.Items[a].Since, out.Items[b].Since
+	stageTrackerSortWaiting(out.Items)
+	out.Count = len(out.Items)
+	return out
+}
+
+// stageTrackerSortWaiting orders waits longest first, undated ones last.
+func stageTrackerSortWaiting(items []StageTrackerWaitingItem) {
+	sort.SliceStable(items, func(a, b int) bool {
+		sa, sb := items[a].Since, items[b].Since
 		switch {
 		case sa == nil && sb == nil:
 			return false
@@ -275,8 +282,6 @@ func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnH
 		}
 		return sa.Before(*sb)
 	})
-	out.Count = len(out.Items)
-	return out
 }
 
 // stageTrackerDecidedHeldByMergeGate reports a row whose recorded decision
