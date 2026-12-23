@@ -37,6 +37,8 @@ const STATUS_FILE = process.env.HIVE_HEADLESS_STATUS_FILE || '/tmp/clanker-relay
 const POLL_MS = positiveInt('HIVE_CLANKER_TASK_POLL_MS', 5000);
 const CANCEL_POLL_MS = positiveInt('HIVE_CLANKER_TASK_CANCEL_POLL_MS', 10000);
 const MAX_OUTPUT_BYTES = positiveInt('HIVE_RELAY_MAX_OUTPUT_BYTES', 16 * 1024 * 1024);
+// The relay reads a result body under its output cap + 1MiB; stay inside it.
+const RESULT_OVERHEAD_BYTES = 512 * 1024;
 const RESULT_RETRIES = 5;
 const RESULT_RETRY_MS = 2000;
 const CLONE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -217,7 +219,10 @@ async function runOne(bundle) {
   if (checkout) installRepoToolchain(checkout);
   writeKnowledge(bundle.knowledge);
 
-  const output = boundedCapture(MAX_OUTPUT_BYTES);
+  // The relay's cap travels with the claim; the env is only the fallback.
+  const outputCap = Number.isFinite(bundle.max_output_bytes) && bundle.max_output_bytes > 0
+    ? bundle.max_output_bytes : MAX_OUTPUT_BYTES;
+  const output = boundedCapture(outputCap);
   let child = null;
   let timedOut = false;
   let startupTimedOut = false;
@@ -242,17 +247,31 @@ async function runOne(bundle) {
     if (cancelTimer) clearInterval(cancelTimer);
     if (timeoutTimer) clearTimeout(timeoutTimer);
     if (startupTimer) clearTimeout(startupTimer);
-    const body = {
+    const buildBody = (text) => ({
       task_id: taskId,
       task_gen: bundle.task_gen,
       code: code === undefined ? null : code,
       signal: signal || null,
       timed_out: timedOut || startupTimedOut,
       spawn_error: spawnError ? spawnError.message : null,
-      output: output.truncated()
-        ? `[clanker-relay-task: captured output truncated to the last ${MAX_OUTPUT_BYTES} bytes]\n${output.text()}`
-        : output.text(),
-    };
+      output: text,
+    });
+    // JSON escaping expands the text (newline, quote, backslash x2, ESC x6),
+    // and the relay reads the result under its own cap plus 1MiB: fit the
+    // ESCAPED body under that, dropping the oldest output first.
+    const wireBudget = outputCap + RESULT_OVERHEAD_BYTES;
+    let outText = output.truncated()
+      ? `[clanker-relay-task: captured output truncated to the last ${outputCap} bytes]\n${output.text()}`
+      : output.text();
+    let body = buildBody(outText);
+    let wireSize = Buffer.byteLength(JSON.stringify(body));
+    while (wireSize > wireBudget && outText.length > 0) {
+      const keep = Math.max(0, Math.floor(outText.length * (wireBudget / wireSize) * 0.9));
+      outText = `[clanker-relay-task: output trimmed to fit the relay's result limit]\n${outText.slice(outText.length - keep)}`;
+      body = buildBody(outText);
+      wireSize = Buffer.byteLength(JSON.stringify(body));
+      if (keep === 0) break;
+    }
     // The result must land: without it the relay's watchdog fails the task
     // after the grace window, so a transient broker hiccup is retried, and
     // only a real outage gives the task back the slow way.

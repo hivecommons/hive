@@ -175,8 +175,11 @@ wildcards. Do not unset it: a farm that walks the hive's whole reviewer lane
 while the broker refuses claims for unlisted repos never gets past them.
 
 The broker pod's own settings (the keys of its ConfigMap, read by
-`bin/clanker-broker.js`) are `HIVE_BROKER_ROLE` (`reviewer`, or `scanner` for
-the [brokered scanner worker](#the-brokered-scanner-worker)),
+`bin/clanker-broker.js`) are `HIVE_BROKER_ROLE` (`reviewer`, `scanner` for
+the [brokered scanner worker](#the-brokered-scanner-worker), or `relay` for the
+brokered contributor relay's task pod), `HIVE_BROKER_RELAY_URL` (relay role only,
+required: the relay's task API, e.g. `http://127.0.0.1:8388`; the broker refuses to
+start without it),
 `HIVE_BROKER_PUSH_PREFIX` (scanner only), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
 (`0.0.0.0:8377`), `HIVE_BROKER_HIVE_URL`, `HIVE_BROKER_MODEL_URL`,
 `HIVE_BROKER_MODEL_AUTH`, `HIVE_BROKER_GITHUB_API_URL`

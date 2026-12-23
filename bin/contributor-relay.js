@@ -6611,7 +6611,9 @@ function detectCapabilities() {
   // HIVE_EVAL_OPT_IN=1, so the hub offers eval work only to relays that
   // asked for it.
   const evalCaps = evalCapabilities();
-  if (evalCaps) caps.eval = evalCaps;
+  // A remote-task relay runs no CLI beside itself (the eval sandbox needs one),
+  // so it must not ask the hub for eval work it would only decline.
+  if (evalCaps && !REMOTE_TASKS) caps.eval = evalCaps;
   cachedCapabilities = caps;
   return caps;
 }
@@ -11706,6 +11708,17 @@ function remoteTaskBundle(task, built, prompt) {
     env.HIVE_PLAIN_TEXT_AGENT_FOOTER = task.plain_text_agent_footer === true ? 'true' : 'false';
   }
   if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) env.LLM_MODEL = MODEL;
+  // The task pod's HOME is a fresh emptyDir with no git config, so without an
+  // identity its first commit fails ("Author identity unknown") and the agent
+  // picks one of its own. Same noreply form bin/lib/git-identity.sh uses; the
+  // relay does not know the numeric GitHub id, so the login-only form.
+  if (/^[A-Za-z0-9](-?[A-Za-z0-9])*$/.test(CONTRIBUTOR_LOGIN) && CONTRIBUTOR_LOGIN !== 'unknown') {
+    const email = `${CONTRIBUTOR_LOGIN}@users.noreply.github.com`;
+    env.GIT_AUTHOR_NAME = CONTRIBUTOR_LOGIN;
+    env.GIT_COMMITTER_NAME = CONTRIBUTOR_LOGIN;
+    env.GIT_AUTHOR_EMAIL = email;
+    env.GIT_COMMITTER_EMAIL = email;
+  }
   return {
     type: 'task',
     task_id: String(task.task_id),
@@ -11778,6 +11791,9 @@ function startRemoteTaskAPI() {
           if (remoteRun && remoteRun.ready && !remoteRun.claimed) {
             remoteRun.claimed = true;
             remoteRun.worker = worker;
+            // The pod's deadline runs from claim, so the backstop does too: a
+            // claim delayed past assignment+grace must not fail a live run.
+            rearmRemoteWatchdog(remoteRun);
             console.log(`Remote task ${remoteRun.task.task_id} claimed by ${worker}`);
             sendJson(res, 200, remoteRun.bundle);
           } else {
@@ -11788,10 +11804,18 @@ function startRemoteTaskAPI() {
           return;
         }
         if (route === 'POST /task/result') {
+          let oversize = false;
           const body = await readJsonBody(req, HEADLESS_MAX_OUTPUT_BYTES + (1024 * 1024)).catch((e) => {
             if (!e.tooLarge) throw e;
+            oversize = true;
             return null;
           });
+          if (oversize) {
+            // Not 409: the pod treats 409 as "the relay already ended it" and
+            // stops; 413 tells it to resend a smaller body.
+            sendJson(res, 413, { error: 'result body too large' });
+            return;
+          }
           const run = remoteRun;
           if (!run || !run.claimed || String(body && body.task_id) !== run.taskId ||
               String(body && body.task_gen) !== String(run.task.task_gen)) {
@@ -11852,6 +11876,18 @@ function stopRemoteTaskAPI() {
 // result POST that kept failing). The callbacks are runHeadlessTask's own
 // closures, so the report is judged by the same code that judges a local
 // child's exit.
+function rearmRemoteWatchdog(run) {
+  if (run.watchdog) clearTimeout(run.watchdog);
+  run.watchdog = setTimeout(() => {
+    if (remoteRun !== run) return;
+    remoteRun = null;
+    run.dispose();
+    clearRemoteTaskScope();
+    failCurrentTask(`the task pod never reported a result for ${run.task.task_id} (deadline plus ${Math.round(REMOTE_RESULT_GRACE_MS / 60000)}min grace)`, { kind: 'environment', failureReason: 'idle_timeout', skipCLI: true });
+  }, HEADLESS_TASK_TIMEOUT_MS + REMOTE_RESULT_GRACE_MS);
+  if (run.watchdog.unref) run.watchdog.unref();
+}
+
 function startRemoteHeadlessRun(task, built, prompt, hooks) {
   const run = {
     task,
@@ -11881,14 +11917,9 @@ function startRemoteHeadlessRun(task, built, prompt, hooks) {
     });
     // The task pod enforces timeout_ms itself; this is the backstop past it
     // and past the result-delivery grace, for a pod that never reports.
-    run.watchdog = setTimeout(() => {
-      if (remoteRun !== run) return;
-      remoteRun = null;
-      run.dispose();
-      clearRemoteTaskScope();
-      failCurrentTask(`the task pod never reported a result for ${task.task_id} (deadline plus ${Math.round(REMOTE_RESULT_GRACE_MS / 60000)}min grace)`, { kind: 'environment', failureReason: 'idle_timeout', skipCLI: true });
-    }, HEADLESS_TASK_TIMEOUT_MS + REMOTE_RESULT_GRACE_MS);
-    if (run.watchdog.unref) run.watchdog.unref();
+    // Re-armed at claim (rearmRemoteWatchdog); this one covers a pod that
+    // never claims at all.
+    rearmRemoteWatchdog(run);
   }, (e) => {
     if (remoteRun !== run) return;
     remoteRun = null;
@@ -11952,6 +11983,10 @@ function runHeadlessTask(task) {
   // Both budgets stop while `hivectl relay pause` holds the child frozen
   // (#24535): pausableTimer, registered in headlessTaskTimers.
   const timeout = pausableTimer(() => {
+    // Remote mode: the task pod enforces the deadline from CLAIM and reports a
+    // kill as signal SIGKILL; a clean exit inside its own deadline must not be
+    // failed because this assignment-based clock ran out first.
+    if (REMOTE_TASKS) return;
     timedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_TASK_TIMEOUT_MS);

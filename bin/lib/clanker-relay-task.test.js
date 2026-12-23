@@ -175,6 +175,28 @@ test('the runner claims a task, runs the relay\'s command and reports the exit',
   }
 });
 
+test('the runner honours the bundle output cap and fits the ESCAPED body under the relay\'s read limit', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-cap-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    const cap = 200 * 1024;
+    // ESC escapes to \u001b (6 bytes): a full capture would be ~1.2MB on the wire.
+    broker.state.bundle = mkBundle({
+      max_output_bytes: cap,
+      command: { bin: 'node', args: ['-e', "process.stdout.write('\\x1b'.repeat(400*1024))"] },
+    });
+    const result = await waitFor(() => broker.state.results[0], 'the capped result');
+    assert.equal(result.code, 0);
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) <= cap + 512 * 1024 + 4096, 'the result body exceeds the relay read limit');
+    assert.ok(result.output.includes('\x1b'), 'some output must survive the trim');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the runner enforces the CLI deadline the relay handed it, and reports the timeout', async () => {
   const broker = await fakeBroker();
   const dir = tmpDir('clanker-task-timeout-');
