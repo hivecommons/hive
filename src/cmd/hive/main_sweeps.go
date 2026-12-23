@@ -1534,6 +1534,9 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	applyStageDriverOptions(&opts, cfg, live, logger)
 	opts.ScanCommitClosingKeywords = true
+	// hub.priority_items: the same classifier the engine loop's merge train
+	// reads (TestStageDriversWirePriorityItems). Safe on a nil server.
+	opts.PriorityItems = dashSrv.PriorityItemClassifier
 	// hivecommons/hive#12436: the contribute hub is the stage-072 nudge sink
 	// (relay fix-pr tasks). Guarded so a nil hub never becomes a typed-nil
 	// interface.

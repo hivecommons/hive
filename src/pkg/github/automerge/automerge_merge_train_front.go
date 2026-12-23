@@ -159,16 +159,30 @@ const (
 )
 
 // mergeTrainPriorityClass is a pull request's class in the one train order:
-// lower leads. Every pull request is class 0 for now.
+// lower leads. A priority item under hub.priority_items (starred by a user
+// whose role counts, or carrying a high-priority label) is
+// mergeTrainClassPriority and every other pull request
+// mergeTrainClassOrdinary, from the hive's one classifier
+// (github.PriorityItemClassifier, Options.PriorityItems). With no
+// classifier, or hub.priority_items off, every pull request is ordinary and
+// the order is the one before the classes existed. The end-user reason is an
+// issue's and never applies to a pull request.
 //
-// TODO(hivecommons/hive#26260): return 0 for a priority item (starred by a
-// counted user, opened by a listed end user, or carrying a high-priority
-// label) and 1 for an ordinary one, from github.PriorityItemClassifier
-// (hivecommons/hive#26237). preparationTicketLess reads the class from the
-// ticket; mergeTrainSeatLess, the order of the ready-train seats, does not
-// read it yet.
+// preparationTicketLess, stackTicketLess and the stranded-queue turn read
+// the class. mergeTrainSeatLess, the order of the ready-train seats, does
+// not.
 func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest) int {
-	return 0
+	if c == nil || c.priorityItems == nil || pr == nil {
+		return mergeTrainClassOrdinary
+	}
+	classifier := c.priorityItems()
+	if !classifier.Active() {
+		return mergeTrainClassOrdinary
+	}
+	if len(classifier.Reasons(pr.GetNumber(), labelNames(pr.Labels), false, owner+"/"+repo)) > 0 {
+		return mergeTrainClassPriority
+	}
+	return mergeTrainClassOrdinary
 }
 
 // preparationTicketLess is the one order among members that are ready:

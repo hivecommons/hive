@@ -1740,10 +1740,11 @@ waiting. A new head clears that. It does not lose its age: the order among
 ready members is one comparator (`preparationTicketLess` in
 `automerge_merge_train_front.go`), the priority class first, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
-one call site, `mergeTrainPriorityClass`, which answers the same for every
-pull request until the shared priority classifier
-([#26237](https://github.com/hivecommons/hive/issues/26237)) is on this
-branch.
+one call site, `mergeTrainPriorityClass`: a pull request that is a priority
+item under `hub.priority_items` (starred by a user whose role counts, or
+carrying a high-priority label) leads an ordinary one, and with that setting
+off every pull request is the same class. The train has no
+`ordinary_after` guard.
 
 **Not every pull request is in a merge train.** A merge train is a set of
 pull requests whose changed files overlap. A pull request that overlaps no

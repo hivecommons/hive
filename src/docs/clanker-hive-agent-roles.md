@@ -714,7 +714,10 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. Not covered yet: the hive fixer's kick order and the merge and
+issue list. The merge train reads the mark too: among the ready pull requests
+waiting on a base, a priority item leads an ordinary one
+(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
+`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
 branch-update order do not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
