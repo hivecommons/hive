@@ -92,6 +92,11 @@ type PRVerification struct {
 	// token, hivecommons/hive#25717) reads it; every other check still failed
 	// closed.
 	AuthorMismatch bool
+	// NeverMerges is true when the PR cannot merge as it stands: it is a
+	// draft, or it has a do-not-merge label (prNeverMerges,
+	// hivecommons/hive#25907). The completion path copies it onto the claim
+	// it records, so a draft left by an ended task does not hold the issue.
+	NeverMerges bool
 }
 
 // VerifyReportedPR checks a client-reported PR URL against GitHub server-side
