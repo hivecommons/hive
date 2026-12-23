@@ -53,7 +53,7 @@ func seedWorkflowsFixVerdict(t *testing.T) {
 func TestPlanReviewDispatch_WorkflowFixGoesToWorkflowsCapableLane(t *testing.T) {
 	seedWorkflowsFixVerdict(t)
 	lister := &fakeChangedFilesLister{files: []string{".github/workflows/build.yml"}, known: true}
-	plan := planReviewDispatchWith(context.Background(), workflowsFixConfig("guide"), workflowsFixActionable(), nil, nil, lister, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), workflowsFixConfig("guide"), workflowsFixActionable(), nil, nil, lister, nil, restoreTestLogger())
 
 	if len(plan.FixKicks) != 1 {
 		t.Fatalf("fix kicks = %+v, want one", plan.FixKicks)
@@ -69,7 +69,7 @@ func TestPlanReviewDispatch_WorkflowFixGoesToWorkflowsCapableLane(t *testing.T) 
 func TestPlanReviewDispatch_NonWorkflowFixKeepsConfiguredFixer(t *testing.T) {
 	seedWorkflowsFixVerdict(t)
 	lister := &fakeChangedFilesLister{files: []string{"docs/build.md"}, known: true}
-	plan := planReviewDispatchWith(context.Background(), workflowsFixConfig("guide"), workflowsFixActionable(), nil, nil, lister, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), workflowsFixConfig("guide"), workflowsFixActionable(), nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.FixKicks) != 1 || plan.FixKicks[0].Agent != "guide" || plan.FixKicks[0].WorkflowsRouted {
 		t.Fatalf("fix kicks = %+v, want one unrouted kick to guide", plan.FixKicks)
 	}
@@ -77,7 +77,7 @@ func TestPlanReviewDispatch_NonWorkflowFixKeepsConfiguredFixer(t *testing.T) {
 	// A fixer that already pushes workflow files needs no file read.
 	seedWorkflowsFixVerdict(t)
 	lister = &fakeChangedFilesLister{files: []string{".github/workflows/build.yml"}, known: true}
-	plan = planReviewDispatchWith(context.Background(), workflowsFixConfig("scanner"), workflowsFixActionable(), nil, nil, lister, restoreTestLogger())
+	plan = planReviewDispatchWith(context.Background(), workflowsFixConfig("scanner"), workflowsFixActionable(), nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.FixKicks) != 1 || plan.FixKicks[0].Agent != "scanner" || lister.calls != 0 {
 		t.Fatalf("fix kicks = %+v reads = %d, want one kick to scanner and no read", plan.FixKicks, lister.calls)
 	}
@@ -91,7 +91,7 @@ func TestPlanReviewDispatch_WorkflowFixFilesReadOncePerHead(t *testing.T) {
 	cfg := workflowsFixConfig("guide")
 	lister := &fakeChangedFilesLister{files: []string{".github/workflows/build.yml"}, known: true}
 	for cycle := 0; cycle < 2; cycle++ {
-		plan := planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, lister, restoreTestLogger())
+		plan := planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, lister, nil, restoreTestLogger())
 		if len(plan.FixKicks) != 1 || plan.FixKicks[0].Agent != "scanner" {
 			t.Fatalf("cycle %d fix kicks = %+v, want one to scanner", cycle, plan.FixKicks)
 		}
@@ -110,7 +110,7 @@ func TestPlanReviewDispatch_WorkflowFixFilesReadOncePerHead(t *testing.T) {
 	}
 	moved := workflowsFixActionable()
 	moved.PRs.Items[0].HeadSHA = newHead
-	plan := planReviewDispatchWith(context.Background(), cfg, moved, nil, nil, lister, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, moved, nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.FixKicks) != 1 || lister.calls != 2 {
 		t.Fatalf("new head: fix kicks = %+v reads = %d, want one kick and a second read", plan.FixKicks, lister.calls)
 	}
@@ -119,7 +119,7 @@ func TestPlanReviewDispatch_WorkflowFixFilesReadOncePerHead(t *testing.T) {
 	seedWorkflowsFixVerdict(t)
 	unknown := &fakeChangedFilesLister{known: false}
 	for cycle := 0; cycle < 2; cycle++ {
-		planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, unknown, restoreTestLogger())
+		planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, unknown, nil, restoreTestLogger())
 	}
 	if unknown.calls != 2 {
 		t.Fatalf("unknown-answer reads over two cycles = %d, want 2", unknown.calls)
@@ -150,7 +150,7 @@ func TestReviewFixerPushesWorkflowsChecksRepoScope(t *testing.T) {
 	// End to end: the out-of-scope scanner is passed over for ops.
 	seedWorkflowsFixVerdict(t)
 	lister := &fakeChangedFilesLister{files: []string{".github/workflows/build.yml"}, known: true}
-	plan := planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, lister, restoreTestLogger())
+	plan := planReviewDispatchWith(context.Background(), cfg, workflowsFixActionable(), nil, nil, lister, nil, restoreTestLogger())
 	if len(plan.FixKicks) != 1 || plan.FixKicks[0].Agent != "ops" {
 		t.Fatalf("fix kicks = %+v, want one to the in-scope ops", plan.FixKicks)
 	}

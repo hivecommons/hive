@@ -375,6 +375,12 @@ type Options struct {
 	// again; nil records nothing.
 	HotspotRecorder          HotspotRecorder
 	IntegrationFilesObserved func(repo, head string, files []string)
+	// PROverlap returns the live auto_merge.pr_overlap.* policy and
+	// PROverlapRecorder receives every listed head and its file list for the
+	// early head comparison (automerge_pr_overlap.go, hivecommons/hive#26250);
+	// a nil recorder reads nothing extra.
+	PROverlap         func() PROverlapPolicy
+	PROverlapRecorder PROverlapRecorder
 	// isolatedSweepMemory gives the engine a sweep memory of its own
 	// instead of the transport's shared one: a read-only evaluation must
 	// not mark a head as tried (automerge_sweep_memory.go).
@@ -766,6 +772,7 @@ func New(transport Transport, opts Options) *Engine {
 		fixDispatch:                       opts.FixDispatchStatus,
 		hotspotRecorder:                   opts.HotspotRecorder,
 		integrationFilesObserved:          opts.IntegrationFilesObserved,
+		mergeTrainState:                   mergeTrainState{prOverlapPolicy: opts.PROverlap, prOverlap: opts.PROverlapRecorder},
 		observeOnly:                       opts.observeOnly,
 		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
 		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
