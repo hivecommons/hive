@@ -1,0 +1,1 @@
+- The shared-CI sweep now files one `[shared-ci]` issue when several checks fail on the same pull requests, instead of one issue per check, so one broken build is offered to contributors once ([#26352](https://github.com/hivecommons/hive/issues/26352)).
