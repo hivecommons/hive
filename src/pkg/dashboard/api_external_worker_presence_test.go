@@ -393,6 +393,139 @@ func TestExternalWorkerPresenceRefusesUngrantedRole(t *testing.T) {
 	}
 }
 
+func externalRowsFor(rows []FrontendClankerAgent, role string) []FrontendClankerAgent {
+	var out []FrontendClankerAgent
+	for _, row := range rows {
+		if row.Transport == ClankerTransportExternal && row.Role == role {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// A deployed worker for a role the hive does not permit yet is refused on
+// every heartbeat. It must still be listed, marked with the gate that refuses
+// it, or the owner cannot tell "refused" from "not running". The refused row
+// carries no work, covers no role and keeps no claim alive, and once the owner
+// permits and grants the role the same worker becomes an ordinary row.
+func TestExternalWorkerPresenceListsARefusedWorker(t *testing.T) {
+	s := presenceTestServer(t, []string{"reviewer"}, nil)
+	cfg := s.deps.Config
+	cfg.Agents["adjudicator"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	const beat = `{"role":"adjudicator","instance":"worker-a1","items":[{"repo":"o/r","number":7,"kind":"review","state":"working"}],"ttl_s":120}`
+
+	if rec := presenceRequest(t, s, "alice", beat); rec.Code != http.StatusForbidden {
+		t.Fatalf("refused heartbeat status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+	now := time.Now()
+	rows := externalRowsFor(decodePresenceAgentRows(t, s, now), "adjudicator")
+	if len(rows) != 1 {
+		t.Fatalf("adjudicator rows = %+v, want the refused worker listed once", rows)
+	}
+	if !rows[0].NotAuthorized || !strings.Contains(rows[0].AuthorizationReason, "hub.clanker_agent_roles") {
+		t.Fatalf("refused row = %+v, want NotAuthorized naming the missing setting", rows[0])
+	}
+	if rows[0].Instance != "worker-a1" || len(rows[0].Items) != 0 {
+		t.Fatalf("refused row = %+v, want worker-a1 with no items", rows[0])
+	}
+	if s.laneHolderLive("adjudicator", laneClaimHolder("alice", "worker-a1"), "o/r", 7) {
+		t.Fatal("a refused worker kept a lane claim alive")
+	}
+	if got := s.workerPresence().reviewClaims("o/r", 7); len(got) != 0 {
+		t.Fatalf("a refused worker counted as a review in flight: %+v", got)
+	}
+	if roles := s.clankerRunnerCounts(now); len(roles) != 0 {
+		t.Fatalf("a refused worker counted as a runner: %+v", roles)
+	}
+
+	// Permitted but not granted: still listed, now naming the missing grant.
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer", "adjudicator"}
+	rows = externalRowsFor(decodePresenceAgentRows(t, s, now), "adjudicator")
+	if len(rows) != 1 || !rows[0].NotAuthorized || !strings.Contains(rows[0].AuthorizationReason, "no grant") {
+		t.Fatalf("ungranted row = %+v, want NotAuthorized naming the missing grant", rows)
+	}
+
+	// Permitted and granted: the next heartbeat replaces the refused row.
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "adjudicator"}}
+	if rec := presenceRequest(t, s, "alice", beat); rec.Code != http.StatusOK {
+		t.Fatalf("granted heartbeat status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	rows = externalRowsFor(decodePresenceAgentRows(t, s, time.Now()), "adjudicator")
+	if len(rows) != 1 || rows[0].NotAuthorized || len(rows[0].Items) != 1 || rows[0].Items[0].Number != 7 {
+		t.Fatalf("granted row = %+v, want one authorized worker with its item", rows)
+	}
+	if refused := s.workerPresence().ListRefused(time.Now()); len(refused) != 0 {
+		t.Fatalf("refused rows after admission = %+v, want none", refused)
+	}
+}
+
+// A refused row ends like any other: on sign-off, or with its TTL. A login
+// with no contributor profile and a malformed instance never get one.
+func TestExternalWorkerPresenceRefusedRowEnds(t *testing.T) {
+	s := presenceTestServer(t, []string{"scanner"}, nil)
+	const beat = `{"role":"reviewer","instance":"w1","ttl_s":120}`
+	for name, tc := range map[string]struct{ login, body string }{
+		"no contributor profile": {"mallory", beat},
+		"malformed instance":     {"alice", `{"role":"reviewer","instance":"w 1"}`},
+	} {
+		presenceRequest(t, s, tc.login, tc.body)
+		if rows := s.workerPresence().ListRefused(time.Now()); len(rows) != 0 {
+			t.Fatalf("%s: refused rows = %+v, want none", name, rows)
+		}
+	}
+
+	presenceRequest(t, s, "alice", beat)
+	if rows := s.workerPresence().ListRefused(time.Now()); len(rows) != 1 {
+		t.Fatalf("refused rows = %+v, want w1", rows)
+	}
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","leaving":true}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("refused sign-off status = %d, want 403", rec.Code)
+	}
+	if rows := s.workerPresence().ListRefused(time.Now()); len(rows) != 0 {
+		t.Fatalf("refused rows after sign-off = %+v, want none", rows)
+	}
+
+	presenceRequest(t, s, "alice", beat)
+	if rows := s.workerPresence().ListRefused(time.Now().Add(3 * time.Minute)); len(rows) != 0 {
+		t.Fatalf("refused rows after the TTL = %+v, want none", rows)
+	}
+}
+
+// Refused rows are bounded per login and in total, a refresh is always
+// accepted, and an admitted record is the only row for its worker.
+func TestExternalWorkerPresenceRefusedRowsAreBounded(t *testing.T) {
+	now := time.Now()
+	st := newExternalWorkerPresenceStoreWithNow(func() time.Time { return now })
+	for i := 0; i <= externalWorkerPresenceMaxRefusedPerLogin; i++ {
+		st.NoteRefused("alice", "reviewer", "w"+strconv.Itoa(i), time.Minute)
+	}
+	if got := len(st.ListRefused(now)); got != externalWorkerPresenceMaxRefusedPerLogin {
+		t.Fatalf("refused rows for one login = %d, want %d", got, externalWorkerPresenceMaxRefusedPerLogin)
+	}
+	for i := 0; i <= externalWorkerPresenceMaxRefused; i++ {
+		st.NoteRefused("user"+strconv.Itoa(i), "reviewer", "w0", time.Minute)
+	}
+	if got := len(st.ListRefused(now)); got != externalWorkerPresenceMaxRefused {
+		t.Fatalf("refused rows in total = %d, want %d", got, externalWorkerPresenceMaxRefused)
+	}
+	st.NoteRefused("alice", "reviewer", "w0", time.Hour)
+	for _, rec := range st.ListRefused(now) {
+		if rec.Login == "alice" && rec.Instance == "w0" && !rec.ExpiresAt.Equal(now.Add(time.Hour)) {
+			t.Fatalf("a refresh at the bound was dropped: %+v", rec)
+		}
+	}
+
+	revoked := newExternalWorkerPresenceStoreWithNow(func() time.Time { return now })
+	revoked.Announce("bob", "reviewer", "w1", nil, true, time.Minute)
+	revoked.NoteRefused("bob", "reviewer", "w1", time.Hour)
+	if rows := revoked.ListRefused(now); len(rows) != 0 {
+		t.Fatalf("a worker with an admitted record was listed twice: %+v", rows)
+	}
+	if rows := revoked.ListRefused(now.Add(2 * time.Minute)); len(rows) != 1 {
+		t.Fatalf("the refused row did not take over from the lapsed record: %+v", rows)
+	}
+}
+
 // A presence record is a liveness lease, not a permission lease. Revoking the
 // grant (or downgrading the trust tier) mid-TTL must change the row at once:
 // the worker is still heartbeating, so its row STAYS but is marked
