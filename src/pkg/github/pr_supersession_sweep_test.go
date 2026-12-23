@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stageengine/stageenginetest"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 type supersessionPRFixture struct {
@@ -25,6 +28,10 @@ type supersessionPRFixture struct {
 	Body   string
 	Author string
 	Merged bool
+	// Closed: the PR is closed without being merged (closed as a
+	// duplicate, say); it is left out of the open listing and a single
+	// GET answers state "closed".
+	Closed bool
 	SHA    string
 	// CommitMessage is the message GET commit answers for SHA.
 	CommitMessage string
@@ -178,7 +185,7 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 		state := r.URL.Query().Get("state")
 		wire := []map[string]any{}
 		for _, pr := range prs {
-			if state == "open" && pr.Merged {
+			if state == "open" && (pr.Merged || pr.Closed) {
 				continue
 			}
 			if state == "closed" && !pr.Merged {
@@ -280,6 +287,9 @@ func supersessionSweepServer(t *testing.T, org, repo string, prs []supersessionP
 			wire["body"] = pr.Body
 			wire["user"] = map[string]any{"login": pr.Author, "type": "Bot"}
 			wire["html_url"] = fmt.Sprintf("https://github.com/%s/%s/pull/%d", org, repo, n)
+			if pr.Closed {
+				wire["state"] = "closed"
+			}
 			if pr.Merged {
 				wire["merged"] = true
 				wire["merged_at"] = "2026-10-10T11:40:00Z"
@@ -1194,6 +1204,111 @@ func TestSweepSupersededOpenPRs_ReleasesOwnParkWhenCauseIsGone(t *testing.T) {
 				t.Fatalf("Parked facts = %v, want parked=%v", parked, tc.wantPark)
 			}
 			if len(obs.closed) != 0 || len(obs.comments[12])+len(obs.edits) > 1 {
+				t.Fatalf("sweep wrote too much: closed=%v comments=%v edits=%v", obs.closed, obs.comments[12], obs.edits)
+			}
+		})
+	}
+}
+
+// TestSweepSupersededOpenPRs_ReleasesDissolvedDuplicateFixPark covers
+// hivecommons/hive#25966: the duplicate-fix escalation parks the later green
+// PR with the supersession park's label pair but its own notice, so the
+// supersession release never matched it and the `needs-human` stranded —
+// #25937 sat green and unmergeable after its duplicate #25935 closed, until
+// a person lifted the label. Once the keeper PR the notice named is no
+// longer open the question is answered on the forge and the hive-applied
+// park clears with its cause, exactly as the supersession release does. A
+// person's label, a keeper that is still open, and the close-flavour notice
+// (which parks nothing) all stay.
+func TestSweepSupersededOpenPRs_ReleasesDissolvedDuplicateFixPark(t *testing.T) {
+	org, repo := "hivecommons", "hive"
+	escalation := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(22, 3, DuplicateFixChecksRed, false)
+	closeFlavour := RenderDuplicateFixComment(22, 3, false)
+	hiveApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "hive-app[bot]"}}
+	personApplied := []supersessionLabelEventFixture{{Event: "labeled", Label: issueNeedsHumanLabel, Actor: "maintainer"}}
+	notice := func(body string) []supersessionCommentFixture {
+		return []supersessionCommentFixture{{ID: 900, Body: body, Author: "hive-app[bot]", Bot: true, CreatedAt: time.Now().Add(-time.Hour)}}
+	}
+
+	for _, tc := range []struct {
+		name         string
+		keeperClosed bool
+		gateOff      bool
+		labels       []string
+		labelEvents  []supersessionLabelEventFixture
+		comments     []supersessionCommentFixture
+		wantRelease  bool
+	}{
+		{
+			name:         "keeper closed: stranded park released",
+			keeperClosed: true,
+			labels:       []string{issueNeedsHumanLabel}, labelEvents: hiveApplied, comments: notice(escalation),
+			wantRelease: true,
+		},
+		{
+			name:         "keeper closed: fresh park released with its pending label",
+			keeperClosed: true,
+			labels:       []string{issueNeedsHumanLabel, prstage.SupersessionPendingLabel}, labelEvents: hiveApplied, comments: notice(escalation),
+			wantRelease: true,
+		},
+		{
+			name:   "keeper still open: the pick is still owed, park stays",
+			labels: []string{issueNeedsHumanLabel}, labelEvents: hiveApplied, comments: notice(escalation),
+		},
+		{
+			name:         "keeper closed: a person's needs-human stays",
+			keeperClosed: true,
+			labels:       []string{issueNeedsHumanLabel}, labelEvents: personApplied, comments: notice(escalation),
+		},
+		{
+			name:         "keeper closed: close-flavour notice parked nothing, label stays",
+			keeperClosed: true,
+			labels:       []string{issueNeedsHumanLabel}, labelEvents: hiveApplied, comments: notice(closeFlavour),
+		},
+		{
+			name:         "keeper closed: write-back gate refusal leaves the park",
+			keeperClosed: true, gateOff: true,
+			labels: []string{issueNeedsHumanLabel}, labelEvents: hiveApplied, comments: notice(escalation),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, obs := supersessionSweepServer(t, org, repo,
+				[]supersessionPRFixture{
+					{Number: 12, Title: "later green fix", Body: "Fixes #3", Author: "hive-app[bot]", Files: []string{"pkg/a.go"},
+						Labels: tc.labels, LabelEvents: tc.labelEvents, Comments: tc.comments},
+					{Number: 22, Title: "earlier red fix", Body: "Fixes #3", Author: "hive-app[bot]", Files: []string{"pkg/a.go"}, Closed: tc.keeperClosed},
+				},
+				[]supersessionIssueFixture{{Number: 3, State: "open"}},
+			)
+			defer server.Close()
+
+			c, rec := newSupersessionTestClient(t, server, org, repo)
+			if tc.gateOff {
+				c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{org + "/" + repo: {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, ""))
+			}
+			res, err := c.SweepSupersededOpenPRs(context.Background(), SupersessionSweepOptions{ACMMLevelForRepo: func(string) int { return acmmLevelAutonomous }})
+			if err != nil {
+				t.Fatalf("SweepSupersededOpenPRs: %v", err)
+			}
+			removed := obs.removedLabels[12]
+			if tc.wantRelease {
+				want := []string{issueNeedsHumanLabel}
+				if slices.Contains(tc.labels, prstage.SupersessionPendingLabel) {
+					want = append([]string{prstage.SupersessionPendingLabel}, want...)
+				}
+				if !slices.Equal(removed, want) {
+					t.Fatalf("removed labels = %v, want %v", removed, want)
+				}
+				if len(res.Resolved) != 1 || res.Resolved[0].Action != SupersessionActionReleased || res.Resolved[0].Number != 12 {
+					t.Fatalf("result = %+v, want one %q", res, SupersessionActionReleased)
+				}
+			} else if len(removed) != 0 || len(res.Resolved) != 0 {
+				t.Fatalf("label must stay: removed=%v result=%+v", removed, res)
+			}
+			if parked := parkedPRs(rec); len(parked) != 0 {
+				t.Fatalf("Parked facts = %v, want none", parked)
+			}
+			if len(obs.closed) != 0 || len(obs.comments[12]) != 0 || len(obs.edits) != 0 {
 				t.Fatalf("sweep wrote too much: closed=%v comments=%v edits=%v", obs.closed, obs.comments[12], obs.edits)
 			}
 		})

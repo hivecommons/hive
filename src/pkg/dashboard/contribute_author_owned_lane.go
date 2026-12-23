@@ -61,8 +61,10 @@ func (s *Server) authorOwnedReworkItem(it StageTrackerItem) bool {
 // queued holds the fix queue's keys for this response, so an item is never
 // listed twice. Rows the tracker cannot describe yet are simply absent: an
 // unavailable tracker offers nothing rather than guessing.
-func (s *Server) authorOwnedReworkLaneItems(ctx context.Context, role string, queued map[string]bool, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
-	trackerItems, ok := s.contributeTrackerItems(ctx)
+//
+// trackerItems and ok are the caller's one read of the tracker
+// (contributeTrackerItems), which the fix lane also takes its PR labels from.
+func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok bool, role string, queued map[string]bool, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld) {
 	if !ok {
 		return nil, nil
 	}
@@ -106,6 +108,8 @@ func (s *Server) authorOwnedReworkLaneItems(ctx context.Context, role string, qu
 			AgeMinutes:   authorOwnedLaneAgeMinutes(it, now),
 			PriorityTier: prPriorityTier,
 			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
+
+			priorityLabels: it.Labels,
 		}
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -182,6 +186,12 @@ func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, 
 		// exactly as the fix lane reads the same window.
 		return authorOwnedLaneVerdict{skip: true}
 	}
+	if row, held := s.laneNoWorkWithheld(claims, it.Repo, it.Number, it.Head, it.Title, it.URL); held {
+		// A fixer already found nothing to push on this head
+		// (hivecommons/hive#25979): withheld by name until the head moves,
+		// and refused at claim time by the same verdict.
+		return authorOwnedLaneVerdict{withheldReason: row.Reason, detail: row.Detail}
+	}
 	if hold := stageTrackerAuthorOwnedLaneHold(it); hold != "" {
 		// The head's own work is in flight (a pushed head or a head whose
 		// checks still run, a rework its lane already holds, or an operator's
@@ -212,6 +222,9 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 		return false
 	}
 	if claims := s.clankerLaneClaims(); claims != nil && claims.settledAtHeadAnyRole(it.Repo, it.Number, it.Head) {
+		return false
+	}
+	if _, held := s.laneNoWorkWithheld(s.clankerLaneClaims(), it.Repo, it.Number, it.Head, "", ""); held {
 		return false
 	}
 	return stageTrackerAuthorOwnedLaneOfferable(it, s.stageTrackerPresence())

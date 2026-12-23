@@ -444,6 +444,21 @@
     // Mirrors --ham-move-exit-ms / --ham-move-enter-ms.
     const STAGE_TRACKER_EXIT_MS = 300;
     const STAGE_TRACKER_ENTER_MS = 220;
+    // A row whose set membership changed. Arrivals take one soft background
+    // flash (a single fade, never more: seizure safety) for
+    // --ham-row-flash-ms; departures are held in place, visibly marked, for
+    // --ham-row-hold-ms before they collapse out over STAGE_TRACKER_EXIT_MS,
+    // so a merge or a close is seen leaving instead of the list silently
+    // reflowing. Both durations stay under the ~1 s poll.
+    const STAGE_TRACKER_ROW_FLASH_MS = 900;
+    const STAGE_TRACKER_ROW_HOLD_MS = 600;
+    // How long a departing row occupies the list in total (hold + collapse);
+    // the empty state waits this long before it replaces the held rows.
+    const STAGE_TRACKER_ROW_GONE_MS = STAGE_TRACKER_ROW_HOLD_MS + STAGE_TRACKER_EXIT_MS;
+    // The one word each transition leaves for assistive tech: the flash is
+    // never the only signal that a row came or went.
+    const STAGE_TRACKER_ROW_SAY_NEW = 'new';
+    const STAGE_TRACKER_ROW_SAY_GONE = 'removed';
     // A row mid-move is kept across refreshes until its plan has landed
     // (flash + move + landing glow stay under this at 1×); the deferred
     // refresh runs then.
@@ -753,44 +768,150 @@
     function stageTrackerRowMotionOn(effect, hidden, turnover) {
       return !!effect && !hidden && turnover <= STAGE_TRACKER_MOTION_MAX_ROWS;
     }
-    // A row leaving the list: collapse + fade from its measured height, then
-    // remove. Without motion it is simply removed.
-    function stageTrackerRowExit(node, animate) {
+    // Pure: the set membership difference between two renders' row keys.
+    // Order is deliberately ignored — a row that merely re-sorts (because
+    // another row arrived or left) is in both sets and must not animate.
+    // The render's own row order is preserved in each list.
+    function stageTrackerRowSetDiff(prevKeys, nextKeys) {
+      const prevList = Array.isArray(prevKeys) ? prevKeys : [];
+      const nextList = Array.isArray(nextKeys) ? nextKeys : [];
+      const prev = {}, next = {};
+      for (const k of prevList) if (k != null) prev[String(k)] = true;
+      for (const k of nextList) if (k != null) next[String(k)] = true;
+      const added = [], removed = [], seen = {};
+      for (const k of nextList) {
+        if (k == null) continue;
+        const s = String(k);
+        if (!prev[s] && !seen[s]) { seen[s] = true; added.push(s); }
+      }
+      for (const k of prevList) {
+        if (k == null) continue;
+        const s = String(k);
+        if (!next[s] && !seen[s]) { seen[s] = true; removed.push(s); }
+      }
+      return { added: added, removed: removed };
+    }
+    // Pure: a stable signature of the view controls that rebuild the list
+    // (filters, sort, paging, grouping). A change of signature is a view
+    // change, not items arriving or leaving: nothing flashes.
+    function stageTrackerViewSignature(filter, group) {
+      const f = filter && typeof filter === 'object' ? filter : {};
+      const keys = Object.keys(f).sort();
+      return JSON.stringify([keys.map(k => [k, f[k]]), String(group || '')]);
+    }
+    // Whether the row flash path runs without animation (reduced motion).
+    // opts.reduced wins; the fallback is safe where window is absent (the
+    // Node harnesses lift these functions out of index.html).
+    function stageTrackerRowReduced(opts) {
+      if (opts && typeof opts.reduced === 'boolean') return opts.reduced;
+      return typeof window !== 'undefined' && typeof stageTrackerReducedMotion === 'function' && stageTrackerReducedMotion();
+    }
+    // A short-lived, visually hidden word on the row so arrival/removal is
+    // never conveyed by colour alone. Guarded: the gutter harness stubs a
+    // node without appendChild.
+    function stageTrackerRowSay(node, word) {
+      if (!node || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+      const had = typeof node.querySelector === 'function' ? node.querySelector('.ham-row-say') : null;
+      if (had) { had.textContent = ' ' + word + ' '; return; }
+      if (typeof node.appendChild !== 'function') return;
+      const s = document.createElement('span');
+      s.className = 'ham-row-say';
+      s.textContent = ' ' + word + ' ';
+      // Some Node harnesses stub a node without a working appendChild; the
+      // word is an enhancement, never a reason to break the reconcile.
+      try { node.appendChild(s); } catch (e) { /* harness stub: no marker */ }
+    }
+    function stageTrackerRowSayRemove(node) {
+      if (!node || typeof node.querySelector !== 'function') return;
+      const s = node.querySelector('.ham-row-say');
+      if (s && typeof s.remove === 'function') s.remove();
+    }
+    // Remove the flash class on the flash animation's own end (animationend
+    // bubbles from children, so the source is checked) with a timeout as the
+    // safety net for a hidden tab, where no frames run. The class must never
+    // outlive it, or every later render would inherit the tint.
+    function stageTrackerRowFlashOff(node, durMs, fn) {
+      let done = false;
+      const finish = () => { if (done) return; done = true; if (typeof node.removeEventListener === 'function') node.removeEventListener('animationend', onEnd); fn(); };
+      const onEnd = e => { if (e && e.target === node && (!e.animationName || e.animationName === 'ham-row-new')) finish(); };
+      if (typeof node.addEventListener === 'function') node.addEventListener('animationend', onEnd);
+      setTimeout(finish, Math.round(durMs * 1.5));
+    }
+    // A row that arrived: one soft background flash, then settle. Reduced
+    // motion gets the static tint for the same span instead, never an
+    // animation.
+    function stageTrackerRowFlashNew(node, reduced) {
+      node.classList.add('ham-row-new');
+      if (reduced) node.classList.add('static');
+      stageTrackerRowSay(node, STAGE_TRACKER_ROW_SAY_NEW);
+      stageTrackerRowFlashOff(node, STAGE_TRACKER_ROW_FLASH_MS, () => {
+        node.classList.remove('ham-row-new', 'static');
+        stageTrackerRowSayRemove(node);
+      });
+    }
+    // A row leaving the list: marked and held in place for
+    // STAGE_TRACKER_ROW_HOLD_MS (that hold is the signal the next poll would
+    // otherwise skip), then collapsed from its measured height and removed.
+    // Without motion it is simply removed. `.ham-leaving` goes on at once so
+    // the reconcile and the selection already treat the row as gone.
+    function stageTrackerRowExit(node, animate, reduced) {
       if (!animate) { node.remove(); return; }
       node.style.setProperty('--ham-row-h', (Number(node.offsetHeight) || 0) + 'px');
-      node.classList.add('ham-leaving');
-      stageTrackerAfter(node, 'animationend', STAGE_TRACKER_EXIT_MS, () => node.remove());
+      node.classList.add('ham-leaving', 'ham-held');
+      stageTrackerRowSay(node, STAGE_TRACKER_ROW_SAY_GONE);
+      // Reduced motion: the hold is static (--ham-held turns the collapse
+      // off) and the row drops when it ends; no animation at all.
+      if (reduced) { setTimeout(() => node.remove(), STAGE_TRACKER_ROW_HOLD_MS); return; }
+      setTimeout(() => {
+        node.classList.remove('ham-held');
+        stageTrackerAfter(node, 'animationend', STAGE_TRACKER_EXIT_MS, () => node.remove());
+      }, STAGE_TRACKER_ROW_HOLD_MS);
     }
-    function stageTrackerRowEnter(node) {
+    function stageTrackerRowEnter(node, opts) {
       node.classList.add('ham-entering');
       stageTrackerAfter(node, 'animationend', STAGE_TRACKER_ENTER_MS, () => node.classList.remove('ham-entering'));
+      stageTrackerRowFlashNew(node, stageTrackerRowReduced(opts));
     }
     // Reconcile the panel with the rows a render produced ([{ key, html }],
     // the column header first). Rows are matched on key: an unchanged row
     // keeps its node (so an in-flight move is never interrupted), a row
     // mid-move whose only change is incidental (its "since" text ticked)
     // is kept too and a settle re-render is scheduled, a changed row is
-    // swapped for a fresh node, a new row fades in, a departed row
-    // collapses out. Returns the counts for tests.
+    // swapped for a fresh node, a new row flashes in, a departed row is held
+    // marked and then collapses out. The only rows that animate are those
+    // whose set membership changed (stageTrackerRowSetDiff), and only after
+    // the first settled render and outside a view change (opts.suppress).
+    // Returns the counts for tests.
     function stageTrackerReconcile(el, rows, opts) {
       opts = opts || {};
-      const old = {};
+      const reduced = stageTrackerRowReduced(opts);
+      const old = {}, held = {};
       let leaving = 0;
       for (const n of Array.from(el.children)) {
         if (!n.dataset || !n.dataset.hamKey) { n.remove(); continue; }
-        if (n.classList.contains('ham-leaving')) { leaving++; continue; }
+        if (n.classList.contains('ham-leaving')) {
+          leaving++;
+          // A held departure, indexed so a row that comes back before the
+          // hold ends cancels its own exit instead of leaving a duplicate.
+          if (n.classList.contains('ham-held') && !held[n.dataset.hamKey]) held[n.dataset.hamKey] = n;
+          continue;
+        }
         old[n.dataset.hamKey] = n;
       }
       const initial = !Object.keys(old).length && !leaving;
-      const seen = {};
-      let entering = 0, exiting = 0;
-      for (const r of rows) { seen[r.key] = true; if (!old[r.key]) entering++; }
-      for (const k of Object.keys(old)) if (!seen[k]) exiting++;
-      const animate = !initial && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
+      const diff = stageTrackerRowSetDiff(Object.keys(old), rows.map(r => r.key));
+      const entering = diff.added.length, exiting = diff.removed.length;
+      const animate = !initial && !opts.suppress && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
       const out = { kept: 0, replaced: 0, entered: 0, exited: 0, deferred: 0 };
-      // Departures first, so a collapsing row holds its place while the
-      // rows below it are laid out around it.
-      for (const k of Object.keys(old)) if (!seen[k]) { stageTrackerRowExit(old[k], animate && k !== STAGE_TRACKER_HEADER_KEY); out.exited++; }
+      // Departures first, so a departing row holds its place while the rows
+      // below it are laid out around it.
+      for (const k of diff.removed) {
+        if (k === STAGE_TRACKER_HEADER_KEY) { old[k].remove(); }
+        else stageTrackerRowExit(old[k], animate, reduced);
+        out.exited++;
+      }
+      const back = {};
+      for (const k of diff.added) back[k] = true;
       let idx = 0;
       const place = node => {
         while (el.children[idx] && el.children[idx] !== node && el.children[idx].classList.contains('ham-leaving')) idx++;
@@ -798,6 +919,9 @@
         idx++;
       };
       for (const r of rows) {
+        // The row returned before its hold ended: drop the departure, then
+        // draw the row fresh below.
+        if (back[r.key] && held[r.key]) { held[r.key].remove(); delete held[r.key]; }
         const prev = old[r.key];
         const src = stageTrackerRowSrcKey(r.html);
         const moved = stageTrackerRowHasMove(r.html);
@@ -806,7 +930,7 @@
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node, opts); }
         place(node);
       }
       return out;

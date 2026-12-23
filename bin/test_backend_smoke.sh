@@ -252,6 +252,7 @@ const wss = new WebSocket.Server({ host: '127.0.0.1', port: 0 }, () => {
 wss.on('connection', (ws) => {
   const send = (o) => { try { ws.send(JSON.stringify(o)); } catch (_) {} };
   let assigned = false;
+  let completionGrace = null;
   send({ type: 'auth_challenge' });
   ws.on('message', (data) => {
     let msg;
@@ -267,6 +268,15 @@ wss.on('connection', (ws) => {
       send({ type: 'pong' });
     } else if (msg.type === 'task_complete' || msg.type === 'task_failed') {
       done = true;
+      // Hold the socket open for the relay's ready re-advertisement: S1
+      // asserts it as the last logged frame, and on a loaded runner the
+      // relay's post-completion bookkeeping can trail the terminal frame by
+      // more than a fixed 500ms window (#25894). Exit shortly after the
+      // re-advertisement lands, or after a 10s grace if it never does — the
+      // assertion then fails with the hub log intact as evidence.
+      completionGrace = setTimeout(() => process.exit(0), 10000);
+    } else if (msg.type === 'ready' && completionGrace) {
+      clearTimeout(completionGrace);
       setTimeout(() => process.exit(0), 500);
     }
   });
@@ -303,6 +313,24 @@ wait_for_terminal() {
       return 0
     fi
     sleep 2
+  done
+  return 1
+}
+
+# last_type LOG — the type of the last inbound frame in the hub's JSONL.
+last_type() {
+  jq -r -s 'last | .type // ""' "$1" 2>/dev/null
+}
+
+# wait_for_last_type LOG WANT DEADLINE_S — waits for the last inbound frame in
+# the hub's JSONL to be of type WANT. The relay re-advertises ready
+# asynchronously AFTER task_complete, so reading the last frame the moment a
+# terminal frame lands races the ready frame; S1 waits for it instead (#25894).
+wait_for_last_type() {
+  local log="$1" want="$2" deadline="$3" start=$SECONDS
+  while [ $((SECONDS - start)) -lt "$deadline" ]; do
+    [ "$(last_type "$log")" = "$want" ] && return 0
+    sleep 1
   done
   return 1
 }
@@ -392,8 +420,14 @@ if [ "$RIG_OK" = "1" ]; then
       check "task_complete result" "completed" "$(msg_field "$HUB_LOG" task_complete .result)"
       check "verdict parsed off the one-shot output" "no_work_needed" \
             "$(msg_field "$HUB_LOG" task_complete .verdict)"
-      check "relay re-advertised ready after completing" "ready" \
-            "$(jq -r -s 'last | .type' "$HUB_LOG")"
+      # The fake hub holds its socket open for this frame (see the hub source
+      # above): wait for it instead of racing the read (#25894).
+      if wait_for_last_type "$HUB_LOG" ready 15; then
+        pass "relay re-advertised ready after completing"
+      else
+        fail "relay re-advertised ready after completing" \
+             "want: 'ready'  got: '$(last_type "$HUB_LOG")'"
+      fi
       check "headless status file settled" "waiting" \
             "$(jq -r '.state' "$WORK/status-claude.json" 2>/dev/null)"
     else

@@ -27,9 +27,15 @@ import (
 
 const (
 	fixtureStartTimeout = 30 * time.Second
-	settleTimeout       = 5 * time.Second
-	stageCount          = 2
-	testAckTimeout      = 5 * time.Second
+	// settleTimeout bounds every wait for a state the test itself drives
+	// (tick, then observe the progress frame come back over the loopback
+	// websocket). The happy path settles in milliseconds, so a generous
+	// ceiling costs nothing unless the test is about to fail anyway — and 5s
+	// was missed on a cold-cache, race-detector CI shard (#25976), the same
+	// saturation class that forced fixtureStartTimeout to 30s.
+	settleTimeout  = 30 * time.Second
+	stageCount     = 2
+	testAckTimeout = 5 * time.Second
 )
 
 type hub struct {

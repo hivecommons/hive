@@ -1,6 +1,10 @@
 package cistatus
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/checkdrift"
+)
 
 func TestReasonIsPending(t *testing.T) {
 	cases := []struct {
@@ -48,6 +52,55 @@ func TestBlockedPullRequestTargetRun(t *testing.T) {
 	for _, tc := range cases {
 		if got := BlockedPullRequestTargetRun(tc.event, tc.conclusion); got != tc.want {
 			t.Errorf("BlockedPullRequestTargetRun(%q, %q) = %v, want %v", tc.event, tc.conclusion, got, tc.want)
+		}
+	}
+}
+
+// TestCutRequiredCheckMissing: the drift-refined form names the same missing
+// context as the bare form, so every refiner keyed on the bare prefix sees it.
+func TestCutRequiredCheckMissing(t *testing.T) {
+	cases := []struct {
+		reason  string
+		missing string
+		ok      bool
+	}{
+		{"required-check-missing:test (22)", "test (22)", true},
+		{"required-check-missing-unpublished:test (22)", "test (22)", true},
+		{"required-check-pending:test (22)", "", false},
+		{"required-check-skipped:test (22)", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		missing, ok := CutRequiredCheckMissing(tc.reason)
+		if missing != tc.missing || ok != tc.ok {
+			t.Errorf("CutRequiredCheckMissing(%q) = %q, %v; want %q, %v", tc.reason, missing, ok, tc.missing, tc.ok)
+		}
+		if got := IsRequiredCheckMissing(tc.reason); got != tc.ok {
+			t.Errorf("IsRequiredCheckMissing(%q) = %v, want %v", tc.reason, got, tc.ok)
+		}
+	}
+}
+
+// TestRequiredCheckMissingReason: the one constructor applies the drift
+// refinement exactly when the checkdrift snapshot has proved the context
+// unsatisfiable for the repository, so a construction site cannot forget it
+// (hivecommons/hive#25813 review).
+func TestRequiredCheckMissingReason(t *testing.T) {
+	t.Cleanup(func() { checkdrift.Replace(nil) })
+	checkdrift.Replace([]checkdrift.Finding{{
+		Repo:       "o/r",
+		Mismatches: []checkdrift.Mismatch{{Required: "test (22)", Kind: checkdrift.KindMatrixDetail}},
+	}})
+	cases := []struct {
+		repo, missing, want string
+	}{
+		{"o/r", "test (22)", "required-check-missing-unpublished:test (22)"},
+		{"o/r", "build", "required-check-missing:build"},
+		{"other/r", "test (22)", "required-check-missing:test (22)"},
+	}
+	for _, tc := range cases {
+		if got := RequiredCheckMissingReason(tc.repo, tc.missing); got != tc.want {
+			t.Errorf("RequiredCheckMissingReason(%q, %q) = %q, want %q", tc.repo, tc.missing, got, tc.want)
 		}
 	}
 }

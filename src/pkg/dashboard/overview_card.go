@@ -941,6 +941,10 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
 	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")
+	case withheldReasonPRSuperseded:
+		return cardBand(cardBandDecide, code, "A fixer reported it as superseded by a merged pull request; close it or say what is left.")
+	case withheldReasonPRNoWorkNeeded:
+		return cardBand(cardBandToClose, code, "A fixer found nothing to change at this head; close it or say what is left.")
 	case contributorAdmissionReasonIssueChurn:
 		prs := cardChurnPRs(item, row.repoFull, in.stash)
 		issueRepo := cardChurnIssueRepo(item, row.repoFull)

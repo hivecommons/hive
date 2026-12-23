@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -161,13 +162,13 @@ func TestStageTrackerNewState(t *testing.T) {
 	filter := &config.IssueFilterConfig{ReporterTrust: config.ReporterTrustConfig{UntrustedRequireLabels: []string{"triage/accepted", "kind/approved"}}}
 	base := StageTrackerItem{Kind: "issue", Stage: 0, CreatedAt: &opened}
 
-	n := stageTrackerNewState(base, false, filter, gov, now)
+	n := stageTrackerNewState(base, false, filter, gov, automerge.SweepState{}, now)
 	if n == nil || n.NextMover != StageTrackerMoverHive || n.Text != "New · waiting for the stage-label pass (→ 010 actionable), then the scanner (next pass in 5m)" {
 		t.Fatalf("plain actionable-list issue = %+v", n)
 	}
 	triage := base
 	triage.Bucket = "reporter_triage"
-	n = stageTrackerNewState(triage, false, filter, gov, now)
+	n = stageTrackerNewState(triage, false, filter, gov, automerge.SweepState{}, now)
 	if n == nil || n.NextMover != StageTrackerMoverMaintainer || n.Text != stageTrackerTriageNeededCaption || n.NextMoverText != "a maintainer's triage (add `triage/accepted` or `kind/approved`)" {
 		t.Fatalf("reporter_triage issue = %+v", n)
 	}
@@ -176,7 +177,7 @@ func TestStageTrackerNewState(t *testing.T) {
 	// triage gate reads done (hivecommons/hive#15215).
 	accepted := triage
 	accepted.Labels = []string{"enhancement", "Kind/Approved"}
-	n = stageTrackerNewState(accepted, false, filter, gov, now)
+	n = stageTrackerNewState(accepted, false, filter, gov, automerge.SweepState{}, now)
 	if n == nil || n.NextMover != StageTrackerMoverHive || n.Text != "New · waiting for the stage-label pass (→ 010 actionable), then the scanner (next pass in 5m)" {
 		t.Fatalf("reporter_triage issue with the accept label = %+v", n)
 	}
@@ -184,20 +185,39 @@ func TestStageTrackerNewState(t *testing.T) {
 		t.Fatalf("accepted gates = %+v", n.Gates)
 	}
 	accepted.Modifiers = []string{modNeedsTriage}
-	if n = stageTrackerNewState(accepted, false, filter, gov, now); n == nil || n.NextMover != StageTrackerMoverHive {
+	if n = stageTrackerNewState(accepted, false, filter, gov, automerge.SweepState{}, now); n == nil || n.NextMover != StageTrackerMoverHive {
 		t.Fatalf("a stale needs-triage beside the accept label = %+v", n)
 	}
 	labelled := base
 	labelled.Modifiers = []string{modNeedsTriage}
-	if n = stageTrackerNewState(labelled, false, nil, FrontendGovernor{}, now); n == nil || n.NextMover != StageTrackerMoverMaintainer || n.Text != stageTrackerTriageNeededCaption || n.NextPassAt != nil {
+	if n = stageTrackerNewState(labelled, false, nil, FrontendGovernor{}, automerge.SweepState{}, now); n == nil || n.NextMover != StageTrackerMoverMaintainer || n.Text != stageTrackerTriageNeededCaption || n.NextPassAt != nil {
 		t.Fatalf("needs-triage issue without a governor kick = %+v", n)
 	}
 	pr := StageTrackerItem{Kind: "pr", Stage: 0, CreatedAt: &opened}
-	if n = stageTrackerNewState(pr, false, filter, gov, now); n == nil || n.Text != "New · waiting for the stage-label pass (→ 050 review pending) (next pass in 5m)" {
+	if n = stageTrackerNewState(pr, false, filter, gov, automerge.SweepState{}, now); n == nil || n.Text != "New · waiting for the stage-label pass (→ 050 review pending) (next pass in 5m)" {
 		t.Fatalf("plain PR = %+v", n)
 	}
+	// A PR counts down to the pass that stages PRs, which is the automerge
+	// lanes' stage pass, not the governor's agent kick: when the sweep clock
+	// has published its next full pass, that is the time the caption names
+	// (hivecommons/hive#25848 — the caption promised the governor's cycle
+	// while the lanes ran on their own, so it could not say when the PR would
+	// be placed).
+	sweepMoved := FrontendGovernor{NextKickAt: now.Add(40 * time.Minute).UTC().Format(time.RFC3339)}
+	n = stageTrackerNewState(pr, false, filter, sweepMoved, automerge.SweepState{NextFloorAt: now.Add(2 * time.Minute)}, now)
+	if n == nil || n.Text != "New · waiting for the stage-label pass (→ 050 review pending) (next pass in 2m)" {
+		t.Fatalf("PR with a published stage-pass clock = %+v", n)
+	}
+	if n.NextPassAt == nil || !n.NextPassAt.Equal(now.Add(2*time.Minute)) || n.NextPassInSeconds != 120 {
+		t.Fatalf("PR next pass = %+v (%ds), want the sweep clock's", n.NextPassAt, n.NextPassInSeconds)
+	}
+	// An ISSUE keeps the governor's clock: the scanner, not the stage pass,
+	// is what moves an admitted issue next.
+	if n = stageTrackerNewState(base, false, filter, sweepMoved, automerge.SweepState{NextFloorAt: now.Add(2 * time.Minute)}, now); n == nil || n.NextPassInSeconds != 40*60 {
+		t.Fatalf("issue with both clocks = %ds, want the governor's 40m", n.NextPassInSeconds)
+	}
 	due := FrontendGovernor{NextKickAt: now.Add(-time.Second).UTC().Format(time.RFC3339)}
-	if n = stageTrackerNewState(pr, false, filter, due, now); n == nil || !strings.HasSuffix(n.Text, "(next pass due now)") || n.NextPassInSeconds != 0 {
+	if n = stageTrackerNewState(pr, false, filter, due, automerge.SweepState{}, now); n == nil || !strings.HasSuffix(n.Text, "(next pass due now)") || n.NextPassInSeconds != 0 {
 		t.Fatalf("overdue kick = %+v", n)
 	}
 
@@ -206,6 +226,11 @@ func TestStageTrackerNewState(t *testing.T) {
 		"linked":   {Kind: "issue", LinkedPR: 15223},
 		"links":    {Kind: "issue", LinkedPRs: []StageTrackerLinkedPR{{Number: 15223}}},
 		"hold":     {Kind: "issue", Stage: 0, Hold: &StageTrackerHold{By: "pat"}, Modifiers: []string{modHold}},
+		// A held PR is never "waiting for the stage-label pass": the hold is
+		// why it is not staged, and the row says so in the hold's own words
+		// (the blocker note names who set it) rather than promising a pass
+		// that deliberately skips it (hivecommons/hive#25848).
+		"hold pr": {Kind: "pr", Stage: 0, Hold: &StageTrackerHold{By: "pat", Source: "label"}, Modifiers: []string{modHold}},
 		"blocked":  {Kind: "issue", Stage: 0, BlockedOn: []string{"#1"}, Modifiers: []string{modBlocked}},
 		"draft":    {Kind: "pr", Stage: 0, Modifiers: []string{modDraft}},
 		"filtered": {Kind: "issue", Stage: 0, Bucket: "filtered"},
@@ -213,16 +238,16 @@ func TestStageTrackerNewState(t *testing.T) {
 		"other":    {Kind: "issue", Stage: 0, Bucket: "other", BucketReason: "something the scanner said"},
 	}
 	for name, it := range notNew {
-		if got := stageTrackerNewState(it, false, filter, gov, now); got != nil {
+		if got := stageTrackerNewState(it, false, filter, gov, automerge.SweepState{}, now); got != nil {
 			t.Errorf("%s read as new: %+v", name, got)
 		}
 	}
-	if got := stageTrackerNewState(base, true, filter, gov, now); got != nil {
+	if got := stageTrackerNewState(base, true, filter, gov, automerge.SweepState{}, now); got != nil {
 		t.Errorf("a row with a store record read as new: %+v", got)
 	}
 	forge := base
 	forge.Bucket, forge.BucketReason = "other", forgeUnclassifiedReason
-	if got := stageTrackerNewState(forge, false, filter, gov, now); got == nil {
+	if got := stageTrackerNewState(forge, false, filter, gov, automerge.SweepState{}, now); got == nil {
 		t.Error("a forge-cache seeded row the scanner has not classified is new")
 	}
 	_ = stagelabels.None

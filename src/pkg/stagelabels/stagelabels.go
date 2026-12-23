@@ -896,6 +896,10 @@ type Desired struct {
 	ModelManaged []string
 	// ModelPreserve names input label patterns (a trailing * matches any
 	// suffix), even when another stage decision would clear the label.
+	// The stage family is the one exception: stage labels are mutually
+	// exclusive by construction, so a pattern matching a stray
+	// `stage/NNN-*` label never preserves it — Plan removes every stage
+	// label but the one it derives in the same write.
 	ModelPreserve []string
 }
 
@@ -910,7 +914,24 @@ type Desired struct {
 // labels — including Prow's `dco-signoff: *` — are never touched. Labels
 // are matched case-insensitively, so a mis-cased existing label is correctly
 // identified and removed.
+//
+// Stage labels are one mutually exclusive family, and Plan enforces that as
+// part of the diff rather than leaving it to a caller's follow-up pass: the
+// wanted stage label is the only `stage/NNN-*` label the plan can add, and
+// every other one in current is removed. An item wearing two stage labels
+// (hivecommons/crux#210 wore 085 and 070 at once, so adoption was refused and
+// the PR wedged) is repaired in the same write that lands the derived stage.
 func Plan(current []string, want Desired) (add, remove []string) {
+	// The one stage label this plan may leave on the item. Empty means the
+	// item is terminal or has no stage, so every stage label comes off.
+	stageWanted := strings.ToLower(strings.TrimSpace(want.Stage.LabelAs(want.StageLabel)))
+	// removeStrayStage reports whether label is a stage label that is not
+	// the wanted one. It is checked before preserve/model/Clear handling so
+	// no configuration can keep a second stage label behind.
+	removeStrayStage := func(label string) bool {
+		lower := strings.ToLower(strings.TrimSpace(label))
+		return IsStageLabel(lower) && lower != stageWanted
+	}
 	// wanted maps each desired label's lowercased form to its configured
 	// spelling, so a mixed-case configured author/<kind> name is matched
 	// case-insensitively but added verbatim.
@@ -931,6 +952,11 @@ func Plan(current []string, want Desired) (add, remove []string) {
 		wantLabel(MergeCommitLabel)
 	}
 	for _, l := range want.ModelLabels {
+		// A model state label must not smuggle in a second stage: the
+		// derived stage owns the stage family on this item.
+		if removeStrayStage(l) {
+			continue
+		}
 		wantLabel(l)
 	}
 	managed := map[string]bool{}
@@ -970,6 +996,12 @@ func Plan(current []string, want Desired) (add, remove []string) {
 		}
 		lower := strings.ToLower(l)
 		have[lower] = true
+		// Stage exclusivity is decided here, before every other rule: any
+		// stage label that is not the derived one comes off in this write.
+		if removeStrayStage(lower) {
+			remove = append(remove, l)
+			continue
+		}
 		if _, ok := wanted[lower]; ok {
 			continue
 		}

@@ -229,6 +229,78 @@ func TestSweepIsBoundedPerSweep(t *testing.T) {
 	}
 }
 
+// expiringSweepAPI cancels the sweep's context at a chosen point, so a test
+// can reproduce a deadline that expires mid-repo: the real client's reads
+// fail with the context's own error once the sweep's budget is spent (#26184).
+type expiringSweepAPI struct {
+	*sweepAPI
+	cancel   context.CancelFunc
+	expireOn string // "list" or "statuses"
+}
+
+func (e *expiringSweepAPI) ListOpenPRs(ctx context.Context, repo string, limit int) ([]OpenPR, error) {
+	prs, err := e.sweepAPI.ListOpenPRs(ctx, repo, limit)
+	if e.expireOn == "list" {
+		e.cancel()
+	}
+	return prs, err
+}
+
+func (e *expiringSweepAPI) HeadStatuses(ctx context.Context, repo, sha string) (map[string]Status, error) {
+	have, err := e.sweepAPI.HeadStatuses(ctx, repo, sha)
+	if e.expireOn == "statuses" {
+		e.cancel()
+		return nil, ctx.Err()
+	}
+	return have, err
+}
+
+// When the sweep's own deadline expires mid-repo, the remaining heads are
+// deferred to the next sweep instead of each failing a status read: no
+// per-head WARN, no error count, so a spent sweep budget does not read as a
+// repeated defect (#26184).
+func TestSweepDefersRemainingHeadsWhenItsDeadlineExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		expireOn       string
+		wantStatusRead int
+	}{
+		{name: "expired between the list and the first read", expireOn: "list", wantStatusRead: 0},
+		{name: "expired during a status read", expireOn: "statuses", wantStatusRead: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newSweepAPI()
+			for n := 1; n <= 3; n++ {
+				api.addPR("o/r", OpenPR{Number: n, HeadSHA: sweepHead(n), Title: "✨ x"})
+			}
+			var logs bytes.Buffer
+			g := New(api, func(string) Mode { return ModeShadow }, slog.New(slog.NewTextHandler(&logs, nil)))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			exp := &expiringSweepAPI{sweepAPI: api, cancel: cancel, expireOn: tc.expireOn}
+
+			res := g.Sweep(ctx, exp, []string{"o/r"})
+			if res.Errors != 0 || res.Deferred != 3 || res.Missed != 0 {
+				t.Fatalf("result = %+v, want the 3 heads deferred with no error", res)
+			}
+			if api.statusReads != tc.wantStatusRead {
+				t.Errorf("status reads = %d, want %d", api.statusReads, tc.wantStatusRead)
+			}
+			if len(api.posts) != 0 {
+				t.Errorf("posts = %v, want none", api.posts)
+			}
+			if strings.Contains(logs.String(), "could not read the head's statuses") {
+				t.Errorf("a spent deadline logged a per-head WARN:\n%s", logs.String())
+			}
+			// The next sweep, with a live context, picks the heads up.
+			res = g.Sweep(context.Background(), api, []string{"o/r"})
+			if res.Missed != 3 || res.Posted != 3 || res.Deferred != 0 {
+				t.Fatalf("sweep after the deadline = %+v, want the deferred heads posted", res)
+			}
+		})
+	}
+}
+
 // A list failure on one repository is counted and the next repository is
 // still swept.
 func TestSweepListFailureDoesNotStopOtherRepos(t *testing.T) {

@@ -53,6 +53,10 @@
     // One hydrate attempt per page: a missing cache falls through to the
     // skeleton, and a cached payload renders through the normal path once.
     var _stageTrackerCacheHydrated = false;
+    // Signature of the view controls (filters, sort, page, grouping) the last
+    // render drew. A change rebuilds the list from scratch; it is not rows
+    // arriving or leaving, so nothing flashes (stageTrackerViewSignature).
+    var _stageTrackerViewSig = '';
 
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
@@ -269,6 +273,13 @@
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
       if (typeof stageTrackerDisplayEffect === 'function') effect = stageTrackerDisplayEffect(effect);
+      // A filter / sort / paging / grouping change is a view change: the rows
+      // it swaps are not arrivals and departures, so the first paint and every
+      // view change suppress the row flash (the reconcile still runs).
+      const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
+      const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
+      _stageTrackerViewSig = viewSig;
+      const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
         stageTrackerSelectionSync(el, []);
@@ -276,9 +287,10 @@
         // The counter goes back to its toolbar home before the header
         // (and its slot) leaves with the rows.
         if (el.querySelector('[data-ham-key]')) {
-          stageTrackerReconcile(el, [], { effect, hidden: document.hidden });
-          // Departing rows collapse first; the empty line follows them out.
-          if (el.querySelector('.ham-leaving')) { setTimeout(() => { if (!el.querySelector('[data-ham-key]')) setIfChanged(el, emptyHtml); }, STAGE_TRACKER_EXIT_MS * 1.5); return; }
+          stageTrackerReconcile(el, [], rowOpts);
+          // Departing rows are held, then collapse; the empty line follows
+          // them out once hold and collapse have both had their time.
+          if (el.querySelector('.ham-leaving')) { setTimeout(() => { if (!el.querySelector('[data-ham-key]')) setIfChanged(el, emptyHtml); }, STAGE_TRACKER_ROW_GONE_MS * 1.5); return; }
         }
         setIfChanged(el, emptyHtml);
         return;
@@ -306,7 +318,7 @@
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
       const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
       const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
-      const rec = stageTrackerReconcile(el, rows, { effect, hidden: document.hidden });
+      const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.

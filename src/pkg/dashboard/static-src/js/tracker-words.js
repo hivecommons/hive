@@ -48,12 +48,46 @@
       const a = item && item.adoption;
       return a && a.text ? String(a.text) : '';
     }
-    // Whether the row offers the owner's Adopt: the engine found adoption
-    // due and held it for a reason the owner settles (maintainer_policy:
-    // ask names `action: "decide:adopt"`).
+    // One adopt offer, one word: "Adopt now" is the label every surface
+    // shows (the badge cluster, the inline lead button, the ⋯ menu, the
+    // phone card and the confirm dialog). The takeover and adoption payloads
+    // are two spellings of the same offer; "hive takes it over" lives in the
+    // tooltip instead of a second label.
+    const STAGE_TRACKER_ADOPT_LABEL = 'Adopt now';
+    // Whether the row offers the maintainer-policy Adopt: the engine found
+    // adoption due and held it for a reason the owner settles
+    // (maintainer_policy: ask names `action: "decide:adopt"`).
     function stageTrackerAdoptOffered(item) {
       const a = item && item.kind === 'pr' ? item.adoption : null;
       return !!(a && a.due && a.action === 'decide:adopt');
+    }
+    // Whether the takeover payload offers the forced adoption
+    // (`takeover.adopt_now`, spent once `forced_by` records the operator's
+    // press). This is the same offer the adoption payload spells
+    // `decide:adopt`; both render through the helpers below.
+    function stageTrackerTakeoverAdoptNowOffered(item) {
+      const tk = item && item.kind === 'pr' ? item.takeover : null;
+      return !!(tk && tk.adopt_now && !tk.forced_by);
+    }
+    // Pure: does any payload fact offer adoption now? The one presence
+    // predicate every adopt surface reads, so the chip, the row action and
+    // the menu can never disagree about whether the offer exists.
+    function stageTrackerAdoptNowOffered(item) {
+      return stageTrackerTakeoverAdoptNowOffered(item) || stageTrackerAdoptOffered(item);
+    }
+    // Pure: is this action object the adopt offer? Both decision ids share
+    // the one label and the one look.
+    function stageTrackerAdoptAction(a) {
+      const id = String((a && (a.id || a.action)) || '');
+      return id === 'decide:adopt' || id === 'decide:adopt-now';
+    }
+    // Pure: the shared class family for the offer. Every adopt action wears
+    // ham-menu-danger and ham-adopt whatever its per-row `danger` flag, so
+    // the chip, the inline button, the menu item and the dialog read as the
+    // same signal (one CSS family, one colour token).
+    function stageTrackerActionToneClass(a) {
+      const adopt = stageTrackerAdoptAction(a);
+      return ((adopt || (a && a.danger)) ? ' ham-menu-danger' : '') + (adopt ? ' ham-adopt' : '');
     }
     // Whether the row offers the unclaimed-queue release, Adopt's
     // takeover-free alternative (hivecommons/hive#25040): the server sets
@@ -72,14 +106,14 @@
       const tk = item && item.kind === 'pr' ? item.takeover : null;
       return !!((a && a.queued_by) || (tk && tk.forced_by));
     }
-    // The chip text: "adopt?" when the owner is asked, "adopting… (queued)"
-    // once Adopt now was pressed, else "waiting on @x".
+    // The chip text: the one Adopt label when the row offers it, "adopting…
+    // (queued)" once Adopt now was pressed, else "waiting on @x".
     function stageTrackerAdoptionChipText(item) {
       const a = item && item.adoption;
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
-      if (stageTrackerAdoptOffered(item)) return 'adopt?';
+      if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
           case 'author-is-person': return 'author-owned';
@@ -96,21 +130,35 @@
       const text = 'waiting on ' + (a.author ? '@' + a.author : 'author');
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
     }
+    // The one adopt pill: drawn in the row's badge cluster, from the one
+    // presence predicate and the one word. It opens the Needs-human popover
+    // (whose option carries the same label) when there is one, otherwise it
+    // is a plain chip. Its hover keeps the offer's reason and consequence.
+    function stageTrackerAdoptPillHtml(item) {
+      if (!stageTrackerAdoptNowOffered(item)) return '';
+      // The server's adoption sentence ends "— adopt?"; the pill is already
+      // the offer, so the hover drops that second wording and keeps the why.
+      const what = stageTrackerAdoptionTip(item).replace(/\s*—\s*adopt\?$/, '');
+      const tip = [what, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE].filter(Boolean).join(' · ');
+      const cls = 'ham-badge ham-adopt';
+      const inner = typeof stageTrackerPresenceInPillHtml === 'function' ? stageTrackerPresenceInPillHtml(item, STAGE_TRACKER_ADOPT_LABEL) : esc(STAGE_TRACKER_ADOPT_LABEL);
+      const decisionNow = typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
+      if (decisionNow && typeof stageTrackerDecisionTriggerHtml === 'function') return stageTrackerDecisionTriggerHtml(decisionNow, inner, tip, cls);
+      return `<span class="${cls}" title="${esc(tip)}" aria-label="${esc(STAGE_TRACKER_ADOPT_LABEL + ' — ' + tip)}">${inner}</span>`;
+    }
     function stageTrackerAdoptionChipHtml(item) {
+      // The offer is the one adopt pill; the words below describe a
+      // different fact (why the row waits) and keep the warn tint.
+      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
-      const offered = stageTrackerAdoptOffered(item);
-      const cls = 'ham-badge ham-badge-adoption' + (offered ? ' ham-badge-adoption-ask' : '');
+      const cls = 'ham-badge ham-badge-adoption';
       // The presence indicator rides inside the pill, before the @login
       // (hivecommons/hive#15051); its line joins the tooltip.
       const ptip = stageTrackerPresenceTip(item, Date.now());
       const inner = stageTrackerPresenceInPillHtml(item, stageTrackerAdoptionChipText(item));
       const joined = ptip ? tip + ' · ' + ptip : tip;
       const full = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(joined, item, Date.now()) : joined;
-      // "adopt?" opens the Needs-human popover (its decision_needed carries
-      // the Adopt option) when the popover helpers are present.
-      const decision = offered && typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
-      if (decision) return stageTrackerDecisionTriggerHtml(decision, inner, full, cls);
       return `<span class="${cls}" title="${esc(full)}" aria-label="${esc('Adoption — ' + full)}">${inner}</span>`;
     }
 

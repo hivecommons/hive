@@ -1795,6 +1795,9 @@
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-adopt { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-lead-act.ham-adopt { --ham-act-fill: var(--status-error); --ham-act-ink: var(--bg); }
+    .ham-menu-item.ham-adopt, .ham-decision-act.ham-adopt { color: var(--status-error); }
     .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
     .ham-badge-withheld { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }
@@ -2367,6 +2370,16 @@
     @media (prefers-reduced-motion: reduce) { .ham-row.ham-leaving { animation-name: ham-row-exit-rm; } .ham-row.ham-entering { animation: none; } }
     .ham-rm-preview .ham-row.ham-leaving { animation-name: ham-row-exit-rm; }
     .ham-rm-preview .ham-row.ham-entering { animation: none; }
+    .ham-row.ham-row-new { animation: ham-row-new var(--ham-row-flash-ms) ease-out both; }
+    @keyframes ham-row-new { from { background-color: color-mix(in srgb, var(--amber) 22%, transparent); } to { background-color: transparent; } }
+    .ham-row.ham-entering.ham-row-new { animation-name: ham-row-enter, ham-row-new; animation-duration: var(--ham-move-enter-ms), var(--ham-row-flash-ms); animation-timing-function: ease-out, ease-out; }
+    .ham-row.ham-row-new.static { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
+    .ham-row.ham-leaving.ham-held { animation: none; background-color: color-mix(in srgb, var(--muted) 16%, transparent); }
+    .ham-row-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    @media (prefers-reduced-motion: reduce) {
+      .ham-row.ham-row-new, .ham-row.ham-entering.ham-row-new { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
+    }
+    .ham-rm-preview .ham-row.ham-row-new, .ham-rm-preview .ham-row.ham-entering.ham-row-new { animation: none; background-color: color-mix(in srgb, var(--amber) 22%, transparent); }
     .ham-group.ham-leaving { overflow: hidden; pointer-events: none; position: static; animation: ham-row-exit var(--ham-move-exit-ms) var(--ham-move-ease) both; }
     .ham-group.ham-entering { animation: ham-row-enter var(--ham-move-enter-ms) ease-out both; }
     @media (prefers-reduced-motion: reduce) { .ham-group.ham-leaving { animation-name: ham-row-exit-rm; } .ham-group.ham-entering { animation: none; } }
@@ -26535,12 +26548,46 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const a = item && item.adoption;
       return a && a.text ? String(a.text) : '';
     }
-    // Whether the row offers the owner's Adopt: the engine found adoption
-    // due and held it for a reason the owner settles (maintainer_policy:
-    // ask names `action: "decide:adopt"`).
+    // One adopt offer, one word: "Adopt now" is the label every surface
+    // shows (the badge cluster, the inline lead button, the ⋯ menu, the
+    // phone card and the confirm dialog). The takeover and adoption payloads
+    // are two spellings of the same offer; "hive takes it over" lives in the
+    // tooltip instead of a second label.
+    const STAGE_TRACKER_ADOPT_LABEL = 'Adopt now';
+    // Whether the row offers the maintainer-policy Adopt: the engine found
+    // adoption due and held it for a reason the owner settles
+    // (maintainer_policy: ask names `action: "decide:adopt"`).
     function stageTrackerAdoptOffered(item) {
       const a = item && item.kind === 'pr' ? item.adoption : null;
       return !!(a && a.due && a.action === 'decide:adopt');
+    }
+    // Whether the takeover payload offers the forced adoption
+    // (`takeover.adopt_now`, spent once `forced_by` records the operator's
+    // press). This is the same offer the adoption payload spells
+    // `decide:adopt`; both render through the helpers below.
+    function stageTrackerTakeoverAdoptNowOffered(item) {
+      const tk = item && item.kind === 'pr' ? item.takeover : null;
+      return !!(tk && tk.adopt_now && !tk.forced_by);
+    }
+    // Pure: does any payload fact offer adoption now? The one presence
+    // predicate every adopt surface reads, so the chip, the row action and
+    // the menu can never disagree about whether the offer exists.
+    function stageTrackerAdoptNowOffered(item) {
+      return stageTrackerTakeoverAdoptNowOffered(item) || stageTrackerAdoptOffered(item);
+    }
+    // Pure: is this action object the adopt offer? Both decision ids share
+    // the one label and the one look.
+    function stageTrackerAdoptAction(a) {
+      const id = String((a && (a.id || a.action)) || '');
+      return id === 'decide:adopt' || id === 'decide:adopt-now';
+    }
+    // Pure: the shared class family for the offer. Every adopt action wears
+    // ham-menu-danger and ham-adopt whatever its per-row `danger` flag, so
+    // the chip, the inline button, the menu item and the dialog read as the
+    // same signal (one CSS family, one colour token).
+    function stageTrackerActionToneClass(a) {
+      const adopt = stageTrackerAdoptAction(a);
+      return ((adopt || (a && a.danger)) ? ' ham-menu-danger' : '') + (adopt ? ' ham-adopt' : '');
     }
     // Whether the row offers the unclaimed-queue release, Adopt's
     // takeover-free alternative (hivecommons/hive#25040): the server sets
@@ -26559,14 +26606,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tk = item && item.kind === 'pr' ? item.takeover : null;
       return !!((a && a.queued_by) || (tk && tk.forced_by));
     }
-    // The chip text: "adopt?" when the owner is asked, "adopting… (queued)"
-    // once Adopt now was pressed, else "waiting on @x".
+    // The chip text: the one Adopt label when the row offers it, "adopting…
+    // (queued)" once Adopt now was pressed, else "waiting on @x".
     function stageTrackerAdoptionChipText(item) {
       const a = item && item.adoption;
       if (!a) return '';
       // Guarded: the test harnesses load helpers by name.
       if (typeof stageTrackerAdoptionQueued === 'function' && stageTrackerAdoptionQueued(item)) return STAGE_TRACKER_ADOPTION_QUEUED_CHIP;
-      if (stageTrackerAdoptOffered(item)) return 'adopt?';
+      if (stageTrackerAdoptNowOffered(item)) return STAGE_TRACKER_ADOPT_LABEL;
       if (a.blocked_by) {
         switch (a.blocked_by) {
           case 'author-is-person': return 'author-owned';
@@ -26583,21 +26630,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const text = 'waiting on ' + (a.author ? '@' + a.author : 'author');
       return typeof stageTrackerReworkSuffix === 'function' ? stageTrackerReworkSuffix(text, item) : text;
     }
+    // The one adopt pill: drawn in the row's badge cluster, from the one
+    // presence predicate and the one word. It opens the Needs-human popover
+    // (whose option carries the same label) when there is one, otherwise it
+    // is a plain chip. Its hover keeps the offer's reason and consequence.
+    function stageTrackerAdoptPillHtml(item) {
+      if (!stageTrackerAdoptNowOffered(item)) return '';
+      // The server's adoption sentence ends "— adopt?"; the pill is already
+      // the offer, so the hover drops that second wording and keeps the why.
+      const what = stageTrackerAdoptionTip(item).replace(/\s*—\s*adopt\?$/, '');
+      const tip = [what, STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE].filter(Boolean).join(' · ');
+      const cls = 'ham-badge ham-adopt';
+      const inner = typeof stageTrackerPresenceInPillHtml === 'function' ? stageTrackerPresenceInPillHtml(item, STAGE_TRACKER_ADOPT_LABEL) : esc(STAGE_TRACKER_ADOPT_LABEL);
+      const decisionNow = typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
+      if (decisionNow && typeof stageTrackerDecisionTriggerHtml === 'function') return stageTrackerDecisionTriggerHtml(decisionNow, inner, tip, cls);
+      return `<span class="${cls}" title="${esc(tip)}" aria-label="${esc(STAGE_TRACKER_ADOPT_LABEL + ' — ' + tip)}">${inner}</span>`;
+    }
     function stageTrackerAdoptionChipHtml(item) {
+      // The offer is the one adopt pill; the words below describe a
+      // different fact (why the row waits) and keep the warn tint.
+      if (stageTrackerAdoptNowOffered(item)) return stageTrackerAdoptPillHtml(item);
       const tip = stageTrackerAdoptionTip(item);
       if (!tip) return '';
-      const offered = stageTrackerAdoptOffered(item);
-      const cls = 'ham-badge ham-badge-adoption' + (offered ? ' ham-badge-adoption-ask' : '');
+      const cls = 'ham-badge ham-badge-adoption';
       // The presence indicator rides inside the pill, before the @login
       // (hivecommons/hive#15051); its line joins the tooltip.
       const ptip = stageTrackerPresenceTip(item, Date.now());
       const inner = stageTrackerPresenceInPillHtml(item, stageTrackerAdoptionChipText(item));
       const joined = ptip ? tip + ' · ' + ptip : tip;
       const full = typeof stageTrackerReworkJoinTip === 'function' ? stageTrackerReworkJoinTip(joined, item, Date.now()) : joined;
-      // "adopt?" opens the Needs-human popover (its decision_needed carries
-      // the Adopt option) when the popover helpers are present.
-      const decision = offered && typeof stageTrackerDecisionOf === 'function' && item.decision_needed ? stageTrackerDecisionOf(item) : null;
-      if (decision) return stageTrackerDecisionTriggerHtml(decision, inner, full, cls);
       return `<span class="${cls}" title="${esc(full)}" aria-label="${esc('Adoption — ' + full)}">${inner}</span>`;
     }
 
@@ -27077,6 +27138,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // attempt that found the conflict) or a planner-ordered merge_train
     // still rides on the record — hive's own #15574 read "Fixing" under
     // Merge queue after "fell back to Fixing — conflicting".
+    // An item with NO stage at all (stage 0, the payload's "None": the
+    // 000-new row before the stage-label pass has placed it) is the newest
+    // thing on the board, not the furthest behind. It lights the Open column
+    // here like any other unplaced row, but only a genuinely New one leads
+    // the 'furthest' sort (stageTrackerSortKey also requires the payload
+    // `new` block, so held, blocked, draft and filtered stage-0 rows keep
+    // their tier): with the Open anchor (0) as its only ordering key it
+    // sorted below every row that was already moving, several pages in
+    // (hivecommons/hive#25848 — see stageTrackerSortKey's `unplaced`).
+    function stageTrackerUnplacedStage(stage) {
+      return (Number(stage) || 0) === 0;
+    }
     function stageTrackerAnchor(stage, stages, kind, item, presentation) {
       const cur = Number(stage) || 0;
       if (cur >= STAGE_TRACKER_TERMINAL) return STAGE_TRACKER_TERMINAL;
@@ -28799,7 +28872,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerTrainLines === 'function') lines.push(...stageTrackerTrainLines(item));
       // Guarded: the test harnesses load helpers by name, and this one is additive.
       const adoption = typeof stageTrackerAdoptionTip === 'function' ? stageTrackerAdoptionTip(item) : '';
-      if (adoption) lines.push('Adoption: ' + adoption + (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) ? ' (row menu → Adopt)' : ''));
+      if (adoption) lines.push('Adoption: ' + adoption + (typeof stageTrackerAdoptNowOffered === 'function' && stageTrackerAdoptNowOffered(item) ? ' (row menu → ' + STAGE_TRACKER_ADOPT_LABEL + ')' : ''));
       const presence = typeof stageTrackerPresenceTip === 'function' ? stageTrackerPresenceTip(item, nowMs) : '';
       if (presence) lines.push('Presence: ' + presence);
       const rework = typeof stageTrackerReworkTip === 'function' ? stageTrackerReworkTip(item, nowMs) : '';
@@ -29034,7 +29107,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
       'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…',
-      adopt: 'Adopt', 'adopt-now': 'Adopt now', reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
+      adopt: STAGE_TRACKER_ADOPT_LABEL, 'adopt-now': STAGE_TRACKER_ADOPT_LABEL, reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
       // Historical ledger entries only: the hive now re-authors its own
       // exhausted PRs itself and a person's rewrite of a contributor PR is adopt.
       're-author': 'Re-author (now: adopt)',
@@ -29407,7 +29480,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       lines.push(who + ' chose ' + label + ' · ' + agentNowClockTime(atMs, nowMs) + ' (' + ago + ') · ' + stageTrackerActedOutcomeWords(a) + '.');
       if (a.progress && state !== 'executing' && state !== 'blocked' && state !== 'failed') lines.push('Hive now: ' + stageTrackerActedPlain(a.progress) + '.');
       if (a.human) lines.push('You can: ' + a.human);
-      else if (state === 'executing') lines.push('Nothing for you to do — the badge updates when the adoption lands.');
+      else if (state === 'executing') lines.push(a.action === 'release-queue' ? 'Nothing for you to do: the badge updates when the relay\'s run ends.' : 'Nothing for you to do — the badge updates when the adoption lands.');
       if (a.note) lines.push('Your note: ' + a.note);
       const options = stageTrackerActedOptions(src.item, a, state);
       if (options) lines.push('Options: ' + options + '.');
@@ -29455,11 +29528,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
       nowMs = Number(nowMs) || Date.now();
       const a = src.action;
-      const atMs = Date.parse(a.at || '');
-      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
+      // The window runs from the newest fact: the click, or what the hive
+      // reports happened to it later (progress_at, hivecommons/hive#26254).
+      const atMs = Math.max(Date.parse(a.at || '') || 0, Date.parse(a.progress_at || '') || 0);
+      if (!atMs) return '';
       let state = stageTrackerActedState(a, nowMs);
       const dec = src.item.decided || item.decided;
       if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
+      // A release that produced nothing stays on the row until something
+      // changes: it names what to press, and a line that expired left the
+      // row offering the same button with no reason (hivecommons/hive#26254).
+      const standing = stageTrackerRowResultStanding(a, state);
+      if (!standing && nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
       const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
       const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
       const stageNow = stageTrackerActedStageName(src.item.stage);
@@ -29468,6 +29548,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let text;
       if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
       else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'stuck' && a.progress) text = label + ' · ' + stageTrackerActedPlain(a.progress) + '.' + (a.human ? ' ' + a.human : '');
       else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
       else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
       else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
@@ -29476,7 +29557,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
       const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
       if (!me) text += ' (by @' + a.actor + ')';
-      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
+      const until = standing ? '' : ` data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}"`;
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}"${until}>${esc(text)}</p>`;
+    }
+    // Pure: does this result stay on the row past the ten-minute window? Only
+    // a release to the fix queue that is stuck with something for the owner
+    // to press (hivecommons/hive#26254).
+    function stageTrackerRowResultStanding(action, state) {
+      return !!action && action.action === 'release-queue' && state === 'stuck' && !!action.progress && !!action.human;
     }
     // Drop row results whose window has passed: a quiet hive sends no new
     // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
@@ -30173,9 +30261,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // List order: furthest along the strip first — a covered issue counts as
     // far along as its furthest covering PR — then longest-waiting first.
+    // A genuinely New row (000-new: the stage-label pass has not placed it
+    // yet) carries `unplaced` so the 'furthest' comparator can lead with it.
+    // The default sort is 'furthest' DESCENDING, and the row's anchor is the
+    // Open column (0) — the lowest — so it used to sort below every row that
+    // is already moving, several pages in, where neither scrolling nor the
+    // browser's in-page find could reach it (hivecommons/hive#25848). The
+    // anchor stays the Open column: it is the row's COLUMN (the strip, the
+    // group distribution and every stage-0 predicate read it), and ordering
+    // is a separate key. `unplaced` is the New row only — the payload `new`
+    // block (stageTrackerNewState's predicate, stageTrackerIsNew
+    // server-side): a stage-0 row that is held, blocked, a draft, filtered
+    // or advisory carries no `new` block and must not lead the board;
+    // parked work stays parked (it sinks by tier as before).
     function stageTrackerSortKey(item, stages) {
       const l = stageTrackerLead(item, stages);
-      return { anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false), since: Date.parse(l.since) || Infinity };
+      return {
+        anchor: stageTrackerAnchor(l.stage, stages, l.kind, l.lead, false),
+        since: Date.parse(l.since) || Infinity,
+        unplaced: stageTrackerUnplacedStage(l.stage) && !!(item && item.new && typeof item.new === 'object'),
+      };
     }
 
     /* ---- Repo chip and group-by-repo (pure; run under node by
@@ -31575,6 +31680,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Mirrors --ham-move-exit-ms / --ham-move-enter-ms.
     const STAGE_TRACKER_EXIT_MS = 300;
     const STAGE_TRACKER_ENTER_MS = 220;
+    // A row whose set membership changed. Arrivals take one soft background
+    // flash (a single fade, never more: seizure safety) for
+    // --ham-row-flash-ms; departures are held in place, visibly marked, for
+    // --ham-row-hold-ms before they collapse out over STAGE_TRACKER_EXIT_MS,
+    // so a merge or a close is seen leaving instead of the list silently
+    // reflowing. Both durations stay under the ~1 s poll.
+    const STAGE_TRACKER_ROW_FLASH_MS = 900;
+    const STAGE_TRACKER_ROW_HOLD_MS = 600;
+    // How long a departing row occupies the list in total (hold + collapse);
+    // the empty state waits this long before it replaces the held rows.
+    const STAGE_TRACKER_ROW_GONE_MS = STAGE_TRACKER_ROW_HOLD_MS + STAGE_TRACKER_EXIT_MS;
+    // The one word each transition leaves for assistive tech: the flash is
+    // never the only signal that a row came or went.
+    const STAGE_TRACKER_ROW_SAY_NEW = 'new';
+    const STAGE_TRACKER_ROW_SAY_GONE = 'removed';
     // A row mid-move is kept across refreshes until its plan has landed
     // (flash + move + landing glow stay under this at 1×); the deferred
     // refresh runs then.
@@ -31884,44 +32004,150 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerRowMotionOn(effect, hidden, turnover) {
       return !!effect && !hidden && turnover <= STAGE_TRACKER_MOTION_MAX_ROWS;
     }
-    // A row leaving the list: collapse + fade from its measured height, then
-    // remove. Without motion it is simply removed.
-    function stageTrackerRowExit(node, animate) {
+    // Pure: the set membership difference between two renders' row keys.
+    // Order is deliberately ignored — a row that merely re-sorts (because
+    // another row arrived or left) is in both sets and must not animate.
+    // The render's own row order is preserved in each list.
+    function stageTrackerRowSetDiff(prevKeys, nextKeys) {
+      const prevList = Array.isArray(prevKeys) ? prevKeys : [];
+      const nextList = Array.isArray(nextKeys) ? nextKeys : [];
+      const prev = {}, next = {};
+      for (const k of prevList) if (k != null) prev[String(k)] = true;
+      for (const k of nextList) if (k != null) next[String(k)] = true;
+      const added = [], removed = [], seen = {};
+      for (const k of nextList) {
+        if (k == null) continue;
+        const s = String(k);
+        if (!prev[s] && !seen[s]) { seen[s] = true; added.push(s); }
+      }
+      for (const k of prevList) {
+        if (k == null) continue;
+        const s = String(k);
+        if (!next[s] && !seen[s]) { seen[s] = true; removed.push(s); }
+      }
+      return { added: added, removed: removed };
+    }
+    // Pure: a stable signature of the view controls that rebuild the list
+    // (filters, sort, paging, grouping). A change of signature is a view
+    // change, not items arriving or leaving: nothing flashes.
+    function stageTrackerViewSignature(filter, group) {
+      const f = filter && typeof filter === 'object' ? filter : {};
+      const keys = Object.keys(f).sort();
+      return JSON.stringify([keys.map(k => [k, f[k]]), String(group || '')]);
+    }
+    // Whether the row flash path runs without animation (reduced motion).
+    // opts.reduced wins; the fallback is safe where window is absent (the
+    // Node harnesses lift these functions out of index.html).
+    function stageTrackerRowReduced(opts) {
+      if (opts && typeof opts.reduced === 'boolean') return opts.reduced;
+      return typeof window !== 'undefined' && typeof stageTrackerReducedMotion === 'function' && stageTrackerReducedMotion();
+    }
+    // A short-lived, visually hidden word on the row so arrival/removal is
+    // never conveyed by colour alone. Guarded: the gutter harness stubs a
+    // node without appendChild.
+    function stageTrackerRowSay(node, word) {
+      if (!node || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+      const had = typeof node.querySelector === 'function' ? node.querySelector('.ham-row-say') : null;
+      if (had) { had.textContent = ' ' + word + ' '; return; }
+      if (typeof node.appendChild !== 'function') return;
+      const s = document.createElement('span');
+      s.className = 'ham-row-say';
+      s.textContent = ' ' + word + ' ';
+      // Some Node harnesses stub a node without a working appendChild; the
+      // word is an enhancement, never a reason to break the reconcile.
+      try { node.appendChild(s); } catch (e) { /* harness stub: no marker */ }
+    }
+    function stageTrackerRowSayRemove(node) {
+      if (!node || typeof node.querySelector !== 'function') return;
+      const s = node.querySelector('.ham-row-say');
+      if (s && typeof s.remove === 'function') s.remove();
+    }
+    // Remove the flash class on the flash animation's own end (animationend
+    // bubbles from children, so the source is checked) with a timeout as the
+    // safety net for a hidden tab, where no frames run. The class must never
+    // outlive it, or every later render would inherit the tint.
+    function stageTrackerRowFlashOff(node, durMs, fn) {
+      let done = false;
+      const finish = () => { if (done) return; done = true; if (typeof node.removeEventListener === 'function') node.removeEventListener('animationend', onEnd); fn(); };
+      const onEnd = e => { if (e && e.target === node && (!e.animationName || e.animationName === 'ham-row-new')) finish(); };
+      if (typeof node.addEventListener === 'function') node.addEventListener('animationend', onEnd);
+      setTimeout(finish, Math.round(durMs * 1.5));
+    }
+    // A row that arrived: one soft background flash, then settle. Reduced
+    // motion gets the static tint for the same span instead, never an
+    // animation.
+    function stageTrackerRowFlashNew(node, reduced) {
+      node.classList.add('ham-row-new');
+      if (reduced) node.classList.add('static');
+      stageTrackerRowSay(node, STAGE_TRACKER_ROW_SAY_NEW);
+      stageTrackerRowFlashOff(node, STAGE_TRACKER_ROW_FLASH_MS, () => {
+        node.classList.remove('ham-row-new', 'static');
+        stageTrackerRowSayRemove(node);
+      });
+    }
+    // A row leaving the list: marked and held in place for
+    // STAGE_TRACKER_ROW_HOLD_MS (that hold is the signal the next poll would
+    // otherwise skip), then collapsed from its measured height and removed.
+    // Without motion it is simply removed. `.ham-leaving` goes on at once so
+    // the reconcile and the selection already treat the row as gone.
+    function stageTrackerRowExit(node, animate, reduced) {
       if (!animate) { node.remove(); return; }
       node.style.setProperty('--ham-row-h', (Number(node.offsetHeight) || 0) + 'px');
-      node.classList.add('ham-leaving');
-      stageTrackerAfter(node, 'animationend', STAGE_TRACKER_EXIT_MS, () => node.remove());
+      node.classList.add('ham-leaving', 'ham-held');
+      stageTrackerRowSay(node, STAGE_TRACKER_ROW_SAY_GONE);
+      // Reduced motion: the hold is static (--ham-held turns the collapse
+      // off) and the row drops when it ends; no animation at all.
+      if (reduced) { setTimeout(() => node.remove(), STAGE_TRACKER_ROW_HOLD_MS); return; }
+      setTimeout(() => {
+        node.classList.remove('ham-held');
+        stageTrackerAfter(node, 'animationend', STAGE_TRACKER_EXIT_MS, () => node.remove());
+      }, STAGE_TRACKER_ROW_HOLD_MS);
     }
-    function stageTrackerRowEnter(node) {
+    function stageTrackerRowEnter(node, opts) {
       node.classList.add('ham-entering');
       stageTrackerAfter(node, 'animationend', STAGE_TRACKER_ENTER_MS, () => node.classList.remove('ham-entering'));
+      stageTrackerRowFlashNew(node, stageTrackerRowReduced(opts));
     }
     // Reconcile the panel with the rows a render produced ([{ key, html }],
     // the column header first). Rows are matched on key: an unchanged row
     // keeps its node (so an in-flight move is never interrupted), a row
     // mid-move whose only change is incidental (its "since" text ticked)
     // is kept too and a settle re-render is scheduled, a changed row is
-    // swapped for a fresh node, a new row fades in, a departed row
-    // collapses out. Returns the counts for tests.
+    // swapped for a fresh node, a new row flashes in, a departed row is held
+    // marked and then collapses out. The only rows that animate are those
+    // whose set membership changed (stageTrackerRowSetDiff), and only after
+    // the first settled render and outside a view change (opts.suppress).
+    // Returns the counts for tests.
     function stageTrackerReconcile(el, rows, opts) {
       opts = opts || {};
-      const old = {};
+      const reduced = stageTrackerRowReduced(opts);
+      const old = {}, held = {};
       let leaving = 0;
       for (const n of Array.from(el.children)) {
         if (!n.dataset || !n.dataset.hamKey) { n.remove(); continue; }
-        if (n.classList.contains('ham-leaving')) { leaving++; continue; }
+        if (n.classList.contains('ham-leaving')) {
+          leaving++;
+          // A held departure, indexed so a row that comes back before the
+          // hold ends cancels its own exit instead of leaving a duplicate.
+          if (n.classList.contains('ham-held') && !held[n.dataset.hamKey]) held[n.dataset.hamKey] = n;
+          continue;
+        }
         old[n.dataset.hamKey] = n;
       }
       const initial = !Object.keys(old).length && !leaving;
-      const seen = {};
-      let entering = 0, exiting = 0;
-      for (const r of rows) { seen[r.key] = true; if (!old[r.key]) entering++; }
-      for (const k of Object.keys(old)) if (!seen[k]) exiting++;
-      const animate = !initial && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
+      const diff = stageTrackerRowSetDiff(Object.keys(old), rows.map(r => r.key));
+      const entering = diff.added.length, exiting = diff.removed.length;
+      const animate = !initial && !opts.suppress && stageTrackerRowMotionOn(opts.effect, opts.hidden, entering + exiting);
       const out = { kept: 0, replaced: 0, entered: 0, exited: 0, deferred: 0 };
-      // Departures first, so a collapsing row holds its place while the
-      // rows below it are laid out around it.
-      for (const k of Object.keys(old)) if (!seen[k]) { stageTrackerRowExit(old[k], animate && k !== STAGE_TRACKER_HEADER_KEY); out.exited++; }
+      // Departures first, so a departing row holds its place while the rows
+      // below it are laid out around it.
+      for (const k of diff.removed) {
+        if (k === STAGE_TRACKER_HEADER_KEY) { old[k].remove(); }
+        else stageTrackerRowExit(old[k], animate, reduced);
+        out.exited++;
+      }
+      const back = {};
+      for (const k of diff.added) back[k] = true;
       let idx = 0;
       const place = node => {
         while (el.children[idx] && el.children[idx] !== node && el.children[idx].classList.contains('ham-leaving')) idx++;
@@ -31929,6 +32155,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         idx++;
       };
       for (const r of rows) {
+        // The row returned before its hold ended: drop the departure, then
+        // draw the row fresh below.
+        if (back[r.key] && held[r.key]) { held[r.key].remove(); delete held[r.key]; }
         const prev = old[r.key];
         const src = stageTrackerRowSrcKey(r.html);
         const moved = stageTrackerRowHasMove(r.html);
@@ -31937,7 +32166,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY) stageTrackerRowEnter(node, opts); }
         place(node);
       }
       return out;
@@ -32618,7 +32847,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         default: {
           const keyOf = it => stageTrackerSortKey(it, stages);
-          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
+          // A genuinely New (000-new) row leads in BOTH directions: it is
+          // the newest thing on the board, not the furthest behind, and the
+          // arrow must not sink it back below work that is already moving
+          // (hivecommons/hive#25848). Held, blocked, draft and filtered
+          // stage-0 rows carry no `unplaced` (see stageTrackerSortKey), so
+          // they keep sinking by tier instead of flooding page 1.
+          const unplacedFirst = (x, y) => { const a = keyOf(x), b = keyOf(y); return (a.unplaced ? 0 : 1) - (b.unplaced ? 0 : 1); };
+          cmp = (x, y) => { const a = keyOf(x), b = keyOf(y); return unplacedFirst(x, y) || sign * (b.anchor - a.anchor) || byTier(x, y) || sign * ((a.since - b.since) || byRepoNumber(x, y)); };
         }
       }
       const ordered = cmp;
@@ -34089,6 +34325,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // One hydrate attempt per page: a missing cache falls through to the
     // skeleton, and a cached payload renders through the normal path once.
     var _stageTrackerCacheHydrated = false;
+    // Signature of the view controls (filters, sort, page, grouping) the last
+    // render drew. A change rebuilds the list from scratch; it is not rows
+    // arriving or leaving, so nothing flashes (stageTrackerViewSignature).
+    var _stageTrackerViewSig = '';
 
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
@@ -34305,6 +34545,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
       if (typeof stageTrackerDisplayEffect === 'function') effect = stageTrackerDisplayEffect(effect);
+      // A filter / sort / paging / grouping change is a view change: the rows
+      // it swaps are not arrivals and departures, so the first paint and every
+      // view change suppress the row flash (the reconcile still runs).
+      const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);
+      const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;
+      _stageTrackerViewSig = viewSig;
+      const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
         stageTrackerSelectionSync(el, []);
@@ -34312,9 +34559,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // The counter goes back to its toolbar home before the header
         // (and its slot) leaves with the rows.
         if (el.querySelector('[data-ham-key]')) {
-          stageTrackerReconcile(el, [], { effect, hidden: document.hidden });
-          // Departing rows collapse first; the empty line follows them out.
-          if (el.querySelector('.ham-leaving')) { setTimeout(() => { if (!el.querySelector('[data-ham-key]')) setIfChanged(el, emptyHtml); }, STAGE_TRACKER_EXIT_MS * 1.5); return; }
+          stageTrackerReconcile(el, [], rowOpts);
+          // Departing rows are held, then collapse; the empty line follows
+          // them out once hold and collapse have both had their time.
+          if (el.querySelector('.ham-leaving')) { setTimeout(() => { if (!el.querySelector('[data-ham-key]')) setIfChanged(el, emptyHtml); }, STAGE_TRACKER_ROW_GONE_MS * 1.5); return; }
         }
         setIfChanged(el, emptyHtml);
         return;
@@ -34342,7 +34590,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
       const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
       const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
-      const rec = stageTrackerReconcile(el, rows, { effect, hidden: document.hidden });
+      const rec = stageTrackerReconcile(el, rows, rowOpts);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
@@ -34629,7 +34877,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const it = rows[0];
       const total = Number(it.dco_total) || 0;
       const of = total > 0 ? ' of ' + total + ' commit' + (total === 1 ? '' : 's') : ' commit' + (Number(it.dco_unsigned) === 1 ? '' : 's');
-      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt as hive PR" is the separate choice for that; approving does not adopt.';
+      return ' Before you do: ' + Number(it.dco_unsigned) + of + ' on ' + (rows.length > 1 ? 'the first of these' : 'this head') + ' lack a Signed-off-by (DCO). "Adopt now" is the separate choice for that; approving does not adopt.';
     }
     const STAGE_TRACKER_ACTION_LABELS = {
       'decide:delegate': 'Let hive decide', 'decide:delegate-all': 'Let hive decide — all PRs', 'decide:delegate:rerun': 'Re-run decision', 'decide:approve': 'Approve', 'decide:direction': 'Give direction',
@@ -34642,9 +34890,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'decide:release-filed-for-help': 'Let the filer work on it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
-      'decide:adopt': 'Adopt (hive takes over)',
+      // Both decision ids are the one adopt offer; they share the one word
+      // (tracker-words.js) so the button, menu and chip never disagree.
+      'decide:adopt': STAGE_TRACKER_ADOPT_LABEL,
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
-      'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
+      'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       // This operator's own PR notices (#25219); the entry's label flips
@@ -35104,6 +35354,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const dec = typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
       const d = dec && dec.item && dec.item.decision_needed;
       const server = d && Array.isArray(d.options) ? d.options : [];
+      // The item whose payloads say what this row offers: the decision's
+      // own item (an ask may belong to a nested PR drawn on its issue
+      // row), else the row itself.
+      const src = (dec && dec.item) || item;
+      // One adopt entry per row, on the server-option path too. The ask
+      // lane lists the policy decide:adopt and, when the takeover payload
+      // also offers adoption, the takeover's decide:adopt-now among the
+      // decision options, while the row menu renders the takeover
+      // affordance itself below (stageTrackerTakeoverActions). So the
+      // policy decide:adopt is skipped when the takeover offer is live
+      // (the takeover entry is the one that renders), and a server
+      // decide:adopt-now is skipped on any row that carries a takeover
+      // payload (the hand-built entry below, with its consequence note,
+      // is the one that renders). Before, a row carrying both payload
+      // spellings drew two or three "Adopt now" entries posting different
+      // payloads.
+      const adoptTakenOver = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(src);
+      const rowHasTakeover = typeof stageTrackerTakeoverOf === 'function' && !!stageTrackerTakeoverOf(item);
       const out = [];
       for (const o of server) {
         // A server-marked lead (`lead`) heads the menu even when the
@@ -35114,6 +35382,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // issue, hivecommons/hive#25797) is the row's answer and leads inline.
         const genericOnly = STAGE_TRACKER_GENERIC_ACTIONS.indexOf(o.action) >= 0 && !(o.lead && o.action === 'decide:close-issue');
         if (!o || !o.action || genericOnly || o.action.indexOf('decide:') !== 0 || (taken && taken[o.action] && !o.lead)) continue;
+        if (o.action === 'decide:adopt' && adoptTakenOver) continue;
+        if (o.action === 'decide:adopt-now' && rowHasTakeover) continue;
         const allowed = stageTrackerActionAllowed(o.action, ctx);
         const enabled = !!o.enabled && allowed.enabled;
         const why = enabled ? '' : (o.enabled ? allowed.why : (o.reason_if_disabled || 'Not available on this row'));
@@ -35344,16 +35614,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         out.push({ id: 'decide', label: 'Decide' + on + '…', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, submenu, target, sep: lead.length > 0 || triage });
       }
       // A nudged contributor PR the engine would adopt but for the owner's
-      // say-so (maintainer_policy: ask) offers Adopt (hivecommons/hive#14524).
+      // say-so (maintainer_policy: ask) offers the adopt action
+      // (hivecommons/hive#14524). The same offer also arrives as
+      // takeover.adopt_now; when it does, the takeover entry below is the
+      // one that renders, so the menu never shows two "Adopt now" rows.
       if (typeof stageTrackerBlockerActions === 'function') for (const a of stageTrackerBlockerActions(item, ctx)) out.push(a);
-      if (typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
+      const adoptsNow = typeof stageTrackerTakeoverAdoptNowOffered === 'function' && stageTrackerTakeoverAdoptNowOffered(item);
+      if (!adoptsNow && typeof stageTrackerAdoptOffered === 'function' && stageTrackerAdoptOffered(item) && !out.some(a => a.id === 'decide:adopt')) out.push({ id: 'decide:adopt', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt'] + '…', hint: 'adoption', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // The unclaimed-queue release, Adopt's takeover-free alternative
       // (hivecommons/hive#25040): offered wherever Adopt is, under the same
       // gate, so the two are never both hidden or both shown.
       if (typeof stageTrackerReleaseOffered === 'function' && stageTrackerReleaseOffered(item) && !out.some(a => a.id === 'decide:release-queue')) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'] + '…', hint: 'unclaimed fix queue', enabled: write && !!ctx.user, why: write && ctx.user ? '' : STAGE_TRACKER_WHY_WRITE });
       // A PR waiting on a contributor's clanker offers Adopt now and Reroute
       // (hivecommons/hive#15038); each disabled with the server's reason.
-      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) out.push(a);
+      // One adopt entry per row, on this path too: when the row renders the
+      // policy ask (decide:adopt above — the takeover's offer not live), the
+      // takeover's disabled decide:adopt-now duplicate is skipped, so the
+      // menu never shows two "Adopt now" entries; the live path already
+      // keeps only the takeover's (the policy entry is suppressed above).
+      if (typeof stageTrackerTakeoverActions === 'function') for (const a of stageTrackerTakeoverActions(item, ctx, ctx.nowMs)) {
+        if (a.id === 'decide:adopt-now' && out.some(x => x.id === 'decide:adopt')) continue;
+        out.push(a);
+      }
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });
@@ -35564,7 +35846,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tip = a.enabled ? String(a.hint || a.note || a.consequence || STAGE_TRACKER_ACTION_CONSEQUENCES[a.id] || '') : String(a.why || '');
       const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(item) : '';
       const state = a.enabled ? (tip ? ` title="${esc(tip)}"` : '') : ` aria-disabled="true" title="${esc(tip)}"`;
-      const tone = a.danger ? ' ham-menu-danger' : (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
+      const tone = (typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '')) || (a.companion ? ' ham-act-secondary' : ' ham-act-primary');
       // A pill that opens GitHub carries ↗ in place of the in-Hive ▸.
       const github = typeof stageTrackerActionOpensGitHub === 'function' && stageTrackerActionOpensGitHub(a);
       const where = github ? ' ham-act-github' : '';
@@ -35674,7 +35956,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       // A hint stacks under the label (ham-menu-item-hinted) and wraps, so
       // the consequence line never overflows the menu (#15165).
-      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${a.danger ? ' ham-menu-danger' : ''}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
+      const tone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(a) : (a.danger ? ' ham-menu-danger' : '');
+      return `${a.sep ? '<div class="ham-menu-sep" role="separator"></div>' : ''}<button type="button" role="menuitem" class="ham-menu-item${tone}${a.hint ? ' ham-menu-item-hinted' : ''}" data-ham-act="${esc(a.id)}" tabindex="-1"${dis}>${stageTrackerMenuTextHtml(a)}${a.hint ? `<span class="ham-menu-hint">${esc(a.hint)}</span>` : ''}</button>`;
     }
     // Pure: true when any action (or submenu action) carries a hint.
     function stageTrackerMenuHasHints(actions) {
@@ -36138,7 +36421,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const shortLabel = { 'decide:queue-merge': 'Let hive merge', 'decide:merge-now': 'Merge now', 'decide:direction': 'Send back' };
       const primary = options && options.length ? (options.find(o => o.enabled) || options[0]) : null;
       const primaryText = primary ? (typeof stageTrackerActionText === 'function' ? stageTrackerActionText(primary, shortLabel[primary.id] || primary.label) : (shortLabel[primary.id] || primary.label)) : '';
-      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primary.danger ? ' ham-menu-danger' : ''}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
+      const primaryTone = typeof stageTrackerActionToneClass === 'function' ? stageTrackerActionToneClass(primary) : (primary && primary.danger ? ' ham-menu-danger' : '');
+      const lead = primary ? `<button type="button" class="ham-decision-act ham-decision-lead${primaryTone}" data-ham-act="${esc(primary.id)}"${primary.enabled ? (primary.consequence ? ` title="${esc(primary.consequence)}"` : '') : ` aria-disabled="true" title="${esc(primary.why)}"`}>${esc(primaryText)}</button>` : '';
       // Where the person leaves Hive: a 090 PR reviews its diff, every other
       // row opens on GitHub. Skipped when the primary already is that link.
       const mergeStage = item.kind === 'pr' && typeof STAGE_TRACKER_HUMAN_MERGE_STAGE === 'number' && Number(item.stage) === STAGE_TRACKER_HUMAN_MERGE_STAGE;
@@ -37093,12 +37377,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const pl of plans || []) for (const a of pl.alternatives || []) if (a.action === action && a.enabled === false && a.reason_if_disabled) return a.reason_if_disabled;
       return '';
     }
-    // The plan gathers the PR live from GitHub (seconds). Revealing a
-    // row's decision options (the decision popover, the ⋯ menu, hovering or
-    // focusing its Let hive decide button) prefetches it; the click takes
-    // the prefetched answer when it is younger than the server's plan cache
-    // TTL (api_repo_item_decide_delegated_plan.go), else asks again — which
-    // the server's cache then answers at once (hivecommons/hive#15773).
+    // The plan gathers the PR live from GitHub. Revealing a row's decision
+    // options (the decision popover, the ⋯ menu, hovering or focusing its
+    // Let hive decide button) prefetches it; the click takes the prefetched
+    // answer when it is fresh, else asks again, which the server answers
+    // from its own cache for as long as the board still shows the row
+    // unchanged (hivecommons/hive#15773,
+    // api_repo_item_decide_delegated_plan_cache.go).
     const STAGE_TRACKER_PLAN_PREFETCH_MS = 30000;
     const _stageTrackerPlanPrefetch = new Map();
     function stageTrackerPlanRequestKey(req) { return req.url + '/plan ' + JSON.stringify(req.body); }
@@ -37182,7 +37467,37 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const pl = await hit.promise;
         if (pl && !pl.error) return pl;
       }
-      return stageTrackerPostDelegatePlan(item, req, false);
+      // "Still reading" (reason slow) is the server's budget running out
+      // with its gather still going: ask again, which joins that gather,
+      // and say so in the open skeleton instead of failing the preview.
+      let pl = await stageTrackerPostDelegatePlan(item, req, false);
+      for (let i = 0; i < STAGE_TRACKER_PLAN_SLOW_RETRIES && pl && pl.reason === 'slow'; i++) {
+        stageTrackerDelegatePlanSlowNotice();
+        pl = await stageTrackerPostDelegatePlan(item, req, false);
+      }
+      return pl;
+    }
+    // The preview's server answers inside a budget (decisions.delegate.
+    // preview_budget, 3s by default). When GitHub is slower than that the
+    // answer is reason "slow" and the hive keeps reading: the dialog stays
+    // on its skeleton, the caption changes to say what is going on, and the
+    // request is repeated up to STAGE_TRACKER_PLAN_SLOW_RETRIES times before
+    // the inline error with Retry takes over.
+    const STAGE_TRACKER_PLAN_SLOW_RETRIES = 4;
+    const STAGE_TRACKER_PLAN_SLOW_CAPTION = 'GitHub is answering slowly. The hive is still reading…';
+    // Pure: the loading line once the preview is known to be slow.
+    function stageTrackerDelegatePlanSlowHtml() {
+      return '<span class="toast-spinner cue-acting-spin" aria-hidden="true"></span> ' + hiveDialogEscape(STAGE_TRACKER_PLAN_SLOW_CAPTION);
+    }
+    // Rewrites the loading line of every open preview skeleton; returns how
+    // many it changed (0 when no preview is open, as for a prefetch).
+    function stageTrackerDelegatePlanSlowNotice(root) {
+      root = root || (typeof document !== 'undefined' ? document : null);
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      const lines = root.querySelectorAll('.ham-plan-skeleton .ham-plan-loading');
+      let n = 0;
+      for (const el of lines || []) { el.innerHTML = stageTrackerDelegatePlanSlowHtml(); n++; }
+      return n;
     }
     // The preview opens at once as a skeleton (hivecommons/hive#15773):
     // the title, the subject the row already knows, "Asking the hive…" and
@@ -37248,6 +37563,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return ['Could not preview ' + ref + ': ' + hive + ' did not answer (HTTP ' + pl.status + ' from the gateway in front of it).', 'The hive is restarting or its API was briefly unreachable; the gateway replaced its reply with a generic page. Retry in a few seconds.'];
         case 'not-open':
           return ['Could not preview ' + ref + ': ' + hive + ' reports it is no longer open.', pl.hint || (ref + ' was merged or closed after this row loaded, so there is nothing left to decide. Refresh the activity monitor.')];
+        case 'slow':
+          return ['Could not preview ' + ref + ' yet: ' + hive + ' is still reading it from GitHub.', pl.hint || 'GitHub is answering slowly. The hive keeps the answer once it has it; Retry shows it.'];
         case 'github':
           return ['Could not preview ' + ref + ': ' + hive + ' could not read it from GitHub' + tries + '.', (pl.hint || err) + (pl.hint ? ' (' + err + ')' : '')];
         case 'config':
@@ -37497,7 +37814,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: STAGE_TRACKER_ADOPT_LABEL + (items.length > 1 ? ' — ' + items.length + ' pull requests' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: STAGE_TRACKER_ADOPT_LABEL })) ? {} : null;
         }
         case 'claim:release': {
           // The reason is required and recorded in the claim ledger comment
@@ -37548,7 +37865,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // login is interpolated into the wording.
     function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
@@ -92842,6 +93159,17 @@ function burnAreaChart() {
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
       const clankerLanes = (hub.clanker_agent_role_lanes || {});
+      // Permitted roles the choice list no longer offers. An ORPHAN is a role
+      // whose agent was removed after it was permitted: it admits nobody and
+      // stays listed, ticked, so it can be cleared (unticking drops its grants
+      // too). Any other permitted role outside the list (the external
+      // hive-doctor role) needs no resident agent.
+      const clankerOrphans = (hub.clanker_agent_orphans && typeof hub.clanker_agent_orphans === 'object') ? hub.clanker_agent_orphans : {};
+      const clankerOrphanRoles = (Array.isArray(clankerOrphans.roles) ? clankerOrphans.roles : []).map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerAvailableSet = clankerAvailable.map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerUnlisted = clankerRoles.filter(function(r) { return r && clankerAvailableSet.indexOf(r) === -1; });
+      const clankerNever = (hub.clanker_agent_roles_never_runnable && typeof hub.clanker_agent_roles_never_runnable === 'object') ? hub.clanker_agent_roles_never_runnable : {};
+      const clankerNeverNames = Object.keys(clankerNever).sort();
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -92981,6 +93309,14 @@ function burnAreaChart() {
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
+            ${clankerUnlisted.map(function(r) {
+              const orphan = clankerOrphanRoles.indexOf(r) !== -1;
+              const note = orphan
+                ? 'agent no longer configured - admits nobody; untick to remove it and its grants'
+                : 'external role with no resident agent (still needs a grant)';
+              return '<label class="clanker-role-option clanker-role-nolane' + (orphan ? ' clanker-role-orphan' : '') + '"' + (orphan ? ' data-clanker-orphan-role="' + esc(r) + '"' : '') + '><input type="checkbox" data-ux-tier="advanced" checked data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
+            }).join('')}
+            ${clankerNeverNames.length === 0 ? '' : '<div class="config-help clanker-help" id="hub-clanker-never-runnable">Never runnable by a ClankeR, whatever is ticked: ' + clankerNeverNames.map(function(r) { return esc(r) + ' (' + esc(String(clankerNever[r] || '')) + ')'; }).join('; ') + '. Every other role follows the agents this hive has configured.</div>'}
           </div>
         </div>
 
@@ -96586,9 +96922,9 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageAdoptionOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_adoption_enabled"></div><span class="config-toggle-label">Adopt red contributor PRs after the grace ${yamlHint('governor.labels.stage.adoption.enabled')} ${settingHelpMark('settings', 'labels', 'Adopt red contributor PRs', `When a nudged contributor PR is still red after its grace (online 2h / offline 1h, below) the hive moves it to stage/074-adopted-by-hive: it pushes hive/adopt-N at the contributor's head (commits and sign-off preserved), opens a superseding App PR carrying the original Closes lines, comments once on the original, and the scanner's red-PR fix-first kick rebases and fixes CI on that branch. The original closes automatically when the superseding PR merges. Off: the PR stays in 072 and just stalls. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
+          <label for="cfg-stage-adoption-maintainer-policy">When the PR author maintains the repository ${yamlHint('governor.labels.stage.adoption.maintainer_policy')} ${settingHelpMark('settings', 'labels', 'Adoption of a maintainer\'s PR', `What adoption does when the author of a nudged author/clanker PR holds admin or maintain on the repository. adopt (default): the role is ignored — clanker PRs are adoptable on disconnect regardless of the owner's repo role (hivecommons/hive#14524: a maintainer's own hive PR sat at 072 for 26h with its hive offline). ask: the hive never adopts such a PR by itself; the activity monitor row reads "waiting on @author (maintainer, offline Nh) — adopt?" and its menu offers Adopt now, which queues the same adoption as a contributor going offline. never: the pre-#14524 rule — a maintainer's PR is never taken over and an existing adoption of one is released. Human-authored PRs are never adopted under any setting.`)}</label>
           <select id="cfg-stage-adoption-maintainer-policy" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_adoption_maintainer_policy" data-arg-types="s,s,v">${stageAdoptionMaintainerOptions}</select>
-          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt action. never: hands-off and release.</div>
+          <div class="config-help">adopt: repo role ignored, adopt on disconnect like any clanker PR. ask: park it for an owner decision with an Adopt now action. never: hands-off and release.</div>
         </div>
         <div class="config-field">
           <label for="cfg-stage-grace-online">Online contributor grace ${yamlHint('governor.labels.stage.contributor_grace_online')}</label>

@@ -173,6 +173,37 @@ func RenderDuplicateFixRelayComment(keeper, issue int) string {
 		"and returned to its author; close it if #%d covers the change, or let the delegate decide.", duplicateFixMarker, keeper, issue, keeper)
 }
 
+// renderDuplicateFixEscalationComment is the body of the one comment the
+// escalated later PR receives (the poster prefixes duplicateFixMarker): the pair is genuinely ambiguous (the earlier PR is red or
+// stale while this one is green), so the owner picks. The "#<keeper> opened
+// first" phrase appears only in this flavour, and the supersession release
+// matches it to lift the park once the pair dissolves
+// (duplicateFixEscalationKeeper).
+func renderDuplicateFixEscalationComment(keeper, issue int, earlierChecks DuplicateFixCheckState, stale bool) string {
+	return fmt.Sprintf("Both this PR and #%d fix #%d. #%d opened first but its checks are %s%s while this PR is green, "+
+		"so the hive is asking the owner to pick rather than closing either.",
+		keeper, issue, keeper, earlierChecks, duplicateFixStaleNote(stale))
+}
+
+// duplicateFixEscalationKeeperRe reads the keeper PR number out of the
+// escalation notice; "#<n> opened first" appears in no other flavour.
+var duplicateFixEscalationKeeperRe = regexp.MustCompile(`#(\d+) opened first`)
+
+// duplicateFixEscalationKeeper returns the keeper PR the duplicate-fix
+// escalation notice named, 0 for any other comment carrying the marker (the
+// close, human and relay flavours park nothing, so there is nothing to lift).
+func duplicateFixEscalationKeeper(body string) int {
+	m := duplicateFixEscalationKeeperRe.FindStringSubmatch(body)
+	if m == nil {
+		return 0
+	}
+	keeper, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return keeper
+}
+
 // SweepDuplicateFixPRs walks every configured repo's open PRs (the same
 // listing the pre-dispatch guard caches) and resolves each issue two or more
 // of them close.
@@ -341,9 +372,7 @@ func (c *Client) resolveDuplicateFixGroup(ctx context.Context, repo string, link
 			if earlierChecks != DuplicateFixChecksRed {
 				event.Reason = "earlier-stale-later-green"
 			}
-			body := fmt.Sprintf("%s\nBoth this PR and #%d fix #%d. #%d opened first but its checks are %s%s while this PR is green, "+
-				"so the hive is asking the owner to pick rather than closing either.",
-				duplicateFixMarker, keeper.GetNumber(), link.Issue, keeper.GetNumber(), earlierChecks, duplicateFixStaleNote(earlierStale))
+			body := duplicateFixMarker + "\n" + renderDuplicateFixEscalationComment(keeper.GetNumber(), link.Issue, earlierChecks, earlierStale)
 			if err := c.CreateIssueComment(ctx, repo, later.GetNumber(), body); err != nil { // writeback:gated
 				return events, fmt.Errorf("commenting on duplicate PR %s#%d: %w", repo, later.GetNumber(), err)
 			}
@@ -437,19 +466,26 @@ func (c *Client) duplicateFixIsHuman(pr *gh.PullRequest) bool {
 
 // hasDuplicateFixComment reports whether the sweep already commented on the PR.
 func (c *Client) hasDuplicateFixComment(ctx context.Context, owner, repo string, number int) (bool, error) {
+	body, err := c.findDuplicateFixComment(ctx, owner, repo, number)
+	return body != "", err
+}
+
+// findDuplicateFixComment returns the sweep's marker comment on the PR, ""
+// when none has been posted.
+func (c *Client) findDuplicateFixComment(ctx context.Context, owner, repo string, number int) (string, error) {
 	opts := &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
 	for {
 		comments, resp, err := c.client.Issues.ListComments(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, number, opts)
 		if err != nil {
-			return false, fmt.Errorf("listing comments on %s/%s#%d: %w", owner, repo, number, err)
+			return "", fmt.Errorf("listing comments on %s/%s#%d: %w", owner, repo, number, err)
 		}
 		for _, cm := range comments {
 			if strings.Contains(cm.GetBody(), duplicateFixMarker) {
-				return true, nil
+				return cm.GetBody(), nil
 			}
 		}
 		if resp == nil || resp.NextPage == 0 {
-			return false, nil
+			return "", nil
 		}
 		opts.Page = resp.NextPage
 	}

@@ -162,14 +162,36 @@ func contains(labels []string, label string) bool {
 
 func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, add, remove []string, out Outcome) (Outcome, error) {
 	var firstErr error
+	stageRemoveFailed := false
 	for _, lab := range remove {
 		if err := l.RemoveLabel(ctx, owner, repo, number, lab); err != nil {
+			// A stage label we could not remove must not be joined by the
+			// derived one: that would leave the item wearing two stages.
+			// The next pass retries the removal before the add. The label
+			// is lowercased first because Plan emits a removal in the
+			// spelling it found, and IsStageLabel's prefix cut is
+			// case-sensitive; a mis-cased stray must count the same way.
+			if IsStageLabel(strings.ToLower(strings.TrimSpace(lab))) {
+				stageRemoveFailed = true
+			}
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
 		out.Removed = append(out.Removed, lab)
+	}
+	if stageRemoveFailed {
+		// Land every non-stage label (role, author kind, health, DCO,
+		// model labels) but hold the stage label back until the stray one
+		// is gone.
+		kept := add[:0]
+		for _, lab := range add {
+			if !IsStageLabel(lab) {
+				kept = append(kept, lab)
+			}
+		}
+		add = kept
 	}
 	if len(add) > 0 {
 		if err := l.AddLabels(ctx, owner, repo, number, add); err != nil {
@@ -185,7 +207,10 @@ func applyPlan(ctx context.Context, l Labeler, owner, repo string, number int, a
 
 // IsStageLabel reports whether label is an ordered pipeline stage label
 // (`stage/NNN-slug`, known or stale) as opposed to a health marker under the
-// same prefix.
+// same prefix. The prefix is case-sensitive, as the stage engine's labels
+// are; callers that match a label a person may have re-cased (Plan on
+// current labels, applyPlan on a removal that failed) lowercase it first,
+// so a mis-cased duplicate is counted and repaired the same way.
 func IsStageLabel(label string) bool {
 	rest, ok := strings.CutPrefix(label, Prefix)
 	if !ok || len(rest) <= NumberWidth || rest[NumberWidth] != '-' {

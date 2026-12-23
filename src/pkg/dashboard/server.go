@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/pkg/acmmadvisor"
 	"github.com/hivecommons/hive/pkg/advisor"
+	"github.com/hivecommons/hive/pkg/checkdrift"
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
@@ -326,6 +327,10 @@ type Server struct {
 	// the durable lane claim ledger; built lazily by clankerLaneClaims.
 	clankerLaneStore *clankerLaneClaimStore
 	clankerLaneOnce  sync.Once
+	// rotation is the contributor round-robin's turn-keeper, built on first
+	// use (contributor_rotation.go, hivecommons/hive#26265).
+	rotation     *contributorRotation
+	rotationOnce sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -1001,6 +1006,11 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ContributorRotation is the contributor round-robin as the "All agents"
+	// section reads it: per role lane, each contributor's hand-out counts,
+	// runners in flight, idle workers waiting and whose turn it is
+	// (hivecommons/hive#26265). Stamped at serve time like ClankerAgents.
+	ContributorRotation *FrontendContributorRotation `json:"contributorRotation,omitempty"`
 	// UnregisteredClankerRoles names granted Clanker roles with no live relay
 	// and no fresh presence heartbeat (see Server.unregisteredClankerRoles).
 	// Stamped at serve time like ClankerAgents; display only.
@@ -4639,6 +4649,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			body["status"] = "degraded"
 		}
 	}
+	// A lock file held elsewhere past its wait, or replaced as stale, is named
+	// here (#26101) instead of showing only as a growing goroutine count.
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		body[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		body["status"] = "degraded"
+	}
 	jsonResponse(w, body)
 }
 
@@ -4803,6 +4819,26 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks["github_auth"] = map[string]any{"status": "fail", "detail": "no GitHub auth configured"}
 		overall = "degraded"
 		failCount++
+	}
+
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes. This endpoint is PUBLIC (isPublicPath
+	// exempts every /api/health path from DASHBOARD_AUTH_TOKEN), so it
+	// carries only the aggregate counts: the per-repo findings name managed
+	// repositories, their required contexts and workflow job names — and on
+	// unknown rows the raw read error — which is not for an unauthenticated
+	// caller. The authenticated status payload's health summary carries one
+	// row per affected repo with the exact pair and recommendation.
+	if drifted, unknown := checkdrift.Counts(); drifted > 0 || unknown > 0 {
+		detail := fmt.Sprintf("managed repos requiring a check context no workflow publishes: %d", drifted)
+		if unknown > 0 {
+			detail += fmt.Sprintf("; repos with unreadable branch protection: %d", unknown)
+		}
+		status := "warn"
+		if drifted == 0 {
+			status = "unknown"
+		}
+		checks["required_check_drift"] = map[string]any{"status": status, "detail": detail}
 	}
 
 	etagInfo := github.ETagCacheInfoSnapshot()
@@ -5033,6 +5069,17 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 		checks[healthCheckDataDisk] = diskCheck
 	}
 
+	// State lock files held elsewhere or replaced as stale (#26101).
+	if st, detail, entries, ok := fileLockHealth(time.Now()); ok {
+		checks[healthCheckFileLocks] = map[string]any{"status": st, "detail": detail, "locks": entries}
+		if st == "fail" {
+			failCount++
+		}
+		if overall == "ok" {
+			overall = "degraded"
+		}
+	}
+
 	// Per-agent UID isolation (#11713). Omitted unless the deployment was
 	// expected to isolate agents (see uidIsolationExpected).
 	if st, detail, ok := s.uidIsolationCheck(); ok {
@@ -5072,6 +5119,23 @@ func (s *Server) handleHealthDeep(w http.ResponseWriter, r *http.Request) {
 			wh["mode_reason_code"] = snap.ReasonCode
 		}
 		checks[healthCheckWebhooks] = wh
+	}
+
+	// Chat and notification delivery (#26056): a dead bot token or a run of
+	// dropped sends degrades the verdict instead of hiding in deduped logs.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks[healthCheckNotificationDelivery] = map[string]any{"status": st, "detail": detail}
+		switch st {
+		case "fail":
+			failCount++
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		case "warn":
+			if overall == "ok" {
+				overall = "degraded"
+			}
+		}
 	}
 
 	// 12. Queue trend (is work being processed?)
@@ -6246,6 +6310,26 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		fails++
 	}
 
+	// Required-check drift (hivecommons/pluk): branch protection names a
+	// context no workflow publishes, so the required check can never appear.
+	// One row per affected repo, naming the exact pair and the fix. This
+	// surface rides the authenticated status payload, so it may carry the
+	// per-repo detail the public /api/health/deep aggregate omits. An
+	// unreadable protection answer is a row too, marked "unknown" exactly as
+	// the deep endpoint marks it — never drift, and never a warn.
+	for _, f := range checkdrift.Findings() {
+		if f.Unknown {
+			checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "unknown", Detail: f.Summary()})
+			continue
+		}
+		detail := f.Summary()
+		for _, m := range f.Mismatches {
+			detail += ". " + m.Recommendation
+		}
+		checks = append(checks, check{Name: "required_check_drift:" + f.Repo, Status: "warn", Detail: detail})
+		warns++
+	}
+
 	if status != nil && status.RepoTargetMisconfigured {
 		checks = append(checks, check{Name: "repo_target", Status: "warn", Detail: status.RepoTargetIssue, Onboarding: true, GuideStep: GuideStepRepos})
 		warns++
@@ -6471,6 +6555,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 		}
 	}
 
+	// State lock files held elsewhere or replaced as stale (#26101). Counted,
+	// so the header pill shows it.
+	if st, detail, _, ok := fileLockHealth(time.Now()); ok {
+		checks = append(checks, check{Name: healthCheckFileLocks, Status: st, Detail: detail})
+		if st == "fail" {
+			fails++
+		} else {
+			warns++
+		}
+	}
+
 	// Per-agent UID isolation (#11713): a hive that should isolate agents but
 	// booted on the shared dev UID fails here so the hub raises its
 	// health-check-failing alert with the remedy in the detail.
@@ -6498,6 +6593,17 @@ func (s *Server) healthSummaryFor(status *StatusPayload, ready bool) map[string]
 	// the header pill and DeepHealth — the hive works on polling.
 	if st, detail, _ := s.webhookHealthCheck(); st != "" {
 		checks = append(checks, check{Name: healthCheckWebhooks, Status: st, Detail: detail})
+	}
+
+	// Chat and notification delivery (#26056); see health_notification_delivery.go.
+	if st, detail, ok := notificationDeliveryCheck(); ok {
+		checks = append(checks, check{Name: healthCheckNotificationDelivery, Status: st, Detail: detail})
+		switch st {
+		case "fail":
+			fails++
+		case "warn":
+			warns++
+		}
 	}
 
 	// 8. Queue

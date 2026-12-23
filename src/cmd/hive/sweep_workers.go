@@ -243,6 +243,11 @@ func (b *boot) sweepJobs() []sweepJob {
 		{"shared_ci_rerun", fixed(sharedCIRerunInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runSharedCIRerunSweepIfDue(ctx, gh, cfg, b.dashSrv, nil, b.logger)
 		}},
+		// Detects branch-protection required contexts no workflow publishes
+		// (hivecommons/pluk). Read-only: never edits protection.
+		{"required_check_drift", fixed(requiredCheckDriftSweepInterval), sweepOptional, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
+			runRequiredCheckDriftSweepIfDue(ctx, gh, nil, b.logger)
+		}},
 		{"red_main", fixed(redMainSweepInterval), sweepUnstick, func(ctx context.Context, gh *github.Client, cfg *config.Config) {
 			runRedMainSweepIfDue(ctx, gh, nil, b.logger)
 		}},
