@@ -28,6 +28,9 @@
 #   HIVE_REVIEWER_TOKEN          GitHub token, sent to curl on stdin only
 #   HIVE_REVIEWER_TOKEN_FILE     file holding that token
 #                                (default ~/.config/hive/reviewer-token)
+#   HIVE_CLANKER_BROKER_URL      opt-in credential broker mode: the read goes
+#                                to <broker>/hive with no token of its own,
+#                                and the two token settings are ignored
 #
 # Output: the JSON payload on stdout, pretty-printed when jq is available.
 # Exit status: 0 only when the hive answers 200. A refusal prints the hive's
@@ -67,14 +70,24 @@ case "$NUMBER" in
   ''|*[!0-9]*) die "--number must be a positive pull request number";;
 esac
 
-TOKEN="${HIVE_REVIEWER_TOKEN:-}"
-if [ -z "$TOKEN" ]; then
-  TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
-  if [ -r "$TOKEN_FILE" ]; then
-    TOKEN="$(tr -d '\r\n' <"$TOKEN_FILE")"
+if [ -n "${HIVE_CLANKER_BROKER_URL:-}" ]; then
+  # Credential broker mode (src/docs/clanker-isolation.md): this process holds
+  # no token and must not look for one. The broker adds the real credential;
+  # if it is down the read fails, it never falls back to a direct call.
+  # shellcheck source=bin/lib/clanker-broker.sh
+  . "$(cd "$(dirname "$0")" && pwd)/lib/clanker-broker.sh" || die "broker mode is set but lib/clanker-broker.sh is missing"
+  HIVE_URL="$(clanker_broker_url)/hive"
+  TOKEN="$CLANKER_BROKER_PLACEHOLDER"
+else
+  TOKEN="${HIVE_REVIEWER_TOKEN:-}"
+  if [ -z "$TOKEN" ]; then
+    TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+    if [ -r "$TOKEN_FILE" ]; then
+      TOKEN="$(tr -d '\r\n' <"$TOKEN_FILE")"
+    fi
   fi
+  [ -n "$TOKEN" ] || die "no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)"
 fi
-[ -n "$TOKEN" ] || die "no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)"
 
 URL="$HIVE_URL/api/contribute/pr-read?repo=$(printf '%s' "$REPO" | sed 's# #%20#g')&number=$NUMBER"
 if [ -n "$HEAD" ]; then
