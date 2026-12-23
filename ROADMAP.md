@@ -210,7 +210,7 @@ carry `security`, `agent/security`, `priority/critical-urgent`, or
 movement is **cherry-pick-only** — no batch syncs: `v6-topup.yml` disables
 itself behind the same variable, and each cherry-pick carries its own
 DCO-valid `Signed-off-by`. Support window: v5 reaches end-of-life on
-**2027-02-05** (90 days after `v6.0.0`, tagged 2026-11-07); a v5→v6
+**2027-02-05** (90 days after the v6 line cut, 2026-11-07); a v5→v6
 migration guide and the eventual CI retirement each get their own tracker
 under the same decision.
 
@@ -234,8 +234,9 @@ precedent to v5 — the feature freeze of
   own DCO-valid sign-off. New features land on `v6`. Enforcement mirrors v4's:
   a required `freeze-gate` check on `v5` that passes only for PRs labelled
   `security`, `agent/security`, `priority/critical-urgent` or
-  `v5-freeze-exempt`; until that check lands, reviewers apply the rule by
-  hand.
+  `v5-freeze-exempt`; until the gate is carried to `v5` and the check
+  marked required ([#26399](https://github.com/hivecommons/hive/issues/26399)),
+  reviewers apply the rule by hand.
 - **Support window: v5 reaches end-of-life on 2027-02-05** — 90 days after
   the v6 line cut (2026-11-07; `CHANGELOG.md` dates the v6.0.0 release
   2026-11-08), the same window
