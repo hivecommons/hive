@@ -79,6 +79,9 @@ func metricsToken() string {
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
 //	hive_stacked_dispatch_total{hive_id,repo,mode}         — dependent issues promoted to a stacked dispatch (#22849)
 //	hive_stack_refresh_heads_total{hive_id,repo,mode}      — hive-initiated update-branch refresh heads (#22849)
+//	hive_notification_delivery_total{hive_id,path,backend,outcome} — chat/notify deliveries by outcome (#26056)
+//	hive_notification_last_success_timestamp_seconds{hive_id,path,backend,direction} — last good send/poll
+//	hive_notification_auth_rejected{hive_id,path,backend}  — 1 while the bot token/permissions are rejected
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -192,6 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		stackCfg = s.deps.Config
 	}
 	writeStackedMetrics(&b, hiveID, writeHeader, ghpkg.DefaultStackCounters(), stackCfg)
+	writeDeliveryHealthMetrics(&b, hiveID, writeHeader, currentDeliveryHealth())
 	if s.deps != nil && s.deps.GHClient != nil {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
