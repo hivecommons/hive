@@ -93,6 +93,7 @@ UNWIRED_ON_PURPOSE=(
   "dashboard/health-check.sh|dashboard runtime; probes live workflow state through the GitHub API"
   "dashboard/publish-snapshot-v2.sh|multi-instance snapshot publisher on deployed v2 hives; opens and merges a real docs PR (#26040)"
   "dashboard/publish-snapshot.sh|systemd-timer runtime; clones the docs repo with an App token and opens/merges a real PR (#26040)"
+  "dashboard/snapshot-freshness.sh|run in CI only by src/deploy/test_hive_snapshot_failure_signal.sh (outside this guard's corpus by design: src/deploy suites also name scripts they deliberately do not execute) and at runtime by dashboard/health-check.sh's pre-gate page probe via a dirname-built path; no workflow step, Justfile target, hook or corpus suite names it (#26070)"
   "dashboard/token-collector.sh|runtime; scans live ~/.claude session JSONL on the host"
   "scripts/betty-live-smoke.sh|manual only; needs a real meetings model — CI runs the deterministic suite in pkg/meetings/betty against fakes"
   "scripts/bob-guard-validate.sh|validation kit that needs a real Bob client (#24445); manual only"
