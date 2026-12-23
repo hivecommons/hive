@@ -41,7 +41,7 @@ condition, not a state anyone decides in), 20 open items with **no stage label
 at all**, and 19 at `050-review-pending`.
 
 The decision this RFC records: **keep the label set exactly as it is.** The
-21 labels encode real distinctions (issue vs PR, author kind, adoption,
+labels encode real distinctions (issue vs PR, author kind, adoption,
 lane admission) that gates and dashboards already read. What is missing is
 not fewer labels but a single-valued contract on top of them: one owner, one
 entry predicate, one exit predicate per label; an explicit split between
@@ -89,12 +89,17 @@ row cannot answer both, the row is wrong, not the reader.
 
 ## The ladder
 
-19 current labels (14 states, 5 derived/marker labels) plus 2 retired
-spellings. Issue stages are `010`-`045`, PR stages `050`-`100`; the kinds are
-disjoint and `stagelabels.Enforce` clamps every write to the item's kind.
+20 current labels (14 states, 1 bookkeeping stage, 5 derived/marker labels)
+plus 2 retired spellings. `stage/005-excluded` shipped in v6.357.0
+(2026-12-21, [#25731](https://github.com/hivecommons/hive/pull/25731)); the
+21 objects counted above are the other 19 current labels plus the 2 retired
+spellings.
+Issue stages are `005`-`045`, PR stages `050`-`100`; the kinds are disjoint
+and `stagelabels.Enforce` clamps every write to the item's kind.
 
 | Label | Kind | Class | Owner |
 |---|---|---|---|
+| `stage/005-excluded` | issue | bookkeeping (off the ladder) | whoever lifts the reason it names (the holder, the blocker, the issue filter) |
 | `stage/010-actionable` | issue | state | the hive's scanner (default claimant; any person, relay or agent may claim) |
 | `stage/015-triage-needed` | issue | state | the triager (a maintainer's first look; any claim settles it) |
 | `stage/017-possible-existing` | issue | state (park) | the issue author or a maintainer |
@@ -118,6 +123,22 @@ disjoint and `stagelabels.Enforce` clamps every write to the item's kind.
 | `stage/100-merge-queue` | PR | **derived** | the merge queue / tide |
 
 Terminal is no label: closed, merged or superseded items carry no stage.
+
+### Issue bookkeeping stage
+
+#### `stage/005-excluded`
+
+An open issue the pipeline holds out of its lanes on purpose. It is the
+explicit statement of what used to be "no stage at all": bookkeeping, never a
+rung, and neither a state nor a derived/marker label in this RFC's sense.
+
+| | |
+|---|---|
+| Owner | Whoever lifts the reason the stage names: the person who placed a hold, the blocking PR or outside blocker, the owner of a standing tracker, the person a recorded decision holds the work for, or the project's issue filter. |
+| Entry | The enumeration buckets the open issue as held (`hold`, `do-not-merge*`, `hive-pause/<id>`), blocked, a standing meta issue, decided for a person, or sidelined by the issue filter; the stage reason names which (`held: <label>`, `blocked …`, `standing meta issue, not work: <bucket>`, `decided; remaining work held for a person: …`, `outside the pipeline: filtered`). |
+| Exit | The named reason lifts (hold removed, blocker merged, required label lands); the issue re-derives its ladder stage. No move onto or off 005 is a regression. |
+| Stall | none: no dwell, never stalls or nudges. The claim gate still refuses these issues by their own labels, not by this stage. |
+| Board | *Open*, captioned `Open · <reason>` (a held issue reads "Open · hold"); never rendered as ejected from the pipeline or as an ask. |
 
 ### Issue states
 
@@ -179,7 +200,7 @@ The issue-side human park, and the only one: issues never wear
 | | |
 |---|---|
 | Owner | An eligible maintainer. |
-| Entry | The issue carries `needs-human` or a hard-suppress park label (`needs-spec`, ...) and no hold-class label. A held issue carries no stage at all ("Open · on hold"). |
+| Entry | The issue carries `needs-human` or a hard-suppress park label (`needs-spec`, ...) and no hold-class label. A held issue is paused, not parked: it derives `005-excluded` with a `held: <label>` reason ("Open · hold"), and the reconciler replaces a 045 the hold caught. |
 | Exit | `/hive approve` or `/hive decision <text>`: the park lifts, `approved-direction` lands, the issue returns to `010`. |
 | Stall | none. |
 | Board | *Needs decision*; appears on Your Turn with the "What to reply" menu. |
@@ -383,8 +404,10 @@ the board needs.
 Each invariant is stated so a test can pin it against the current labels.
 
 1. **Exactly one stage per open item; zero is a bug.** Every open, enumerated
-   item carries exactly one `stage/NNN-*` label, or an explicit no-stage
-   reason (filtered, exempt, advisory, held, `hive/likely-done`, terminal).
+   item carries exactly one `stage/NNN-*` label. Items held out on purpose
+   (filtered, exempt, advisory, held, blocked) carry `005-excluded` with a
+   reason; only `hive/likely-done` (a merged PR awaiting confirmation) and
+   terminal items stay stageless, each with an explicit no-stage reason.
    The 20 unstaged items observed are a backfill gap, not a design choice.
    *Test:* the reconciler heals any item carrying two stage labels (existing
    `healed` path, `enforce_test.go`); the stage pass plans a stage or records
@@ -396,7 +419,7 @@ Each invariant is stated so a test can pin it against the current labels.
    renders that owner's word on the row. `stagelabels.Definition` has no
    owner field today, so the owner map lives in the test, not the Table.
    *Test:* a table-driven test keeps its own stage→owner side table and
-   asserts it covers every row of `stagelabels.Table` (all 19 current rows)
+   asserts it covers every row of `stagelabels.Table` (all 20 current rows, `005` included)
    with a non-empty owner; a stage added to the Table without an entry in
    the side table fails CI. Moving the owner into `Definition` is a
    possible later production change, not part of this contract.
@@ -443,7 +466,8 @@ it correctly:
 `Open → Actionable (010) → Claimed (020) → PR in progress (030/040) →
 CI / Review (050) → Merge gate (060/080/095/100) → merged`, with the side
 stages `070 Fixing`, `071 Needs author`, `072 Returned to contributor` and
-`074 Adopted` lighting *CI / Review*. The rules that keep it consistent:
+`074 Adopted` lighting *CI / Review*, and `005-excluded` reading as *Open*
+with its reason. The rules that keep it consistent:
 
 - **Motion encodes ownership.** Static for stages the item waits in with no
   one acting; active (gentle pulse) while the hive acts; needs-human (slow
@@ -488,7 +512,8 @@ an invariant above:
   something the hive could not observe.
 - **Unstaged backfill** (invariant 1,
   [#25731](https://github.com/hivecommons/hive/pull/25731)): the open items with no stage label
-  get a stage or an explicit no-stage reason.
+  get a stage - `005-excluded` with a reason for those held out on purpose -
+  or an explicit no-stage reason.
 - **Claimed-review marking** (invariant 2,
   [#25731](https://github.com/hivecommons/hive/pull/25731)): a claimed item's review state is
   marked so a `050` row names its owner rather than reading as unowned.
