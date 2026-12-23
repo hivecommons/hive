@@ -22,6 +22,9 @@ cleanup() {
   if [[ -n "${oldscanner_stub_pid:-}" ]]; then
     kill "$oldscanner_stub_pid" 2>/dev/null || true
   fi
+  if [[ -n "${src_stub_pid:-}" ]]; then
+    kill "$src_stub_pid" 2>/dev/null || true
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -723,7 +726,12 @@ if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside t
 
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
-# The row a worker takes is read from the local claim ledger.
+# The scanner cases run against a stub hive that grants every role-work claim,
+# exactly as section 6a: a scanner turn must never run on a claim the hub
+# could not confirm (there is no local-claim fallback to exercise against
+# port 1, unlike the reviewer cases above), and a finished scanner turn gives
+# its LOCAL claim back with the turn, so the ledger cannot show what was
+# taken. The row a worker takes is therefore read from the stub's claim log.
 src_lane="$tmp/src-lane.json"
 cat >"$src_lane" <<'JSON'
 {"items":[
@@ -733,15 +741,83 @@ cat >"$src_lane" <<'JSON'
   {"repo":"acme/widget","number":204,"priority_tier":1}
 ]}
 JSON
+src_port_file="$tmp/src-hub-port"
+src_claims_log="$tmp/src-claims.jsonl"
+cat >"$tmp/src-hub.py" <<'PY'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port_file, claims_log = sys.argv[1], sys.argv[2]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        if self.path.startswith("/api/contribute/role-work/claim"):
+            # Grant the claim to whoever asked: the holder must name the
+            # requester's instance, or lane_claims_claim reads the answer as
+            # instance-unaware and the worker gives the claim back.
+            with open(claims_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
+            self._json(200, {"status": "claimed",
+                             "claim": {"holder": "tester#%s" % body.get("instance", "")},
+                             "claim_ttl_s": 600})
+        elif self.path.startswith("/api/contribute/role-work/renew"):
+            self._json(200, {"status": "renewed"})
+        elif self.path.startswith("/api/contribute/role-work/release"):
+            self._json(200, {"status": "released"})
+        elif self.path.startswith("/api/contribute/worker-presence"):
+            self._json(200, {"ok": True})
+        else:
+            self._json(404, {"error": "not found"})
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+src_stub_pid=""
+rm -f "$src_port_file" "$src_claims_log"
+python3 -I "$tmp/src-hub.py" "$src_port_file" "$src_claims_log" &
+src_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$src_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$src_port_file" ]]; then
+  src_hive="http://127.0.0.1:$(cat "$src_port_file")"
+else
+  src_hive="http://127.0.0.1:1"
+  bad "source-filter stub hub did not start"
+fi
 # src_take <worker-id> <lane-file> [VAR=value ...] prints the item numbers the
 # worker claimed in one pass, space-joined (empty when it took nothing).
 src_take() {
   local id="$1" lane="$2"
   shift 2
   : >"$INVOCATIONS"
+  : >"$src_claims_log"
   rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
-  env HIVE_REVIEWER_FARM_QUEUE_FILE="$lane" "$@" "$FARM" worker "$id" --once >"$tmp/src-$id.log" 2>&1 || true
-  "$CLAIM" list | sed -n 's/^acme_widget_\([0-9]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//'
+  env HIVE_URL="$src_hive" HIVE_REVIEWER_FARM_QUEUE_FILE="$lane" "$@" \
+    "$FARM" worker "$id" --once >"$tmp/src-$id.log" 2>&1 || true
+  jq -r 'select(.path == "/api/contribute/role-work/claim") | .body.number' \
+    "$src_claims_log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//' || true
 }
 src_case() {
   local label="$1" want="$2" got
@@ -764,7 +840,7 @@ src_case "the allowlist keeps only rows whose source is listed" 202 \
   303 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES="fix_review, rework_author_owned"
 src_case "an allowlist no row matches leaves the worker idle" "" \
   304 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES=fix_review
-if grep -q 'found no reviewable PRs' "$tmp/src-304.log"; then
+if grep -q 'found no reviewable' "$tmp/src-304.log"; then
   ok "a worker whose allowlist matches nothing reports an empty set"
 else
   bad "a worker whose allowlist matches nothing did not report an empty set"
@@ -894,6 +970,9 @@ if [[ "$(grep -c 'does not know' "$tmp/src-315.log")" == 1 ]] &&
 else
   bad "unknown source values were not logged exactly once"
 fi
+kill "$src_stub_pid" 2>/dev/null || true
+wait "$src_stub_pid" 2>/dev/null || true
+src_stub_pid=""
 
 # ── 6. a worker that finds no queue exits cleanly ──────────────────────────
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
