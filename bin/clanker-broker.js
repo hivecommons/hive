@@ -80,6 +80,13 @@ const MAX_PORT = 65535;
 const GIT_UPLOAD_PACK = 'git-upload-pack';
 // The body fields the hive routes are checked on.
 const INSPECTED_BODY_FIELDS = ['role', 'repo', 'items'];
+// The hive matches JSON field names the way Go's strings.EqualFold does.
+// That folds two non-ASCII letters to ASCII ones: U+017F (long s) to "s"
+// and U+212A (Kelvin sign) to "k". toLowerCase() leaves U+017F alone, so
+// both are folded by hand before lower-casing.
+function foldFieldName(key) {
+  return key.replace(/ſ/g, 's').replace(/K/g, 'k').toLowerCase();
+}
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_FORBIDDEN = 403;
@@ -426,8 +433,9 @@ async function planHive(cfg, req, target, rest) {
     // the hive decodes exactly the object that was checked (no duplicate
     // keys, no bytes the parser skipped).
     for (const key of Object.keys(parsed)) {
-      if (INSPECTED_BODY_FIELDS.includes(key.toLowerCase()) && !INSPECTED_BODY_FIELDS.includes(key)) {
-        return { status: STATUS_BAD_REQUEST, reason: `the request body field "${key.toLowerCase()}" must be spelled in lower case` };
+      const folded = foldFieldName(key);
+      if (INSPECTED_BODY_FIELDS.includes(folded) && !INSPECTED_BODY_FIELDS.includes(key)) {
+        return { status: STATUS_BAD_REQUEST, reason: `the request body field "${folded}" must be spelled in lower case` };
       }
     }
     body = Buffer.from(JSON.stringify(parsed));
