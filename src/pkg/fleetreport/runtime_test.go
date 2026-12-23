@@ -1124,6 +1124,7 @@ func TestIsGitHubRateLimited(t *testing.T) {
 		// stand-down; per-caller WARNs carrying it self-reported as
 		// unclassified_error_repeated (hivecommons/hive#26189).
 		`Get "https://api.github.com/repos/o/r/issues/269": github pacing: request refused below the GitHub API critical reserve (caller hive, 246 core calls left, critical 250, reset in 3m14s)`,
+		`Get "https://api.github.com/repos/o/r/pulls/303": github pacing: request refused below the GitHub API critical reserve (caller hive:pullrequest_verify, 246 core calls left, critical 250, reset in 2m46s)`,
 	} {
 		if !IsGitHubRateLimited(m) {
 			t.Errorf("%q not recognised as rate limited", m)
