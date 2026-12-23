@@ -1,1 +1,0 @@
-- Live activity: a run that ended without a pull request now names the issue or pull request its reason points to. A link or an `owner/repo#N` reference to the task's own repository is shown as `#N` instead of the placeholder `[link]` or `[project]#N`; links to any other repository stay hidden ([#26551](https://github.com/hivecommons/hive/issues/26551)).
