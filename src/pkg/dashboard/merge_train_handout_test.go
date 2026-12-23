@@ -7,8 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
-	"github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/proverlap"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -42,7 +41,7 @@ func handoutTracker(outsideInRework bool) *StageTrackerResponse {
 			{Repo: "acme/widget", Number: 10, Kind: "pr", Stage: stagelabels.AwaitingMergeAdmission.Number(), StageSince: &since, HeadOverlap: handoutSeat(1, 4)},
 			{Repo: "acme/widget", Number: 11, Kind: "pr", Stage: stagelabels.Fixing.Number(), Reason: "label:needs-rebase", StageSince: &since, HeadOverlap: handoutSeat(2, 4)},
 			{Repo: "acme/widget", Number: 12, Kind: "pr", Stage: stagelabels.Fixing.Number(), Reason: "required-check-failing:build", Labels: []string{"needs-rebase"}, StageSince: &since, HeadOverlap: handoutSeat(3, 4)},
-			{Repo: "acme/widget", Number: 13, Kind: "pr", Stage: stagelabels.Fixing.Number(), Reason: "conflicting", StageSince: &since, HeadOverlap: handoutSeat(4, 4), PriorityReasons: []string{github.PriorityReasonStarred}},
+			{Repo: "acme/widget", Number: 13, Kind: "pr", Stage: stagelabels.Fixing.Number(), Reason: "conflicting", StageSince: &since, HeadOverlap: handoutSeat(4, 4), PriorityReasons: []string{ghpkg.PriorityReasonStarred}},
 			{Repo: "acme/widget", Number: 20, Kind: "pr", Stage: outsideStage, HeadOverlap: &StageTrackerHeadOverlap{}},
 			{Repo: "acme/widget", Number: 21, Kind: "pr", Stage: stagelabels.ReviewPending.Number(), HeadOverlap: &StageTrackerHeadOverlap{}},
 			{Repo: "acme/widget", Number: 30, Kind: "pr", Stage: stagelabels.ReviewPending.Number()},
@@ -63,9 +62,9 @@ func TestStageTrackerApplyTrainHandout(t *testing.T) {
 	resp := handoutTracker(true)
 	s.stageTrackerApplyTrainHandout(resp, handoutIdentity, handoutTestNow)
 	want := map[int]*StageTrackerHeadOverlapHandout{
-		10: {Front: true, OutsideWaiting: 1, Waiting: proverlap.HandoutAfterOutside, Note: "merge train · worked after 1 pull request outside trains"},
-		11: {BaseOnly: true, OutsideWaiting: 1, Waiting: proverlap.HandoutWaitsForFront, Note: "merge train · 2nd of 4 · rebased when it reaches the front"},
-		12: {OutsideWaiting: 1, Waiting: proverlap.HandoutAfterOutside, NoRebase: true, Note: "merge train · worked after 1 pull request outside trains"},
+		10: {Front: true, OutsideWaiting: 1, Waiting: ghpkg.MergeTrainHandoutAfterOutside, Note: "merge train · worked after 1 pull request outside trains"},
+		11: {BaseOnly: true, OutsideWaiting: 1, Waiting: ghpkg.MergeTrainHandoutWaitsForFront, Note: "merge train · 2nd of 4 · rebased when it reaches the front"},
+		12: {OutsideWaiting: 1, Waiting: ghpkg.MergeTrainHandoutAfterOutside, NoRebase: true, Note: "merge train · worked after 1 pull request outside trains"},
 		13: {BaseOnly: true, OutsideWaiting: 1},
 	}
 	for i := range resp.Items {
@@ -93,7 +92,7 @@ func TestStageTrackerApplyTrainHandout(t *testing.T) {
 	if h := quiet.Items[0].HeadOverlap.Handout; h.Waiting != "" || h.Note != "" {
 		t.Fatalf("front with nothing outside = %+v, want handed out as usual", h)
 	}
-	if h := quiet.Items[1].HeadOverlap.Handout; h.Waiting != proverlap.HandoutWaitsForFront {
+	if h := quiet.Items[1].HeadOverlap.Handout; h.Waiting != ghpkg.MergeTrainHandoutWaitsForFront {
 		t.Fatalf("waiting member that is only behind = %+v, want withheld for the front", h)
 	}
 	if h := quiet.Items[2].HeadOverlap.Handout; h.Waiting != "" || !h.NoRebase || h.Note != "merge train · 3rd of 4 · may be fixed, not rebased before its turn" {

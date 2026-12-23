@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
-	"github.com/hivecommons/hive/pkg/proverlap"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -15,7 +15,7 @@ import (
 //
 // The owner's rule: prioritize the pull requests in no merge train, get that
 // throughput out of the way, and work on the trains when things quiet down.
-// The rule itself is proverlap.Decide and proverlap.ArrangeHandout. This
+// The rule itself is ghpkg.DecideMergeTrainHandout and ghpkg.ArrangeMergeTrainHandout. This
 // file gives them the facts and applies their answer at the hand-out points
 // the dashboard owns:
 //
@@ -35,7 +35,7 @@ import (
 // is not the front and whose only problem is its base.
 // Its label, Held back tag and short phrase are beside the rest of the
 // vocabulary (contribute_withheld.go, contribute_offerability.go).
-const withheldReasonMergeTrainWaits = proverlap.HandoutWaitsForFront
+const withheldReasonMergeTrainWaits = ghpkg.MergeTrainHandoutWaitsForFront
 
 // mergeTrainHandoutMaxAge bounds how old the tracker's train facts may be
 // before a hand-out point stops using them. Past it the points hand out as
@@ -102,18 +102,18 @@ type MergeTrainStatus struct {
 // points (Server.mergeTrains embeds it through headOverlapState).
 type mergeTrainHandoutState struct {
 	handoutAt     time.Time
-	handoutFacts  map[string]proverlap.HandoutFacts
+	handoutFacts  map[string]ghpkg.MergeTrainHandoutFacts
 	handoutCounts []MergeTrainRepoCounts
 }
 
 // handoutPolicy is the live auto_merge.pr_overlap hand-out mode.
-func (s *Server) handoutPolicy() proverlap.HandoutPolicy {
+func (s *Server) handoutPolicy() ghpkg.MergeTrainHandoutPolicy {
 	cfg := s.laneConfig()
 	if cfg == nil {
-		return proverlap.HandoutPolicy{}
+		return ghpkg.MergeTrainHandoutPolicy{}
 	}
 	p := cfg.AutoMerge.PROverlap
-	return proverlap.HandoutPolicy{Enabled: p.OutsideTrainsFirstEnabled(), OutsideThreshold: p.EffectiveOutsideTrainsThreshold(), MaxWait: p.EffectiveTrainMemberMaxWait()}
+	return ghpkg.MergeTrainHandoutPolicy{Enabled: p.OutsideTrainsFirstEnabled(), OutsideThreshold: p.EffectiveOutsideTrainsThreshold(), MaxWait: p.EffectiveTrainMemberMaxWait()}
 }
 
 // mergeTrainConflictReasons are the lane reasons that say a pull request's
@@ -166,12 +166,12 @@ func stageTrackerOrdinal(n int) string {
 }
 
 // mergeTrainHandoutNote words a decision for a row.
-func mergeTrainHandoutNote(f proverlap.HandoutFacts, d proverlap.HandoutDecision) string {
+func mergeTrainHandoutNote(f ghpkg.MergeTrainHandoutFacts, d ghpkg.MergeTrainHandoutDecision) string {
 	seat := "merge train · " + stageTrackerOrdinal(f.Position) + " of " + strconv.Itoa(f.Size)
 	switch {
-	case d.Reason == proverlap.HandoutWaitsForFront:
+	case d.Reason == ghpkg.MergeTrainHandoutWaitsForFront:
 		return seat + " · rebased when it reaches the front"
-	case d.Reason == proverlap.HandoutAfterOutside:
+	case d.Reason == ghpkg.MergeTrainHandoutAfterOutside:
 		noun := " pull requests"
 		if f.OutsideWaiting == 1 {
 			noun = " pull request"
@@ -226,7 +226,7 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 			c.OutsideWaiting++
 		}
 	}
-	facts := map[string]proverlap.HandoutFacts{}
+	facts := map[string]ghpkg.MergeTrainHandoutFacts{}
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Kind != "pr" || it.HeadOverlap == nil || it.HeadOverlap.Train == nil {
@@ -235,13 +235,13 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 		repo := qualify(it.Repo)
 		c := count(repo)
 		seat := it.HeadOverlap.Train
-		f := proverlap.HandoutFacts{Priority: len(it.PriorityReasons) > 0, InTrain: true, Front: seat.Position == 1, Position: seat.Position, Size: seat.Size,
+		f := ghpkg.MergeTrainHandoutFacts{Priority: len(it.PriorityReasons) > 0, InTrain: true, Front: seat.Position == 1, Position: seat.Position, Size: seat.Size,
 			BaseOnly: stageTrackerBaseOnly(it), OutsideWaiting: c.OutsideWaiting}
 		if it.StageSince != nil {
 			f.WaitingSince = *it.StageSince
 		}
 		facts[mergeTrainHandoutKey(repo, it.Number)] = f
-		d := proverlap.Decide(f, policy, now)
+		d := ghpkg.DecideMergeTrainHandout(f, policy, now)
 		switch {
 		case d.Withhold:
 			c.Withheld++
@@ -262,7 +262,7 @@ func (s *Server) stageTrackerApplyTrainHandout(resp *StageTrackerResponse, quali
 
 // mergeTrainHandoutFacts returns the facts the last tracker build left, nil
 // when the mode is off or they are older than mergeTrainHandoutMaxAge.
-func (s *Server) mergeTrainHandoutFacts(now time.Time) map[string]proverlap.HandoutFacts {
+func (s *Server) mergeTrainHandoutFacts(now time.Time) map[string]ghpkg.MergeTrainHandoutFacts {
 	if s == nil || !s.handoutPolicy().Enabled {
 		return nil
 	}
@@ -305,19 +305,19 @@ func (s *Server) arrangeLaneTrains(items []clankerRoleWorkItem, withheld []clank
 		return items, withheld
 	}
 	policy := s.handoutPolicy()
-	decisions := make(map[string]proverlap.HandoutDecision, len(items))
+	decisions := make(map[string]ghpkg.MergeTrainHandoutDecision, len(items))
 	notes := map[string]string{}
-	offered, held := proverlap.ArrangeHandout(items, func(it clankerRoleWorkItem) proverlap.HandoutDecision {
+	offered, held := ghpkg.ArrangeMergeTrainHandout(items, func(it clankerRoleWorkItem) ghpkg.MergeTrainHandoutDecision {
 		key := mergeTrainHandoutKey(s.canonicalLaneRepo(it.Repo), it.Number)
 		f, ok := facts[key]
 		if !ok || !laneItemIsPullRequest(it) {
-			return proverlap.HandoutDecision{}
+			return ghpkg.MergeTrainHandoutDecision{}
 		}
 		f.Priority = f.Priority || it.Priority
 		if !withholdBaseOnly {
 			f.BaseOnly = false
 		}
-		d := proverlap.Decide(f, policy, now)
+		d := ghpkg.DecideMergeTrainHandout(f, policy, now)
 		decisions[key], notes[key] = d, mergeTrainHandoutNote(f, d)
 		return d
 	})
@@ -372,7 +372,7 @@ func (h *ContributeWSHub) withoutTrainWaitingFixes(takeable map[string]fixTake, 
 		if it.HumanChangesRequested {
 			f.BaseOnly = false
 		}
-		switch d := proverlap.Decide(f, policy, now); {
+		switch d := ghpkg.DecideMergeTrainHandout(f, policy, now); {
 		case d.Withhold:
 			delete(takeable, it.Key())
 		case d.Deferred:

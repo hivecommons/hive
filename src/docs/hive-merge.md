@@ -2149,8 +2149,8 @@ connected relays. The rework an idle relay is handed from its lane
 ([#26249](https://github.com/hivecommons/hive/issues/26249)) and the
 hive-authored rework offered to scanner workers
 ([#26253](https://github.com/hivecommons/hive/issues/26253)) are read from
-that same lane, so they follow it too. The rule is one function, `proverlap.Decide` with
-`proverlap.ArrangeHandout`, fed by the facts the stage-tracker build leaves
+that same lane, so they follow it too. The rule is one function, `github.DecideMergeTrainHandout` with
+`github.ArrangeMergeTrainHandout`, fed by the facts the stage-tracker build leaves
 in memory; a hand-out point that has no facts younger than ten minutes hands
 out as before. It does not yet order the hive's own fixer, the fix queue's
 stored order, or the branch-update and merge slot

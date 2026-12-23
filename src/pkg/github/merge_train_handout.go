@@ -1,4 +1,4 @@
-package proverlap
+package github
 
 import "time"
 
@@ -18,10 +18,10 @@ import "time"
 //     ahead of it.
 //
 // Train members come after the others only while more than
-// HandoutPolicy.OutsideThreshold pull requests outside trains are waiting in
-// the same repository, and never for longer than HandoutPolicy.MaxWait.
+// MergeTrainHandoutPolicy.OutsideThreshold pull requests outside trains are waiting in
+// the same repository, and never for longer than MergeTrainHandoutPolicy.MaxWait.
 //
-// Decide and ArrangeHandout are the one implementation. Every hand-out
+// DecideMergeTrainHandout and ArrangeMergeTrainHandout are the one implementation. Every hand-out
 // point calls them with its own items, so the role-work lanes, the relay's
 // fix selection and any later caller cannot disagree. They decide order and
 // the base-only withhold. They never make an item offerable that a lane's
@@ -29,40 +29,40 @@ import "time"
 
 // Defaults of the hand-out mode.
 const (
-	// DefaultHandoutOutsideThreshold is how many pull requests outside
+	// DefaultMergeTrainHandoutOutsideThreshold is how many pull requests outside
 	// trains may wait in a repository before train members are put after
 	// them: none, so trains are worked as soon as nothing else is waiting.
-	DefaultHandoutOutsideThreshold = 0
-	// DefaultHandoutMaxWait bounds how long a train member is put after the
+	DefaultMergeTrainHandoutOutsideThreshold = 0
+	// DefaultMergeTrainHandoutMaxWait bounds how long a train member is put after the
 	// others or withheld for its turn.
-	DefaultHandoutMaxWait = 4 * time.Hour
+	DefaultMergeTrainHandoutMaxWait = 4 * time.Hour
 )
 
 // Why a train member is not handed out now.
 const (
-	// HandoutWaitsForFront: the member is not the front of its train and its
+	// MergeTrainHandoutWaitsForFront: the member is not the front of its train and its
 	// only problem is its base.
-	HandoutWaitsForFront = "merge_train_waits_for_front"
-	// HandoutAfterOutside: the member is offered after the pull requests
+	MergeTrainHandoutWaitsForFront = "merge_train_waits_for_front"
+	// MergeTrainHandoutAfterOutside: the member is offered after the pull requests
 	// outside trains.
-	HandoutAfterOutside = "merge_train_after_outside"
+	MergeTrainHandoutAfterOutside = "merge_train_after_outside"
 )
 
-// HandoutPolicy is the resolved hand-out mode.
-type HandoutPolicy struct {
-	// Enabled turns the rule on. Off, Decide changes nothing.
+// MergeTrainHandoutPolicy is the resolved hand-out mode.
+type MergeTrainHandoutPolicy struct {
+	// Enabled turns the rule on. Off, DecideMergeTrainHandout changes nothing.
 	Enabled bool
 	// OutsideThreshold: train members are put after the others only while
 	// more than this many pull requests outside trains are waiting in the
 	// repository. Negative reads as zero.
 	OutsideThreshold int
 	// MaxWait: a train member that has waited this long is treated as a pull
-	// request outside trains. Zero or less means DefaultHandoutMaxWait.
+	// request outside trains. Zero or less means DefaultMergeTrainHandoutMaxWait.
 	MaxWait time.Duration
 }
 
-// HandoutFacts is what a hand-out point knows about one item.
-type HandoutFacts struct {
+// MergeTrainHandoutFacts is what a hand-out point knows about one item.
+type MergeTrainHandoutFacts struct {
 	// Priority marks a priority item (github.PriorityItemClassifier).
 	Priority bool
 	// InTrain is true for a member of a merge train of two or more; Front
@@ -84,8 +84,8 @@ type HandoutFacts struct {
 	OutsideWaiting int
 }
 
-// HandoutDecision is Decide's answer for one item.
-type HandoutDecision struct {
+// MergeTrainHandoutDecision is DecideMergeTrainHandout's answer for one item.
+type MergeTrainHandoutDecision struct {
 	// Withhold: do not offer the item now. Deferred: offer it after every
 	// item that is not deferred. At most one is true.
 	Withhold bool
@@ -94,50 +94,50 @@ type HandoutDecision struct {
 	// rebased or updated, because it is a train member that is not the
 	// front.
 	NoRebase bool
-	// Reason is HandoutWaitsForFront or HandoutAfterOutside, "" when the
+	// Reason is MergeTrainHandoutWaitsForFront or MergeTrainHandoutAfterOutside, "" when the
 	// item is handed out as usual.
 	Reason string
 	// Starved is true when MaxWait lifted a withhold or a deferral.
 	Starved bool
 }
 
-// Decide applies the rule to one item.
-func Decide(f HandoutFacts, policy HandoutPolicy, now time.Time) HandoutDecision {
+// DecideMergeTrainHandout applies the rule to one item.
+func DecideMergeTrainHandout(f MergeTrainHandoutFacts, policy MergeTrainHandoutPolicy, now time.Time) MergeTrainHandoutDecision {
 	if !policy.Enabled || !f.InTrain {
-		return HandoutDecision{}
+		return MergeTrainHandoutDecision{}
 	}
 	waiting := !f.Front
 	if f.Priority {
 		// A priority item goes first wherever it is; a waiting member is
 		// still not rebased before its turn unless the base is its only
 		// problem, in which case the rebase is the work.
-		return HandoutDecision{NoRebase: waiting && !f.BaseOnly}
+		return MergeTrainHandoutDecision{NoRebase: waiting && !f.BaseOnly}
 	}
 	maxWait := policy.MaxWait
 	if maxWait <= 0 {
-		maxWait = DefaultHandoutMaxWait
+		maxWait = DefaultMergeTrainHandoutMaxWait
 	}
 	if !f.WaitingSince.IsZero() && now.Sub(f.WaitingSince) >= maxWait {
-		return HandoutDecision{Starved: true, NoRebase: waiting && !f.BaseOnly}
+		return MergeTrainHandoutDecision{Starved: true, NoRebase: waiting && !f.BaseOnly}
 	}
 	if waiting && f.BaseOnly {
-		return HandoutDecision{Withhold: true, Reason: HandoutWaitsForFront}
+		return MergeTrainHandoutDecision{Withhold: true, Reason: MergeTrainHandoutWaitsForFront}
 	}
 	threshold := policy.OutsideThreshold
 	if threshold < 0 {
 		threshold = 0
 	}
 	if f.OutsideWaiting > threshold {
-		return HandoutDecision{Deferred: true, NoRebase: waiting, Reason: HandoutAfterOutside}
+		return MergeTrainHandoutDecision{Deferred: true, NoRebase: waiting, Reason: MergeTrainHandoutAfterOutside}
 	}
-	return HandoutDecision{NoRebase: waiting}
+	return MergeTrainHandoutDecision{NoRebase: waiting}
 }
 
-// ArrangeHandout splits items into those offered and those withheld, and
+// ArrangeMergeTrainHandout splits items into those offered and those withheld, and
 // moves the deferred ones behind the rest. Both lists keep the order the
 // items came in, so a caller's own order (operator pins, priority items
 // with their starvation guard, oldest first) stands inside each group.
-func ArrangeHandout[T any](items []T, decide func(T) HandoutDecision) (offered, withheld []T) {
+func ArrangeMergeTrainHandout[T any](items []T, decide func(T) MergeTrainHandoutDecision) (offered, withheld []T) {
 	var deferred []T
 	for _, item := range items {
 		switch d := decide(item); {
