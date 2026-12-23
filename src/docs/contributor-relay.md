@@ -2211,6 +2211,77 @@ deliberate gate, not an oversight.
 
 The generated Secret contains the registration token and `GH_TOKEN` as Kubernetes Secret data. Treat it as sensitive cluster-readable material and prefer a pinned image tag/digest for repeatable operation.
 
+## Task-split mode: credentials outside the task sandbox
+
+Ordinarily the relay spawns the coding CLI as its own child, so the process that runs model-written code shares the relay's user and environment: the registration token, the hub-delivered GitHub token and the model API key are all within its reach — the token cache file is `0600` but same-user, and the entrypoint's git credential helper writes `GH_TOKEN` into the shared `HOME`. **Task-split mode** ([#26330](https://github.com/hivecommons/hive/issues/26330), opt-in, default off) moves every coding-CLI execution out of the relay: the relay itself becomes the trusted side — it keeps the websocket and all three credentials and runs a small task broker — while a separate **task executor** ([`bin/contributor-task-executor.js`](../../bin/contributor-task-executor.js)) polls it for work and runs the CLI in an environment and `HOME` that hold none of the three.
+
+```text
+        relay (trusted side)                     task executor + CLI (task side)
+  ┌───────────────────────────────┐        ┌───────────────────────────────────┐
+  │ registration token            │  poll  │ the task API bearer only         │
+  │ hub-delivered GitHub token    │◄───────┤ a placeholder model key          │
+  │ model API key                 │        │ git rewritten to the broker      │
+  │ the websocket, the hub frames │───────►│ the coding CLI and its children  │
+  └───────────────────────────────┘ result └───────────────────────────────────┘
+```
+
+A relay that does not set `HIVE_RELAY_TASK_SPLIT=1` is unchanged in every behaviour.
+
+### The hand-off, and why it is a poll
+
+The executor asks `GET /task/next` and runs what it is given; the run's end comes back as `POST /task/<id>/result`. The alternative — the relay starting a per-task Job — was rejected: a Job-launching relay needs a ServiceAccount token and create-Job rights, a fourth credential and a permission nothing else on this path needs, while polling needs none, works identically outside Kubernetes (which is how the tests exercise it), and leaves the task lifecycle (leases, progress frames, completion) with the relay, which already owns it.
+
+**What the task side can ask for** (everything else is 404, and every route requires the task API bearer):
+
+| Route | Serves |
+| --- | --- |
+| `GET /task/next?workspace=&broker=` | The next task hand-off: prompt, argv, the scrubbed environment, the assigned branch, the deadlines. 204 when idle. The poll advertises the executor's workspace root and its own view of the broker URL, so every URL the CLI sees is reachable from the task side |
+| `POST /task/:id/progress` | Keepalive while a task runs; 409 once the relay revoked it |
+| `POST /task/:id/result` | The run's exit status and captured output |
+| `GET /identity` | The git identity for the task-side `.gitconfig` |
+| `GET /knowledge` | The hub knowledge export, so the task side never needs the registration token to fetch it |
+| `/git/...` | git smart HTTP for the task's repository (and the contributor's fork of it): fetch and push, push restricted to the task's own branch |
+| `/github/...` | GitHub REST: `GET`/`HEAD` reads under `/repos/<owner>/<name>/` for the task's repository; `POST .../forks`; `POST .../pulls` with the head restricted to the task's branch; `PATCH .../pulls/<n>` only on a PR this task opened |
+| `/model/...` | Model inference (`/v1/messages`, `/v1/messages/count_tokens`, `/v1/chat/completions`, `/v1/responses`, `GET /v1/models`) with the placeholder key replaced by the real one |
+
+Fail-closed rules, shared with the reviewer broker design ([#26326](https://github.com/hivecommons/hive/issues/26326)): `CONNECT`, connection upgrades, absolute-URI targets and encoded traversal are refused; a missing credential is a 503, never an unauthenticated forward; a response that contains one of the broker's credentials is cut before it reaches the task side; the executor refuses to start (exit 78) when it finds one of the three credentials already in its environment or `HOME`, naming the variable or file but never the value.
+
+### How the task authenticates without a credential
+
+| Credential | In the task? | How |
+| --- | --- | --- |
+| Registration token | No | Only the relay opens the websocket. The knowledge export is served read-only by the broker |
+| GitHub token | No | The relay keeps the hub-delivered task token in its `0600` cache and injects it into the git and GitHub routes above, scoped to the repository of the task in hand. The task-side `.gitconfig` rewrites `https://github.com/` to the broker, so `git clone`, `git fetch` and `git push` need no credential of their own, and no credential helper is written on this path |
+| Model key | No | The CLI's model base URL is the broker (`ANTHROPIC_BASE_URL=<broker>/model`, or `OPENAI_BASE_URL=<broker>/model/v1`), and it is handed a placeholder key the broker swaps for the real one on the way out |
+
+Every task is assigned one branch, `hive-task/<task-id>` (the same shape as the Forgejo task branch), and the prompt says so: push exactly that ref and open the pull request from it. The broker enforces both — a push to any other ref, including the default branch and tags, is refused before it reaches GitHub, and a pull request from any other head is refused. The agent is told to open its pull request with one `curl` against the broker's `POST .../pulls` route (`gh` has no login in this mode). What the task side does hold is the **task API bearer** — the capability that names "the task pod of this relay" — embedded in the `.gitconfig` rewrite and the environment; it is not one of the three credentials, and everything it can reach is on the allowlist above.
+
+### Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_RELAY_TASK_SPLIT` | unset | `1` turns the mode on. Any misconfiguration is fatal at startup, before the hub connection |
+| `HIVE_RELAY_TASK_API_ADDR` | `127.0.0.1:8379` | What the broker listens on. Point it at a cluster-reachable address (`0.0.0.0:8379` plus a Service) when the executor runs in another pod |
+| `HIVE_RELAY_TASK_API_TOKEN` | required when split | The bearer the executor authenticates with. Generate one (`openssl rand -hex 32`) and give it to the relay and the executor only |
+| `HIVE_RELAY_TASK_MODEL_UPSTREAM` | the backend's own base URL | The model endpoint the broker calls. Defaults to `ANTHROPIC_BASE_URL`/`HIVE_LITELLM_ENDPOINT` (claude, litellm) or `OPENAI_BASE_URL` (codex, opencode) |
+| `HIVE_RELAY_TASK_MODEL_KEY` | the backend's own key | The model API key the broker injects. Defaults to `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` |
+
+The executor side takes `HIVE_TASK_BROKER_URL`, `HIVE_TASK_BROKER_TOKEN`, `HIVE_TASK_WORKSPACE` (per-task workspaces are created under it) and `HIVE_TASK_POLL_MS`. The contributor image runs it instead of the relay when the entrypoint sees `HIVE_CONTRIBUTOR_TASK_EXECUTOR=1` — that branch sits before every credential the entrypoint would otherwise stage, so a task pod built this way references no Secret at all.
+
+### What it does not cover
+
+- **Backends that log in interactively** (`agy`, `copilot`, `claude` without `ANTHROPIC_API_KEY`) cannot be split: the login is the model credential and the CLI must hold it, so the mode refuses to start for them rather than ship a weaker mode under the same name. Supported: `claude` (with an API key), `litellm`, `codex`, `opencode`.
+- **Forgejo tasks cannot run split.** The Forgejo credential stays relay-side and the broker serves GitHub only, so a Forgejo assignment is failed loudly (the hub reassigns it) rather than handed to an agent that cannot reach its credential.
+- **One executor per relay.** The broker hands one task out at a time and parallel fix sessions are forced off (`HIVE_MAX_PARALLEL_FIXES` is ignored, fix-pr work defers to the next task boundary and runs through the same hand-off). Scaling capacity means more relays, which is already the deployment model.
+- **The audit shim and the repo toolchain are not task-side.** The relay's command audit (`HIVE_RELAY_AUDIT_*`) does not observe commands run in the executor, and a repository's declared `.hive/tools` toolchain is not pre-installed before the prompt — the agent installs what it needs, as the first task on a repository already does today.
+- **A same-host split is process separation, not a security boundary.** On one machine the executor and the relay share a user, so the executor could read the relay's files; the tests prove the environment and `HOME` the CLI itself receives hold none of the three credentials, but the strong claim needs the two processes in separate pods (or containers) with the task pod's egress limited to the broker. The broker binds loopback by default for exactly this reason.
+- **Revocation lands within one progress interval.** The relay's timeout and revoke paths revoke the hand-off at once; the executor stops its CLI on its next progress post (or at its own copy of the deadline), at most `HIVE_TASK_POLL_MS`-ish later. A task handed to the broker when no executor is polling settles only at the relay's own task timeout — a missing task pod looks like a very slow task, not an error.
+- **Scheduled producers.** A producer role that runs through a relay (the shape `bin/clanker-run.sh` starts, one relay per role) gets the split by setting the same opt-in on that relay's environment. The one-shot CronJob producer entry point from [#26195](https://github.com/hivecommons/hive/issues/26195) is not on this branch; when it lands, its agent turn should run through the same executor and broker surface rather than holding its own credential.
+
+### Relation to the other isolation work
+
+This is the relay half of the ClankeR isolation family ([#26326](https://github.com/hivecommons/hive/issues/26326)): the reviewer farm worker's brokered mode and the `HIVE_K8S_ISOLATION=hardened` pod fields live on that issue's branch and compose with this one — the relay pod is the trusted side and may carry the hardened fields; the task pod references no Secret and its network policy names the broker only. Nothing here touches the hive's own in-pod agents, spokes, or `HIVE_PROXY_INJECT_GH_AUTH`.
+
 ## Operations messages
 
 Owners and read-write operators can use the Operations page's **Message** action on a contributor card (or after a run-history lookup) to send a short note to exactly that contributor ([#8461](https://github.com/hivecommons/hive/issues/8461)). The hub stores the note on the recipient's contributor profile until the contributor acknowledges it, shows it as a banner on their signed-in `/contribute` Operations/Profile pages, and pushes it to every live relay connection for that same contributor identity. The relay prints the note as "Message from the hive operator" (reverse video on a TTY unless `NO_COLOR` is set) and strips terminal control characters before output; the text is never passed to the agent CLI as input. Acknowledgement, and an optional short reply, are recorded back on the profile so operators can see whether the message was delivered and read.

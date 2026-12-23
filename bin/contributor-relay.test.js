@@ -21184,6 +21184,172 @@ test('auto-update: a re-exec under a forwarding parent hands back instead of sta
   }
 });
 
+// --- Task-split mode (hivecommons/hive#26330) --------------------------------
+//
+// The relay becomes the trusted side of a split: it keeps the three
+// credentials (registration token, GitHub token, model key) and hands the
+// coding-CLI invocation to a task executor that holds none of them. The
+// broker's own allowlists are covered in bin/lib/contributor-task-split.test.js;
+// these tests cover the relay's config gate and the hand-off wiring.
+
+test('task-split config gate: off by default, and it refuses what it cannot keep credential-free', () => {
+  const off = loadRelay({ backend: 'litellm', backendBinary: 'fake-claude', mode: 'headless' });
+  try {
+    assert.deepStrictEqual(off.taskSplitConfigErrors(), [], 'a relay that does not opt in has no split errors');
+  } finally { teardown(off); }
+
+  // An interactive relay cannot split: the executor has no pane.
+  const interactive = loadRelay({
+    backend: 'litellm', backendBinary: 'fake-claude', mode: 'interactive',
+    env: { HIVE_RELAY_TASK_SPLIT: '1', HIVE_RELAY_TASK_API_TOKEN: 'x', ANTHROPIC_API_KEY: 'k' },
+  });
+  try {
+    assert.ok(interactive.taskSplitConfigErrors().some(e => e.includes('headless')),
+      'the gate names the headless requirement');
+  } finally { teardown(interactive); }
+
+  // A backend whose model credential is an interactive login the CLI must
+  // hold cannot be split — no weaker mode ships under the same name.
+  const oauth = loadRelay({
+    backend: 'agy', mode: 'headless',
+    env: { HIVE_RELAY_TASK_SPLIT: '1', HIVE_RELAY_TASK_API_TOKEN: 'x' },
+  });
+  try {
+    assert.ok(oauth.taskSplitConfigErrors().some(e => e.includes("'agy'")),
+      'the gate names the unsupported backend');
+  } finally { teardown(oauth); }
+
+  // No model (base URL, key) pair to hold: refuse rather than forward
+  // unauthenticated model traffic.
+  const noKey = loadRelay({
+    backend: 'litellm', backendBinary: 'fake-claude', mode: 'headless',
+    env: { HIVE_RELAY_TASK_SPLIT: '1', HIVE_RELAY_TASK_API_TOKEN: 'x' },
+  });
+  try {
+    assert.ok(noKey.taskSplitConfigErrors().some(e => e.includes('model')),
+      'the gate names the missing model pair');
+  } finally { teardown(noKey); }
+
+  // A missing task API bearer is named too.
+  const noBearer = loadRelay({
+    backend: 'litellm', backendBinary: 'fake-claude', mode: 'headless',
+    env: { HIVE_RELAY_TASK_SPLIT: '1', ANTHROPIC_API_KEY: 'k' },
+  });
+  try {
+    assert.ok(noBearer.taskSplitConfigErrors().some(e => e.includes('HIVE_RELAY_TASK_API_TOKEN')),
+      'the gate names the missing bearer');
+  } finally { teardown(noBearer); }
+
+  // And a complete, valid configuration has no errors.
+  const valid = loadRelay({
+    backend: 'litellm', backendBinary: 'fake-claude', mode: 'headless',
+    env: { HIVE_RELAY_TASK_SPLIT: '1', HIVE_RELAY_TASK_API_TOKEN: 'x', ANTHROPIC_API_KEY: 'k', HIVE_RELAY_TASK_API_ADDR: '127.0.0.1:0' },
+  });
+  try {
+    assert.deepStrictEqual(valid.taskSplitConfigErrors(), []);
+    // Parallel fixes are forced off in split mode: one executor, one CLI.
+    assert.strictEqual(relayParallelFixCap(valid), 0, 'split mode forces parallel fixes off');
+  } finally { teardown(valid); }
+});
+
+// relayParallelFixCap reads the relay's effective parallel-fix ceiling. The
+// relay computes it at load; the export surface exposes the constant's
+// effect through relaySupportsParallelFixes() (0 means no parallel spawns).
+function relayParallelFixCap(relay) {
+  return relay.relaySupportsParallelFixes() ? 1 : 0;
+}
+
+test('task-split hand-off: the headless task goes to the broker, not a local spawn, and its result completes it', async () => {
+  const relay = loadRelay({
+    backend: 'litellm', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model',
+    env: {
+      HIVE_RELAY_TASK_SPLIT: '1',
+      HIVE_RELAY_TASK_API_TOKEN: 'split-test-bearer',
+      HIVE_RELAY_TASK_API_ADDR: '127.0.0.1:0',
+      ANTHROPIC_API_KEY: 'split-test-model-key',
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+    },
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    const task = {
+      task_id: 'split-handoff', task_gen: 1, kind: 'issue', repo: 'acme/widget', number: 5, title: 'Split',
+      prompt: 'work in ${HIVE_WORKSPACE_DIR} please',
+    };
+    relay.setCurrentTask(task);
+    relay.injectGhToken('split-test-gh-token');
+    relay.runHeadlessTask(task);
+    // No local child was spawned: the current run is the broker hand-off
+    // (a kill handle, not a child process with pipes and close events).
+    const run = relay.getHeadlessChild();
+    assert.ok(run, 'the hand-off is tracked as the current run');
+    assert.ok(typeof run.on !== 'function', 'the run is not a local child process');
+    assert.ok(!run.stdout && !run.stdin, 'split mode must not spawn the CLI locally');
+
+    const broker = relay.getTaskSplitBroker();
+    await broker.ready();
+    const address = broker.address();
+    assert.ok(address, 'the broker is listening');
+
+    // The executor's poll: the hand-off carries the scrubbed environment,
+    // the assigned branch and the prompt resolved against ITS workspace.
+    const handoff = await new Promise((resolve, reject) => {
+      const req = require('http').request(new URL('/task/next?workspace=/tmp/split-ws&broker=' + encodeURIComponent(address), address), {
+        method: 'GET', headers: { authorization: 'Bearer split-test-bearer' },
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.strictEqual(handoff.status, 200);
+    const payload = JSON.parse(handoff.body);
+    assert.strictEqual(payload.task_id, 'split-handoff');
+    assert.strictEqual(payload.branch, 'hive-task/split-handoff');
+    assert.strictEqual(payload.cwd, '/tmp/split-ws/task-split-handoff');
+    assert.ok(payload.args.some(a => String(a).includes('/tmp/split-ws/task-split-handoff')),
+      'the prompt is resolved against the executor workspace');
+    assert.ok(payload.args.some(a => String(a).includes('hive-task/split-handoff')),
+      'the task instructions name the assigned branch');
+    // The environment the CLI will run with: placeholder model key, broker
+    // model base URL, none of the relay's credentials.
+    assert.strictEqual(payload.env.ANTHROPIC_API_KEY, 'hive-task-broker-placeholder');
+    assert.ok(payload.env.ANTHROPIC_BASE_URL.includes('/model'), 'the model endpoint goes through the broker');
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'HIVE_REGISTRATION_TOKEN', 'HIVE_LITELLM_API_KEY']) {
+      assert.ok(!(name in payload.env), `the hand-off env must not carry ${name}`);
+    }
+    assert.ok(!JSON.stringify(payload.env).includes('split-test-gh-token'), 'the task GitHub token stays relay-side');
+    assert.ok(!JSON.stringify(payload.env).includes('split-test-model-key'), 'the model key stays relay-side');
+
+    // The run's end, as the executor reports it, completes the task with
+    // the PR URL the relay scans for.
+    const result = await new Promise((resolve, reject) => {
+      const body = JSON.stringify({ code: 0, output: 'opened PR https://github.com/acme/widget/pull/9\n' });
+      const req = require('http').request(new URL('/task/split-handoff/result', address), {
+        method: 'POST',
+        headers: { authorization: 'Bearer split-test-bearer', 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      }, res => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+    assert.strictEqual(result, 200);
+    const complete = relay.__sent.find(m => m.type === 'task_complete' && m.task_id === 'split-handoff');
+    assert.ok(complete, 'the split run completed the task');
+    assert.strictEqual(complete.pr_url, 'https://github.com/acme/widget/pull/9');
+
+    await broker.close();
+  } finally {
+    console.log = log;
+    try { await relay.getTaskSplitBroker().close(); } catch (_) { /* never started or already closed */ }
+    teardown(relay);
+  }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {

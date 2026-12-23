@@ -465,6 +465,57 @@ const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'd
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
+// ── Task-split mode (hivecommons/hive#26330) ────────────────────────────────
+// Opt-in: HIVE_RELAY_TASK_SPLIT=1 moves every coding-CLI execution out of this
+// process to a task executor that holds NONE of the three credentials — the
+// registration token, the hub-delivered GitHub token and the model API key.
+// The relay itself becomes the trusted side (the issue puts it "in the broker
+// pod, or as the broker"): it keeps the websocket and the credentials, runs a
+// small task broker (bin/lib/contributor-task-split.js), and the executor
+// (bin/contributor-task-executor.js) polls it for work and runs the CLI in a
+// scrubbed environment. Default off: a relay that does not set it is
+// unchanged, byte for byte in behaviour.
+const taskSplitLib = require('./lib/contributor-task-split.js');
+const TASK_SPLIT = taskSplitLib.parseTaskSplitConfig(process.env);
+// taskSplitModelRoute is the (base URL, key) pair the broker holds for model
+// calls. Explicit HIVE_RELAY_TASK_MODEL_* wins; else the backend's own pair
+// (the entrypoint maps HIVE_LITELLM_ENDPOINT/HIVE_LOCAL_MODEL_ENDPOINT onto
+// the backend's base-URL variable). A backend that logs in interactively —
+// claude with its OAuth credential, agy, copilot — has no pair to hold: the
+// login IS the model credential and the CLI must keep it, so the split
+// refuses to start for those rather than ship a weaker mode under the same
+// name (#26330's rule for a credential that cannot be kept out).
+function taskSplitModelRoute() {
+  if (process.env.HIVE_RELAY_TASK_MODEL_UPSTREAM && process.env.HIVE_RELAY_TASK_MODEL_KEY) {
+    return { upstream: process.env.HIVE_RELAY_TASK_MODEL_UPSTREAM, key: process.env.HIVE_RELAY_TASK_MODEL_KEY };
+  }
+  if (!taskSplitLib.TASK_SPLIT_BACKENDS.has(BACKEND)) return null;
+  if (BACKEND === 'claude' || BACKEND === 'litellm') {
+    const upstream = process.env.ANTHROPIC_BASE_URL || process.env.HIVE_LITELLM_ENDPOINT || process.env.HIVE_LOCAL_MODEL_ENDPOINT || 'https://api.anthropic.com';
+    const key = process.env.ANTHROPIC_API_KEY || process.env.HIVE_LOCAL_MODEL_KEY || '';
+    return key ? { upstream: upstream.replace(/\/+$/, ''), key } : null;
+  }
+  // codex, opencode: OpenAI-shaped base URL and key.
+  const upstream = process.env.OPENAI_BASE_URL || process.env.HIVE_LOCAL_MODEL_ENDPOINT || 'https://api.openai.com';
+  const key = process.env.OPENAI_API_KEY || process.env.HIVE_LOCAL_MODEL_KEY || '';
+  return key ? { upstream: upstream.replace(/\/+$/, ''), key } : null;
+}
+// taskSplitConfigErrors is the refuse-to-start gate: every entry names one
+// thing an operator must fix, and none of them degrade into a weaker mode.
+function taskSplitConfigErrors() {
+  if (!TASK_SPLIT.enabled) return [];
+  const errors = [...TASK_SPLIT.errors];
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS) {
+    errors.push('HIVE_RELAY_TASK_SPLIT=1 requires CONTRIBUTOR_MODE=headless: the split hands a one-shot CLI invocation to the executor, and the executor has no pane to drive an interactive CLI.');
+  }
+  if (!taskSplitLib.TASK_SPLIT_BACKENDS.has(BACKEND)) {
+    errors.push(`backend '${BACKEND}' cannot be split: its model credential is an interactive login the coding CLI itself must hold, so no mode can keep it out of the task side. Supported backends: ${Array.from(taskSplitLib.TASK_SPLIT_BACKENDS).join(', ')}.`);
+  }
+  if (!taskSplitModelRoute()) {
+    errors.push('no model (base URL, API key) pair for the broker to hold: set HIVE_RELAY_TASK_MODEL_UPSTREAM and HIVE_RELAY_TASK_MODEL_KEY, or run a backend whose inference key the relay already holds (ANTHROPIC_API_KEY / OPENAI_API_KEY).');
+  }
+  return errors;
+}
 // Pane-host transport. The interactive path historically assumed tmux owns
 // the pane. When the relay itself runs inside Herdr (HERDR_ENV=1 and
 // HERDR_PANE_ID set by the host), capture, send, foreground and liveness go
@@ -2249,7 +2300,14 @@ const FIX_PR_SIGNOFF_REQUIREMENT = 'REQUIRED: every follow-up commit MUST carry 
 // task, so it needs the same sentinel (hivecommons/hive#21712). Parallel and
 // preempt fixes settle on the exit code or the markers below instead.
 const FIX_PR_PRIMARY_VERDICT_REQUIREMENT = "If an external dependency blocks the work, print 'HIVE_VERDICT: blocked - <reason>'. Otherwise, after pushing the fix, print 'HIVE_VERDICT: complete - <short reason>' as the final line. Stop all background jobs before the verdict; do not wait for CI or review.";
-const FIX_PR_MAX_PARALLEL = Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_PARALLEL_FIXES || 1) || 0));
+// Task-split mode (#26330) forces parallel fixes off: the one executor runs
+// one CLI at a time, so a parallel fix session would have to run beside the
+// primary on the task side. Fix-pr work still flows — it defers to the next
+// task boundary and runs through the same hand-off, exactly as a relay with
+// HIVE_MAX_PARALLEL_FIXES=0 handles it today.
+const FIX_PR_MAX_PARALLEL = TASK_SPLIT.enabled
+  ? 0
+  : Math.max(0, Math.min(16, Number(process.env.HIVE_MAX_PARALLEL_FIXES || 1) || 0));
 const FIX_PR_DONE_MARKER = 'HIVE_FIX_PR_DONE';
 const FIX_PR_FAILED_MARKER = 'HIVE_FIX_PR_FAILED';
 const FIX_PR_CHILD_TIMEOUT_MS = Number(process.env.HIVE_FIX_PR_TIMEOUT_MS || 2 * 60 * 60 * 1000);
@@ -10035,9 +10093,9 @@ function headlessProgressTick(task) {
 // literal path before the agent ever sees the variable. The quoted shell
 // commands work identically with a literal path.
 const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
-function resolveTaskPrompt(task) {
+function resolveTaskPrompt(task, workspaceDir = activeWorkspaceDir) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
-  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir);
+  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, workspaceDir);
   if (task.forge === 'forgejo') {
     const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
     const branch = forgejoTaskBranch(task);
@@ -11420,6 +11478,178 @@ function runClankerReviewTask(task, hub) {
   child.on('close', (code, signal) => onDone(code, signal, null));
 }
 
+// ── Task-split execution (hivecommons/hive#26330) ───────────────────────────
+// In split mode the coding CLI does not run in this process: runHeadlessTask
+// hands {bin, args, stdin, env} to the task broker and a task executor picks
+// it up (see bin/lib/contributor-task-split.js for the threat model). The
+// helpers below are the relay side of that hand-off; every one of them is
+// reached only when TASK_SPLIT.enabled, and none of them changes the local
+// spawn path.
+
+let taskSplitBroker = null;
+
+// taskSplitBrokerBase is the broker's own URL as the executor sees it. In
+// this slice it is always the loopback listener; a task pod in another
+// container reaches it through whatever forwarding the deployment wires
+// (the address the executor is given with HIVE_TASK_BROKER_URL must match).
+function taskSplitBrokerBase() {
+  return taskSplitBroker ? taskSplitBroker.address() : '';
+}
+
+// taskSplitChildEnv is the environment the coding CLI runs with in split
+// mode — built from scratch, NOT inherited from the relay: the relay's
+// environment holds the registration token, the personal GH_TOKEN and the
+// model key, and the whole point of the split is that none of them reaches
+// model-written code. What it does get:
+//   - the model endpoint THROUGH the broker, with a placeholder key the
+//     broker swaps for the real one;
+//   - the task API bearer and URL (git is rewritten to the broker with the
+//     same bearer embedded in the insteadOf URL, and the pull-request POST
+//     needs it): the one capability the task side holds, and not one of the
+//     three credentials of the threat model;
+//   - the footer settings the CLI's own tooling reads.
+// ctx.broker is the executor's own view of the broker URL (what it polled),
+// so every URL the CLI sees is reachable from the task side. The executor
+// adds HOME and TMPDIR (a per-task scratch directory), so the CLI's files
+// cannot hold a staged credential either.
+function taskSplitChildEnv(task, ctx) {
+  const base = (ctx && ctx.broker) || taskSplitBrokerBase();
+  const env = {
+    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    LANG: process.env.LANG || 'C.UTF-8',
+    TERM: 'dumb',
+    HIVE_TASK_BACKEND: BACKEND,
+    HIVE_TASK_BROKER_URL: base,
+    HIVE_TASK_BROKER_TOKEN: TASK_SPLIT.token,
+    HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
+    HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false',
+  };
+  if (BACKEND === 'claude' || BACKEND === 'litellm') {
+    env.ANTHROPIC_BASE_URL = `${base}/model`;
+    env.ANTHROPIC_API_KEY = taskSplitLib.TASK_MODEL_KEY_PLACEHOLDER;
+  } else {
+    // codex, opencode: OpenAI-shaped base URL (the SDK appends
+    // /chat/completions, /responses), same placeholder key.
+    env.OPENAI_BASE_URL = `${base}/model/v1`;
+    env.OPENAI_API_KEY = taskSplitLib.TASK_MODEL_KEY_PLACEHOLDER;
+  }
+  return env;
+}
+
+// taskSplitTaskInstructions tells the agent what "no credentials" means in
+// practice: no gh, the one branch it may push, and how to open its pull
+// request through the broker. Same shape as the Forgejo branch instruction
+// the relay already appends (forgejoTaskBranch), so a split task and a
+// Forgejo task read alike.
+function taskSplitTaskInstructions(task) {
+  const branch = taskSplitLib.assignedTaskBranch(task.task_id);
+  const base = taskSplitBrokerBase();
+  return `\n\nSplit-mode task constraints (this run holds no GitHub, hive or model credential):
+- gh has no login in this mode; do not run gh. Read the repository through git (already rewritten to the relay's broker) and, when you need GitHub REST, curl $HIVE_TASK_BROKER_URL/github/repos/<owner>/<repo>/... with "Authorization: Bearer $HIVE_TASK_BROKER_TOKEN" (read-only GET/HEAD, this repository only).
+- Name your branch exactly ${branch} and push exactly that ref: git push origin HEAD:refs/heads/${branch} — the broker refuses every other ref, including the default branch and tags. If you cannot push to the repository itself, create your fork first: curl -sS -X POST -H "Authorization: Bearer $HIVE_TASK_BROKER_TOKEN" $HIVE_TASK_BROKER_URL/github/repos/${task.repo}/forks
+- Open the pull request from that branch with: curl -sS -X POST -H "Authorization: Bearer $HIVE_TASK_BROKER_TOKEN" -H "Content-Type: application/json" -d '{"title":"...","head":"${branch}","base":"<the repository's default branch>","body":"..."}' $HIVE_TASK_BROKER_URL/github/repos/${task.repo}/pulls — a pull request from any other head is refused. Print the pull request URL from the JSON answer (field html_url).
+- The model endpoint is reached through the relay's broker with a placeholder key; do not look for a real one.`;
+}
+
+// getTaskSplitBroker lazily creates and starts the broker. Lazy so the test
+// harness (which never runs the production tail below) can still exercise
+// the hand-off, and so a misconfigured split fails at the first real use
+// even when the startup gate was bypassed.
+function getTaskSplitBroker() {
+  if (taskSplitBroker) return taskSplitBroker;
+  const route = taskSplitModelRoute();
+  const broker = taskSplitLib.createTaskBroker(
+    { ...TASK_SPLIT, modelUpstream: route ? route.upstream : '', modelKey: route ? route.key : '' },
+    {
+      // The task GitHub token's one legitimate home is the 0600 cache
+      // injectGhToken writes; read it there, exactly as the relay's own
+      // helpers do, so the broker never keeps a second copy.
+      getTaskToken() {
+        try { return fs.readFileSync(GH_TOKEN_CACHE, 'utf8').trim() || ''; } catch (_) { return ''; }
+      },
+      getContributorLogin: () => CONTRIBUTOR_LOGIN,
+      getRegistrationToken: () => (process.env.HIVE_REGISTRATION_TOKEN || '').split(',')[0] || '',
+      getIdentity: taskSplitIdentity,
+      getKnowledge: taskSplitKnowledge,
+      log: msg => console.log(msg),
+    });
+  broker.start(TASK_SPLIT.addr).catch(err => {
+    console.error(`FATAL: the task broker cannot listen on ${TASK_SPLIT.addr}: ${err.message}`);
+    if (process.env.HIVE_RELAY_TEST_MODE !== '1') process.exit(1);
+  });
+  taskSplitBroker = broker;
+  return broker;
+}
+
+// taskSplitIdentity resolves the git identity the executor's .gitconfig
+// needs — the same noreply form the entrypoint's global config uses
+// (bin/lib/git-identity.sh), computed here because only the trusted side
+// can call `gh api user`. Cached: one lookup per process.
+let taskSplitIdentityCache = null;
+function taskSplitIdentity() {
+  if (taskSplitIdentityCache !== null) return taskSplitIdentityCache;
+  try {
+    const out = execFileSync('gh', ['api', 'user', '--jq', '"\\(.id) \\(.login)"'], { encoding: 'utf8', timeout: 20000 }).trim();
+    const [id, login] = out.split(/\s+/);
+    if (login) {
+      taskSplitIdentityCache = {
+        name: login,
+        email: /^\d+$/.test(id || '') ? `${id}+${login}@users.noreply.github.com` : `${login}@users.noreply.github.com`,
+      };
+    }
+  } catch (e) {
+    console.error(`task broker: could not resolve the git identity: ${e.message}`);
+  }
+  taskSplitIdentityCache = taskSplitIdentityCache || null;
+  return taskSplitIdentityCache;
+}
+
+// taskSplitKnowledge serves the hub knowledge export the entrypoint keeps
+// at $HOME/agent.md, so the task side never needs the registration token
+// to fetch it. Empty string (404) when no verified export exists — the
+// executor continues without it, exactly as a relay does.
+function taskSplitKnowledge() {
+  const file = process.env.HIVE_CONTRIBUTOR_KNOWLEDGE_FILE || path.join(require('os').homedir(), 'agent.md');
+  try { return fs.readFileSync(file, 'utf8') || ''; } catch (_) { return ''; }
+}
+
+// taskSplitRun hands one headless task to the broker. The returned handle
+// mimics the local child closely enough for the revoke/timeout paths that
+// already exist: kill() revokes the hand-off (the executor stops its CLI
+// on the next progress post, or its own deadline does), and the run's end
+// arrives once, through onClose, with the same {code, signal, output}
+// semantics a local close carries.
+function taskSplitRun(task, opts) {
+  const broker = getTaskSplitBroker();
+  const handle = broker.register({
+    taskId: task.task_id,
+    taskGen: task.task_gen,
+    repo: task.repo,
+    number: task.number,
+    branch: taskSplitLib.assignedTaskBranch(task.task_id),
+    timeoutMs: opts.timeoutMs,
+    startupDeadlineMs: opts.startupDeadlineMs,
+    maxOutputBytes: opts.maxOutputBytes,
+  }, ctx => {
+    // The prompt and the workspace paths are resolved against the
+    // executor's advertised workspace at hand-off time, not now: only the
+    // executor knows where its task directories live. The task's own
+    // workspace (its cwd, where the agent clones) is one directory under
+    // it, named after the task — the same sanitize the executor applies.
+    const id = String(task.task_id || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'task';
+    const taskWorkspace = `${ctx.workspace.replace(/\/+$/, '')}/task-${id}`;
+    const prompt = `${resolveTaskPrompt(task, taskWorkspace)}${taskSplitTaskInstructions(task)}`;
+    const built = buildHeadlessArgv(prompt);
+    return { bin: built.bin, args: built.args, input: built.input, env: taskSplitChildEnv(task, ctx), cwd: taskWorkspace };
+  }, result => {
+    if (result.timed_out) opts.onFlags({ timedOut: true, startupTimedOut: result.startup_timed_out });
+    if (result.spawn_error) opts.onSpawnError(result.spawn_error);
+    opts.onOutput(result.output);
+    opts.onClose(result.code, result.signal);
+  });
+  return { kill() { handle.kill(); }, killed: false, __split: true };
+}
+
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
   // Start state for the end-of-turn head check: the one-shot child's exit IS
@@ -11466,13 +11696,48 @@ function runHeadlessTask(task) {
   }, HEADLESS_TASK_TIMEOUT_MS);
   // #24793: kill a child that prints nothing before the startup deadline.
   let startupTimedOut = false;
-  const startupTimer = HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
+  // In split mode (#26330) the executor enforces the startup deadline on the
+  // child it runs — the relay never sees that child's output stream, so a
+  // local startup timer would false-fire — so no local timer is armed.
+  const startupTimer = !TASK_SPLIT.enabled && HEADLESS_STREAMING_BACKENDS.has(BACKEND) ? pausableTimer(() => {
     startupTimedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   }, HEADLESS_STARTUP_DEADLINE_MS) : null;
   const clearStartupTimer = () => { if (startupTimer) startupTimer.clear(); };
   headlessTaskTimers = startupTimer ? [timeout, startupTimer] : [timeout];
 
+  if (TASK_SPLIT.enabled) {
+    if (task.forge === 'forgejo') {
+      // Fail closed, not degraded: the Forgejo credential lives in the
+      // relay-side token cache and the split broker serves GitHub only, so
+      // a split Forgejo task would hand the agent a prompt pointing at a
+      // credential it cannot reach. The hub reassigns the task.
+      const reason = 'Forgejo tasks cannot run in task-split mode: the Forgejo credential stays relay-side and the task broker serves GitHub only.';
+      console.error(`Headless dispatch refused: ${reason}`);
+      writeHeadlessStatus(HEADLESS_STATE_FAILED, { task_id: task.task_id, task_gen: task.task_gen, result: 'failed', reason });
+      failCurrentTask(reason, { permanent: true, kind: 'environment', failureReason: 'container_or_toolchain' });
+      return;
+    }
+    // Split mode (#26330): no local child. The invocation is handed to the
+    // task broker; a task executor picks it up, runs it with the scrubbed
+    // environment, and reports the run's end back through onClose with the
+    // same {code, signal, output} semantics a local close carries. The
+    // timeout above stays armed as the backstop: its kill() revokes the
+    // hand-off, and the executor stops its CLI on the next progress post
+    // or at its own copy of the deadline.
+    headlessChild = taskSplitRun(task, {
+      timeoutMs: HEADLESS_TASK_TIMEOUT_MS,
+      startupDeadlineMs: HEADLESS_STARTUP_DEADLINE_MS,
+      maxOutputBytes: HEADLESS_MAX_OUTPUT_BYTES,
+      onFlags: flags => {
+        if (flags.timedOut) timedOut = true;
+        if (flags.startupTimedOut) startupTimedOut = true;
+      },
+      onSpawnError: message => { spawnError = new Error(message); },
+      onOutput: text => { output.append(text); },
+      onClose: (code, signal) => onHeadlessClose(code, signal),
+    });
+  } else {
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     cwd: activeWorkspaceDir,
@@ -11491,6 +11756,7 @@ function runHeadlessTask(task) {
   if (headlessChild.stdin) {
     headlessChild.stdin.on('error', err => { spawnError = err; });
     headlessChild.stdin.end(built.input);
+  }
   }
   // #7778: keep the hub's progress lease alive for as long as the child is.
   // Without this the hub heard exactly one task_progress per headless task and
@@ -11649,7 +11915,11 @@ function runHeadlessTask(task) {
       }
     });
   };
-  headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
+  // Split mode has no local child to observe: its run's end arrives through
+  // the taskSplitRun onClose above.
+  if (headlessChild && typeof headlessChild.on === 'function') {
+    headlessChild.on('close', (code, signal) => onHeadlessClose(code, signal));
+  }
 }
 
 // A tmux pane can be left in bash's PS2 continuation state ("> ") when task
@@ -18999,6 +19269,13 @@ if (CHECK_ADMISSION) {
     modelRejectionLines,
     handleMessage,
     injectGhToken,
+    // Task-split surface (hivecommons/hive#26330) — the config gate and the
+    // lazily started broker, so tests can drive a split hand-off end to end
+    // against the in-process server.
+    taskSplitConfigErrors,
+    getTaskSplitBroker,
+    taskSplitChildEnv,
+    taskSplitTaskInstructions,
     installTaskMCPConfig,
     MCP_CONFIG_FILE,
     GH_TOKEN_CACHE,
@@ -19746,6 +20023,23 @@ if (CHECK_ADMISSION) {
   sweepFixPushCredentials();
   writeRelayPidFile();
   writeRelayStatus();
+  // Task-split gate (hivecommons/hive#26330): every misconfiguration is
+  // fatal BEFORE the hub connection, so a broken split never looks like a
+  // connected relay. The mode is opt-in; a relay that does not set it
+  // never reaches this branch's error paths.
+  {
+    const splitErrors = taskSplitConfigErrors();
+    if (splitErrors.length) {
+      const reason = splitErrors.join(' ');
+      console.error('FATAL: HIVE_RELAY_TASK_SPLIT=1 cannot start:');
+      for (const e of splitErrors) console.error(`  - ${e}`);
+      if (CONTRIBUTOR_MODE === MODE_HEADLESS) {
+        writeHeadlessStatus(HEADLESS_STATE_FAILED, { result: 'failed', reason: `task-split misconfigured: ${reason}` });
+      }
+      process.exit(1);
+    }
+  }
+  if (TASK_SPLIT.enabled) getTaskSplitBroker();
   // Launch-time auto-update check. On a re-exec this process becomes the
   // forwarding parent for the new build; connecting and arming the periodic
   // check belong to that build alone.

@@ -78,6 +78,25 @@ if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_RELOCATE_HUB:-}" == "1" ]]; then
   echo "HIVE_HUB=${HIVE_HUB}"
   exit 0
 fi
+
+# ── Task-executor role (hivecommons/hive#26330) ──
+# HIVE_CONTRIBUTOR_TASK_EXECUTOR=1 makes this container the TASK side of a
+# split relay: it runs bin/contributor-task-executor.js — the process that
+# polls the relay's task broker and runs the coding CLI — and nothing else.
+# The branch sits BEFORE every credential this entrypoint would otherwise
+# stage (the registration-token requirement right below, the litellm model
+# key export, the delivered Claude credential, the git credential helper
+# and the git identity lookup): a task pod must reference no Secret, and
+# the executor itself refuses to start if one of those credentials is
+# present anyway, naming the variable or file. HIVE_TASK_BROKER_URL and
+# HIVE_TASK_BROKER_TOKEN are the only hive settings it needs.
+if [[ "${HIVE_CONTRIBUTOR_TASK_EXECUTOR:-}" == "1" ]]; then
+  echo "Contributor task executor (split mode, hivecommons/hive#26330)."
+  echo "  Broker:  ${HIVE_TASK_BROKER_URL:?HIVE_TASK_BROKER_URL is required for the task-executor role}"
+  : "${HIVE_TASK_BROKER_TOKEN:?HIVE_TASK_BROKER_TOKEN is required for the task-executor role}"
+  exec node "${SCRIPT_DIR}/contributor-task-executor.js"
+fi
+
 export HIVE_REGISTRATION_TOKEN="${HIVE_REGISTRATION_TOKEN:?Not registered — run 'just contribute-setup' first}"
 # Export the commons routing strategy so a relay started here (not just one
 # reloaded via SIGUSR1) honors HIVE_COMMONS_STRATEGY / HIVE_CONTRIBUTOR_STRATEGY
