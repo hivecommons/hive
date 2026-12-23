@@ -3984,6 +3984,10 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.reconcileKnowledgeGitSyncAlerts()
 	s.reconcileDataJanitorAlert()
 	s.reconcileWebhookAlerts()
+	// Reviewer-lane saturation (hivecommons/hive#26493): reads the cached
+	// dispatch state (cardFixDispatch may read the file, so it stays before
+	// statusMu like every other reconcile here).
+	s.reconcileReviewerLaneAlert()
 	// Drain mode (producer hold) and the deterministic auto-balancer
 	// (hivecommons/hive#22459): both are alerted from the same assembled
 	// snapshot, and both only reassert/clear their alert on a steady state.
