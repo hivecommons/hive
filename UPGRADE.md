@@ -6,6 +6,90 @@ entrypoint in `src/deploy/` remain the source of truth.
 
 ---
 
+## v5 → v6
+
+> **Status**: v6 is released — `v6` has been the default branch and a release
+> line since 2026-11-07, and `v6.0.0` shipped 2026-11-08 (see `CHANGELOG.md`
+> for the latest v6.x.y entry). The release channels were re-based onto v6
+> builds in December 2026 (dates and PRs below; see
+> `src/docs/release-channels.md` for the live channel state). The v6.0.0
+> changelog entry records **no `/data` schema migration** — the notes below
+> cover the channel move, the new v6-era configuration keys and their
+> downgrade behaviour.
+
+### Channel re-base: which channels moved to v6, and when
+
+The boundary an operator crosses is the channel re-base, not the v6.0.0 tag.
+`v6` became a release line on 2026-11-07 while the channels still followed
+`v5`; the channels moved later, in steps:
+
+| Channel | Followed until | Follows since |
+|---|---|---|
+| `candidate` | `v5` builds | `v6` builds — 2026-12-11 ([#23193](https://github.com/hivecommons/hive/pull/23193)) |
+| `stable` | `v5` builds | `v6` builds, promoted by digest from the `v6` candidate after the soak gate — 2026-12-12 ([#23216](https://github.com/hivecommons/hive/pull/23216)) |
+| `latest` | `v5` builds | moves with `stable` in the same promotion; `v5` kept writing it until 2026-12-21 ([#25615](https://github.com/hivecommons/hive/pull/25615)), so between 2026-12-12 and 2026-12-21 it could be a v5 build between promotions |
+| `edge` | `v6` builds | `v7` builds (v6 plus crux) — [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut, 2026-12-12 |
+
+**No operator action was or is required to cross the boundary on a floating
+channel.** The project re-pointed the tags; a channel-tracking hive picked up a
+v6 build on its next rollout, exactly as it picks up any channel advance.
+Moving a channel tag does not update a running hive by itself — verify what
+you run with the dashboard version pill (`stable (v6)`) or the image's
+`org.opencontainers.image.revision` label. An operator pinning `v5` who is
+deciding whether to move can switch to `stable` (or pin a `v6.x.y` tag) with
+the usual rollout procedure; nothing in the v6.0.0 entry requires a config
+change to boot a v6 build on a v5-era `hive.yaml`.
+
+### New v6-era configuration
+
+All of these keys are additive — an unchanged `hive.yaml` from v5 loads and
+runs on v6 — and every default keeps the v5 behaviour except the stage-engine
+default, noted below:
+
+- `runs.engine` — planning-engine selector for long-running runs. Unset means
+  Spektacular (the only engine in v5); `openspec` and `speckit` are selectable
+  and an unregistered name fails validation (`src/docs/spektacular.md`).
+- `governor.work_source.type` — work-source selector. `github` (absent or
+  empty) behaves exactly like v5; v6 adds `external` (HTTP/JSON), `gitea` and
+  `gitlab` sources (`src/docs/work-sources.md`).
+- `project.repo_policies[].merge_strategy` — `direct` (default, the v5
+  behaviour) or `hive-serialized`, which routes self-merges through the
+  serialized merge lane. It decides **how**, never **whether**: auto-merge
+  level, pauses and holds still apply.
+- `data.nous_dir` (`HIVE_NOUS_DATA_DIR`, default `/data/nous`) — durable root
+  for Experiment Lab (Nous) state. Legacy `/var/run/nous/governor` files are
+  migrated forward at boot, and spoke backup/restore carries `nous/`.
+- `dashboard.experiment_lab` — the renamed Strategy Lab key
+  (`dashboard.strategy_lab` still loads for one release and logs a
+  deprecation warning).
+- `governor.labels.stage.engine.mode` — the stage engine now **defaults to
+  `enforce`** (v6-branch prerelease builds defaulted to `shadow`); `shadow`
+  stays selectable as a pause, and the legacy value `off` is rejected at
+  config load.
+
+### `/data` compatibility
+
+The v6.0.0 changelog entry records no `/data` schema migration. v6 adds new
+state under the volume — `/data/nous` (migrated forward from
+`/var/run/nous/governor` at boot) and, when the opt-in portfolio search
+indexer is on, `/data/search` — which a v5 build does not read. Keep the
+`/data` volume or PVC unchanged across the image change.
+
+### Rollback
+
+Roll back to the previous image keeping the same `/data` volume; for a
+digest-verified rollback to one specific prior build, follow
+`src/docs/release-rollback.md` (switching channels is a moving tag, not a
+rollback). One key has an explicitly documented downgrade behaviour:
+`project.repo_policies[].merge_strategy` is silently ignored by a Hive without
+the feature, and the repo goes back to `direct` merging — plan the rollback of
+a `hive-serialized` repo accordingly. No v6 release note announces a `/data`
+schema migration, so the general rule from the v4 → v5 section applies: before
+rolling back across any future release that announces one, verify the release
+note for an explicit downgrade step.
+
+---
+
 ## v4 → v5
 
 > **Status**: v5 is released — v5.0.0 shipped 2026-09-21 and the v5 line is
@@ -146,4 +230,4 @@ the `agents[].acmm` field replaced the former `agents[].tier` field.
 ---
 
 *This document is maintained by the strategist agent and project maintainers.
-Last updated: 2026-10-23. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*
+Last updated: 2026-12-23. Tracking issue: [#5554](https://github.com/hivecommons/hive/issues/5554).*
