@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	standbypkg "github.com/hivecommons/hive/pkg/standby"
@@ -275,6 +276,13 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 	return standbyDispatchCandidate{}, fmt.Errorf("no qualified standby contributor for lane %q", lane)
 }
 
+func claimRefusalText(res claims.Result) string {
+	if res.Reason != "" {
+		return res.Reason
+	}
+	return fmt.Sprintf("held by %s (%s)", res.Claim.Holder, res.Claim.Kind)
+}
+
 func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState) (*WSMessage, error) {
 	if c == nil || c.profile == nil {
 		return nil, fmt.Errorf("standby contributor unavailable")
@@ -335,6 +343,19 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 	h.recordLeaseForKey(identityOf(c), taskID, item.Repo, item.Number, item.identityKey(), c.profile.TrustTier, gen, assignedAt)
 	h.recordAssignment(tierMeterKey(c), assignedAt)
 	h.selectMu.Unlock()
+
+	// A standby worker takes the hive claim before it starts, as selection
+	// does: without it the hive's agents read the issue as free
+	// (hivecommons/hive#26367). A refused or failed claim is no assignment.
+	if h.claimsLedger() != nil && item.Number > 0 {
+		if res, err := h.claimIssueForContributor(c, item.Repo, item.Number); err != nil || !res.Outcome.Changed() {
+			h.rollbackAssignment(c, taskID)
+			if err != nil {
+				return nil, fmt.Errorf("standby item %q: hive claim failed: %w", item.identityKey(), err)
+			}
+			return nil, fmt.Errorf("standby item %q: hive claim refused: %s", item.identityKey(), claimRefusalText(res))
+		}
+	}
 
 	ghToken, err := h.mintScopedToken(c.profile.TrustTier, item.Repo)
 	if err != nil {

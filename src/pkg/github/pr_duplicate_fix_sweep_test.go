@@ -29,6 +29,7 @@ type dupFixPR struct {
 	Merge     string // mergeable_state
 	Files     int
 	Events    []string
+	Patch     string // of fix.go; "" is the same change in every PR
 	Comments  []string
 	Labels    []string
 }
@@ -94,6 +95,14 @@ func dupFixServer(t *testing.T, prs []dupFixPR, issueState string) (*httptest.Se
 	mux.HandleFunc("/repos/o/r/pulls/", func(w http.ResponseWriter, r *http.Request) {
 		var n int
 		fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/repos/o/r/pulls/"), "%d", &n)
+		if strings.HasSuffix(r.URL.Path, "/files") {
+			patch := byNum[n].Patch
+			if patch == "" {
+				patch = "@@ -1 +1 @@\n-old\n+new"
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"filename": "fix.go", "status": "modified", "patch": patch}})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "mergeable_state": byNum[n].Merge, "changed_files": byNum[n].Files})
 	})
 	mux.HandleFunc("/repos/o/r/issues/", func(w http.ResponseWriter, r *http.Request) {

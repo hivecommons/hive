@@ -331,25 +331,7 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		w.Detail = withheldReasonLabel(code) + ": " + reason
 		return &issueLaneClaimRefusal{withheld: &w}
 	}
-	if reason := s.issueLaneAssignmentRefusal(ctx, repoFull, number, holder); reason != "" {
-		w := newWithheldItem(cand, withheldReasonLiveGate)
-		w.Detail = withheldReasonLabel(withheldReasonLiveGate) + ": " + reason
-		return &issueLaneClaimRefusal{withheld: &w}
-	}
 	return nil
-}
-
-// issueLaneAssignmentRefusal asks whether a person holds the issue against a
-// lane worker (Dependencies.WorkerAssignmentBlock). holder is login#instance;
-// the answer depends on the login, so it is not remembered for other workers.
-func (s *Server) issueLaneAssignmentRefusal(ctx context.Context, repoFull string, number int, holder string) string {
-	if s.deps == nil || s.deps.WorkerAssignmentBlock == nil {
-		return ""
-	}
-	login, _, _ := strings.Cut(holder, "#")
-	ctx, cancel := context.WithTimeout(ctx, laneClaimLiveGateTimeout)
-	defer cancel()
-	return s.deps.WorkerAssignmentBlock(ctx, repoFull, number, login)
 }
 
 // issueLaneCoverRefusal is the last-moment forge read of an issue-lane claim:

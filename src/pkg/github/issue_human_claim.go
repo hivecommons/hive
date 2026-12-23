@@ -353,48 +353,6 @@ func (c *Client) readHumanClaim(ctx context.Context, repo string, number int, ho
 	return HumanClaim{}, nil
 }
 
-// IssueSelfAssignment reports a claim login made by assigning the issue to
-// themself no longer than maxAge ago (hivecommons/hive#26367). IssueHumanClaim
-// skips the claimant's own assignment, because a maintainer who assigns a
-// contributor hands the issue to that contributor. When the login is a hive
-// owner's, that owner's sessions and relays share it, and an owner assigning
-// themself is one of those sessions saying "I have this". The caller decides
-// who is an owner. A closed issue and maxAge <= 0 hold nothing.
-func (c *Client) IssueSelfAssignment(ctx context.Context, repo string, number int, login string, maxAge time.Duration, now time.Time) (HumanClaim, error) {
-	if c == nil || c.client == nil {
-		return HumanClaim{}, ErrNoGitHubClient
-	}
-	login = strings.TrimSpace(login)
-	if login == "" || maxAge <= 0 {
-		return HumanClaim{}, nil
-	}
-	owner, name := c.splitRepo(repo)
-	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
-	if err != nil {
-		return HumanClaim{}, fmt.Errorf("checking issue for an owner assignment: %w", err)
-	}
-	if issue.IsPullRequest() || strings.EqualFold(issue.GetState(), "closed") {
-		return HumanClaim{}, nil
-	}
-	assigned := false
-	for _, a := range extractAssignees(issue.Assignees) {
-		assigned = assigned || strings.EqualFold(strings.TrimSpace(a), login)
-	}
-	if !assigned {
-		return HumanClaim{}, nil
-	}
-	key := strings.ToLower(login)
-	actors, err := c.timelineClaimActors(ctx, owner, name, number, map[string]bool{key: true}, false)
-	if err != nil {
-		return HumanClaim{}, err
-	}
-	ev := actors.assigned[key]
-	if !strings.EqualFold(ev.actor, login) || ev.at.IsZero() || now.Sub(ev.at) > maxAge {
-		return HumanClaim{}, nil
-	}
-	return HumanClaim{Reason: claims.HumanClaimAssignedReason(login, ev.actor), At: ev.at, Forge: true}, nil
-}
-
 // claimEvent is who made a timeline claim event and when.
 type claimEvent struct {
 	actor string

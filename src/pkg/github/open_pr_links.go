@@ -123,6 +123,10 @@ type openPRLinkIndex struct {
 	// byIssue maps claimKey(issueRepo, issue) to every open PR closing it,
 	// sorted by creation time (earliest first).
 	byIssue map[string][]OpenPRLink
+	// byCover maps claimKey(issueRepo, issue) to the open PRs that cover it
+	// without a closing keyword GitHub honours (coverRefsFromPR). It answers
+	// "is someone on this issue already"; it never closes or links anything.
+	byCover map[string][]OpenPRLink
 	// prs is the raw listing, kept for the duplicate-fix resolver so it does
 	// not list the repo a second time in the same sweep.
 	prs []*gh.PullRequest
@@ -295,41 +299,85 @@ func openPRListingQuotaRefused(err error) bool {
 // Only closing-keyword claims count: a `Refs #N` reference or a branch-name
 // heuristic is work-in-the-area, not "this PR is the fix".
 func buildOpenPRLinkIndex(prs []*gh.PullRequest, repo string, identity HiveIdentity, now time.Time) *openPRLinkIndex {
-	idx := &openPRLinkIndex{fetchedAt: now, byIssue: map[string][]OpenPRLink{}, prs: prs}
+	idx := &openPRLinkIndex{fetchedAt: now, byIssue: map[string][]OpenPRLink{}, byCover: map[string][]OpenPRLink{}, prs: prs}
 	for _, pr := range prs {
 		if pr == nil || pr.GetNumber() <= 0 || (pr.GetState() != "" && !strings.EqualFold(pr.GetState(), PRStateOpen)) {
 			continue
 		}
-		for _, claim := range claimsFromPR(pr, repo, identity, now) {
-			if !claim.Closing {
-				continue
-			}
-			key := claimKey(claim.Repo, claim.Issue)
-			idx.byIssue[key] = append(idx.byIssue[key], OpenPRLink{
-				Repo:      claim.Repo,
-				Issue:     claim.Issue,
+		link := func(ref ClaimedRef) OpenPRLink {
+			return OpenPRLink{
+				Repo:      ref.Repo,
+				Issue:     ref.Issue,
 				PRRepo:    repo,
 				PRNumber:  pr.GetNumber(),
 				PRURL:     pr.GetHTMLURL(),
-				PRAuthor:  claim.PRAuthor,
+				PRAuthor:  safeGetLogin(pr.GetUser()),
 				CreatedAt: pr.GetCreatedAt().Time,
-			})
+			}
+		}
+		for _, claim := range claimsFromPR(pr, repo, identity, now) {
+			if claim.Closing {
+				key := claimKey(claim.Repo, claim.Issue)
+				idx.byIssue[key] = append(idx.byIssue[key], link(ClaimedRef{Repo: claim.Repo, Issue: claim.Issue}))
+			}
+		}
+		for _, ref := range coverRefsFromPR(pr, repo) {
+			key := claimKey(ref.Repo, ref.Issue)
+			idx.byCover[key] = append(idx.byCover[key], link(ref))
 		}
 	}
-	for key := range idx.byIssue {
-		links := idx.byIssue[key]
-		sort.SliceStable(links, func(i, j int) bool {
-			if !links[i].CreatedAt.Equal(links[j].CreatedAt) {
-				return links[i].CreatedAt.Before(links[j].CreatedAt)
-			}
-			return links[i].PRNumber < links[j].PRNumber
-		})
+	for _, byKey := range []map[string][]OpenPRLink{idx.byIssue, idx.byCover} {
+		for _, links := range byKey {
+			sort.SliceStable(links, func(i, j int) bool {
+				if !links[i].CreatedAt.Equal(links[j].CreatedAt) {
+					return links[i].CreatedAt.Before(links[j].CreatedAt)
+				}
+				return links[i].PRNumber < links[j].PRNumber
+			})
+		}
 	}
 	return idx
 }
 
+// coverRefsFromPR returns the issues pr works on although it carries no
+// closing keyword GitHub honours (hivecommons/hive#26367):
+//
+//   - its branch names the issue (`fix/26055-loops`);
+//   - its closing keyword sits in an inline code span. hivecommons/crux#296
+//     said "(`Closes #241`)", so its issue read as free and was offered again.
+//
+// Both are read only when the PR closes nothing properly, and neither counts
+// when the text leaves the issue open ("Refs #N (partial)", "Part of #N"): that
+// is an author declining the whole issue, and its other parts are free work. A
+// fenced block is still an example.
+func coverRefsFromPR(pr *gh.PullRequest, repo string) []ClaimedRef {
+	text := pr.GetTitle() + "\n" + pr.GetBody()
+	if len(ParseClaimedIssues(text, repo)) > 0 {
+		return nil
+	}
+	quoted := fencedCodeBlockPattern.ReplaceAllString(text, " ")
+	quoted = strings.ReplaceAll(quoted, "`", " ")
+	refs := ParseClaimedIssues(quoted, repo)
+	if n, ok := issueFromPRBranch(pr); ok && !namesNumberInOtherRepo(text, repo, n) {
+		refs = append(refs, ClaimedRef{Repo: repo, Issue: n})
+	}
+	declined := ParseReferencedIssues(text, repo)
+	var out []ClaimedRef
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		key := claimKey(ref.Repo, ref.Issue)
+		if seen[key] || referencesIssueNumber(declined, ref.Issue) || bodyExplicitlyLeavesIssueOpen(text, ref.Repo, ref.Issue) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ref)
+	}
+	return out
+}
+
 // OpenPRLinkingIssue reports the earliest open pull request in repo that
-// links issue number with a closing keyword. ok is false when none does.
+// links issue number with a closing keyword, or failing that covers it
+// (coverRefsFromPR). ok is false when none does.
 // A listing failure is returned so the caller decides how to fail.
 func (c *Client) OpenPRLinkingIssue(ctx context.Context, repo string, number int) (OpenPRLink, bool, error) {
 	if c == nil || c.client == nil {
@@ -339,7 +387,11 @@ func (c *Client) OpenPRLinkingIssue(ctx context.Context, repo string, number int
 	if err != nil {
 		return OpenPRLink{}, false, fmt.Errorf("listing open PRs linking %s#%d: %w", repo, number, err)
 	}
-	links := idx.byIssue[claimKey(c.canonicalRepo(repo), number)]
+	key := claimKey(c.canonicalRepo(repo), number)
+	links := idx.byIssue[key]
+	if len(links) == 0 {
+		links = idx.byCover[key]
+	}
 	if len(links) == 0 {
 		return OpenPRLink{}, false, nil
 	}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // Tests for hivecommons/hive#26367 on top of the sweep's fake forge
@@ -232,5 +234,89 @@ func TestDuplicatePRLabelHoldsAndLeavesReviewQueue(t *testing.T) {
 	}
 	if strings.TrimSpace(duplicatePRLabelDescription) == "" || len(duplicatePRLabelDescription) > 100 {
 		t.Fatalf("label description must fit GitHub's 100 characters, got %d", len(duplicatePRLabelDescription))
+	}
+}
+
+// Only a duplicate that adds nothing is closed; one with a change of its own
+// waits for a person, also when an earlier sweep announced its close.
+func TestSweepDuplicateFixPRs_ClosesOnlyWhatTheSurvivorHolds(t *testing.T) {
+	const keeper = "@@ -1,2 +1,3 @@\n-old\n+new\n+more"
+	announced := []string{RenderDuplicateFixNotice(10, 1, DuplicateFixActionClosed)}
+	for _, tc := range []struct {
+		name, patch string
+		comments    []string
+		want        string
+	}{
+		{"identical", keeper, nil, DuplicateFixActionClosed},
+		{"strict subset", "@@ -1,2 +1,2 @@\n-old\n+new", nil, DuplicateFixActionClosed},
+		{"content of its own", "@@ -1,2 +1,2 @@\n-old\n+other", nil, DuplicateFixActionHeld},
+		{"a line more often", keeper + "\n+more", nil, DuplicateFixActionHeld},
+		{"announced, subset", keeper, announced, DuplicateFixActionClosed},
+		{"announced, content of its own", "@@ -1 +1 @@\n+other", announced, DuplicateFixActionHeld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, obs := dupFixServer(t, []dupFixPR{
+				{Number: 10, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0, Checks: "green", Patch: keeper},
+				{Number: 20, Body: "Fixes #1", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Minute), Checks: "green", Patch: tc.patch, Comments: tc.comments},
+			}, "open")
+			defer srv.Close()
+			c, _ := newSupersessionTestClient(t, srv, "o", "r")
+			var got []string
+			if _, err := dupSweep(t, c, DuplicateFixSweepOptions{Audit: func(e DuplicateFixEvent) { got = append(got, e.Action) }}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, []string{tc.want}) || (len(obs.closed) == 1) != (tc.want == DuplicateFixActionClosed) {
+				t.Fatalf("actions = %v closed = %v, want %s", got, obs.closed, tc.want)
+			}
+		})
+	}
+}
+
+func TestCoverRefsFromPR(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, branch, body string
+		want                      []int
+	}{
+		// hivecommons/crux#296.
+		{"closing keyword in a code span", "instrument the kick path", "queued-kick-telemetry", "invisible on dashboards and in the log (`Closes #241`).", []int{241}},
+		{"branch names the issue", "fix loops", "fix/issue-26055-loops", "Loops are named now.", []int{26055}},
+		{"a real closing keyword is enough", "t", "fix/issue-7-x", "Fixes #8", nil},
+		{"partial work leaves the issue free", "t", "fix/issue-7-x", "Refs #7 (partial)", nil},
+		{"slice of a tracker", "t", "fix/issue-7-x", "Part of #7", nil},
+		{"example in a fenced block", "t", "docs", "```\nCloses #7\n```", nil},
+		{"plain mention", "t", "docs", "See #7.", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := &gh.PullRequest{Number: gh.Ptr(1), Title: &tc.title, Body: &tc.body, Head: &gh.PullRequestBranch{Ref: &tc.branch}, User: &gh.User{Login: gh.Ptr("hive-app[bot]")}}
+			var got []int
+			for _, ref := range coverRefsFromPR(pr, "o/r") {
+				got = append(got, ref.Issue)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("covers %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The dispatch gate and the create gate both read the weaker cover, and the
+// sweep, which closes, does not.
+func TestQuotedClosingKeywordCoversTheIssueButNeverCloses(t *testing.T) {
+	srv, obs := dupFixServer(t, []dupFixPR{
+		{Number: 296, Body: "in the log (`Closes #241`)", Author: "hive-app[bot]", CreatedAt: dupT0, Checks: "green"},
+		{Number: 300, Body: "also (`Closes #241`)", Author: "hive-app[bot]", CreatedAt: dupT0.Add(time.Minute), Checks: "green"},
+	}, "open")
+	defer srv.Close()
+	c, _ := newSupersessionTestClient(t, srv, "o", "r")
+	link, ok, err := c.OpenPRLinkingIssue(context.Background(), "o/r", 241)
+	if err != nil || !ok || link.PRNumber != 296 {
+		t.Fatalf("link = %+v ok=%v err=%v, want #296", link, ok, err)
+	}
+	if res, err := dupSweep(t, c, DuplicateFixSweepOptions{}); err != nil || res.Actions() != 0 || len(obs.closed) != 0 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	found, _, err := c.findDuplicatePR(context.Background(), "o", "r", "agent-branch", "main", "Fixes #241")
+	if err != nil || found == nil || found.pr.GetNumber() == 0 || found.reason != DuplicateReasonClosesIssue {
+		t.Fatalf("found = %+v err=%v, want the create refused", found, err)
 	}
 }

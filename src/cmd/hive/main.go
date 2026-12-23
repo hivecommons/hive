@@ -1339,11 +1339,6 @@ func (b *boot) wireBootClosures() {
 				defer cancel()
 				return client.ContributorGraceGuard(ctx, repo, number, createdAt)
 			},
-			// hivecommons/hive#26367: a lane claim honours a claim a person
-			// made on the forge, as a relay's ledger claim does.
-			WorkerAssignmentBlock: func(ctx context.Context, repo string, number int, login string) string {
-				return workerAssignmentBlock(ctx, b.currentGitHubClient(), b.cfg, repo, number, login)
-			},
 			// hivecommons/hive#14799: the ledger above is one eval cycle old;
 			// ask the forge directly whether an open PR already links the
 			// issue before the contribute lane dispatches it again.

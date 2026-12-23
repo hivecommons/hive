@@ -25,9 +25,11 @@ import (
 //
 // What happens to a pull request that yields depends on who wrote it:
 //
-//   - the hive's App: one comment, then closed;
+//   - the hive's App: one comment, then closed, when every change it makes is
+//     in the survivor too (duplicateFixAddsNothing); held otherwise;
 //   - a worker under a hive owner's login: held (DuplicatePRLabel) with one
-//     comment, or closed when scanner.duplicate_worker_prs is "close";
+//     comment; closed like the App's when scanner.duplicate_worker_prs is
+//     "close";
 //   - a worker under anyone else's login: held with one comment, never closed;
 //   - a person: one comment, never held or closed.
 //
@@ -68,6 +70,8 @@ const (
 	// announcing a close from the other flavours. A pull request that
 	// carries it and is still open was announced and never closed.
 	duplicateFixCloseAnnouncement = "Closing as duplicate."
+	// duplicateFixHoldAnnouncement is the same for a hold.
+	duplicateFixHoldAnnouncement = "so this one is held:"
 	// duplicateFixHumanLabel is the label the hive puts on PRs a person
 	// authored; such PRs are commented on, never closed.
 	duplicateFixHumanLabel = "author/human"
@@ -186,20 +190,23 @@ const (
 	DuplicateFixAuthorPerson DuplicateFixAuthor = "person"
 )
 
+// duplicateFixMayClose reports whether the hive may close a duplicate by author
+// at all. Another person's pull request is never closed.
+func duplicateFixMayClose(author DuplicateFixAuthor, closeOwnerWorkers bool) bool {
+	return author == DuplicateFixAuthorHive || (author == DuplicateFixAuthorOwnerWorker && closeOwnerWorkers)
+}
+
 // DecideDuplicateFixAction is the pure rule for a pull request that yields.
-func DecideDuplicateFixAction(author DuplicateFixAuthor, closeOwnerWorkers bool) string {
-	switch author {
-	case DuplicateFixAuthorHive:
+// addsNothing says the survivor holds every change it makes; one with content
+// of its own waits for a person.
+func DecideDuplicateFixAction(author DuplicateFixAuthor, closeOwnerWorkers, addsNothing bool) string {
+	switch {
+	case author == DuplicateFixAuthorPerson:
+		return DuplicateFixActionCommented
+	case addsNothing && duplicateFixMayClose(author, closeOwnerWorkers):
 		return DuplicateFixActionClosed
-	case DuplicateFixAuthorOwnerWorker:
-		if closeOwnerWorkers {
-			return DuplicateFixActionClosed
-		}
-		return DuplicateFixActionHeld
-	case DuplicateFixAuthorWorker:
-		return DuplicateFixActionHeld
 	}
-	return DuplicateFixActionCommented
+	return DuplicateFixActionHeld
 }
 
 // DuplicateFixEvent is one write the sweep took.
@@ -268,8 +275,9 @@ func RenderDuplicateFixNotice(keeper, issue int, action string) string {
 	case DuplicateFixActionClosed:
 		return lead + duplicateFixCloseAnnouncement
 	case DuplicateFixActionHeld:
-		return lead + fmt.Sprintf("The hive carries one PR per issue, so this one is held: no review, no branch updates, no merge while #%d is open. "+
-			"Close it if #%d covers the change. To keep both, add the `%s` label.", keeper, keeper, SupersessionKeepOpenLabel)
+		return lead + fmt.Sprintf("The hive carries one PR per issue, %s no review, no branch updates, no merge while #%d is open. "+
+			"Close it if #%d covers the change, or move what only this one has there. To keep both, add the `%s` label.",
+			duplicateFixHoldAnnouncement, keeper, keeper, SupersessionKeepOpenLabel)
 	}
 	return lead + fmt.Sprintf("Leaving this open because a person authored it: close it if #%d covers your change, or comment why both should land.", keeper)
 }
@@ -590,8 +598,7 @@ func (c *Client) yieldDuplicateFixPR(ctx context.Context, p *duplicateFixPass, l
 		return nil, nil
 	}
 	author := c.duplicateFixAuthorOf(later, p.opts.IsOwner)
-	action := DecideDuplicateFixAction(author, p.opts.CloseOwnerWorkers)
-	if action == DuplicateFixActionClosed && notices.closeAnnounced {
+	if author != DuplicateFixAuthorPerson && notices.closeAnnounced {
 		reopened, err := c.duplicateFixReopened(ctx, owner, repoName, number)
 		if err != nil {
 			return nil, err
@@ -600,11 +607,25 @@ func (c *Client) yieldDuplicateFixPR(ctx context.Context, p *duplicateFixPass, l
 			return nil, nil
 		}
 	}
+	addsNothing := false
+	if duplicateFixMayClose(author, p.opts.CloseOwnerWorkers) {
+		var err error
+		if addsNothing, err = c.duplicateFixAddsNothing(ctx, owner, repoName, number, keeper); err != nil {
+			return nil, err
+		}
+	}
+	action := DecideDuplicateFixAction(author, p.opts.CloseOwnerWorkers, addsNothing)
 	if action != DuplicateFixActionCommented {
 		p.yielding[number] = true
 	}
 	labelled := supersessionHasLabel(later, DuplicatePRLabel)
-	needNotice := !notices.any || (action == DuplicateFixActionClosed && !notices.closeAnnounced)
+	needNotice := !notices.any
+	switch action {
+	case DuplicateFixActionClosed:
+		needNotice = !notices.closeAnnounced
+	case DuplicateFixActionHeld:
+		needNotice = !notices.holdAnnounced
+	}
 	if !needNotice && (action == DuplicateFixActionCommented || (action == DuplicateFixActionHeld && labelled)) {
 		return nil, nil
 	}
@@ -649,6 +670,68 @@ func (c *Client) yieldDuplicateFixPR(ctx context.Context, p *duplicateFixPass, l
 		slog.String("repo", p.repo), slog.Int("issue", link.Issue), slog.Int("keeper", keeper),
 		slog.Int("pr", number), slog.String("author_kind", string(author)), slog.String("action", event.Action), slog.String("reason", event.Reason))
 	return event, nil
+}
+
+// duplicateFixAddsNothing reports whether every line PR number adds or removes
+// is added or removed by keeper too, file by file. An empty diff adds nothing.
+// A file whose patch GitHub does not send (binary, or too large) counts only
+// when both PRs leave it with the same content.
+func (c *Client) duplicateFixAddsNothing(ctx context.Context, owner, repo string, number, keeper int) (bool, error) {
+	mine, err := c.duplicateFixFiles(ctx, owner, repo, number)
+	if err != nil || len(mine) == 0 {
+		return err == nil, err
+	}
+	theirs, err := c.duplicateFixFiles(ctx, owner, repo, keeper)
+	if err != nil {
+		return false, err
+	}
+	for name, f := range mine {
+		k, ok := theirs[name]
+		if !ok {
+			return false, nil
+		}
+		if f.GetSHA() != "" && f.GetSHA() == k.GetSHA() && f.GetStatus() == k.GetStatus() {
+			continue
+		}
+		if f.GetPatch() == "" || k.GetPatch() == "" || !patchChangesWithin(f.GetPatch(), k.GetPatch()) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (c *Client) duplicateFixFiles(ctx context.Context, owner, repo string, number int) (map[string]*gh.CommitFile, error) {
+	out := map[string]*gh.CommitFile{}
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		files, resp, err := c.client.PullRequests.ListFiles(WithRESTCaller(ctx, "hive:duplicate_fix"), owner, repo, number, opts)
+		if err != nil {
+			return nil, fmt.Errorf("listing files of %s/%s#%d: %w", owner, repo, number, err)
+		}
+		for _, f := range files {
+			out[f.GetFilename()] = f
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return out, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
+// patchChangesWithin reports whether every changed line of patch, counted as
+// often as it occurs, is a changed line of other.
+func patchChangesWithin(patch, other string) bool {
+	left := map[string]int{}
+	each := func(p string, fn func(line string) bool) bool {
+		for _, line := range strings.Split(p, "\n") {
+			if (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) && !fn(line) {
+				return false
+			}
+		}
+		return true
+	}
+	each(other, func(line string) bool { left[line]++; return true })
+	return each(patch, func(line string) bool { left[line]--; return left[line] >= 0 })
 }
 
 // closeDuplicateFixPR closes the PR first and labels it second: the close is
@@ -773,12 +856,15 @@ type duplicateFixNotices struct {
 	any bool
 	// closeAnnounced: one of them announced the close.
 	closeAnnounced bool
+	// holdAnnounced: one of them announced the hold.
+	holdAnnounced bool
 }
 
 func (c *Client) readDuplicateFixNotices(ctx context.Context, owner, repo string, number int) (duplicateFixNotices, error) {
 	var out duplicateFixNotices
 	err := c.eachDuplicateFixComment(ctx, owner, repo, number, func(body string) bool {
 		out.any = true
+		out.holdAnnounced = out.holdAnnounced || strings.Contains(body, duplicateFixHoldAnnouncement)
 		out.closeAnnounced = out.closeAnnounced || strings.Contains(body, duplicateFixCloseAnnouncement)
 		return true
 	})

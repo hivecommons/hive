@@ -1041,6 +1041,7 @@ func (l *Ledger) LookupKey(key string) (Claim, bool) {
 type Hold struct {
 	Kind             Kind
 	Holder           string
+	HolderID         string
 	ListingExpiresAt time.Time
 }
 
@@ -1058,7 +1059,7 @@ func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 		if c.Expired(now) || (exceptHolderID != "" && c.HolderID == exceptHolderID) {
 			continue
 		}
-		out[k] = Hold{Kind: c.Kind, Holder: c.Holder}
+		out[k] = Hold{Kind: c.Kind, Holder: c.Holder, HolderID: c.HolderID}
 	}
 	for k, li := range l.listed {
 		if li.Expired(now) || (exceptHolderID != "" && li.Holder == exceptHolderID) {

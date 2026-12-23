@@ -423,13 +423,6 @@ type Dependencies struct {
 	// issue without a forge read. A non-empty return is the refusal reason.
 	// Nil disables the check.
 	ContributorHold func(repo string, number int, createdAt time.Time) string
-	// WorkerAssignmentBlock asks the forge whether a person holds an issue
-	// against a lane worker under login: an owner's or maintainer's claim, or
-	// login's own recent assignment when login is a hive owner's
-	// (governor.claims.owner_assignment_claim_s, hivecommons/hive#26367). A
-	// relay meets the same rule in its ledger claim. "" admits, a failed read
-	// included. Nil disables the check.
-	WorkerAssignmentBlock func(ctx context.Context, repo string, number int, login string) string
 
 	// Watsonx / OpenRouter are the LLM-provider gateway views (#5565 slice 3):
 	// narrow consumer-defined interfaces over pkg/watsonx and pkg/openrouter,

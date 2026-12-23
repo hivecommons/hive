@@ -1920,6 +1920,15 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	canonicalRepo, withheldReason, inLane, laneErr := s.claimInLane(r.Context(), username, role, req.Repo, req.Number)
+	// The holder's own re-claim is its renewal. The hive claim behind it moves
+	// the issue out of the lane's actionable band, so the lane no longer
+	// lists it.
+	if !inLane && laneErr == nil && lane.Kind == clankerLaneIssues {
+		known := s.canonicalLaneRepo(req.Repo)
+		if own, live := s.clankerLaneClaims().liveClaim(role, known, req.Number); live && strings.EqualFold(own.Holder, laneClaimHolder(username, req.Instance)) {
+			canonicalRepo, withheldReason, inLane = known, "", true
+		}
+	}
 	if laneErr != nil {
 		writeWorkerRouteFailure(w, r, http.StatusInternalServerError, workerRouteReasonReviewStateUnreadable,
 			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
@@ -2068,6 +2077,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
+	// The lane claim is taken, so no other lane worker or relay can take the
+	// issue while the hive claim behind it is recorded. That runs the forge
+	// admission check, so the exclusion lock is given back first.
+	unlockFixers()
+	if status == "claimed" && lane.Kind == clankerLaneIssues && s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+		if reason, ok := s.takeLaneHiveClaim(role, canonicalRepo, req.Number, username, holder, false); !ok {
+			s.refuseLaneHiveClaim(w, role, canonicalRepo, req.Number, holder, reason)
+			return
+		}
+	} else if status == "renewed" {
+		s.renewLaneHiveClaim(role, canonicalRepo, req.Number, username, holder)
+	}
 	if rotated && status == "claimed" {
 		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
 	}
@@ -2109,6 +2130,9 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 	repo := s.canonicalLaneRepo(req.Repo)
 	holder := laneClaimHolder(username, req.Instance)
 	claim, status, blocked := claims.Renew(role, repo, req.Number, holder)
+	if status == "renewed" {
+		s.renewLaneHiveClaim(role, repo, req.Number, username, holder)
+	}
 	writeClaimResult(w, status, claim, blocked, map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"claim_ttl_s": int(claims.claimTTL() / time.Second),
@@ -2151,6 +2175,7 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
 	if status == "released" {
+		s.releaseLaneHiveClaim(role, repo, req.Number, holder)
 		if noWork := s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder); noWork != nil {
 			extra["no_work"] = noWork
 		}

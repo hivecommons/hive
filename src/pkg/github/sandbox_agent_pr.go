@@ -50,6 +50,20 @@ func (c *Client) createAgentPR(ctx context.Context, agent, repo, head, base, tit
 	if agent == "" {
 		return create(ctx, repo, head, base, title, body)
 	}
+	// The hive claim is read again at the open, as the pr-request watcher
+	// does (hivecommons/hive#26367). A claim that cannot be read does not
+	// refuse here: the branch is already pushed and nothing retries this call.
+	if c != nil && c.client != nil {
+		if _, err := c.validatePRRequestTargets(ctx, PRRequest{Agent: agent, Repo: repo, Head: head, Base: base, Title: title, Body: body}, time.Now()); err != nil {
+			if reason, policy := prRequestPolicyReason(err); policy {
+				return CreatePRResult{}, fmt.Errorf("pull request refused: %s", reason)
+			}
+			if c.logger != nil {
+				c.logger.Warn("sandbox agent PR: could not read the claims on the issues it closes; opening it",
+					slog.String("repo", repo), slog.String("head", head), slog.String("agent", agent), slog.String("error", err.Error()))
+			}
+		}
+	}
 	meta := c.attributionMeta(agent)
 	if c.attributionTrailerOn() {
 		body = AppendTrailer(body, meta)

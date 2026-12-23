@@ -73,6 +73,19 @@ func closingIssueRefs(body, owner, repo string) map[int]bool {
 	return out
 }
 
+// coveredIssues is closingIssueRefs plus the same-repo issues pr covers
+// without a closing keyword (coverRefsFromPR).
+func coveredIssues(pr *gh.PullRequest, owner, repo string) map[int]bool {
+	out := closingIssueRefs(pr.GetBody(), owner, repo)
+	full := owner + "/" + repo
+	for _, ref := range coverRefsFromPR(pr, full) {
+		if strings.EqualFold(ref.Repo, full) {
+			out[ref.Issue] = true
+		}
+	}
+	return out
+}
+
 func sharedIssue(a, b map[int]bool) (int, bool) {
 	best := 0
 	for n := range a {
@@ -135,6 +148,8 @@ type duplicateFinding struct {
 // PR is open (hivecommons/hive#22013).
 func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, body string) (found *duplicateFinding, superseded []*gh.PullRequest, err error) {
 	mine := closingIssueRefs(body, owner, repo)
+	// The issues this PR works on without a closing keyword GitHub honours.
+	covers := coveredIssues(&gh.PullRequest{Body: &body, Head: &gh.PullRequestBranch{Ref: &head}}, owner, repo)
 
 	open, _, err := c.client.PullRequests.List(ctx, owner, repo, &gh.PullRequestListOptions{
 		State:       "open",
@@ -150,7 +165,7 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 		if pr == nil || pr.GetHead().GetRef() == head || pr.GetDraft() {
 			continue
 		}
-		if n, ok := sharedIssue(mine, closingIssueRefs(pr.GetBody(), owner, repo)); ok {
+		if n, ok := sharedIssue(covers, coveredIssues(pr, owner, repo)); ok {
 			if c.supersedeExempt(ctx, owner, repo, pr, body, false) {
 				superseded = append(superseded, pr)
 				continue

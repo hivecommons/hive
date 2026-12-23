@@ -576,7 +576,9 @@ func (s *Server) renewClaimsFromHeartbeat(role, login, instance string, items []
 		if item.Number <= 0 || strings.TrimSpace(item.Repo) == "" {
 			continue
 		}
-		if _, status, _ := claims.Renew(role, s.canonicalLaneRepo(item.Repo), item.Number, holder); status == "renewed" {
+		repo := s.canonicalLaneRepo(item.Repo)
+		if _, status, _ := claims.Renew(role, repo, item.Number, holder); status == "renewed" {
+			s.renewLaneHiveClaim(role, repo, item.Number, login, holder)
 			renewed++
 		}
 	}

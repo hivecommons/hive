@@ -9,6 +9,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -259,5 +261,25 @@ func TestPlanClaimConflictsOtherClosedEndsHold(t *testing.T) {
 	}
 	if len(kept) != 0 {
 		t.Fatalf("kept %v, want the held candidate out of the trains", kept)
+	}
+}
+
+// Once the duplicate-fix sweep holds one side of the pair, the other side is
+// decided and goes on without a person (hivecommons/hive#26367).
+func TestPlanClaimConflictsSkipsHeldDuplicate(t *testing.T) {
+	t0 := time.Date(2026, 12, 22, 13, 37, 0, 0, time.UTC)
+	survivor, duplicate := claimPR(26161, "hive-app[bot]", "Closes #26064", t0), claimPR(26145, "clubanderson", "Fixes #26064", t0)
+	duplicate.Labels = []*gh.Label{{Name: gh.String(hgithub.DuplicatePRLabel)}}
+	c := &Engine{}
+	claimAtGate(c, stageLaneSelf, survivor)
+	plan := &mergeTrainPlan{lane: stageLaneSelf, displayRepo: "o/r"}
+	c.planDuplicateHolds(context.Background(), plan, stageLaneSelf, "o", "r", "o/r", []*gh.PullRequest{survivor, duplicate}, func(p *gh.PullRequest) string {
+		if p.GetNumber() != 26161 {
+			return "label:hold"
+		}
+		return ""
+	})
+	if h, held := plan.claimConflictOf(26161); held {
+		t.Fatalf("survivor held behind a decided duplicate: %+v", h)
 	}
 }

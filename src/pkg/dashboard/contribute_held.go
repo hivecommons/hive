@@ -77,6 +77,12 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 
 	ledger := h.claimsLedger()
 	for key, hold := range ledger.Holds(exceptIdentity) {
+		// A lane worker's claim is mirrored here (lane_hive_claim.go). Both
+		// readers add the lane's own store under its own name
+		// (addLaneIssueHolds), and the lane listing names its holder itself.
+		if isLaneHiveClaim(hold.HolderID) {
+			continue
+		}
 		add(key, ledgerHoldName(hold))
 	}
 

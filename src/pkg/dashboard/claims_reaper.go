@@ -311,6 +311,9 @@ func (h *ContributeWSHub) claimHeldOnLiveConnection(c claims.Claim) bool {
 	if h == nil || c.HolderID == "" {
 		return false
 	}
+	if isLaneHiveClaim(c.HolderID) {
+		return h.laneHiveClaimWorking(c)
+	}
 	key := c.Key()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -356,6 +359,9 @@ func (h *ContributeWSHub) claimHeldOnLiveConnection(c claims.Claim) bool {
 func (h *ContributeWSHub) claimHolderWorking(c claims.Claim, now time.Time) bool {
 	if h == nil || c.HolderID == "" {
 		return false
+	}
+	if isLaneHiveClaim(c.HolderID) {
+		return h.laneHiveClaimWorking(c)
 	}
 	key := c.Key()
 	h.mu.RLock()
