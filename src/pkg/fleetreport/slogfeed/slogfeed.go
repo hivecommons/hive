@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -670,6 +670,11 @@ const prGateStatusPostFailedMessage = "pr-gate: status post failed"
 // in sync.
 const prGateCanaryWriteFailedMessage = "pr-gate: canary: a gate status write failed"
 
+// prGateRereadFailedMessage is the WARN pkg/prgate logs when the fresh PR read
+// that must confirm the event's head fails, so nothing is posted
+// (src/pkg/prgate/gate.go). Keep the two strings in sync.
+const prGateRereadFailedMessage = "pr-gate: could not re-read the PR head, nothing posted"
+
 // prGateStatusPostTimeout reports whether r is one of those WARNs caused by
 // the GitHub status write timing out. A failed post is not recorded as sent,
 // so the next gate pass writes the same verdict again; a slow GitHub API is
@@ -696,6 +701,28 @@ func prGateStatusPostTimeout(r slog.Record) bool {
 
 func isTimeoutText(text string) bool {
 	return strings.Contains(text, "context deadline exceeded") || strings.Contains(text, "Client.Timeout exceeded")
+}
+
+// prGateRereadTimeout reports whether r is the gate's re-read WARN caused by
+// the GitHub PR read timing out. Nothing is posted for the head, so the next
+// pull_request event retries the read and the backstop sweep posts the gate on
+// open heads the event path missed (src/pkg/prgate/backstop.go); a slow GitHub
+// API is transient, not a hive defect (hivecommons/hive#26039, the read-side
+// twin of the status-post timeout #22098). The WARN stays in local logs; other
+// read failures (4xx, 5xx bodies, auth) stay reportable.
+func prGateRereadTimeout(r slog.Record) bool {
+	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != prGateRereadFailedMessage {
+		return false
+	}
+	timedOut := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key != "err" && a.Key != "error" {
+			return true
+		}
+		timedOut = isTimeoutText(a.Value.String())
+		return false
+	})
+	return timedOut
 }
 
 // canceledError applies the existing cancellation exclusion to structured
