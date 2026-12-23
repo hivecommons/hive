@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/stallfallback"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -32,8 +33,6 @@ const (
 	// simpleUnmovedReason is the reason the loop guard sends an item to Needs
 	// decision with.
 	simpleUnmovedReason = "workers could not move this"
-	// auditSimpleUnmoved is the audit action of that move.
-	auditSimpleUnmoved = "simple_workflow_unmoved"
 )
 
 // simpleReworkStages are the stages the simple workflow reads as "PR in
@@ -215,20 +214,31 @@ func (h *ContributeWSHub) simpleIssueSpent(itemKey string, now time.Time) bool {
 // and one comment with the reason. The count then starts over, so an item the
 // owner sends back is on offer again. It reports whether it wrote.
 func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, store *stagelabels.Store, now time.Time) bool {
-	if it.Number <= 0 || it.OnHold || escalation.HasNeedsHumanLabel(it.Labels) {
+	if it.Number <= 0 || it.OnHold {
 		return false
 	}
-	key := stagelabels.Key(it.Repo, it.Number)
 	itemKey := worksource.Ref{Repo: it.Repo, Number: it.Number}.Key()
 	switch it.Kind {
 	case "pr":
 		// The verdict the lane reads: the head still needs a push, nobody holds
-		// it, and its turns are spent.
+		// it, and its turns are spent. A row that already asks a person is no
+		// lane work, so only its count is left to clear.
+		if escalation.HasNeedsHumanLabel(it.Labels) {
+			store.SetReworkRequeue(stagelabels.Key(it.Repo, it.Number), stagelabels.ReworkRequeue{})
+			return false
+		}
 		if s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).withheldReason != completionVerdictNeedsDecision || !s.simpleReworkUnheld(it) {
 			return false
 		}
 	case "issue":
-		if s.contributeHub == nil || it.Stage != stagelabels.Actionable.Number() || !s.contributeHub.simpleIssueSpent(itemKey, now) {
+		if s.contributeHub == nil || !s.contributeHub.simpleIssueSpent(itemKey, now) {
+			return false
+		}
+		if escalation.HasNeedsHumanLabel(it.Labels) {
+			s.contributeHub.simpleForgetIssueTurns(itemKey)
+			return false
+		}
+		if it.Stage != stagelabels.Actionable.Number() || !s.simpleReworkUnheld(it) {
 			return false
 		}
 	default:
@@ -238,28 +248,23 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		s.logger.Info("simple workflow: unmoved item not parked: repository writes paused", "repo", it.Repo, "number", it.Number, "reason", detail)
 		return false
 	}
-	gh := s.deps.GHClient
-	if err := gh.AddLabels(ctx, it.Repo, it.Number, []string{config.DefaultNeedsHumanLabel}); err != nil { // writeback:solicited the item's own spent worker turns (simple workflow loop guard)
-		s.logger.Warn("simple workflow: adding needs-human failed; the next sweep tries again", "repo", it.Repo, "number", it.Number, "error", err)
+	// The stall fallback's own needs-human write, with this guard's reason.
+	stall := stallfallback.Stall{
+		Class: simpleUnmovedReason, Head: it.Head, Actor: stallfallback.ActorOperator, Outcome: "the owner decides what happens next",
+		Cycles: config.SimpleWorkflowMaxUnmovedTurns, Budget: config.SimpleWorkflowMaxUnmovedTurns,
+	}
+	if err := s.applyStallFallback(ctx, it, stallfallback.NeedsHuman, stall); err != nil {
+		s.logger.Warn("simple workflow: sending an unmoved item to Needs decision failed; the next sweep tries again", "repo", it.Repo, "number", it.Number, "error", err)
 		return false
 	}
-	if err := gh.CreateIssueComment(ctx, it.Repo, it.Number, simpleUnmovedComment()); err != nil { // writeback:solicited the item's own spent worker turns (simple workflow loop guard)
-		// The label is the decision; a lost comment must not post it twice.
-		s.logger.Warn("simple workflow: posting the reason failed", "repo", it.Repo, "number", it.Number, "error", err)
-	}
-	store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
+	store.SetReworkRequeue(stagelabels.Key(it.Repo, it.Number), stagelabels.ReworkRequeue{})
 	if it.Kind == "issue" {
 		s.contributeHub.simpleForgetIssueTurns(itemKey)
-	}
-	if s.audit != nil {
-		s.audit.LogRecord(s.delegateHiveID(), auditSimpleUnmoved, auditDetail(
-			"repo", it.Repo, "number", fmt.Sprint(it.Number), "type", it.Kind, "head", it.Head, "reason", simpleUnmovedReason,
-		), "", it.Repo, it.Number)
 	}
 	return true
 }
 
-// simpleReworkUnheld reports that no live lane claim holds the pull request: a
+// simpleReworkUnheld reports that no live lane claim holds the item: a
 // worker on its last allowed turn finishes it first.
 func (s *Server) simpleReworkUnheld(it StageTrackerItem) bool {
 	repo := normalizeClankerLaneRepo(s.canonicalLaneRepo(it.Repo))
@@ -284,6 +289,9 @@ func (h *ContributeWSHub) simpleForgetIssueTurns(itemKey string) {
 	delete(h.failedTasks, itemKey)
 	delete(h.consecutiveFailures, itemKey)
 	h.completedMu.Unlock()
+	if ref, ok := worksource.ParseKey(itemKey); ok {
+		h.stageStoreOrShared().SetReworkRequeue(stagelabels.Key(ref.Repo, ref.Number), stagelabels.ReworkRequeue{})
+	}
 	h.saveNoPRStreaks()
 	h.saveNoWorkVerdicts()
 	h.saveFailedTasks()

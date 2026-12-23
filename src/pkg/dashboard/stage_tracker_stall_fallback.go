@@ -228,6 +228,9 @@ func (s *Server) applyStallFallback(ctx context.Context, it StageTrackerItem, ac
 // stallFallbackComment is the item comment the fallback leaves: what
 // happened, how many cycles brought it there, and who acts now.
 func stallFallbackComment(stall stallfallback.Stall, what string) string {
+	if stall.Class == simpleUnmovedReason {
+		return simpleUnmovedComment()
+	}
 	return fmt.Sprintf(
 		"Stalled on `%s` for %d cycle(s) (budget %d): %s. %s, and this item will not return to the same stage on the same reason again.",
 		stall.Class, stall.Cycles, stall.Budget, stall.Outcome, what)
