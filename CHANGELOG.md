@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.390.2)
+
+### Fixed
+
+- A panic in one of the daemon's background loops no longer dies unattributed ([#26055](https://github.com/hivecommons/hive/issues/26055)). Every loop the boot starts — the dashboard server, the staggered agent launch and startup status refresh, the per-sweep workers, the sentinel and Clanker event queues, the agent status relay, the matrix ingest ticker, the crux supervisor and probe loops, and the governor run loop — now logs its name when it starts, and a panic in it is logged through the daemon's structured logger with the loop's name, the panic value and the stack before the process dies exactly as it always did: the process-death policy is unchanged, but the trace lands in the slog pipeline and the log file instead of only the Go runtime's raw stderr dump, and the production spawn helper no longer discards the loop name it is handed. A panicking shutdown hook, previously recovered and silently swallowed, is now logged with its hook name too, so a cleanup side effect that blew up during a pod roll is visible instead of invisible.
+- A `/hive decision` on a pull request parked with `needs-human` now takes that label off, so an approved pull request goes on to merge and one sent back returns to the fix queue ([#26560](https://github.com/hivecommons/hive/issues/26560)). If the label cannot be removed, the reply says the decision was not applied and why.
+
 ## 2026-12-23 (v6.390.1)
 
 ### Fixed
