@@ -151,7 +151,7 @@ daily 03:17 UTC in `hive-hub`) exited non-zero within the last hour. The backup
 binary fails the Job on purpose so this alert can fire. The newest stored
 archive is unchanged. Check the Job's pod logs — image pull, spoke exec and OCI
 upload are the usual causes — and confirm the next scheduled run succeeds. The
-alert is edge-based (`increase(kube_job_status_failed[1h])`) and re-arms after
+alert is edge-based (it fires for the first hour a Job is failed) and re-arms after
 an hour; `HiveBackupStale` below is the persistent signal while the backup is
 not succeeding.
 

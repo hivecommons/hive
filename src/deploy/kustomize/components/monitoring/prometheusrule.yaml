@@ -58,7 +58,8 @@ spec:
     # kube-state-metrics these rules simply never fire), pinned to the two
     # named workloads only.
     #
-    # The failed-Job rules are edge-based (increase over 1h) on purpose: a
+    # The failed-Job rules are edge-based (failed now, not failed an hour ago,
+    # folded across kube-state-metrics' reason-labelled series) on purpose: a
     # failed Job object lingers for failedJobsHistoryLimit further failures,
     # so a state-based `kube_job_status_failed > 0` would keep paging long
     # after the next run succeeds. The freshness rules below are the
@@ -66,7 +67,10 @@ spec:
     - name: hive-unattended-jobs
       rules:
         - alert: HiveBackupJobFailed
-          expr: increase(kube_job_status_failed{namespace="hive-hub", job_name=~"hive-hub-backup-[0-9]+"}[1h]) > 0
+          expr: >-
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive-hub", job_name=~"hive-hub-backup-[0-9]+"}) > 0
+            unless on (namespace, job_name)
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive-hub", job_name=~"hive-hub-backup-[0-9]+"} offset 1h) > 0
           labels:
             severity: warning
           annotations:
@@ -96,7 +100,10 @@ spec:
               or the backup key, RBAC or Secret references have drifted.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivebackupstale
         - alert: HiveSurgeryWatchdogJobFailed
-          expr: increase(kube_job_status_failed{namespace="hive", job_name=~"hive-surgery-watchdog-[0-9]+"}[1h]) > 0
+          expr: >-
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive", job_name=~"hive-surgery-watchdog-[0-9]+"}) > 0
+            unless on (namespace, job_name)
+            max by (namespace, job_name) (kube_job_status_failed{namespace="hive", job_name=~"hive-surgery-watchdog-[0-9]+"} offset 1h) > 0
           labels:
             severity: critical
           annotations:
