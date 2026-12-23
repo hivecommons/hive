@@ -1739,6 +1739,19 @@ knowledge:
 #   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
 #   wire_ledger:
 #     enabled: false
+#   # Where token usage is read from (#26111). current (the default) keeps
+#   # Hive's own scanners. ccusage and hybrid read the listed backends through
+#   # a pinned, bundled ccusage binary, always run with --offline. This release
+#   # validates the block only: no mode changes totals until the parallel-run
+#   # diff and per-backend cutover land. Bob has no ccusage adapter. See
+#   # docs/design/token-metering-ccusage.md.
+#   source:
+#     mode: current            # current | ccusage | hybrid
+#     ccusage:
+#       path: /usr/local/bin/ccusage
+#       version: "20.0.20"     # the binary must report exactly this version
+#       backends: [claude, copilot, codex, goose, pi, gemini, opencode, kilo]
+#       parallel_diff: [claude, copilot]
 
 # Data directories — all persistent state
 data:
