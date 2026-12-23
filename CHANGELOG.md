@@ -11,6 +11,74 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.390.2)
+
+### Fixed
+
+- A panic in one of the daemon's background loops no longer dies unattributed ([#26055](https://github.com/hivecommons/hive/issues/26055)). Every loop the boot starts — the dashboard server, the staggered agent launch and startup status refresh, the per-sweep workers, the sentinel and Clanker event queues, the agent status relay, the matrix ingest ticker, the crux supervisor and probe loops, and the governor run loop — now logs its name when it starts, and a panic in it is logged through the daemon's structured logger with the loop's name, the panic value and the stack before the process dies exactly as it always did: the process-death policy is unchanged, but the trace lands in the slog pipeline and the log file instead of only the Go runtime's raw stderr dump, and the production spawn helper no longer discards the loop name it is handed. A panicking shutdown hook, previously recovered and silently swallowed, is now logged with its hook name too, so a cleanup side effect that blew up during a pod roll is visible instead of invisible.
+- A `/hive decision` on a pull request parked with `needs-human` now takes that label off, so an approved pull request goes on to merge and one sent back returns to the fix queue ([#26560](https://github.com/hivecommons/hive/issues/26560)). If the label cannot be removed, the reply says the decision was not applied and why.
+
+## 2026-12-23 (v6.390.1)
+
+### Fixed
+
+- The shared rework lane no longer withholds a hive pull request as "CI is still running" for hours after its checks finished: a pushed head that is red, has changes requested on it, or was returned to rework is offered to workers, and a green one says it waits for review ([#26558](https://github.com/hivecommons/hive/issues/26558)).
+
+## 2026-12-23 (v6.390.0)
+
+### Added
+
+- **ClankeR isolation, opt-in and off by default.** `HIVE_K8S_ISOLATION=hardened` makes the `just contribute-k8s` worker pod non-root with no service-account token, no capabilities and a read-only root filesystem, and emits a default-deny NetworkPolicy; `just contribute-k8s-brokered` runs the reviewer farm worker as two pods so the hive token, the GitHub token and the model key live in a broker pod (`bin/clanker-broker.js`, allowlisted reverse proxy) and the pod that runs model-written code holds none and can reach only the broker. A worker that sets neither is unchanged; the hive's own agents and `HIVE_PROXY_INJECT_GH_AUTH` are not touched. See `src/docs/clanker-isolation.md` ([#26326](https://github.com/hivecommons/hive/issues/26326)).
+
+### Fixed
+
+- The role-work lane now accounts for every issue the board counts as actionable: each appears in `items` or in `withheld` with a named reason, and `actionable_total` sits beside `offerable_total`, so "10 actionable, 0 offerable" is honest instead of the board saying "waiting for the scanner" while the lane silently refused `blocked`, `needs-human`, `meta-tracker` and `partially-addressed` work (#25817).
+- The shared rework lane now offers a hive-authored pull request that conflicts with its base even while its last push is still shown as "pushed", so a conflicting hive PR at 070 is no longer left for hours with no worker ([#26533](https://github.com/hivecommons/hive/issues/26533)).
+- A review fix for a PR whose lane agent (or `review.fixer_agent`) is paused by the governor's current mode now goes to the next fixer candidate, by default `scanner`. Before, the planner chose the paused agent every cycle and the governor gate dropped the kick every cycle, so the PR sat at `stage/070-fixing` with nobody fixing it ([#26536](https://github.com/hivecommons/hive/issues/26536)).
+- The ClankeR adjudication lane no longer hands out a pull request again after a verdict on its head, or one that has closed or merged, so verdict comments stop repeating ([#26540](https://github.com/hivecommons/hive/issues/26540)). A de-escalation that lifts `needs-human` now also holds against the stall fallback for that head and the reasons already on record.
+
+## 2026-12-23 (v6.389.0)
+
+### Added
+
+- `hivectl hives list -o json` now reports each profile's own saved `backend`, `model` and `effort`, each left out when the profile saves none, so a program that starts a profile's relay can see which AI tool and model it will launch before starting it; detect it with the `hives.list_model` feature ([#26539](https://github.com/hivecommons/hive/issues/26539)).
+
+## 2026-12-23 (v6.388.0)
+
+### Added
+
+- The clanker lane claim store (the claim/renew/release/expiry/settlement protocol behind `/api/contribute/role-work` and its durable ledger) now has a Spin model in `src/formal/lane-claims/`, per the formal-verification workstream: five protocol invariants are verified exhaustively in CI, the accepted ledger lock-timeout double claim is pinned as a documented counterexample, and the pre-fix counterexample of a claim surviving its item's close (#25952) is preserved ([#26019](https://github.com/hivecommons/hive/issues/26019)).
+
+### Fixed
+
+- The duplicate-fix sweep no longer closes a pull request that also fixes an issue the earlier pull request does not, so that issue keeps its only fix ([#26308](https://github.com/hivecommons/hive/issues/26308)).
+
+## 2026-12-23 (v6.387.0)
+
+### Added
+
+- Settings → Hub → Hub settings has a new Priority items card: an owner can turn the priority items rule on or off and edit whose stars count, the label rules and the starvation guard (`hub.priority_items`) without editing `hive.yaml`, and the change applies without a restart ([#26449](https://github.com/hivecommons/hive/issues/26449)).
+
+### Changed
+
+- Activity Monitor rows now say what holds an item, and only while it is true: a fully reviewed pull request that is not in the merge queue wears one pill naming its blocker and what clears it (for example *held by the needs-human label · remove it to merge*); the `?` producer icon, the *held back* pill on issues that already show their pull request, and *unknown* fragments are gone; *needs rebase* follows GitHub's merge state for the current head; and every *Needs human* control, ready-for-human-merge rows included, lists its actions in one order and leaves out *Let hive decide* while a sentinel alert only a person can clear is open ([#26485](https://github.com/hivecommons/hive/issues/26485)).
+
+### Fixed
+
+- The ClankeR adjudication lane no longer answers HTTP 500 between a hive's restart and its first eval cycle: a work list that is not written yet now reads as an empty lane with a reason, and claims that outlived the restart are kept. A work list that really cannot be read or written now logs the file and the error ([#26530](https://github.com/hivecommons/hive/issues/26530)).
+
+## 2026-12-23 (v6.386.4)
+
+### Fixed
+
+- A returned pull request that still needs work no longer waits all day behind one worker's "nothing to change" report. The report now lifts as soon as CI finishes red after it, and otherwise ends after `governor.labels.stage.contributor_grace_online` (default 2h, doubled for each repeat on the same head, at most a day), so any worker, the author's included, is offered the pull request again. **Release to the fix queue** clears such a report at once; before, the report kept a released pull request withheld. Activity Monitor rows say who holds a returned pull request and until when instead of "author-owned", name the failed check instead of "Review · not started", end an agent's deferral after the same time, and say "Rebasing" only while a worker has the rebase (#26488).
+
+## 2026-12-23 (v6.386.3)
+
+### Changed
+
+- The hive's own issue order reads priority items. The list the hive's agents are kicked with now puts an issue an owner starred, an end-user's issue and an issue with a high-priority label first, with one ordinary issue after every `hub.priority_items.ordinary_after` of them (default 3), the same rule the scanner and reviewer lanes already follow. It changes order only, and `hub.priority_items.enabled: false` restores the earlier order ([#26442](https://github.com/hivecommons/hive/issues/26442)).
+
 ## 2026-12-23 (v6.386.2)
 
 ### Fixed

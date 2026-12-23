@@ -43,7 +43,9 @@ bin/kick-governor.sh SC1090 1
 bin/kick-governor.sh SC2034 2
 bin/kick-governor.sh SC2206 1
 bin/kick-outcome-tracker.sh SC2034 3
+bin/lib/clanker-broker.sh SC2034 1
 bin/lib/contributor-agent-env.sh SC2148 1
+bin/lib/k8s-isolation.sh SC2034 1
 bin/lib/knowledge-export.sh SC2034 1
 bin/lib/lane-claims.sh SC2034 7
 bin/reviewer-farm.sh SC2034 1

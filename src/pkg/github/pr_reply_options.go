@@ -257,7 +257,7 @@ func (c *Client) prWaitForHold(ctx context.Context, owner, repo string, issue *g
 // unreadable PR keeps the review-side wording. The caller asks only for a
 // PR whose section is written (parked or held).
 func (c *Client) replyOptionsAdopted(ctx context.Context, owner, repo string, number int, labels []string) bool {
-	if c == nil || c.client == nil || c.prAuthorKind(labels) != authorkind.Clanker || c.hasNeedsHumanLabel(labels) {
+	if c == nil || c.client == nil || c.prAuthorKind(labels) != authorkind.Clanker {
 		return false
 	}
 	if rec, ok := stagelabels.Shared().Get(stagelabels.Key(owner+"/"+repo, number)); !ok || !rec.AdoptedInPlace() {

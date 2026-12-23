@@ -244,7 +244,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 	}
 	scope := acknowledgedRepoScope(c)
 	held := queueHoldSet(cfg.Hub.ContributeQueueHold)
-	takeover := cfg.Contribute.ReworkTakeoverEnabled()
+	takeover := s.laneConfig().Contribute.ReworkTakeoverEnabled()
 	store := h.stageStoreOrShared()
 	accessReads, handouts := 0, 0
 
@@ -377,7 +377,7 @@ func laneReworkRepoInScope(cfg *config.Config, scope *contributorRepoScope, repo
 // contribute.rework_author_first_window ago. An author with no relay online
 // has no first refusal to exercise, so nobody waits for one.
 func (h *ContributeWSHub) laneReworkAuthorFirst(author string, rec stagelabels.Record, now time.Time) bool {
-	if author == "" || rec.EnteredAt.IsZero() {
+	if author == "" || rec.EnteredAt.IsZero() || h.simpleWorkflow() {
 		return false
 	}
 	window := h.server.deps.Config.Contribute.EffectiveReworkAuthorFirstWindow()
@@ -402,6 +402,13 @@ func (h *ContributeWSHub) relayReworkMaxHandouts() int {
 // hand-outs per head. A count booked for another head, or before the
 // push-access check, starts over, as it does there.
 func (h *ContributeWSHub) laneReworkHandoutRefusal(st stagelabels.ReworkRequeue, head string, now time.Time) string {
+	if h.simpleWorkflow() {
+		// No wait between hand-outs, one cap on turns that moved nothing.
+		if simpleTurnsSpent(stagelabels.Record{ReworkRequeue: st}, head) {
+			return filterReworkHandoutsSpent
+		}
+		return ""
+	}
 	if !st.At.IsZero() && now.Sub(st.At) < h.reworkRequeueInterval() {
 		return filterReworkCooldown
 	}

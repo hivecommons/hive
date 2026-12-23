@@ -26,6 +26,53 @@ type StageTrackerWithheld struct {
 	Short string `json:"short"`
 	// Detail is the ladder's full one-line English for the refusal.
 	Detail string `json:"detail,omitempty"`
+	// Pill is what the row draws: what holds the issue, then what releases
+	// it. Empty when the row already shows that, above all by drawing the
+	// covering PR (hivecommons/hive#26485).
+	Pill string `json:"pill,omitempty"`
+}
+
+// stageTrackerWithheldPill words the pill of a withheld issue in plain
+// language, "" when the row says it elsewhere: its covering PR is drawn on it,
+// or it wears the tracker, umbrella or owner-only badge.
+func stageTrackerWithheldPill(it StageTrackerItem, w AdmissionWithheldItem) string {
+	if it.LinkedPR > 0 || len(it.LinkedPRs) > 0 {
+		return ""
+	}
+	short := withheldShortPhrase(w)
+	switch w.Reason {
+	case withheldReasonTracker, withheldReasonUmbrella, withheldReasonHumanOnly:
+		if it.IsTracker || it.Umbrella != "" || it.OwnerOnly != "" {
+			return ""
+		}
+	case contributorAdmissionReasonOpenPRClaim, contributorAdmissionReasonOpenPRLinked:
+		if n := withheldClaimPRNumber(w.ClaimURL); n > 0 {
+			return "waiting for PR #" + strconv.Itoa(n) + " to merge or close"
+		}
+		return "waiting for its open pull request to merge or close"
+	case contributorAdmissionReasonMergedPRClaim, contributorAdmissionReasonMergedClaimStale:
+		return short + " · close it, or say what is left"
+	case contributorAdmissionReasonIssueClaim:
+		return short + " · free again when they finish or release it"
+	case withheldReasonInFlight:
+		if w.ClaimedBy != "" {
+			return short + " · free again when that session ends"
+		}
+		return "an agent is working on it · free again when that session ends"
+	case withheldReasonOwnerWorking:
+		return "the owner is working on it · free again when they release it"
+	case withheldReasonCooldown, withheldReasonFailureCooldown:
+		return "paused after the last attempt · handed out again when the pause ends"
+	case filterOperatorHold:
+		return "held by an operator · release the hold to hand it out"
+	case withheldReasonAssignedToOther, filterAssignedToOthers:
+		return short + " · unassign them to hand it out"
+	case withheldReasonDisabledRepo:
+		return "this repository is turned off in the hive · turn it on to hand it out"
+	case filterCIPressure:
+		return "CI is overloaded · handed out when it catches up"
+	}
+	return "not handed out to agents: " + short
 }
 
 // stageTrackerApplyWithheld runs the ONE admission ladder over the tracker's
@@ -40,8 +87,8 @@ type StageTrackerWithheld struct {
 // role-work lanes run (contribute_offerability.go), so the three surfaces
 // cannot disagree about what is offerable. A row that already tells its own
 // story — a hold pill, a needs-human gate, an enumeration bucket, an advisory
-// — keeps it; the withheld badge is for rows that would otherwise claim
-// workability.
+// — keeps it; the withheld fact is for rows that would otherwise claim
+// workability, and its pill for those that do not show the reason already.
 func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *StatusPayload, qualify func(string) string) {
 	if s == nil || status == nil || len(items) == 0 {
 		return
@@ -100,6 +147,7 @@ func (s *Server) stageTrackerApplyWithheld(items []StageTrackerItem, status *Sta
 			Filtered: withheldFilteredKey(w.Reason),
 			Short:    withheldShortPhrase(w),
 			Detail:   w.Detail,
+			Pill:     stageTrackerWithheldPill(*it, w),
 		}
 	}
 }

@@ -270,6 +270,9 @@
     dashboardSetInterval('navbar-clock', tickNavbarClock, NAVBAR_CLOCK_TICK_MS);
     dashboardSetInterval('run-activity-timers', updateRunActivityTimers, 1000);
     fetch('/api/status').then(r => r.json()).then(render).catch(console.error);
+    // The "All agents" clanker rows have their own short poll, so they stay
+    // current (and say so when they are not) while a status read is slow.
+    if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);

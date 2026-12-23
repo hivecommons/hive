@@ -220,6 +220,33 @@ out_grep -q 'pkg/x`: cut short' && pass "report lists the package as cut short" 
 [ "$(cat "$MUTATION_OUT_DIR/verdict")" = lived ] && pass "LIVED mutant seen before the cut is kept" || bad "verdict $(cat "$MUTATION_OUT_DIR/verdict")"
 out_grep -q '| `src/pkg/x/x.go` | 12 | CONDITIONALS_NEGATION |' && pass "partial survivor row in the report" || bad "partial survivor missing"
 
+echo "cut-short run: a LIVED printed after gremlins' shutdown marker is a kill artifact, not a survivor"
+# Under the budget's SIGTERM, gremlins prints "Shutting down gracefully...",
+# then streams results for the mutants still in flight — whose test process
+# died of the same signal, which gremlins' exit-code mapping labels LIVED
+# (hivecommons/hive#26512). The scrape must stop at the marker: a LIVED line
+# before it is a real survivor, one after it is unproven.
+cat > "$TMP/bin/gremlins" <<'CUTSHORT'
+#!/usr/bin/env bash
+echo "Gathering coverage... done"
+echo "       LIVED CONDITIONALS_BOUNDARY at x.go:12:5"
+trap 'echo "Shutting down gracefully..."; echo "       LIVED CONDITIONALS_NEGATION at x.go:12:5"; exit 0' TERM
+sleep 7311
+CUTSHORT
+export MUTATION_BUDGET_SECONDS=3 MUTATION_KILL_GRACE_SECONDS=1
+fixture unused '[]'
+run_case cutshort
+unset MUTATION_BUDGET_SECONDS MUTATION_KILL_GRACE_SECONDS
+[ "$run_rc" -eq 0 ] && pass "cut-short run exits 0" || bad "cut-short run rc $run_rc"
+grep -qx $'pkg/x\tcut short (partial, no report)' "$MUTATION_OUT_DIR/budget.tsv" \
+  && pass "package recorded as cut short" || bad "budget.tsv: $(cat "$MUTATION_OUT_DIR/budget.tsv" 2>&1)"
+[ "$(cat "$MUTATION_OUT_DIR/verdict")" = lived ] && pass "LIVED before the marker is still kept" || bad "verdict $(cat "$MUTATION_OUT_DIR/verdict")"
+out_grep -q '| `src/pkg/x/x.go` | 12 | CONDITIONALS_BOUNDARY |' && pass "pre-marker survivor row in the report" || bad "pre-marker survivor missing"
+out_grep -q '| `src/pkg/x/x.go` | 12 | CONDITIONALS_NEGATION |' && bad "post-marker LIVED counted as a survivor" || pass "post-marker LIVED dropped"
+[ "$(wc -l < "$MUTATION_OUT_DIR/survivors-changed.tsv" | tr -d ' ')" = 1 ] \
+  && pass "exactly the pre-marker survivor recorded" || bad "survivors: $(cat "$MUTATION_OUT_DIR/survivors-changed.tsv")"
+cp "$TMP/bin/gremlins.ok" "$TMP/bin/gremlins"
+
 echo "failed coverage run is an explicit verdict (#24259)"
 cat > "$TMP/bin/gremlins" <<'COV'
 #!/usr/bin/env bash

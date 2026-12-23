@@ -188,6 +188,9 @@ type authorOwnedLaneVerdict struct {
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, claims)
+	}
 	if s.hiveAuthoredLaneRow(it) {
 		// The hive's own PR in rework (070 or 072) has its own admission
 		// rule: no owner presence to wait for, and the resident fixer to
@@ -257,6 +260,9 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if s.simpleWorkflow() {
+		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
+	}
 	if !stageTrackerAuthorOwnedLaneStage(it.Stage) || !s.authorOwnedReworkItem(it) {
 		return false
 	}
@@ -277,10 +283,14 @@ func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
 // stageTrackerAdoptOfferHeld is the canonical gate, but it reads unexported
 // fields (ciChecking, ciUnsettled, hiveAuthored, linkedIssueNotPlanned) that do
 // not survive the payload's JSON round-trip, so this carries the same legs that
-// do: a pushed head whose CI or re-review still runs, a rework its lane already
-// holds, and an operator's hold. Empty means the row may be offered.
+// do: a pushed head the hive has not answered yet, a head whose checks still
+// run, a rework its lane already holds, and an operator's hold. Empty means the
+// row may be offered.
 func stageTrackerAuthorOwnedLaneHold(it StageTrackerItem) string {
-	if stageTrackerPushPending(it) || stageTrackerAuthorOwnedCIUnsettled(it) {
+	if hold := stageTrackerLanePushHold(it); hold != "" {
+		return hold
+	}
+	if stageTrackerAuthorOwnedCIUnsettled(it) {
 		return stageTrackerAdoptHeldCI
 	}
 	if stageTrackerReworkHeld(it) {
@@ -290,6 +300,65 @@ func stageTrackerAuthorOwnedLaneHold(it StageTrackerItem) string {
 		return "a maintainer put a hold on this row; it moves when the hold is released"
 	}
 	return ""
+}
+
+// stageTrackerLaneHeldPushReview is the hold of a pushed head whose checks have
+// all finished with none red: the next move on it is the hive's review.
+const stageTrackerLaneHeldPushReview = "CI has finished on the pushed head: it waits for the hive to review that head"
+
+// stageTrackerLanePushHold is the push leg of the lane's gate. The row's push
+// says only that the current head arrived after the last wait began, and at 070
+// it says so until the head changes (stageTrackerPushSettling), so a push alone
+// is no evidence that CI runs: read as if it were, it kept red and re-reviewed
+// heads from every worker for hours (hivecommons/hive#26558). The CI reading of
+// the pushed head decides. With none for this head, or with checks still
+// running on it, the push holds as in CI. Once they have finished, a head that
+// is already owed another push is offered, and one that is not waits for its
+// review and says so.
+func stageTrackerLanePushHold(it StageTrackerItem) string {
+	if !stageTrackerPushPending(it) {
+		return ""
+	}
+	ci := it.CIActivity
+	if it.Push.State != pushStatePushed || !stageTrackerReadOnHead(ci, it.Head) || stageTrackerActivityInMotion(ci) {
+		return stageTrackerAdoptHeldCI
+	}
+	if stageTrackerPushAnswered(it) {
+		return ""
+	}
+	if ci.ChecksTotal == 0 {
+		// Nothing has reported yet: the run is still to come.
+		return stageTrackerAdoptHeldCI
+	}
+	return stageTrackerLaneHeldPushReview
+}
+
+// stageTrackerReadOnHead reports activity read on exactly this head. A
+// missing head on either side is no evidence about the pushed one.
+func stageTrackerReadOnHead(a *StageTrackerActivity, head string) bool {
+	return a != nil && head != "" && strings.EqualFold(a.Head, head)
+}
+
+// stageTrackerActivityInMotion reports a CI reading with checks still to
+// finish, red neighbours or not. Merge-gate contexts such as Prow's tide never
+// reach the reading (stageTrackerCITestActivity).
+func stageTrackerActivityInMotion(a *StageTrackerActivity) bool {
+	return a.Active || a.State == "running" || a.State == "queued" || len(a.ChecksPending) > 0
+}
+
+// stageTrackerPushAnswered reports that the pushed head is itself owed another
+// push: a check on it is red, a reviewer asked for changes on it, or the stage
+// engine returned the row to rework after the push landed with a defect a push
+// repairs.
+func stageTrackerPushAnswered(it StageTrackerItem) bool {
+	if ci := it.CIActivity; ci.State == "failing" || ci.ChecksFailed > 0 || len(ci.ChecksFailing) > 0 {
+		return true
+	}
+	if stageTrackerReadOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity.State == "changes_requested" {
+		return true
+	}
+	returned := it.StageSince != nil && it.Push.Since != nil && it.StageSince.After(*it.Push.Since)
+	return returned && stageTrackerReworkDefects(it).any()
 }
 
 // stageTrackerAuthorOwnedCIUnsettled reports that checks are still running on
