@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -126,21 +127,33 @@ func (s *Server) adjudicationLaneDormantReason() string {
 // work file.
 var adjudicationRowsFunc = scheduler.ReviewerLaneRows
 
+// adjudicationLaneNotWrittenReason is what the listing and a refused claim say
+// between a hive's start and the first eval cycle that writes the work file.
+const adjudicationLaneNotWrittenReason = "the hive has not built the adjudication work list since it started: the first eval cycle writes it, and the lane fills on its own then"
+
 // adjudicationLane splits the lane into the rows a farm worker may claim and
-// the rows withheld from it, oldest first. ok is false when the work file
-// cannot be read. A dormant lane is empty.
-func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld, ok bool) {
+// the rows withheld from it, oldest first. A dormant lane is empty. The error
+// is scheduler.ErrReviewerLaneNotWritten while the hive has not written the
+// work file since it started, which callers answer as an empty lane
+// (hivecommons/hive#26530). Any other error is a real failure, logged here so
+// that the callers that only count (the demand, the claim sweep) leave a trace
+// of it too.
+func (s *Server) adjudicationLane(now time.Time) (offerable []scheduler.ReviewerLaneRow, withheld []clankerRoleWorkWithheld, err error) {
 	if s.adjudicationLaneDormantReason() != "" {
-		return nil, nil, true
+		return nil, nil, nil
 	}
-	rows, ok := adjudicationRowsFunc()
-	if !ok {
-		return nil, nil, false
+	rows, err := adjudicationRowsFunc()
+	if err != nil {
+		if !errors.Is(err, scheduler.ErrReviewerLaneNotWritten) && s.logger != nil {
+			s.logger.Error("[clanker-lane] adjudication work list unreadable",
+				"lane", string(clankerLaneAdjudication), "error", err)
+		}
+		return nil, nil, err
 	}
 	offerable, withheld = s.adjudicationLaneSplit(rows, func(repo string, number int) bool {
 		return scheduler.ReviewerLaneInPodOffered(repo, number, now)
 	})
-	return offerable, withheld, true
+	return offerable, withheld, nil
 }
 
 // adjudicationLaneSplit divides the lane's rows by whether the in-pod
@@ -162,11 +175,15 @@ func (s *Server) adjudicationLaneSplit(rows []scheduler.ReviewerLaneRow, inPod f
 	return offerable, withheld
 }
 
-// adjudicationLaneItems builds the lane's role-work page.
-func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal int, ok bool) {
-	offerable, withheld, ok := s.adjudicationLane(now)
-	if !ok {
-		return nil, nil, 0, false
+// adjudicationLaneItems builds the lane's role-work page. pending is true
+// when the page is empty because the work file has not been written yet.
+func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (items []clankerRoleWorkItem, withheld []clankerRoleWorkWithheld, offerableTotal int, pending bool, err error) {
+	offerable, withheld, err := s.adjudicationLane(now)
+	if errors.Is(err, scheduler.ErrReviewerLaneNotWritten) {
+		return []clankerRoleWorkItem{}, []clankerRoleWorkWithheld{}, 0, true, nil
+	}
+	if err != nil {
+		return nil, nil, 0, false, err
 	}
 	claimRecords := s.clankerLaneClaims().claimRecords(role)
 	items = []clankerRoleWorkItem{}
@@ -196,7 +213,7 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 	if withheld == nil {
 		withheld = []clankerRoleWorkWithheld{}
 	}
-	return items, withheld, len(offerable), true
+	return items, withheld, len(offerable), false, nil
 }
 
 // adjudicationLaneDemand is the lane's demand: the number of pull requests
@@ -204,8 +221,8 @@ func (s *Server) adjudicationLaneItems(role string, limit int, now time.Time) (i
 // (a held item still needs the worker that holds it). It is the count an autoscaler sizes
 // the pool on, and it is what role-work reports as offerable_total.
 func (s *Server) adjudicationLaneDemand(now time.Time) int {
-	offerable, _, ok := s.adjudicationLane(now)
-	if !ok {
+	offerable, _, err := s.adjudicationLane(now)
+	if err != nil {
 		return 0
 	}
 	return len(offerable)
@@ -213,11 +230,16 @@ func (s *Server) adjudicationLaneDemand(now time.Time) int {
 
 // claimInAdjudicationLane resolves a claim's item against the lane. known is
 // false (with err set) when the work list could not be read, so the gone
-// decision never releases a claim on a failed read.
+// decision never releases a claim on a failed read. A list not written yet is
+// known=false with no err: a new claim is refused as not in the lane, and a
+// claim that outlived the restart is kept.
 func (s *Server) claimInAdjudicationLane(repo string, number int, now time.Time) (canonicalRepo, withheld string, inLane, known bool, err error) {
-	offerable, withheldRows, ok := s.adjudicationLane(now)
-	if !ok {
-		return "", "", false, false, fmt.Errorf("the adjudication work list could not be read")
+	offerable, withheldRows, err := s.adjudicationLane(now)
+	if errors.Is(err, scheduler.ErrReviewerLaneNotWritten) {
+		return "", "", false, false, nil
+	}
+	if err != nil {
+		return "", "", false, false, fmt.Errorf("adjudication work list unreadable: %w", err)
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, row := range offerable {
