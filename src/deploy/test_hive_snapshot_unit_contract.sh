@@ -171,6 +171,15 @@ else
   fail "the EXIT trap does not alert on success" \
        "a no-change run every 15 minutes would spam the ntfy topic (#26070)"
 fi
+# bash runs no EXIT trap when SIGTERM kills it, and systemd sends SIGTERM at
+# TimeoutStartSec or on stop. Turning the signals into exits makes the EXIT
+# trap above alert on those too.
+if grep -Eq "^trap 'exit 143' TERM$" "$SCRIPT" && grep -Eq "^trap 'exit 130' INT$" "$SCRIPT"; then
+  pass "publish-snapshot.sh turns SIGTERM/SIGINT into a non-zero exit so the EXIT trap alerts"
+else
+  fail "publish-snapshot.sh turns SIGTERM/SIGINT into a non-zero exit" \
+       "a systemd TimeoutStartSec kill would end the run with no ntfy alert (#26070)"
+fi
 
 # The freshness probe closes the loop (#26070): a publisher whose failures end
 # in journald must still show up somewhere a person looks. health-check.sh
