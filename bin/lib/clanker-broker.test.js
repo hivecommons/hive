@@ -149,7 +149,7 @@ test('hive: reviewer routes are forwarded with the broker token, never the calle
   const read = await call(f.broker.url, 'GET', '/hive/api/contribute/pr-read?repo=acme/widget&number=7');
   assert.equal(read.status, 200);
   const verdict = await call(f.broker.url, 'POST', '/hive/api/contribute/review-verdict',
-    { ...json({ repo: 'octo/anything', number: 3, head_sha: 'abc', body: 'review' }) });
+    { ...json({ role: 'reviewer', repo: 'octo/anything', number: 3, head_sha: 'abc', body: 'review' }) });
   assert.equal(verdict.status, 200);
 
   assert.equal(f.hive.seen.length, 4);
