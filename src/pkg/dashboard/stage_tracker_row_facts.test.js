@@ -42,7 +42,18 @@ function load() {
   vm.runInContext('var window = globalThis; Date.now = () => ' + NOW + ';', c);
   const files = fs.readFileSync(path.join(root, 'manifest.txt'), 'utf8').split('\n')
     .filter(l => /^js\/tracker-/.test(l) && !/tracker-(sound|popout|display|merged)\.js$/.test(l));
-  vm.runInContext(files.map(l => fs.readFileSync(path.join(root, l), 'utf8')).join('\n'), c);
+  const sources = files.map(l => fs.readFileSync(path.join(root, l), 'utf8')).join('\n');
+  // agent-now.js owns the shared stage constants (STAGE_TRACKER_PATH and
+  // friends) the tracker sources read at load; the page loads that script
+  // first, this vm runs its constant lines. A name the tracker sources
+  // declare themselves is skipped so no const is declared twice.
+  const agentNow = fs.readFileSync(path.join(root, 'js/agent-now.js'), 'utf8');
+  const consts = [...agentNow.matchAll(/^[ \t]*const (STAGE_TRACKER_[A-Z0-9_]+) = .+;$/gm)]
+    .filter(m => !new RegExp('(?:const|let|var) ' + m[1] + '\\b').test(sources))
+    .map(m => m[0].trim());
+  assert.ok(consts.some(l => l.startsWith('const STAGE_TRACKER_PATH ')), 'STAGE_TRACKER_PATH line found');
+  vm.runInContext(consts.join('\n'), c);
+  vm.runInContext(sources, c);
   // tracker-merged.js listens on a real document and agent-now.js renders the
   // agent panel at load; the row needs these helpers only.
   for (const [file, name] of [['tracker-merged', 'stageTrackerItemKey'], ['tracker-merged', 'stageTrackerPRKey'], ['tracker-merged', 'stageTrackerRowPRKeys'], ['agent-now', 'agentNowAgo'], ['agent-now', 'agentNowClockTime']]) {
