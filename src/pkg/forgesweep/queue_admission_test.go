@@ -1,8 +1,10 @@
 package forgesweep
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -400,6 +402,63 @@ func (b *admitMovingHeadBoundary) Execute(ctx context.Context, _ effects.Claim, 
 	pf.HeadSHA = "def"
 	b.api.pulls[7] = pf
 	return effect(ctx)
+}
+
+// TestAdmitApprovedWarnsOncePerStateAcrossSweeps: a Sweeper is rebuilt for
+// each pass, yet a steady repo-level misconfiguration warns once per unchanged
+// state, not on every sweep (#25478) — the same dedup the sibling queue pass
+// and CloseOnMerge built (warnQueueOnce). A state that recovers and regresses
+// warns again, because the healthy pass clears the warn-once memory.
+func TestAdmitApprovedWarnsOncePerStateAcrossSweeps(t *testing.T) {
+	queueWarned.Clear()
+	// An adapter that cannot read commits: the repo-level refusal is steady
+	// state while it lasts.
+	noCommits := admitAPI()
+	bare := struct{ forge.SweepAPI }{noCommits}
+	var logs bytes.Buffer
+	for i := 0; i < 3; i++ {
+		s := admitSweeper(noCommits, &fakeAdmit{self: "hive-admin"})
+		s.API = func(string) (forge.SweepAPI, error) { return bare, nil }
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.AdmitApproved(context.Background())
+	}
+	if n := strings.Count(logs.String(), "queue admission is off for this repo"); n != 1 {
+		t.Errorf("adapter without commits: warned %d times over 3 sweeps, want 1\n%s", n, logs.String())
+	}
+	// The queue identity's login cannot be read: once per state, and a state
+	// that recovers and regresses warns again.
+	logs.Reset()
+	admit := &fakeAdmit{selfErr: errBoom}
+	for i := 0; i < 3; i++ {
+		s := admitSweeper(admitAPI(), admit)
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.AdmitApproved(context.Background())
+	}
+	admit.selfErr = nil
+	admit.self = "hive-admin"
+	s := admitSweeper(admitAPI(), admit)
+	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.AdmitApproved(context.Background()) // healthy: clears the warn state
+	admit.selfErr = errBoom
+	s = admitSweeper(admitAPI(), admit)
+	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.AdmitApproved(context.Background()) // regression: warns again
+	if n := strings.Count(logs.String(), "queue identity's login unknown"); n != 2 {
+		t.Errorf("queue login unknown: warned %d times over 3 broken sweeps, a recovery and a regression, want 2\n%s", n, logs.String())
+	}
+	// The sweep identity's login is unknown: the pass carries on with the
+	// write-back gate judging every change request as foreign, warning once.
+	logs.Reset()
+	api := admitAPI()
+	api.selfErr = errBoom
+	for i := 0; i < 3; i++ {
+		s := admitSweeper(api, &fakeAdmit{self: "hive-admin"})
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.AdmitApproved(context.Background())
+	}
+	if n := strings.Count(logs.String(), "the sweep identity's login is unknown"); n != 1 {
+		t.Errorf("sweep login unknown: warned %d times over 3 sweeps, want 1\n%s", n, logs.String())
+	}
 }
 
 // TestAdmitApprovedSkipsTheDcoLabelAlreadyPresent: the DCO attestation

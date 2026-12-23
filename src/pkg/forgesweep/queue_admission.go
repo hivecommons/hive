@@ -120,7 +120,7 @@ func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
 		// hive's dco attestation without the trailers would be on trust.
 		commits, ok := api.(forge.PullCommitReader)
 		if !ok {
-			s.log().Warn("forgejo queue admission: the adapter cannot read change request commits, so no DCO verdict can be derived; queue admission is off for this repo", "repo", repo)
+			s.warnQueueOnce(repo, queueWarnAdmitCommits, "unsupported", "forgejo queue admission: the adapter cannot read change request commits, so no DCO verdict can be derived; queue admission is off for this repo", "repo", repo)
 			continue
 		}
 		admit, err := s.AdmitClient(repo)
@@ -143,13 +143,18 @@ func (s *Sweeper) AdmitApproved(ctx context.Context) []AdmitOutcome {
 		// on with an empty login.
 		admitSelf, err := admit.Self(ctx)
 		if err != nil {
-			s.log().Warn("forgejo queue admission: queue identity's login unknown (keep read:user in the queue integration's scope)", "repo", repo, "error", err)
+			s.warnQueueOnce(repo, queueWarnAdmitLogin, err.Error(), "forgejo queue admission: queue identity's login unknown (keep read:user in the queue integration's scope)", "repo", repo, "error", err)
 			continue
 		}
 		sweepSelf, selfErr := api.Self(ctx)
 		if selfErr != nil {
-			s.log().Warn("forgejo queue admission: the sweep identity's login is unknown; the write-back gate judges every change request as a foreign one this pass", "repo", repo, "error", selfErr)
+			s.warnQueueOnce(repo, queueWarnAdmitSweepLogin, selfErr.Error(), "forgejo queue admission: the sweep identity's login is unknown; the write-back gate judges every change request as a foreign one this pass", "repo", repo, "error", selfErr)
 			sweepSelf = ""
+		} else {
+			// Every repo-level admission check is healthy: forget the
+			// warn-once states, so a state that regresses after recovering
+			// warns again.
+			clearAdmitWarned(repo)
 		}
 		for _, cr := range crs {
 			if ctx.Err() != nil {
