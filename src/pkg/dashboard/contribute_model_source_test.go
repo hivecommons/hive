@@ -79,8 +79,47 @@ func authWithModelSource(t *testing.T, s *Server, ts *httptest.Server, username,
 		msg.ResolvedModelStatus = status[0]
 	}
 	conn.WriteJSON(msg)
-	readMsg(t, conn) // auth_ok
+	// #26292: name the refusal instead of stumbling on. A refused handshake
+	// (a register that answered "Already registered" with no token, a token
+	// the store no longer matches) closes the socket quickly, and the next
+	// mustConn lookup then failed with an opaque "no live connection" that
+	// said nothing about why the hub said no.
+	if got := readMsg(t, conn); got.Type != "auth_ok" {
+		conn.Close()
+		t.Fatalf("auth %s: expected auth_ok, got %s: %s", username, got.Type, got.Reason)
+	}
 	return conn, reg
+}
+
+// settleReadLoop proves the read loop has finished dispatching a frame — and
+// with it every side effect that frame's handler performs — before the caller
+// moves on (#26292). Frames dispatch sequentially on the read loop, so a pong
+// for a ping sent after a terminal frame's run record was observed proves the
+// frame's handler has returned. Without the barrier, a handler preempted
+// between its run-record append and its profile save (both in
+// handleTaskComplete/handleTaskFailed, in that order) resumes after the next
+// loop iteration's setupWSTest has switched HIVE_CONTRIBUTORS_DIR to a fresh
+// directory; the profile save resolves the store through the env var at call
+// time, so it writes this iteration's profile clone — same username, prior
+// contributor id, prior token hash — into the fresh directory. The next
+// iteration's register then answers "Already registered" with no token (or the
+// handshake rejects the mismatched hash), which reads as a fast, sporadic
+// "no live connection" only on loaded runners, where the preemption window is
+// wide enough to hit. A deterministic barrier, not a fixed sleep.
+func settleReadLoop(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	const barrierSeq = 4242
+	if err := conn.WriteJSON(WSMessage{Type: "ping", Seq: barrierSeq}); err != nil {
+		t.Fatalf("send ping barrier: %v", err)
+	}
+	for i := 0; ; i++ {
+		if i > 100 {
+			t.Fatalf("pong barrier never answered")
+		}
+		if got := readMsg(t, conn); got.Type == "pong" && got.Seq == barrierSeq {
+			return
+		}
+	}
 }
 
 func TestAuthResponseStoresModelSource(t *testing.T) {
@@ -221,6 +260,10 @@ func TestTerminalFrameStatusPreservesRecordedEvidence(t *testing.T) {
 			}
 			return false
 		}, "status run record")
+		// The terminal frame's handler may still be between its run-record
+		// append and its profile save; settle it before this iteration's
+		// contributors dir stops being the env dir (#26292).
+		settleReadLoop(t, conn)
 		holder.mu.Lock()
 		gotStatus, profStatus, profResolved := holder.resolvedModelStatus, holder.profile.ResolvedModelStatus, holder.profile.ResolvedModel
 		holder.mu.Unlock()
@@ -345,6 +388,10 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 			}
 			return false
 		}, "terminal run record")
+		// The terminal frame's handler may still be between its run-record
+		// append and its profile save; settle it before this iteration's
+		// contributors dir stops being the env dir (#26292).
+		settleReadLoop(t, conn)
 		if rec.Outcome != tc.wantOutcome {
 			t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
 		}
@@ -461,17 +508,7 @@ func TestFixPRTerminalFailureModelSourceNoRunRecord(t *testing.T) {
 		// ping past the task_failed proves its handler has returned
 		// (and with it any run-ledger write it would have made) — a
 		// deterministic barrier, not a fixed sleep.
-		if err := conn.WriteJSON(WSMessage{Type: "ping", Seq: 4242}); err != nil {
-			t.Fatalf("%s: send ping barrier: %v", user, err)
-		}
-		for i := 0; ; i++ {
-			if i > 100 {
-				t.Fatalf("%s: pong barrier never answered", user)
-			}
-			if got := readMsg(t, conn); got.Type == "pong" && got.Seq == 4242 {
-				break
-			}
-		}
+		settleReadLoop(t, conn)
 		recs, err := readTaskRunsForUser(path, user, time.Hour, 10)
 		if err != nil {
 			t.Fatalf("%s: read run log: %v", user, err)

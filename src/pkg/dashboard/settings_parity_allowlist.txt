@@ -227,6 +227,8 @@ auto_merge.decision_gate.enabled # credential-path PRs wait for a person's decis
 auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decision; yaml-only
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
+auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
+auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
@@ -244,6 +246,11 @@ auto_merge.native_merge_queue.repos[] # native merge queue per-repo allow-list (
 auto_merge.native_merge_queue.skip_current_base_gate # explicit current-base bypass on queue bases (#15198); yaml-only
 auto_merge.pr_gate.mode # PR-contents gate posted by the hive, default off (#19038); yaml-only
 auto_merge.pr_gate.repos[] # PR-contents gate repo scope (#19038); yaml-only
+auto_merge.pr_overlap.enabled # early comparison of every open PR head (#26250); yaml-only
+auto_merge.pr_overlap.max_file_reads_per_pass # file-list reads per lane pass and repository for heads not yet compared (#26250); yaml-only
+auto_merge.pr_overlap.adjacent_lines # gap below which two hunks count as the same lines (#26250); yaml-only
+auto_merge.pr_overlap.group_by # early trains group on lines or on files (#26250); yaml-only
+auto_merge.pr_overlap.consolidation_min_file_share_pct # shared-file share that marks a consolidation candidate (#26250); yaml-only
 auto_merge.hive_superseding.auto_merge # hive-authored superseding PRs auto-merge without an operator decision; yaml-only
 auto_merge.queue_on_approve_and_unhold[] # per-repo L5 opt-in; yaml-only (#13629)
 auto_merge.repos.<key>.required_checks[] # TODO #11854
@@ -1100,5 +1107,13 @@ governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the su
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
+hub.priority_items.enabled # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.end_user_issues # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.labels[] # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.min_label_priority # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.ordinary_after # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.star_roles[] # yaml-only until the Settings control lands, TODO #26234
+hub.priority_items.stars # yaml-only until the Settings control lands, TODO #26234
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
+integration_orchestration.lock_stale_after # journal file lock tuning, yaml and PUT /api/config/integration-orchestration only; the dialog keeps the stored value on save (#26101)

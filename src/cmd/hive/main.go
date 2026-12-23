@@ -2674,6 +2674,10 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file
 	// lists and sibling conflicts are the advisor's only evidence.
 	autoMergeOpts.HotspotRecorder = hotspotRecorder{store: hotspotStore()}
+	// Early head comparison (pr_overlap.go): every listed head and the file
+	// lists the lanes read go to the store the stage tracker asks.
+	autoMergeOpts.PROverlap = func() automerge.PROverlapPolicy { return prOverlapPolicy(prOverlapConfig(b.cfg)) }
+	autoMergeOpts.PROverlapRecorder = prOverlapStore()
 	b.requestRelays = newRequestRelaySupervisor(b.ctx, func(ctx context.Context, client *github.Client) <-chan struct{} {
 		laneGate := relayLanePolicyGate(autoMergeOpts)(client)
 		setMergeEligibleLaneGate(laneGate)
@@ -2966,6 +2970,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }})
 	b.dashSrv.SetMutationStats(func() interface{} {
 		if b.mutationStats == nil {
 			return nil
@@ -4039,6 +4044,10 @@ func (b *boot) bootSupervision() {
 	// #18488: a live claim on a non-App PR (or its linked issue) keeps the
 	// repair queues from sending an agent to push onto that branch.
 	b.sched.SetPRLeaseLookup(claimsPRLeaseLookup(b.issueClaims, b.cfg.Project.Org))
+	// #26253: a scanner worker holding a PR (a lane claim or a relay's fix
+	// task) keeps every hive agent off that branch, the hive's own PRs
+	// included: the repair queues list it as suggest-only while it is held.
+	b.sched.SetPRWorkerHoldLookup(b.dashSrv.ReviewFixerHeld)
 	// Dashboard maintainer notes on a listed item ride its kick as private
 	// context (pkg/scheduler/kick_maintainer_notes.go).
 	b.sched.SetMaintainerNotesLookup(maintainernotes.Default().List)

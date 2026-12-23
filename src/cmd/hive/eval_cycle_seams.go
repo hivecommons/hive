@@ -648,6 +648,12 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 			}
 			continue
 		}
+		if errors.Is(out.sendErr, errFixKickYielded) {
+			// Logged with the holder where it was refused. Not a failure:
+			// no backoff for the agent, no delivered effects.
+			endSpan(nil)
+			continue
+		}
 		if out.startErr != nil {
 			endSpan(out.startErr)
 			logger.Warn("failed to start stopped agent before kick", "agent", msg.Agent, "error", out.startErr)

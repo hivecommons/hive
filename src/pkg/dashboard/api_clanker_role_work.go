@@ -204,6 +204,17 @@ type clankerRoleWorkItem struct {
 	// github.ActionableIssueRank. A PR carries prPriorityTier and no label.
 	PriorityTier int `json:"priority_tier,omitempty"`
 	PriorityRank int `json:"priority_rank,omitempty"`
+	// Priority marks a priority item (hub.priority_items,
+	// hivecommons/hive#26224): starred by a user whose role counts, an
+	// end-user customer's issue, or carrying a high-priority label.
+	// PriorityReasons names which ("starred", "end_user", "high_priority").
+	// The lane lists priority items first (priority_items.go); the mark moves
+	// an item up the list and never makes a withheld item offerable.
+	Priority        bool     `json:"priority,omitempty"`
+	PriorityReasons []string `json:"priority_reasons,omitempty"`
+	// priorityLabels are the item's forge labels as the lane build knew
+	// them, kept only to classify the item; they are not served.
+	priorityLabels []string
 	// OwnerDirection is the standing owner direction on an issue-lane item
 	// (github.Issue.UnparkDecision: the text of the newest accepted
 	// `/hive decision` / `/hive approve`), so a worker reading the lane
@@ -216,6 +227,20 @@ type clankerRoleWorkItem struct {
 	// is takeable. The next claim, renew or release of ANY item prunes it.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
 	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
+	// HiveAuthored marks a rework row whose pull request the hive opened
+	// itself (contribute.hive_authored_rework, hivecommons/hive#26253): any
+	// worker that holds the role and can push the branch may take it,
+	// whoever opened it.
+	HiveAuthored bool `json:"hive_authored,omitempty"`
+	// BaseOnly marks rework whose only problem is its base (a conflict or
+	// needs-rebase, no failing check, no changes requested). The shared
+	// order offers it after rework with a defect of its own
+	// (contribute.rework_base_only_last).
+	BaseOnly bool `json:"base_only,omitempty"`
+	// residentFixer marks a row whose claimed_by is the hive's resident
+	// fixer (markResidentFixerHolders), so a relay's idle answer can name
+	// that reason apart from another worker's claim. Never serialised.
+	residentFixer bool
 }
 
 // clankerRoleWorkWithheld is one lane item the hive withholds from offer and
@@ -304,6 +329,12 @@ type clankerRoleWorkResponse struct {
 	// withheld rows are as old as this; claimed_by and claim_expires_at are
 	// read per request and are not. Absent on the review and CI lanes.
 	LaneSnapshotAt time.Time `json:"lane_snapshot_at,omitzero"`
+	// Rotation tells the caller where it stands in the contributor
+	// round-robin on an issue lane (hivecommons/hive#26265): whose turn it
+	// is, whether this listing registered the caller's worker as waiting,
+	// and how soon to list again. Absent when the round-robin is off and on
+	// the review and CI lanes.
+	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -794,6 +825,16 @@ func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
 	return st.countByHolderLocked(normalizeAgentRole(role), holder)
 }
 
+// CountByLogin counts the live claims of role held by every worker instance of
+// login together: the figure a grant's max_runners bounds.
+func (st *clankerLaneClaimStore) CountByLogin(role, login string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.refreshIfChangedLocked()
+	st.pruneLocked(st.now())
+	return st.countByLoginLocked(normalizeAgentRole(role), login)
+}
+
 // countByHolderLocked is CountByHolder with st.mu held and role already
 // normalized, so ClaimCapped can count and take under the one lock.
 func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
@@ -1072,6 +1113,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// One ledger read for the whole page, not one per queue entry.
 		claimRecords := s.clankerLaneClaims().claimRecords(role)
 		withheldRows := []clankerRoleWorkWithheld{}
+		offerable := []clankerRoleWorkItem{}
 		offerableTotal := 0
 		refusal := s.reviewerLaneVerdictRefusal(username)
 		for _, entry := range queue {
@@ -1087,26 +1129,34 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			offerableTotal++
-			if len(resp.Items) >= limit {
-				continue
-			}
-			item := clankerRoleWorkItem{
-				Source:   string(clankerLaneReviewQueue),
-				Role:     role,
-				Repo:     entry.Repo,
-				Number:   entry.Number,
-				HeadSHA:  entry.HeadSHA,
-				Title:    entry.Title,
-				URL:      entry.URL,
-				Author:   entry.Author,
-				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
-			}
-			if claim, ok := claimRecords[item.ClaimKey]; ok {
-				item.ClaimedBy = claim.Holder
-				item.ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
-			}
-			resp.Items = append(resp.Items, item)
+			offerable = append(offerable, clankerRoleWorkItem{
+				Source:         string(clankerLaneReviewQueue),
+				Role:           role,
+				Repo:           entry.Repo,
+				Number:         entry.Number,
+				HeadSHA:        entry.HeadSHA,
+				Title:          entry.Title,
+				URL:            entry.URL,
+				Author:         entry.Author,
+				ClaimKey:       clankerLaneClaimKey(role, entry.Repo, entry.Number),
+				priorityLabels: entry.Labels,
+			})
 		}
+		// Priority items lead the offerable heads, in review-queue order
+		// inside each class (hivecommons/hive#26224). The page is cut AFTER
+		// the ordering, so a starred head past the first page of the review
+		// queue is still on the first page of the lane.
+		offerable = s.arrangeLanePriority(offerable)
+		if len(offerable) > limit {
+			offerable = offerable[:limit]
+		}
+		for i := range offerable {
+			if claim, ok := claimRecords[offerable[i].ClaimKey]; ok {
+				offerable[i].ClaimedBy = claim.Holder
+				offerable[i].ClaimExpiresAt = laneClaimWireTime(claim.ExpiresAt)
+			}
+		}
+		resp.Items = offerable
 		// The totals are the PRE-page depths, the same rule the issue lane's
 		// clankerUnclaimedItems applies: the withheld array is one page capped
 		// at clankerLaneWorkMaxLimit, but lane_total counts every withheld
@@ -1135,10 +1185,19 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.Items, resp.Withheld = s.issueLanePage(snap, role, limit)
+		// A hive-authored rework row this caller is known not to be able to
+		// push is withheld from its page with the reason: a lane worker is
+		// lent no credential (hivecommons/hive#26253).
+		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.LaneTotal = len(snap.items) + len(snap.withheld)
 		resp.Total = resp.LaneTotal
+		// A worker that lists with its instance is idle and asking: that is
+		// what makes its contributor count in the round-robin. `sources`
+		// names the lane sources it takes (default: all of them).
+		q := r.URL.Query()
+		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), time.Now())
 	}
 	jsonResponse(w, resp)
 }
@@ -1179,6 +1238,11 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 	// (#queue-reorder), then the shared end-user/priority/age order.
 	s.sortUnclaimedByOperatorPin(items)
 	sortUnclaimedItems(items)
+	// Priority items (a counted star, an end-user issue, a high-priority
+	// label) lead the unclaimed set, each class in the order above
+	// (hivecommons/hive#26224). Only offerable items are here: a withheld
+	// item is never moved into the offer by its star.
+	items = s.arrangeLanePriority(items)
 	if items == nil {
 		items = []clankerRoleWorkItem{}
 	}
@@ -1226,6 +1290,11 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	items = []clankerRoleWorkItem{}
 	withheld = []clankerRoleWorkWithheld{}
 	queued := map[string]bool{}
+	// One tracker read serves both halves: the labels of the queued PRs (the
+	// fix queue keeps none, and a high-priority label is one of the things
+	// that makes a PR a priority item) and the author-owned rework rows.
+	trackerItems, trackerOK := s.contributeTrackerItems(ctx)
+	prLabels := s.trackerPRLabels(trackerItems)
 	for _, it := range hub.fixQueue().Queued("") {
 		source := clankerLaneSourceFixCI
 		if it.HumanChangesRequested {
@@ -1253,6 +1322,8 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 			AgeMinutes:   prAgeMinutes(it, now),
 			PriorityTier: prPriorityTier,
 			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
+
+			priorityLabels: prLabels[authorOwnedLaneItemKey(s.canonicalLaneRepo(it.Repo), it.Number)],
 		}
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -1266,12 +1337,16 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// owner identity's clanker is offered to the shared lane when that clanker
 	// has no live relay here (measured live, 2026-12-21). Items already queued
 	// above are not listed twice.
-	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(ctx, role, queued, now)
+	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(trackerItems, trackerOK, role, queued, now)
 	// A rework row a relay is already fixing from the fix queue names that
 	// relay as its holder, read live (hivecommons/hive#25978).
 	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
+	// A row whose PR the hive's resident fixer holds a pending fix kick on
+	// names that fixer the same way, so the listing never offers what the
+	// claim refuses as held (hivecommons/hive#26253).
+	s.markResidentFixerHolders(items)
 	return items, withheld
 }
 
@@ -1372,6 +1447,7 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) ([]clankerRoleWor
 				PriorityRank: rank.PriorityRank,
 
 				OwnerDirection: res.offered.UnparkDecision,
+				priorityLabels: stringSliceFromAny(issue["labels"]),
 			}
 			if claims != nil {
 				if claim, ok := claims.claimRecord(role, repo.Full, ref.Number); ok {
@@ -1476,7 +1552,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling" && status != laneClaimStatusWithheld,
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -1501,6 +1577,11 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		// with the reason mirrors "held".
 		code = http.StatusConflict
 		out["reason"] = "item was released after a push and is settling with CI/review; it is offered again when its head moves or the settle window lapses"
+	case laneClaimStatusWithheld:
+		// Kept for another contributor (the round-robin, or a pull request's
+		// own contributor): 409 like "held", so a worker takes its next
+		// candidate. The caller's reason is in extra.
+		code = http.StatusConflict
 	case "not_held":
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
@@ -1862,6 +1943,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// carries, so a worker skips it instead of retrying the claim.
 			extra["withheld_reason"] = withheldReason
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(withheldReason)
+		} else if reason, detail := s.hiveAuthoredReworkWithheld(r.Context(), lane.Kind, role, req.Repo, req.Number); reason != "" {
+			// A hive-authored rework row the lane withholds (the resident
+			// fixer is on its head, the hive's rebase loop has it, ...):
+			// answered with the words its withheld row carries, so the
+			// worker knows who has it (hivecommons/hive#26253).
+			extra["withheld_reason"] = reason
+			extra["reason"] = "item is withheld from the " + role + " lane: " + detail
 		} else if rec, ok := s.clankerLaneClaims().noWorkAtHead(s.canonicalLaneRepo(req.Repo), req.Number, ""); ok && lane.Kind == clankerLaneIssues {
 			// A fixer reported nothing to push on this pull request and its
 			// head has not moved: say so, as the listing's withheld row does.
@@ -1881,6 +1969,20 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
 			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
 			return
+		}
+		// A hive-authored rework row goes only to a worker that can push the
+		// PR's branch with its own login: the claim lends no credential, so a
+		// claim that could only fail is refused here, with the reason
+		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
+		// An issue is never a rework row, so it pays no tracker read.
+		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+			if reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number); reason != "" {
+				writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+					"role": role, "repo": canonicalRepo, "number": req.Number,
+					"withheld_reason": filterReworkCannotPush, "reason": reason,
+				})
+				return
+			}
 		}
 	}
 	claims := s.clankerLaneClaims()
@@ -1915,6 +2017,8 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		heldExtra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
 		if viaFixQueue {
 			heldExtra["reason"] = "a relay is already fixing this pull request from the fix queue: held by " + fixer.Holder + " until " + fixer.ExpiresAt.UTC().Format(time.RFC3339)
+		} else if fixer.Source == fixerHolderSourceResidentFixer {
+			heldExtra["reason"] = "the hive's resident fixer already holds a pending fix kick on this pull request (agent " + fixer.Holder + "): the lane takes it back once that fix lands a head or its window lapses"
 		} else if fixer.Source == issueHolderSourceRelayTask {
 			heldExtra["reason"] = relayIssueHeldReason(*fixer)
 		}
@@ -1931,7 +2035,42 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	limit := s.clankerLaneCapacity(username, role)
 	fleetLimit := s.clankerGrantMaxRunners(username, role)
 	holder := laneClaimHolder(username, req.Instance)
+	// WHO may take it (hivecommons/hive#26265). The lane has no server-side
+	// "who is next" of its own: every worker lists the same rows and the
+	// first claim used to win, so the login with the most workers took
+	// nearly everything. A new claim on an issue lane is granted only when
+	// it is the caller's contributor's turn; otherwise it is answered
+	// `withheld` with the reason, and the turn passes on by itself at
+	// contribute.round_robin_turn_pass_after. A renewal of the caller's own
+	// claim is not a hand-out and is never asked.
+	var turnItem rotationItem
+	turn := rotationVerdict{}
+	rotated := false
+	if lane.Kind == clankerLaneIssues {
+		if own, ok := claims.liveClaim(role, canonicalRepo, req.Number); !ok || !strings.EqualFold(own.Holder, holder) {
+			rotated = true
+			turnItem = s.laneRotationItem(role, canonicalRepo, req.Number)
+			turn = s.laneRotationVerdict(role, username, turnItem, time.Now())
+		}
+	}
+	if turn.Withheld {
+		extra := map[string]any{
+			"role": role, "repo": canonicalRepo, "number": req.Number,
+			"withheld_reason": turn.Reason,
+			"turn":            turn.For,
+			"held_by":         turn.For,
+			"reason":          rotationWithheldSentence(turn),
+		}
+		if !turn.Until.IsZero() {
+			extra["turn_until"] = laneClaimWireTime(turn.Until)
+		}
+		writeClaimResult(w, laneClaimStatusWithheld, clankerLaneClaim{}, nil, extra)
+		return
+	}
 	claim, status, blocked, running, fleetCapped := claims.ClaimFleetCapped(role, canonicalRepo, req.Number, string(lane.Kind), holder, limit, username, fleetLimit)
+	if rotated && status == "claimed" {
+		s.laneRotationGranted(role, username, holder, turnItem, turn.Continuity, time.Now())
+	}
 	extra := map[string]any{
 		"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit,
 		// The live claim lifetime, so a worker renews at a fraction of what
