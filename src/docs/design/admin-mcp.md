@@ -505,7 +505,7 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
 
 | Source | What it keeps | Captured by | Also on the container's output |
 |---|---|---|---|
-| `proxy` | Everything the dashboard auth proxy (`src/proxy/server.js`) prints, including the `[SECURITY]` refusal before it exits | `src/proxy/output_log.js` tees `process.stdout` / `process.stderr` in-process | Yes, unchanged |
+| `proxy` | Everything the dashboard auth proxy (`src/proxy/server.js`) prints, including the `[SECURITY]` refusal before it exits, plus one request record per request the proxy itself serves (`src/proxy/request_log.js`, #26032) | `src/proxy/output_log.js` tees `process.stdout` / `process.stderr` in-process | Yes, unchanged |
 | `hive-output` | What the hive prints before its own log (`hive.log`) is set up: boot lines, a config that fails to load | the early JSON logger in `cmd/hive` writes through an `io.MultiWriter` | Yes, unchanged |
 | `litellm` | The local litellm proxy's output, discarded before | `inference.SuperviseLocalLiteLLM` points the child's stdout/stderr at the source | No |
 | `requests` | The dashboard request log, one record per request | middleware outside the dashboard auth chain (`pkg/dashboard/request_log.go`) | No |
@@ -518,10 +518,21 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
   `dashboard.request` span was sampled, also `trace_id` and `span_id`, so a logged request
   joins the trace timeline (hivecommons/hive#26076). Unsampled and tracing-disabled
   requests carry no IDs and log exactly as before.
+  The auth proxy's request records are the same
+  shape with `time` and `level` first, plus the request `id` it echoes in the
+  `X-Hive-Request-Id` response header and in its failure lines, so a client-visible refusal
+  can be matched to the proxy's own record and failure lines (the `requests` record carries
+  no id, so the header does not join the two sources).
 - **Auth outcome.** `auth` is `public` (a route that needs no sign-in), `ok` (admitted on a
   route that needs it), `failed` (credentials presented and refused) or `none` (no
-  credentials on a route that needs them). Terminal traffic handled by the auth proxy itself, and requests the
-  gateway refuses before they reach the dashboard, are not in the request log. Recording keeps
+  credentials on a route that needs them). The auth proxy's own records use the same
+  vocabulary for its own gates, plus `session` (a mutation it deferred to the Go API's
+  session check). Terminal traffic handled by the auth proxy itself, and the
+  requests it refuses itself, are not in the `requests` source — they are in `proxy`
+  (#26032); requests the nginx gateway refuses before they reach the container are in
+  neither: terminal websocket sessions record as status `101` on handoff,
+  `401` on a refusal the proxy answers itself, and `444` (nginx's close-without-response)
+  when an upgrade to a path with no websocket is dropped. Recording keeps
   websocket upgrades and streamed responses working (the wrapped writer still flushes and
   hijacks).
 - **Bounds.** Each source keeps at most 5 files of 10 MiB (`<source>.log` plus rotated

@@ -195,6 +195,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
 - [Contributor MCP trust tiers](contributor-mcp-trust.md) — the trust tiers, claim and filing caps, kill switch, public-endpoint rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 - [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
+- [Deploy and scale ClankeRs as hive agents](clanker-deploy-and-scale.md) — **v6 operator:** the short path to one working reviewer and one working scanner, the limits that bound throughput (replicas, `max_runners`, tier limits, verdict grants and rate limits), day-to-day operation, and a troubleshooting table.
 - [Clanker autoscaler](clanker-autoscaler.md) — **v6:** sizing a fleet of ClankeR worker Deployments on Kubernetes: the single-owner rule (no KEDA `ScaledObject` or HPA on a managed Deployment), hold on a bad read, the utilisation gate, bounded scale-up steps, and every knob.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
@@ -369,7 +370,7 @@ Some documents describe planned or design-only work rather than live features. T
 - [Quadlet update and rollback: moving the image, and getting back](podman-quadlet-update-rollback.md) — update or roll back by digest with the helper; includes failed-update timing and data-preservation evidence in both root modes.
 
 - [Health-aware auto-update: whether it works on this unit, and what it costs](podman-auto-update.md) — **Opt-in:** inspect rollback behavior, recurring bad-update downtime, digest-pin precedence, and measured results in both root modes.
-- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0017.
+- [Architecture Decision Records](adr/README.md) — lightweight ADR process and records 0001-0103.
 - [Intent verification](intent-verification.md) — tier-based change authorization for merge eligibility.
 - [Rootless Podman CI seam](podman-rootless-ci.md) — documented test intent and static contract for contributor-container runtime handling.
 - [Release-line carry-forward guard](release-line-guard.md) — the nine workflows pinned to hardcoded version-branch names, the single source of truth they are asserted against, and what to edit when a new release line is cut.

@@ -57,7 +57,7 @@ func publishStageSharedCIIncidents(actionable *github.ActionableResult) {
 				e.forkGuard = pr.ForkGuardChecks()
 				e.heldRuns = pr.HeldWorkflowRunIDs()
 				e.heldRunsKnown = len(e.heldRuns) > 0
-				if a := pr.CIActivity; a != nil && pr.HeadSHA != "" && strings.EqualFold(a.Head, pr.HeadSHA) {
+				if a := pr.CIActivity; a != nil && !a.WorkflowApprovalUnknown && pr.HeadSHA != "" && strings.EqualFold(a.Head, pr.HeadSHA) {
 					e.heldRunsKnown = e.heldRunsKnown || a.WorkflowApproval == nil || a.WorkflowApproval.Pending <= 0
 				}
 				e.transient = pr.TransientCITriaged

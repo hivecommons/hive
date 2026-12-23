@@ -6,6 +6,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { installOutputLog } from './output_log.js';
+import { createRequestLogger, logLevelled } from './request_log.js';
 
 // Keep everything this proxy prints as the "proxy" log source (#11944); it
 // still goes to the container's stdout/stderr unchanged.
@@ -684,6 +685,13 @@ if (!DASHBOARD_TOKEN && !IS_HOSTED && process.env.NODE_ENV !== 'test') {
 const app = express();
 app.disable('x-powered-by');
 
+// One request record per request this proxy serves — including the terminal
+// sessions, gateway refusals and proxy error paths that never reach the Go
+// request log behind it (#26032). First in the chain so nothing the proxy
+// answers itself escapes it.
+const requestLog = createRequestLogger();
+app.use(requestLog.middleware);
+
 function parseSnapshotFrameAncestors(raw) {
   const origins = raw.split(/[\s,]+/).map(v => v.trim()).filter(Boolean);
   const seen = new Set();
@@ -731,7 +739,12 @@ function bearerTokenMatches(authHeader) {
 
 function requireAuth(req, res, next) {
   if (!DASHBOARD_TOKEN) return next();
-  if (!req.hiveTokenVerified) return res.status(401).json({ error: 'Unauthorized' });
+  if (!req.hiveTokenVerified) {
+    // For the request record: credentials were presented and refused, or
+    // there were none to refuse.
+    req.hiveAuth = req.headers.authorization ? 'failed' : 'none';
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
   next();
 }
 
@@ -1085,7 +1098,11 @@ app.use((req, res, next) => {
     // A hive_session request is authenticated by the Go API itself (it resolves
     // the session and re-checks the role). It never gets X-Hive-Internal:
     // hiveTokenVerified stays false. The cookie is SameSite=Lax.
-    if (parseCookies(req.headers.cookie)['hive_session']) return next();
+    if (parseCookies(req.headers.cookie)['hive_session']) {
+      // For the request record: this proxy deferred to the Go session check.
+      req.hiveAuth = 'session';
+      return next();
+    }
     return requireAuth(req, res, next);
   }
   next();
@@ -1115,7 +1132,7 @@ const apiProxy = createProxyMiddleware({
       }
     },
     error(err, req, res) {
-      console.error(`[proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Go API unavailable', detail: err.message }));
@@ -1174,7 +1191,7 @@ app.use('/gh-setup', createProxyMiddleware({
   pathRewrite: (p) => '/gh-setup' + p.replace(/^\/(?=\?|$)/, ''),
   on: {
     error(err, req, res) {
-      console.error(`[gh-setup-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[gh-setup-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end('GitHub App setup endpoint unavailable');
@@ -1201,7 +1218,7 @@ const knowledgeMcpProxy = createProxyMiddleware({
       proxyReq.removeHeader('X-Hive-Role');
     },
     error(err, req, res) {
-      console.error(`[knowledge-mcp-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[knowledge-mcp-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Go API unavailable', detail: err.message }));
@@ -1238,13 +1255,20 @@ function redactURL(rawUrl) {
   }
 }
 
+// requestTag names the request record a failure line belongs to, so a proxy
+// error can be correlated with that record (and with the Go request-log entry
+// of the same request) through the X-Hive-Request-Id header the client saw.
+function requestTag(req) {
+  return req && req.hiveRequestId ? ` (request ${req.hiveRequestId})` : '';
+}
+
 
 const terminalGoProxy = createProxyMiddleware({
   target: GO_API_URL,
   changeOrigin: true,
   on: {
     error(err, req, res) {
-      console.error(`[terminal-go-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[terminal-go-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end('Terminal handoff endpoint unavailable');
@@ -1278,7 +1302,7 @@ const ttydProxy = createProxyMiddleware({
       if (TTYD_AUTHORIZATION) proxyReq.setHeader('Authorization', TTYD_AUTHORIZATION);
     },
     error(err, req, res) {
-      console.error(`[ttyd-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[ttyd-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end('Terminal unavailable');
@@ -1307,6 +1331,9 @@ app.use('/terminal', (req, res, next) => {
     // accepted from ?token=; URLs are logged by browsers and ingress layers.
     const user = resolveTerminalIdentity(cookies);
     if (!user) {
+      // For the request record: terminal credentials that failed to verify,
+      // or none at all.
+      req.hiveAuth = (cookies['hive_hub_user'] || cookies[TERMINAL_ASSERTION_COOKIE]) ? 'failed' : 'none';
       if (req.headers.upgrade === 'websocket') {
         req.socket.destroy();
         return;
@@ -1321,7 +1348,8 @@ app.use('/terminal', (req, res, next) => {
     // prepared by /api/terminal/handoff, which mints the assertion cookie before
     // the browser navigates here.
     if (!authorizeTerminal(user, cookies[TERMINAL_ASSERTION_COOKIE])) {
-      console.warn(`[terminal] 403: user ${JSON.stringify(user)} not authorized for hive ${JSON.stringify(hiveID())}`);
+      req.hiveAuth = 'failed';
+      logLevelled('warn', `[terminal] 403: user ${JSON.stringify(user)} not authorized for hive ${JSON.stringify(hiveID())}${requestTag(req)}`);
       if (req.headers.upgrade === 'websocket') {
         req.socket.destroy();
         return;
@@ -1329,6 +1357,7 @@ app.use('/terminal', (req, res, next) => {
       res.status(403).send('Not authorized for this hive');
       return;
     }
+    req.hiveAuth = 'ok';
   }
   req.url = stripSensitiveTerminalQuery(req.url);
   next();
@@ -1339,7 +1368,7 @@ const publicAssetProxy = createProxyMiddleware({
   changeOrigin: true,
   on: {
     error(err, req, res) {
-      console.error(`[asset-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}`);
+      logLevelled('error', `[asset-proxy] ${req.method} ${redactURL(req.url)} → ${err.message}${requestTag(req)}`);
       if (res.writeHead) {
         res.writeHead(502, { 'Content-Type': 'text/plain' });
         res.end('Dashboard asset unavailable');
@@ -1433,12 +1462,14 @@ const server = app.listen(PROXY_PORT, () => {
 
 server.on('upgrade', (req, socket, head) => {
   if (req.url.startsWith('/api/contribute/ws')) {
+    requestLog.upgrade(req, 101, 'public');
     req.url = req.url.replace(/^\/api/, '');
     apiProxy.upgrade(req, socket, head);
     return;
   }
   if (req.url.startsWith('/terminal')) {
     if (new URL(req.url, `http://${req.headers.host || 'hive.local'}`).searchParams.has('code')) {
+      requestLog.upgrade(req, 101, 'public');
       terminalGoProxy.upgrade(req, socket, head);
       return;
     }
@@ -1459,14 +1490,20 @@ server.on('upgrade', (req, socket, head) => {
       // user without a usable grant for THIS hive gets the socket closed, not
       // a shell.
       if (!wsUser || !authorizeTerminal(wsUser, cookies[TERMINAL_ASSERTION_COOKIE])) {
+        const wsId = requestLog.upgrade(req, 401, wsUser ? 'failed' : 'none');
         if (wsUser) {
-          console.warn(`[terminal-ws] 403: hub user ${JSON.stringify(wsUser)} not authorized for hive ${JSON.stringify(hiveID())}`);
+          logLevelled('warn', `[terminal-ws] 403: hub user ${JSON.stringify(wsUser)} not authorized for hive ${JSON.stringify(hiveID())} (request ${wsId})`);
         }
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.write(`HTTP/1.1 401 Unauthorized\r\nX-Hive-Request-Id: ${wsId}\r\n\r\n`);
         socket.destroy();
         return;
       }
+      requestLog.upgrade(req, 101, 'ok');
+      req.url = stripSensitiveTerminalQuery(req.url);
+      ttydProxy.upgrade(req, socket, head);
+      return;
     }
+    requestLog.upgrade(req, 101, 'public');
     req.url = stripSensitiveTerminalQuery(req.url);
     ttydProxy.upgrade(req, socket, head);
     return;
@@ -1478,6 +1515,8 @@ server.on('upgrade', (req, socket, head) => {
   // socket stays open indefinitely (one file descriptor per request). The
   // entrypoint starts the proxy once with no restart loop, so destroy the
   // socket: the connection closes and there is nothing left for a reset to
-  // hit.
+  // hit. Recorded as 444, nginx's "close without response" — the only
+  // websocket traffic that otherwise left no trace anywhere.
+  requestLog.upgrade(req, 444, 'public');
   socket.destroy();
 });
