@@ -33,7 +33,7 @@ func (pr PullRequest) ReReviewWaits() []ReReviewWait {
 	if head == "" || pr.Protection == nil || len(pr.Protection.ChangesRequestedBy) == 0 {
 		return nil
 	}
-	if !strings.EqualFold(pr.CIStatus, ciStatusSuccess) || pr.CIChecksRunning || len(pr.FailingChecks) > 0 {
+	if !strings.EqualFold(pr.CIStatus, reviewCIStatusSuccess) || pr.CIChecksRunning || len(pr.FailingChecks) > 0 {
 		return nil
 	}
 	switch strings.ToLower(strings.TrimSpace(pr.MergeableState)) {
