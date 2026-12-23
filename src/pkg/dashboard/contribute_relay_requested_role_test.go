@@ -143,3 +143,32 @@ func TestRelayRequestedRoleRefusedAtMaxRunners(t *testing.T) {
 		t.Fatalf("refusal should name max_runners, got %+v", auth)
 	}
 }
+
+// An owner assignment of "none (general work)" moves a live relay admitted
+// through its own role's grant off that role and off the ClankeR path at once,
+// as it did for a delegated role relay before #26319; it must not wait for a
+// reconnect.
+func TestOwnerNoneAssignmentMovesGrantedRoleRelayToGeneralWork(t *testing.T) {
+	s, auth := dialRelayAskingRole(t, relayRoleAuth{
+		role:         "scanner",
+		clankerRoles: []string{"scanner"},
+		grants:       []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}},
+	})
+	if auth.Type != "auth_ok" {
+		t.Fatalf("auth = %+v", auth)
+	}
+	s.contributeHub.SetAssignedAgentRole("c-alice", "none", nil)
+	s.contributeHub.mu.RLock()
+	defer s.contributeHub.mu.RUnlock()
+	if len(s.contributeHub.connections) != 1 {
+		t.Fatalf("connections = %d, want 1", len(s.contributeHub.connections))
+	}
+	for _, c := range s.contributeHub.connections {
+		c.mu.Lock()
+		role, clanker := c.role, c.clankerAgent
+		c.mu.Unlock()
+		if role != "" || clanker {
+			t.Fatalf("after assigning none: role=%q clanker=%v, want general work off the ClankeR path", role, clanker)
+		}
+	}
+}

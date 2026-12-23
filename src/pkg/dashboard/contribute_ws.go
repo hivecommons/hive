@@ -3647,8 +3647,11 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.clankerAgentAdmitted = true
 			c.clankerAgentByOwner = true
 			c.mu.Unlock()
-		case wasByOwner:
-			// The owner moved this relay off its owner-assigned ClankeR role.
+		case wasByOwner, wasClanker && effectiveRole == "":
+			// The owner moved this relay off its owner-assigned ClankeR role,
+			// or assigned "none (general work)" to a relay admitted through its
+			// own role's grant (hivecommons/hive#26319): either way it leaves
+			// the ClankeR path now. There is no grant to check for general work.
 			c.mu.Lock()
 			c.clankerAgent = false
 			c.clankerAgentByOwner = false
