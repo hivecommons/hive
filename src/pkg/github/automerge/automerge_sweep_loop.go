@@ -198,7 +198,6 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 
 	// See the queued sweep above: paused repos are out of scope for automerge.
 	selfAuthReleaseBudget := c.selfAuthorizationReleaseBudget()
-	branchUpdateAttempts := 0
 	expectedChecks := newExpectedCheckCache()
 	ctx = contextWithExpectedCheckCache(ctx, expectedChecks)
 	ctx = contextWithLaneMergedBranches(ctx)
@@ -238,7 +237,13 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		repoSkipped := 0
 		repoCandidates := 0
 		repoMergedBefore := len(result.Merged)
+		repoUpdatedBefore := result.UpdatedBranches
 		repoSkipReasons := make(map[string]int)
+		// The branch-update budget is this repository's alone
+		// (hivecommons/hive#26219): shared across the sweep, one busy
+		// repository spent it for every other.
+		repoCtx := c.contextWithBranchUpdateBudget(ctx)
+		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneSelf, repo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterSelfAuthoredPRIn(owner, repoName, pr)
 		})
@@ -273,7 +278,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				repoSkipped++
 				repoSkipReasons[autoMergeReasonMergeTrainQueued]++
@@ -371,11 +376,8 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 			result.Candidates++
 			repoCandidates++
 			c.sweepClock.evaluating(repo, number)
-			event, reason, err := c.trySweepSelfAuthoredPR(c.mergeTrainEvalContext(mergeDecisionPriority(ctx), train, number), repo, owner, repoName, number, branchUpdateAttempts < selfAuthoredSweepMaxBranchUpdates)
+			event, reason, err := c.trySweepSelfAuthoredPR(c.mergeTrainEvalContext(mergeDecisionPriority(repoCtx), train, number), repo, owner, repoName, number, true)
 			c.sweepClock.evaluated()
-			if event.BranchUpdated || reason == "updated-branch" || reason == "update-branch" {
-				branchUpdateAttempts++
-			}
 			if err != nil {
 				c.warnSelfAuthoredSkipOnce(repo, number, reason, err)
 				result.Skipped++
@@ -421,7 +423,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 				"seen", repoSeen,
 				"candidates", repoCandidates,
 				"merged", len(result.Merged) - repoMergedBefore,
-				"updated_branches", result.UpdatedBranches,
+				"updated_branches", result.UpdatedBranches - repoUpdatedBefore,
 				"skipped", repoSkipped,
 			}
 			skipReasonOrder := []string{"label:hold", "label:needs-human", "label:needs-rebase", "held", "exempt-label", "draft", "closed", "not-app-authored", "missing-head-sha", "updated-branch", autoMergeReasonBehindBudgetExhausted, "conflicting", autoMergeReasonForkNotEditable, autoMergeReasonWorkflowPermission, autoMergeReasonForkWorkflowUpdate, "not-mergeable", autoMergeReasonClosedSuperseded, autoMergeReasonClosedEmptyDiff, autoMergeReasonMergeQueueRequired, autoMergeReasonMergeRefusedReview, autoMergeReasonMergeRefusedMethod, autoMergeReasonMergeTrainQueued, autoMergeReasonMergeTrainRebasing}
@@ -522,6 +524,8 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			c.info("trusted-author automerge sweep skipped repo", "repo", displayRepo, "reason", skipReason)
 			continue
 		}
+		repoCtx := c.contextWithBranchUpdateBudget(ctx)
+		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneTrusted, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			login := hgithub.SafeGetLogin(pr.GetUser())
 			if opts.SelfAuthoredLaneActive && c.isTrustedBotLaneAuthor(login) {
@@ -558,7 +562,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				stage(c.mergeTrainSkip(train, number), false, nil)
 				continue
@@ -610,7 +614,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			}
 			result.Candidates++
 			c.sweepClock.evaluating(displayRepo, number)
-			event, reason, err := c.trySweepTrustedAuthorPR(c.mergeTrainEvalContext(mergeDecisionPriority(ctx), train, number), displayRepo, owner, repoName, number, policy)
+			event, reason, err := c.trySweepTrustedAuthorPR(c.mergeTrainEvalContext(mergeDecisionPriority(repoCtx), train, number), displayRepo, owner, repoName, number, policy)
 			c.sweepClock.evaluated()
 			if err == nil {
 				c.noteMergeTrainOutcome(stageLaneTrusted, owner, repoName, number, pr.GetHead().GetSHA(), reason)

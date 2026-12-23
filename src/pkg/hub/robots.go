@@ -51,6 +51,10 @@ var hubNoIndexPrefixes = []string{
 	"/gh-setup",
 	"/ws",
 	"/static/",
+	// Infrastructure probe routes (#26022): unauthenticated by design, but
+	// a 200 JSON status document is not content anyone wants in an index.
+	"/healthz",
+	"/readyz",
 }
 
 const (
@@ -138,9 +142,11 @@ func (s *HubServer) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 // Handler is the hub's full HTTP handler: the mux wrapped in the search-engine
 // guard. Start serves this; tests that need the X-Robots-Tag behaviour go
 // through it rather than s.mux. Activity-only heartbeat updates are routed
-// ahead of the mux (activityUpdateGuard).
+// ahead of the mux (activityUpdateGuard). The mux itself is wrapped in the
+// RED request instrumentation (#26022, request_metrics.go) so the middleware
+// sees the route pattern the mux matched; the guards stay outside it.
 func (s *HubServer) Handler() http.Handler {
-	return searchEngineGuard(s.tunnelDashboardHostGuard(s.activityUpdateGuard(s.mux)))
+	return searchEngineGuard(s.tunnelDashboardHostGuard(s.activityUpdateGuard(instrumentRequests(s.mux))))
 }
 
 // searchEngineGuard stamps X-Robots-Tag: noindex, nofollow on every response

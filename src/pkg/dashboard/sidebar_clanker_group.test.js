@@ -83,9 +83,28 @@ function render(clankerAgents, options) {
     // but the markup is irrelevant to these assertions.
     avatarImg: () => '<img class="oc-avatar">',
     ghAvatarURL: login => 'https://avatars.example/' + login,
+    // Drain mode markers (hivecommons/hive#26131) format the deadline with
+    // the dashboard's own formatter; a fixed stand-in keeps the test
+    // independent of the runner's time zone.
+    formatDashboardDateTime: (d, opts, iso) => 'HH:MM<' + iso + '>',
+    isNaN,
+    Date,
   };
   ctx.window.document = ctx.document;
   vm.runInNewContext([
+    'let _drainRowsDrained = false;',
+    extractFunction(html, 'agentDrainPaused'),
+    extractFunction(html, 'drainPauseReason'),
+    extractFunction(html, 'drainPauseUntilText'),
+    extractFunction(html, 'drainPauseLabel'),
+    extractFunction(html, 'drainPauseMarkerHTML'),
+    extractFunction(html, 'roleCadenceFor'),
+    extractFunction(html, 'roleCadenceTimeText'),
+    extractFunction(html, 'roleCadenceState'),
+    extractFunction(html, 'roleCadenceLabel'),
+    extractFunction(html, 'roleCadenceTip'),
+    extractFunction(html, 'roleCadenceMarkerHTML'),
+    extractFunction(html, '_sidebarRoleCadences'),
     extractFunction(html, '_clankerGroupKey'),
     extractFunction(html, '_clankerSinceMs'),
     extractFunction(html, '_clankerRowGroups'),
@@ -805,4 +824,104 @@ test('a mixed group counts its unauthorized instances without un-admitting the r
   const title = titleOf(row);
   assert.match(title, /1 of 2 instances are not authorized/, 'the hover keeps the count honest');
   assert.ok(title.includes(reason), 'the hover carries the refusal');
+});
+
+// Drain mode (hivecommons/hive#26131): a Clanker producer the hive is holding
+// says so on its row, and stops saying so on the next render after the mark
+// is gone. The mark is the server's pauseSource; nothing here guesses it from
+// the role name.
+test('a Clanker producer held by Drain mode shows the pause marker and until when', () => {
+  const until = '2026-12-22T16:30:00Z';
+  const roster = [
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1', pauseSource: 'drain', pauseUntil: until },
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-2', pauseSource: 'drain', pauseUntil: until },
+    { login: 'octocat', role: 'scanner', transport: 'relay', instanceId: 'c-1-1' },
+  ];
+  const out = render(roster, { status: { governor: { producer_hold: { engaged: true, until, reason: 'backlog at 400' } } } });
+  const tree = out.body;
+  const groups = tree.split('<div class="oc-clanker-group"').slice(1);
+  const quality = groups.find(g => g.includes('data-clanker-agent="quality:octocat"'));
+  const scanner = groups.find(g => g.includes('data-clanker-agent="scanner:octocat"'));
+  assert.ok(quality && scanner, 'both groups render');
+  assert.match(quality, /oc-clanker-group-header[^"]* drain-paused"/, 'the producer group row is drawn as drain-paused');
+  assert.match(quality, /data-pause-source="drain"/, 'the producer row carries the pause marker');
+  assert.ok(quality.includes('⏸'), 'the marker is a pause glyph');
+  assert.ok(quality.includes('paused by drain until HH:MM&lt;' + until + '&gt; (backlog at 400)'),
+    'the row says paused by drain, until when, and why');
+  assert.equal((quality.match(/data-pause-source="drain"/g) || []).length, 1, 'one marker per person and role, not one per instance');
+
+  assert.doesNotMatch(scanner, /data-pause-source="drain"/, 'a drainer is never marked');
+  assert.doesNotMatch(scanner, /oc-clanker-group-header[^"]* drain-paused"/, 'a drainer row is not dimmed');
+});
+
+test('the Clanker drain marker clears on the next render once the mark is gone', () => {
+  const held = render([{ login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1', pauseSource: 'drain' }]);
+  assert.match(held.body, /data-pause-source="drain"/);
+  assert.ok(held.body.includes('paused by drain until turned off'), 'a hold with no deadline says so');
+  const released = render([{ login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1' }]);
+  assert.doesNotMatch(released.body, /data-pause-source="drain"/, 'no marker without the mark');
+  assert.doesNotMatch(released.body, /drain-paused/, 'no dimming without the mark');
+});
+
+// The governor's cadence of a Clanker-run role (hivecommons/hive#26195): a
+// Clanker row shows the role's cadence, mode, next allowed time and why it is
+// waiting, the way a hive agent row shows its cadence.
+const CADENCE_WAITING = { role: 'quality', mode: 'busy', enforced: true, cadence: '30m', source: 'mode_cadence', due: false,
+  refusal: 'governor_cadence', reason: 'the governor cadence for role quality in busy mode is 30m', next_allowed_at: '2026-12-22T15:30:00Z',
+  last_turn: { turn_id: 'quality-1', started_at: '2026-12-22T15:00:00Z', status: 'running', issues_filed: 0, reported: true }, last_asked_at: '2026-12-22T15:10:00Z' };
+const CADENCE_PAUSED = { role: 'strategist', mode: 'surge', enforced: true, cadence: 'pause', source: 'mode_policy', paused: true, due: false,
+  refusal: 'governor_paused', reason: 'the governor pauses role strategist in surge mode', last_asked_at: '2026-12-22T15:10:00Z' };
+
+test('a Clanker row shows its role cadence, mode, next allowed time and why it waits', () => {
+  const roster = [
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1' },
+    { login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-2' },
+    { login: 'octocat', role: 'scanner', transport: 'relay', instanceId: 'c-1-1' },
+  ];
+  const out = render(roster, { status: { clankerRoleCadences: [CADENCE_WAITING] } });
+  const groups = out.body.split('<div class="oc-clanker-group"').slice(1);
+  const quality = groups.find(g => g.includes('data-clanker-agent="quality:octocat"'));
+  const scanner = groups.find(g => g.includes('data-clanker-agent="scanner:octocat"'));
+  assert.ok(quality && scanner, 'both groups render');
+  assert.match(quality, /oc-clanker-group-header[^"]* has-role-cadence"/, 'the row makes room for the cadence line');
+  assert.match(quality, /data-role-cadence="waiting"/);
+  assert.match(quality, /data-cadence-wait="governor_cadence"/);
+  assert.ok(quality.includes('30m in busy · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), 'cadence, mode and next allowed time');
+  assert.ok(quality.includes('Waiting: the governor cadence for role quality in busy mode is 30m'), 'the hover says why it waits');
+  assert.ok(quality.includes('Last turn: started HH:MM&lt;2026-12-22T15:00:00Z&gt;'), 'the hover names the last turn');
+  assert.equal((quality.match(/data-role-cadence=/g) || []).length, 1, 'one marker per person and role, not one per instance');
+
+  assert.doesNotMatch(scanner, /data-role-cadence=/, 'a role with no cadence entry carries no marker');
+  assert.doesNotMatch(scanner, /has-role-cadence/);
+});
+
+test('Drain mode wins over the cadence marker on a held Clanker row', () => {
+  const out = render([{ login: 'octocat', role: 'quality', transport: 'relay', instanceId: 'c-1-1', pauseSource: 'drain' }],
+    { status: { clankerRoleCadences: [CADENCE_WAITING] } });
+  assert.match(out.body, /data-pause-source="drain"/);
+  assert.doesNotMatch(out.body, /data-role-cadence=/, 'a drained row shows only the drain marker');
+});
+
+test('a role run as scheduled turns reads as scheduled, with its cadence, not as nobody running it', () => {
+  const status = {
+    clankerRoleCadences: [CADENCE_PAUSED],
+    unregisteredClankerRoles: [
+      { role: 'strategist', grantedLogins: ['octocat'], reason: 'no live relay and no presence heartbeat' },
+      { role: 'outreach', grantedLogins: ['octocat'], reason: 'no live relay and no presence heartbeat' },
+    ],
+  };
+  const out = render([], { status, snapshotOnly: true });
+  const rows = out.body.split('data-clanker-unregistered="').slice(1);
+  const strategist = rows.find(r => r.startsWith('strategist"'));
+  const outreach = rows.find(r => r.startsWith('outreach"'));
+  assert.ok(strategist && outreach, 'both roles are listed');
+  assert.match(strategist, /data-clanker-scheduled="1"/);
+  assert.ok(strategist.includes('scheduled turns'), 'a role the hive has heard from is scheduled');
+  assert.doesNotMatch(strategist, /no runner registered/);
+  assert.match(strategist, /data-role-cadence="paused"/);
+  assert.ok(strategist.includes('paused by governor in surge'), 'the row says the governor pauses it and in which mode');
+  assert.ok(strategist.includes('Waiting: the governor pauses role strategist in surge mode'), 'the hover carries the reason');
+
+  assert.ok(outreach.includes('no runner registered'), 'a role the hive never heard from is still a warning');
+  assert.doesNotMatch(outreach, /data-clanker-scheduled|data-role-cadence=/);
 });

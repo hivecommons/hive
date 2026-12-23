@@ -214,6 +214,8 @@ func TestLaneKindTable(t *testing.T) {
 		"sec-check":  Produces,
 		"redteam":    Produces,
 		"telemetry":  Produces,
+		"guide":      Produces,
+		"operations": Produces,
 		// drain
 		"scanner":       Resolves,
 		"scanner-2":     Resolves,
@@ -221,12 +223,10 @@ func TestLaneKindTable(t *testing.T) {
 		"adjudicator":   Resolves,
 		"dedupe":        Resolves,
 		"ci-maintainer": Resolves,
-		"operations":    Resolves,
 		// check
 		"reviewer":     Gates,
 		"final-review": Gates,
 		"supervisor":   Gates,
-		"guide":        Gates,
 		"not-an-agent": UnknownEffect,
 	}
 	for name, want := range cases {
@@ -242,12 +242,12 @@ func TestLaneKindTable(t *testing.T) {
 func TestEvaluateNeverPausesDrainOrCheckLanes(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := baseInput(now)
-	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "reviewer", "final-review", "supervisor"} {
 		in.Cadences[lane] = map[string]string{"surge": "15m", "busy": "1h"}
 	}
 	// Misconfigure every non-produce lane as a producer.
 	in.Effects = map[string]Effect{}
-	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "reviewer", "final-review", "supervisor"} {
 		in.Effects[lane] = Produces
 	}
 
@@ -256,7 +256,7 @@ func TestEvaluateNeverPausesDrainOrCheckLanes(t *testing.T) {
 		t.Fatal("expected a suggestion for the active produce lanes")
 	}
 	paused := pauseTargets(got.Changes)
-	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "operations", "reviewer", "final-review", "supervisor", "guide"} {
+	for _, lane := range []string{"scanner", "scanner-2", "scanner-3", "adjudicator", "dedupe", "ci-maintainer", "reviewer", "final-review", "supervisor"} {
 		if contains(paused, lane) {
 			t.Errorf("drain or check lane %q was recommended for pause: %v", lane, paused)
 		}
