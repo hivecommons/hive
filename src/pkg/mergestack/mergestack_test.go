@@ -2,6 +2,7 @@ package mergestack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
 	"slices"
@@ -24,13 +25,18 @@ type fakeForge struct {
 	conflict map[string]bool // "tree|head" that does not merge
 	// skew makes the real merge of a pull request land a tree other than
 	// the one a ref merge of the same head produced.
-	skew          map[int]bool
-	noPrediction  bool
+	skew         map[int]bool
+	noPrediction bool
+	unsupported  map[string]bool // heads the forge will not build
+	cancelled    []string
+	// fail makes a write fail, after a Build already created its branch.
+	fail          func() bool
 	seq           int
 	calls         map[string]int
-	prHeadPushes  int
 	mergedOnTrees []string
 }
+
+var errForge = errors.New("forge unavailable")
 
 func newFakeForge(t *testing.T) *fakeForge {
 	f := &fakeForge{t: t, trees: map[string]string{"c0": "T0"}, branches: map[string]string{"main": "c0"}, checks: map[string]CheckResult{},
@@ -53,33 +59,45 @@ func (f *fakeForge) BaseTip(_ context.Context, base string) (string, string, err
 	return c, f.trees[c], nil
 }
 
-func (f *fakeForge) CreateRef(_ context.Context, ref, commit string) error {
-	f.calls["create"]++
+func (f *fakeForge) Build(_ context.Context, ref, parent string, m Member) (Built, error) {
+	f.calls["build"]++
 	if _, taken := f.branches[ref]; taken {
-		return fmt.Errorf("ref %s exists", ref)
+		return Built{}, fmt.Errorf("ref %s exists", ref)
 	}
 	if !strings.HasPrefix(ref, DefaultRefPrefix+"/") {
 		f.t.Fatalf("the stack wrote ref %q outside its namespace", ref)
 	}
-	f.branches[ref] = commit
-	return nil
+	if m.Method != MethodSquash && m.Method != MethodMerge {
+		f.t.Fatalf("member %+v built with no merge method", m)
+	}
+	below := f.trees[parent]
+	if f.conflict[below+"|"+m.Head] {
+		return Built{Refused: "does not merge cleanly", Conflict: true}, nil
+	}
+	if f.unsupported[m.Head] {
+		return Built{Refused: "changes a workflow file"}, nil
+	}
+	c := f.commit(mergedTree(below, m.Head))
+	f.branches[ref] = c
+	if f.fail != nil && f.fail() {
+		return Built{}, errForge // the ref exists, and the caller never hears of its commit
+	}
+	return Built{Commit: c, Tree: f.trees[c]}, nil
 }
 
-func (f *fakeForge) Merge(_ context.Context, ref, head string, _ int) (string, string, bool, error) {
-	f.calls["merge"]++
-	below := f.trees[f.branches[ref]]
-	if f.conflict[below+"|"+head] {
-		return "", "", true, nil
-	}
-	c := f.commit(mergedTree(below, head))
-	f.branches[ref] = c
-	return c, f.trees[c], false, nil
+func (f *fakeForge) CancelRuns(_ context.Context, commit string) error {
+	f.calls["cancel"]++
+	f.cancelled = append(f.cancelled, commit)
+	return nil
 }
 
 func (f *fakeForge) DeleteRef(_ context.Context, ref string) error {
 	f.calls["delete"]++
 	if ref == "main" || !strings.HasPrefix(ref, DefaultRefPrefix+"/") {
 		f.t.Fatalf("the stack deleted %q", ref)
+	}
+	if f.fail != nil && f.fail() {
+		return errForge
 	}
 	delete(f.branches, ref)
 	return nil
@@ -160,7 +178,7 @@ func newHarness(t *testing.T, members int) *harness {
 	h.e = &Engine{Forge: h.f, Store: &MemoryStore{}, Now: func() time.Time { return h.now }}
 	for n := 1; n <= members; n++ {
 		h.f.heads[n] = fmt.Sprintf("h%d", n)
-		h.ready = append(h.ready, Member{Number: n, Head: h.f.heads[n]})
+		h.ready = append(h.ready, Member{Number: n, Head: h.f.heads[n], Method: MethodSquash})
 	}
 	return h
 }
@@ -172,6 +190,23 @@ func (h *harness) advance() ([]Status, []Event) {
 		h.t.Fatal(err)
 	}
 	return statuses, events
+}
+
+// restart is a new hive process: only the ledger survives.
+func (h *harness) restart() {
+	store := h.e.Store
+	if f, ok := store.(*FileStore); ok {
+		store = &FileStore{Dir: f.Dir}
+	}
+	h.e = &Engine{Forge: h.f, Store: store, Now: h.e.Now}
+}
+
+// try is a pass that may fail on a forge error, as a real one does.
+func (h *harness) try() {
+	h.t.Helper()
+	if _, _, err := h.e.Advance(context.Background(), "acme/widget:main", "main", h.ready, h.policy); err != nil && !errors.Is(err, errForge) {
+		h.t.Fatal(err)
+	}
 }
 
 func (h *harness) stack() Stack {
@@ -190,11 +225,21 @@ func (h *harness) setChecks(number int, res CheckResult) {
 	h.t.Fatalf("#%d has no slot", number)
 }
 
+func (h *harness) mayMerge(number int, head string) (string, error) {
+	method := MethodSquash
+	for _, m := range h.ready {
+		if m.Number == number {
+			method = m.Method
+		}
+	}
+	return h.e.MayMerge(context.Background(), "acme/widget:main", "main", Member{Number: number, Head: head, Method: method}, h.policy.RequiredChecks)
+}
+
 // merge merges number the way the lane does: only when MayMerge allows it,
 // and it asserts the invariant on the tree that landed.
 func (h *harness) merge(number int) string {
 	h.t.Helper()
-	why, err := h.e.MayMerge(context.Background(), "acme/widget:main", "main", number, h.f.heads[number], h.policy.RequiredChecks)
+	why, err := h.mayMerge(number, h.f.heads[number])
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -261,11 +306,11 @@ func TestStackMergesEveryProvenMemberInOneCycle(t *testing.T) {
 	}
 	h.advance()
 	st := h.stack()
-	if st.Metrics != (Metrics{RefsBuilt: 3, Merged: 3}) || len(h.f.refs()) != 0 || h.f.prHeadPushes != 0 {
-		t.Fatalf("metrics %+v, refs left %v, pull request heads pushed %d", st.Metrics, h.f.refs(), h.f.prHeadPushes)
+	if st.Metrics != (Metrics{Rounds: 1, RefsBuilt: 3, Merged: 3}) || len(h.f.refs()) != 0 {
+		t.Fatalf("metrics %+v, refs left %v", st.Metrics, h.f.refs())
 	}
-	if h.f.calls["create"] != 3 || h.f.calls["merge"] != 3 || h.f.calls["delete"] != 3 {
-		t.Fatalf("forge writes %v, want one create, one merge and one delete per member", h.f.calls)
+	if h.f.calls["build"] != 3 || h.f.calls["delete"] != 3 || h.f.calls["cancel"] != 0 {
+		t.Fatalf("forge writes %v, want one build and one delete per member", h.f.calls)
 	}
 }
 
@@ -367,7 +412,7 @@ func TestStackMemberHeadMoveInvalidatesFromThatMember(t *testing.T) {
 	h.advance()
 	before := h.stack()
 	h.f.heads[2] = "h2b"
-	if why, _ := h.e.MayMerge(context.Background(), "acme/widget:main", "main", 2, "h2b", h.policy.RequiredChecks); why == "" {
+	if why, _ := h.mayMerge(2, "h2b"); why == "" {
 		t.Fatal("a moved head was allowed to merge")
 	}
 	h.ready[1].Head = "h2b"
@@ -389,7 +434,7 @@ func TestStackMemberHeadMoveInvalidatesFromThatMember(t *testing.T) {
 }
 
 // A required check that is not reported on the ref is no proof: no merge, a
-// visible reason, and past the timeout the member is not stacked at that head.
+// visible reason, and past the timeout stacking pauses on the base.
 func TestStackMissingRequiredCheckBlocksTheMerge(t *testing.T) {
 	h := newHarness(t, 2)
 	h.advance()
@@ -401,10 +446,20 @@ func TestStackMissingRequiredCheckBlocksTheMerge(t *testing.T) {
 	if why := h.merge(1); why != "ref-not-proven" {
 		t.Fatalf("merged without a proof, or refused for %q", why)
 	}
+	// Past the timeout the base goes without a stack for a while: a check
+	// that never reports is the repository's setup, and trying every member
+	// in turn would spend a CI run on each.
 	h.now = h.now.Add(DefaultProofTimeout)
 	statuses, events := h.advance()
-	if got := states(statuses); got != "#1:unproven@0 #2:testing@1" || !strings.Contains(kinds(events), "exclude#1") {
+	if got := states(statuses); got != "#1:paused@0 #2:paused@0" || !strings.Contains(statuses[0].Check, "test") || !strings.Contains(kinds(events), "pause#1") {
 		t.Fatalf("past the timeout: %s (%s)", got, kinds(events))
+	}
+	if refs := h.f.refs(); len(refs) != 0 || len(h.f.cancelled) != 2 {
+		t.Fatalf("refs %v left, cancelled %v", refs, h.f.cancelled)
+	}
+	h.now = h.now.Add(PauseAfterNoProof)
+	if got := states(first(h.advance())); got != "#1:testing@1 #2:testing@2" {
+		t.Fatalf("after the pause: %s", got)
 	}
 	// With no checks to prove with, nothing is built at all.
 	h2 := newHarness(t, 2)
@@ -437,14 +492,14 @@ func TestStackRefusesAMergeThatWouldLandAnotherTree(t *testing.T) {
 	// The merge of #2 lands a different tree than tested, behind our back:
 	// the next pass sees the base differ and voids what is left.
 	h.f.heads[3] = "h3"
-	h.ready = append(h.ready, Member{Number: 3, Head: "h3"})
+	h.ready = append(h.ready, Member{Number: 3, Head: "h3", Method: MethodSquash})
 	h.advance()
 	h.f.mergePR(2) // not through MayMerge
 	h.f.outsideMerge("x")
 	_ = h.e.NoteMerged(context.Background(), "acme/widget:main", 2)
 	h.ready = slices.DeleteFunc(h.ready, func(m Member) bool { return m.Number == 2 })
 	_, events := h.advance()
-	if len(events) == 0 || events[0].Kind != "discard" || !strings.Contains(events[0].Detail, "base-differs-from-tested-tree-after-#2") {
+	if len(events) == 0 || events[0].Kind != "mismatch" || !strings.Contains(events[0].Detail, "base-differs-from-tested-tree-after-#2") {
 		t.Fatalf("a base that differs from the tested tree after a merge was not flagged: %+v", events)
 	}
 }
@@ -468,29 +523,39 @@ func TestStackDepthOrderAndConflicts(t *testing.T) {
 	if got := states(statuses); got != "#1:testing@1 #2:conflict@0 #3:testing@2" {
 		t.Fatalf("conflict: %s", got)
 	}
-	creates := h2.f.calls["create"]
+	builds := h2.f.calls["build"]
 	h2.advance()
-	if h2.f.calls["create"] != creates {
+	if h2.f.calls["build"] != builds {
 		t.Fatal("a conflicting member was rebuilt every pass")
 	}
 }
 
-// Property: over random stacks, check results, pushes, outside merges and
-// merge attempts in any order, no pull request merges unless the tree the
+// Property: over random stacks, check results, pushes, outside merges, merge
+// method changes, failing forge writes, restarts and merge attempts in any
+// order, no pull request merges unless the tree the
 // base has afterwards passed the required checks (harness.merge asserts it),
 // every ready member that keeps passing merges in the end, and no ref is
 // left behind.
 func TestStackNeverMergesAnUntestedTree(t *testing.T) {
-	for seed := int64(1); seed <= 60; seed++ {
+	for seed := int64(1); seed <= 200; seed++ {
 		rng := rand.New(rand.NewSource(seed))
 		h := newHarness(t, 2+rng.Intn(6))
 		h.policy.Depth = 1 + rng.Intn(4)
 		h.policy.RetryFailedOnce = rng.Intn(2) == 0
-		merged, next := 0, 100
+		merged, next, prove := 0, 100, seed%10 == 0
+		if prove {
+			// Every tenth run the forge fails one write in eight.
+			h.f.fail = func() bool { return rng.Intn(8) == 0 }
+		}
 		for step := 0; step < 400 && len(h.ready) > 0; step++ {
-			switch op := rng.Intn(20); {
+			switch op := rng.Intn(22); {
 			case op < 8:
-				h.advance()
+				h.try()
+			case op == 20: // the hive restarts: only the ledger survives
+				h.restart()
+			case op == 21: // a label changes how a member merges
+				i := rng.Intn(len(h.ready))
+				h.ready[i].Method = []string{MethodSquash, MethodMerge}[rng.Intn(2)]
 			case op < 14: // CI reports on a ref
 				if st := h.stack(); len(st.Slots) > 0 {
 					s := st.Slots[rng.Intn(len(st.Slots))]
@@ -520,6 +585,7 @@ func TestStackNeverMergesAnUntestedTree(t *testing.T) {
 			}
 		}
 		// Quiet end: everything left passes, and the queue drains.
+		h.f.fail = nil
 		for round := 0; round < 200 && len(h.ready) > 0; round++ {
 			h.advance()
 			for _, s := range h.stack().Slots {
@@ -532,7 +598,7 @@ func TestStackNeverMergesAnUntestedTree(t *testing.T) {
 			}
 			// Whoever was ejected at its head gets a new one, as an author would push.
 			for i, m := range h.ready {
-				if x, ok := h.stack().Excluded[m.Number]; ok && !x.Conflict {
+				if x, ok := h.stack().Excluded[m.Number]; ok && x.Kind != StateConflict {
 					next++
 					h.ready[i].Head = fmt.Sprintf("p%d", next)
 					h.f.heads[m.Number] = h.ready[i].Head
@@ -546,7 +612,7 @@ func TestStackNeverMergesAnUntestedTree(t *testing.T) {
 		if refs := h.f.refs(); len(refs) != 0 {
 			t.Fatalf("seed %d: refs left behind: %v", seed, refs)
 		}
-		if st := h.stack(); st.Metrics.Merged != merged || st.Metrics.RefsBuilt < merged {
+		if st := h.stack(); st.Metrics.Merged != merged || st.Metrics.RefsBuilt < merged || st.Metrics.HeadsPushed != 0 {
 			t.Fatalf("seed %d: metrics %+v for %d merges", seed, st.Metrics, merged)
 		}
 	}
@@ -566,15 +632,111 @@ func TestStackDiscardAndMergeNotVisibleYet(t *testing.T) {
 	if _, events := h.advance(); len(events) != 0 {
 		t.Fatalf("a merge not visible yet discarded the stack: %+v", events)
 	}
-	if why, _ := h.e.MayMerge(context.Background(), "acme/widget:main", "main", 2, "h2", h.policy.RequiredChecks); why != "base-tree-is-not-the-tree-the-ref-was-built-on" {
+	if why, _ := h.mayMerge(2, "h2"); why != "base-tree-is-not-the-tree-the-ref-was-built-on" {
 		t.Fatalf("#2 allowed before the merge ahead is visible: %q", why)
 	}
 	h.now = h.now.Add(MergeVisibleWithin)
-	if _, events := h.advance(); len(events) == 0 || events[0].Kind != "discard" {
+	if _, events := h.advance(); len(events) == 0 || events[0].Kind != "mismatch" {
 		t.Fatalf("a merge that never showed kept the stack: %+v", events)
 	}
 	events, err := h.e.Discard(context.Background(), "acme/widget:main", "setting-off")
 	if err != nil || len(events) != 1 || len(h.f.refs()) != 0 || len(h.stack().Slots) != 0 {
 		t.Fatalf("discard: %+v %v refs=%v", events, err, h.f.refs())
+	}
+}
+
+// An ejected member that leaves the line and comes back at the same head is
+// still ejected: it must not buy the same failing CI run again.
+func TestStackRemembersAnEjectionWhileTheMemberIsAway(t *testing.T) {
+	h := newHarness(t, 1)
+	h.advance()
+	h.setChecks(1, CheckResult{State: ChecksFailed, Check: "test"})
+	h.advance()
+	away := h.ready
+	h.ready = nil
+	h.advance()
+	h.ready = away
+	if got := states(first(h.advance())); got != "#1:ejected@0" || h.f.calls["build"] != 1 {
+		t.Fatalf("came back as %s after %d builds", got, h.f.calls["build"])
+	}
+}
+
+// A hive that stops, or loses the forge, between creating a ref and recording
+// it deletes the ref on its next pass.
+func TestStackDeletesARefItNeverRecorded(t *testing.T) {
+	h := newHarness(t, 1)
+	h.e.Store = &FileStore{Dir: t.TempDir()}
+	h.f.fail = func() bool { return true }
+	h.try()
+	if len(h.f.refs()) != 1 || len(h.stack().Doomed) != 1 {
+		t.Fatalf("setup: refs %v, ledger %+v", h.f.refs(), h.stack())
+	}
+	orphan := h.f.refs()[0]
+	h.f.fail = nil
+	h.restart()
+	h.advance()
+	if refs := h.f.refs(); len(refs) != 1 || refs[0] == orphan || len(h.stack().Doomed) != 0 {
+		t.Fatalf("refs %v (orphan %s), ledger %+v", refs, orphan, h.stack())
+	}
+}
+
+// Proofs survive a restart: the next member merges without another build.
+func TestStackLedgerSurvivesARestart(t *testing.T) {
+	h := newHarness(t, 2)
+	h.e.Store = &FileStore{Dir: t.TempDir()}
+	h.advance()
+	h.setChecks(1, CheckResult{State: ChecksGreen})
+	h.setChecks(2, CheckResult{State: ChecksGreen})
+	h.advance()
+	h.restart()
+	for n := 1; n <= 2; n++ {
+		if why := h.merge(n); why != "" {
+			t.Fatalf("#%d refused after the restart: %s", n, why)
+		}
+	}
+	if h.f.calls["build"] != 2 {
+		t.Fatalf("%d builds, want 2", h.f.calls["build"])
+	}
+	if keys, err := h.e.Store.Keys("acme/widget:"); err != nil || !slices.Equal(keys, []string{"acme/widget:main"}) {
+		t.Fatalf("keys %v %v", keys, err)
+	}
+}
+
+// A member the forge will not build at all is left out, the ones behind it
+// are not held up, and another merge method voids a proof.
+func TestStackUnsupportedMemberAndMethodChange(t *testing.T) {
+	h := newHarness(t, 2)
+	h.f.unsupported = map[string]bool{"h1": true}
+	if got := states(first(h.advance())); got != "#1:unsupported@0 #2:testing@1" {
+		t.Fatalf("got %s", got)
+	}
+	h.setChecks(2, CheckResult{State: ChecksGreen})
+	h.advance()
+	h.ready[1].Method = MethodMerge
+	if why := h.merge(2); why != "merge-method-differs-from-the-ref" {
+		t.Fatalf("merged by another method than tested: %q", why)
+	}
+	if _, events := h.advance(); kinds(events) != "discard#2 build#2" {
+		t.Fatalf("events %s", kinds(events))
+	}
+}
+
+// A proof withdrawn after it was recorded does not stand, and a proven front
+// that its lane never merges gives way to the members behind it.
+func TestStackWithdrawnProofAndStalledFront(t *testing.T) {
+	h := newHarness(t, 2)
+	h.advance()
+	h.setChecks(1, CheckResult{State: ChecksGreen})
+	h.setChecks(2, CheckResult{State: ChecksGreen})
+	h.advance()
+	h.setChecks(1, CheckResult{State: ChecksPending})
+	if why := h.merge(1); why != "ref-checks-no-longer-green" || h.stack().Slots[0].Proven {
+		t.Fatalf("withdrawn proof: %q, %+v", why, h.stack().Slots[0])
+	}
+	h.setChecks(1, CheckResult{State: ChecksGreen})
+	h.advance()
+	h.now = h.now.Add(DefaultProofTimeout)
+	if got := states(first(h.advance())); got != "#1:stalled@0 #2:testing@1" {
+		t.Fatalf("stalled front: %s", got)
 	}
 }
