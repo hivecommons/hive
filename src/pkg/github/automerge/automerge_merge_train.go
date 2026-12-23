@@ -3,7 +3,6 @@ package automerge
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -40,16 +39,6 @@ import (
 //
 // Train state (attempt counters, last merged front, transition log
 // signatures) is in-memory per process; a restart simply re-plans.
-
-// MergeTrainPolicy is the live auto_merge.merge_train.* policy.
-type MergeTrainPolicy struct {
-	Enabled           bool
-	MaxRebaseAttempts int
-}
-
-// DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
-// on, two rebase attempts per PR per front (config.DefaultMergeTrainMaxRebaseAttempts).
-var DefaultMergeTrainPolicy = MergeTrainPolicy{Enabled: true, MaxRebaseAttempts: 2}
 
 // RebaseRequest names the PR the merge train wants rebased onto its base.
 type RebaseRequest struct {
@@ -652,7 +641,7 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 		}
 		// The hive's own base update of the seated head keeps the seat
 		// (hivecommons/hive#26252); any other head move gives it up.
-		carried := mergeTrainSeatCarried(seat, m.HeadSHA, seatNow)
+		carried := mergeTrainSeatCarriedWithin(seat, m.HeadSHA, seatNow, c.mergeTrainRefreshedSeatWindow())
 		if seat.sha == m.HeadSHA || carried {
 			m.SeatedSince = seat.since
 		}
@@ -888,86 +877,6 @@ func (c *Engine) mergeTrainFront(ctx context.Context, plan *mergeTrainPlan, pr *
 	return mergeTrainFrontReason(g, prstage.MergeTrainStateRebasing, attempt, policy.MaxRebaseAttempts), true
 }
 
-// mergeTrainAfterFrontMerge runs right after a train's front merged: every
-// sibling is read back and, as GitHub now reports it, updated (behind) or
-// sent for a rebase (dirty, within the loop guard). A sibling GitHub has
-// not re-evaluated yet (unknown) is left to the next pass, which replans,
-// and a dependency bot's branch is left to the bot.
-func (c *Engine) mergeTrainAfterFrontMerge(ctx context.Context, plan *mergeTrainPlan, front int) {
-	if plan == nil {
-		return
-	}
-	g, ok := plan.group(front)
-	if !ok || g.Front() != front {
-		return
-	}
-	c.noteMergeTrainFrontMerged(plan.owner, plan.repo, g.Base, front)
-	policy := c.mergeTrainPolicyNow()
-	for _, n := range g.Siblings() {
-		live, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:automerge_merge_train"), plan.owner, plan.repo, n)
-		if err != nil {
-			if !isGitHubStatus(err, http.StatusNotFound) {
-				c.warn("merge train: could not read sibling after the front merged", "repo", plan.displayRepo, "pr", n, "front", front, "error", err)
-			}
-			continue
-		}
-		if !strings.EqualFold(live.GetState(), "open") {
-			continue
-		}
-		state := strings.ToLower(strings.TrimSpace(live.GetMergeableState()))
-		head := live.GetHead().GetSHA()
-		if (state == "behind" || mergeTrainDirty(state)) && c.leaveBaseSyncToDependencyBot(plan.displayRepo, plan.owner, plan.repo, live, "merge-train") {
-			continue
-		}
-		switch {
-		case state == "behind":
-			if c.requireCurrentBaseFor(plan.owner + "/" + plan.repo) {
-				continue // the next admitted preparation front owns its refresh
-			}
-			// Queue-aware base sync (#22646): on a queue-gated base the
-			// merge queue re-tests on the current base, so the sibling's
-			// base sync would only restart its CI.
-			if d, skip := c.skipBaseSyncForPR(ctx, plan.owner, plan.repo, n, g.Base, state); skip {
-				c.info("merge train: sibling base sync skipped; "+d.Reason, "repo", plan.displayRepo, "pr", n, "front", front)
-				continue
-			}
-			if err := c.executeUpdateBranchEffect(ctx, plan.owner, plan.repo, n, head, "merge-train:front-merged#"+strconv.Itoa(front)); err != nil {
-				switch classifyUpdateBranchError(err, c.isForkPR(live)) {
-				case updateBranchUpToDate:
-				case updateBranchConflict:
-					c.mergeTrainRequestSiblingRebase(ctx, plan, g, live, front, policy)
-				default:
-					c.warn("merge train: update-branch failed on sibling", "repo", plan.displayRepo, "pr", n, "front", front, "error", err)
-				}
-				continue
-			}
-			c.info("merge train: sibling branch updated after the front merged", "repo", plan.displayRepo, "pr", n, "front", front)
-		case mergeTrainDirty(state):
-			c.mergeTrainRequestSiblingRebase(ctx, plan, g, live, front, policy)
-		}
-	}
-}
-
-func (c *Engine) mergeTrainRequestSiblingRebase(ctx context.Context, plan *mergeTrainPlan, g *mergeTrainGroup, live *gh.PullRequest, front int, policy MergeTrainPolicy) {
-	n := live.GetNumber()
-	if c.rebaseResolver == nil {
-		return
-	}
-	if c.mergeTrainAttempts(plan.owner, plan.repo, n, front) >= policy.MaxRebaseAttempts {
-		return
-	}
-	attempt := c.bumpMergeTrainAttempts(plan.owner, plan.repo, n, front)
-	if c.hotspotRecorder != nil {
-		c.hotspotRecorder.RecordConflict(plan.owner+"/"+plan.repo, n, mergeTrainSharedFiles(g, n))
-	}
-	req := RebaseRequest{Repo: plan.owner + "/" + plan.repo, Number: n, Base: g.Base, Head: live.GetHead().GetRef(), HeadSHA: live.GetHead().GetSHA(), Front: front, Attempt: attempt, MaxAttempts: policy.MaxRebaseAttempts, Lane: plan.lane}
-	if err := c.rebaseResolver.RequestRebase(ctx, req); err != nil {
-		c.warn("merge train: rebase request failed on sibling", "repo", plan.displayRepo, "pr", n, "front", front, "attempt", attempt, "error", err)
-		return
-	}
-	c.info("merge train: rebase requested for sibling after the front merged", "repo", plan.displayRepo, "pr", n, "front", front, "attempt", attempt, "max_attempts", policy.MaxRebaseAttempts)
-}
-
 // mergeTrainSharedFiles returns the overlap files the member itself
 // touches — the paths a conflict on it can be blamed on.
 func mergeTrainSharedFiles(g *mergeTrainGroup, number int) []string {
@@ -1134,7 +1043,7 @@ func (c *Engine) mergeTrainSettleSeats(lane, owner, repo, displayRepo string, pr
 		sha := g.members[n].HeadSHA
 		if seat, ok := c.mergeTrainSeats[key]; !ok || seat.sha != sha {
 			next := mergeTrainSeat{sha: sha, since: now}
-			if ok && mergeTrainSeatCarried(seat, sha, now) {
+			if ok && mergeTrainSeatCarriedWithin(seat, sha, now, c.mergeTrainRefreshedSeatWindow()) {
 				// The hive's refresh moved the head: the seat follows it
 				// and keeps its place (hivecommons/hive#26252).
 				next.since, next.refreshedFrom, next.refreshedAt = seat.since, seat.refreshedFrom, seat.refreshedAt
