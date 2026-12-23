@@ -36,6 +36,13 @@ const (
 	// reviewerLaneAlertSeverity is a warning, not an error: reviews still
 	// happen, just slower than the queue deserves.
 	reviewerLaneAlertSeverity = "warning"
+	// reviewerLaneWaitStaleAfter bounds how old a wait record's LastAt may be
+	// before the banner ignores it. The planner refreshes LastAt every cycle
+	// and drops the record on the next one it runs; if the planner stops
+	// (review gate paused or drained, spoke down) the state file keeps the
+	// last records, and without this bound the banner would stay raised with
+	// a growing "waited up to" figure for waits that are no longer live.
+	reviewerLaneWaitStaleAfter = 30 * time.Minute
 )
 
 // reviewerLaneAlertNow is the banner's clock; a var so tests can pin time.
@@ -55,7 +62,7 @@ func (s *Server) reconcileReviewerLaneAlert() {
 		s.ClearSystemAlert(reviewerLaneWaitingAlertID)
 		return
 	}
-	waits := starvedReviewerWaits(state.Waits)
+	waits := starvedReviewerWaits(state.Waits, now)
 	if len(waits) == 0 {
 		s.ClearSystemAlert(reviewerLaneWaitingAlertID)
 		return
@@ -74,10 +81,15 @@ func (s *Server) reconcileReviewerLaneAlert() {
 // parallel-slot budget, is the bottleneck: heads left waiting for a free
 // reviewer at or past ReviewWaitStarvationCycles consecutive cycles — the
 // same threshold whose queue promotion already calls a head starved.
-func starvedReviewerWaits(records []review.ReviewWaitRecord) []review.ReviewWaitRecord {
+// Records whose LastAt is older than reviewerLaneWaitStaleAfter are skipped:
+// a frozen dispatch state must not keep the banner raised.
+func starvedReviewerWaits(records []review.ReviewWaitRecord, now time.Time) []review.ReviewWaitRecord {
 	var out []review.ReviewWaitRecord
 	for _, w := range records {
 		if w.Reason != review.ReviewWaitNoFreeReviewer || w.Cycles < review.ReviewWaitStarvationCycles {
+			continue
+		}
+		if !w.LastAt.IsZero() && now.Sub(w.LastAt) > reviewerLaneWaitStaleAfter {
 			continue
 		}
 		out = append(out, w)
@@ -123,7 +135,7 @@ func (s *Server) reviewerLaneSnapshot() reviewerLaneCapacity {
 	}
 	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
 		if st := s.deps.ReviewerAutoscaleStatus(); st.Enabled {
-			lane.AutoscaleOn = true
+			lane.AutoscaleOn = st.Max > 0
 			lane.Max = st.Max
 			lane.Replicas = st.Current
 		}
@@ -134,7 +146,8 @@ func (s *Server) reviewerLaneSnapshot() reviewerLaneCapacity {
 // reviewerLaneBelowAutoscaleMax reports whether the autoscaler is on and the
 // lane is still below its max, so it can absorb the backlog by growing. A
 // fixed pool (autoscale off, or no autoscaler attached) never grows by
-// itself and always answers false.
+// itself and always answers false. A non-positive Max is an unconfigured
+// ceiling, not "at max": the banner then falls back to the fixed-pool text.
 func (s *Server) reviewerLaneBelowAutoscaleMax() bool {
 	if s.deps == nil || s.deps.ReviewerAutoscaleStatus == nil {
 		return false

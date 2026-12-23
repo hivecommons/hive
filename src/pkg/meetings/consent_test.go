@@ -189,29 +189,7 @@ func TestConsentTransientThenConfirmed(t *testing.T) {
 	q := &confirmingQuorum{fakeQuorum: newFakeQuorum(), confirmEr: []error{nl, nil}}
 	m, mt := liveTeams(t, q, false)
 	eventually(t, "consent error", func() bool { got, _ := m.Get(mt.ID); return got.ConsentError != "" })
-	// Each line is a chance to retry; feed lines until the retry lands rather
-	// than relying on one event arriving at the right moment (flaked under
-	// -race in CI).
-	ch := q.stream("q1")
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		for i := 0; i < 200; i++ {
-			select {
-			case ch <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}:
-			case <-done:
-				return
-			case <-time.After(time.Second):
-				return
-			}
-			// Pace the feed, but stop at once when the test is done.
-			select {
-			case <-done:
-				return
-			case <-time.After(5 * time.Millisecond):
-			}
-		}
-	}()
+	q.stream("q1") <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}
 	eventually(t, "consent", func() bool { got, _ := m.Get(mt.ID); return got.ConsentPostedAt != nil })
 	if got, _ := m.Get(mt.ID); got.ConsentVia != ConsentViaChat || got.ConsentError != "" || got.State != StateLive {
 		t.Fatalf("meeting %+v", got)

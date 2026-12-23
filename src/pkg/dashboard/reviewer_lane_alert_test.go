@@ -162,3 +162,39 @@ func TestReviewerLaneAlertQuietWithoutDispatchState(t *testing.T) {
 		t.Fatalf("banner raised without dispatch state: %+v", a)
 	}
 }
+
+// A frozen dispatch state (planner stopped) keeps its wait records; the
+// banner ignores records whose LastAt is stale instead of staying raised.
+func TestReviewerLaneAlertIgnoresStaleWaitRecords(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	waits := starvedReviewerWaitsFixture(now)
+	for i := range waits {
+		waits[i].LastAt = now.Add(-reviewerLaneWaitStaleAfter - time.Minute)
+	}
+	s := reviewerLaneTestServer(t, now, reviewerLaneTestConfig(1), review.DispatchState{Waits: waits}, nil)
+
+	s.reconcileReviewerLaneAlert()
+	if a := systemAlertByID(s, reviewerLaneWaitingAlertID); a != nil {
+		t.Fatalf("banner raised from stale wait records: %+v", a)
+	}
+}
+
+// Autoscale enabled with an unset (zero) max is not "at max": the banner
+// must not claim "N of 0 replicas".
+func TestReviewerLaneAlertAutoscaleZeroMaxFallsBackToFixedPool(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	s := reviewerLaneTestServer(t, now, reviewerLaneTestConfig(1),
+		review.DispatchState{Waits: starvedReviewerWaitsFixture(now)}, nil)
+	s.deps.ReviewerAutoscaleStatus = func() autoscale.Status {
+		return autoscale.Status{Enabled: true, Max: 0, Current: 1}
+	}
+
+	s.reconcileReviewerLaneAlert()
+	a := systemAlertByID(s, reviewerLaneWaitingAlertID)
+	if a == nil {
+		t.Fatal("banner not raised")
+	}
+	if strings.Contains(a.Message, "of 0 replicas") || !strings.Contains(a.Message, "fixed pool") {
+		t.Errorf("unexpected message: %s", a.Message)
+	}
+}
