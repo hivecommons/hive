@@ -100,9 +100,10 @@ func (s *Server) markAuthenticated(next http.Handler) http.Handler {
 // withRequestLog records each request once it has been served. With no
 // request log open it returns next unchanged.
 //
-// Each request also runs under one "dashboard.request" span
-// (hivecommons/hive#26076): a no-op unless tracing.Init installed a real
-// TracerProvider, so the disabled case is byte-for-byte the log of today.
+// Each request also runs under one "dashboard.request" span, started only
+// while the request log is open (hivecommons/hive#26076): a no-op unless
+// tracing.Init installed a real TracerProvider, so the disabled case is
+// byte-for-byte the log of today.
 // The span carries the request's method, path and final status, and any span
 // started while serving (GitHub REST calls, governor work) parents to it
 // through the derived context. When the span was sampled, the record carries
