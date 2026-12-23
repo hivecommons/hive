@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.394.0)
+
+### Added
+
+- The dashboard now raises a `reviewer-lane-waiting` system alert when PR heads the review planner counts as starved wait for a free reviewer and the lane cannot grow on its own — a fixed pool, or an autoscaled lane at its `max`. The banner names how many PRs have waited and for how long, and the exact remedy: `agents.<reviewer>.replicas` or `review.reviewers.autoscale` for a fixed pool, `review.reviewers.autoscale.max` at the ceiling ([#26493](https://github.com/hivecommons/hive/issues/26493)). Hours-long review queues on a single-reviewer hive used to surface only as Info lines in spoke logs, so an operator measured a five-hour queue by hand and filed a bug to ask whether a second reviewer lane was even possible; the scaling knobs existed all along, and the banner now puts that answer on the dashboard at the moment they are needed.
+
+### Changed
+
+- **Merge train order reads priority items** ([#26438](https://github.com/hivecommons/hive/issues/26438)). Among the ready pull requests waiting on a base, one that is a priority item under `hub.priority_items` (starred by a user whose role counts, carrying a high-priority label, or closing an open issue that is itself a priority item) now takes the refresh slot, a stack seat and a stranded-queue turn before an ordinary one. Before, the merge train gave every pull request the same class and ordered by age alone, so a pull request the hive handed out first still merged last. With `hub.priority_items.enabled: false` the order is unchanged. The train has no `ordinary_after` guard yet.
+
+## 2026-12-23 (v6.393.0)
+
+### Added
+
+- The Activity Monitor opens in a Simple view: each row shows one lit chevron, the item's real age, and "Needs decision" with Approve and Let hive decide only when your answer is what it waits for; today's rows are one click away as Detailed. The server settles contradicting signals once per row, so "Your turn" lists only rows you can decide, and counts what it had to settle ([#26566](https://github.com/hivecommons/hive/issues/26566)).
+
+### Fixed
+
+- The Activity monitor no longer says `New · waiting for the stage-label pass (→ 010 actionable), then the scanner` for an issue the hive marked `hive/likely-done`: the stage engine leaves such an issue without a stage on purpose, so that pass never places it. The row now reads `Likely done · a merged PR awaits confirmation — close it, or say what is left`, names the maintainer as its actor, no longer leads the board, and carries a decision whose lead is **Close as completed** (with *Say what is left…* recording the maintainer's direction), so the ask the caption makes has its inline answer ([#26579](https://github.com/hivecommons/hive/issues/26579)).
+
 ## 2026-12-23 (v6.392.0)
 
 ### Added
