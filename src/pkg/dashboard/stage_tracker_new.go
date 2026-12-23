@@ -127,7 +127,9 @@ func stageTrackerLikelyDoneIssue(it StageTrackerItem) bool {
 // calling new because the hive marked its issue likely done: the row that
 // would read 000-new without the label. A held, blocked, covered, staged
 // or sidelined row keeps its own caption. The actor is the maintainer:
-// closing the issue, or saying what is left, is a person's move.
+// closing the issue, or saying what is left, is a person's move, so the
+// row also carries the marker (it.likelyDone) the decision dispatch reads
+// to give it that lead (decisionForLikelyDoneIssue).
 func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
 	if it == nil || !stageTrackerLikelyDoneIssue(*it) {
 		return
@@ -138,6 +140,7 @@ func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
 		return
 	}
 	it.Caption, it.Actor = stageTrackerLikelyDoneCaption, StageTrackerMoverMaintainer
+	it.likelyDone = true
 }
 
 // applyStageTrackerIssueNew stamps an issue row's pre-stage narration: the
@@ -148,6 +151,28 @@ func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
 func applyStageTrackerIssueNew(it *StageTrackerItem, hasRec bool, filter *config.IssueFilterConfig, governor FrontendGovernor, sweep automerge.SweepState, now time.Time) {
 	applyStageTrackerNew(it, stageTrackerNewState(*it, hasRec, filter, governor, sweep, now))
 	applyStageTrackerLikelyDone(it, hasRec)
+}
+
+// decisionForLikelyDoneIssue is the popover of the row
+// applyStageTrackerLikelyDone captioned (hivecommons/hive#26579): the hive
+// marked the issue likely done and left it without a stage on purpose, so
+// the maintainer's move — close it, or say what is left — leads, one click,
+// exactly as a churn-withheld issue's does (decisionForIssueChurn). It
+// lives here, beside the caption it answers, rather than in
+// stage_tracker_decision.go, which the Go file-size ratchet would otherwise
+// see cross its 800-line limit.
+func decisionForLikelyDoneIssue(it StageTrackerItem, held bool) *StageTrackerDecision {
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByHiveAgent, BlockerReason: "label:" + github.LikelyDoneLabel}
+	d.Question = "The hive marked this issue likely done: a merged pull request awaits confirmation. Is it finished? Close it, or say what is left."
+	d.Blocker = "The stage engine leaves the issue without a stage on purpose while a person confirms it, and no agent picks it up while it waits here."
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+	}
+	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
+	closeOpt.Lead = true
+	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+	d.Options = []StageTrackerDecisionOption{closeOpt, decisionOption(decisionActionDirection, "Say what is left…", true, ""), decisionHoldOption(held)}
+	return d
 }
 
 // stageTrackerNewState builds the 000-new narration for it, or nil when

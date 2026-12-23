@@ -533,3 +533,68 @@ func TestStageTrackerLikelyDoneIssueCaption(t *testing.T) {
 		t.Fatalf("issue #26312 stage %d actor %q, want stage 0 (no stage is derived for it) and actor %q", it.Stage, it.Actor, StageTrackerMoverMaintainer)
 	}
 }
+
+// The row the likely-done caption stamps is the maintainer's move, so it
+// carries the maintainer's lead: a decision whose leading option is Close
+// as completed, exactly as a churn-withheld issue gets
+// (decisionForIssueChurn). Without it the row broke the documented
+// invariant that a row the server marks as the maintainer's move yields an
+// inline lead (activity-monitor.md, "The row's lead action, inline"), and
+// the SPA's picker logged its development-host warning on every such row
+// (hivecommons/hive#26579).
+func TestStageTrackerLikelyDoneIssueDecision(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	created := now.Add(-20 * time.Hour)
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = append(s.status.Repos[0].ActionableIssues,
+		github.Issue{Number: 26312, Title: "Shared CI: a test shard is failing", Author: "pat", AuthorIsHuman: true, Labels: []string{"hive/likely-done", "good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created},
+		github.Issue{Number: 26313, Title: "A plain new issue", Author: "pat", AuthorIsHuman: true, Labels: []string{"good first issue", "kind/bug"}, CreatedAt: created, UpdatedAt: created})
+	s.statusMu.Unlock()
+
+	resp := s.buildStageTracker(s.status, store, now)
+
+	it := trackerItem(t, resp, "issue", 26312)
+	d := it.DecisionNeeded
+	if d == nil {
+		t.Fatal("issue #26312 (likely done) carries no decision; want the maintainer's close lead")
+	}
+	if len(d.Options) == 0 || !d.Options[0].Lead || d.Options[0].Action != decisionActionCloseIssue || !d.Options[0].Enabled {
+		t.Fatalf("issue #26312 decision options = %+v, want a leading enabled Close as completed", d.Options)
+	}
+	if !strings.Contains(d.Question, "likely done") || !strings.Contains(d.Question, "Close it, or say what is left") {
+		t.Fatalf("issue #26312 question = %q, want the confirmation ask", d.Question)
+	}
+	// The alternative the caption names is an option too, not just prose.
+	if !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionDirection }) {
+		t.Fatalf("issue #26312 decision options = %+v, want a say-what-is-left (direction) option", d.Options)
+	}
+	// The control row: a plain 000-new issue asks nobody for a decision.
+	if plain := trackerItem(t, resp, "issue", 26313); plain.DecisionNeeded != nil {
+		t.Fatalf("control issue #26313 decision = %+v, want none", plain.DecisionNeeded)
+	}
+}
+
+// A held, blocked or covered likely-done row keeps its own caption and gets
+// no likely-done decision: the unlabelled-copy check in
+// applyStageTrackerLikelyDone answers "would this row otherwise be new",
+// and a row that would not — it is held, blocked, or an open pull request
+// covers it — is not the row the likely-done narration describes
+// (hivecommons/hive#26579).
+func TestStageTrackerLikelyDoneHeldBlockedCoveredRowsUnchanged(t *testing.T) {
+	now := time.Date(2026, 12, 23, 19, 9, 0, 0, time.UTC)
+	rows := map[string]StageTrackerItem{
+		"held":                  {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, Hold: &StageTrackerHold{By: "pat"}, Modifiers: []string{modHold}},
+		"blocked":               {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, BlockedOn: []string{"#1"}, Modifiers: []string{modBlocked}},
+		"covered by an open PR": {Kind: "issue", Stage: 0, Labels: []string{"hive/likely-done"}, LinkedPRs: []StageTrackerLinkedPR{{Number: 15223}}},
+	}
+	for name, it := range rows {
+		applyStageTrackerLikelyDone(&it, false)
+		if it.Caption != "" || it.Actor == StageTrackerMoverMaintainer || it.likelyDone {
+			t.Errorf("%s likely-done row rewritten: caption %q actor %q likelyDone %v", name, it.Caption, it.Actor, it.likelyDone)
+		}
+		if d := stageTrackerDecisionNeededAt(it, nil, "", now); d != nil {
+			t.Errorf("%s likely-done row decision = %+v, want none", name, d)
+		}
+	}
+}
