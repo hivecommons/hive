@@ -3031,7 +3031,9 @@ func isUbiquitousFileRef(p string) bool {
 // records the oldest open issue (bot- or human-filed) whose
 // file-reference set equals wantFiles (#9376). Issues that cannot take a
 // fold (see foldTargetEligible) are skipped for the file-set, pair and
-// component matches. Bounded: agent-filed issues are recent by construction,
+// component matches, except that a request that is itself a decision park
+// may still take the file-set fold into its own lane's parked twin
+// (#26428). Bounded: agent-filed issues are recent by construction,
 // and an unbounded scan of a busy repo would burn API budget on every create.
 func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body string, wantFiles map[string]bool, originLabel string, parkedAsk bool) (openIssueMatches, error) {
 	wantCanonical := canonicalIssueSubject(title)
