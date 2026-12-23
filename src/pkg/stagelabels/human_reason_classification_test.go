@@ -126,8 +126,12 @@ func TestLaneReasonVocabularyIsClosed(t *testing.T) {
 		_, park := humanParkReasons[id]
 		_, progress := progressLaneReasons[id]
 		if park == progress {
+			where := "is in neither"
+			if park {
+				where = "appears in both"
+			}
 			t.Errorf("%s is declared in human.go but %s; classify it in exactly one inventory (RFC #25721 invariant 4)",
-				id, map[bool]string{true: "appears in both", false: "is in neither"})
+				id, where)
 		}
 	}
 	for id := range humanParkReasons {
