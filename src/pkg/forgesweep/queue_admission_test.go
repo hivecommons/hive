@@ -229,8 +229,8 @@ func TestAdmitApprovedGates(t *testing.T) {
 }
 
 // TestAdmitApprovedAsksTheWritebackGate: the label write is unsolicited on an
-// item the hive did not open, so the gate decides under KindVerdictLabel and
-// the item it sees carries the change request's own facts.
+// item the hive did not open, so the gate decides under KindSelfSatisfyApproval
+// and the item it sees carries the change request's own facts.
 func TestAdmitApprovedAsksTheWritebackGate(t *testing.T) {
 	api := admitAPI()
 	api.open[0].Author = "someone"
@@ -252,8 +252,8 @@ func TestAdmitApprovedAsksTheWritebackGate(t *testing.T) {
 	if len(asked) != 1 {
 		t.Fatalf("gate asked %d times, want once", len(asked))
 	}
-	if kinds[0] != writeback.KindVerdictLabel {
-		t.Errorf("gate kind = %q, want %q", kinds[0], writeback.KindVerdictLabel)
+	if kinds[0] != writeback.KindSelfSatisfyApproval {
+		t.Errorf("gate kind = %q, want %q", kinds[0], writeback.KindSelfSatisfyApproval)
 	}
 	it := asked[0]
 	if it.Number != 7 || !it.IsPR || it.Author != "someone" || it.HiveAuthored || !it.CreatedAt.Equal(time.Unix(1700000000, 0).UTC()) {
@@ -480,5 +480,20 @@ func TestAdmitApprovedSkipsTheDcoLabelAlreadyPresent(t *testing.T) {
 	}
 	if c := b.claims[0]; c.Inputs["labels"] != "lgtm" {
 		t.Errorf("claim inputs = %v, want labels=lgtm", c.Inputs)
+	}
+}
+
+// TestAdmitApprovedOffWhenRepoAutoMergeIsOff: a repo whose auto-merge
+// switch is off (below L6, or auto_merge: false) is never labelled.
+func TestAdmitApprovedOffWhenRepoAutoMergeIsOff(t *testing.T) {
+	api := admitAPI()
+	admit := &fakeAdmit{self: "hive-admin"}
+	s := admitSweeper(api, admit)
+	s.AutoMergeEnabled = func(string) bool { return false }
+	if got := s.AdmitApproved(context.Background()); len(got) != 0 {
+		t.Errorf("AdmitApproved on a repo with auto-merge off = %+v, want no outcomes", got)
+	}
+	if len(admit.added) != 0 {
+		t.Errorf("labels applied = %v, want none", admit.added)
 	}
 }
