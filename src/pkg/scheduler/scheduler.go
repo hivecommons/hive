@@ -106,6 +106,7 @@ type Scheduler struct {
 	classifierQuotaWarnedDay string
 	inflight                 InflightLookup
 	prLease                  PRLeaseLookup
+	prWorkerHold             PRWorkerHoldLookup
 	maintainerNotes          MaintainerNotesLookup
 	mergePolicyHistory       MergePolicyHistoryLookup
 	customerContext          CustomerContextLookup

@@ -864,6 +864,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// filled once here so every avatar hover is a client-side map lookup.
 	s.enrichStageTrackerPeople(resp.People)
 	s.stageTrackerApplyPriority(resp.Items)
+	// After the priority reasons: they rank the members of a merge train.
+	s.stageTrackerApplyHeadOverlap(&resp, qualifyRepo)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	return resp

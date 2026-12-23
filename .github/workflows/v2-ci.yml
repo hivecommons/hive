@@ -540,12 +540,34 @@ jobs:
       - name: Issue co-author trailer helper (#6588)
         run: bash scripts/test-issue-coauthor.sh
 
+      # The coauthor seam of the helper agents use INSTEAD of `gh pr create`
+      # (bin/hive-open-pr.sh): when a PR resolves somebody else's issue, the
+      # request it hands the watcher must carry the Co-authored-by trailer
+      # src/scripts/issue-coauthor.sh computes — a PR opened through the
+      # wrapper without the trailer credits nobody, silently. Pins the seam
+      # against a stubbed gh; identity-resolution coverage stays with its
+      # sibling suite above. Wired here because nothing ran it (#26015): the
+      # suite passed by hand while CI stayed green never having named it.
+      - name: hive-open-pr coauthor seam (#26015)
+        run: bash scripts/test-hive-open-pr-coauthors.sh
+
       # #9746: an open issue closes when its reporter or a maintainer confirms
       # the fix in a comment (/fixed, or plain language on a likely-done
       # issue). Drives the grammar, negation guard and authorisation against a
       # stubbed API so a false-positive close cannot land unnoticed.
       - name: Issue confirm-fixed command (#9746)
         run: bash scripts/test-issue-confirm-fixed.sh
+
+      # The post-merge half of the same loop: refs-sweep.yml and
+      # issue-confirm-fixed.yml both call scripts/comment-merged-refs.sh to
+      # tell a commenter which merge fixed the issue they confirmed, and to
+      # auto-close a parent issue once every GitHub sub-issue it links to is
+      # closed (#9449). src/docs/notifications.md says this suite pins that
+      # behaviour — but until #26015 nothing ran it, so a regression in the
+      # sweep would have landed green and only surfaced as broken automation
+      # on the next merge. Drives the real script against a stubbed gh.
+      - name: Post-merge Refs sweep comments (#26015)
+        run: bash scripts/test-comment-merged-refs.sh
 
       # #5142: v4.0.1 failed to publish twice in a row inside tagged-release.yml's
       # final push — once on GH006 propagation lag (branch protection had not
@@ -588,6 +610,18 @@ jobs:
       - name: Changelog fragment compiler properties (#5675)
         run: bash scripts/test-compile-changelog.sh
 
+      # tagged-release.yml and v2-ci.yml both call
+      # scripts/derive-release-version.sh to decide whether a merge warrants a
+      # tagged release and what number it gets — an immutable, published,
+      # GitHub-Release-noted version. A regression here ships a wrong-shaped
+      # release or no release at all, and nothing downstream fails loudly. The
+      # compiler suite above already asserts one end-to-end property of this
+      # script; this suite drives its full release-worthiness and bump-type
+      # inference over fixture CHANGELOG.md files and a scratch git repo
+      # carrying tags. Wired in #26015 after it was found orphaned.
+      - name: Release version derivation (#26015)
+        run: bash scripts/test-derive-release-version.sh
+
       # #24596: changelog-fragment-guard.yml's autofix creates exactly the file
       # the guard names from the PR title and branch, so pin the naming (title,
       # then branch, then `changed`), the slug sanitising that keeps a hostile
@@ -606,6 +640,16 @@ jobs:
         run: bash scripts/test-extract-release-notes.sh
       - name: Release notes size cap under GitHub's body limit
         run: bash scripts/test-release-notes-cap.sh
+
+      # Operator-facing quota report: scripts/gh-quota-report.sh summarises
+      # remaining GitHub REST quota and the busiest one-hour consumers across
+      # hosted hives from a saved /api/gh-rate-limits aggregate. A formatting
+      # or exit-code regression here surfaces as a wrong or alarm-silent
+      # operator report, not a red CI lane — until #26015 wired this suite,
+      # nothing ran it. Table math and smoke-check exits are covered from a
+      # fixture aggregate, no Kubernetes cluster needed.
+      - name: gh quota report formatting (#26015)
+        run: bash scripts/test-gh-quota-report.sh
 
       # #4206: the standalone stack's image references live in exactly one
       # place, src/deploy/standalone-images.sh, so the Docker Compose assets
@@ -1105,6 +1149,16 @@ jobs:
       - name: Every bin/ node test suite is wired into a workflow (#24949)
         working-directory: .
         run: bash bin/test_bin_js_suites_wired.sh
+
+      # The src/scripts/ sibling of the same rule (#26015): four suites there
+      # — including the one that pins the post-merge Refs sweep the automation
+      # above relies on — were never run by anything, and neither bin/ guard
+      # could notice because both stop at bin/. Every src/scripts/test-* suite
+      # must now be named by at least one workflow, the Justfile or a hook.
+      # Registered here, which is also what makes it pass its own check.
+      - name: Every src/scripts/ test suite is wired into something (#26015)
+        working-directory: .
+        run: bash src/scripts/test-scripts-suites-wired.sh
 
   runtime-tests:
     needs: required-context-scope

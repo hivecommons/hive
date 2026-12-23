@@ -1079,6 +1079,7 @@ const FILTERED_WORDS = {
   forgejo_external_execution_unsupported: 'on Forgejo, which cannot run external tasks',
   // PR rework the role-work lane lists (hivecommons/hive#26249).
   rework_claimed: 'PR rework another worker is fixing',
+  rework_resident_fixer: "PR rework the hive's own fixer is working",
   rework_repo_out_of_scope: 'PR rework outside your repository scope',
   rework_disabled_repo: 'PR rework in a repository switched off on this hive',
   rework_operator_hold: 'PR rework held by the hive owner',
