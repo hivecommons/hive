@@ -235,7 +235,11 @@ func TestFixingLaneOffersEveryParkedReason(t *testing.T) {
 		{"not-mergeable", clankerLaneSourceFixConflict, fixingReasonConflicting, nil},
 		{"merge conflict with the base branch", clankerLaneSourceFixConflict, fixingReasonConflicting, nil},
 		{"check-failing:Build", clankerLaneSourceFixCI, fixingReasonCheckFailing, []string{"Build"}},
-		{"check-failing:Build, Unit Tests", clankerLaneSourceFixCI, fixingReasonCheckFailing, []string{"Build", "Unit Tests"}},
+		// The suffix is one check name, not a list: producers append exactly
+		// one name, and a matrix name ("build (linux, arm64)") carries its
+		// own comma — splitting on commas would mangle it.
+		{"check-failing:build (linux, arm64)", clankerLaneSourceFixCI, fixingReasonCheckFailing, []string{"build (linux, arm64)"}},
+		{"required-check-failing:Build, Unit Tests", clankerLaneSourceFixCI, fixingReasonCheckFailing, []string{"Build, Unit Tests"}},
 		// A red check whose NAME says "conflict" is still a red check, not a
 		// rebase: the CI spelling owns the reason before the loose conflict
 		// substring is consulted.

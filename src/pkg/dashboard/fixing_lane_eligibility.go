@@ -370,10 +370,18 @@ func fixingLaneReasonSignals(lowerReason string) (changesRequested, conflicting,
 	return changesRequested, conflicting, checkFailing
 }
 
-// fixingLaneReasonChecks names the failing checks a parked reason carries
-// after its prefix ("check-failing:build,unit"), for a row whose CI track has
-// not listed them on this head. Each name is bounded and cleaned like every
-// other check name the lane hands a worker. Nil when the reason names none.
+// fixingLaneReasonChecks names the failing check a parked reason carries
+// after its prefix ("check-failing:build (linux, arm64)"), for a row whose CI
+// track has not listed it on this head. The suffix is ONE check name, never a
+// list: every producer of these reasons appends exactly one name
+// (pkg/github/commit_ci.go's "required-check-failing:"+ctxName and
+// "check-failing:"+name, stageengine's optional-check-failing+name), and a
+// matrix check name ("build (linux, arm64)") contains commas itself, so a
+// comma split would hand a worker two bogus entries — the stage engine's own
+// parse of the same prefixes matches between separators instead of splitting
+// (unguardedRedCheck, pkg/stageengine/derive_pr_classify.go). The name is
+// bounded and cleaned like every other check name the lane hands a worker.
+// Nil when the reason names none.
 func fixingLaneReasonChecks(reason string) []string {
 	reason = strings.TrimSpace(reason)
 	lower := strings.ToLower(reason)
@@ -381,13 +389,12 @@ func fixingLaneReasonChecks(reason string) []string {
 		if !strings.HasPrefix(lower, prefix) {
 			continue
 		}
-		var out []string
-		for _, name := range strings.Split(reason[len(prefix):], ",") {
-			if name = fixingLaneSafeText(name, fixingTextMaxCheckName); name != "" {
-				out = append(out, name)
-			}
+		// A suffix of separators and whitespace alone (" , ") names no check.
+		suffix := strings.Trim(reason[len(prefix):], " ,\t")
+		if suffix == "" {
+			return nil
 		}
-		return out
+		return []string{fixingLaneSafeText(suffix, fixingTextMaxCheckName)}
 	}
 	return nil
 }
