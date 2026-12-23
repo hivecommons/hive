@@ -12005,9 +12005,10 @@ function runHeadlessTask(task) {
   // Both budgets stop while `hivectl relay pause` holds the child frozen
   // (#24535): pausableTimer, registered in headlessTaskTimers.
   const timeout = pausableTimer(() => {
-    // Remote mode: the task pod enforces the deadline from CLAIM and reports a
-    // kill as signal SIGKILL; a clean exit inside its own deadline must not be
-    // failed because this assignment-based clock ran out first.
+    // Remote mode: the task pod enforces the deadline itself — from SPAWN,
+    // after its preparation (clone, toolchain), reporting the kill as a
+    // SIGKILL with the result — so a clean exit inside the pod's own deadline
+    // must not be failed because this assignment-based clock ran out first.
     if (REMOTE_TASKS) return;
     timedOut = true;
     if (headlessChild && !headlessChild.killed) headlessChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
