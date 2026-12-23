@@ -37,15 +37,20 @@ func TestTrainPRForgeRoundTrip(t *testing.T) {
 	)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /repos/acme/widget/git/refs", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Ref, SHA string }
+		var body struct {
+			Ref    string `json:"ref"`
+			Object struct {
+				SHA string `json:"sha"`
+			} `json:"object"`
+		}
 		json.NewDecoder(r.Body).Decode(&body)
 		if branches[strings.TrimPrefix(body.Ref, "refs/heads/")] != "" {
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			return
 		}
-		branches[strings.TrimPrefix(body.Ref, "refs/heads/")] = body.SHA
+		branches[strings.TrimPrefix(body.Ref, "refs/heads/")] = body.Object.SHA
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.SHA}})
+		json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.Object.SHA}})
 	})
 	mux.HandleFunc("DELETE /repos/acme/widget/git/refs/heads/hive-train-pr/main/10", func(w http.ResponseWriter, r *http.Request) {
 		delete(branches, "hive-train-pr/main/10")
@@ -90,7 +95,10 @@ func TestTrainPRForgeRoundTrip(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"number": 77, "state": state, "merged": merged, "merge_commit_sha": mergeSHA, "head": map[string]any{"ref": "hive-train-pr/main/10", "sha": branches["hive-train-pr/main/10"]}, "base": map[string]any{"ref": "main", "sha": trainPRForgeSHA(1)}})
 	})
 	mux.HandleFunc("PUT /repos/acme/widget/pulls/77/merge", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ SHA, MergeMethod string }
+		var body struct {
+			SHA         string `json:"sha"`
+			MergeMethod string `json:"merge_method"`
+		}
 		json.NewDecoder(r.Body).Decode(&body)
 		if body.MergeMethod != "merge" {
 			t.Errorf("merge method = %q, want a merge commit so the members are marked merged", body.MergeMethod)
