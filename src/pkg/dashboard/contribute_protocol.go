@@ -421,6 +421,11 @@ type ContributorCapabilities struct {
 	// means the relay cannot tell, e.g. a fine-grained token. Display-only:
 	// routing never reads it.
 	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
+	// OwnPushCredential is false when the relay found no GitHub credential of
+	// its own (hivecommons/hive#26397): it can push only with a key the hive
+	// sends it. Nil means it has one or cannot tell. Read by the rework
+	// hand-out (fixTakeFor); it never widens what a contributor may do.
+	OwnPushCredential *bool `json:"own_push_credential,omitempty"`
 	// Pi readiness is a four-stage, machine-readable declaration (#5039). Auth
 	// deliberately distinguishes configured_unverified from verified: a key or
 	// auth-file entry is configuration, not proof that a provider accepted it.
@@ -464,7 +469,7 @@ func (c ContributorCapabilities) IsZero() bool {
 		c.AgentCLIVersion == "" && c.RelayProtocolVersion == "" && c.RelayVersion == "" && c.CredentialType == "" &&
 		c.IsolationClass == "" && len(c.RelayCapabilities) == 0 && c.MaxParallelFixes == 0 &&
 		c.PiBinary == "" && c.PiConfiguration == "" && c.PiAuthentication == "" && c.PiInvocation == "" &&
-		c.Eval == nil && c.CanUpdateWorkflows == nil
+		c.Eval == nil && c.CanUpdateWorkflows == nil && c.OwnPushCredential == nil
 }
 
 // capabilityFieldMaxLen bounds each declared capability field the hub is willing
@@ -517,6 +522,7 @@ func (c ContributorCapabilities) Sanitized() ContributorCapabilities {
 		MaxParallelFixes:     clampMaxParallelFixes(c.MaxParallelFixes),
 		Eval:                 sanitizedEvalDeclaration(c.Eval),
 		CanUpdateWorkflows:   copyBoolPtr(c.CanUpdateWorkflows),
+		OwnPushCredential:    copyBoolPtr(c.OwnPushCredential),
 	}
 }
 
@@ -793,6 +799,7 @@ func ContributorCanRunTask(caps *ContributorCapabilities, cliBackend string, req
 	fit := *caps
 	fit.IsolationClass = ""
 	fit.CanUpdateWorkflows = nil
+	fit.OwnPushCredential = nil
 	if fit.IsZero() {
 		return true
 	}

@@ -14162,6 +14162,49 @@ test('#23930 the start probe stays silent for a token with the workflow scope, a
   }
 });
 
+// #26397: a relay with no GitHub credential of its own says so, and one that
+// may have any never does.
+test('#26397 the start probe declares own_push_credential false only when no credential exists', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const home = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-cred-'));
+  const origLog = console.log;
+  console.log = () => {};
+  const exit1 = () => { const e = new Error('exit 1'); e.status = 1; throw e; };
+  const run = (gh, git) => (bin) => (bin === 'gh' ? gh() : git());
+  const emptyHelper = () => 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=\n';
+  try {
+    const probe = relay.probeMissingPushCredential;
+    assert.strictEqual(probe({}, run(exit1, emptyHelper), home), true, 'a helper that answers an empty password is no credential');
+    assert.strictEqual(probe({}, run(exit1, exit1), home), true, 'no login and no helper is no credential');
+    assert.strictEqual(probe({ GH_TOKEN: 'set' }, run(exit1, exit1), home), false);
+    assert.strictEqual(probe({ SSH_AUTH_SOCK: '/x' }, run(exit1, exit1), home), false, 'an SSH agent may push');
+    assert.strictEqual(probe({}, run(() => 'a-login\n', exit1), home), false, 'a gh login can push');
+    assert.strictEqual(probe({}, run(exit1, () => 'password=stored\n'), home), false, 'a stored git credential can push');
+    const timedOut = () => { const e = new Error('ETIMEDOUT'); e.code = 'ETIMEDOUT'; throw e; };
+    assert.strictEqual(probe({}, run(timedOut, emptyHelper), home), false, 'a probe that timed out proves nothing');
+    fs.mkdirSync(path.join(home, '.ssh'));
+    fs.writeFileSync(path.join(home, '.ssh', 'known_hosts'), '');
+    assert.strictEqual(probe({}, run(exit1, exit1), home), true, 'known_hosts is not a key');
+    fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), '');
+    assert.strictEqual(probe({}, run(exit1, exit1), home), false, 'an SSH key may push');
+
+    assert.strictEqual(relay.checkOwnPushCredentialAtStart(() => true), true);
+    assert.strictEqual(relay.detectCapabilities().own_push_credential, false);
+  } finally {
+    console.log = origLog;
+    fs.rmSync(home, { recursive: true, force: true });
+    teardown(relay);
+  }
+});
+
+test('#26397 a relay that has or may have a credential declares nothing', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  try {
+    assert.strictEqual(relay.checkOwnPushCredentialAtStart(() => { throw new Error('probe broke'); }), false);
+    assert.ok(!('own_push_credential' in relay.detectCapabilities()));
+  } finally { teardown(relay); }
+});
+
 const FORK_TASK = { type: 'task_assign', task_id: 't-23930', kind: 'issue', repo: 'up/proj', number: 7, title: 'fork task', prompt: 'do the thing', push_to_fork: true, base_branch: 'v6' };
 
 test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contributor who is not the owner', () => {

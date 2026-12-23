@@ -4060,6 +4060,63 @@ function checkPersonalTokenAtStart(probe = probePersonalTokenScopes, env = proce
   return { broad, workflow };
 }
 
+const OWN_CREDENTIAL_PROBE_TIMEOUT_MS = 5000;
+// Files under ~/.ssh that say nothing about a usable key.
+const SSH_NON_KEY_FILE_RE = /^(known_hosts.*|authorized_keys.*|environment)$/;
+
+// ownPushCredentialMissing is the start probe's answer: true only when this
+// relay holds no GitHub credential of its own to push with.
+let ownPushCredentialMissing = false;
+
+// sshMayPush reports whether SSH could authenticate a push: an agent, or
+// anything under ~/.ssh beyond the host lists.
+function sshMayPush(env, home) {
+  if (env.SSH_AUTH_SOCK) return true;
+  try {
+    return fs.readdirSync(path.join(home, '.ssh')).some(name => !SSH_NON_KEY_FILE_RE.test(name));
+  } catch (e) {
+    return e.code !== 'ENOENT';
+  }
+}
+
+// probeMissingPushCredential reports whether this relay certainly has no
+// GitHub credential of its own: no token in the environment, no SSH key, no
+// `gh` login and nothing from git's credential helpers. Any doubt (a probe
+// that times out) answers false, so a relay that may be able to push is never
+// declared unable to. Nothing it reads is logged or kept.
+function probeMissingPushCredential(env = process.env, run = execFileSync, home = env.HOME || require('os').homedir()) {
+  if (env.GH_TOKEN || env.GITHUB_TOKEN || sshMayPush(env, home)) return false;
+  // A missing binary or a non-zero exit is an answer; anything else is not.
+  const probe = (bin, args, opts) => {
+    try {
+      return String(run(bin, args, { encoding: 'utf8', timeout: OWN_CREDENTIAL_PROBE_TIMEOUT_MS, ...opts }) || '');
+    } catch (e) {
+      return e && (e.code === 'ENOENT' || (typeof e.status === 'number' && !e.signal)) ? '' : null;
+    }
+  };
+  const login = probe('gh', ['auth', 'token'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  if (login === null || login.trim()) return false;
+  const filled = probe('git', ['credential', 'fill'], {
+    input: 'protocol=https\nhost=github.com\n\n',
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: 'true', SSH_ASKPASS: 'true', GCM_INTERACTIVE: 'never' },
+  });
+  return filled !== null && !/^password=\S/m.test(filled);
+}
+
+// checkOwnPushCredentialAtStart keeps the probe's answer for
+// detectCapabilities, which declares own_push_credential: false. The hub then
+// lends a rework task its push key, or keeps the rework for a relay that can
+// push, instead of handing out a run that ends at `git push`
+// (hivecommons/hive#26397).
+function checkOwnPushCredentialAtStart(probe = probeMissingPushCredential) {
+  try { ownPushCredentialMissing = probe() === true; } catch (_) { ownPushCredentialMissing = false; }
+  if (ownPushCredentialMissing) {
+    console.log('No GitHub credential of its own on this relay: rework needs a push key lent by the hive (hub.contribute_fix_lent_push).');
+  }
+  return ownPushCredentialMissing;
+}
+
 const FORK_SYNC_TIMEOUT_MS = 30000;
 const FORK_SYNC_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const FORK_SYNC_REPO_RE = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/;
@@ -6493,6 +6550,8 @@ function detectCapabilities() {
   // workflow files. Omitted when the start probe could not tell.
   const canUpdateWorkflows = tokenCanUpdateWorkflows(personalTokenScopes);
   if (canUpdateWorkflows !== undefined) caps.can_update_workflows = canUpdateWorkflows;
+  // Declared only when the start probe is certain there is none.
+  if (ownPushCredentialMissing) caps.own_push_credential = false;
   // Credential type: the KIND of GitHub credential the relay authenticates with
   // (never the credential itself). App-token cache present → "app"; an explicit
   // GH_TOKEN/GITHUB_TOKEN in the environment → "pat"; otherwise leave unset.
@@ -19013,6 +19072,8 @@ if (CHECK_ADMISSION) {
     broadTokenScopeWarning,
     warnOnBroadPersonalToken,
     checkPersonalTokenAtStart,
+    probeMissingPushCredential,
+    checkOwnPushCredentialAtStart,
     workflowScopeWarning,
     tokenCanUpdateWorkflows,
     forkSyncPlan,
@@ -19731,6 +19792,7 @@ if (CHECK_ADMISSION) {
   // The token probe runs first: detectCapabilities reports what it found as
   // can_update_workflows (#23930).
   checkPersonalTokenAtStart();
+  checkOwnPushCredentialAtStart();
   armGitHubLoginCheck();
   detectCapabilities();
   logBatchConfig();

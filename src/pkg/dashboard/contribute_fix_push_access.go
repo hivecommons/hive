@@ -209,6 +209,11 @@ func (h *ContributeWSHub) fixNoPusher(repo string, number int) bool {
 			continue
 		}
 		any = true
+		if relayLacksPushCredential(c) {
+			// Its login may have access; the relay has nothing to push with
+			// (hivecommons/hive#26397).
+			continue
+		}
 		if a, hit := h.fixCachedPushAccess(login, repo, number); !hit || a != fixAccessDenied {
 			return false
 		}
@@ -268,6 +273,14 @@ func (h *ContributeWSHub) rememberFixPushFacts(key string, e fixPushFactsEntry) 
 	h.fixPushFacts[key] = e
 }
 
+// fixPRGone reports whether the push-facts cache says repo#number is merged,
+// closed or deleted.
+func (h *ContributeWSHub) fixPRGone(repo string, number int) bool {
+	h.fixPushFactsMu.Lock()
+	defer h.fixPushFactsMu.Unlock()
+	return h.fixPushFacts[fixqueue.Key(h.canonicalRepoKey(repo), number)].gone
+}
+
 // fixPRHeadRepo is repo#number's head repository (owner/name) from the
 // push-facts cache, or "" when the hub never read it. Age is ignored: a PR's
 // head repository does not change.
@@ -322,10 +335,11 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 //     (hivecommons/hive#23927);
 //  3. a rerouted PR is taken: a person chose this relay, and the reroute
 //     prompt already says to open a replacement PR when the branch cannot
-//     be pushed;
+//     be pushed. A relay with no credential of its own is lent a key for
+//     it when the hive may lend one;
 //  4. otherwise the relay's contributor must be able to push to the PR's
-//     head branch, or the hive must be willing to lend the relay a push key
-//     for it (fixTakeFor, hivecommons/hive#25022).
+//     head branch with a credential the relay holds, or the hive must be
+//     willing to lend the relay a push key for it (fixTakeFor, hivecommons/hive#25022).
 //
 // One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
@@ -361,7 +375,11 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 			continue
 		}
 		if it.Rerouted() {
-			take(it.Key(), fixTakeOwn)
+			t := fixTakeOwn
+			if relayLacksPushCredential(target) && h.fixTakeFor(ctx, target, login, repo, it.Number, "") == fixTakeLent {
+				t = fixTakeLent
+			}
+			take(it.Key(), t)
 			continue
 		}
 		if _, held := h.server.laneNoWorkWithheld(h.server.clankerLaneClaims(), it.Repo, it.Number, it.HeadSHA, "", ""); held {

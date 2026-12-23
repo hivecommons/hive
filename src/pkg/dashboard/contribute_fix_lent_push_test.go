@@ -364,3 +364,102 @@ func TestHubSettingsFixLentPush(t *testing.T) {
 		t.Fatal("a rejected PUT changed the mode")
 	}
 }
+
+// credlessWriter connects a trusted relay whose login can push to org/r but
+// which declared that it holds no GitHub credential of its own.
+func (lp *lentPushHub) credlessWriter() *ContributorConnection {
+	caps := fixCaps(capFixPRInterrupt, capFixLentPush)
+	none := false
+	caps.OwnPushCredential = &none
+	c := fixConn(lp.hub, "writer", caps, time.Now())
+	c.profile.TrustTier = "trusted"
+	lp.seedLevel("writer", "admin")
+	return c
+}
+
+// hivecommons/hive#26397: a relay whose login can push, but which holds no
+// GitHub credential, was handed rework as its own work. That dispatch carries
+// no credential, so the finished fix could not be pushed. It is lent a key
+// instead, at once in fallback mode even while another relay could push.
+func TestFixPRRelayWithoutCredentialIsLentKey(t *testing.T) {
+	for _, mode := range []string{config.FixLentPushFallback, config.FixLentPushAlways} {
+		t.Run(mode, func(t *testing.T) {
+			lp := newLentPushHub(t, mode)
+			c := lp.credlessWriter()
+			fixConn(lp.hub, "other-writer", fixCaps(capFixPRInterrupt), time.Now())
+			lp.enqueue()
+			msg := lp.hub.selectFixTask(c)
+			if msg == nil || len(msg.FixPRs) != 1 || !msg.FixPRs[0].LentPush {
+				t.Fatalf("ready = %+v, want the fix with a lent key", msg)
+			}
+			if msg.GitHubToken != "" {
+				t.Fatal("the key rode in task_assign")
+			}
+			lp.hub.deliverFixPushKey(c, msg.TaskID)
+			creds := lp.frames("fix_push_credential")
+			if len(creds) != 1 || creds[0].TaskID != msg.TaskID || creds[0].GitHubToken == "" {
+				t.Fatalf("got %d credential frames for the accepted task, want one with a key", len(creds))
+			}
+		})
+	}
+}
+
+// With lending off there is nothing to push with: the PR stays queued for a
+// relay that can push.
+func TestFixPRRelayWithoutCredentialNotOfferedWhenLendingOff(t *testing.T) {
+	lp := newLentPushHub(t, config.FixLentPushOff)
+	c := lp.credlessWriter()
+	lp.enqueue()
+	if msg := lp.hub.selectFixTask(c); msg != nil {
+		t.Fatalf("ready = %+v, want nil: the relay cannot push and nothing may be lent", msg)
+	}
+	if !lp.hub.fixQueue().Pending("") {
+		t.Fatal("the PR left the queue")
+	}
+	pusher := fixConn(lp.hub, "other-writer", fixCaps(capFixPRInterrupt), time.Now())
+	msg := lp.hub.selectFixTask(pusher)
+	if msg == nil || len(msg.FixPRs) != 1 || msg.FixPRs[0].LentPush {
+		t.Fatalf("ready = %+v, want the relay that can push to get it as its own work", msg)
+	}
+}
+
+// A queued PR that has since merged or closed stays takeable for such a
+// relay, so the dispatch pass still drops it from the queue.
+func TestFixPRRelayWithoutCredentialStillClearsClosedPR(t *testing.T) {
+	lp := newLentPushHub(t, config.FixLentPushFallback)
+	c := lp.credlessWriter()
+	lp.seedFacts(fixPushFactsEntry{gone: true})
+	if got := lp.hub.fixTakeFor(t.Context(), c, "writer", "org/r", 7, "alice"); got != fixTakeOwn {
+		t.Fatalf("take = %v, want fixTakeOwn so dropClosedFixes runs", got)
+	}
+}
+
+// A contributor's own PR lent a key is still described as theirs.
+func TestFixPRLentPromptForOwnPR(t *testing.T) {
+	prs := []WSFixPR{{Repo: "org/r", Number: 7, Author: "Writer", LentPush: true, HeadRepo: "org/r", HeadRef: "feat"}}
+	got := fixPRInstructionFor("writer", prs, fixqueue.ModeBoundary)
+	for _, want := range []string{"Your PR org/r#7", "no GitHub credential of its own", "$HIVE_FIX_PUSH --pr org/r#7"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "opened it, not you") {
+		t.Errorf("prompt calls the contributor's own PR someone else's:\n%s", got)
+	}
+}
+
+// The declaration survives receipt, and never affects which issues fit.
+func TestOwnPushCredentialDeclaration(t *testing.T) {
+	none := false
+	caps := ContributorCapabilities{OwnPushCredential: &none}
+	if caps.IsZero() {
+		t.Fatal("a declaration carrying only own_push_credential reads as empty")
+	}
+	got := caps.Sanitized()
+	if got.OwnPushCredential == nil || *got.OwnPushCredential {
+		t.Fatalf("sanitized = %v, want false", got.OwnPushCredential)
+	}
+	if !ContributorCanRunTask(&caps, "claude", ContributorTaskRequirements{OS: "linux"}) {
+		t.Fatal("the declaration excluded the relay from a task")
+	}
+}

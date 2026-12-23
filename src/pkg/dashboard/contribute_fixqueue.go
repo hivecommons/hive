@@ -160,6 +160,9 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 	// hivecommons/hive#25022: a lent PR is always alone in its task.
 	lent := len(prs) == 1 && prs[0].LentPush
 	switch {
+	case lent && login != "" && strings.EqualFold(prs[0].Author, login):
+		// Their own PR on a relay with no credential (hivecommons/hive#26397).
+		fmt.Fprintf(&b, "Your PR %s#%d is off the happy path and the hive has returned it to you. This relay has no GitHub credential of its own, so the hive has lent this task a key to push to its branch.\n\n", prs[0].Repo, prs[0].Number)
 	case lent:
 		fmt.Fprintf(&b, "PR %s#%d is off the happy path and the hive has given it to you. %s opened it, not you. You cannot push to its branch with your own login, so the hive has lent this task a key for it.\n\n", prs[0].Repo, prs[0].Number, fixPRAuthorWords(prs[0].Author))
 	case len(prs) == 1 && others == 1:
@@ -264,7 +267,7 @@ const fixPRRefusedPushRule = "\nIf GitHub refuses your push (for example `refusi
 // the relay replaces with its push command, which pushes with the lent key.
 func fixPRLentPushInstruction(pr WSFixPR) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
+	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\" (if gh is not signed in, run \"git fetch origin pull/%d/head\" in a clone and check out FETCH_HEAD), fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo, pr.Number)
 	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
 	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; to pick up the base branch, merge it. ")
 	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in: if the fix needs them, stop and say so. ")

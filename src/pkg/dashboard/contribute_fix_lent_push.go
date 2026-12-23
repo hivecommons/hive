@@ -75,6 +75,14 @@ func relaySupportsFixLentPush(c *ContributorConnection) bool {
 	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capFixLentPush)
 }
 
+// relayLacksPushCredential reports whether c's relay declared that it holds
+// no GitHub credential of its own (hivecommons/hive#26397). Its contributor's
+// login may well have push access; the relay has nothing to push with. A
+// relay that declared nothing is taken to have one, as before.
+func relayLacksPushCredential(c *ContributorConnection) bool {
+	return c != nil && c.capabilities != nil && c.capabilities.OwnPushCredential != nil && !*c.capabilities.OwnPushCredential
+}
+
 // fixLentPushSettings returns the resolved mode and minimum tier.
 func (h *ContributeWSHub) fixLentPushSettings() (mode, minTier string) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
@@ -99,7 +107,8 @@ func (h *ContributeWSHub) fixLentPushCanMint(repo string) bool {
 // fixLentPushRefusal says why c's relay may not be lent a push key for
 // repo#number. "" means it may. It reads the config, the connection, the
 // stage store and the caches #25016 fills. It never calls GitHub. The
-// caller has already found c's contributor denied (fixAccessDenied).
+// caller has already found that c's relay cannot push with its own login:
+// the contributor is denied, or the relay holds no credential.
 func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo string, number int, now time.Time) string {
 	mode, minTier := h.fixLentPushSettings()
 	if mode == config.FixLentPushOff {
@@ -142,7 +151,11 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
 	}
-	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) {
+	// The fallback wait keeps a PR for a login that can push. A relay whose
+	// login already can, and only lacks a credential, is that login: the key
+	// gives it nothing new (hivecommons/hive#26397).
+	ownAccess := relayLacksPushCredential(c) && contributorLevelCanPush(level)
+	if mode == config.FixLentPushFallback && !ownAccess && !h.fixNoPusher(repo, number) {
 		if !hasRec || rec.EnteredAt.IsZero() || now.Sub(rec.EnteredAt) < fixLentPushWait {
 			return "waiting-for-pusher"
 		}
@@ -178,6 +191,9 @@ func (h *ContributeWSHub) fixLentPushFacts(login, repo string, number int) (fact
 // fixTakeFor says how c's relay (login) may take repo#number. author is the
 // PR's author from the stage record (may be empty). It may read GitHub, so
 // it never runs under the scheduler's lock. A nil c is never lent a key.
+// A relay that declared no credential of its own never takes a PR as
+// fixTakeOwn: a non-lent fix-pr task carries no credential, so the run would
+// end at a refused push (hivecommons/hive#26397).
 func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnection, login, repo string, number int, author string) fixTake {
 	switch h.fixPushAccessFor(ctx, login, repo, number) {
 	case fixAccessDenied:
@@ -188,18 +204,27 @@ func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnecti
 	case fixAccessUnknown:
 		// GitHub is unreadable: only the author is offered it this time,
 		// and an unknown answer is never a lent case.
-		if author != "" && strings.EqualFold(author, login) {
+		if author != "" && strings.EqualFold(author, login) && !relayLacksPushCredential(c) {
 			return fixTakeOwn
 		}
 		return fixTakeNo
+	case fixAccessAllowed:
+		// A PR that is gone still reads as takeable: dropClosedFixes then
+		// takes it out of the queue before anything is handed out.
+		if relayLacksPushCredential(c) && !h.fixPRGone(repo, number) {
+			if h.fixLendable(c, login, repo, number) {
+				return fixTakeLent
+			}
+			return fixTakeNo
+		}
 	}
 	return fixTakeOwn // allowed, or unchecked
 }
 
 // fixLendable reports whether the hive would lend c's relay a key for
-// repo#number, which login is denied. It warms the permission cache rule 5
-// of fixLentPushRefusal reads, so it may call GitHub; the cheap checks come
-// first so a hive with the option off reads nothing more.
+// repo#number, which it cannot push with its own login. It warms the
+// permission cache rule 5 of fixLentPushRefusal reads, so it may call GitHub;
+// the cheap checks come first so a hive with the option off reads nothing more.
 func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo string, number int) bool {
 	now := time.Now()
 	switch h.fixLentPushRefusal(c, repo, number, now) {
