@@ -247,6 +247,9 @@ func trainPRGreen() []map[string]any {
 	return []map[string]any{{"name": "ci", "status": "completed", "conclusion": "success", "started_at": "2026-12-01T00:00:00Z"}}
 }
 
+// trainPRAllGreen serves every head green, for trainPRFixture.
+func trainPRAllGreen(string) []map[string]any { return trainPRGreen() }
+
 func trainPRRed() []map[string]any {
 	return []map[string]any{{"name": "ci", "status": "completed", "conclusion": "failure", "started_at": "2026-12-01T00:00:00Z"}}
 }
@@ -345,7 +348,7 @@ func TestTrainPREligiblePrefixStopsAtIneligibleMember(t *testing.T) {
 }
 
 func TestTrainPRBatchCapsAndExcludes(t *testing.T) {
-	c, _ := trainPRFixture(t, trainPRGreen)
+	c, _ := trainPRFixture(t, trainPRAllGreen)
 	plan, _ := trainPRPlanFixture(10, 11, 12, 13, 14)
 	g, _ := plan.group(10)
 	got := c.trainPRBatch(g, 3, map[int]bool{11: true})
@@ -404,7 +407,7 @@ func TestTrainPRReasonsReadAsMergeQueueWaits(t *testing.T) {
 // ---- serving and the merge point ----
 
 func TestTrainPRNotOptedInChangesNothing(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	c.trainPullRequestPolicy = nil
 	plan, front := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
@@ -418,7 +421,7 @@ func TestTrainPRNotOptedInChangesNothing(t *testing.T) {
 }
 
 func TestTrainPRNativeQueueWins(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	c.nativeMergeQueuePolicy = func() NativeMergeQueuePolicy {
 		return NativeMergeQueuePolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}}
 	}
@@ -434,7 +437,7 @@ func TestTrainPRNativeQueueWins(t *testing.T) {
 }
 
 func TestTrainPRTrainOfOneMergesOrdinarily(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	plan, front := trainPRPlanFixture(10)
 	// groupMergeTrains drops groups of one, so a lone PR is in no train.
 	reason, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front)
@@ -447,7 +450,7 @@ func TestTrainPRTrainOfOneMergesOrdinarily(t *testing.T) {
 }
 
 func TestTrainPRBuildOpensOnePullRequestForTheBatch(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	plan, front := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
 
@@ -491,7 +494,7 @@ func TestTrainPRBuildOpensOnePullRequestForTheBatch(t *testing.T) {
 }
 
 func TestTrainPRConflictingMemberShrinksTheBatch(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	fake.conflictHeads[trainPRSHA(12)] = true
 	plan, front := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
@@ -510,7 +513,7 @@ func TestTrainPRConflictingMemberShrinksTheBatch(t *testing.T) {
 }
 
 func TestTrainPRHeldMemberLeavesTheBatch(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	plan, front := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
 	// A hold label landed on the middle member after its verdict.
@@ -530,7 +533,7 @@ func TestTrainPRHeldMemberLeavesTheBatch(t *testing.T) {
 }
 
 func TestTrainPRNoMergeCommitsIsNotServed(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	fake.allowMergeCommit = false
 	plan, front := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
@@ -853,7 +856,7 @@ func TestTrainPRNoTrainParksUnderAnOpenSession(t *testing.T) {
 // ---- the current-base bypass ----
 
 func TestTrainPRBypassCurrentBaseForBatchMembersOnly(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	plan, _ := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
 	ctx := trainPRContext(plan, 11)
@@ -873,7 +876,7 @@ func TestTrainPRBypassCurrentBaseForBatchMembersOnly(t *testing.T) {
 }
 
 func TestTrainPRCurrentBaseGatePassesABatchMember(t *testing.T) {
-	c, fake := trainPRFixture(t, trainPRGreen)
+	c, fake := trainPRFixture(t, trainPRAllGreen)
 	c.requireCurrentBase = func(string) bool { return true }
 	plan, _ := trainPRPlanFixture(10, 11, 12)
 	trainPRSeedMembers(fake, 10, 11, 12)
