@@ -3813,6 +3813,10 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		// workers (hivecommons/hive#26253): the fix kick yields to a PR a
 		// lane worker or a relay is fixing right now, read live.
 		FixerHeld: fixerHeld,
+		// A candidate the governor pauses in its current mode is skipped and
+		// the next one is tried: the governor gate in runEvalCycle never
+		// kicks a paused agent (hivecommons/hive#26536).
+		FixerModePaused: fixerModePaused,
 		// A fix for a PR that edits .github/workflows/** goes to a candidate
 		// whose token can push it and that serves the PR's repo, the repo's
 		// workflows lanes last; the PR's files are read only for a fix being
