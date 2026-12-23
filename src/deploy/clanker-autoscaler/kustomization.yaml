@@ -1,0 +1,31 @@
+# Clanker autoscaler: the single scaler of the clanker-<role> Deployments.
+# Operator guide: src/docs/clanker-autoscaler.md
+#
+#   kubectl apply -k src/deploy/clanker-autoscaler
+#   kubectl -n hive-clankers rollout restart deployment/clanker-autoscaler
+#
+# This base deliberately ships NO KEDA ScaledObject and NO HorizontalPodAutoscaler
+# for any clanker-<role> Deployment: a Deployment has exactly one scaler, and for
+# the roles in ROLES that is this autoscaler (#26122). The contract test
+# src/deploy/test_clanker_autoscaler.sh fails if one is added here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: hive-clankers
+
+resources:
+  - rbac.yaml
+  - config.yaml
+  - deployment.yaml
+
+# The script is mounted from a ConfigMap generated from autoscaler.py, so the
+# file reviewed and tested in this repository is the file that runs. The name is
+# stable (no hash suffix) because the Deployment mounts it by name; restart the
+# Deployment after applying a new script.
+configMapGenerator:
+  - name: clanker-autoscaler-script
+    files:
+      - autoscaler.py
+
+generatorOptions:
+  disableNameSuffixHash: true

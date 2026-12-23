@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -522,6 +523,39 @@ func verifyCloseParkNote(reason string) string {
 		". Close it from the dashboard row (one click), or remove `" + VerifyCloseLabel + "` if work remains."
 }
 
+// verifyCloseReadDeferred reports whether a verify-close read failed only
+// for want of time or GitHub API budget: the caller's context ran out, the
+// pacing transport shed the request, it was refused below the GitHub API
+// critical reserve, or GitHub answered with a rate limit. Below the critical
+// floor every candidate's read fails the same way, so a warning per issue
+// fed the repeated-error self-reporter 18 times in ten minutes
+// (hivecommons/hive#26290) — the same stand-down the legacy decision-label
+// retirement already logs at Debug (hivecommons/hive#24079).
+func verifyCloseReadDeferred(err error) bool {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+		return true
+	case errors.Is(err, ErrPacingShed) || strings.Contains(err.Error(), pacingErrPrefix) || isRateLimitErr(err):
+		return true
+	}
+	return false
+}
+
+// logVerifyCloseRead reports one failed verify-close read. A pacing or
+// deadline deferral is Debug: the hive is already short of budget and the
+// sweep retries next cycle with nothing lost. Anything else is a Warn, since
+// the sweep then leaves the issue open until a person looks at it.
+func logVerifyCloseRead(logger *slog.Logger, what, repo string, number int, err error) {
+	if logger == nil {
+		return
+	}
+	if verifyCloseReadDeferred(err) {
+		logger.Debug("issue stage labels: verify-close "+what+" read deferred by api pacing, retrying next cycle", "repo", repo, "issue", number, "error", err)
+		return
+	}
+	logger.Warn("issue stage labels: verify-close "+what+" unreadable, not closing", "repo", repo, "issue", number, "error", err)
+}
+
 // closeVerifiedComplete runs the verified-close sweep for one issue. It
 // reports whether the issue was closed. Two reads verifyCloseSettleInterval
 // apart must see the same evidence before it writes anything.
@@ -537,8 +571,8 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	repoFull := strings.ToLower(owner + "/" + name)
 	issue, _, err := c.client.Issues.Get(ctx, owner, name, in.Number)
 	if err != nil || !strings.EqualFold(issue.GetState(), "open") || issue.IsPullRequest() {
-		if err != nil && logger != nil {
-			logger.Warn("issue stage labels: verify-close issue unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
+		if err != nil {
+			logVerifyCloseRead(logger, "issue", in.Repo, in.Number, err)
 		}
 		trackerSettled(settleKey, now, "", false, false)
 		return false
@@ -557,9 +591,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 	}
 	events, err := c.IssueTimelineSince(ctx, owner+"/"+name, in.Number, time.Time{})
 	if err != nil {
-		if logger != nil {
-			logger.Warn("issue stage labels: verify-close timeline unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
-		}
+		logVerifyCloseRead(logger, "timeline", in.Repo, in.Number, err)
 		trackerSettled(settleKey, now, "", false, false)
 		return false
 	}
@@ -580,9 +612,7 @@ func (c *Client) closeVerifiedComplete(ctx context.Context, in IssueStageInput, 
 		} else {
 			srcRepo, err := c.readVerifyClosePRs(ctx, owner, name, f.PRs)
 			if err != nil {
-				if logger != nil {
-					logger.Warn("issue stage labels: verify-close PR unreadable, not closing", "repo", in.Repo, "issue", in.Number, "error", err)
-				}
+				logVerifyCloseRead(logger, "PR", in.Repo, in.Number, err)
 				trackerSettled(settleKey, now, "", false, false)
 				return false
 			}

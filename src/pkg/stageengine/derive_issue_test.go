@@ -79,6 +79,29 @@ func TestDeriveIssueTable(t *testing.T) {
 			f.Issue.CoveringPRStage = stagelabels.MergeQueue
 			f.Issue.Claim = &ClaimFact{PRNumber: 99, Partial: true}
 		}, stagelabels.CoveredByPR, true, "open PR #99 addresses part of it (references it without a closing keyword; PR at 100-merge-queue)"},
+		// hivecommons/hive#25907 (the quorum#197 shape): a PR that can
+		// never merge — a draft, or one carrying a never-merge marker — is
+		// not a cover however strongly it references the issue. The issue
+		// routes back to its unclaimed stage so it can be worked.
+		{"never-merge draft PR is not a cover", func(f *Facts) {
+			f.Issue.Bucket = BucketCoveredByPR
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRStage = stagelabels.MergeQueue
+			f.Issue.Claim = &ClaimFact{PRNumber: 99, Partial: true}
+			f.Issue.CoveringPRNeverMerges = true
+		}, stagelabels.Actionable, false, "never-merge PR #99 references it (a draft or a never-merge marker); the issue is still workable"},
+		{"never-merge draft PR, untriaged issue", func(f *Facts) {
+			f.Issue.Bucket = BucketCoveredByPR
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRNeverMerges = true
+			f.Issue.TriageAwaiting = "carries needs-triage"
+		}, stagelabels.TriageNeeded, false, "triage needed: carries needs-triage"},
+		{"never-merge draft PR under a live claim keeps the claim stage", func(f *Facts) {
+			f.Issue.Bucket = BucketClaimed
+			f.Issue.Claim = &ClaimFact{Holder: "bob", Kind: "human"}
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRNeverMerges = true
+		}, stagelabels.Claimed, false, "live issue claim"},
 		{"likely done", func(f *Facts) { f.Issue.LikelyDone = true }, stagelabels.None, false, "merged PR awaiting confirmation"},
 		{"filtered", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Issue.FilteredReason = "Exempt label" }, stagelabels.Excluded, false, "outside the pipeline: filtered"},
 		{"needs-human", func(f *Facts) { f.Issue.Bucket = BucketFiltered; f.Park.NeedsHuman = true }, stagelabels.IssueNeedsDecision, false, "held for a person: needs-human"},
