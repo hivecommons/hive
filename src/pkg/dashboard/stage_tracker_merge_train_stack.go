@@ -88,6 +88,12 @@ func (m *stackLedgerReadMemo) due(err error, now time.Time) bool {
 	return true
 }
 
+// stackLedgerRead is the process-wide memo. It lives at package level, not
+// on Server, on purpose: a field there shifts every route registration in
+// server.go below it and drags the 36 api-reference citations with it
+// (#26342), while v6 moves the same citations for its own server.go edits.
+var stackLedgerRead stackLedgerReadMemo
+
 // stageTrackerMergeTrainStacks reads the durable stack ledgers and projects
 // them with the live settings. A reader that is absent or unreadable yields
 // no stacks: the readout is evidence, never a guess, and a hive without a
@@ -99,7 +105,7 @@ func (s *Server) stageTrackerMergeTrainStacks(now time.Time) []StageTrackerMerge
 	}
 	ledgers, err := s.deps.MergeTrainStacks()
 	if err != nil {
-		if s.stackLedgerRead.due(err, now) && s.logger != nil {
+		if stackLedgerRead.due(err, now) && s.logger != nil {
 			s.logger.Warn("merge train stack readout unavailable: reading the ledgers failed", "error", err)
 		}
 		return nil
