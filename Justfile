@@ -4029,21 +4029,32 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
           echo "  HIVE_K8S_EGRESS_FQDN_HOSTS (comma-separated), or use HIVE_K8S_EGRESS_CIDRS." >&2
           exit 1
         fi
-        ISO_FQDN_HOSTS="$( { k8s_iso_url_host "${HIVE_HUB:-}"; printf '%s\n' github.com api.github.com; printf '%s\n' ${ISO_FQDN_MODEL_HOSTS//,/ }; } | sort -u | tr '\n' ',')"
-        ISO_FQDN_HOSTS="${ISO_FQDN_HOSTS%,}"
-        if [[ -z "$ISO_FQDN_HOSTS" ]]; then
-          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} needs at least the hive host (HIVE_HUB) to name." >&2
+        # The hive hosts: HIVE_HUB may name more than one hub
+        # (comma-separated, one registration token per hub in the same
+        # order — see bin/contributor-relay.js), and every hub's host is
+        # named. Unset, the relay dials the default public hive
+        # ({{hive_hub}}), so that host is named instead. A HIVE_HUB this
+        # cannot read a host from is refused: with the knob on the standard
+        # policy carries no address rule, so a hive the FQDN policy does not
+        # name is a hive the pod cannot reach, silently.
+        ISO_FQDN_HUB_HOSTS="$(k8s_iso_url_hosts "${HIVE_HUB:-{{hive_hub}}}")"
+        if [[ -z "${ISO_FQDN_HUB_HOSTS//$'\n'/}" ]]; then
+          echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name the hive host:" >&2
+          echo "  HIVE_HUB='${HIVE_HUB:-}' is not an http(s)/ws(s) URL. Set HIVE_HUB to the hub the relay" >&2
+          echo "  will dial, or use HIVE_K8S_EGRESS_CIDRS." >&2
           exit 1
         fi
-        ISO_FQDN_HOST=""
-        for ISO_FQDN_HOST in ${ISO_FQDN_HOSTS//,/ }; do
+        ISO_FQDN_HOSTS="$( { printf '%s\n' "$ISO_FQDN_HUB_HOSTS"; printf '%s\n' github.com api.github.com; k8s_iso_print_list "$ISO_FQDN_MODEL_HOSTS"; } | sort -u | tr '\n' ',')"
+        ISO_FQDN_HOSTS="${ISO_FQDN_HOSTS%,}"
+        while IFS= read -r ISO_FQDN_HOST; do
+          [[ -n "$ISO_FQDN_HOST" ]] || continue
           if ! k8s_iso_valid_host "$ISO_FQDN_HOST"; then
             echo "ERROR: HIVE_K8S_EGRESS_FQDN_POLICY=${K8S_ISO_FQDN_POLICY} cannot name '${ISO_FQDN_HOST}':" >&2
             echo "  an FQDN rule needs a dotted DNS name of a destination outside the cluster." >&2
             echo "  Use HIVE_K8S_EGRESS_CIDRS for an address or in-cluster destination instead." >&2
             exit 1
           fi
-        done
+        done < <(k8s_iso_print_list "$ISO_FQDN_HOSTS")
       fi
       case "${HIVE_K8S_READONLY_ROOT:-1}" in
         1|0) ISO_READONLY_ROOT="${HIVE_K8S_READONLY_ROOT:-1}" ;;

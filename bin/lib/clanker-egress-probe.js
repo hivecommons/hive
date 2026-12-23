@@ -104,11 +104,20 @@ function connectAttempt(target, timeoutMs) {
 // failed outright. It never rejects.
 function httpAttempt(url, timeoutMs) {
   return new Promise((resolve) => {
-    const req = http.get(url, { agent: false, timeout: timeoutMs }, (res) => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode || 0));
-      res.on('error', () => resolve(res.statusCode || 0));
-    });
+    let req;
+    try {
+      req = http.get(url, { agent: false, timeout: timeoutMs }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode || 0));
+        res.on('error', () => resolve(res.statusCode || 0));
+      });
+    } catch {
+      // A broker URL with no scheme makes http.get throw synchronously
+      // (ERR_INVALID_PROTOCOL); resolve 0 like any other dead broker so the
+      // probe reports the failure instead of dying with a stack trace.
+      resolve(0);
+      return;
+    }
     req.on('timeout', () => { req.destroy(); resolve(0); });
     req.on('error', () => resolve(0));
     req.on('close', () => resolve(0));

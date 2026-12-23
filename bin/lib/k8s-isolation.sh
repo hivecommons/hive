@@ -70,6 +70,41 @@ k8s_iso_url_host() {
   return 0
 }
 
+# k8s_iso_url_hosts URL,URL - the hosts of a comma-separated list of URLs
+# (HIVE_HUB may name more than one hub; see bin/contributor-relay.js), one
+# per line, so a caller can build a host list without an unquoted expansion.
+# Empty entries and URLs with no scheme this file understands are skipped.
+# Each value still has to pass k8s_iso_valid_host before it lands in YAML.
+k8s_iso_url_hosts() {
+  local rest="$1" url
+  while [[ -n "$rest" ]]; do
+    url="${rest%%,*}"
+    if [[ "$rest" == *,* ]]; then rest="${rest#*,}"; else rest=""; fi
+    # Trim leading and trailing spaces only (the relay trims its hub list
+    # the same way); a space inside a URL is left for the caller's
+    # k8s_iso_valid_host check to refuse.
+    url="${url#"${url%%[![:space:]]*}"}"
+    url="${url%"${url##*[![:space:]]}"}"
+    [[ -n "$url" ]] || continue
+    k8s_iso_url_host "$url"
+  done
+  return 0
+}
+
+# k8s_iso_print_list "a,b,c" - one entry per line, so a caller can loop over
+# or pipe a comma-joined list without an unquoted expansion, whose glob
+# characters would undergo pathname expansion.
+k8s_iso_print_list() {
+  local rest="$1" entry
+  while [[ -n "$rest" ]]; do
+    entry="${rest%%,*}"
+    if [[ "$rest" == *,* ]]; then rest="${rest#*,}"; else rest=""; fi
+    [[ -n "$entry" ]] || continue
+    printf '%s\n' "$entry"
+  done
+  return 0
+}
+
 # k8s_iso_valid_host HOST - a host an FQDN rule can name: a dotted DNS name,
 # not an address literal, not an in-cluster service (a `.svc` name resolves
 # inside the cluster; use HIVE_K8S_EGRESS_CIDRS for those destinations).
