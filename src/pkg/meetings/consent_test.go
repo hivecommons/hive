@@ -204,7 +204,12 @@ func TestConsentTransientThenConfirmed(t *testing.T) {
 			case <-time.After(time.Second):
 				return
 			}
-			time.Sleep(5 * time.Millisecond)
+			// Pace the feed, but stop at once when the test is done.
+			select {
+			case <-done:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 	}()
 	eventually(t, "consent", func() bool { got, _ := m.Get(mt.ID); return got.ConsentPostedAt != nil })
