@@ -69,10 +69,21 @@ func TestAskPROpenPermission_RefusedWhenLedgerClaimNotHeld(t *testing.T) {
 	if allowed || !strings.Contains(reason, "someoneelse") {
 		t.Fatalf("another holder's claim granted: allowed=%v reason=%q", allowed, reason)
 	}
-	// With the claim lapsed (expired out of the ledger), the ask is refused
-	// the same way: a lapsed claim is not permission.
-	if _, ok := l.Lookup("myorg/repo1", 7); !ok {
-		t.Fatal("claim not live for the refused-branch setup")
+	// With the claim gone from the ledger (released or lapsed), the ask is
+	// refused too: the worker's assignment alone is not permission while the
+	// ranked ledger is on and holds no live claim on the issue.
+	if _, _, err := l.Release("myorg/repo1", 7, "someoneelse", claims.KindContributor, "task failed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 7); ok {
+		t.Fatal("claim still live after release")
+	}
+	allowed, reason = hub.askPROpenPermission(worker, "myorg/repo1", 7, time.Now())
+	if allowed || !strings.Contains(reason, "no live hive claim") {
+		t.Fatalf("an issue with no live ledger claim granted: allowed=%v reason=%q", allowed, reason)
+	}
+	if grant := hub.prOpenGrantFor("myorg/repo1", 7); grant != nil {
+		t.Fatalf("a refused ask recorded a grant: %+v", grant)
 	}
 }
 
