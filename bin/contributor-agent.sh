@@ -883,6 +883,14 @@ mkdir -p /var/run/hive-metrics 2>/dev/null || true
 # and the hub also injects a per-task token over the WebSocket at dispatch
 # time (task_assign.github_token -> injectGhToken). Only git push needs this
 # helper, so an empty value must degrade rather than kill the container.
+#
+# Remote-task mode (hivecommons/hive#26330) skips the helper and the commit
+# identity entirely: this pod is the TRUSTED half of the split — it runs the
+# relay and no coding CLI, so nothing here pushes or commits, and the task
+# pod that does holds no credential to put in a helper (its wrapper disables
+# credential.helper on purpose). GH_TOKEN stays in this pod's environment for
+# the relay's own gh calls (the pre-task fork sync).
+if [[ "${HIVE_CONTRIBUTOR_REMOTE_TASKS:-}" != "1" ]]; then
 CRED_HELPER="${HOME}/.git-credential-hive"
 cat > "$CRED_HELPER" <<CRED
 #!/bin/sh
@@ -906,6 +914,7 @@ git config --global credential.helper "$CRED_HELPER"
 # shellcheck source=lib/git-identity.sh
 source "${SCRIPT_DIR}/lib/git-identity.sh"
 configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
+fi
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then

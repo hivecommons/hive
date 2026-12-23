@@ -1,0 +1,294 @@
+'use strict';
+
+// Tests for the task-pod half of the brokered contributor relay
+// (hivecommons/hive#26330): bin/clanker-relay-task.js and its wrapper
+// bin/clanker-relay-task.sh.
+//
+// The suite answers four questions:
+//   1. does the runner claim a task, run the CLI the relay built, enforce the
+//      deadlines only it can enforce, and report the exit back?
+//   2. does a cancelled task stop its CLI (the relay's revoke reaching a pod
+//      it cannot signal)?
+//   3. does the WRAPPER refuse to start when the pod holds a credential, and
+//      point every client at the broker when it does not?
+//   4. does a process started by the wrapper hold any credential in its
+//      environment or its files? (The property the whole split exists for.)
+//
+// Every credential here is an obvious fake.
+
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { test, after } = require('node:test');
+
+const BIN = path.join(__dirname, '..');
+const RUNNER = path.join(BIN, 'clanker-relay-task.js');
+const WRAPPER = path.join(BIN, 'clanker-relay-task.sh');
+const SHELL_TIMEOUT_MS = 60000;
+
+const closers = [];
+after(async () => {
+  await Promise.all(closers.map((close) => close()));
+});
+
+function listen(server) {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      closers.push(() => new Promise((done) => {
+        server.closeAllConnections?.();
+        server.close(() => done());
+      }));
+      resolve(`http://127.0.0.1:${server.address().port}`);
+    });
+  });
+}
+
+// fakeBroker stands in for the credential broker's /relay routes. `state`
+// holds the bundle the next claim returns (or null for "nothing right now")
+// and records every result posted.
+async function fakeBroker() {
+  const state = { bundle: null, claims: [], results: [], status: { cancelled: false } };
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      if (req.method === 'POST' && req.url === '/relay/task/claim') {
+        state.claims.push(body);
+        if (state.bundle) {
+          const out = JSON.stringify(state.bundle);
+          res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
+          res.end(out);
+        } else {
+          res.writeHead(204);
+          res.end();
+        }
+        return;
+      }
+      if (req.method === 'POST' && req.url === '/relay/task/result') {
+        state.results.push(JSON.parse(body));
+        const out = '{"ok":true}';
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+        res.end(out);
+        return;
+      }
+      if (req.method === 'GET' && req.url.startsWith('/relay/task/status')) {
+        const out = JSON.stringify({ cancelled: state.status.cancelled });
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': out.length });
+        res.end(out);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  const url = await listen(server);
+  return { url, state };
+}
+
+// startRunner spawns the runner (or its wrapper) with a clean, credential-free
+// environment, as a task pod's ConfigMap would give it.
+function startRunner(cmd, args, env) {
+  const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (c) => { out += c.toString('utf8'); });
+  child.stderr.on('data', (c) => { out += c.toString('utf8'); });
+  const done = new Promise((resolve) => child.on('exit', (status) => resolve({ status, output: out })));
+  return { child, done, output: () => out };
+}
+
+function runnerEnv(brokerUrl, dir, extra = {}) {
+  return {
+    PATH: process.env.PATH,
+    HOME: path.join(dir, 'home'),
+    HIVE_CLANKER_BROKER_URL: brokerUrl,
+    HIVE_WORKSPACE_DIR: path.join(dir, 'workspace'),
+    HIVE_HEADLESS_STATUS_FILE: path.join(dir, 'task-status.json'),
+    HIVE_CLANKER_TASK_POLL_MS: '100',
+    HIVE_CLANKER_TASK_CANCEL_POLL_MS: '100',
+    HIVE_RELAY_MAX_OUTPUT_BYTES: String(1024 * 1024),
+    AGENT_BACKEND: 'claude',
+    ...extra,
+  };
+}
+
+async function waitFor(predicate, what, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = predicate();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+const mkBundle = (over = {}) => Object.assign({
+  type: 'task',
+  task_id: 'task-1',
+  task_gen: 7,
+  kind: 'issue',
+  repo: '',
+  number: 5,
+  title: 'a task',
+  prompt: 'do the thing',
+  command: { bin: '/bin/sh', args: ['-c', 'echo task-ran; echo HIVE_VERDICT: complete — it ran'] },
+  stdin: '',
+  timeout_ms: 30000,
+  startup_deadline_ms: null,
+  max_output_bytes: 1024 * 1024,
+  env: {},
+  knowledge: '',
+}, over);
+
+function tmpDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('the runner claims a task, runs the relay\'s command and reports the exit', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-run-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle();
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.task_id, 'task-1');
+    assert.equal(result.task_gen, 7);
+    assert.equal(result.code, 0);
+    assert.equal(result.timed_out, false);
+    assert.ok(result.output.includes('task-ran'), `the CLI output was not reported: ${result.output}`);
+    assert.ok(result.output.includes('HIVE_VERDICT: complete'), 'the verdict line was not reported');
+    assert.ok(JSON.parse(broker.state.claims[0]).worker.startsWith('task-pod-'), 'the claim named no worker');
+    // A second claim after the report: the loop keeps serving.
+    broker.state.bundle = mkBundle({ task_id: 'task-2' });
+    await waitFor(() => broker.state.results[1], 'the second result POST');
+    assert.equal(broker.state.results[1].task_id, 'task-2');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the runner enforces the CLI deadline the relay handed it, and reports the timeout', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-timeout-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ command: { bin: '/bin/sh', args: ['-c', 'echo starting; sleep 60'] }, timeout_ms: 400 });
+    const result = await waitFor(() => broker.state.results[0], 'the timeout result');
+    assert.equal(result.timed_out, true);
+    assert.notEqual(result.code, 0);
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cancelled task stops its CLI: the runner kills the child when the relay ends the task', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-cancel-');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ command: { bin: '/bin/sh', args: ['-c', 'echo starting; sleep 60'] }, timeout_ms: 60000 });
+    await waitFor(() => broker.state.claims.length > 0, 'the claim');
+    broker.state.status.cancelled = true;
+    const result = await waitFor(() => broker.state.results[0], 'the cancelled result', 15000);
+    assert.equal(result.timed_out, false);
+    assert.ok(result.signal === 'SIGTERM' || result.signal === 'SIGKILL', `unexpected signal ${result.signal}`);
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the wrapper refuses to start a task pod that holds a credential (fail closed)', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-poison-');
+  fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
+  const env = runnerEnv(broker.url, dir, { GH_TOKEN: 'FAKE-GH-TOKEN-must-not-be-here' });
+  const res = spawnSync('bash', [WRAPPER], { env, encoding: 'utf8', timeout: SHELL_TIMEOUT_MS });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.notEqual(res.status, 0, 'the wrapper started a task pod holding a GitHub token');
+  assert.ok(res.stderr.includes('GH_TOKEN'), `the refusal must name the variable: ${res.stderr}`);
+  assert.equal(broker.state.claims.length, 0, 'a refused pod must not claim work');
+});
+
+// THE boundary test: the property the whole split exists for. A process
+// started by the wrapper (the runner, and the CLI it starts per task) must
+// hold none of the three credentials — in its environment or its files — and
+// every client must point at the broker.
+test('a process started by the wrapper holds no credential, and reaches everything through the broker', async () => {
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-boundary-');
+  fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
+  // The bundle's command is the probe: it dumps the child's whole environment
+  // and the files in its HOME, exactly what model-written code could read.
+  const probe = [
+    'env',
+    'ls -la "$HOME"',
+    'for f in .git-credentials .git-credential-hive .netrc .claude/.credentials.json .config/hive/gh-auth.env .config/gh/hosts.yml; do',
+    '  [ -e "$HOME/$f" ] && echo "FOUND $f";',
+    'done',
+  ].join('; ');
+  broker.state.bundle = mkBundle({
+    command: { bin: '/bin/sh', args: ['-c', probe] },
+    knowledge: '# Agent Knowledge\nnot a credential\n',
+  });
+  const runner = startRunner('bash', [WRAPPER], runnerEnv(broker.url, dir));
+  try {
+    const result = await waitFor(() => broker.state.results[0], 'the probe result');
+    assert.equal(result.code, 0, `the probe failed: ${result.output}`);
+    const env = result.output;
+    // None of the three credentials, by name or by value.
+    for (const name of ['GH_TOKEN=', 'GITHUB_TOKEN=', 'HIVE_REGISTRATION_TOKEN=', 'HIVE_LITELLM_API_KEY=', 'HIVE_BROKER_HIVE_TOKEN=', 'HIVE_BROKER_GITHUB_TOKEN=', 'HIVE_BROKER_MODEL_KEY=']) {
+      assert.ok(!env.includes(name), `the task pod's environment holds ${name}`);
+    }
+    assert.ok(!env.includes('FAKE-'), 'a credential value reached the task pod');
+    assert.ok(!env.includes('FOUND '), `a credential file exists in the task pod's HOME: ${env}`);
+    // Every client points at the broker; there is no direct path to try.
+    assert.ok(env.includes(`ANTHROPIC_BASE_URL=${broker.url}/model`), 'the model endpoint is not the broker');
+    assert.ok(env.includes(`HIVE_CLANKER_GITHUB_API=${broker.url}/github`), 'the GitHub API route is not the broker');
+    assert.ok(!env.includes('HIVE_URL='), 'a task pod must not carry a hive URL (the relay-role broker serves no hive routes)');
+    assert.ok(env.includes('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'), 'telemetry is not disabled');
+    // The model key placeholder is not a secret: the broker replaces it.
+    assert.ok(env.includes('ANTHROPIC_AUTH_TOKEN=brokered-no-credential'), 'the model placeholder is wrong');
+    // The knowledge export the relay sent is where the CLI reads it, and is
+    // not a credential.
+    assert.ok(fs.readFileSync(path.join(dir, 'home', 'agent.md'), 'utf8').includes('not a credential'), 'the knowledge text was not written');
+    assert.ok(fs.existsSync(path.join(dir, 'home', 'CLAUDE.md')), 'the backend knowledge link was not made');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('boundedCapture keeps the tail, and the bundle validation refuses malformed claims', () => {
+  const { boundedCapture, validBundle, repoCheckoutDir } = require('../clanker-relay-task.js');
+  const cap = boundedCapture(16);
+  cap.append(Buffer.from('0123456789'));
+  cap.append(Buffer.from('abcdef'));
+  assert.equal(cap.text(), '0123456789abcdef');
+  assert.equal(cap.truncated(), false);
+  const small = boundedCapture(4);
+  small.append(Buffer.from('0123456789'));
+  assert.equal(small.text(), '6789');
+  assert.equal(small.truncated(), true);
+
+  assert.equal(validBundle(mkBundle()), true);
+  assert.equal(validBundle(null), false);
+  assert.equal(validBundle({}), false);
+  assert.equal(validBundle(mkBundle({ command: { bin: 'x', args: 'not-an-array' } })), false);
+  assert.equal(validBundle(mkBundle({ timeout_ms: 0 })), false);
+
+  const checkout = repoCheckoutDir('acme/widget');
+  assert.ok(checkout.endsWith(path.join('acme', 'widget')), `unexpected checkout path ${checkout}`);
+  assert.equal(repoCheckoutDir('../climb'), '');
+  assert.equal(repoCheckoutDir('nodir'), '');
+  assert.equal(repoCheckoutDir('a/b/c'), '');
+});

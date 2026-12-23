@@ -3863,6 +3863,19 @@ contribute-k8s-brokered namespace="hive-clanker":
     set -euo pipefail
     exec bash "{{justfile_directory()}}/bin/clanker-brokered-k8s.sh" "{{namespace}}"
 
+# Generate a BROKERED contributor relay workload (hivecommons/hive#26330; the
+# relay half of src/docs/clanker-isolation.md): a broker pod whose relay
+# container keeps the websocket and every credential, and task pods that run
+# the coding CLI holding none. Opt-in; a relay that does not set
+# HIVE_CONTRIBUTOR_REMOTE_TASKS=1 is unchanged. Reads HIVE_HUB and
+# HIVE_BROKER_MODEL_URL; see bin/clanker-relay-brokered-k8s.sh.
+# Usage: just contribute-k8s-brokered-relay            (default namespace: hive-clanker)
+#        just contribute-k8s-brokered-relay my-namespace >manifests.yaml
+contribute-k8s-brokered-relay namespace="hive-clanker":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec bash "{{justfile_directory()}}/bin/clanker-relay-brokered-k8s.sh" "{{namespace}}"
+
 # Generate a runnable K8s contributor workload (Namespace + ConfigMap + Secret + Deployment)
 # Usage: just contribute-k8s                          (default namespace: hive-contributor)
 #        just contribute-k8s my-namespace              (custom namespace)

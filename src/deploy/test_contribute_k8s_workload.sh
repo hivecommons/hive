@@ -361,6 +361,118 @@ for bad_env in "HIVE_URL= HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REP
   fi
 done
 
+# ── Brokered contributor relay (opt-in, hivecommons/hive#26330): the relay
+#    keeps every credential in the broker pod, task pods hold none ──
+# Structural, like the reviewer section above: the claims are WHICH container
+# can reach a Secret key, WHAT the task pod can connect to, and that the relay
+# container is the one that talks to the hub. The generator never sees a
+# credential; placeholder URLs only.
+RELAYSPLIT="$FAKE_HOME/relay-split.yaml"
+(cd "$REPO_ROOT" && HIVE_HUB=wss://hive.example.io:3001/contribute HIVE_BROKER_MODEL_URL=http://model.example.io:4000 \
+  HIVE_BROKER_REPOS='acme/widget' HIVE_K8S_RUNTIME_CLASS=gvisor HIVE_BROKERED_WORKERS=2 \
+  just contribute-k8s-brokered-relay clanker-relay-test >"$RELAYSPLIT" 2>"$FAKE_HOME/relay-split.err")
+contains "relay split: prints how to create the Secret from files" "$(cat "$FAKE_HOME/relay-split.err")" "--from-file=registration-token="
+absent   "relay split: emits no Secret object"                "$(cat "$RELAYSPLIT")" "kind: Secret"
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
+  RELAYSPLIT_REPORT="$(python3 - "$RELAYSPLIT" <<'PYSPLIT'
+import sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+task_dep = by[("Deployment", "clanker-relay-task")]
+task = task_dep["spec"]["template"]["spec"]
+broker_pod = by[("Deployment", "clanker-relay-broker")]["spec"]["template"]["spec"]
+task_np = by[("NetworkPolicy", "clanker-relay-task")]["spec"]
+broker_np = by[("NetworkPolicy", "clanker-relay-broker")]["spec"]
+task_cm = by[("ConfigMap", "clanker-relay-task-config")]["data"]
+relay_cm = by[("ConfigMap", "clanker-relay-config")]["data"]
+broker_cm = by[("ConfigMap", "clanker-relay-broker-config")]["data"]
+containers = {c["name"]: c for c in broker_pod["containers"]}
+
+
+def secret_refs(pod):
+    refs = [v for v in pod.get("volumes", []) if "secret" in v or "projected" in v]
+    for c in pod["containers"] + pod.get("initContainers", []):
+        refs += [e for e in c.get("envFrom", []) if "secretRef" in e]
+        refs += [e for e in c.get("env", []) if "secretKeyRef" in (e.get("valueFrom") or {})]
+    return refs
+
+
+def hardened(pod):
+    sc = pod["containers"][0]["securityContext"]
+    return (pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsNonRoot"] is True
+            and sc["allowPrivilegeEscalation"] is False and sc["readOnlyRootFilesystem"] is True
+            and sc["capabilities"]["drop"] == ["ALL"] and "limits" in pod["containers"][0]["resources"])
+
+
+peers = [p for rule in task_np["egress"] for p in rule["to"]]
+dns = [p for p in peers if "namespaceSelector" in p]
+pods = [p for p in peers if "podSelector" in p]
+credential_words = ("TOKEN", "KEY", "SECRET", "PASSWORD")
+broker_env_keys = [e["name"] for e in containers["broker"].get("env", [])]
+relay_env_keys = [e["name"] for e in containers["relay"].get("env", [])]
+checks = {
+    "kinds": sorted(d["kind"] for d in docs) == sorted(
+        ["Namespace", "ConfigMap", "ConfigMap", "ConfigMap", "Deployment", "Deployment", "Service", "NetworkPolicy", "NetworkPolicy"]),
+    "task pod references no Secret": secret_refs(task) == [],
+    "task pod mounts no service-account token": task["automountServiceAccountToken"] is False,
+    "task pod is hardened": hardened(task),
+    "task pod runs under the sandbox runtime": task.get("runtimeClassName") == "gvisor",
+    "task pod runs the task runner, not the relay entrypoint": task["containers"][0]["command"] == ["/bin/bash", "/usr/local/bin/clanker-relay-task.sh"],
+    "task replicas honoured": task_dep["spec"]["replicas"] == 2,
+    "task config holds no credential-named key": not [k for k in task_cm if any(w in k for w in credential_words)],
+    "task config points at the broker": task_cm["HIVE_CLANKER_BROKER_URL"] == "http://clanker-relay-broker.clanker-relay-test.svc:8377",
+    "relay config turns remote-task mode on": relay_cm["HIVE_CONTRIBUTOR_REMOTE_TASKS"] == "1",
+    "relay config runs headless": relay_cm["CONTRIBUTOR_MODE"] == "headless",
+    "relay container runs the relay entrypoint": containers["relay"]["command"] == ["/bin/bash", "/usr/local/bin/contributor-agent.sh"],
+    "relay container holds the registration token from the Secret": "HIVE_REGISTRATION_TOKEN" in relay_env_keys,
+    "relay container holds the GitHub token from the Secret": "GH_TOKEN" in relay_env_keys,
+    "broker container holds no Secret env value": broker_env_keys == [],
+    "broker pod mounts only the model key from the Secret": [
+        i["key"] for v in broker_pod["volumes"] if "secret" in v for i in v["secret"].get("items", [])] == ["model-key"],
+    "broker pod is hardened": hardened(broker_pod),
+    "broker role is relay": broker_cm["HIVE_BROKER_ROLE"] == "relay",
+    "broker forwards the hand-off to the relay on loopback": broker_cm["HIVE_BROKER_RELAY_URL"] == "http://127.0.0.1:8388",
+    "broker config holds no credential value": not [k for k in broker_cm if k.endswith(("_TOKEN", "_KEY")) and not k.endswith("_FILE")],
+    "task policy is default deny both ways": task_np["policyTypes"] == ["Ingress", "Egress"] and task_np["ingress"] == [],
+    "task egress peers are the broker and cluster DNS only": len(peers) == 2 and len(dns) == 1 and len(pods) == 1
+        and pods[0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "broker",
+    "broker accepts task pods only": len(broker_np["ingress"]) == 1 and len(broker_np["ingress"][0]["from"]) == 1
+        and broker_np["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/component"] == "task",
+    "broker egress covers the hive, GitHub and model ports": sorted(
+        p["port"] for r in broker_np["egress"] for p in r["ports"] if "ipBlock" in r["to"][0]) == [443, 3001, 4000],
+}
+for name, ok in checks.items():
+    print(("PASS" if ok else "FAIL") + ": relay split: " + name)
+PYSPLIT
+)"
+  while IFS= read -r line; do
+    echo "  $line"
+    case "$line" in PASS:*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)) ;; esac
+  done <<<"$RELAYSPLIT_REPORT"
+else
+  hive_test_skip "PyYAML unavailable; skipping the relay-split manifest structure checks"
+fi
+for bad_env in "HIVE_BROKER_MODEL_URL=http://m.example" \
+  "HIVE_HUB=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example" \
+  "HIVE_HUB=wss://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKERED_WORKERS=0" \
+  "HIVE_HUB=wss://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKERED_WORKERS=11" \
+  "HIVE_HUB=wss://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=bad" \
+  "HIVE_HUB=wss://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_K8S_RUNTIME_CLASS=Bad_Name"; do
+  set +e
+  # shellcheck disable=SC2086
+  (cd "$REPO_ROOT" && env $bad_env just contribute-k8s-brokered-relay clanker-relay-test >"$FAKE_HOME/bad.out" 2>"$FAKE_HOME/bad.err")
+  BAD_RC=$?
+  set -e
+  if [ "$BAD_RC" -ne 0 ] && [ ! -s "$FAKE_HOME/bad.out" ]; then
+    echo "  PASS: relay-split generator refuses '${bad_env:0:60}' with empty stdout"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: relay-split generator accepted '${bad_env:0:60}' (exit $BAD_RC)"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
 # ── Placeholder discipline: no real token bytes leak; still base64 placeholders. ──
 if printf '%s' "$OUT" | grep -q "GH_TOKEN: cGxhY2Vob2xkZXItZ2gtdG9rZW4="; then
   echo "  PASS: Secret carries the base64 placeholder token (templated, not raw)"

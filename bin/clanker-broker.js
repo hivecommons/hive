@@ -22,6 +22,27 @@
 //                                                is a branch under the push prefix)
 //   /model/<path>   -> HIVE_BROKER_MODEL_URL    (inference routes only)
 //
+// With HIVE_BROKER_ROLE=relay the broker is the trusted half of a split
+// contributor relay (src/docs/clanker-isolation.md): the relay process runs
+// beside it in the same pod, owns the hub websocket and hands each task's CLI
+// to a task pod. Two more families exist in that role:
+//
+//   /relay/task/{claim,result,status}
+//                  -> HIVE_BROKER_RELAY_URL     (the relay's task API on
+//                                                loopback; the task pod's only
+//                                                way to ask for work)
+//   /internal/task  (loopback only, never forwarded)
+//                  the relay declares the task in hand: its repository list
+//                  and the hub-minted task token. The broker injects that
+//                  token on the task pod's GitHub and git calls, and the
+//                  write allowlist (push to the task's branches, open or
+//                  update its pull request) is open only while a task is
+//                  declared and only for its repositories.
+//
+// In relay mode there is no long-lived GitHub credential at all: the task
+// token the hub mints per assignment is the only GitHub credential, and it
+// stays in this pod.
+//
 // It is a reverse proxy, not a forward proxy: there is no CONNECT, no
 // absolute-URI request and no caller-chosen upstream host, so it needs no TLS
 // interception and the task trusts no extra certificate authority.
@@ -48,9 +69,10 @@
 // Secret volume is picked up without a restart):
 //
 //   HIVE_BROKER_ROLE            worker role whose hive routes are allowed:
-//                               "reviewer" (default, read-only on GitHub) or
+//                               "reviewer" (default, read-only on GitHub),
 //                               "scanner" (adds the push / pull-request
-//                               allowlist below).
+//                               allowlist below), or "relay" for the split
+//                               contributor relay.
 //   HIVE_BROKER_PUSH_PREFIX     role scanner only, and required for it: the
 //                               branch prefix the worker owns, ending in "/"
 //                               (for example "clanker/"). Pushes and pull
@@ -58,19 +80,28 @@
 //   HIVE_BROKER_LISTEN_HOST     listen address (default 0.0.0.0)
 //   HIVE_BROKER_LISTEN_PORT     listen port (default 8377)
 //   HIVE_BROKER_REPOS           comma-separated owner/name (or owner/*) list.
-//                               Required for the GitHub and git routes; also
-//                               applied to hive calls that name a repository.
+//                               Required for the GitHub and git routes in the
+//                               reviewer role; also applied to hive calls that
+//                               name a repository. In the relay role it is
+//                               optional extra READ reach: the repositories of
+//                               the task in hand are always readable.
 //   HIVE_BROKER_HIVE_URL        hive base URL
 //   HIVE_BROKER_HIVE_TOKEN[_FILE]    the worker's hive bearer token
 //   HIVE_BROKER_GITHUB_TOKEN[_FILE]  GitHub token (read access is enough for
 //                                    reviewer; scanner needs contents and pull
-//                                    request write on the listed repositories)
+//                                    request write on the listed repositories).
+//                                    REFUSED in the relay role: there the
+//                                    hub-minted task token is the only GitHub
+//                                    credential.
 //   HIVE_BROKER_GITHUB_API_URL  default https://api.github.com
 //   HIVE_BROKER_GITHUB_GIT_URL  default https://github.com
 //   HIVE_BROKER_MODEL_URL       model endpoint base (what precedes /v1/...)
 //   HIVE_BROKER_MODEL_KEY[_FILE]     model API key
 //   HIVE_BROKER_MODEL_AUTH      how the key is sent: bearer (default),
 //                               x-api-key, or both
+//   HIVE_BROKER_RELAY_URL       relay role only: base URL of the relay's task
+//                               API (http://127.0.0.1:8388 in the generated
+//                               manifests; same pod, so loopback)
 //
 // Design and threat model: src/docs/clanker-isolation.md.
 'use strict';
@@ -119,6 +150,27 @@ const INSPECTED_BODY_FIELDS = ['role', 'repo', 'items'];
 function foldFieldName(key) {
   return key.replace(/ſ/g, 's').replace(/K/g, 'k').toLowerCase();
 }
+// The relay's task hand-off: a claim is one small JSON body, a result carries
+// the CLI's captured output (bounded by the same cap the relay applies), and
+// the relay's declaration of the task in hand is tiny. A declared
+// content-length over this is refused rather than buffered.
+const MAX_RELAY_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
+// A git push request starts with its ref-update commands in pkt-line format
+// and ends with the packfile. Only the command list is inspected; it is a few
+// hundred bytes even for a wide push, and anything past the flush packet is
+// packfile bytes the broker forwards without reading.
+const MAX_PUSH_COMMAND_BYTES = 64 * 1024;
+const MAX_PUSH_COMMANDS = 64;
+// The exact routes of the relay task hand-off, and of the relay's declaration
+// of the task in hand. The internal routes answer the broker itself and are
+// never forwarded.
+const RELAY_HANDOFF_ROUTES = [
+  { method: 'POST', path: '/relay/task/claim' },
+  { method: 'POST', path: '/relay/task/result' },
+  { method: 'GET', path: '/relay/task/status' },
+];
+const ROLE_RELAY = 'relay';
 
 const STATUS_BAD_REQUEST = 400;
 const STATUS_FORBIDDEN = 403;
@@ -155,6 +207,11 @@ const HIVE_ROUTES = {
     { method: 'POST', path: '/api/contribute/role-work/release', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/worker-presence', role: 'body', items: true },
   ],
+  // The relay role serves no hive routes to task pods at all: the relay
+  // process in this pod owns the hub websocket, and a task pod has no reason
+  // to talk to the hive. An empty table keeps planHive's exact-match refusal
+  // honest rather than special-casing the family away.
+  relay: [],
 };
 
 // Inference only: no key management, no file upload, no admin surface.
@@ -286,6 +343,18 @@ function loadConfig(env) {
   if (!MODEL_AUTH_MODES.includes(modelAuth)) {
     throw new Error(`HIVE_BROKER_MODEL_AUTH must be one of ${MODEL_AUTH_MODES.join(', ')}`);
   }
+  if (role === ROLE_RELAY) {
+    // The task token the hub mints per assignment is the only GitHub
+    // credential in this mode. A configured long-lived token would be a
+    // second credential this pod holds for no route that needs it, and a
+    // write allowlist that quietly outlived every task.
+    if (readCredential(env, 'HIVE_BROKER_GITHUB_TOKEN')) {
+      throw new Error('HIVE_BROKER_GITHUB_TOKEN is not used in the relay role: the hub-minted task token is the only GitHub credential');
+    }
+    if (!env.HIVE_BROKER_RELAY_URL) {
+      throw new Error('HIVE_BROKER_RELAY_URL is required in the relay role: the relay task API the /relay routes forward to');
+    }
+  }
   return {
     env,
     role,
@@ -295,6 +364,7 @@ function loadConfig(env) {
     pushPrefix: parsePushPrefix(role, env.HIVE_BROKER_PUSH_PREFIX),
     repos: parseRepos(env.HIVE_BROKER_REPOS),
     hiveBase: env.HIVE_BROKER_HIVE_URL ? parseBase('HIVE_BROKER_HIVE_URL', env.HIVE_BROKER_HIVE_URL) : null,
+    relayBase: role === ROLE_RELAY ? parseBase('HIVE_BROKER_RELAY_URL', env.HIVE_BROKER_RELAY_URL) : null,
     modelBase: env.HIVE_BROKER_MODEL_URL ? parseBase('HIVE_BROKER_MODEL_URL', env.HIVE_BROKER_MODEL_URL) : null,
     githubApiBase: parseBase('HIVE_BROKER_GITHUB_API_URL', env.HIVE_BROKER_GITHUB_API_URL || DEFAULT_GITHUB_API_URL),
     githubGitBase: parseBase('HIVE_BROKER_GITHUB_GIT_URL', env.HIVE_BROKER_GITHUB_GIT_URL || DEFAULT_GITHUB_GIT_URL),
@@ -313,6 +383,157 @@ function repoStringAllowed(cfg, value) {
   const parts = value.split('/');
   if (parts.length !== 2 || !SEGMENT_RE.test(parts[0]) || !SEGMENT_RE.test(parts[1])) return false;
   return repoAllowed(cfg, parts[0], parts[1]);
+}
+
+// isLoopbackAddress answers whether a connected peer is this pod itself. The
+// /internal routes are the relay's, and the relay runs in this pod; a task pod
+// can only arrive over the pod network, never over this namespace's loopback,
+// so the peer address is the whole boundary. (Kube-proxy never rewrites a
+// source address to loopback; a Service connection arrives from the caller's
+// pod IP.)
+function isLoopbackAddress(addr) {
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+// createTaskScope holds the relay's declaration of the task in hand: which
+// repositories the task may write to, and the hub-minted token the broker
+// injects on its GitHub and git calls. One instance lives inside each broker
+// server, set over the loopback /internal routes and cleared when the task
+// ends, so a token never outlives its assignment on this side either.
+//
+// Validation is total: a malformed declaration is refused, never trimmed into
+// a weaker scope that happens to parse.
+function createTaskScope() {
+  let current = null; // { taskId, taskGen, repos: [lower-cased owner/name], token }
+  const scopeRepoList = (value) => {
+    if (!Array.isArray(value)) return null;
+    const out = [];
+    for (const raw of value) {
+      const entry = String(raw || '').toLowerCase();
+      const parts = entry.split('/');
+      if (parts.length !== 2 || !SEGMENT_RE.test(parts[0]) || !SEGMENT_RE.test(parts[1]) ||
+        parts[0] === '.' || parts[0] === '..' || parts[1] === '.' || parts[1] === '..') return null;
+      out.push(entry);
+    }
+    return out;
+  };
+  return {
+    // set declares the task in hand. Returns an error string, or null.
+    set(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return 'the declaration must be a JSON object';
+      if (typeof body.task_id !== 'string' || !body.task_id) return 'task_id is required';
+      if (typeof body.github_token !== 'string' || !body.github_token) return 'github_token is required';
+      const repos = scopeRepoList(body.repos);
+      if (!repos) return 'repos must be a list of owner/name entries';
+      if (repos.length === 0) return 'repos must name at least one repository';
+      current = {
+        taskId: body.task_id,
+        taskGen: body.task_gen,
+        repos,
+        token: body.github_token,
+      };
+      return null;
+    },
+    clear() { current = null; },
+    get() { return current; },
+    // writeRepo: the repository a write (push, pull request) is for.
+    writeRepo(owner, name) {
+      return !!current && current.repos.includes(`${String(owner).toLowerCase()}/${String(name).toLowerCase()}`);
+    },
+    // readRepo: the repositories readable while this task runs. Reads are
+    // strictly wider than writes on purpose: a fixer reads neighbouring
+    // repositories the operator listed, and the task token the hub minted
+    // already scopes what GitHub would answer.
+    readRepo(cfg, owner, name) {
+      return this.writeRepo(owner, name) || repoAllowed(cfg, owner, name);
+    },
+  };
+}
+
+// parsePushCommands inspects the head of a git-receive-pack request body and
+// returns { ok, consumed, commands, reason }: ok with the byte length of the
+// command list (through its flush packet) when every ref update creates or
+// updates a branch, and a refusal otherwise. Everything after `consumed` is
+// packfile the broker forwards without reading.
+//
+// The wire format (protocol v0, the only receive-pack protocol): a sequence of
+// pkt-lines — 4 hex digits of total length, then the payload — each naming one
+// ref update as "<old-oid> <new-oid> <refname>", the first with a NUL and the
+// client's capabilities after the refname, then a "0000" flush packet, then
+// the packfile. A delete is a command whose new oid is all zeros; git sends
+// those for `git push :branch` and `git push --delete`, and they are refused
+// here: a fixer creates and updates branches, it does not erase anyone's.
+function parsePushCommands(buf) {
+  let off = 0;
+  let commands = 0;
+  for (;;) {
+    if (buf.length < off + 4) return { ok: false, reason: 'incomplete', incomplete: true };
+    const len = parseInt(buf.slice(off, off + 4).toString('ascii'), 16);
+    if (!Number.isInteger(len) || len < 4 || len > 65524) {
+      return { ok: false, reason: 'the request is not a pkt-line command stream' };
+    }
+    if (len === 0) return { ok: true, consumed: off + 4, commands };
+    if (buf.length < off + len) return { ok: false, reason: 'incomplete', incomplete: true };
+    const payload = buf.slice(off + 4, off + len).toString('utf8');
+    const m = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (refs\/heads\/[A-Za-z0-9][A-Za-z0-9._\/-]*)/.exec(payload);
+    if (!m) return { ok: false, reason: 'every ref update must create or update a branch under refs/heads/' };
+    if (/^0+$/.test(m[2])) return { ok: false, reason: 'branch deletion is not allowed through this broker' };
+    if (m[3].includes('..') || m[3].endsWith('.lock')) {
+      return { ok: false, reason: 'the branch name is not allowed through this broker' };
+    }
+    commands += 1;
+    if (commands > MAX_PUSH_COMMANDS) {
+      return { ok: false, reason: `a push may update at most ${MAX_PUSH_COMMANDS} refs` };
+    }
+    off += len;
+  }
+}
+
+// readPushCommands reads the head of a git-receive-pack request stream: the
+// bytes up to and including the command list's flush packet, bounded by
+// MAX_PUSH_COMMAND_BYTES. The stream is paused at whatever boundary was
+// reached, so the caller can forward the remainder plus any bytes read past
+// the flush without re-reading; `buffered` is everything consumed so far
+// (which may include packfile bytes that arrived in the same chunk as the
+// flush) and must be forwarded in full before the stream resumes.
+function readPushCommands(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      req.pause();
+      cleanup();
+      resolve(result);
+    };
+    const onChunk = (chunk) => {
+      chunks.push(chunk);
+      size += chunk.length;
+      const buf = Buffer.concat(chunks);
+      const parsed = parsePushCommands(buf);
+      if (!parsed.incomplete) finish({ ...parsed, buffered: buf });
+      else if (size > MAX_PUSH_COMMAND_BYTES) {
+        finish({ ok: false, reason: 'the push command list is too large' });
+      }
+    };
+    const onEnd = () => finish({ ok: false, reason: 'the request ended before its ref commands did' });
+    const onError = (err) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(err);
+    };
+    const cleanup = () => {
+      req.off('data', onChunk);
+      req.off('end', onEnd);
+      req.off('error', onError);
+    };
+    req.on('data', onChunk);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
 }
 
 // splitTarget validates the request target and returns its path segments and
@@ -476,6 +697,13 @@ function forward(cfg, req, res, plan, log) {
   } else if (bodyless) {
     req.resume();
     upstream.end();
+  } else if (plan.prime) {
+    // The request head was read and validated (a push's ref commands); those
+    // bytes plus everything the same chunk carried past them go first, then
+    // the paused stream is piped through. The declared content-length still
+    // covers exactly these bytes, so nothing is re-measured.
+    upstream.write(plan.prime);
+    req.pipe(upstream);
   } else {
     req.pipe(upstream);
   }
@@ -603,30 +831,75 @@ async function planPullCreate(cfg, req, target, rest) {
   };
 }
 
-function planGithubApi(cfg, req, target, rest) {
-  const pullCreate = req.method === 'POST' && rest.length === 4 && rest[0] === 'repos' && rest[3] === 'pulls';
-  if (pullCreate && GITHUB_WRITE_ROLES.includes(cfg.role) && SEGMENT_RE.test(rest[1]) && SEGMENT_RE.test(rest[2])) {
-    if (!repoAllowed(cfg, rest[1], rest[2])) {
-      return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
-    }
-    return planPullCreate(cfg, req, target, rest);
+// githubCredential is the credential the GitHub and git routes carry: the
+// broker's long-lived read token in the reviewer role, and the task token of
+// the task in hand in the relay role (there is no long-lived GitHub
+// credential there). Null means "not available", which the callers turn into
+// a 503 — never an unauthenticated forward.
+function githubCredential(cfg, scope) {
+  if (cfg.role === ROLE_RELAY) {
+    const s = scope.get();
+    return s ? { token: s.token, secrets: githubSecrets(s.token) } : null;
   }
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return { status: STATUS_FORBIDDEN, reason: GITHUB_WRITE_ROLES.includes(cfg.role)
-      ? 'the only GitHub write through this broker is opening a pull request'
-      : 'GitHub is read-only through this broker' };
-  }
+  const token = readCredential(cfg.env, 'HIVE_BROKER_GITHUB_TOKEN');
+  return token ? { token, secrets: githubSecrets(token) } : null;
+}
+
+// The GitHub REST writes a fixer needs, and nothing else: opening a pull
+// request, updating one it opened, and commenting on an issue or pull request
+// in the task's repository. Every other write — including creating issues,
+// editing labels, merging, and anything under another user's namespace — is
+// refused; reads of the listed repositories cover the rest of a fixer's work.
+const GITHUB_WRITE_ROUTES = [
+  { method: 'POST', tail: ['pulls'] },
+  { method: 'PATCH', tail: ['pulls', /^\d+$/] },
+  { method: 'POST', tail: ['issues', /^\d+$/, 'comments'] },
+];
+
+function githubWriteRoute(method, tail) {
+  return GITHUB_WRITE_ROUTES.some((r) => r.method === method &&
+    r.tail.length === tail.length &&
+    r.tail.every((want, i) => (want instanceof RegExp ? want.test(tail[i]) : want === tail[i])));
+}
+
+function planGithubApi(cfg, req, target, rest, scope) {
   if (rest.length < 3 || rest[0] !== 'repos' || !SEGMENT_RE.test(rest[1]) || !SEGMENT_RE.test(rest[2])) {
     return { status: STATUS_FORBIDDEN, reason: 'only /repos/<owner>/<name>/... is allowed on GitHub' };
   }
-  if (!repoAllowed(cfg, rest[1], rest[2])) {
+  const owner = rest[1];
+  const name = rest[2];
+  const tail = rest.slice(3);
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (cfg.role !== ROLE_RELAY) {
+      if (GITHUB_WRITE_ROLES.includes(cfg.role)) {
+        if (req.method === 'POST' && tail.length === 1 && tail[0] === 'pulls') {
+          if (!repoAllowed(cfg, owner, name)) {
+            return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
+          }
+          return planPullCreate(cfg, req, target, rest);
+        }
+        return { status: STATUS_FORBIDDEN, reason: 'the only GitHub write through this broker is opening a pull request' };
+      }
+      return { status: STATUS_FORBIDDEN, reason: 'GitHub is read-only through this broker' };
+    }
+    if (!githubWriteRoute(req.method, tail)) {
+      return { status: STATUS_FORBIDDEN, reason: 'only opening or updating a pull request, and commenting, are allowed on GitHub in this mode' };
+    }
+    if (!scope.writeRepo(owner, name)) {
+      return { status: STATUS_FORBIDDEN, reason: 'writes are allowed only for the repository of the task in hand' };
+    }
+  } else if (!(cfg.role === ROLE_RELAY ? scope.readRepo(cfg, owner, name) : repoAllowed(cfg, owner, name))) {
     return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
   }
-  const token = readCredential(cfg.env, 'HIVE_BROKER_GITHUB_TOKEN');
-  if (!token) return { status: STATUS_UNAVAILABLE, reason: 'the GitHub credential is not available' };
+  const cred = githubCredential(cfg, scope);
+  if (!cred) {
+    return { status: STATUS_UNAVAILABLE, reason: cfg.role === ROLE_RELAY
+      ? 'no task is in hand, so no GitHub credential is available'
+      : 'the GitHub credential is not available' };
+  }
   return {
     family: 'github', base: cfg.githubApiBase, path: `/${rest.join('/')}`, query: target.query,
-    auth: { authorization: `Bearer ${token}` }, secrets: githubSecrets(token),
+    auth: { authorization: `Bearer ${cred.token}` }, secrets: cred.secrets,
   };
 }
 
@@ -663,7 +936,7 @@ function checkPushCommand(cfg, payload, first) {
 // the pack) or { reason }. The rest of the body is left unread in `req`,
 // paused; piping `req` afterwards sends it on (and ends the upstream request
 // even when the body had already ended).
-function readPushCommands(cfg, req) {
+function readScannerPushCommands(cfg, req) {
   return new Promise((resolve) => {
     let buf = Buffer.alloc(0);
     let pos = 0;
@@ -745,47 +1018,158 @@ function readPushCommands(cfg, req) {
   });
 }
 
-function planGit(cfg, req, target, rest) {
-  // /git/<owner>/<name>[.git]/info/refs?service=git-upload-pack   (GET)
-  // /git/<owner>/<name>[.git]/git-upload-pack                     (POST)
-  // and, for a write role only:
-  // /git/<owner>/<name>[.git]/info/refs?service=git-receive-pack  (GET)
-  // /git/<owner>/<name>[.git]/git-receive-pack                    (POST)
+async function planGit(cfg, req, target, rest, scope) {
+  // /git/<owner>/<name>[.git]/info/refs?service=git-upload-pack   (GET, fetch)
+  // /git/<owner>/<name>[.git]/git-upload-pack                     (POST, fetch)
+  // /git/<owner>/<name>[.git]/info/refs?service=git-receive-pack  (GET, push)
+  // /git/<owner>/<name>[.git]/git-receive-pack                    (POST, push)
   if (rest.length < 3 || !SEGMENT_RE.test(rest[0]) || !SEGMENT_RE.test(rest[1])) {
-    return { status: STATUS_FORBIDDEN, reason: 'not a git fetch route' };
+    return { status: STATUS_FORBIDDEN, reason: 'not a git route' };
   }
   const name = rest[1].replace(/\.git$/i, '');
   const tail = rest.slice(2).join('/');
-  const refs = req.method === 'GET' && tail === 'info/refs' && target.query === `service=${GIT_UPLOAD_PACK}`;
-  const pack = req.method === 'POST' && tail === GIT_UPLOAD_PACK && target.query === '';
-  const writes = GITHUB_WRITE_ROLES.includes(cfg.role) && Boolean(cfg.pushPrefix);
+  const fetchRefs = req.method === 'GET' && tail === 'info/refs' && target.query === `service=${GIT_UPLOAD_PACK}`;
+  const fetchPack = req.method === 'POST' && tail === GIT_UPLOAD_PACK && target.query === '';
+  const scannerPush = GITHUB_WRITE_ROLES.includes(cfg.role) && Boolean(cfg.pushPrefix);
+  const writes = cfg.role === ROLE_RELAY || scannerPush;
   const pushRefs = writes && req.method === 'GET' && tail === 'info/refs' && target.query === `service=${GIT_RECEIVE_PACK}`;
-  const push = writes && req.method === 'POST' && tail === GIT_RECEIVE_PACK && target.query === '';
-  if (!refs && !pack && !pushRefs && !push) {
-    return { status: STATUS_FORBIDDEN, reason: writes
+  const pushPack = writes && req.method === 'POST' && tail === GIT_RECEIVE_PACK && target.query === '';
+  if (!fetchRefs && !fetchPack && !pushRefs && !pushPack) {
+    return { status: STATUS_FORBIDDEN, reason: scannerPush
       ? `only git fetch and a push to branches under ${cfg.pushPrefix} are allowed`
-      : 'only git fetch (git-upload-pack) is allowed; pushes are refused' };
+      : cfg.role === ROLE_RELAY
+        ? 'only git fetch and, in the relay role, a push of the task in hand are allowed'
+        : 'only git fetch (git-upload-pack) is allowed; pushes are refused' };
   }
-  if (!name || !repoAllowed(cfg, rest[0], name)) {
+  if (!name) {
     return { status: STATUS_FORBIDDEN, reason: 'the repository is not on this broker\'s allowlist' };
   }
-  const token = readCredential(cfg.env, 'HIVE_BROKER_GITHUB_TOKEN');
-  if (!token) return { status: STATUS_UNAVAILABLE, reason: 'the GitHub credential is not available' };
-  const secrets = githubSecrets(token);
+  const pushing = pushRefs || pushPack;
+  const readOK = cfg.role === ROLE_RELAY ? scope.readRepo(cfg, rest[0], name) : repoAllowed(cfg, rest[0], name);
+  const writeOK = cfg.role === ROLE_RELAY ? scope.writeRepo(rest[0], name) : repoAllowed(cfg, rest[0], name);
+  if (pushing ? !writeOK : !readOK) {
+    return { status: STATUS_FORBIDDEN, reason: pushing
+      ? 'a push is allowed only for the repository of the task in hand'
+      : 'the repository is not on this broker\'s allowlist' };
+  }
+  const cred = githubCredential(cfg, scope);
+  if (!cred) {
+    return { status: STATUS_UNAVAILABLE, reason: cfg.role === ROLE_RELAY
+      ? 'no task is in hand, so no GitHub credential is available'
+      : 'the GitHub credential is not available' };
+  }
   const plan = {
     family: 'git', base: cfg.githubGitBase, path: `/${rest[0]}/${name}.git/${tail}`, query: target.query,
-    auth: { authorization: `Basic ${secrets[1]}` }, secrets,
+    auth: { authorization: `Basic ${cred.secrets[1]}` }, secrets: cred.secrets,
   };
-  if (!push) return plan;
-  // The ref names are read from the body itself, so a body the broker cannot
-  // read as plain bytes is refused rather than passed on unchecked.
-  const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
-  if (encoding !== 'identity') {
-    return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
+  if (pushPack && cfg.role !== ROLE_RELAY) {
+    // The ref names are read from the body itself, so a body the broker cannot
+    // read as plain bytes is refused rather than passed on unchecked.
+    const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
+    if (encoding !== 'identity') {
+      return { status: STATUS_FORBIDDEN, reason: 'a compressed push body cannot be checked; it is refused' };
+    }
+    return readScannerPushCommands(cfg, req).then((got) => (got.reason
+      ? { status: STATUS_FORBIDDEN, reason: got.reason }
+      : { ...plan, head: got.head }));
   }
-  return readPushCommands(cfg, req).then((got) => (got.reason
-    ? { status: STATUS_FORBIDDEN, reason: got.reason }
-    : { ...plan, head: got.head }));
+  if (pushPack) {
+    // The ref commands are inspected before anything is forwarded: only
+    // branch creates and updates of the task's repository pass, and the
+    // packfile behind them is streamed, not buffered (a push can be large).
+    let parsed;
+    try {
+      parsed = await readPushCommands(req);
+    } catch {
+      return { status: STATUS_BAD_REQUEST, reason: 'the push request could not be read' };
+    }
+    if (!parsed.ok) {
+      req.resume();
+      return { status: STATUS_FORBIDDEN, reason: parsed.reason };
+    }
+    plan.prime = parsed.buffered;
+  }
+  return plan;
+}
+
+// planRelayHandoff forwards the task hand-off to the relay's task API. The
+// broker adds no credential in either direction: the relay's answer carries
+// the task's prompt and command, never a token, and the task pod's claim and
+// result bodies are its own words. The current task token is in the leak
+// guard anyway, so a relay bug that echoed it would be cut before the task
+// pod saw it.
+async function planRelayHandoff(cfg, req, target, rest, scope) {
+  if (!cfg.relayBase) return { status: STATUS_UNAVAILABLE, reason: 'no relay upstream is configured' };
+  const path = `/${rest.join('/')}`;
+  if (!RELAY_HANDOFF_ROUTES.some((r) => r.method === req.method && r.path === path)) {
+    return { status: STATUS_FORBIDDEN, reason: 'unknown relay task route' };
+  }
+  if (req.method !== 'GET') {
+    const declared = /^[0-9]+$/.test(req.headers['content-length'] || '') ? Number(req.headers['content-length']) : 0;
+    if (declared > MAX_RELAY_BODY_BYTES) {
+      return { status: STATUS_TOO_LARGE, reason: 'the relay task request body is too large' };
+    }
+  }
+  const secrets = [];
+  const s = scope.get();
+  if (s) secrets.push(s.token);
+  return { family: 'relay', base: cfg.relayBase, path, query: target.query, secrets };
+}
+
+// handleInternalTask serves the relay's declaration of the task in hand. It
+// answers the broker itself and is never forwarded. Loopback only: the relay
+// runs in this pod, and nothing that arrives over the pod network may declare
+// a task scope or clear one.
+async function handleInternalTask(cfg, req, res, target, rest, scope, log) {
+  if (cfg.role !== ROLE_RELAY) {
+    req.resume();
+    deny(res, STATUS_FORBIDDEN, 'the internal routes exist only in the relay role');
+    return;
+  }
+  if (!isLoopbackAddress(req.socket.remoteAddress || '')) {
+    req.resume();
+    log(`${req.method} internal route refused: not loopback`);
+    deny(res, STATUS_FORBIDDEN, 'the internal routes are for the relay in this pod');
+    return;
+  }
+  const path = `/${rest.join('/')}`;
+  if (req.method === 'DELETE' && path === '/internal/task' && !target.query) {
+    req.resume();
+    scope.clear();
+    log('task scope cleared');
+    const body = JSON.stringify({ ok: true });
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+    res.end(body);
+    return;
+  }
+  if (req.method === 'POST' && path === '/internal/task' && !target.query) {
+    let body;
+    try {
+      body = await readBody(req, MAX_INTERNAL_BODY_BYTES);
+    } catch (err) {
+      deny(res, err.tooLarge ? STATUS_TOO_LARGE : STATUS_BAD_REQUEST, 'the task declaration could not be read');
+      return;
+    }
+    let parsed = null;
+    try {
+      parsed = JSON.parse(body.toString('utf8'));
+    } catch {
+      parsed = null;
+    }
+    const problem = scope.set(parsed);
+    if (problem) {
+      deny(res, STATUS_BAD_REQUEST, problem);
+      return;
+    }
+    const s = scope.get();
+    log(`task scope declared task=${s.taskId} repos=${s.repos.length}`);
+    const out = JSON.stringify({ ok: true });
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
+    res.end(out);
+    return;
+  }
+  req.resume();
+  deny(res, STATUS_FORBIDDEN, 'unknown internal route');
 }
 
 function planModel(cfg, req, target, rest) {
@@ -805,6 +1189,9 @@ function planModel(cfg, req, target, rest) {
 // createBroker returns an http.Server that enforces the allowlist. `log`
 // receives one line per decision; it is never handed a header or a body.
 function createBroker(cfg, log = () => {}) {
+  // The relay's declaration of the task in hand. Empty (and every GitHub and
+  // git route closed) until the relay declares one over loopback.
+  const scope = createTaskScope();
   const server = http.createServer(async (req, res) => {
     try {
       const target = splitTarget(req.url);
@@ -823,11 +1210,16 @@ function createBroker(cfg, log = () => {}) {
         res.end(body);
         return;
       }
+      if (family === 'internal') {
+        await handleInternalTask(cfg, req, res, target, rest, scope, log);
+        return;
+      }
       let plan;
       if (family === 'hive') plan = await planHive(cfg, req, target, rest);
-      else if (family === 'github') plan = planGithubApi(cfg, req, target, rest);
-      else if (family === 'git') plan = planGit(cfg, req, target, rest);
+      else if (family === 'github') plan = await planGithubApi(cfg, req, target, rest, scope);
+      else if (family === 'git') plan = await planGit(cfg, req, target, rest, scope);
       else if (family === 'model') plan = planModel(cfg, req, target, rest);
+      else if (family === 'relay') plan = await planRelayHandoff(cfg, req, target, rest, scope);
       else plan = { status: STATUS_FORBIDDEN, reason: 'unknown route family' };
       // Only a plan that must read the body (a pull request create, a push)
       // is awaited. Any other plan is settled in this tick: a refusal is
@@ -887,4 +1279,7 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { createBroker, loadConfig, splitTarget, leakGuard, HIVE_ROUTES, MODEL_ROUTES };
+module.exports = {
+  createBroker, loadConfig, splitTarget, leakGuard, HIVE_ROUTES, MODEL_ROUTES,
+  createTaskScope, parsePushCommands, isLoopbackAddress, RELAY_HANDOFF_ROUTES,
+};

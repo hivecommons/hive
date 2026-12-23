@@ -713,9 +713,12 @@ COPY bin/repo-toolchain.sh /usr/local/bin/
 COPY bin/agent-launch.sh /usr/local/bin/
 # Opt-in ClankeR isolation (src/docs/clanker-isolation.md): the brokered
 # reviewer worker runs the farm worker in one pod and the credential broker
-# in another, both from this image. Nothing here runs unless a manifest's
-# command names it; the default ENTRYPOINT below is unchanged.
+# in another, both from this image. The brokered relay split
+# (hivecommons/hive#26330) adds the relay-side task runner and its manifest
+# generator. Nothing here runs unless a manifest's command names it; the
+# default ENTRYPOINT below is unchanged.
 COPY bin/clanker-broker.js bin/reviewer-farm.sh bin/reviewer-claim.sh bin/hive-pr-read.sh bin/hive-review-verdict.sh /usr/local/bin/
+COPY bin/clanker-relay-task.sh bin/clanker-relay-task.js bin/clanker-relay-brokered-k8s.sh /usr/local/bin/
 COPY src/policies/reviewer-queue.md /usr/local/share/hive/policies/
 # The brokered scanner worker (HIVE_BROKERED_ROLE=scanner) runs from the same
 # image; hive-pr-cover-gh.sh is what it puts in front of gh outside broker mode.
@@ -758,7 +761,8 @@ COPY config/restrictions/contributor-default.json /etc/hive/restrictions/
 RUN chmod +x /usr/local/bin/contributor-agent.sh /usr/local/bin/contributor-relay.sh \
     /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/bin/repo-toolchain.sh \
     /usr/local/bin/reviewer-farm.sh /usr/local/bin/reviewer-claim.sh \
-    /usr/local/bin/hive-pr-read.sh /usr/local/bin/hive-review-verdict.sh
+    /usr/local/bin/hive-pr-read.sh /usr/local/bin/hive-review-verdict.sh \
+    /usr/local/bin/clanker-relay-task.sh /usr/local/bin/clanker-relay-brokered-k8s.sh
 
 # Contributor mode is a root-owned marker file, not a caller-controlled env var.
 RUN mkdir -p /etc/hive && touch /etc/hive/contributor-mode

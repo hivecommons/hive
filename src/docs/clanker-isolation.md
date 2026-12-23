@@ -13,6 +13,7 @@ what it was.
 | --- | --- | --- |
 | [Isolation option](#the-isolation-option) (`HIVE_K8S_ISOLATION=hardened`) | A locked-down pod, an optional sandbox runtime, a default-deny network policy | Still in the worker pod |
 | [Brokered reviewer worker](#the-brokered-reviewer-worker) (`just contribute-k8s-brokered`) | Everything above, plus the credentials in a separate pod | In the broker pod only. The pod that runs model output holds none |
+| [Brokered relay](#the-brokered-relay) (`just contribute-k8s-brokered-relay`) | The contributor relay split the same way: the websocket and every credential in a broker pod, each task's coding CLI in a task pod | In the broker pod only. The task pod holds none — not the registration token, not the task token, not the model key |
 
 Neither setting changes how the hive's own agents or spokes obtain
 credentials. The hive's egress proxy and its opt-in GitHub auth injection
@@ -49,9 +50,8 @@ described below. The worker still holds its credentials.
   cluster without one, the policy objects exist and do nothing.
 - The task pod may query cluster DNS. That is a slow channel out of the pod.
 - Without `HIVE_K8S_RUNTIME_CLASS` the pod shares the node's kernel.
-- Only the reviewer and scanner farm workers are brokered. The relay and
-  scheduled producers are not; see
-  [Other worker shapes](#other-worker-shapes).
+- Only the reviewer and scanner farm workers and the relay in remote-task
+  mode are brokered; see [Other worker shapes](#other-worker-shapes).
 - A laptop gets neither property; see [Outside Kubernetes](#outside-kubernetes).
 
 ## The isolation option
@@ -314,14 +314,182 @@ which the prefix rule would refuse).
 - Like the reviewer mode, it has been tested against fake upstreams and by
   inspecting the generated manifests, not on a live cluster.
 
+## The brokered relay
+
+The relay is harder to split than the reviewer farm worker, because the
+process that owns the hub websocket necessarily holds the registration token
+and sees every task token: the registration token travels in the body of the
+`auth_response` websocket message, and the short-lived task token arrives
+in-band on the same socket. So the split moves: the relay itself becomes the
+trusted side, in the broker pod, and only the coding CLI and its children run
+in the task pod.
+
+### Shape
+
+```text
+        broker pod                                    task pod
++-------------------------------------------+   +--------------------------+
+| relay container        (websocket, hub)   |   | clanker-relay-task.sh    |
+|   registration token, personal GH token,  |   | coding CLI (model code)  |
+|   every task token — runs NO CLI           |   | no Secret, no SA token   |
+| broker container        (allowlist)        |   | egress: broker + DNS     |
+|   model key; the task token while a task  |<--+--- claim / result / status|
+|   runs — runs no model output             |   | git, GitHub, model calls |
++-------------------------------------------+   | all through the broker   |
+                                                  +--------------------------+
+```
+
+The relay and the broker are two containers of ONE pod on purpose: there is no
+boundary between them to draw, both are the trusted side, and the boundary a
+NetworkPolicy can express is the pod. The task pod's policy names the broker
+pod and cluster DNS and nothing else, exactly as in the reviewer split.
+
+### The hand-off: the task pod polls
+
+A task pod asks for work; the relay does not start Jobs. A per-task Job would
+hand the trusted pod a service-account token and Job-creation RBAC to save
+nothing but a warm-up — a poll from an already-running pod is one round trip,
+and neither the relay nor the broker needs any Kubernetes API access at all.
+
+What a task pod can ask the broker for, in full:
+
+| Route | Answer |
+| --- | --- |
+| `POST /relay/task/claim` | The next task: its id, the prompt, the CLI command the RELAY built (the task pod executes it, it does not choose it), the deadlines to enforce, the child-environment deltas that are not credentials, and the hive knowledge text. No token of any kind is in the answer |
+| `POST /relay/task/result` | Recorded; the CLI's exit status and captured output become the task's report |
+| `GET /relay/task/status` | Whether the task is still wanted. The only safe reading of "no" is "stop the CLI", and that is what the runner does |
+
+Everything else a task pod needs goes through the broker's other families, as
+in the reviewer split: the model endpoint via `/model`, GitHub REST via
+`/github`, git fetch and push via `/git`.
+
+### The task token
+
+The task token stays on the trusted side. When the relay accepts a task it
+declares the task in hand to the broker over the pod's loopback (a route the
+broker answers only from loopback — a task pod arrives over the pod network
+and can never reach it): the repositories the task may write, and the GitHub
+credential the broker injects. That credential is the hub-minted task token;
+for a task the hub dispatches without one (fix-pr dispatches carry no minted
+token today) it is the relay's own long-lived GitHub token — still never in
+the task pod, and still scoped by the broker to the task's repositories. A
+broker in relay mode takes no long-lived GitHub credential of its own: the
+per-task declaration is the only GitHub credential it ever holds.
+
+The declaration is cleared the moment the task ends — the same fence that
+drops the token cache today — so the broker's write allowlist and the
+credential it injects never outlive the assignment. A `token_refresh`
+re-declares with the new token.
+
+### What the broker allows in relay mode
+
+| Route | Allowed | Refused |
+| --- | --- | --- |
+| `/relay/...` | `claim`, `result`, `status`, forwarded to the relay on loopback | Every other path |
+| `/github/...` | `GET`/`HEAD` under `/repos/<owner>/<name>/` for the task's repositories and the `HIVE_BROKER_REPOS` list; while a task runs and only for its repositories: `POST .../pulls` (open a pull request), `PATCH .../pulls/<n>` (update one), `POST .../issues/<n>/comments` | Every other write, every other repository, anything with no task in hand (a 503, never an unauthenticated forward) |
+| `/git/...` | Fetch for the readable repositories; push (`git-receive-pack`) for the task's repositories, branch creates and updates only — the ref commands are parsed and a delete, a tag or any ref outside `refs/heads/` is refused before GitHub sees a byte | Pushes anywhere else, deletions, tags |
+| `/model/...` | The inference routes, as in the reviewer role | Everything else |
+| `/hive/...` | Nothing: the relay owns the websocket, a task pod has no hive routes | Everything |
+
+### Failing closed
+
+- The declaration must succeed before a task pod can claim the task: a broker
+  that never heard of the task serves its pods no GitHub route at all. A task
+  with no GitHub credential anywhere (no task token, no relay token) is failed
+  with a named reason, not run credentialless.
+- The task pod enforces the CLI deadlines itself — only it can kill the child —
+  and the relay keeps a watchdog past them, so a task pod that dies mid-task
+  does not hold the assignment forever.
+- A revoked task reads as cancelled on the status route, and the runner stops
+  its CLI; the broker scope is cleared with the same fence, so the CLI's
+  pushes lose their credential the moment the assignment ends.
+- The task pod's entry point (`bin/clanker-relay-task.sh`) is the reviewer
+  split's guard again: a credential found in the task's environment or files
+  is a refusal to start, and every client is pointed at the broker.
+
+### Generate and apply
+
+```bash
+# 1. The credentials, from files, so no value is typed on a command line.
+kubectl create namespace my-relay
+kubectl -n my-relay create secret generic clanker-broker-credentials \
+  --from-file=registration-token=./registration-token \
+  --from-file=github-token=./github-token \
+  --from-file=model-key=./model-key
+
+# 2. The manifests. The generator never sees a credential.
+HIVE_HUB=wss://hive.example.org/contribute \
+HIVE_BROKER_MODEL_URL=https://models.example.org \
+HIVE_BROKER_REPOS=acme/widget,acme/* \
+HIVE_K8S_RUNTIME_CLASS=gvisor \
+  just contribute-k8s-brokered-relay my-relay > relay-split.yaml
+kubectl apply -f relay-split.yaml
+```
+
+`registration-token` is what `just contribute-setup` writes to
+`contributor.env` (`HIVE_REGISTRATION_TOKEN`). `github-token` is the relay's
+personal GitHub token (fork sync, and the fallback credential for tasks the
+hub dispatches without a minted one). `model-key` is the coding CLI's API key.
+Only the model key is mounted into the broker container; the registration and
+GitHub tokens reach the relay container as env values from the same Secret.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_HUB` | required | Hive websocket URL the relay connects to |
+| `HIVE_BROKER_MODEL_URL` | required | Model endpoint base, the part before `/v1/...` |
+| `HIVE_BROKER_REPOS` | unset | `owner/name` or `owner/*`, comma-separated: what task pods may READ beyond the task in hand. The task's own repositories are always readable |
+| `HIVE_BROKER_MODEL_AUTH` | `bearer` | How the model key is sent: `bearer`, `x-api-key` or `both` |
+| `HIVE_BROKERED_SECRET` | `clanker-broker-credentials` | Name of the Secret you created |
+| `HIVE_BROKERED_IMAGE` | `ghcr.io/hivecommons/hive-contributor:v6-latest` | Image for all pods |
+| `HIVE_BROKERED_WORKERS` | `1` | Task replicas. Extra pods are warm standby: the relay works one task at a time |
+| `HIVE_BROKERED_BACKEND` | `claude` | `AGENT_BACKEND` for the relay and the task pods |
+| `HIVE_BROKERED_MODEL` | unset | Model name handed to the coding CLI |
+| `HIVE_BROKERED_CONTRIBUTOR_ID` | unset | `CONTRIBUTOR_ID` for the relay |
+| `HIVE_BROKERED_CONTRIBUTOR_USERNAME` | unset | `CONTRIBUTOR_USERNAME` for the relay |
+| `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
+| `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker pod may reach. Unset means public addresses only |
+
+The relay-side settings, for an operator wiring the split by hand:
+`HIVE_CONTRIBUTOR_REMOTE_TASKS=1` turns the mode on (headless only; the relay
+refuses to start with it in interactive mode), `HIVE_CLANKER_BROKER_LOCAL_URL`
+(default `http://127.0.0.1:8377`) is the broker's loopback admin route, and
+`HIVE_CONTRIBUTOR_TASK_API_PORT` (default `8388`) is where the relay serves
+the hand-off for the broker to forward.
+
+### Limits specific to this mode
+
+- The write allowlist is per repository, not per branch: a fixer may push any
+  branch of the task's repository (it may not delete one) and open or update
+  any pull request in it. The hub's task token already scopes the repository;
+  the broker adds "branches only, no deletions, PR open/update/comment only".
+- A backend whose model endpoint cannot be pointed at the broker from the
+  environment (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) is not supported in
+  the task pod. OAuth-state backends (codex, copilot) have no credential to
+  route through a broker at all.
+- The parallel fix workers, the sandboxed clanker review turns and the eval
+  sandbox all run a CLI beside the relay; a remote-task relay does not
+  advertise them. Fix work still arrives — serialized, as the primary task or
+  after it — but a review fleet needs the reviewer split or a local relay.
+- `hivectl relay pause` freezes the relay's budgets, not a CLI in another
+  pod; the task pod's own deadlines are what bound a remote turn.
+- The relay's command audit (the transcript of what the agent ran) has no
+  path here: the commands run in the task pod, and the audit shim lives
+  beside the relay. The CLI's captured output is still reported in full.
+- The hive knowledge export is delivered with each task claim (the download
+  needs a registration token the task pod must never hold), so a task pod's
+  CLI sees the same knowledge a local one would, one claim at a time.
+- Like the reviewer split, this has been tested against fake upstreams and by
+  inspecting the generated manifests. It has not yet been run on a live
+  cluster against a live hive.
+
 ## Other worker shapes
 
 | Shape | Status | What it needs |
 | --- | --- | --- |
 | Reviewer farm worker | Brokered (this page) | |
 | Scanner farm worker | Brokered (this page) | |
-| Relay | Not brokered | The broker has to hold the websocket: the registration token is sent in a message body and the task token arrives in-band, so the task side cannot own that connection |
-| Scheduled producers | Not brokered | Follows the relay |
+| Relay | Brokered in remote-task mode ([above](#the-brokered-relay)) | |
+| Scheduled producers — every task source the hub pushes through the relay's websocket (the issue lanes, the fix queue, batch and standby dispatch) | Brokered with the relay: the hand-off sits below the dispatch layer, so every source a remote-task relay accepts runs in a task pod | The one exception is parallel fix workers, which a remote-task relay does not advertise (see the limits above) |
 
 The isolation option applies to the relay workload today, with its
 credentials still in the pod.
@@ -350,8 +518,19 @@ desktop app gets neither setting.
   another host, and that a process started by a brokered worker finds no
   credential in its environment, its files or the broker's answers. Also the
   closed failures: a credential in the task, a missing broker credential, a
-  broker that is down.
+  broker that is down. The relay role has its own section: the hand-off
+  routes, the loopback-only task declaration, the fixer write allowlist, the
+  push ref parsing, and that the task token never reaches a task pod.
+- `bin/lib/clanker-relay-task.test.js`: the task-pod runner claims a task,
+  runs the relay's command, enforces the deadlines and reports the exit; a
+  cancelled task stops its CLI; and the boundary itself — the wrapper refuses
+  a pod holding a credential, and a process it starts holds none in its
+  environment or its files.
+- `bin/contributor-relay.test.js`: the relay in remote-task mode — the
+  capabilities it does not advertise, the write scope it declares, a full
+  claim/result round trip with no token in the bundle, the tokenless failure,
+  and the revoke that cancels a running hand-off.
 - `src/deploy/test_contribute_k8s_workload.sh`: the default manifest is
   unchanged; the hardened fields and policy; and, by parsing the brokered
-  manifests, that the task pod references no Secret and that its only network
-  peers are the broker and cluster DNS.
+  manifests (reviewer and relay), that the task pod references no Secret and
+  that its only network peers are the broker and cluster DNS.
