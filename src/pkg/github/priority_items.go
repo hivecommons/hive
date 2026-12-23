@@ -101,6 +101,16 @@ func (c *PriorityItemClassifier) OrdinaryAfter() int {
 	return c.policy.OrdinaryAfter
 }
 
+// WithInherited is a stub. hivecommons/hive#26447 replaces it.
+func (c *PriorityItemClassifier) WithInherited(inherited map[string][]string) *PriorityItemClassifier {
+	return c
+}
+
+// MergePriorityReasons is a stub. hivecommons/hive#26447 replaces it.
+func MergePriorityReasons(a, b []string) []string {
+	return a
+}
+
 // Reasons lists why the item is a priority item, or nil when it is not one.
 // repo may be given in more than one spelling (the short and the qualified
 // name): a star on any of them counts. endUserIssue is the enumeration's
