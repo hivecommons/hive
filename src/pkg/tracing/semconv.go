@@ -32,6 +32,13 @@ const (
 	attrIssueRef  = "issue.ref"
 	attrPRNumber  = "pr.number"
 	attrPRURL     = "pr.url"
+
+	// HTTP serving-path attributes (hivecommons/hive#26076): the standard
+	// OTel HTTP semantic-convention keys, so dashboard request spans join
+	// generic HTTP views in any backend instead of a hive-only vocabulary.
+	AttrHTTPRequestMethod      = "http.request.method"
+	AttrURLPath                = "url.path"
+	AttrHTTPResponseStatusCode = "http.response.status_code"
 )
 
 const (
@@ -111,6 +118,17 @@ func TimelineSpanAttributes(e timeline.Event) []attribute.KeyValue {
 // StartTimelineSpan starts a span for an existing dashboard lifecycle event.
 func StartTimelineSpan(ctx context.Context, e timeline.Event) (context.Context, trace.Span) {
 	return StartSpan(ctx, TimelineSpanName(e), TimelineSpanAttributes(e)...)
+}
+
+// HTTPRequestAttributes returns the method and path attributes for an HTTP
+// serving span (hivecommons/hive#26076). path is the request's URL path
+// without the query, per the url.path convention — not the query-scrubbed
+// request-log form, which is a logging concern.
+func HTTPRequestAttributes(method, path string) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String(AttrHTTPRequestMethod, method),
+		attribute.String(AttrURLPath, path),
+	}
 }
 
 // AgentKickAttributes returns common attributes for governor→agent kick spans.

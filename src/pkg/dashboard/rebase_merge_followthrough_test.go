@@ -225,13 +225,13 @@ func TestRebaseAttemptsPillAndFollowThroughExhaustion(t *testing.T) {
 	}
 	attempts.Observe("hivecommons/hive", 15087, "aaa1111aaa1111", now)
 	applyRebaseAttempts(items, now)
-	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Max != 2 || r.Exhausted || r.Head != "aaa1111" || r.Text != "Rebasing · attempt 1/2" {
+	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Max != 2 || r.Exhausted || r.Head != "aaa1111" || r.Text != "Rebase queued · attempt 1/2" {
 		t.Fatalf("attempt 1 pill = %+v", r)
 	}
 	// hivecommons/hive#16023: a dispatched attempt shows who it waits on.
 	attempts.Dispatch("hivecommons/hive", 15087, "scanner", now)
 	applyRebaseAttempts(items, now.Add(12*time.Minute))
-	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Text != "Rebasing · attempt 1/2 · waiting for scanner 12m" {
+	if r := items[0].Rebase; r == nil || r.Attempt != 1 || r.Text != "Rebase queued · attempt 1/2 · waiting for scanner 12m" {
 		t.Fatalf("waiting pill = %+v", r)
 	}
 	attempts.Observe("hivecommons/hive", 15087, "bbb2222", now)
@@ -310,7 +310,7 @@ func TestRepoItemDecisionApproveOnDirtyPRQueuesRebase(t *testing.T) {
 	}
 	items := []StageTrackerItem{{Repo: "testorg/testrepo", Number: 8, Kind: "pr", Stage: 85}}
 	applyRebaseAttempts(items, time.Now())
-	if items[0].Rebase == nil || items[0].Rebase.Text != "Rebasing · attempt 1/2" {
+	if items[0].Rebase == nil || items[0].Rebase.Text != "Rebase queued · attempt 1/2" {
 		t.Fatalf("row = %+v", items[0].Rebase)
 	}
 

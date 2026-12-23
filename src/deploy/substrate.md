@@ -84,9 +84,11 @@ Then create the pieces hive's runtime depends on, in Substrate terms:
   router CA (→ `router_ca_file`). The authentication guide upstream has the
   volume stanza.
 - **A digest-pinned sandbox image** containing `crux` (for the
-  `substrate-bridge` entrypoint) and the agent CLI, set as
-  `sandbox.substrate.image`; tags are refused at boot and at kick. Publishing
-  it is tracked in [#17697](https://github.com/hivecommons/hive/issues/17697).
+  `substrate-bridge` entrypoint: `crux substrate-bridge` serves the in-actor
+  bridge on `$HIVE_SUBSTRATE_BRIDGE_PORT`, which the actor template sets from
+  `bridge_port`) and the agent CLI, set as `sandbox.substrate.image`; tags
+  are refused at boot and at kick. Publishing it is tracked in
+  [#26155](https://github.com/hivecommons/hive/issues/26155).
 - **Egress**: hive writes its own `EgressPolicy` per actor (`github.com`,
   `api.github.com`, `allow_hosts`). Do **not** also configure Substrate's
   credential injection for GitHub: actors run credential-free and hive

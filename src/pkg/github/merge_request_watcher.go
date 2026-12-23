@@ -730,6 +730,36 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 			c.quarantineMergeQueueRequired(path, req, destination.GetBase().GetRef(), attempts, err.Error(), nowFn)
 			return
 		}
+		// The merge train's last tested-tree check refused the merge
+		// (hivecommons/hive#26341): the exact tree the base would have
+		// afterwards has not passed the repository's listed checks. Like a
+		// pending CI verdict this is a wait, not a failure — the stack
+		// re-evaluates on its own clock, and the request asks again on the
+		// next poll — so it parks without consuming an attempt or raising a
+		// failure alert. Past the CI wait budget it becomes a failure, so a
+		// member the stack will never serve does not wait forever.
+		if reason, refused := mergeTrainStackRefusal(err); refused {
+			since := prState.PendingSince
+			if since.IsZero() {
+				since = now
+			}
+			if now.Sub(since) < mergeRequestMaxCIWait {
+				c.writeMergeResult(path, MergeResponse{Number: req.Number, Attempts: attempts - 1, Error: reason, At: nowFn().UTC().Format(time.RFC3339)})
+				c.putMergeRequestState(req.Repo, req.Number, mergeRequestPRState{
+					SHA: req.ExpectSHA, Attempts: attempts - 1, PendingSince: since,
+					NextPollAt: now.Add(mergeCIPendingDelay(now.Sub(since))),
+					Reason:     reason, At: now,
+				})
+				c.logger.Info("merge-request watcher: merge train stack refuses the merge; request waits for the stack",
+					slog.String("repo", req.Repo), slog.Int("number", req.Number),
+					slog.String("sha", req.ExpectSHA), slog.String("agent", req.Agent),
+					slog.String("reason", reason))
+				return
+			}
+			reason = fmt.Sprintf("%s (merge train stack still refusing after %s)", reason, now.Sub(since).Round(time.Second))
+			c.recordMergeFailure(path, req, attempts, reason, nowFn)
+			return
+		}
 		c.recordMergeFailure(path, req, attempts, err.Error(), nowFn)
 		return
 	}

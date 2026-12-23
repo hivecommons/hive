@@ -19,6 +19,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/netguard"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 const (
@@ -261,6 +262,9 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// The in-pod adjudication lane leaves out rows a farm adjudicator holds
+	// (clanker_adjudication_lane.go).
+	scheduler.SetReviewerLaneFarmClaimed(s.adjudicationFarmClaimed)
 	// First put back any profile quarantined by mistake: an allowlisted login,
 	// or one with verified ownership or completed work (#24354). Then
 	// quarantine any bot/app/test contributor profiles that predate the
@@ -540,6 +544,14 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
 	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
 	s.registerExternalAgentJoinRoutes()
+	// Drain mode's question for a one-shot producer turn
+	// (hivecommons/hive#26131). Tail-registered for the same file:line
+	// reason as the routes above; same public prefix, same server-side
+	// identity and grant gate as role-trust.
+	s.mux.HandleFunc("GET /api/contribute/producer-allowed", s.handleContributeProducerAllowed)
+	// A Clanker-run role reporting a turn's start and finish, the accounting
+	// the governor's cadence is decided from (hivecommons/hive#26195).
+	s.mux.HandleFunc("POST /api/contribute/role-turn", s.workerRoute(s.handleContributeRoleTurn))
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin

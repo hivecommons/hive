@@ -8,13 +8,16 @@ import (
 
 // CIRerunConfig is auto_merge.ci_rerun: what the hive does about a head whose
 // CI needs a person to press a button (hivecommons/hive#26368,
-// hivecommons/hive#26370).
+// hivecommons/hive#26370, hivecommons/hive#26444).
 //
 // The re-runs are an opt-in. On, the hive re-runs, through the Actions API and
 // a bounded number of times per head, the red runs on a head a worker reported
-// as needing no change, and the runs of an optional check that timed out (and
-// any stale run beside it). It never re-runs a cancelled run, because GitHub does not say
-// whether a person cancelled it, and it never pushes. Where the re-run cannot
+// as needing no change, the runs of an optional check that timed out (and
+// any stale run beside it), and the failed jobs of an optional run that ended
+// `failure` only because GitHub never gave its jobs a runner (and any timed-out
+// or stale run beside it). It never re-runs a run that concluded cancelled,
+// because GitHub does not say whether a person cancelled it, and it never
+// pushes. Where the re-run cannot
 // happen, or did not help, the pull request is parked for a person with the
 // reason on its row. Separately, and with the re-runs off too, it names a
 // required check that no run on the head produces.

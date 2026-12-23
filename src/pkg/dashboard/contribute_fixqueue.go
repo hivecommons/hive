@@ -696,6 +696,16 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if pending {
 			continue
 		}
+		// hivecommons/hive#26131: a pushed fix (a nudge, a completion
+		// refill) is new work too, and Drain mode holds this relay's role.
+		if _, _, drained := h.producerDrainHoldsConnection(c, time.Now().UTC()); drained {
+			continue
+		}
+		// hivecommons/hive#26195: nor to a relay whose role the governor's
+		// cadence is holding.
+		if _, waiting := h.roleCadenceHoldsConnection(c, time.Now().UTC()); waiting {
+			continue
+		}
 		// A contributor whose provider account is out of quota takes no fix
 		// either (contribute_quota_hold.go): every fix handed to an exhausted
 		// plan fails in seconds and used to burn the PR's relay-delivery
@@ -746,6 +756,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// Fixes outside merge trains first; a waiting train member is not
+		// taken for rework that is only its base (hivecommons/hive#26263).
+		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
 		// At a `ready`, rework nobody holds is shared in turn across the
 		// contributors waiting for it, after the pull request's own
 		// contributor had its window (hivecommons/hive#26265). A push to a
@@ -949,7 +962,11 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		state, reason, err := h.fixPRStateOf(context.Background(), it)
 		if err != nil {
-			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			if fixPRReadDeferred(err) {
+				h.logger.Debug("[contribute-ws] fix queue: PR state read deferred by api pacing; holding the dispatch", "pr", it.Key(), "error", err)
+			} else {
+				h.logger.Warn("[contribute-ws] fix queue: could not read the PR's state; holding the dispatch", "pr", it.Key(), "error", err)
+			}
 			return dropped, true
 		}
 		if state == fixPRStateArchived {
@@ -1418,11 +1435,22 @@ func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSM
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg
 	}
+	// hivecommons/hive#26131: Drain mode holds producers. A relay whose role
+	// is `produces` is handed no rework either, until it ends.
+	if msg := h.producerDrainGate(c); msg != nil {
+		return msg
+	}
+	// hivecommons/hive#26195: a fix-only ask is paced by the role's cadence
+	// like any other, and a fix that goes out is the role's turn.
+	if msg := h.roleCadenceGate(c); msg != nil {
+		return msg
+	}
 	// The gates this path has let the connection through, and it asks for
 	// rework only: that is what makes its contributor wait on rework in the
 	// round-robin.
 	h.rotationRelayAskFixOnly(c, time.Now())
 	if msg := h.selectFixTask(c); msg != nil {
+		h.noteRoleTurnHandedOut(c, msg)
 		return msg
 	}
 	return h.taskUnavailable(taskUnavailableFixOnlyNoFix)
@@ -2069,9 +2097,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	sched := h.fixQueue()
 	lentKey := h.fixPushKeyOf(msg.TaskID)
 	defer h.endFixPushKey(msg.TaskID)
-	if relayDidNotTakeFix(msg) {
-		// The relay never started the fix (it was polling another hive):
-		// nothing about the PR failed, so no attempt is booked toward
+	if relayDidNotTakeFix(msg) || lentPushUnusable(lentKey, msg) {
+		// The relay never started the fix (it was polling another hive), or
+		// handed it back because it could not use its push key: nothing about the PR failed, so no attempt is booked toward
 		// fixTaskMaxAttempts.
 		returned := sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
 		for _, it := range returned {

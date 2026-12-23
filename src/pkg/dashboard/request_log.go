@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/logread"
+	"github.com/hivecommons/hive/pkg/tracing"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // The dashboard request log (hivecommons/hive#11944) is the log source
@@ -20,7 +23,8 @@ import (
 // its time, method, path with query values removed, status, duration and
 // authentication outcome. Terminal traffic the Node auth proxy handles itself
 // and requests the gateway refuses never reach this server, so they are not in
-// it.
+// it; the proxy keeps its own record of that traffic in the "proxy" source
+// (src/proxy/request_log.js, hivecommons/hive#26032).
 const (
 	// authOutcomePublic: the path needs no authentication.
 	authOutcomePublic = "public"
@@ -96,6 +100,16 @@ func (s *Server) markAuthenticated(next http.Handler) http.Handler {
 
 // withRequestLog records each request once it has been served. With no
 // request log open it returns next unchanged.
+//
+// Each request also runs under one "dashboard.request" span, started only
+// while the request log is open (hivecommons/hive#26076): a no-op unless
+// tracing.Init installed a real TracerProvider, so the disabled case is
+// byte-for-byte the log of today.
+// The span carries the request's method, path and final status, and any span
+// started while serving (GitHub REST calls, governor work) parents to it
+// through the derived context. When the span was sampled, the record carries
+// its trace_id and span_id so the request log and the trace timeline can be
+// joined during incident triage.
 func (s *Server) withRequestLog(next http.Handler) http.Handler {
 	if s.requestLog == nil {
 		return next
@@ -106,17 +120,34 @@ func (s *Server) withRequestLog(next http.Handler) http.Handler {
 		public := s.isPublicPath(r.URL.Path)
 		presented := presentsCredentials(r)
 		method, path := r.Method, requestLogPath(r.URL)
+		ctx, span := tracing.StartSpan(r.Context(), "dashboard.request",
+			tracing.HTTPRequestAttributes(method, r.URL.Path)...)
+		defer span.End()
 		state := &requestLogState{}
 		rw := &requestLogResponseWriter{ResponseWriter: w}
-		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), requestLogStateKey{}, state)))
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(ctx, requestLogStateKey{}, state)))
 		status := rw.finalStatus()
-		logger.LogAttrs(context.Background(), requestLogLevel(status), "request",
+		span.SetAttributes(attribute.Int(tracing.AttrHTTPResponseStatusCode, status))
+		if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "")
+		}
+		attrs := []slog.Attr{
 			slog.String("method", method),
 			slog.String("path", path),
 			slog.Int("status", status),
 			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 			slog.String("auth", authOutcome(public, state.admitted, presented)),
-		)
+		}
+		// Only a sampled span is exported, so only then do the IDs identify
+		// anything to join on; unsampled and disabled requests log exactly as
+		// before, with no empty fields.
+		if sc := span.SpanContext(); sc.IsSampled() {
+			attrs = append(attrs,
+				slog.String("trace_id", sc.TraceID().String()),
+				slog.String("span_id", sc.SpanID().String()),
+			)
+		}
+		logger.LogAttrs(context.Background(), requestLogLevel(status), "request", attrs...)
 	})
 }
 

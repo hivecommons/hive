@@ -279,6 +279,20 @@ test('a push during review reads in operator words: no "preparation", no "unveri
   assert.doesNotMatch(ctx.stageTrackerPreparationHelp(model(ctx, f)[0]), /\bunverified\b|ticket age|current preparation/);
 });
 
+// hivecommons/hive#26485: the footer read "queued for base refresh · owner
+// unknown"; a fragment that only states an unknown is left out.
+test('the row comment and the help leave unknowns out', () => {
+  const { ctx } = load(), f = fixture();
+  delete f.q.waiting[0].behind; delete f.q.waiting[0].since;
+  f.first.caption = 'A human decision is owed';
+  const html = content(render(ctx, f));
+  assert.match(html, /cue-event-body">A human decision is owed · queued for base refresh</);
+  assert.doesNotMatch(html, /owner unknown|ticket time unknown|blocker unknown|head unknown/);
+  for (const detail of ['Current head unknown', 'Ticket age unknown']) {
+    assert.equal(ctx.stageTrackerPreparationPlainDetail({ ticket: { detail } }), '', detail);
+  }
+});
+
 test('unknown predecessor and exact repo/base/head mismatches never fabricate confirmed positions', () => {
   for (const change of [
     f => { f.first.head = 'new-head'; }, f => { f.first.base_ref = 'other'; },
@@ -457,7 +471,10 @@ test('old CSS/token geometry and accessible styled help are reused; no external 
   assert.doesNotMatch(source('tracker-preparation'), /setInterval|setTimeout|fetch\(|\.merge_train\s*=/);
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   assert.match(css, /\.ham-train-chip \{.*padding: 0 0\.6em;.*border-radius: var\(--r-pill\); line-height: 1\.6/);
-  assert.match(css, /\.ham-row\.ham-train::before \{.*left: calc\(var\(--sp-2\) \+ 2px\)/);
+  // The train rail keeps its 2px offset from the row's reserved left
+  // channel (--ham-tab-w, the HAM row left-edge tab band), not from the
+  // row edge itself: the tab appearing or disappearing must not move it.
+  assert.match(css, /\.ham-row\.ham-train::before \{.*left: calc\(var\(--ham-tab-w\) \+ var\(--sp-2\) \+ 2px\)/);
   assert.match(css, /\.ham-preparation-comment \{ animation: none; \}/);
   const template = fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8');
   assert.doesNotMatch(template, /id="activity-monitor-preparation"/);

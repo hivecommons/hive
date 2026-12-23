@@ -1,0 +1,77 @@
+# shellcheck ratchet baseline (hivecommons/hive#26040).
+#
+# One "<path> <SCxxxx> <count>" entry per line: the number of findings at
+# warning severity or above that shellcheck reports for that file and code
+# today. Checked by bin/test_shellcheck_ratchet.sh
+# (.github/workflows/shell-gate.yml), which FAILS when a file/code reports
+# more findings than pinned here or has findings with no entry, and prints
+# the exact line to edit when it reports fewer. Fix a finding, ratchet its
+# count down; delete a script, take its lines with you.
+#
+# This pins the pre-existing debt so the trees can only get cleaner: new
+# scripts must arrive clean (or add entries here deliberately, with the
+# reason in the PR). It does not bless the findings — most are SC2034/SC2155
+# in production scripts that this lane must not rewrite wholesale.
+#
+# Generated with shellcheck 0.9.0 at warning severity (-x --severity=warning).
+bin/agent-env-scrub.sh SC2148 1
+bin/agent-healthcheck.sh SC1090 2
+bin/agent-launch.sh SC1090 1
+bin/agent-launch.sh SC2163 1
+bin/clanker-run.sh SC2034 2
+bin/clanker-run.test.sh SC2034 1
+bin/conflict-sweeper.sh SC2034 2
+bin/contributor-agent.test.sh SC2154 1
+bin/contributor-local-relay.sh SC2120 1
+bin/ga4-anomaly-detector.sh SC2034 1
+bin/gh-wrapper.sh SC1087 1
+bin/gh-wrapper.sh SC2155 1
+bin/hive-config.sh SC2034 1
+bin/hive-deploy.sh SC1090 1
+bin/hive-gh.sh SC2155 1
+bin/hive-gh.sh SC2209 1
+bin/hive-gh.sh SC2221 1
+bin/hive-gh.sh SC2222 1
+bin/hive-podman-update.sh SC2034 2
+bin/hive-setup.sh SC2034 2
+bin/hive-setup.sh SC2294 1
+bin/hive.sh SC2034 1
+bin/hive.sh SC2155 4
+bin/hive.sh SC2206 6
+bin/kick-agents.sh SC1090 1
+bin/kick-governor.sh SC1090 1
+bin/kick-governor.sh SC2034 2
+bin/kick-governor.sh SC2206 1
+bin/kick-outcome-tracker.sh SC2034 3
+bin/lib/clanker-broker.sh SC2034 1
+bin/lib/contributor-agent-env.sh SC2148 1
+bin/lib/k8s-isolation.sh SC2034 1
+bin/lib/knowledge-export.sh SC2034 1
+bin/lib/lane-claims.sh SC2034 7
+bin/reviewer-farm.sh SC2034 1
+bin/reviewer-farm.sh SC2155 2
+bin/reviewer-farm.test.sh SC2034 5
+bin/reviewer-farm.test.sh SC2206 1
+bin/scanner-worker.test.sh SC2155 1
+bin/supervisor.sh SC1090 1
+bin/test_backend_smoke.sh SC2038 1
+bin/test_bin_js_suites_wired.sh SC2254 1
+bin/test_gh_rate_check.sh SC2043 2
+bin/test_gh_rate_check.sh SC2120 1
+bin/test_gh_wrapper_gates.sh SC2053 1
+bin/test_gh_wrapper_gates.sh SC2100 1
+bin/test_git_credential_hive.sh SC2034 1
+bin/test_hive_gh.sh SC2034 1
+bin/test_hive_open_issue.sh SC2206 1
+bin/test_hive_podman_update.sh SC2034 1
+bin/test_hive_podman_update.sh SC2155 1
+bin/test_hive_review.sh SC2206 1
+bin/test_kick_governor.sh SC2043 1
+bin/test_merge_gate.sh SC2043 1
+dashboard/agent-metrics.sh SC2034 1
+dashboard/agent-metrics.sh SC2155 1
+dashboard/api-collector.sh SC2155 1
+dashboard/health-check.sh SC2034 1
+dashboard/health-check.sh SC2155 1
+dashboard/token-collector.sh SC2034 1
+scripts/bob-guard-validate.sh SC2034 1

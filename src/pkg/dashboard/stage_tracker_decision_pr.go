@@ -349,7 +349,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	}
 
 	d.Options = []StageTrackerDecisionOption{
-		decisionOption(decisionActionDelegate, "Let hive decide", delegateOK, delegateWhy),
+		decisionSentinelDelegate(decisionOption(decisionActionDelegate, "Let hive decide", delegateOK, delegateWhy), sentinel),
 		decisionOption(decisionActionApprove, "Approve", approveOK, approveWhy),
 		decisionOption(decisionActionDirection, "Give direction", true, ""),
 		decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),

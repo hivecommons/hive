@@ -83,7 +83,7 @@ The alert rules ship with the monitoring component (`src/deploy/kustomize/compon
 
 ### Alert reference
 
-Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)).
+Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive.
 
 #### HiveMetricsDown
 
@@ -96,6 +96,30 @@ Estimated spend (`hive_estimated_cost_usd_total`) is rising faster than the conf
 #### HiveStageTransitionAnomalies
 
 The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total` is increasing). Check the hive log for the rejected transitions and the work items involved; a sustained increase suggests a writer is emitting invalid stage changes.
+
+#### HiveBackupJobFailed
+
+A `hive-hub-backup` Job (the disaster-recovery backup CronJob in `hive-hub`) exited non-zero within the last hour — the backup binary fails the Job on purpose so this alert can fire. Check the Job's pod logs (image pull, spoke exec and OCI upload are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`.
+
+#### HiveBackupStale
+
+The `hive-hub-backup` CronJob has not completed successfully in over 26 hours, so at least one daily run has been missed or has failed and the newest stored archive is aging. Check whether the CronJob is suspended, its Jobs are failing, or the backup key, RBAC or Secret references have drifted; `hive-backup verify` checks the newest stored archive when run by hand.
+
+#### HiveSurgeryWatchdogJobFailed
+
+A `hive-surgery-watchdog` Job exited non-zero within the last hour. By design that means a Deployment sits at 0 replicas with no recorded surgery target — a hive serving 503 — or the watchdog itself is broken. Nothing is left to restore the replica count automatically: scale the Deployment back by hand and check the Job's pod logs.
+
+#### HiveSurgeryWatchdogStale
+
+The `hive-surgery-watchdog` CronJob has not completed successfully in over 30 minutes (six scheduled passes). While it is not completing, a config-surgery window that outlives its pod leaves the hive at 0 replicas with nothing to restore it. Check whether the CronJob is suspended or its Jobs are failing.
+
+#### HiveCephUsageReportJobFailed
+
+A `ceph-usage-report` Job (the daily CephFS usage report in `hive-ceph-report`) exited non-zero within the last hour, so that run produced no report: the report ConfigMap and the ntfy notification were not updated. The report script is read-only and fails the Job on any Ceph CLI or Kubernetes API error. Check the Job's pod logs (keyring or ConfigMap drift, RBAC changes and Ceph CLI timeouts are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`; fires only when the report CronJob runs on the same cluster as the monitored hive.
+
+#### HiveCephUsageReportStale
+
+The `ceph-usage-report` CronJob has not completed successfully in over 26 hours, so at least one daily report has been missed or has failed, and the only visibility into shared-pool fill, per-namespace usage and orphan subvolumes is silently aging. Check whether the CronJob is suspended, its Jobs are failing, or the keyring Secret has drifted; the newest stored report is in the `ceph-usage-report` ConfigMap. Fires only when the report CronJob runs on the same cluster as the monitored hive.
 
 ## Scraping without Prometheus Operator
 

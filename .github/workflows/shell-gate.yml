@@ -1,0 +1,82 @@
+name: Shell Gate
+
+# The lint-or-test gate over production shell scripts outside the Go module
+# (#26040). CI gates Go code thoroughly (a per-package coverage floor with a
+# ratchet), gates the dashboard's inline JavaScript (dashboard-lint.yml) and
+# deploy artifacts per surface (quadlet-gate.yml, podman-contract.yml,
+# kustomize-render.yml, prometheusrule-check.yml) — but nothing required a
+# production shell script itself to be linted, tested, or executed anywhere.
+# Each blind spot was found and filed one at a time (#26014, #26016, and the
+# publishers/supervisor/reaper named in #26040), and the one place the class
+# was fixed it was fixed per-lane (stream-image.yml shellchecks its own
+# supervisor scripts). This lane is the gate over the class, so the next
+# script does not have to be discovered by an outage:
+#
+#   - bin/test_shellcheck_ratchet.sh shellchecks every .sh under bin/,
+#     dashboard/ and scripts/ plus the root installers at warning severity,
+#     against the pinned debt in .shellcheck-ratchet.txt: new findings fail,
+#     improvements print the line to ratchet down. This also subsumes the
+#     shellcheck half of #26016.
+#   - bin/test_shell_scripts_wired.sh fails when a production script in those
+#     trees is named by no workflow, Justfile target, hook, or test suite and
+#     carries no written-down exception — the extension of #4363's idea from
+#     "suites that exist must run" to "scripts that ship must be covered or
+#     declared uncovered".
+#
+# Path-filtered to the trees it gates plus its own definition and the two
+# guard files (covered by bin/**), so it runs when they change and not
+# otherwise. The path filter spells no script name on purpose: a name listed
+# here would count as a reference in the inventory guard's corpus.
+on:
+  push:
+    paths:
+      - 'bin/**/*.sh'
+      - 'dashboard/**/*.sh'
+      - 'scripts/**/*.sh'
+      - '*.sh'
+      - '.shellcheck-ratchet.txt'
+      - '.github/workflows/shell-gate.yml'
+  pull_request:
+    paths:
+      - 'bin/**/*.sh'
+      - 'dashboard/**/*.sh'
+      - 'scripts/**/*.sh'
+      - '*.sh'
+      - '.shellcheck-ratchet.txt'
+      - '.github/workflows/shell-gate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  shell-gate:
+    name: shellcheck ratchet + wired-or-declared inventory
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # shellcheck is preinstalled on GitHub-hosted runners; this is the
+      # bounded-install path for a fleet runner whose image lacks it (#6648).
+      - name: Ensure shellcheck
+        working-directory: .
+        run: bash .github/scripts/ci-install-tool.sh --require shellcheck --for 'the shell gate' --apt shellcheck
+
+      - name: Shellcheck ratchet over the production shell trees (#26040)
+        working-directory: .
+        run: bash bin/test_shellcheck_ratchet.sh
+
+      - name: Every production shell script is wired or declared (#26040)
+        working-directory: .
+        run: bash bin/test_shell_scripts_wired.sh
+
+      - name: The inventory guard ignores trigger path filters (#26040)
+        working-directory: .
+        run: bash bin/test_shell_scripts_wired_fixture.sh
