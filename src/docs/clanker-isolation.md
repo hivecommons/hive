@@ -168,6 +168,23 @@ contains this feature (it ships the broker and the farm scripts).
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker may reach. Unset means public addresses only |
 
+The generated task ConfigMap also sets `HIVE_REVIEWER_FARM_REPOS` to the same
+list as `HIVE_BROKER_REPOS`, so the farm only offers review work the broker
+will forward a claim for. The farm's allowlist reads the same `owner/*`
+wildcards. Do not unset it: a farm that walks the hive's whole reviewer lane
+while the broker refuses claims for unlisted repos never gets past them.
+
+The broker pod's own settings (the keys of its ConfigMap, read by
+`bin/clanker-broker.js`) are `HIVE_BROKER_ROLE` (`reviewer`, the only
+implemented role), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
+(`0.0.0.0:8377`), `HIVE_BROKER_HIVE_URL`, `HIVE_BROKER_MODEL_URL`,
+`HIVE_BROKER_MODEL_AUTH`, `HIVE_BROKER_GITHUB_API_URL`
+(`https://api.github.com`) and `HIVE_BROKER_GITHUB_GIT_URL`
+(`https://github.com`). Each credential is read from `<NAME>_FILE` when that
+is set, otherwise from `<NAME>` (`HIVE_BROKER_HIVE_TOKEN`,
+`HIVE_BROKER_GITHUB_TOKEN`, `HIVE_BROKER_MODEL_KEY`); a file is re-read per
+request, so a rotated Secret volume is picked up without a restart.
+
 ### How the task authenticates without a credential
 
 The broker is a reverse proxy. Each client is pointed at it with the
@@ -193,7 +210,12 @@ Always refused: `CONNECT`, connection upgrades, absolute-URI request targets,
 paths with encoded dots or slashes. Redirects are handed back and never
 followed, so a credential travels to one configured host only. A response that
 contains one of the broker's own credentials is cut before it reaches the
-task. The broker has no endpoint that returns or describes a credential.
+task: the scan matches the credential's literal bytes in the plain response
+body (the broker asks the upstream not to compress), so it is a tripwire
+against accidental reflection, not a decoder. A credential carried back
+re-encoded, other than the git Basic form the broker does catch, would pass,
+and a response that ends in a proper prefix of a credential delivers those
+bytes. The broker has no endpoint that returns or describes a credential.
 
 ### Failing closed
 

@@ -157,6 +157,13 @@ data:
   HOME: "${K8S_ISO_HOME}"
   HIVE_REVIEWER_FARM_CONFIG: "/dev/null"
   HIVE_REVIEWER_FARM_ROLE: "reviewer"
+  # The farm must offer only the lane repos the broker will forward claims
+  # for. Without this it walks the hive's whole reviewer lane, and a repo not
+  # on HIVE_BROKER_REPOS turns every claim into a permanent 403 the farm
+  # reads as hub unavailability (bin/lib/lane-claims.sh) - the worker retries
+  # the same rows forever and never runs a turn. Same validated list, same
+  # owner/* wildcard spelling the broker allowlist matches.
+  HIVE_REVIEWER_FARM_REPOS: "${REPOS}"
   HIVE_REVIEWER_FARM_POLICY: "${IMAGE_POLICY}"
 YAML
 if [[ -n "$MODEL_NAME" ]]; then

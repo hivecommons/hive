@@ -75,8 +75,8 @@
 #                                   it spawns, so `start --role scanner` and
 #                                   this variable are equivalent entry points
 #   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
-#                                   (owner/name). Empty (default) means every
-#                                   repo in the queue.
+#                                   (owner/name or owner/*). Empty (default)
+#                                   means every repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60):
 #                                   the wait after a pass that took nothing or
@@ -195,8 +195,10 @@ else
   ITEM_NOUN="PRs"
   PRESENCE_KIND="review"
 fi
-# Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
-# it through REPOS to skip queue rows the farm's grant does not cover.
+# Optional comma-separated allowlist of owner/name (or owner/*) repos.
+# reviewable_rows reads it through REPOS to skip queue rows the farm's grant
+# does not cover; the wildcard form matches the broker allowlist the brokered
+# generator hands down, so a whole-owner grant does not filter out every row.
 REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
@@ -746,7 +748,9 @@ reviewable_rows() {
       | select(((.claimed_by // "") == "")
           or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
           or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
-      | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
+      | select(($allow | length) == 0
+          or (.repo as $r | any($allow[]; . == $r
+              or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
       | [.repo, (.number|tostring), (.head_sha // ""),
          ((.title // "") | gsub("[\\n\\r]"; " ")),
          ((.url // "") | gsub("[\\n\\r]"; " ")),
@@ -762,7 +766,9 @@ reviewable_rows() {
         or ((env.HIVE_LANE_CLAIM_INSTANCE // "") as $me | ($me != "") and (.claimed_by | endswith("#" + $me)))
         or ((.claim_expires_at | lane_claim_expiry) as $expiry | $expiry != null and $expiry <= now))
     | select((.pending_since // "") == "")
-    | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
+    | select(($allow | length) == 0
+        or (.repo as $r | any($allow[]; . == $r
+            or (endswith("/*") and ((.[0:-2] + "/") as $owner | $r | startswith($owner))))))
     | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
     | [.repo, (.number|tostring), (.head_sha // "")] | join("\u001f")'
 }

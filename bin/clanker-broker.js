@@ -106,7 +106,7 @@ const HIVE_ROUTES = {
     { method: 'GET', path: '/api/contribute/review-queue' },
     { method: 'GET', path: '/api/contribute/pr-read', repo: 'query' },
     { method: 'GET', path: '/api/contribute/review-verdict' },
-    { method: 'POST', path: '/api/contribute/review-verdict', repo: 'body' },
+    { method: 'POST', path: '/api/contribute/review-verdict', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/role-work/claim', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/role-work/renew', role: 'body', repo: 'body' },
     { method: 'POST', path: '/api/contribute/role-work/release', role: 'body', repo: 'body' },
