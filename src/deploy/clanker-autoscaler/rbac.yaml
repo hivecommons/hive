@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clanker-autoscaler
+  labels:
+    app: hive
+    clanker-role: autoscaler
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: clanker-autoscaler
+  labels:
+    app: hive
+    clanker-role: autoscaler
+rules:
+  # Read and resize the clanker-<role> Deployments; create clanker-adjudicator
+  # from the reviewer template the first time it is needed.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "patch", "update", "create"]
+  # Republish the producer cap in clanker-producer-config. Scoped to that one
+  # ConfigMap (the script only gets and patches it, never lists): overriding
+  # PRODUCER_CONFIGMAP requires widening this rule to the other name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["clanker-producer-config"]
+    verbs: ["get", "patch"]
+  # Single-owner guard (#26122): the autoscaler lists the namespace's other
+  # scalers every round and refuses to manage a Deployment that an active one
+  # targets. Read-only: it never edits, pauses or deletes them.
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"]
+    verbs: ["get", "list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clanker-autoscaler
+  labels:
+    app: hive
+    clanker-role: autoscaler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: clanker-autoscaler
+subjects:
+  - kind: ServiceAccount
+    name: clanker-autoscaler

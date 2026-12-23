@@ -22,10 +22,10 @@ type contributeAdmission struct {
 
 // checkAdmission applies the model filter, then the effort floor, with the
 // contributor's exception (#24114) when profile has one. profile may be nil.
-func (h *ContributeWSHub) checkAdmission(profile *ContributorProfile, backend, model, effort string) contributeAdmission {
-	modelAllowed, _ := h.checkModelAllowedFor(profile, model)
+func (h *ContributeWSHub) checkAdmission(profile *ContributorProfile, backend, model, effort, fusionTier string) contributeAdmission {
+	modelAllowed, _ := h.checkRelayModelAllowed(profile, backend, model, fusionTier)
 	if !modelAllowed && model != "" {
-		msg := h.modelRejection(model)
+		msg := h.modelRejection(contributeFilterModel(backend, model, fusionTier))
 		return contributeAdmission{refusal: &msg, modelRefused: true}
 	}
 	if allowed, floor := h.checkEffortAllowedFor(profile, backend, effort); !allowed {
@@ -74,7 +74,7 @@ type contributeCheckResponse struct {
 func (s *Server) handleContributeCheck(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	h := s.contributeHub
-	admission := h.checkAdmission(s.contributorProfileFromAuthorization(r), q.Get("backend"), q.Get("model"), q.Get("effort"))
+	admission := h.checkAdmission(s.contributorProfileFromAuthorization(r), q.Get("backend"), q.Get("model"), q.Get("effort"), q.Get("fusion_tier"))
 
 	resp := contributeCheckResponse{Allowed: admission.refusal == nil}
 	guidance := admission.refusal
