@@ -1061,7 +1061,6 @@ test('fail closed: a brokered scanner worker refuses to start with a credential 
   assert.equal(f.hive.seen.length, 0);
 });
 
-  fs.rmSync(dir, { recursive: true, force: true });
 // ---------------------------------------------------------------------------
 // The relay role (hivecommons/hive#26330): the broker of a split contributor
 // relay. The relay process runs beside it in the same pod and declares the
