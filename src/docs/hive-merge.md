@@ -2191,7 +2191,13 @@ request's head and merge method (they must be the ones the ref was built
 from), and GitHub's own test merge of that head onto that tip (its tree must
 be the ref's tree). Any difference and nothing merges; the refs it affects
 are deleted and built again. Alternatively, a head that already contains the
-base tip merges on its own checks, as it does without stacking.
+base tip merges on its own checks, as it does without stacking. Every hive
+path that lands a pull request makes this last check, not only the lanes: a
+`hive-merge` relay merge and the dashboard's merge-now ask it right before
+their own merge call
+([#26341](https://github.com/hivecommons/hive/issues/26341)), so a merge
+whose result is not the tested tree is refused with the stack's reason, and
+one that passes it is recorded as the stack's own.
 
 **What is not.** GitHub's merge call can be made conditional on the pull
 request's head but not on the base. If somebody outside the hive merges in
@@ -2226,11 +2232,17 @@ that are ready.
 | A pull request that changes workflow files the App may not push | No, that pull request is refreshed on its own turn |
 | No current-base rule at all | No. There is nothing to replace |
 
-A pull request on the one-at-a-time path, a person's merge, a merge by Prow
-Tide and a `hive-merge` relay merge of a pull request outside the stack all
-move the base, and each voids the stack that is being tested. On a base where
-most merges are made outside the hive's lanes, stacking spends CI without
-gaining much.
+A pull request on the one-at-a-time path, a person's merge and a merge by
+Prow Tide all move the base, and each voids the stack that is being tested.
+The hive's own merges outside the lanes merge nothing untested either:
+`hive-merge` and the dashboard's merge-now make the last check above. A
+refused one waits for the stack — a relayed request parks on the reason,
+like pending CI, and asks again — and one that passes lands either the
+tested tree, recorded as the stack's own so the members behind keep their
+proofs, or a head that is already current, which merges on its own checks as
+without stacking and voids the stack like any other base move. On a base
+where most merges are made by people or other bots, stacking spends CI
+without gaining much.
 
 #### Opting a repository in
 

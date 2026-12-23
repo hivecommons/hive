@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -542,6 +543,114 @@ func TestMergeTrainStackLastCheckBeforeTheMerge(t *testing.T) {
 	}
 	if got := l.evaluate(1); got != "base-refresh:stack:refused:0/0::base-tree-is-not-the-tree-the-ref-was-built-on" || len(l.hub.merged) != 0 {
 		t.Fatalf("got %q, merged %v", got, l.hub.merged)
+	}
+}
+
+// stackLanePR decodes the hub's pull request payload, as the sweep does.
+func stackLanePR(l *stackLane, n int) *gh.PullRequest {
+	l.t.Helper()
+	l.hub.mu.Lock()
+	raw, _ := json.Marshal(l.hub.prJSON(l.hub.prs[n]))
+	l.hub.mu.Unlock()
+	var pr gh.PullRequest
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		l.t.Fatal(err)
+	}
+	return &pr
+}
+
+// stackLanePutMerge lands n the way a merge outside the lanes does: the REST
+// call MergePRVia issues. The hub fails the test on any landing whose tree
+// the required check never passed.
+func stackLanePutMerge(l *stackLane, n int, head string) {
+	l.t.Helper()
+	body, _ := json.Marshal(map[string]string{"sha": head, "merge_method": "squash"})
+	req, err := http.NewRequest(http.MethodPut, l.url+"/repos/acme/widget/pulls/"+strconv.Itoa(n)+"/merge", bytes.NewReader(body))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		l.t.Fatalf("PUT merge of #%d: %s", n, res.Status)
+	}
+}
+
+// stackLaneGateAdmitted asks the lane's current-base gate for n under the
+// destination lease the sweep holds, the state a relay request is answered
+// from: the gate advances the stack (judging the refs) and says whether the
+// ref stands in for a current head.
+func stackLaneGateAdmitted(l *stackLane, n int, head string) (reason string, handled bool) {
+	l.t.Helper()
+	ctx, release, err := l.c.acquireDestinationMerge(context.Background(), "acme", "widget", n)
+	if err != nil {
+		l.t.Fatalf("destination lease for #%d: %v", n, err)
+	}
+	defer release()
+	reason, handled, err = l.c.mergeTrainStackGate(ctx, "acme", "widget", "main", n, head, stackLanePR(l, n), stageLaneSelf, false)
+	if err != nil {
+		l.t.Fatalf("gate for #%d: %v", n, err)
+	}
+	return reason, handled
+}
+
+// A merge that lands outside the engine's lanes — the hive-merge relay, the
+// dashboard's merge-now — is held to the same last check through
+// MergeTrainLastCheck (hivecommons/hive#26341): a base that moved after the
+// gate said yes is refused with the stack's reason, a merge that passes is
+// recorded by MergeTrainLanded so the members behind keep their proofs, and a
+// repository that did not opt in answers nil.
+func TestMergeTrainLandCheckHoldsOutsideMergesToTheTestedTree(t *testing.T) {
+	// The relay's flow: the lane gate said yes, then the base moved before
+	// the merge call. The last check refuses with the stack's reason and
+	// nothing merges.
+	l := newStackLane(t, 3)
+	l.build()
+	l.hub.setRefChecks(l.c, 0, "success")
+	l.tick()
+	head1 := l.heads()[1]
+	if reason, handled := stackLaneGateAdmitted(l, 1, head1); reason != "" || !handled {
+		t.Fatalf("gate = %q, %v, want the ref standing in for a current head", reason, handled)
+	}
+	l.hub.outside("raced")
+	err := l.c.MergeTrainLastCheck(context.Background(), "acme/widget", 1, head1, "squash", hgithub.PRAuditPathRelay)
+	var refused *hgithub.MergeTrainStackRefusal
+	if !errors.As(err, &refused) || refused.Reason != "base-refresh:stack:refused:0/0::base-tree-is-not-the-tree-the-ref-was-built-on" {
+		t.Fatalf("err = %v, want the stack's refusal naming the base tree", err)
+	}
+	if len(l.hub.merged) != 0 {
+		t.Fatalf("merged %v", l.hub.merged)
+	}
+
+	// A fresh stack, proven green: the last check passes the first member,
+	// the outside merge lands the tested tree, MergeTrainLanded records it,
+	// and #2 merges on its own proof with no new head and no new CI.
+	l2 := newStackLane(t, 2)
+	l2.build()
+	l2.hub.setRefChecks(l2.c, 0, "success")
+	l2.tick()
+	head := l2.heads()[1]
+	if reason, handled := stackLaneGateAdmitted(l2, 1, head); reason != "" || !handled {
+		t.Fatalf("gate = %q, %v, want the ref standing in for a current head", reason, handled)
+	}
+	if err := l2.c.MergeTrainLastCheck(context.Background(), "acme/widget", 1, head, "squash", hgithub.PRAuditPathRelay); err != nil {
+		t.Fatalf("last check: %v", err)
+	}
+	stackLanePutMerge(l2, 1, head)
+	l2.c.MergeTrainLanded(context.Background(), "acme/widget", 1)
+	if got := l2.evaluate(2); got != "merged" {
+		t.Fatalf("#2 after the recorded outside merge of #1: %q\n%s", got, l2.logs)
+	}
+
+	// A repository that did not opt in answers nil: today's behaviour.
+	l3 := newStackLane(t, 1)
+	l3.src.policy.Enabled = false
+	if err := l3.c.MergeTrainLastCheck(context.Background(), "acme/widget", 1, l3.heads()[1], "squash", hgithub.PRAuditPathRelay); err != nil {
+		t.Fatalf("err = %v, want nil on a repository that did not opt in", err)
 	}
 }
 

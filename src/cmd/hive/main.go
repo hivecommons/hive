@@ -2691,6 +2691,11 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// the lanes through GitHub's merge queue, so a relayed direct
 			// merge refused there with 405 raises no banner.
 			nativeQueueOptedIn: relayNativeQueueOptedIn(autoMergeOpts),
+			// The merge train's last tested-tree check on the merges this
+			// client lands outside the lanes (the merge relay, the
+			// dashboard's merge-now), so no hive merge puts on a base a tree
+			// the repository's listed checks never passed there (#26341).
+			mergeTrainLandGate: relayMergeTrainLandGate(autoMergeOpts),
 			// Per-repo forge (#14113): a repo on GitLab/Gitea merges through
 			// its forge.Merger after the same merge-eligible binding; GitHub
 			// repos keep the path above unchanged.

@@ -74,6 +74,11 @@ const (
 	mergeTrainStackDir = "merge-train-stacks"
 	// mergeTrainStackQueuedLane names the merger-queue lane on a ticket.
 	mergeTrainStackQueuedLane = "queued"
+	// mergeTrainStackOutsideLane names a merge that lands outside the
+	// engine's lanes (MergeTrainLastCheck: the relay, the dashboard's
+	// merge-now). It is never the promotion lane, whose ref updates the
+	// stack must not judge.
+	mergeTrainStackOutsideLane = "outside"
 )
 
 // stackTicket is a member its lane found ready.
@@ -556,6 +561,41 @@ func (c *Engine) mergeTrainStackLanded(ctx context.Context, owner, repo string, 
 		stacks.drop(key, number, "")
 		stacks.setDue(key, time.Time{})
 	}
+}
+
+// MergeTrainLastCheck is mergeTrainStackMayLand for a merge that lands a
+// pull request outside the engine's own effect path — the hive-merge relay,
+// the dashboard's merge-now — installed on the client those paths merge
+// through (hgithub.Client.SetMergeTrainLandGate) so it is asked as the last
+// thing before their merge call, exactly as executeMergeEffect asks it
+// before the engine's own (hivecommons/hive#26341). A repository that did
+// not opt in answers nil; a wait the sweep would record becomes a
+// *hgithub.MergeTrainStackRefusal so the relay can park the request on it,
+// and anything unreadable stays an error the merge fails closed on.
+func (c *Engine) MergeTrainLastCheck(ctx context.Context, displayRepo string, number int, head, method, auditPath string) error {
+	if !c.ready() {
+		return nil
+	}
+	owner, repo := c.transport.SplitRepo(displayRepo)
+	err := c.mergeTrainStackMayLand(ctx, owner, repo, number, head, method, mergeTrainStackOutsideLane)
+	if err == nil {
+		return nil
+	}
+	if why := preparationWaitReason(err); why != "" {
+		return &hgithub.MergeTrainStackRefusal{Reason: why}
+	}
+	return err
+}
+
+// MergeTrainLanded is mergeTrainStackLanded for the same outside merges: a
+// merge that passed MergeTrainLastCheck put the tested tree on the base, and
+// the stack records it instead of voiding itself on the next pass.
+func (c *Engine) MergeTrainLanded(ctx context.Context, displayRepo string, number int) {
+	if !c.ready() {
+		return
+	}
+	owner, repo := c.transport.SplitRepo(displayRepo)
+	c.mergeTrainStackLanded(ctx, owner, repo, number)
 }
 
 // observeMergeTrainStack drops a member whose lane no longer finds it ready
