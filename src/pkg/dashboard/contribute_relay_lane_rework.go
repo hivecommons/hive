@@ -93,7 +93,7 @@ const (
 	filterReworkNotChecked = "rework_not_checked_yet"
 	// filterReworkResidentFixer: the hive's resident fixer is working the PR
 	// (a delivered fix kick on its current head, inside
-	// review.pending_fix_ttl).
+	// the pending-fix TTL).
 	filterReworkResidentFixer = "rework_resident_fixer"
 	// filterReworkQueuedCannotPush: fixes waiting in the fix queue that this
 	// relay may not take.

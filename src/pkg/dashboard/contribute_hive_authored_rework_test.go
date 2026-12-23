@@ -88,9 +88,28 @@ func hiveReworkTestServer(t *testing.T, canPush func(login string) bool) (*Serve
 	} {
 		s.stageStore.Observe(stagelabels.Key(oneFixerRepo, number), entry.stage, entry.reason)
 	}
+	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(status)
 	s.laneSnapshots().invalidate()
 	return s, hub
+}
+
+// hiveReworkSkipSweeps marks the background sweeps a status update starts on a
+// server with a GitHub client (stall fallback, review-question auto-decide,
+// closed rows) as having just run. They build the board from the config, the
+// claim store and the stage records while the test changes those next, and none
+// of them is what these tests are about.
+func hiveReworkSkipSweeps(s *Server) {
+	now := time.Now()
+	s.stallFallbackMu.Lock()
+	s.stallFallbackLastAt = now
+	s.stallFallbackMu.Unlock()
+	s.reviewQuestionAuto.mu.Lock()
+	s.reviewQuestionAuto.lastAt = now
+	s.reviewQuestionAuto.mu.Unlock()
+	s.closedSweep.mu.Lock()
+	s.closedSweep.lastAt = now
+	s.closedSweep.mu.Unlock()
 }
 
 // hiveReworkLane lists the scanner lane's offered rows and its withheld rows
@@ -291,7 +310,7 @@ func TestHiveAuthoredReworkFixerWorkingWithholdsFromWorkers(t *testing.T) {
 	}
 }
 
-// Lapse on the fixer's side: a kick past review.pending_fix_ttl with the head
+// Lapse on the fixer's side: a kick past the pending-fix TTL with the head
 // unchanged no longer holds the PR, and a lane worker may claim it.
 func TestHiveAuthoredReworkLapsedFixerKickReturnsThePR(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
@@ -308,7 +327,7 @@ func TestHiveAuthoredReworkLapsedFixerKickReturnsThePR(t *testing.T) {
 	// A configured window is honoured.
 	s.deps.Config.Review.PendingFixTTL = "6h"
 	if _, held := residentFixOn(s.residentFixState(), oneFixerRepo, hiveReworkRedCheck, head, s.residentFixTTL(), time.Now()); !held {
-		t.Fatal("a kick inside a longer review.pending_fix_ttl does not hold the PR")
+		t.Fatal("a kick inside a longer pending-fix TTL does not hold the PR")
 	}
 }
 
