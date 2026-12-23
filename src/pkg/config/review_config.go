@@ -870,6 +870,10 @@ type AutoMergeConfig struct {
 	// `conflicting` with nothing owning the repair
 	// (hivecommons/hive#15117). Default ON.
 	MergeTrain MergeTrainAutoMergeConfig `yaml:"merge_train,omitempty" json:"merge_train,omitempty"`
+	// BranchUpdates bounds and orders the branch updates (GitHub's
+	// update-branch) the automerge lanes make to bring a behind pull request
+	// up to date with its base (hivecommons/hive#26219).
+	BranchUpdates BranchUpdatesAutoMergeConfig `yaml:"branch_updates,omitempty" json:"branch_updates,omitempty"`
 	// NativeMergeQueue lets the sweep lanes enqueue an eligible PR into
 	// GitHub's native merge queue instead of merging it directly when the
 	// base branch requires one (hivecommons/hive#15198). Default OFF and
@@ -896,6 +900,11 @@ type AutoMergeConfig struct {
 	// repository scope: nothing is posted unless a mode is set AND the
 	// repository is listed.
 	PRGate PRGateConfig `yaml:"pr_gate,omitempty" json:"pr_gate,omitempty"`
+	// PROverlap compares every open pull-request head with every other as
+	// soon as it is listed and reports the relations, early trains and
+	// consolidation candidates on the stage tracker
+	// (hivecommons/hive#26250). Default ON; it changes no merge decision.
+	PROverlap PROverlapAutoMergeConfig `yaml:"pr_overlap,omitempty" json:"pr_overlap,omitempty"`
 }
 
 // Queue-aware base sync modes (auto_merge.queue_aware_base_sync).
@@ -974,13 +983,100 @@ func (g PRGateConfig) Validate() error {
 	return fmt.Errorf("auto_merge.pr_gate.mode must be off, shadow or enforce, got %q", g.Mode)
 }
 
+// BranchUpdatesAutoMergeConfig is auto_merge.branch_updates.
+type BranchUpdatesAutoMergeConfig struct {
+	// MaxPerRepoPerSweep is how many branch updates one automerge lane may
+	// make in one repository in one sweep. Each update starts a full CI run
+	// on the updated head. Unset or 0 uses
+	// DefaultBranchUpdatesMaxPerRepoPerSweep. A pull request past the budget
+	// waits with reason behind-update-budget-exhausted and is retried on the
+	// next sweep.
+	MaxPerRepoPerSweep int `yaml:"max_per_repo_per_sweep,omitempty" json:"max_per_repo_per_sweep,omitempty"`
+	// MergeReadyOnlyOnStrictBase applies the current-base discipline of
+	// auto_merge.require_current_base to a repository once GitHub reports
+	// one of its pull requests "behind", which it does only when the base
+	// branch requires up-to-date branches. On such a base only one pull
+	// request can merge per base tip, so only a pull request that is ready
+	// to merge apart from being behind is updated, one per base at a time;
+	// the others wait in arrival order. Unset is on. Off restores the
+	// earlier behaviour: every behind pull request the lane is allowed to
+	// update is updated, within MaxPerRepoPerSweep.
+	MergeReadyOnlyOnStrictBase *bool `yaml:"merge_ready_only_on_strict_base,omitempty" json:"merge_ready_only_on_strict_base,omitempty"`
+}
+
+// DefaultBranchUpdatesMaxPerRepoPerSweep is
+// auto_merge.branch_updates.max_per_repo_per_sweep's default.
+const DefaultBranchUpdatesMaxPerRepoPerSweep = 5
+
+// EffectiveMaxPerRepoPerSweep applies the default budget.
+func (b BranchUpdatesAutoMergeConfig) EffectiveMaxPerRepoPerSweep() int {
+	if b.MaxPerRepoPerSweep <= 0 {
+		return DefaultBranchUpdatesMaxPerRepoPerSweep
+	}
+	return b.MaxPerRepoPerSweep
+}
+
+// MergeReadyOnlyOnStrictBaseEnabled reports the
+// auto_merge.branch_updates.merge_ready_only_on_strict_base switch; unset is
+// on.
+func (b BranchUpdatesAutoMergeConfig) MergeReadyOnlyOnStrictBaseEnabled() bool {
+	return b.MergeReadyOnlyOnStrictBase == nil || *b.MergeReadyOnlyOnStrictBase
+}
+
 type MergeTrainAutoMergeConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// MaxRebaseAttempts bounds rebase-resolve tasks before human escalation.
 	MaxRebaseAttempts int `yaml:"max_rebase_attempts,omitempty" json:"max_rebase_attempts,omitempty"`
+	// FrontGreenWithin bounds how long the front of a merge train may hold
+	// a base's refresh slot without merging, counted from taking the slot or
+	// from its latest refresh (hivecommons/hive#26258). Past it the front
+	// yields to the next ready member and rejoins behind the ready members.
+	// A duration string ("45m"); default DefaultMergeTrainFrontGreenWithin.
+	FrontGreenWithin string `yaml:"front_green_within,omitempty" json:"front_green_within,omitempty"`
+	// MaxConcurrentRefreshes caps how many train fronts with disjoint files
+	// may refresh side by side on one base (hivecommons/hive#26258). It
+	// applies only where GitHub itself does not require up-to-date
+	// branches; where it does, one refresh per base tip is inherent.
+	// Default DefaultMergeTrainMaxConcurrentRefreshes.
+	MaxConcurrentRefreshes int `yaml:"max_concurrent_refreshes,omitempty" json:"max_concurrent_refreshes,omitempty"`
+	// RefreshedSeatWindow bounds how long a train seat follows a head the
+	// hive itself refreshed while CI runs on the refresh
+	// (hivecommons/hive#26252). A duration string ("30m"); default
+	// DefaultMergeTrainRefreshedSeatWindow.
+	RefreshedSeatWindow string `yaml:"refreshed_seat_window,omitempty" json:"refreshed_seat_window,omitempty"`
+	// SkipDisjointRefresh treats a behind head as current when every commit
+	// the base gained since the pull request's merge base touches no file
+	// the pull request changes, so the head merges as tested instead of
+	// paying a CI run for a refresh (hivecommons/hive#26258). Never where
+	// GitHub requires up-to-date branches or the repository is listed in
+	// auto_merge.require_current_base. Default off: a base change in one
+	// file can still break a pull request that edits another.
+	SkipDisjointRefresh *bool `yaml:"skip_disjoint_refresh,omitempty" json:"skip_disjoint_refresh,omitempty"`
+	// FrontMaxPasses is the most pull requests outside a front's merge
+	// train that may merge past it in a row while it is green on its
+	// refresh; each one sends the front back for another refresh, so past
+	// the limit the front merges first (hivecommons/hive#26258). Unset is
+	// DefaultMergeTrainFrontMaxPasses; 0 is no limit.
+	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
 }
 
-const DefaultMergeTrainMaxRebaseAttempts = 2
+const (
+	DefaultMergeTrainMaxRebaseAttempts = 2
+	// DefaultMergeTrainFrontGreenWithin: a full CI run on the hives that
+	// reported hivecommons/hive#26258 took 30 to 44 minutes, so a front that
+	// has not merged 45 minutes after its last refresh has stalled past one
+	// run.
+	DefaultMergeTrainFrontGreenWithin = 45 * time.Minute
+	// DefaultMergeTrainMaxConcurrentRefreshes: one refresh per base at a
+	// time, the behaviour before the setting existed.
+	DefaultMergeTrainMaxConcurrentRefreshes = 1
+	// DefaultMergeTrainRefreshedSeatWindow is the bound hivecommons/hive#26257
+	// shipped as a constant.
+	DefaultMergeTrainRefreshedSeatWindow = 30 * time.Minute
+	// DefaultMergeTrainFrontMaxPasses: three unrelated merges in a row cost
+	// a front three extra CI runs; the fourth waits for it.
+	DefaultMergeTrainFrontMaxPasses = 3
+)
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
 	return m.Enabled == nil || *m.Enabled
@@ -992,6 +1088,62 @@ func (m MergeTrainAutoMergeConfig) EffectiveMaxRebaseAttempts() int {
 		return DefaultMergeTrainMaxRebaseAttempts
 	}
 	return m.MaxRebaseAttempts
+}
+
+// EffectiveFrontGreenWithin parses FrontGreenWithin with its default.
+func (m MergeTrainAutoMergeConfig) EffectiveFrontGreenWithin() time.Duration {
+	return parseDurationOr(m.FrontGreenWithin, DefaultMergeTrainFrontGreenWithin)
+}
+
+// EffectiveMaxConcurrentRefreshes applies the default cap.
+func (m MergeTrainAutoMergeConfig) EffectiveMaxConcurrentRefreshes() int {
+	if m.MaxConcurrentRefreshes <= 0 {
+		return DefaultMergeTrainMaxConcurrentRefreshes
+	}
+	return m.MaxConcurrentRefreshes
+}
+
+// EffectiveRefreshedSeatWindow parses RefreshedSeatWindow with its default.
+func (m MergeTrainAutoMergeConfig) EffectiveRefreshedSeatWindow() time.Duration {
+	return parseDurationOr(m.RefreshedSeatWindow, DefaultMergeTrainRefreshedSeatWindow)
+}
+
+// EffectiveFrontMaxPasses applies the default; an explicit 0 is no limit.
+func (m MergeTrainAutoMergeConfig) EffectiveFrontMaxPasses() int {
+	if m.FrontMaxPasses == nil {
+		return DefaultMergeTrainFrontMaxPasses
+	}
+	return *m.FrontMaxPasses
+}
+
+// SkipDisjointRefreshEnabled reports auto_merge.merge_train.skip_disjoint_refresh;
+// unset is off.
+func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
+	return m.SkipDisjointRefresh != nil && *m.SkipDisjointRefresh
+}
+
+// Validate rejects a merge-train duration that does not parse or is not
+// positive, and a negative refresh cap.
+func (m MergeTrainAutoMergeConfig) Validate() error {
+	for _, setting := range []struct{ name, raw string }{
+		{"auto_merge.merge_train.front_green_within", m.FrontGreenWithin},
+		{"auto_merge.merge_train.refreshed_seat_window", m.RefreshedSeatWindow},
+	} {
+		raw := strings.TrimSpace(setting.raw)
+		if raw == "" {
+			continue
+		}
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("%s must be a positive duration, got %q", setting.name, raw)
+		}
+	}
+	if m.FrontMaxPasses != nil && *m.FrontMaxPasses < 0 {
+		return fmt.Errorf("auto_merge.merge_train.front_max_passes must not be negative, got %d", *m.FrontMaxPasses)
+	}
+	if m.MaxConcurrentRefreshes < 0 {
+		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)
+	}
+	return nil
 }
 
 // DefaultNudgeRepeatAfter is auto_merge.nudge_repeat_after's default: a

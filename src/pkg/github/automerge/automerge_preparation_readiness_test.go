@@ -60,7 +60,7 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	restarted.requiredChecksForRepo = c.requiredChecksForRepo
 	restarted.reviewGate = c.reviewGate
 	for i := 0; i < 3; i++ {
-		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != preparationQueued(2) {
+		if _, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || reason != fixtureWaits(t, restarted, 2) {
 			t.Fatalf("unresolved second refresh: %q %v", reason, err)
 		}
 		restarted.observeBasePreparation(stageLaneSelf, "acme", "widget", api.prs[1], "required-check-pending:build", false, nil)
@@ -75,8 +75,13 @@ func TestPreparationCompletedOwnerYieldsAndSurvivesRestart(t *testing.T) {
 	api.prs[2].Head.SHA = gh.Ptr("refreshed2")
 	api.pending["refreshed2"] = true
 	api.pending["refreshed1"] = false
-	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != preparationQueued(1) {
+	if _, reason, _, err := preparationGate(restarted, 3, "main", "head3"); err != nil || reason != basePreparationSlotsInUse {
 		t.Fatalf("ready former owner was overtaken: %q %v", reason, err)
+	}
+	// #2 still holds the slot; the former owner is first in line, ahead of #3.
+	st, err = restarted.preparationStore().ownerSnapshot(preparationKey("acme", "widget", "main"))
+	if err != nil || st.Owner.Number != 2 || len(st.Waiters) != 2 || st.Waiters[0].Number != 1 || st.Waiters[1].Number != 3 {
+		t.Fatalf("ready former owner lost its place in line: %+v %v", st, err)
 	}
 	if ev, reason, _, err := preparationGate(restarted, 1, "main", "refreshed1"); err != nil || !ev.BranchUpdated {
 		t.Fatalf("ready former owner could not regain priority: %+v %q %v", ev, reason, err)
@@ -363,10 +368,11 @@ func TestPreparationIndependenceIgnoresSharedDocumentaryPaths(t *testing.T) {
 	}
 }
 
-// TestPreparationSharedDocsDoNotReleaseReadyOwner pins that the documentary
-// bypass changes nothing about the owner hold: a green, reviewed owner still
-// keeps an otherwise ready successor - even a documentation-only overlap -
-// queued, and the single owner is not replaced.
+// TestPreparationSharedDocsDoNotReleaseReadyOwner pins that a documentary
+// overlap is not a merge train: a successor that shares only prose with a
+// green, reviewed owner is outside its train and merges on its own
+// evaluation (hivecommons/hive#26258), one that shares a build-affecting
+// file is held, and in neither case is the single owner replaced.
 func TestPreparationSharedDocsDoNotReleaseReadyOwner(t *testing.T) {
 	api, c, _ := readinessFixture(t, false)
 	setPreparationChangedFiles(api, 1, "src/docs/contributor-relay.md", "file1.go")
@@ -377,8 +383,17 @@ func TestPreparationSharedDocsDoNotReleaseReadyOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if stop || reason != "" || ev.BranchUpdated {
+		t.Fatalf("a prose-only overlap held a current successor: %+v %q stop=%v", ev, reason, stop)
+	}
+	setPreparationChangedFiles(api, 2, "src/docs/contributor-relay.md", "file1.go")
+	api.prs[2].Head.SHA = gh.Ptr("head2b") // a new head: the file list is read again
+	ev, reason, stop, err = preparationGate(c, 2, "main", "head2b")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !stop || reason != preparationQueued(1) || ev.BranchUpdated {
-		t.Fatalf("documentation overlap released a ready owner: %+v %q stop=%v", ev, reason, stop)
+		t.Fatalf("a shared build-affecting file did not hold the successor: %+v %q stop=%v", ev, reason, stop)
 	}
 	if api.updates[2] != 0 || api.merges[2] != 0 {
 		t.Fatalf("gate mutated the held successor: updates=%v merges=%v", api.updates, api.merges)
@@ -547,6 +562,9 @@ func TestPreparationGreenReviewedOwnerNotOvertaken(t *testing.T) {
 			api, c, _ := readinessFixture(t, false)
 			api.pending["refreshed1"] = false
 			api.behind["head2"] = 0 // the successor is already current
+			// It is in the owner's merge train: only a train's own members
+			// keep their order behind a green front (hivecommons/hive#26258).
+			setPreparationChangedFiles(api, 2, "file1.go")
 			if tc.mutate != nil {
 				tc.mutate(api, c)
 			}

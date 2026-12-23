@@ -2153,6 +2153,9 @@ type Manager struct {
 	// its unprovisioned admit for that pool. Never set under operator-
 	// configured rotation, where unknown/not_installed is deliberate signal.
 	contributorPublishSkipNotInstalled bool
+	// contributorPublish logs publish failures and keeps each pool's health
+	// file (hivecommons/hive#26033).
+	contributorPublish contributorPublishTracker
 	// codexResetRedeem is the consent-gated banked-reset redemption
 	// controller (hivecommons/hive#10598). Nil unless the contributor opted in
 	// locally; see EnableCodexResetRedeem.

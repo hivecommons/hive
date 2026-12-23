@@ -23,10 +23,12 @@ A flat session entry can include `role`, `agent`, `model`, `input_tokens`, `outp
 
 ## Sourcing decision: hybrid ccusage parsing with Hive attribution
 
-**Proposed — awaiting maintainer sign-off on #6234/#6242.** The recommended
+**Accepted 2026-09-09 — #6234/#6242 closed as decided.** The accepted
 sourcing path is option (c), a hybrid: use a pinned `ccusage` subprocess for the
 backend usage formats it already covers, while Hive keeps its attribution,
-budget, and price-label semantics.
+budget, and price-label semantics. The implementation is now a tracked
+workstream: [#26111](https://github.com/hivecommons/hive/issues/26111)
+(filed from [#26041](https://github.com/hivecommons/hive/issues/26041)).
 
 The earlier coordination hazard is now moot: PR
 [#6142](https://github.com/hivecommons/hive/pull/6142), which removed dead
@@ -34,7 +36,7 @@ scanner variants, has already merged to `v5`. That may require a small seam
 re-add when this work lands, but it no longer needs to block the sourcing
 decision.
 
-Proposed contract:
+Accepted contract:
 
 - Hive invokes `ccusage --json --offline` through a narrow source interface,
   with the ccusage version pinned and the JSON output shape asserted by tests.
@@ -52,7 +54,9 @@ Proposed contract:
   [src/docs/design/token-metering-ccusage.md](https://github.com/hivecommons/hive/blob/v4/src/docs/design/token-metering-ccusage.md); this
   page records the sourcing decision so implementation PRs have one target.
 
-Sequencing, aligned with [#6234](https://github.com/hivecommons/hive/issues/6234):
+Sequencing, aligned with [#6234](https://github.com/hivecommons/hive/issues/6234)
+and tracked stage by stage in
+[#26111](https://github.com/hivecommons/hive/issues/26111):
 
 1. **Source seam.** Add an internal interface that can return normalized usage
    entries from either current scanners or the ccusage subprocess.

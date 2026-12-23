@@ -97,6 +97,10 @@ func wsSameOrigin(r *http.Request) bool {
 type ContributorConnection struct {
 	ws     *websocket.Conn
 	connID string
+	// rotationPass is the contributor round-robin's record of the `ready`
+	// being answered (contributor_rotation_wire.go); nil between readies.
+	// Guarded by mu.
+	rotationPass *relayRotationPass
 	// consoleBusy is set while one console_diag batch from this connection
 	// is being stored (contribute_console_diag.go).
 	consoleBusy atomic.Bool
@@ -729,6 +733,13 @@ type WSMessage struct {
 	Login                        string         `json:"login,omitempty"`
 	Since                        string         `json:"since,omitempty"`
 	ContributeNeedsDecisionLabel *string        `json:"contribute_needs_decision_label,omitempty"`
+	// RetryAfterS, on a task_unavailable, asks the relay to send its next
+	// `ready` after this many seconds instead of backing off: another
+	// contributor is waiting on the same lane, and a turn kept for this
+	// relay lapses at contribute.round_robin_turn_pass_after
+	// (hivecommons/hive#26265). Additive; a relay that does not read it
+	// keeps its own cadence.
+	RetryAfterS int `json:"retry_after_s,omitempty"`
 	// ManagedRepos lists the owner/repo names this hive manages, sent on
 	// auth_ok so a relay can file a follow-up in a sibling repository instead
 	// of blocking on an owner action (#22573). Additive; older relays ignore it.
@@ -3564,6 +3575,19 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AssignedAgentRole = assignedRole
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
+		if assignedRole == "" {
+			// hivecommons/hive#26279: the owner removed the assignment. This relay
+			// keeps the role it has until it reconnects; its next connect has
+			// no owner assignment, so its own HIVE_AGENT_ROLE applies.
+			c.assignedRole = ""
+			c.mu.Unlock()
+			if c.ws != nil {
+				if err := c.send(WSMessage{Type: "notice", Seq: h.nextSeq(), Message: "role assignment removed: restart this relay to use its own HIVE_AGENT_ROLE"}); err != nil {
+					h.logger.Warn("[contribute-ws] failed to send role assignment notice", "error", err)
+				}
+			}
+			continue
+		}
 		wasClanker := c.clankerAgent
 		wasByOwner := c.clankerAgentByOwner
 		oldRole := c.role
@@ -3977,6 +4001,9 @@ func (s *wsSession) releaseOnDisconnect() {
 		h.mu.Lock()
 		delete(h.connections, s.connID)
 		h.mu.Unlock()
+		// A closed socket is not an idle worker: it must not hold its
+		// contributor's turn in the round-robin (hivecommons/hive#26265).
+		h.rotationRelayForget(s.contributor)
 
 		// #5322: a socket that dies WITHOUT a close frame (an L7 proxy cutting
 		// the tunnel — the 1006 flap #5090/#5310 measured) leaves this read
@@ -4283,7 +4310,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// #24113: a relay that has not worked out its model yet is admitted
 	// pending rather than refused; settleModelPending filters the name it
 	// reports later, and no work is assigned until then.
-	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort)
+	admission := h.checkAdmission(profile, msg.CLIBackend, msg.Model, msg.ReasoningEffort, msg.FusionTier)
 	modelPending := admission.modelPending
 	if admission.refusal != nil {
 		_ = sendJSON(s.conn, *admission.refusal)
@@ -4324,6 +4351,16 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			h.logger.Info("[contribute-ws] owner-assigned ClankeR role not admitted; general work instead",
 				"username", profile.GitHubUsername, "role", requestedRole, "reason", reason)
 			requestedRole = ""
+		}
+	}
+	// hivecommons/hive#26278: with no owner assignment, a relay that asks for an
+	// owner-assignable ClankeR role (reviewer) with HIVE_AGENT_ROLE joins the
+	// ClankeR path when its login passes the same grant gate. A login without
+	// the grant falls through to the ordinary check below, unchanged.
+	if !clankerAgent && !hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		probe := &ContributorConnection{profile: profile}
+		if ok, _ := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+			clankerAgent = true
 		}
 	}
 	probeContributor := &ContributorConnection{profile: profile}
@@ -4597,7 +4634,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"backend", auditRelayText(msg.CLIBackend), "model", auditRelayText(msg.Model), "tier", profile.TrustTier,
 		"relay_version", auditRelayText(declared.RelayProtocolVersion),
 		"relay_started_at", auditRelayText(declared.RelayStartedAt),
-		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort))
+		"model_exception", h.admittedByModelException(profile, msg.Model, msg.CLIBackend, msg.ReasoningEffort, msg.FusionTier))
 
 	h.logger.Info("[contribute-ws] authenticated",
 		"id", s.connID,
@@ -5601,7 +5638,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		h.revokeLease(identityOf(contributor), msg.TaskID)
 		h.auditRelay(contributor, agentaudit.AuditRelayTaskDeclined, declined, "reason", auditRelayText(msg.Reason))
 		if msg.Reason == taskDeclinedOutOfScope {
-			h.unrecordAssignment(accountOf(contributor), assignedAt)
+			h.unrecordAssignment(tierMeterKey(contributor), assignedAt)
 		}
 		h.logger.Info("[contribute-ws] task declined by contributor preflight",
 			"username", contributor.profile.GitHubUsername,
@@ -7674,6 +7711,7 @@ func (h *ContributeWSHub) cleanupLoop() {
 						staleConns = append(staleConns, c.ws)
 					}
 					delete(h.connections, id)
+					h.rotationRelayForget(c)
 				}
 			}
 			h.mu.Unlock()

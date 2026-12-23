@@ -7,14 +7,18 @@ import (
 	"strings"
 )
 
-// Standby contributors: the configuration surface, step S2 of RFC #7629.
+// Standby contributors: the hub-side configuration surface of RFC #7629,
+// whose phases S0–S8 are all merged on `v6` (the RFC is closed).
 //
 // A lane paused for budget may offer its queue to approved standby
-// contributors, behind a per-lane model floor. This file is the WHOLE of that
-// feature that exists today: the schema, its defaults, and its validation.
-// Nothing reads the block to make a decision yet — the pause signal is S1, the
-// relay's standby mode is S3, and matching is S4. A hive with no `standby:`
-// block and no `hub.standby_*` keys is unaffected, byte for byte.
+// contributors, behind a per-lane model floor. This file holds the hub-side
+// lists — approved contributors, model tiers, item tiers — and the defaults
+// and validation pass. The per-lane `standby:` block's type (StandbyConfig,
+// including `auto_dispatch`) is defined in src/crux/config/standby.go, and
+// the block IS read where dispatch happens: manual and automatic dispatch
+// and the qualified-count tile (src/pkg/dashboard/contribute_standby_dispatch.go,
+// src/pkg/dashboard/contribute_ws.go). A hive with no `standby:` block and no
+// `hub.standby_*` keys is unaffected, byte for byte.
 //
 // Design: src/docs/design/standby-contributors.md, "Configuration schema",
 // "Validation rules", and "The rule that nothing suggests lowering the floor".

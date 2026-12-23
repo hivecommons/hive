@@ -5,17 +5,33 @@
 # plus generates a project-specific hive.yaml and .env file.
 #
 # Usage:
-#   curl -fsSL <raw-url>/hive-setup.sh | bash -s -- --repo org/repo
+#   curl -fsSL https://raw.githubusercontent.com/hivecommons/hive/<tag-or-sha>/bin/hive-setup.sh \
+#     | HIVE_GITHUB_TOKEN=ghp_xxx bash -s -- --repo org/repo
+#   # Fetch at an immutable ref — a release tag or full commit SHA, never a
+#   # moving branch/HEAD ref: the script runs as root, so the revision that
+#   # executes must be fixed and auditable (#26007).
 #   # or
-#   ./hive-setup.sh [--level 2] [--repo org/repo] [--gh-token ghp_xxx]
+#   HIVE_GITHUB_TOKEN=ghp_xxx ./hive-setup.sh [--level 2] --repo org/repo
+#   # Run from a terminal with no token supplied and the script prompts for
+#   # it quietly instead of requiring it up front.
+#
+# Secrets are read from the environment — HIVE_GITHUB_TOKEN,
+# HIVE_DASHBOARD_TOKEN, ANTHROPIC_API_KEY — never from the command line: a
+# value passed as a flag is world-readable in ps(1) for the whole install
+# (apt plus a Docker build: minutes) and is saved verbatim in the operator's
+# shell history (#26058). The --gh-token family below remains as an escape
+# hatch for automation that cannot set env vars, but each use prints a
+# warning.
 #
 # Options:
 #   --level N           ACMM maturity level (default: 2 = analysis only, no PRs)
 #   --repo org/repo     Target repository (required)
 #   --agents "list"     Space-separated agent list (default: per-level defaults)
-#   --gh-token TOKEN    GitHub PAT for API access (required)
-#   --dashboard-token T Dashboard auth token (default: auto-generated)
-#   --anthropic-key KEY Anthropic API key for Claude Code (optional)
+#   --gh-token TOKEN    GitHub PAT (legacy: visible in ps(1) and shell history;
+#                       prefer HIVE_GITHUB_TOKEN, #26058)
+#   --dashboard-token T Dashboard auth token (default: env, else auto-generated)
+#   --anthropic-key KEY Anthropic API key for Claude Code (optional; prefer
+#                       ANTHROPIC_API_KEY)
 #   --compose FILE      Compose file name (default: docker-compose.yaml)
 #   --branch BRANCH     Hive repo branch to clone (default: v4, or $HIVE_BRANCH)
 #   --skip-build        Skip Docker image build (use pre-built image)
@@ -33,9 +49,9 @@ set -euo pipefail
 ACMM_LEVEL=2
 TARGET_REPO=""
 AGENTS=""
-GH_TOKEN=""
-DASHBOARD_TOKEN=""
-ANTHROPIC_KEY=""
+GH_TOKEN_ARG=""
+DASHBOARD_TOKEN_ARG=""
+ANTHROPIC_KEY_ARG=""
 COMPOSE_FILE="docker-compose.yaml"
 SKIP_BUILD=false
 DRY_RUN=false
@@ -48,9 +64,9 @@ while [[ $# -gt 0 ]]; do
     --level)           ACMM_LEVEL="$2"; shift 2 ;;
     --repo)            TARGET_REPO="$2"; shift 2 ;;
     --agents)          AGENTS="$2"; shift 2 ;;
-    --gh-token)        GH_TOKEN="$2"; shift 2 ;;
-    --dashboard-token) DASHBOARD_TOKEN="$2"; shift 2 ;;
-    --anthropic-key)   ANTHROPIC_KEY="$2"; shift 2 ;;
+    --gh-token)        GH_TOKEN_ARG="$2"; shift 2 ;;
+    --dashboard-token) DASHBOARD_TOKEN_ARG="$2"; shift 2 ;;
+    --anthropic-key)   ANTHROPIC_KEY_ARG="$2"; shift 2 ;;
     --compose)         COMPOSE_FILE="$2"; shift 2 ;;
     --branch)          HIVE_BRANCH="$2"; shift 2 ;;
     --skip-build)      SKIP_BUILD=true; shift ;;
@@ -59,16 +75,66 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Secret resolution (#26058): environment first, command line as a warned
+# legacy escape hatch. The install spends minutes in apt and a Docker build
+# with the PAT, dashboard token and API key sitting in /proc/<pid>/cmdline
+# for every local user to read, and the documented invocation also persisted
+# them in the operator's shell history — the same local-user threat the
+# umask-077 .env write below already defends against.
+warn_argv_secret() {
+  echo "WARNING: $1 passed on the command line is world-readable in ps(1) for" \
+       "the whole install and is saved in the shell history; pass it via the" \
+       "$2 environment variable instead (#26058)" >&2
+}
+[[ -n "$GH_TOKEN_ARG" ]]        && warn_argv_secret "--gh-token" "HIVE_GITHUB_TOKEN"
+[[ -n "$DASHBOARD_TOKEN_ARG" ]] && warn_argv_secret "--dashboard-token" "HIVE_DASHBOARD_TOKEN"
+[[ -n "$ANTHROPIC_KEY_ARG" ]]   && warn_argv_secret "--anthropic-key" "ANTHROPIC_API_KEY"
+
+GH_TOKEN="${GH_TOKEN_ARG:-${HIVE_GITHUB_TOKEN:-}}"
+DASHBOARD_TOKEN="${DASHBOARD_TOKEN_ARG:-${HIVE_DASHBOARD_TOKEN:-}}"
+ANTHROPIC_KEY="${ANTHROPIC_KEY_ARG:-${ANTHROPIC_API_KEY:-}}"
+
 # Validate required args
 if [[ -z "$TARGET_REPO" ]]; then
   echo "ERROR: --repo org/repo is required"
-  echo "Usage: $0 --repo org/repo --gh-token ghp_xxx [--level 2]"
+  echo "Usage: HIVE_GITHUB_TOKEN=ghp_xxx $0 --repo org/repo [--level 2]"
   exit 1
 fi
 
+# An operator running from a terminal never needs to put the PAT on the
+# command line: with nothing from env or argv and a TTY on stdin, ask for it
+# quietly. The curl|bash form is never a TTY, so a piped install with no
+# token still fails loudly below rather than hanging on a hidden prompt.
+if [[ -z "$GH_TOKEN" && -t 0 ]]; then
+  read -rs -p "GitHub PAT for ${TARGET_REPO} (input hidden): " GH_TOKEN
+  echo >&2
+fi
+
 if [[ -z "$GH_TOKEN" ]]; then
-  echo "ERROR: --gh-token is required (GitHub PAT with repo read access)"
+  echo "ERROR: a GitHub PAT with repo read access is required."
+  echo "Pass it via the environment: HIVE_GITHUB_TOKEN=ghp_xxx $0 --repo org/repo"
+  echo "or run from a terminal and enter it at the prompt. --gh-token works but"
+  echo "exposes the token to other local users via ps(1) and to shell history (#26058)."
   exit 1
+fi
+
+# Test seam for bin/hive-setup.test.sh: everything below this point installs
+# packages and drives Docker, which CI cannot do, so the test stops at this
+# boundary and asserts on the parsing and secret resolution above. The
+# summary names each secret's SOURCE, never its value — a mode that prints
+# secret values out of an installer would be its own security finding.
+if [[ "${HIVE_SETUP_PARSE_ONLY:-0}" = "1" ]]; then
+  secret_src() {
+    if   [[ -n "$1" ]]; then echo argv
+    elif [[ -n "$2" ]]; then echo env
+    else                      echo none
+    fi
+  }
+  echo "repo=${TARGET_REPO}"
+  echo "gh-token=$(secret_src "$GH_TOKEN_ARG" "${HIVE_GITHUB_TOKEN:-}")"
+  echo "dashboard-token=$(secret_src "$DASHBOARD_TOKEN_ARG" "${HIVE_DASHBOARD_TOKEN:-}")"
+  echo "anthropic-key=$(secret_src "$ANTHROPIC_KEY_ARG" "${ANTHROPIC_API_KEY:-}")"
+  exit 0
 fi
 
 # Default agents by ACMM level
@@ -82,9 +148,42 @@ if [[ -z "$AGENTS" ]]; then
   esac
 fi
 
-# Auto-generate dashboard token if not provided
+# Auto-generate dashboard token if not provided. The token is the dashboard's
+# only credential, so generation must never silently downgrade to a predictable
+# value (#26059): the old `|| echo "hive-$(date +%s)"` fallback produced a token
+# guessable from the install time whenever openssl was missing — and openssl's
+# stderr was discarded, so the operator never saw the downgrade. Try openssl
+# first, then /dev/urandom, and fail closed (require --dashboard-token) when
+# neither strong source is available. stderr is deliberately not silenced: a
+# degraded path must be visible in the install log.
+generate_dashboard_token() {
+  local hex=""
+  if command -v openssl >/dev/null 2>&1; then
+    hex="$(openssl rand -hex 16)" || hex=""
+  else
+    echo "hive-setup: openssl not found; generating dashboard token from /dev/urandom" >&2
+  fi
+  if [[ "$hex" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s\n' "$hex"
+    return 0
+  fi
+  if [[ -n "$hex" ]]; then
+    echo "hive-setup: openssl rand failed; generating dashboard token from /dev/urandom" >&2
+  fi
+  hex="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" || hex=""
+  if [[ "$hex" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s\n' "$hex"
+    return 0
+  fi
+  return 1
+}
+
 if [[ -z "$DASHBOARD_TOKEN" ]]; then
-  DASHBOARD_TOKEN=$(openssl rand -hex 16 2>/dev/null || echo "hive-$(date +%s)")
+  if ! DASHBOARD_TOKEN="$(generate_dashboard_token)"; then
+    echo "ERROR: cannot generate a strong dashboard auth token (no openssl, no readable /dev/urandom)"
+    echo "       Pass --dashboard-token explicitly."
+    exit 1
+  fi
 fi
 
 TARGET_ORG="${TARGET_REPO%%/*}"
@@ -267,8 +366,12 @@ services:
     container_name: hive-${TARGET_REPO_NAME}
     restart: unless-stopped
     ports:
+      # SECURITY: only the authenticating dashboard port is published, matching
+      # src/docker-compose.yaml. :7681 (the raw writable ttyd terminal) is
+      # intentionally NOT published — the terminal is reached through
+      # :3001/terminal, which authenticates first. Publishing 7681 exposed an
+      # unauthenticated shell into the credential-holding container (#26078).
       - "3001:3001"
-      - "7681:7681"
     volumes:
       - ./hive-${TARGET_REPO_NAME}.yaml:/etc/hive/hive.yaml:ro
       - hive-data:/data
@@ -336,7 +439,9 @@ if $HEALTH_OK; then
   log "Hive is running!"
   log ""
   log "  Dashboard:  http://${LXC_IP}:3001"
-  log "  Terminal:   http://${LXC_IP}:7681"
+  # :3001/terminal is the authenticated proxy path to the ttyd terminal
+  # (src/proxy/README.md); the raw :7681 port is deliberately not published.
+  log "  Terminal:   http://${LXC_IP}:3001/terminal"
   log "  Container:  docker logs -f hive-${TARGET_REPO_NAME}"
   log ""
   log "  Target:     ${TARGET_REPO}"
