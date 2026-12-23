@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-23 (v6.391.1)
+
+### Fixed
+
+- The shared-CI sweep now files one `[shared-ci]` issue when several checks fail on the same pull requests, instead of one issue per check, so one broken build is offered to contributors once ([#26352](https://github.com/hivecommons/hive/issues/26352)).
+
 ## 2026-12-23 (v6.391.0)
 
 ### Added
