@@ -100,7 +100,7 @@ func clankerLaneReleaseEndedTurn(outcome, reason string) bool {
 	return false
 }
 
-// bindClaimHead records the head holder's live claim was taken at, so a
+// bindClaimHead records the head the holder's live claim was taken at, so a
 // release without a head can be counted against the right one. It changes
 // nothing when there is no such claim, when another holder has it, or when the
 // head is unknown; the first head bound stays for the life of the claim (a
