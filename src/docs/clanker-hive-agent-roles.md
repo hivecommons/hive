@@ -621,8 +621,19 @@ the rest. The hive has one definition of such a **priority item**
 | Reason (`priority_reasons`) | What makes it true |
 | --- | --- |
 | `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
-| `end_user` | The issue was opened by a person the Customers store tags `end-user`. Only an issue carries it. |
+| `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+
+A pull request also takes the reasons of the open issues it closes
+([#26447](https://github.com/hivecommons/hive/issues/26447)). A
+closing link in the same repository counts: GitHub's closing reference, or a
+`Fixes`, `Closes` or `Resolves` keyword. A `Refs` link, a title reference or a
+mention gives nothing, and neither does an issue that is closed. The reason
+keeps its name, so a pull request that closes an end-user's issue carries
+`end_user`. The hive works this out on every stage-tracker build, so a mark an
+issue gains or loses reaches its pull request with the next build. There is no
+separate switch: it follows `hub.priority_items` and the switch of each
+signal.
 
 What it changes, and what it does not:
 
@@ -1644,8 +1655,9 @@ item" is the verdict of the hive's one priority-items classifier
 a star from a counted role, an end-user customer's issue, or a high-priority
 label. The rotation holds no definition of its own, so with
 `hub.priority_items` off nothing bypasses a reservation. A fix-queue item and
-a lane claim on a PR carry no labels at that point, so a star is what marks
-those; a lane rework row uses the verdict the lane already stamped on it.
+a lane claim on a PR carry no labels at that point, so a star, or a priority
+issue the pull request closes, is what marks those; a lane rework row uses the
+verdict the lane already stamped on it.
 
 **A reservation is bounded twice.** It is released at once when a worker of
 that contributor asks and takes nothing (a relay's `ready` that ends
