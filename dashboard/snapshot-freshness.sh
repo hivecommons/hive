@@ -15,9 +15,17 @@
 # dashboard/health-check.sh treats a failed gh call, never as an error.
 #
 # Env vars:
-#   HEALTH_SNAPSHOT_URL             — page to probe (default: the public
-#                                     kubestellar.io snapshot). file:// URLs
-#                                     work, which is how the contract test in
+#   HEALTH_SNAPSHOT_URL             — page to probe (default: the hivecommons
+#                                     home). The original default,
+#                                     kubestellar.io/live/hive, was retired by
+#                                     kubestellar/docs#6838 and now answers
+#                                     HTTP 301 to https://hive.hivecommons.dev/,
+#                                     so the default points at the redirect
+#                                     target and curl follows redirects (-L):
+#                                     a target that moves must not read as
+#                                     stale while it is really fresh. file://
+#                                     URLs work, which is how the contract
+#                                     test in
 #                                     src/deploy/test_hive_snapshot_failure_signal.sh
 #                                     drives this probe without network.
 #   HEALTH_SNAPSHOT_MAX_AGE_SECONDS — freshness window (default: 2700, three
@@ -25,10 +33,10 @@
 #                                     slow run does not page anyone).
 set +e
 
-SNAPSHOT_URL="${HEALTH_SNAPSHOT_URL:-https://kubestellar.io/live/hive/}"
+SNAPSHOT_URL="${HEALTH_SNAPSHOT_URL:-https://hive.hivecommons.dev/}"
 MAX_AGE="${HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-2700}"
 
-page="$(curl -sf --max-time 10 "$SNAPSHOT_URL" 2>/dev/null)"
+page="$(curl -sfL --max-time 10 "$SNAPSHOT_URL" 2>/dev/null)"
 ts="$(printf '%s' "$page" | grep -o "_snapTs *= *'[^']*'" | head -1 | cut -d "'" -f2)"
 
 if [ -z "$ts" ]; then

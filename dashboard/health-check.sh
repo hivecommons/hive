@@ -5,19 +5,35 @@
 set +e
 unset GITHUB_TOKEN
 
-SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# ── Public snapshot freshness, page probe (#26070) ───────────────────────────
+# dashboard/snapshot-freshness.sh fetches the page HEALTH_SNAPSHOT_URL points
+# at, follows redirects, and reads the build timestamp build-snapshot.mjs
+# bakes in (1 = fresh, 0 = stale or unverifiable). It needs no token, so it
+# runs up here, before the gate.
+#
+# With a token present, the repo-based probe below OVERRIDES this verdict:
+# a commit landed on the docs publish path is the freshness signal that
+# survives the redirect retirement (kubestellar/docs#6838 force-redirects
+# /live/hive, so the page the publisher writes is not what the public URL
+# serves). The page probe is the no-token fallback and honours an explicit
+# HEALTH_SNAPSHOT_URL for operators whose snapshot pages are served
+# somewhere reachable.
+page_snapshot_ok="$(bash "$(cd "$(dirname "$0")" && pwd)/snapshot-freshness.sh")"
+[ "$page_snapshot_ok" = "1" ] || page_snapshot_ok=0
 
-# ── Public snapshot freshness (#26070) ───────────────────────────────────────
-# hive-snapshot.timer publishes the read-only /live/hive pages every 15
-# minutes; before #26070 a failed publish ended in journald and the pages
-# silently served the last successful build. This probe reads the build
-# timestamp baked into the published page and compares it to now (1 = fresh,
-# 0 = stale or unverifiable). It runs BEFORE the token gate on purpose: a
-# missing App token is one of the publisher's silent early-exit failures, and
-# in exactly that state every check below falls back — the freshness dot
-# must not fall back with them.
-snapshot_ok="$(bash "${SCRIPT_DIR}/dashboard/snapshot-freshness.sh")"
-[ "$snapshot_ok" = "1" ] || snapshot_ok=0
+# A missing App token is itself one of the publisher's silent early-exit
+# failures, and it is exactly then that every check below falls back — the
+# freshness dot must not fall back with them. Handle the no-token exit HERE,
+# before the gate, so the fallback JSON carries the verdict the token-less
+# probe just produced instead of an unknown placeholder. The gate below keeps
+# its own no-token branch (unchanged from #26154) for the case where a token
+# appears between the two checks; this early exit is what makes the
+# fallback's snapshot item real.
+if [[ ! -f /var/run/hive-metrics/gh-app-token.cache && -z "${HIVE_GITHUB_TOKEN:-}" ]]; then
+  echo '{"error":"no hive app token available"}' >&2
+  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":'$page_snapshot_ok'}'
+  exit 0
+fi
 
 # Use hive GitHub App token — never fall back to personal gh auth
 GH_APP_TOKEN_CACHE="/var/run/hive-metrics/gh-app-token.cache"
@@ -27,11 +43,12 @@ elif [[ -n "${HIVE_GITHUB_TOKEN:-}" ]]; then
   export GH_TOKEN="$HIVE_GITHUB_TOKEN"
 else
   echo '{"error":"no hive app token available"}' >&2
-  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":'$snapshot_ok'}'
+  echo '{"ci":0,"brew":-1,"helm":-1,"nightlyRel":-1,"weeklyRel":-1,"weekly":-1,"hourly":-1,"snapshot":-1}'
   exit 0
 fi
 
 # Load project config
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -f /usr/local/bin/hive-config.sh ]; then
   source /usr/local/bin/hive-config.sh
 elif [ -f "$SCRIPT_DIR/bin/hive-config.sh" ]; then
@@ -155,6 +172,39 @@ else
   done
 fi
 hourly_ok=$hourly_worst
+
+# ── Public snapshot freshness ────────────────────────────────────────────────
+# hive-snapshot.timer republishes the public /live/hive pages every 15 minutes
+# by landing a commit on the publish path in the docs repo. Before #26070 a
+# failed run — a missing GitHub App token, a dashboard fetch or clone failure,
+# a failed PR, a Netlify timeout — left nothing but a journald line, so the
+# pages went silently stale. Green while the newest commit on the path is
+# younger than HEALTH_SNAPSHOT_MAX_AGE_SECONDS (default 3600s = four missed
+# 15-minute runs).
+#
+# The probe reads the docs repo, not the served page: every failure mode above
+# ends in "no commit landed on main", and the page's public URL can redirect
+# independently of the publisher (kubestellar/docs#6838 retired /live/hive and
+# pointed the links at hivecommons).
+SNAPSHOT_REPO="${HEALTH_SNAPSHOT_REPO:-kubestellar/docs}"
+SNAPSHOT_PATH="${HEALTH_SNAPSHOT_PATH:-public/live/hive}"
+SNAPSHOT_MAX_AGE="${HEALTH_SNAPSHOT_MAX_AGE_SECONDS:-3600}"
+snapshot_ok=0
+snapshot_commit_date=$(gh api "repos/${SNAPSHOT_REPO}/commits?path=${SNAPSHOT_PATH}&per_page=1" \
+  --jq '.[0].commit.committer.date // empty' 2>/dev/null)
+if [ -n "$snapshot_commit_date" ]; then
+  # ISO 8601 with Z; GNU date takes it whole, BSD needs the format string on
+  # the second-precision prefix (same fallback pattern as the release-freshness
+  # checks above).
+  snapshot_epoch=$(date -u -d "$snapshot_commit_date" +%s 2>/dev/null \
+    || date -u -j -f '%Y-%m-%dT%H:%M:%S' "${snapshot_commit_date%%.*}" +%s 2>/dev/null || echo "")
+  if [ -n "$snapshot_epoch" ]; then
+    now_epoch=$(date -u +%s)
+    if [ $((now_epoch - snapshot_epoch)) -le "$SNAPSHOT_MAX_AGE" ]; then
+      snapshot_ok=1
+    fi
+  fi
+fi
 
 # ── Deploy checks ────────────────────────────────────────────────────────────
 deploy_json=""

@@ -11,52 +11,35 @@
 # Env vars:
 #   HIVE_DASHBOARD_URL  — dashboard URL (default: http://localhost:3001)
 #   DOCS_REPO_DIR       — local clone of kubestellar/docs (default: /tmp/kubestellar-docs-snapshot)
-#   NTFY_TOPIC          — optional ntfy topic; when set, ANY non-zero exit sends
-#                         one alert (NTFY_SERVER overrides the ntfy.sh default)
 
 set -euo pipefail
+
+# Single failure-signal path (#26070). Every non-zero exit — a missing GitHub
+# App token, a dashboard/docs-clone failure, a failed `gh pr create`, or the
+# Netlify fail/timeout branches below — pushes the same ntfy notification.
+# Before this, only the two Netlify branches at the very end of the script
+# alerted, so an early exit left the public /live/hive pages silently stale
+# with nothing but a journald line. NTFY_TOPIC stays optional and the send is
+# best-effort (`|| true`), exactly as the inline sends were.
+ALERT_STAGE="startup (token, dashboard fetch, docs clone, build)"
+notify_failure() {
+  local exit_code="$1"
+  if [ "$exit_code" -ne 0 ] && [ -n "${NTFY_TOPIC:-}" ]; then
+    curl -s -d "Snapshot publish failed at ${ALERT_STAGE} (exit ${exit_code}). Public /live/hive pages are going stale." \
+      -H "Title: Hive snapshot failed" -H "Priority: high" \
+      "${NTFY_SERVER:-https://ntfy.sh}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
+  fi
+}
+trap 'notify_failure $?' EXIT
+# systemd sends SIGTERM at TimeoutStartSec or on stop; exit non-zero so the
+# EXIT trap above sends the alert (#26070).
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DASHBOARD_URL="${HIVE_DASHBOARD_URL:-http://localhost:3001}"
 DOCS_REPO="${DOCS_REPO_DIR:-/tmp/kubestellar-docs-snapshot}"
 DOCS_REPO_SLUG="kubestellar/docs"
-
-# ── Failure alerting (#26070) ────────────────────────────────────────────────
-# Before this block, only the two Netlify branches at the very end of the
-# script sent the optional ntfy alert. Every earlier failure — the missing App
-# token below, an unreachable dashboard API in build-snapshot.mjs, a clone or
-# fetch failure, a rejected `gh pr create` — exited under `set -e` with nothing
-# but a journald line for a system oneshot unit running as the unprivileged
-# dev user, and the public /live/hive
-# pages silently kept serving the last successful build. One trap on EXIT is
-# now the single alert path for every non-zero exit: the branches below only
-# record context in FAILURE_CONTEXT and exit; only notify_failure sends.
-FAILURE_CONTEXT=""
-capture_failure_context() {
-  FAILURE_CONTEXT="command failed: ${BASH_COMMAND}"
-}
-trap capture_failure_context ERR
-
-notify_failure() {
-  local rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "ERROR: snapshot publish failed (exit ${rc}): ${FAILURE_CONTEXT:-unspecified failure}" >&2
-    if [ -n "${NTFY_TOPIC:-}" ]; then
-      curl -s -d "Hive snapshot publish failed (exit ${rc}): ${FAILURE_CONTEXT:-unspecified failure}" \
-        -H "Title: Hive snapshot publisher failed" -H "Priority: high" \
-        "${NTFY_SERVER:-https://ntfy.sh}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
-    fi
-  fi
-  return "$rc"
-}
-trap notify_failure EXIT
-
-# systemd delivers SIGTERM when TimeoutStartSec hits. Without a TERM trap the
-# script dies inside the Netlify wait loop without running the EXIT trap,
-# dropping the alert — the exact silent path #26070 files. exit 143 = 128+15
-# keeps the journal informative and funnels through notify_failure above.
-trap 'exit 143' TERM
-trap 'exit 130' INT
 
 GH_APP_TOKEN_FILE="/var/run/hive-metrics/gh-app-token.cache"
 if [ -f "$GH_APP_TOKEN_FILE" ]; then
@@ -65,7 +48,6 @@ if [ -f "$GH_APP_TOKEN_FILE" ]; then
   export GH_TOKEN="$GH_APP_TOKEN"
 else
   echo "ERROR: no GitHub App token at $GH_APP_TOKEN_FILE"
-  FAILURE_CONTEXT="no GitHub App token at $GH_APP_TOKEN_FILE"
   exit 1
 fi
 
@@ -125,6 +107,7 @@ git reset HEAD -- public/live/hive/ >/dev/null 2>&1
 
 TIMESTAMP=$(date -u '+%Y-%m-%d %H:%M UTC')
 SNAPSHOT_BRANCH="chore/hive-snapshot-$(date -u '+%Y%m%d-%H%M%S')"
+ALERT_STAGE="snapshot branch push and PR creation"
 
 git checkout -b "$SNAPSHOT_BRANCH"
 git add public/live/hive/
@@ -140,6 +123,7 @@ PR_URL=$(gh pr create \
 
 PR_NUM=$(echo "$PR_URL" | grep -o '[0-9]*$')
 echo "Created PR #${PR_NUM}: ${PR_URL}"
+ALERT_STAGE="Netlify deploy-preview wait for PR #${PR_NUM}"
 
 # Wait for Netlify deploy-preview before merging
 NETLIFY_CHECK="netlify/kubestellar-docs/deploy-preview"
@@ -182,15 +166,17 @@ if [ "$netlify_status" = "pass" ]; then
 elif [ "$netlify_status" = "fail" ]; then
   echo "ERROR: Netlify deploy-preview FAILED for PR #${PR_NUM}. NOT merging."
   echo "Check: https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
-  FAILURE_CONTEXT="Netlify deploy-preview FAILED for snapshot PR #${PR_NUM} — not merged. https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
+  # The EXIT trap sends the ntfy alert (#26070) — one path for every failure.
+  ALERT_STAGE="Netlify deploy-preview FAILED for PR #${PR_NUM} — not merged (https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM})"
   exit 1
 else
   echo "WARNING: Netlify deploy-preview timed out after ${NETLIFY_TIMEOUT_SECONDS}s for PR #${PR_NUM}. NOT merging."
   echo "Check: https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
-  FAILURE_CONTEXT="Netlify deploy-preview timed out after ${NETLIFY_TIMEOUT_SECONDS}s for snapshot PR #${PR_NUM} — not merged. https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM}"
+  ALERT_STAGE="Netlify deploy-preview timed out after ${NETLIFY_TIMEOUT_SECONDS}s for PR #${PR_NUM} — not merged (https://github.com/${DOCS_REPO_SLUG}/pull/${PR_NUM})"
   exit 1
 fi
 
 # Reset back to main for next run
+ALERT_STAGE="post-merge cleanup"
 git checkout main
 git reset --hard origin/main

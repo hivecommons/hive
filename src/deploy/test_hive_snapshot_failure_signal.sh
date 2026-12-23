@@ -2,21 +2,18 @@
 # The public snapshot publisher's failure signal must not end in journald
 # (hivecommons/hive#26070). Run: bash src/deploy/test_hive_snapshot_failure_signal.sh
 #
-# WHAT THE BUG WAS. hive-snapshot.timer publishes the read-only /live/hive
-# pages every 15 minutes via dashboard/publish-snapshot.sh, and most of that
-# script's failure modes — a missing GitHub App token, an unreachable
-# dashboard API, a docs clone/fetch failure, a rejected `gh pr create` —
-# exited under `set -euo pipefail` writing nothing but a journald line for a
-# system oneshot unit running as the unprivileged dev user. The optional
-# ntfy push was wired only into the two
-# Netlify branches at the very end of the script, and those never ran either:
-# hive-snapshot.service set TimeoutStartSec=120 while the script polls the
-# deploy-preview check for NETLIFY_TIMEOUT_SECONDS=600, so systemd SIGTERMed
-# the script mid-loop — snapshot PR left open, auto-merge never enabled, the
-# script's own timeout branch (the one path that would have alerted) never
-# executed, and no trap on TERM, no OnFailure=, no freshness check anywhere.
-# A token expiry, a flaky check or a moved docs branch flipped the public
-# pages permanently stale with zero signal.
+# WHAT THIS FILE OWNS. The publisher-side contracts — the single EXIT-trap
+# alert path, the TERM/INT traps, and TimeoutStartSec above the script's own
+# Netlify wait — are pinned since #26154 by
+# src/deploy/test_hive_snapshot_unit_contract.sh; this suite does not repeat
+# them. What it owns is the freshness probe: that a stale published page
+# reads as NOT-fresh on the dashboard health surface, and — the defect the
+# review on this PR filed — that the probe does not read stale merely
+# because its target moved. dashboard/snapshot-freshness.sh defaulted to
+# kubestellar.io/live/hive, which kubestellar/docs#6838 retired: the URL now
+# answers HTTP 301 to https://hive.hivecommons.dev/, and the probe's curl ran
+# without -L, so the page body never arrived and the probe read stale even
+# right after a successful publish.
 #
 # WHY THIS RUNS THE PROBE INSTEAD OF GREPPING FOR IT. The property that
 # matters is a verdict: does a stale published page read as NOT-fresh on the
@@ -25,7 +22,9 @@
 # compares the timestamp to itself. So the behavioural blocks below execute
 # the real dashboard/snapshot-freshness.sh against synthesized pages carrying
 # the same `const _snapTs = '<ISO8601>'` constant build-snapshot.mjs bakes
-# in, driven through file:// URLs so no network is involved.
+# in, driven through file:// URLs so no network is involved — and, for the
+# redirect contract, through a local HTTP server that answers 301 exactly the
+# way the retired public URL does.
 set -uo pipefail
 
 PASS=0
@@ -33,14 +32,12 @@ FAIL=0
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test_lib.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-UNIT="${ROOT}/systemd/hive-snapshot.service"
-SCRIPT="${ROOT}/dashboard/publish-snapshot.sh"
 PROBE="${ROOT}/dashboard/snapshot-freshness.sh"
 HEALTH="${ROOT}/dashboard/health-check.sh"
 
-echo "=== the snapshot publisher's failure signal reaches somewhere (#26070) ==="
+echo "=== the snapshot freshness probe reads the truth (#26070) ==="
 
-for f in "$UNIT" "$SCRIPT" "$PROBE" "$HEALTH"; do
+for f in "$PROBE" "$HEALTH"; do
   if [ ! -f "$f" ]; then
     hive_test_fail "locate $f" "the layout moved — this test cannot verify anything"
     hive_test_report
@@ -48,46 +45,34 @@ for f in "$UNIT" "$SCRIPT" "$PROBE" "$HEALTH"; do
   fi
 done
 
-# --- the unit timeout no longer preempts the script's own alerting ----------
+# --- the probe's default URL must not be a 301 --------------------------------
 echo ""
-echo "--- TimeoutStartSec vs the Netlify wait ---"
+echo "--- the default URL (the 301 regression) ---"
 
-# Read both numbers out of the files that own them, so a change to either side
-# is judged here instead of drifting silently.
-SCRIPT_WAIT="$(grep -oE 'NETLIFY_TIMEOUT_SECONDS=[0-9]+' "$SCRIPT" | head -1 | cut -d= -f2)"
-UNIT_TIMEOUT="$(grep -E '^TimeoutStartSec=' "$UNIT" | head -1 | cut -d= -f2)"
-if [ -n "$SCRIPT_WAIT" ] && [ -n "$UNIT_TIMEOUT" ] \
-   && [ "$UNIT_TIMEOUT" -gt "$SCRIPT_WAIT" ] 2>/dev/null; then
-  hive_test_pass "unit TimeoutStartSec (${UNIT_TIMEOUT}s) exceeds the script's Netlify wait (${SCRIPT_WAIT}s)"
+# The default is pinned to the redirect TARGET, not the retired URL. If
+# someone points it back at kubestellar.io/live/hive — or any other host that
+# answers with a redirect — the probe is back to reading stale on every run
+# regardless of publish health, which is the defect the review filed. This is
+# a textual pin on purpose: the real URL's redirect lives in the docs repo's
+# netlify.toml, not here, so no hermetic run can observe it; what this suite
+# can observe is that the default is the URL the redirect resolves to.
+DEFAULT_URL="$(grep -oE 'HEALTH_SNAPSHOT_URL:-[^}]*' "$PROBE" | head -1 | sed 's/^HEALTH_SNAPSHOT_URL:-//')"
+if [ "$DEFAULT_URL" = "https://hive.hivecommons.dev/" ]; then
+  hive_test_pass "the probe's default URL is the post-move home (https://hive.hivecommons.dev/)"
 else
-  hive_test_fail "unit TimeoutStartSec (${UNIT_TIMEOUT:-unset}) exceeds the script's Netlify wait (${SCRIPT_WAIT:-unset})" \
-    "at or below the script's own wait, systemd SIGTERMs the script inside its Netlify loop: the PR is left open, auto-merge is never enabled, and the script's timeout branch — the one path that alerts — never executes"
+  hive_test_fail "the probe's default URL is the post-move home (https://hive.hivecommons.dev/)" \
+    "default is '${DEFAULT_URL:-unset}': kubestellar.io/live/hive answers HTTP 301 (kubestellar/docs#6838 retired it), so a default left there makes the probe read stale on every run"
 fi
 
-# --- every non-zero exit has exactly one alert path ---------------------------
-echo ""
-echo "--- the single alert path ---"
-
-# bash does not run the EXIT trap for an untrapped fatal signal, so without a
-# TERM trap a systemd timeout kill still drops the alert.
-if grep -Eq "^trap 'exit [0-9]+' TERM$" "$SCRIPT"; then
-  hive_test_pass "publish-snapshot.sh traps TERM, so the EXIT trap survives a systemd kill"
+# And whatever the default is, the fetch must follow redirects: the defect
+# was curl exiting on the 301 with an empty body. Pinned textually as a cheap
+# backstop for lanes that cannot run the behavioural redirect block below.
+CURL_LINE="$(grep -E 'curl ' "$PROBE" | grep -v '^\s*#' | head -1)"
+if printf '%s' "$CURL_LINE" | grep -qE -- '-[a-zA-Z]*L'; then
+  hive_test_pass "the probe's curl follows redirects (-L)"
 else
-  hive_test_fail "publish-snapshot.sh traps TERM" \
-    "an untrapped SIGTERM kills the script without running the EXIT trap — the alert is dropped exactly when the unit times out"
-fi
-
-# The ntfy send must exist once, inside the EXIT trap. Before #26070 the send
-# was duplicated inline in the two Netlify branches and nowhere else, which is
-# why every early exit alerted nothing; a second send site would mean some
-# paths double-alert and the count is how that regression shows up.
-EXIT_TRAPS="$(grep -cE '^trap [A-Za-z_]+ EXIT$' "$SCRIPT")"
-NTFY_SEND_SITES="$(grep -cF '${NTFY_TOPIC}' "$SCRIPT")"
-if [ "$EXIT_TRAPS" -ge 1 ] && [ "$NTFY_SEND_SITES" -eq 1 ]; then
-  hive_test_pass "exactly one ntfy send site, inside an EXIT trap covering every non-zero exit"
-else
-  hive_test_fail "exactly one ntfy send site inside an EXIT trap" \
-    "found ${NTFY_SEND_SITES} send site(s) and ${EXIT_TRAPS} EXIT trap line(s); early exits alert nothing unless the only send lives in the trap"
+  hive_test_fail "the probe's curl follows redirects (-L)" \
+    "got: ${CURL_LINE:-no curl line} — without -L a moved target answers 301 and the probe reads stale even right after a successful publish"
 fi
 
 # --- a stale published page reads as NOT-fresh -------------------------------
@@ -140,6 +125,85 @@ else
     hive_test_fail "an unreachable page reads not-fresh" \
       "a publisher that stopped publishing at all is the stale case that must show"
   fi
+
+  # --- a fresh page behind a 301 reads fresh -----------------------------------
+  echo ""
+  echo "--- a fresh page behind a 301 redirect ---"
+
+  # The exact shape of the regression: the target URL answers 301 and the
+  # page lives at the Location. A probe that does not follow redirects reads
+  # the empty 301 body as "no timestamp" and reports stale. The server below
+  # is local, so no network is involved; python3 serves it because the POSIX
+  # toolbox has no redirect-capable HTTP server.
+  if ! command -v python3 >/dev/null 2>&1; then
+    hive_test_skip "python3 unavailable — cannot serve a local 301 for the redirect block"
+  else
+    REDIR_PORT_FILE="${WORK}/port"
+    python3 - "$WORK" "$REDIR_PORT_FILE" <<'PYEOF' &
+import datetime
+import http.server
+import sys
+
+work = sys.argv[1]
+port_file = sys.argv[2]
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/moved":
+            self.send_response(301)
+            self.send_header("Location", "/fresh.html")
+            self.end_headers()
+            return
+        if self.path == "/moved-stale":
+            self.send_response(301)
+            self.send_header("Location", "/stale.html")
+            self.end_headers()
+            return
+        name = "fresh.html" if self.path == "/fresh.html" else "stale.html"
+        with open(f"{work}/{name}", "rb") as fh:
+            body = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PYEOF
+    HTTP_PID=$!
+    for _ in $(seq 1 50); do
+      [ -s "$REDIR_PORT_FILE" ] && break
+      sleep 0.1
+    done
+
+    if [ ! -s "$REDIR_PORT_FILE" ]; then
+      hive_test_fail "a fresh page behind a 301 reads fresh" \
+        "the local redirect server never came up"
+    else
+      REDIR_PORT="$(cat "$REDIR_PORT_FILE")"
+      if [ "$(HEALTH_SNAPSHOT_URL="http://127.0.0.1:${REDIR_PORT}/moved" bash "$PROBE")" = "1" ]; then
+        hive_test_pass "a fresh page behind a 301 reads fresh (curl follows the redirect)"
+      else
+        hive_test_fail "a fresh page behind a 301 reads fresh" \
+          "the probe reads the empty 301 body instead of following Location — the exact defect the review filed: a moved target reads stale right after a successful publish"
+      fi
+
+      if [ "$(HEALTH_SNAPSHOT_URL="http://127.0.0.1:${REDIR_PORT}/moved-stale" bash "$PROBE")" = "0" ]; then
+        hive_test_pass "a stale page behind a 301 still reads stale"
+      else
+        hive_test_fail "a stale page behind a 301 still reads stale" \
+          "following the redirect must not turn a genuinely stale page fresh"
+      fi
+    fi
+    kill "$HTTP_PID" 2>/dev/null
+    wait "$HTTP_PID" 2>/dev/null
+  fi
 fi
 
 # --- the verdict is carried and surfaced --------------------------------------
@@ -149,13 +213,37 @@ echo "--- wiring the verdict into the health surface ---"
 # health-check.sh must emit the verdict in BOTH output shapes: the main JSON
 # and the no-token fallback. A missing App token is itself one of the
 # publisher's silent early-exit failures, and it is exactly then that every
-# other check falls back — the freshness dot must not fall back with them.
+# other check falls back — the freshness dot must not fall back with them,
+# which is why the page probe (the only one that needs no token) runs before
+# the gate and feeds the fallback line.
 if grep -qF 'snapshot-freshness.sh' "$HEALTH" \
    && [ "$(grep -cF '"snapshot":' "$HEALTH")" -ge 2 ]; then
   hive_test_pass "health-check.sh emits the freshness verdict in both JSON shapes"
 else
   hive_test_fail "health-check.sh emits the freshness verdict in both JSON shapes" \
     "without the key in the no-token fallback, the one failure mode that kills every other check also blinds the freshness dot"
+fi
+
+# The no-token exit must run BEFORE the gate and carry the probe's verdict,
+# not an unknown placeholder: in the no-token state the publisher is down too
+# (it needs the same token), so the dot must read red, not gray. The exit is
+# the pre-gate block that echoes $page_snapshot_ok; the gate's own no-token
+# branch (snapshot:-1, from #26154) stays as the shadowed backstop.
+if grep -Eq 'echo.*\$page_snapshot_ok' "$HEALTH"; then
+  hive_test_pass "the pre-gate no-token exit emits the page probe's verdict"
+else
+  hive_test_fail "the pre-gate no-token exit emits the page probe's verdict" \
+    "the no-token fallback hardcodes an unknown placeholder; in the no-token state the publisher is down too, so the dot must read red"
+fi
+
+# With a token present, the verdict must come from the repo-based probe
+# #26154 added (a commit on the docs publish path is the signal that survives
+# the redirect retirement), with the page probe as the pre-gate fallback.
+if grep -qF 'HEALTH_SNAPSHOT_REPO' "$HEALTH"; then
+  hive_test_pass "health-check.sh keeps the repo-based probe as the token-present verdict"
+else
+  hive_test_fail "health-check.sh keeps the repo-based probe as the token-present verdict" \
+    "the public URL force-redirects (kubestellar/docs#6838), so only a commit on the docs publish path verifies a publish"
 fi
 
 # A verdict nothing renders is journald with extra steps: server.js must

@@ -1462,8 +1462,6 @@ function getDefaultStats(agentName) {
       { key: 'weeklyRel', label: 'Weekly Rel', source: 'health', field: 'weeklyRel', style: 'dot' },
       { key: 'deploy_vllm_d', label: 'vLLM-d', source: 'health', field: 'deploy_vllm_d', style: 'dot' },
       { key: 'deploy_pok_prod', label: 'PokProd', source: 'health', field: 'deploy_pok_prod', style: 'dot' },
-      // #26070: the public /live/hive pages can silently go stale when the
-      // snapshot publisher fails — this dot is the freshness probe's surface.
       { key: 'snapshot', label: 'Snapshot', source: 'health', field: 'snapshot', style: 'dot' },
     ],
     outreach: [
