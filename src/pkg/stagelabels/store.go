@@ -707,6 +707,9 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// QueueRelease is an operator's "Release to the fix queue" and what
+	// became of it (queue_release.go, hivecommons/hive#26254).
+	QueueRelease QueueRelease `json:"queue_release,omitzero"`
 	// LentPushRefusedHead is the head at which a push with a key the hub
 	// lent for this PR's rework was refused (SetLentPushRefusedHead,
 	// hivecommons/hive#25022): the hub lends no key for the PR again until
@@ -2904,6 +2907,12 @@ func (r Record) AdoptionForced() (string, bool) {
 // person's from then on, and no further fallback runs for that reason and
 // head.
 const StallActionNeedsHuman = "needs-human"
+
+// StallActionNeedsHumanLifted records that the hive lifted its own
+// StallActionNeedsHuman after the adjudicator cleared the head. It keeps the
+// head's fallback budget spent (StallFallbackFor still matches, so no second
+// fallback) and stops the lift from re-running on a stale label view.
+const StallActionNeedsHumanLifted = "needs-human-lifted"
 
 // StallFallbackFor reports the fallback already performed for reason's class
 // on head, if any. An empty or different recorded head does not match: a new

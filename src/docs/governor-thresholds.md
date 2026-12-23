@@ -109,7 +109,12 @@ To go the other way — pack-seeded values you want as absolutes — set them ex
 
 The dashboard governor gauge and the **Governor → Thresholds** settings tab both display the **effective** thresholds — the same values the governor laddered on, resolved through the same code path — along with the watched repo count. The settings sliders edit the base values.
 
+## What the mode paces
+
+The mode selects a cadence for every hive agent, and since [#26195](https://github.com/hivecommons/hive/issues/26195) for every producer role a Clanker runs outside the pod too: a scheduled producer turn or a producer relay starts a turn only when the cadence its role has in the current mode has elapsed, and is told `governor_paused` in a mode that pauses producers. See [Governor cadence for Clanker-run roles](agent-configuration.md#governor-cadence-for-clanker-run-roles).
+
 ## Related
 
 - [Agent configuration → Cadences and the governor](agent-configuration.md#cadences-and-the-governor)
+- [Agent configuration → Governor cadence for Clanker-run roles](agent-configuration.md#governor-cadence-for-clanker-run-roles)
 - Issue [#3498](https://github.com/hivecommons/hive/issues/3498)

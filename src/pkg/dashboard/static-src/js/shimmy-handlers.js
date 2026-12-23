@@ -243,7 +243,7 @@
         const index = parseInt(A[0], 10);
         const input = document.getElementById(`ev-grant-repo-${index}`);
         const next = externalVerdictsWithRepo(externalVerdictsCurrent(), index, input ? input.value : '');
-        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive', 'error'); return; }
+        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive, or @managed for every repository this hive manages', 'error'); return; }
         externalVerdictsStage(next, { focus: `#ev-grant-repo-${index}` });
       },
       gh95: function (event, A) {

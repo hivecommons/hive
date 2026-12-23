@@ -54,6 +54,13 @@ type unclaimedRank struct {
 	// PriorityRank is the mapped priority label's index inside tier 0; 0 for
 	// every item that carries no priority label.
 	PriorityRank int
+	// BaseOnly is true for PR rework whose only problem is its base (a
+	// conflict or needs-rebase with no failing check and no changes
+	// requested). Inside one priority class it is offered after everything
+	// else, so a worker is not spent on a rebase the next sibling merge
+	// undoes (contribute.rework_base_only_last, hivecommons/hive#26253). No
+	// issue carries it.
+	BaseOnly bool
 	// AgeMinutes is how long the work has been outstanding.
 	AgeMinutes int
 }
@@ -75,7 +82,8 @@ func prUnclaimedRank(it fixqueue.Item, now time.Time) unclaimedRank {
 }
 
 // unclaimedLess reports whether a is offered before b: end-user first, then
-// priority tier, then the priority label, then the older item.
+// priority tier, then the priority label, then rework with a defect of its own
+// before base-only rework, then the older item.
 func unclaimedLess(a, b unclaimedRank) bool {
 	if a.EndUser != b.EndUser {
 		return a.EndUser
@@ -85,6 +93,9 @@ func unclaimedLess(a, b unclaimedRank) bool {
 	}
 	if a.PriorityRank != b.PriorityRank {
 		return a.PriorityRank < b.PriorityRank
+	}
+	if a.BaseOnly != b.BaseOnly {
+		return !a.BaseOnly
 	}
 	return a.AgeMinutes > b.AgeMinutes
 }
@@ -111,8 +122,8 @@ func prAgeMinutes(it fixqueue.Item, now time.Time) int {
 func sortUnclaimedItems(items []clankerRoleWorkItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityRank: a.PriorityRank, AgeMinutes: a.AgeMinutes}
-		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityRank: b.PriorityRank, AgeMinutes: b.AgeMinutes}
+		ra := unclaimedRank{EndUser: a.EndUser, PriorityTier: a.PriorityTier, PriorityRank: a.PriorityRank, BaseOnly: a.BaseOnly, AgeMinutes: a.AgeMinutes}
+		rb := unclaimedRank{EndUser: b.EndUser, PriorityTier: b.PriorityTier, PriorityRank: b.PriorityRank, BaseOnly: b.BaseOnly, AgeMinutes: b.AgeMinutes}
 		if unclaimedLess(ra, rb) {
 			return true
 		}

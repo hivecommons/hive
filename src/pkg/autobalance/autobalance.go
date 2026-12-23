@@ -60,6 +60,13 @@ var roleEffects = map[string]Effect{
 	"sec-check":  Produces, // files security findings as issues
 	"redteam":    Produces, // files adversarial findings as issues
 	"telemetry":  Produces, // files telemetry findings and reports
+	// guide and operations were classed check and drain. Their turns file
+	// issues (documentation gaps, operational findings), which is what grows
+	// the queue, so the owner classed both as producers
+	// (hivecommons/hive#26131): Drain mode holds them and flow balance may
+	// pause them in surge.
+	"guide":      Produces, // files documentation and guide gaps as issues
+	"operations": Produces, // files operational findings as issues
 
 	// Drain lanes: these empty or advance the queue, so they must never be
 	// paused to relieve a deep queue.
@@ -67,13 +74,11 @@ var roleEffects = map[string]Effect{
 	"adjudicator":   Resolves, // decides escalated items and closes them
 	"dedupe":        Resolves, // merges duplicate reports and closes them
 	"ci-maintainer": Resolves, // repairs CI so pull requests can merge
-	"operations":    Resolves, // runs operational close-out work
 
 	// Check lanes: these judge work without changing the queue.
 	"reviewer":     Gates, // reviews pull requests
 	"final-review": Gates, // final review gate
 	"supervisor":   Gates, // watches lanes and gates their progress
-	"guide":        Gates, // guides contributors without draining work
 }
 
 // UnknownEffect is what an unclassified agent reports.

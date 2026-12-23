@@ -104,6 +104,10 @@ const (
 	// this pass because a merge to its destination was in flight
 	// (hivecommons/hive#16520); it says nothing about the stage.
 	StageReasonBaseRefreshMergeGuard = "base-refresh:merge-guard"
+	// StageReasonBaseRefreshFrontLeft: the front the PR was queued behind
+	// merged, closed or gave its slot up while no other PR holds one; it
+	// waits for its next evaluation (hivecommons/hive#26371).
+	StageReasonBaseRefreshFrontLeft = "base-refresh:front-left"
 	// StageReasonMergeableUnknown: GitHub reported mergeable_state
 	// "unknown" (it is still computing the merge, as it does after the
 	// base moves), so the contributor lane stopped before it evaluated the

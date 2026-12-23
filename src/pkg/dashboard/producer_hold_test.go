@@ -218,3 +218,66 @@ func TestDrainModeGetReportsState(t *testing.T) {
 		t.Fatalf("GET hold = %+v, want engaged with reason/until/saved_count", st)
 	}
 }
+
+// A hold engaged before an upgrade never scanned the producers the upgrade
+// created: guide and operations were not producers when the hold engaged, so
+// they are not in Saved, and without the reconcile their cadences would keep
+// running while every Drain gate refused their work. The reconcile pauses
+// each newly held producer whose cadence still runs and saves it, so a
+// release restores it and the roster marks it; a cadence that was already
+// paused before the hold is neither saved nor marked.
+func TestDrainReconcilePausesProducersHeldAfterEngage(t *testing.T) {
+	s, g := drainTestServer(t)
+
+	// The hold as an engage left it before the upgrade: strategist saved and
+	// paused, guide and operations cadences present but unsaved (not
+	// producers then), operations paused by hand.
+	saved := map[string]map[string]config.Cadence{}
+	for modeName, mode := range g.Modes {
+		saved[modeName] = map[string]config.Cadence{"strategist": mode.Cadences["strategist"]}
+		mode.Cadences["guide"] = "2h"
+		mode.Cadences["operations"] = "pause"
+		mode.Cadences["strategist"] = "pause"
+		g.Modes[modeName] = mode
+	}
+	g.ProducerHold = config.ProducerHoldConfig{
+		Engaged: true,
+		Until:   drainDeadline(time.Hour),
+		Saved:   saved,
+	}
+
+	s.reconcileProducerHold()
+
+	for modeName, mode := range g.Modes {
+		if got := mode.Cadences["guide"]; got != "pause" {
+			t.Errorf("mode %s: newly held guide = %q, want pause", modeName, got)
+		}
+		if got := mode.Cadences["operations"]; !got.IsPaused() {
+			t.Errorf("mode %s: manually paused operations = %q, want the pause untouched", modeName, got)
+		}
+		if got, want := g.ProducerHold.Saved[modeName]["guide"], config.Cadence("2h"); got != want {
+			t.Errorf("mode %s: saved guide cadence = %q, want %q", modeName, got, want)
+		}
+		if _, savedNow := g.ProducerHold.Saved[modeName]["operations"]; savedNow {
+			t.Errorf("mode %s: the manually paused operations cadence was saved; it must stay unmarked", modeName)
+		}
+	}
+	if !producerHoldSavedRunning(g.ProducerHold, "busy", "guide") {
+		t.Error("guide is not marked as held: producerHoldSavedRunning is false after the reconcile")
+	}
+	if producerHoldSavedRunning(g.ProducerHold, "busy", "operations") {
+		t.Error("manually paused operations would be marked as held by Drain mode")
+	}
+
+	// A release restores what the reconcile saved exactly as an engage-saved
+	// cadence: guide returns to the cadence it ran before the hold reached it.
+	if rec := doPost(s, "/api/producers/hold", map[string]any{"action": "release"}); rec.Code != http.StatusOK {
+		t.Fatalf("release: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if got := g.Modes["busy"].Cadences["guide"]; got != "2h" {
+		t.Errorf("guide busy cadence after release = %q, want the saved 2h", got)
+	}
+	if got := g.Modes["busy"].Cadences["operations"]; !got.IsPaused() {
+		t.Errorf("the manual pause on operations did not survive release: cadence %q", got)
+	}
+}
