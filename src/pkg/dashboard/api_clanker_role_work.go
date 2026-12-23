@@ -426,6 +426,10 @@ type clankerLaneClaimStore struct {
 	// verdict being written to the forge right now
 	// (beginAdjudicationDelivery, clanker_adjudication_lane.go).
 	adjudicationDeliveries sync.Map
+	// adjudicationClosed maps a pull request a forge read found closed to
+	// when, so the adjudication lane drops it at once
+	// (clanker_adjudication_ruling.go).
+	adjudicationClosed sync.Map
 
 	mu        sync.Mutex
 	claims    map[string]clankerLaneClaim
@@ -474,6 +478,10 @@ type clankerLaneClaimStore struct {
 	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
 	// fix lanes withhold a head that carries one until the head moves.
 	noWork map[string]clankerLaneNoWork
+	// rulings holds the adjudication verdict delivered on each pull request's
+	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
+	// a head that carries one.
+	rulings map[string]clankerLaneRuling
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
@@ -2727,8 +2735,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// head has not moved: say so, as the listing's withheld row does.
 			extra["withheld_reason"] = rec.withheldReason()
 			extra["reason"] = "item is withheld from the " + role + " lane: " + withheldReasonLabel(rec.withheldReason())
+		} else if lane.Kind == clankerLaneAdjudication && s.adjudicationPRClosed(req.Repo, req.Number, time.Now()) {
+			extra["withheld_reason"] = adjudicationRefusalClosed
+			extra["reason"] = adjudicationClosedSentence
 		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
+		return
+	}
+	// The adjudication lane's work file lags the forge by minutes: the pull
+	// request itself says whether it is still open and unruled.
+	if lane.Kind == clankerLaneAdjudication && s.refuseAdjudicationClaim(w, r, role, canonicalRepo, req.Number) {
 		return
 	}
 	// One issue, one worker (hivecommons/hive#26157). A claim on an issue is
