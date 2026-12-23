@@ -139,8 +139,10 @@ and EOL are not yet decided (#26018). Structural changes were gated by public
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment
   (tunaos.org: a self-hosted hub coordinating two spokes at ACMM L5/L6
-  across 43 repos) showed that large adopters need hub-level fleet
-  visibility without making the hub a hard control plane. The accepted
+  across 43 repos, before its move to the hive-lite fork
+  ([#26085](https://github.com/hivecommons/hive/issues/26085))) showed
+  that large adopters need hub-level fleet visibility without making
+  the hub a hard control plane. The accepted
   v5 constellation RFC anchors repo-claim overlap warnings (phase 1
   shipped in [#5705](https://github.com/hivecommons/hive/pull/5705)),
   spoke charters, fleet headroom, GitHub App budget display,
@@ -539,9 +541,14 @@ Direction:
 
 - **Hosted is the funnel, self-hosted is the destination.** The hosted hub
   exists to let adopters evaluate and run small hives without
-  infrastructure; larger fleets are expected to graduate to a self-hosted
-  hub (as tunaos.org did). Feature work lands in the shared codebase so
-  both deployments stay equivalent.
+  infrastructure; larger fleets are expected to move to a self-hosted hub.
+  There is no supported end-to-end migration to another hub: an owner
+  spoke backup carries the hive's config and bead ledger, but gateway keys
+  and the hub's records of the hive stay behind. The runbook for moving a
+  hive onto your own infrastructure is
+  [hosted-hub.md](src/docs/hosted-hub.md#6-graduating-from-the-hosted-hub).
+  Feature work lands in the shared codebase so both deployments stay
+  equivalent.
 - **Fleet features land on the hosted hub first.** The v5 constellation
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
   capacity/placement ([#5698](https://github.com/hivecommons/hive/issues/5698))
