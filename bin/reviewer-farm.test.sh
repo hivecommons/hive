@@ -22,6 +22,9 @@ cleanup() {
   if [[ -n "${oldscanner_stub_pid:-}" ]]; then
     kill "$oldscanner_stub_pid" 2>/dev/null || true
   fi
+  if [[ -n "${src_stub_pid:-}" ]]; then
+    kill "$src_stub_pid" 2>/dev/null || true
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -720,6 +723,256 @@ rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
 HIVE_REVIEWER_FARM_REPOS="acme/widget" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 9 --once >"$tmp/w9.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside the allowlist is reviewed"; else bad "a repo inside the allowlist was not reviewed"; fi
+
+# ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
+# The scanner lane lists issue work beside pull requests that need finishing.
+# The scanner cases run against a stub hive that grants every role-work claim,
+# exactly as section 6a: a scanner turn must never run on a claim the hub
+# could not confirm (there is no local-claim fallback to exercise against
+# port 1, unlike the reviewer cases above), and a finished scanner turn gives
+# its LOCAL claim back with the turn, so the ledger cannot show what was
+# taken. The row a worker takes is therefore read from the stub's claim log.
+src_lane="$tmp/src-lane.json"
+cat >"$src_lane" <<'JSON'
+{"items":[
+  {"source":"issue_lane","repo":"acme/widget","number":201,"priority_tier":1},
+  {"source":"rework_author_owned","repo":"acme/widget","number":202,"head_sha":"r202","priority_tier":1},
+  {"source":"fix_ci","repo":"acme/widget","number":203,"head_sha":"c203","priority_tier":1},
+  {"repo":"acme/widget","number":204,"priority_tier":1}
+]}
+JSON
+src_port_file="$tmp/src-hub-port"
+src_claims_log="$tmp/src-claims.jsonl"
+cat >"$tmp/src-hub.py" <<'PY'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port_file, claims_log = sys.argv[1], sys.argv[2]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = {}
+        if self.path.startswith("/api/contribute/role-work/claim"):
+            # Grant the claim to whoever asked: the holder must name the
+            # requester's instance, or lane_claims_claim reads the answer as
+            # instance-unaware and the worker gives the claim back.
+            with open(claims_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"path": self.path, "body": body}) + "\n")
+            self._json(200, {"status": "claimed",
+                             "claim": {"holder": "tester#%s" % body.get("instance", "")},
+                             "claim_ttl_s": 600})
+        elif self.path.startswith("/api/contribute/role-work/renew"):
+            self._json(200, {"status": "renewed"})
+        elif self.path.startswith("/api/contribute/role-work/release"):
+            self._json(200, {"status": "released"})
+        elif self.path.startswith("/api/contribute/worker-presence"):
+            self._json(200, {"ok": True})
+        else:
+            self._json(404, {"error": "not found"})
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+with open(port_file, "w", encoding="utf-8") as fh:
+    fh.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+src_stub_pid=""
+rm -f "$src_port_file" "$src_claims_log"
+python3 -I "$tmp/src-hub.py" "$src_port_file" "$src_claims_log" &
+src_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$src_port_file" ]] && break
+  sleep 0.1
+done
+if [[ -s "$src_port_file" ]]; then
+  src_hive="http://127.0.0.1:$(cat "$src_port_file")"
+else
+  src_hive="http://127.0.0.1:1"
+  bad "source-filter stub hub did not start"
+fi
+# src_take <worker-id> <lane-file> [VAR=value ...] prints the item numbers the
+# worker claimed in one pass, space-joined (empty when it took nothing).
+src_take() {
+  local id="$1" lane="$2"
+  shift 2
+  : >"$INVOCATIONS"
+  : >"$src_claims_log"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  env HIVE_URL="$src_hive" HIVE_REVIEWER_FARM_QUEUE_FILE="$lane" "$@" \
+    "$FARM" worker "$id" --once >"$tmp/src-$id.log" 2>&1 || true
+  jq -r 'select(.path == "/api/contribute/role-work/claim") | .body.number' \
+    "$src_claims_log" 2>/dev/null | tr '\n' ' ' | sed 's/ $//' || true
+}
+src_case() {
+  local label="$1" want="$2" got
+  shift 2
+  got="$(src_take "$@")"
+  if [[ "$got" == "$want" ]]; then ok "$label"; else bad "$label: took '$got', want '$want'"; fi
+}
+
+src_case "with no source knob the worker takes the first listed row" 201 \
+  301 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner
+if grep -q 'lane sources:' "$tmp/src-301.log"; then
+  bad "a farm with no source knob logged a source filter"
+else
+  ok "a farm with no source knob logs no source filter"
+fi
+src_case "empty source knobs equal unset ones" 201 \
+  302 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES= \
+  HIVE_REVIEWER_FARM_SOURCES_EXCLUDE= HIVE_REVIEWER_FARM_PREFER_SOURCES=
+src_case "the allowlist keeps only rows whose source is listed" 202 \
+  303 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES="fix_review, rework_author_owned"
+src_case "an allowlist no row matches leaves the worker idle" "" \
+  304 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES=fix_review
+if grep -q 'found no reviewable' "$tmp/src-304.log"; then
+  ok "a worker whose allowlist matches nothing reports an empty set"
+else
+  bad "a worker whose allowlist matches nothing did not report an empty set"
+fi
+src_case "an allowlist of * keeps every source" 201 \
+  305 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES='*'
+src_case "the denylist drops rows whose source is listed" 203 \
+  306 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES_EXCLUDE=issue_lane,rework_author_owned
+src_case "the denylist wins over the allowlist" 203 \
+  307 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci \
+  HIVE_REVIEWER_FARM_SOURCES_EXCLUDE=rework_author_owned
+
+# A row with no source counts as the role's default: issue_lane for the
+# scanner role, review_queue for the reviewer role.
+cat >"$tmp/src-untagged.json" <<'JSON'
+{"items":[{"repo":"acme/widget","number":204,"head_sha":"u204"}]}
+JSON
+src_case "a scanner farm limited to PR rework does not take a row with no source" "" \
+  308 "$tmp/src-untagged.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review
+src_case "a scanner row with no source counts as issue_lane" 204 \
+  309 "$tmp/src-untagged.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES=issue_lane
+src_case "a scanner row with no source is dropped when issue_lane is excluded" "" \
+  310 "$tmp/src-untagged.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES_EXCLUDE=issue_lane
+src_case "a reviewer row with no source counts as review_queue" 204 \
+  311 "$tmp/src-untagged.json" HIVE_REVIEWER_FARM_ROLE=reviewer HIVE_REVIEWER_FARM_SOURCES=review_queue
+src_case "a reviewer row with no source is not issue_lane" "" \
+  312 "$tmp/src-untagged.json" HIVE_REVIEWER_FARM_ROLE=reviewer HIVE_REVIEWER_FARM_SOURCES=issue_lane
+
+# Preference: rework first, nothing dropped.
+src_case "a preferred source is taken before an earlier listed issue" 203 \
+  313 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_PREFER_SOURCES=fix_ci,rework_author_owned
+cat >"$tmp/src-rework-held.json" <<'JSON'
+{"items":[
+  {"source":"issue_lane","repo":"acme/widget","number":201,"priority_tier":1},
+  {"source":"rework_author_owned","repo":"acme/widget","number":202,"head_sha":"r202","priority_tier":1,
+   "claimed_by":"carol#pod-z-worker-9","claim_expires_at":"2999-01-01T00:00:00Z"}
+]}
+JSON
+src_case "with rework preferred a worker still takes an issue when no rework row is claimable" 201 \
+  314 "$tmp/src-rework-held.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned
+if grep -q 'lane sources: only=<all> exclude=<none> prefer=rework_author_owned; a row with no source counts as issue_lane' "$tmp/src-314.log"; then
+  ok "a worker logs its source knobs once at start"
+else
+  bad "a worker did not log its source knobs at start"
+fi
+
+# The order inside each group is the order the rows arrived in: the hive's
+# tiers, and the worker's own walk inside a tier.
+SRC_FILTER="$(sed -n '/^FARM_SOURCES=/,/^# queue_json prints/p' "$FARM")"
+src_order() {
+  local lane="$1"
+  shift
+  env "$@" bash -c 'ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"; eval "$1"; source "$2"
+    lane_claims_order <"$3" | farm_source_rows | jq -r "[.items[].number] | join(\" \")"' \
+    _ "$SRC_FILTER" "$TEST_DIR/lib/lane-claims.sh" "$lane"
+}
+cat >"$tmp/src-tiers.json" <<'JSON'
+{"items":[
+  {"source":"issue_lane","repo":"acme/widget","number":401,"end_user":true,"priority_tier":3},
+  {"source":"rework_author_owned","repo":"acme/widget","number":402,"end_user":true,"priority_tier":3},
+  {"source":"issue_lane","repo":"acme/widget","number":403,"priority_tier":2},
+  {"source":"fix_ci","repo":"acme/widget","number":404,"priority_tier":2},
+  {"source":"rework_author_owned","repo":"acme/widget","number":405,"priority_tier":2},
+  {"source":"rework_author_owned","repo":"acme/widget","number":406,"priority_tier":1},
+  {"source":"issue_lane","repo":"acme/widget","number":407,"priority_tier":1}
+]}
+JSON
+got="$(src_order "$tmp/src-tiers.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_LANE_CLAIM_SPREAD=0 HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci)"
+if [[ "$got" == "402 405 406 404 401 403 407" ]]; then
+  ok "preferred sources lead in the order they are named, each group keeping the hive's tier order"
+else
+  bad "preference order was '$got', want '402 405 406 404 401 403 407'"
+fi
+got="$(src_order "$tmp/src-tiers.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_LANE_CLAIM_SPREAD=0)"
+if [[ "$got" == "401 402 403 404 405 406 407" ]]; then
+  ok "with no source knob the listing keeps its order"
+else
+  bad "a listing with no source knob was reordered to '$got'"
+fi
+# One tier of rework and issues, spreading on: each group must be the
+# worker's own walk of that tier, with the other group's rows taken out.
+jq -c '{items: [range(0; 12) | {source: (if . % 2 == 0 then "rework_author_owned" else "issue_lane" end), repo: "acme/widget", number: (500 + .), priority_tier: 1}]}' \
+  <<<'null' >"$tmp/src-spread.json"
+spread_ok=1
+spread_orders=""
+for inst in pod-a-worker-1 pod-b-worker-1; do
+  walk="$(HIVE_LANE_CLAIM_SPREAD=1 bash -c 'source "$1"; LANE_CLAIMS_INSTANCE="$3" lane_claims_order <"$2" | jq -c .' _ "$TEST_DIR/lib/lane-claims.sh" "$tmp/src-spread.json" "$inst")"
+  want="$(jq -r '[((.items[] | select(.source == "rework_author_owned")), (.items[] | select(.source != "rework_author_owned"))) | .number] | join(" ")' <<<"$walk")"
+  got="$(src_order "$tmp/src-spread.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_LANE_CLAIM_SPREAD=1 LANE_CLAIMS_INSTANCE="$inst" HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned)"
+  [[ -n "$got" && "$got" == "$want" ]] || spread_ok=0
+  spread_orders="$spread_orders|$got"
+done
+if [[ "$spread_ok" == 1 && "${spread_orders#|}" != "${spread_orders##*|}|${spread_orders##*|}" ]]; then
+  ok "preference keeps each worker's own walk inside a group, and two workers still differ"
+else
+  bad "preference broke the per-worker walk: $spread_orders"
+fi
+# A row this worker's own instance still holds stays first under a preference.
+cat >"$tmp/src-own.json" <<'JSON'
+{"items":[
+  {"source":"rework_author_owned","repo":"acme/widget","number":601,"priority_tier":1},
+  {"source":"issue_lane","repo":"acme/widget","number":602,"priority_tier":1,"claimed_by":"carol#pod-a-worker-1"}
+]}
+JSON
+got="$(src_order "$tmp/src-own.json" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_LANE_CLAIM_SPREAD=1 LANE_CLAIMS_INSTANCE=pod-a-worker-1 HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned)"
+if [[ "$got" == "602 601" ]]; then
+  ok "a row the worker's own instance holds stays first under a preference"
+else
+  bad "the worker's own held row lost its place under a preference: '$got'"
+fi
+# A listing jq cannot read, or one without .items, passes through.
+garbled="$(printf 'not json' | HIVE_REVIEWER_FARM_SOURCES=fix_ci bash -c 'ROLE=scanner; eval "$1"; farm_source_rows' _ "$SRC_FILTER")"
+no_items="$(printf '{"error":"nope"}' | HIVE_REVIEWER_FARM_SOURCES=fix_ci bash -c 'ROLE=scanner; eval "$1"; farm_source_rows' _ "$SRC_FILTER" | jq -c .)"
+if [[ "$garbled" == "not json" && "$no_items" == '{"error":"nope"}' ]]; then
+  ok "a listing the source filter cannot read passes through untouched"
+else
+  bad "the source filter changed an unreadable listing: '$garbled' / '$no_items'"
+fi
+
+# An unknown source is accepted and named once at start; a known one is not.
+src_case "an unknown source value is accepted and still matched exactly" "" \
+  315 "$src_lane" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_FARM_SOURCES="fix_conflict, rework-author-owned" \
+  HIVE_REVIEWER_FARM_PREFER_SOURCES=fix_ci
+if [[ "$(grep -c 'does not know' "$tmp/src-315.log")" == 1 ]] &&
+  grep -q 'HIVE_REVIEWER_FARM_SOURCES names lane source(s) this farm does not know: fix_conflict, rework-author-owned;' "$tmp/src-315.log"; then
+  ok "unknown source values are logged once at start, per knob that has one"
+else
+  bad "unknown source values were not logged exactly once"
+fi
+kill "$src_stub_pid" 2>/dev/null || true
+wait "$src_stub_pid" 2>/dev/null || true
+src_stub_pid=""
 
 # ── 6. a worker that finds no queue exits cleanly ──────────────────────────
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"

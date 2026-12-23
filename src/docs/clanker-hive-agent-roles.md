@@ -1107,6 +1107,42 @@ role reads. A lane row carries neither, so a farm pointed at a hive that
 predates the lane's `in_flight` rule or its `author` field cannot skip those
 heads itself: upgrade the hive with the farm.
 
+A farm can also be pointed at one kind of work by the lane's `source` field
+(hivecommons/hive#26190). The scanner lane lists new work on issues
+(`issue_lane`) beside pull requests that need finishing (`fix_ci`,
+`fix_review`, `rework_author_owned`); a reviewer lane row is `review_queue`.
+Three optional settings, all empty by default, which is the behaviour above
+with the listing untouched:
+
+- `HIVE_REVIEWER_FARM_SOURCES` is an allowlist: only rows whose source is
+  listed are taken.
+- `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` is a denylist: rows whose source is
+  listed are never taken. It wins over the allowlist.
+- `HIVE_REVIEWER_FARM_PREFER_SOURCES` changes the order only: rows of the
+  first source named are tried first, then the second, then every other row.
+  Nothing is dropped, so a worker still takes an issue when no preferred row
+  is claimable. Inside each group the rows keep the order they had: the
+  hive's priority tiers, and the worker's own walk inside a tier. A row the
+  worker's own instance still holds stays first whatever its source.
+
+For example, a farm that only finishes pull requests sets
+`HIVE_REVIEWER_FARM_SOURCES=rework_author_owned,fix_ci,fix_review`, and a
+farm that takes pull requests before issues but still takes issues sets
+`HIVE_REVIEWER_FARM_PREFER_SOURCES=rework_author_owned,fix_ci,fix_review`.
+
+The lists are read the way `bin/scanner-worker.sh` reads
+`HIVE_SCANNER_REST_SOURCES` (below): split on commas, each entry trimmed,
+matched exactly, `*` for every source. Two things differ. An empty farm
+allowlist means every source, where the scanner worker's default is
+`rework_author_owned` because it shares a pod with the websocket relay. And
+the scanner worker never takes a row with no `source`, where the farm counts
+such a row as its role's default source: `review_queue` for the reviewer role
+(a row in the review-queue shape carries none) and `issue_lane` for any other
+role, so a farm limited to pull request sources never takes an untagged row.
+A value the farm does not know is accepted, so a source a newer hive adds can
+be named in advance; each worker names it once in its log when it starts,
+together with the settings in force, which is where a typo shows.
+
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
 
@@ -1118,6 +1154,9 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` allowlist |
+| `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
+| `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
+| `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
@@ -1426,7 +1465,9 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. A pod with
 no relay can set `HIVE_SCANNER_REST_SOURCES=*` and let the REST poll take
-everything. The lane's own `withheld` rows are never in `items`, and an item
+everything. `bin/reviewer-farm.sh` reads its own source lists the same way
+(`HIVE_REVIEWER_FARM_SOURCES`, `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` and
+`HIVE_REVIEWER_FARM_PREFER_SOURCES`, described with the reviewer farm above). The lane's own `withheld` rows are never in `items`, and an item
 another live worker holds (`claimed_by`) is skipped and logged once; a claim
 record whose `claim_expires_at` has passed, or one the worker's own instance
 left behind, is claimed (the hub prunes the first and renews the second). The
