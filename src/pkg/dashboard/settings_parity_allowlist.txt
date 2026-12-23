@@ -229,6 +229,7 @@ auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's dec
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
 auto_merge.merge_train.front_green_within # how long a merge-train front may hold the refresh slot without merging (#26258); yaml-only
+auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
 auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts refreshing side by side per base (#26258); yaml-only
 auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only

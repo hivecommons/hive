@@ -58,6 +58,10 @@ type MergeTrainPolicy struct {
 	RefreshedSeatWindow time.Duration
 	// SkipDisjointRefresh is auto_merge.merge_train.skip_disjoint_refresh.
 	SkipDisjointRefresh bool
+	// FrontMaxPasses is auto_merge.merge_train.front_max_passes: how many
+	// pull requests outside a front's train may merge past it in a row
+	// while it is green on its refresh. 0 or less means no limit.
+	FrontMaxPasses int
 }
 
 // DefaultMergeTrainPolicy is the policy without an Options.MergeTrain hook:
@@ -69,6 +73,7 @@ var DefaultMergeTrainPolicy = MergeTrainPolicy{
 	FrontGreenWithin:       DefaultMergeTrainFrontGreenWithin,
 	MaxConcurrentRefreshes: DefaultMergeTrainMaxConcurrentRefreshes,
 	RefreshedSeatWindow:    DefaultMergeTrainRefreshedSeatWindow,
+	FrontMaxPasses:         DefaultMergeTrainFrontMaxPasses,
 }
 
 // RebaseRequest names the PR the merge train wants rebased onto its base.

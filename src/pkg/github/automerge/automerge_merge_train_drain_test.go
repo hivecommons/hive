@@ -189,7 +189,7 @@ func TestMergeTrainFrontParkedAtNeedsDecisionYieldsAtOnce(t *testing.T) {
 	// The parked pull request is the oldest, yet while its yield is recent
 	// it stands behind every ready member: it cannot take the slot back.
 	h.refreshLands(2)
-	if _, reason, _ := h.gate(1); reason != preparationQueued(2) {
+	if _, reason, _ := h.gate(1); reason != basePreparationSlotsInUse {
 		t.Fatalf("parked #1 came back with %q", reason)
 	}
 	if _, _, stop := h.gate(2); stop {
@@ -572,8 +572,8 @@ func TestMergeTrainDrainsInNSteps(t *testing.T) {
 					case ev.BranchUpdated:
 						h.refreshLands(n)
 						advanced = true
-					case !strings.HasPrefix(reason, basePreparationPrefix+"queued-behind#"):
-						t.Fatalf("pass %d: #%d waits with %q, which names nobody ahead", passes, n, reason)
+					case !strings.HasPrefix(reason, basePreparationPrefix+"queued-behind#") && reason != basePreparationSlotsInUse:
+						t.Fatalf("pass %d: #%d waits with %q, which names neither who is ahead nor the limit", passes, n, reason)
 					}
 				}
 				if !advanced {
@@ -870,4 +870,83 @@ func TestMergeTrainUnrelatedPullRequestIsNotQueuedBehindATrain(t *testing.T) {
 			t.Fatalf("fronts = %v, want [1]", got)
 		}
 	})
+}
+
+// A pull request outside the front's merge train merges past a front that is
+// green on its refresh; the train's own members keep their order. The front
+// keeps its slot and is refreshed again, and after
+// auto_merge.merge_train.front_max_passes such merges in a row it goes first.
+func TestMergeTrainUnrelatedPullRequestMergesPastAGreenFront(t *testing.T) {
+	// #1 fronts the train {1, 2} and is green on its refresh; #3 to #6 are
+	// unrelated, current and ready.
+	setup := func(t *testing.T) *drainHarness {
+		h := newDrainHarness(t, 6)
+		h.sameTrain(1, 2)
+		h.gate(1)
+		h.refreshLands(1)
+		h.api.mu.Lock()
+		for n := 3; n <= 6; n++ {
+			h.api.behind[fmt.Sprintf("head%d", n)] = 0
+		}
+		h.api.mu.Unlock()
+		return h
+	}
+	t.Run("unrelated merges, related waits, the front keeps its slot", func(t *testing.T) {
+		h := setup(t)
+		if _, reason, stop := h.gate(2); !stop || reason != preparationQueued(1) {
+			t.Fatalf("the train's own member did not keep its place behind the front: %q stop=%v", reason, stop)
+		}
+		if _, reason, stop := h.gate(3); stop {
+			t.Fatalf("unrelated, ready #3 was held behind the green front: %q", reason)
+		}
+		// Late in the front's window the unrelated one merges and moves the base.
+		h.now = h.now.Add(DefaultMergeTrainFrontGreenWithin - time.Minute)
+		h.merged(3)
+		if got := h.fronts(); !slices.Equal(got, []int{1}) {
+			t.Fatalf("fronts = %v: the passed front lost its slot", got)
+		}
+		if !strings.Contains(h.logs.String(), "merge train front passed by a pull request outside its train") || !strings.Contains(h.logs.String(), "passes=1") {
+			t.Fatalf("the pass is not logged:\n%s", h.logs.String())
+		}
+		// The time the pass cost does not count against the front's window.
+		h.now = h.now.Add(2 * time.Minute)
+		if _, reason, _ := h.gate(2); reason != preparationQueued(1) {
+			t.Fatalf("the passed front was sent to the back: %q", reason)
+		}
+		// It is refreshed again as the front, and its row says why.
+		h.api.mu.Lock()
+		h.api.behind[h.api.prs[1].GetHead().GetSHA()] = 1
+		h.api.mu.Unlock()
+		ev, reason, _ := h.gate(1)
+		want := basePreparationPassedPrefix + "1/" + fmt.Sprint(DefaultMergeTrainFrontMaxPasses)
+		if !ev.BranchUpdated || reason != want {
+			t.Fatalf("second refresh of the front: updated=%v reason=%q, want %q", ev.BranchUpdated, reason, want)
+		}
+		if h.api.updates[1] != 2 || !slices.Equal(h.fronts(), []int{1}) {
+			t.Fatalf("updates=%v fronts=%v", h.api.updates, h.fronts())
+		}
+		if !preparationKeepsOwner(reason, nil) || !branchUpdateLineReason(reason) {
+			t.Fatalf("reason %q is not read as the front's own wait", reason)
+		}
+	})
+	t.Run("the pass limit", func(t *testing.T) {
+		h := setup(t)
+		h.policy.FrontMaxPasses = 2
+		for _, n := range []int{3, 4} {
+			if _, reason, stop := h.gate(n); stop {
+				t.Fatalf("#%d held inside the limit: %q", n, reason)
+			}
+			h.merged(n)
+		}
+		if _, reason, stop := h.gate(5); !stop || reason != preparationQueued(1) {
+			t.Fatalf("a third unrelated merge passed a front already passed twice: %q stop=%v", reason, stop)
+		}
+		h.policy.FrontMaxPasses = 0 // no limit
+		if _, reason, stop := h.gate(5); stop {
+			t.Fatalf("with no limit #5 was held: %q", reason)
+		}
+	})
+	if DefaultMergeTrainFrontMaxPasses != config.DefaultMergeTrainFrontMaxPasses || DefaultMergeTrainPolicy.FrontMaxPasses != DefaultMergeTrainFrontMaxPasses {
+		t.Fatal("front_max_passes default drifted")
+	}
 }

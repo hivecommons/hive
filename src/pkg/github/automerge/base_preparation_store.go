@@ -40,6 +40,12 @@ type preparationCandidate struct {
 	// arrival order.
 	Created  time.Time `json:"created,omitempty"`
 	Priority int       `json:"priority,omitempty"`
+	// Passed counts the pull requests outside this front's train that
+	// merged while it held the slot with its refresh landed, each of which
+	// sent it back for another refresh, and PassedAt is when the last one
+	// did (auto_merge.merge_train.front_max_passes).
+	Passed   int       `json:"passed,omitempty"`
+	PassedAt time.Time `json:"passed_at,omitempty"`
 }
 
 // preparationYield records that a front gave up the refresh slot: at which

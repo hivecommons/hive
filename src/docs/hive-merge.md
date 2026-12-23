@@ -1758,11 +1758,27 @@ other is a train of one and is never queued behind another train's front:
   refreshes per base tip"). `base-refresh:queued-behind#N` is kept for a
   pull request that shares a file with #N, or whose files cannot be read.
 
-One exception is kept, and it is bounded: a front that is already green and
-reviewed on its refresh merges before any other pull request on the base for
-up to 30 minutes after that refresh (`base-refresh:queued-behind#N`), because
-any merge would send it back for another CI run and a steady stream of them
-could keep it behind for good. It merges on its next evaluation.
+A front that is already green and reviewed on its refresh holds only the
+members of its own train (the pull requests that share a build-affecting
+file with it) for up to 30 minutes after that refresh, as
+`base-refresh:queued-behind#N`; that is what keeps a train's order. A ready,
+current pull request outside the train merges past it on its own evaluation.
+Each such merge moves the base and sends the front back for another refresh
+and CI run, so three things keep a train from starving:
+
+- the front keeps its slot and its place, and is refreshed again as the
+  front;
+- the time the pass cost does not count against `front_green_within` (the
+  window restarts at the merge that passed it);
+- after `auto_merge.merge_train.front_max_passes` such merges in a row
+  (default `3`; `0` is no limit) the front merges first, and the next
+  unrelated pull request waits for it like a train member.
+
+The count is on the front's row while it refreshes again
+(`base-refresh:preparing:passed#<times>/<limit>`: "merge train front:
+refreshing on the new base again, passed 1 of at most 3 time(s) by pull
+requests outside its train") and in the INFO line `merge train front passed
+by a pull request outside its train`.
 
 **What to expect on a base under the hive's own rule.** With
 `skip_disjoint_refresh` off (the default), every merge makes every other open

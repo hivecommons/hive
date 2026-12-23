@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -55,6 +56,10 @@ const (
 	// config.DefaultMergeTrainMaxConcurrentRefreshes: one refresh per base
 	// at a time.
 	DefaultMergeTrainMaxConcurrentRefreshes = 1
+	// DefaultMergeTrainFrontMaxPasses mirrors
+	// config.DefaultMergeTrainFrontMaxPasses: how many pull requests outside
+	// a front's train may merge past it in a row before it merges first.
+	DefaultMergeTrainFrontMaxPasses = 3
 	// DefaultMergeTrainRefreshedSeatWindow mirrors
 	// config.DefaultMergeTrainRefreshedSeatWindow: how long a train seat
 	// follows a head the hive refreshed (hivecommons/hive#26252).
@@ -267,6 +272,11 @@ func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base 
 	if attempt.Head != "" && attempt.At.After(progress) {
 		progress = attempt.At
 	}
+	if cand.PassedAt.After(progress) {
+		// A pull request outside its train merged first and moved the base:
+		// the front starts over, and that is not time it wasted.
+		progress = cand.PassedAt
+	}
 	if holding && attempt.Head != "" && attempt.Head == live && now.Sub(attempt.At) < effects.DefaultUnresolvedTTL {
 		// The refresh is claimed and not visible yet. Work in flight is not
 		// yanked: what the lanes know describes the head it replaces.
@@ -363,7 +373,11 @@ func (c *Engine) preparationYieldFronts(ctx context.Context, owner, repo, base s
 		if why == "" {
 			why = c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, pr, front, st.Attempts[front.Number], true, now)
 			head = pr.GetHead().GetSHA()
-			if why == "" && now.Sub(front.Since) >= c.preparationWindow() {
+			held := front.Since
+			if front.PassedAt.After(held) {
+				held = front.PassedAt
+			}
+			if why == "" && now.Sub(held) >= c.preparationWindow() {
 				why = mergeTrainYieldSlotExpired
 			}
 		} else if pr != nil {
@@ -520,4 +534,27 @@ func (c *Engine) preparationWaitingBehind(ctx context.Context, owner, repo strin
 		return basePreparationGitHubCurrent
 	}
 	return basePreparationSlotsInUse
+}
+
+// basePreparationPassedPrefix starts the reason of a front that is being
+// refreshed again because pull requests outside its train merged first:
+// base-refresh:preparing:passed#<times>/<limit>, limit 0 for no limit.
+const basePreparationPassedPrefix = basePreparationReady + ":passed#"
+
+// preparationFrontReason is the reason a front's row carries while it
+// refreshes: reason itself, or, when pull requests outside its train have
+// merged past it, the same wait with the count.
+func (c *Engine) preparationFrontReason(owner, repo, base string, number int, reason string) string {
+	if reason != basePreparationReady {
+		return reason
+	}
+	snapshot, err := c.preparationStore().ownerSnapshot(preparationKey(owner, repo, base))
+	if err != nil || snapshot.Owner.Number != number || snapshot.Owner.Passed <= 0 {
+		return reason
+	}
+	limit := c.mergeTrainPolicyNow().FrontMaxPasses
+	if limit < 0 {
+		limit = 0
+	}
+	return basePreparationPassedPrefix + strconv.Itoa(snapshot.Owner.Passed) + "/" + strconv.Itoa(limit)
 }

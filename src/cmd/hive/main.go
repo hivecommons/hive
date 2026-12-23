@@ -2676,6 +2676,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			MaxConcurrentRefreshes: b.cfg.AutoMerge.MergeTrain.EffectiveMaxConcurrentRefreshes(),
 			RefreshedSeatWindow:    b.cfg.AutoMerge.MergeTrain.EffectiveRefreshedSeatWindow(),
 			SkipDisjointRefresh:    b.cfg.AutoMerge.MergeTrain.SkipDisjointRefreshEnabled(),
+			FrontMaxPasses:         b.cfg.AutoMerge.MergeTrain.EffectiveFrontMaxPasses(),
 		}
 	}
 	// Merge-hotspot advisor intake (hotspot_advisor.go): the train's file

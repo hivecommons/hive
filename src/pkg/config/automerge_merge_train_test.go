@@ -97,3 +97,21 @@ func TestMergeTrainFrontSettings(t *testing.T) {
 		t.Error("a zero front_green_within must be rejected, not read as never")
 	}
 }
+
+func TestMergeTrainFrontMaxPasses(t *testing.T) {
+	var unset MergeTrainAutoMergeConfig
+	if got := unset.EffectiveFrontMaxPasses(); DefaultMergeTrainFrontMaxPasses != 3 || got != 3 {
+		t.Fatalf("default = %d, want 3", got)
+	}
+	var cfg AutoMergeConfig
+	if err := yaml.Unmarshal([]byte("merge_train:\n  front_max_passes: 0\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MergeTrain.EffectiveFrontMaxPasses(); got != 0 {
+		t.Fatalf("an explicit 0 (no limit) read as %d", got)
+	}
+	negative := -1
+	if err := (MergeTrainAutoMergeConfig{FrontMaxPasses: &negative}).Validate(); err == nil || !strings.Contains(err.Error(), "auto_merge.merge_train.front_max_passes") {
+		t.Fatalf("negative limit: %v", err)
+	}
+}

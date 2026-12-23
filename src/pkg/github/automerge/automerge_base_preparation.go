@@ -411,11 +411,13 @@ func (c *Engine) preparationOwnerHoldsSuccessor(ctx context.Context, owner, repo
 	if ready, known := c.preparationReadiness(ctx, owner, repo, front, snapshot.Owner.Lane); !ready || !known {
 		return ""
 	}
-	if c.mergeTrainPolicyNow().SkipDisjointRefresh && !c.strictBaseObserved(owner+"/"+repo) {
-		// With auto_merge.merge_train.skip_disjoint_refresh on, a merge that
-		// touches none of the front's files leaves the front current, so a
-		// pull request outside its train is not held for it
-		// (hivecommons/hive#26258).
+	// Not every pull request is in the front's merge train. One that shares
+	// no build-affecting file with it merges on its own evaluation: only the
+	// train's own members keep their order behind the front. Each such merge
+	// sends the front back for another refresh, so past
+	// auto_merge.merge_train.front_max_passes in a row the front merges
+	// first after all (hivecommons/hive#26258).
+	if limit := c.mergeTrainPolicyNow().FrontMaxPasses; limit <= 0 || snapshot.Owner.Passed < limit {
 		if successor, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, number); err == nil &&
 			c.preparationUnrelated(ctx, owner, repo, successor, []preparationCandidate{snapshot.Owner}) {
 			return ""
@@ -483,7 +485,10 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 	}
 	slot, slotAttempt, holds := snapshot.front(pr.GetNumber())
 	owns := holds && slot.Lane == lane
-	changes := owns && !keep
+	// A merge by a pull request that holds no slot moves the base under a
+	// front whose refresh has landed: the front was passed.
+	passes := merged && !holds && snapshot.Owner.Number != 0 && snapshot.Attempt.Head != ""
+	changes := (owns && !keep) || passes
 	for _, w := range snapshot.Waiters {
 		if w.Lane == lane && w.Number == pr.GetNumber() {
 			changes = changes || w.Head != pr.GetHead().GetSHA() ||
@@ -510,7 +515,15 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 		return
 	}
 	yielded, tookOver, stillWaiting := false, 0, 0
+	passedFront, passedCount := 0, 0
 	if err := c.preparationStore().change(key, func(st *basePreparation) error {
+		if passes && st.Owner == snapshot.Owner {
+			// The front keeps its slot and its place; the time this merge
+			// costs it does not count against its front-green window.
+			st.Owner.Passed++
+			st.Owner.PassedAt = c.now()
+			passedFront, passedCount = st.Owner.Number, st.Owner.Passed
+		}
 		if held, _ := st.front(pr.GetNumber()); owns && (held != slot || st.Attempts[pr.GetNumber()] != slotAttempt) {
 			return nil
 		}
@@ -553,6 +566,10 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 		return nil
 	}); err != nil {
 		c.warn("automerge base preparation persistence failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "error", err)
+	}
+	if passedFront != 0 {
+		c.info("merge train front passed by a pull request outside its train", "repo", owner+"/"+repo, "base", base, "front", passedFront,
+			"merged", pr.GetNumber(), "passes", passedCount, "front_max_passes", c.mergeTrainPolicyNow().FrontMaxPasses)
 	}
 	if yielded {
 		c.info("merge train front yielded", "repo", owner+"/"+repo, "base", base, "pr", pr.GetNumber(), "head", current.GetHead().GetSHA(),

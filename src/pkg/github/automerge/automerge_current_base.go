@@ -414,6 +414,7 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		c.info("automerge head is behind the current base; updating before merge", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy())
 	}
 	event, reason, err := c.updateBranchAndSkip(ctx, displayRepo, owner, repo, number, headSHA, baseSHA, currentBaseUpdateReason, pr)
+	reason = c.preparationFrontReason(owner, repo, baseBranch, number, reason)
 	if currentBaseUpdateUnavailable(reason, err) && !c.requireCurrentBaseStrictFor(owner+"/"+repo) {
 		// Gate inherited from the hive-wide default (#15335) on a head the App
 		// may not write: parking it would turn every non-editable fork PR

@@ -1047,6 +1047,12 @@ type MergeTrainAutoMergeConfig struct {
 	// auto_merge.require_current_base. Default off: a base change in one
 	// file can still break a pull request that edits another.
 	SkipDisjointRefresh *bool `yaml:"skip_disjoint_refresh,omitempty" json:"skip_disjoint_refresh,omitempty"`
+	// FrontMaxPasses is the most pull requests outside a front's merge
+	// train that may merge past it in a row while it is green on its
+	// refresh; each one sends the front back for another refresh, so past
+	// the limit the front merges first (hivecommons/hive#26258). Unset is
+	// DefaultMergeTrainFrontMaxPasses; 0 is no limit.
+	FrontMaxPasses *int `yaml:"front_max_passes,omitempty" json:"front_max_passes,omitempty"`
 }
 
 const (
@@ -1062,6 +1068,9 @@ const (
 	// DefaultMergeTrainRefreshedSeatWindow is the bound hivecommons/hive#26257
 	// shipped as a constant.
 	DefaultMergeTrainRefreshedSeatWindow = 30 * time.Minute
+	// DefaultMergeTrainFrontMaxPasses: three unrelated merges in a row cost
+	// a front three extra CI runs; the fourth waits for it.
+	DefaultMergeTrainFrontMaxPasses = 3
 )
 
 func (m MergeTrainAutoMergeConfig) IsEnabled() bool {
@@ -1094,6 +1103,14 @@ func (m MergeTrainAutoMergeConfig) EffectiveRefreshedSeatWindow() time.Duration 
 	return parseDurationOr(m.RefreshedSeatWindow, DefaultMergeTrainRefreshedSeatWindow)
 }
 
+// EffectiveFrontMaxPasses applies the default; an explicit 0 is no limit.
+func (m MergeTrainAutoMergeConfig) EffectiveFrontMaxPasses() int {
+	if m.FrontMaxPasses == nil {
+		return DefaultMergeTrainFrontMaxPasses
+	}
+	return *m.FrontMaxPasses
+}
+
 // SkipDisjointRefreshEnabled reports auto_merge.merge_train.skip_disjoint_refresh;
 // unset is off.
 func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
@@ -1114,6 +1131,9 @@ func (m MergeTrainAutoMergeConfig) Validate() error {
 		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
 			return fmt.Errorf("%s must be a positive duration, got %q", setting.name, raw)
 		}
+	}
+	if m.FrontMaxPasses != nil && *m.FrontMaxPasses < 0 {
+		return fmt.Errorf("auto_merge.merge_train.front_max_passes must not be negative, got %d", *m.FrontMaxPasses)
 	}
 	if m.MaxConcurrentRefreshes < 0 {
 		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)
