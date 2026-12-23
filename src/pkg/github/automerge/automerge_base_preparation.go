@@ -114,8 +114,11 @@ func (c *Engine) preparationOwnerFrontYield(ctx context.Context, owner, repo, ba
 		// the base it was claimed against (preparationCompleted). Anything
 		// else — an author's push — is a head the tested evidence does not
 		// cover.
-		claimed := attempt.Head == cand.Head && attempt.Base != "" && now.Sub(attempt.At) < effects.DefaultUnresolvedTTL &&
-			c.preparationCompleted(ctx, owner, repo, pr, attempt)
+		// A legacy attempt (no authoritative base recorded) cannot be
+		// verified either way, so its head movement is never read as an
+		// author's push: the front holds, as it did before the yield.
+		claimed := attempt.Head == cand.Head && now.Sub(attempt.At) < effects.DefaultUnresolvedTTL &&
+			(!attempt.AuthoritativeBase || (attempt.Base != "" && c.preparationCompleted(ctx, owner, repo, pr, attempt)))
 		if !claimed && !cand.Repair {
 			// A head the hive did not put there: the front yields at once
 			// and returns when ready on the new head. It keeps its place

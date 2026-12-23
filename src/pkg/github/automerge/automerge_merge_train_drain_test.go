@@ -129,18 +129,20 @@ func TestBasePreparationFrontYieldsWhenNotGreenWithin(t *testing.T) {
 	// Past the bound the front yields and the ready member behind it fronts
 	// in the same evaluation.
 	now = now.Add(11 * time.Minute)
-	if ev, reason, _, err := preparationGate(c, 2, "main", "head2"); err != nil || !ev.BranchUpdated {
+	// The oldest ready waiter (3) fronts, in order; a younger one (2) does
+	// not pass it.
+	if ev, reason, _, err := preparationGate(c, 3, "main", "head3"); err != nil || !ev.BranchUpdated {
 		t.Fatalf("successor past the bound: %+v %q %v", ev, reason, err)
 	}
-	if api.updates[1] != 1 || api.updates[2] != 1 || api.updates[3] != 0 {
+	if api.updates[1] != 1 || api.updates[2] != 0 || api.updates[3] != 1 {
 		t.Fatalf("updates = %v", api.updates)
 	}
 	snap, err = c.preparationStore().ownerSnapshot(preparationKey("acme", "widget", "main"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Owner.Number != 2 {
-		t.Fatalf("owner past the bound = %d, want 2", snap.Owner.Number)
+	if snap.Owner.Number != 3 {
+		t.Fatalf("owner past the bound = %d, want 3", snap.Owner.Number)
 	}
 	yielded := false
 	for _, w := range snap.Waiters {
@@ -223,6 +225,7 @@ func TestBasePreparationYieldedFrontReturnsWhenReady(t *testing.T) {
 		}
 	}
 	api.prs[1].Head.SHA = gh.Ptr("pushed-by-author")
+	api.behind["pushed-by-author"] = 1
 	// The front's head changed: it yields, and the next waiter in order
 	// fronts in the same evaluation.
 	if ev, _, _, err := preparationGate(c, 2, "main", "head2"); err != nil || !ev.BranchUpdated {
@@ -406,7 +409,7 @@ func TestCurrentBaseGateDisjointBaseDeltaSkip(t *testing.T) {
 		wantUpdates  int
 	}{
 		{name: "default off still refreshes", behindBy: 2, headFiles: fileList("pkg/a.go"), baseFiles: fileList("pkg/b.go"), wantStop: true, wantReason: basePreparationReady, wantCompares: 2, wantUpdates: 1},
-		{name: "disjoint delta merges as tested", skip: true, behindBy: 2, headFiles: fileList("pkg/a.go"), baseFiles: fileList("pkg/b.go", "docs/guide.md"), wantCompares: 2},
+		{name: "disjoint delta merges as tested", skip: true, behindBy: 2, headFiles: fileList("pkg/a.go"), baseFiles: fileList("pkg/b.go", "docs/guide.md"), wantCompares: 3},
 		{name: "delta touching a PR file refreshes", skip: true, behindBy: 2, headFiles: fileList("pkg/a.go"), baseFiles: fileList("pkg/a.go", "pkg/b.go"), wantStop: true, wantReason: basePreparationReady, wantCompares: 3, wantUpdates: 1},
 		{name: "delta touching a dependency file refreshes", skip: true, behindBy: 2, headFiles: fileList("pkg/a.go"), baseFiles: fileList("go.mod", "go.sum"), wantStop: true, wantReason: basePreparationReady, wantCompares: 3, wantUpdates: 1},
 		{name: "delta touching a workflow refreshes", skip: true, behindBy: 1, headFiles: fileList("pkg/a.go"), baseFiles: fileList(".github/workflows/ci.yml"), wantStop: true, wantReason: basePreparationReady, wantCompares: 3, wantUpdates: 1},

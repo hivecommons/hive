@@ -229,6 +229,10 @@ auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's dec
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
+auto_merge.merge_train.front_green_within # how long a train front may sit not green before it yields (#26258); yaml-only
+auto_merge.merge_train.rerank_interval # how long a train seat keeps its tenure before the order is re-read (#26258); yaml-only
+auto_merge.merge_train.max_concurrent_refreshes # cap on parallel front refreshes per base (#26258); yaml-only
+auto_merge.merge_train.skip_disjoint_refresh # merge a head behind only by disjoint base commits as tested (#26258); yaml-only
 auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
