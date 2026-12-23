@@ -77,6 +77,11 @@ func (o Outcome) Changed() bool { return len(o.Added)+len(o.Removed) > 0 }
 // want.Stage is clamped to the stages the Table allows on k (Stage.For), so
 // a PR-only stage never lands on an issue and vice versa; Outcome.Clamped
 // reports when that happened.
+//
+// One write is refused: when k is IssueItem, the fresh read carries
+// stage/045-needs-decision, hint does not, and want.Stage is another stage
+// (not None), the issue was parked on a person after the caller read it.
+// Nothing is written and Outcome.ParkKept is set (hivecommons/hive#26577).
 func Enforce(ctx context.Context, l Labeler, k Item, owner, repo string, number int, hint []string, want Desired) (Outcome, error) {
 	var out Outcome
 	if l == nil {
@@ -92,6 +97,15 @@ func Enforce(ctx context.Context, l Labeler, k Item, owner, repo string, number 
 		return out, err
 	}
 	out.Reread = true
+	if keepsFreshDecisionPark(k, hint, fresh, want.Stage) {
+		// The caller derived want from labels that predate the park, and
+		// on an issue the label is the only record of the park. Write
+		// nothing: the next pass reads the label and derives from it
+		// (hivecommons/hive#26577).
+		out.ParkKept = true
+		out.Stage = IssueNeedsDecision
+		return out, nil
+	}
 	out.Healed = len(StageLabels(fresh)) > 1
 	add, remove = Plan(fresh, want)
 	return applyPlan(ctx, l, owner, repo, number, add, remove, out)
@@ -156,6 +170,30 @@ func clampFor(k Item, want Stage, out Outcome) (Stage, Outcome) {
 	out.Stage = want.For(k)
 	out.Clamped = out.Stage != want
 	return out.Stage, out
+}
+
+// keepsFreshDecisionPark reports whether Enforce must drop its write because
+// an issue was parked on a person after the caller read it: fresh carries
+// stage/045-needs-decision (any spelling StageOfLabel reads as
+// IssueNeedsDecision), hint does not, and the caller wants another stage in
+// its place. A caller that wants no stage at all (None: the issue is closed
+// or leaving the pipeline) still clears the label, and a caller whose hint
+// already carried the park has seen it and decided (hivecommons/hive#26577).
+func keepsFreshDecisionPark(k Item, hint, fresh []string, want Stage) bool {
+	if k != IssueItem || want == None || want == IssueNeedsDecision {
+		return false
+	}
+	return carriesStage(fresh, IssueNeedsDecision) && !carriesStage(hint, IssueNeedsDecision)
+}
+
+// carriesStage reports whether labels holds a stage label that reads as s.
+func carriesStage(labels []string, s Stage) bool {
+	for _, l := range labels {
+		if got, ok := StageOfLabel(l); ok && got == s {
+			return true
+		}
+	}
+	return false
 }
 
 func contains(labels []string, label string) bool {
