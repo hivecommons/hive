@@ -33,9 +33,15 @@ on:
     types: [opened, reopened, synchronize, labeled, unlabeled]
     branches: [v5]
 
+# Label events must not cancel or replace another run on the same head.
+# This check is meant to be required on v5, and GitHub scores every run of
+# a required name, so one CANCELLED sibling keeps a PR blocked (#11250,
+# #18578). labeled/unlabeled/reopened runs each get their own group
+# (github.run_id); only a new push cancels. Same form as
+# changelog-fragment-guard.yml; test-required-check-concurrency.py enforces it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: v5-freeze-gate-${{ github.event.pull_request.number }}${{ contains(fromJSON('["labeled","unlabeled","reopened"]'), github.event.action) && format('-{0}-{1}', github.event.action, github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 permissions:
   contents: read
