@@ -499,7 +499,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 				stage(c.mergeTrainClaimConflictSkip(train, number), false, nil)
 				continue
 			}
-			if train.isSibling(number) {
+			if c.mergeTrainParksSibling(ctx, train, pr) {
 				result.Skipped++
 				stage(c.mergeTrainSkip(train, number), false, nil)
 				continue
