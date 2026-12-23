@@ -13,7 +13,8 @@ says so rather than inventing one.
 ## The short version
 
 v5 is **feature-frozen since 2026-12-23** and reaches **end-of-life on
-2027-02-05**, 90 days after v6.0.0 (tagged 2026-11-07). The owner decision is
+2027-02-05**, 90 days after the v6 line cut on 2026-11-07 (`CHANGELOG.md`
+dates the v6.0.0 release 2026-11-08). The owner decision is
 recorded on [#26018](https://github.com/hivecommons/hive/issues/26018) and the
 lifecycle in [ROADMAP.md](../../ROADMAP.md#v5-lifecycle-decided-2026-12-23).
 Until the EOL date v5 gets security and critical fixes only; after it, no

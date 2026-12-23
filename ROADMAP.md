@@ -207,7 +207,8 @@ precedent to v5 — the feature freeze of
   `v5-freeze-exempt`; until that check lands, reviewers apply the rule by
   hand.
 - **Support window: v5 reaches end-of-life on 2027-02-05** — 90 days after
-  the first stable v6 release (v6.0.0, tagged 2026-11-07), the same window
+  the v6 line cut (2026-11-07; `CHANGELOG.md` dates the v6.0.0 release
+  2026-11-08), the same window
   v4 had ([#26400](https://github.com/hivecommons/hive/issues/26400)). Until that date v5 receives security and
   critical fixes only; after it, no further `v5.x.y` tags or `v5-latest`
   retags are produced. Operators still on `v5-latest`, a v5 short-SHA tag or
